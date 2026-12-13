@@ -54,7 +54,8 @@ CI_OWNERSHIP = (
 )
 CHECK_WORKFLOWS = {"Codex checkpoint": ".github/workflows/codex-checkpoint.yml",
                    "Setup checks": ".github/workflows/setup-checks.yml",
-                   "Release checks": ".github/workflows/release-checks.yml"}
+                   "Release checks": ".github/workflows/release-checks.yml",
+                   "release-checks": ".github/workflows/release-checks.yml"}
 for _name in ("Core tests", "API contract tests", "QA harness tests", "Supervisor tests", "Backup integration", "Supervisor image", "Full acceptance"):
     CHECK_WORKFLOWS[_name] = ".github/workflows/product-ci.yml"
 PROTECTED = {

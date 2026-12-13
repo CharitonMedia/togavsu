@@ -3086,19 +3086,21 @@ class ReviewDataTests(unittest.TestCase):
         self.assertEqual(selected["conclusion"],"failure")
 
     def test_release_check_requires_its_own_workflow_and_native_outcome(self):
-        remote = Remote()
-        native = check("Release checks")
-        job = {"id": 456, "run_id": 123,
-               "check_run_url": "https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1",
-               "head_sha": HEAD, "name": "Release checks", "status": "completed", "conclusion": "failure"}
-        run = {"path": ".github/workflows/release-checks.yml", "head_sha": HEAD,
-               "status": "completed", "conclusion": "failure"}
-        remote.gh = lambda path: job if path == "actions/jobs/456" else run
-        self.assertEqual(remote.native_check(native)["conclusion"], "failure")
-        job["conclusion"] = run["conclusion"] = "success"
-        self.assertEqual(remote.native_check(native)["conclusion"], "success")
-        run["path"] = ".github/workflows/product-ci.yml"
-        self.assertIsNone(remote.native_check(native))
+        for name in ("Release checks", "release-checks"):
+            with self.subTest(name=name):
+                remote = Remote()
+                native = check(name)
+                job = {"id": 456, "run_id": 123,
+                       "check_run_url": "https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1",
+                       "head_sha": HEAD, "name": name, "status": "completed", "conclusion": "failure"}
+                run = {"path": ".github/workflows/release-checks.yml", "head_sha": HEAD,
+                       "status": "completed", "conclusion": "failure"}
+                remote.gh = lambda path: job if path == "actions/jobs/456" else run
+                self.assertEqual(remote.native_check(native)["conclusion"], "failure")
+                job["conclusion"] = run["conclusion"] = "success"
+                self.assertEqual(remote.native_check(native)["conclusion"], "success")
+                run["path"] = ".github/workflows/product-ci.yml"
+                self.assertIsNone(remote.native_check(native))
 
     def test_null_review_or_context_is_rejected(self):
         r = FakeRemote()
