@@ -515,6 +515,19 @@ func carryHistoryLevels(rels map[string]carryRel, units []*carryUnit, lv []int) 
 			}
 		}
 	}
+	levelOf := func(e *carryEval) int {
+		if level, moved := out[e.item.Key]; moved {
+			return level
+		}
+		return byKey[e.item.Key]
+	}
+	for entry, records := range carryNoGoNeeds(evals) {
+		for _, record := range records {
+			if levelOf(entry) != levelOf(record) {
+				return nil, fmt.Errorf("carry-over: a Conflict No-Go decision cannot be brought back in separate steps: %w", ErrBadRequest)
+			}
+		}
+	}
 	return out, nil
 }
 

@@ -663,10 +663,12 @@ func carryDetailOf(set CarrySet, st CarryState, evals []carryEval) CarryDetail {
 			continue
 		}
 		it := e.item
+		seen := map[string]bool{it.Key: true}
+		carryNoGoHistory([]*carryEval{e}, need, seen, nil, nil, true)
 		carryCount(&d.Counts, e.status)
 		d.Items = append(d.Items, CarryItemView{Key: it.Key, Table: it.Table, Kind: it.Kind, RecordID: it.RecordID,
 			MatterID: it.MatterID, MatterFrom: it.MatterFrom, Op: it.Op, Fields: it.Fields,
-			Needs:  carryNeedsMissing([]*carryEval{e}, need, map[string]bool{it.Key: true}),
+			Needs:  carryNeedsMissing([]*carryEval{e}, need, seen),
 			Status: e.status, Reason: e.reason, HistoryCount: hist[it.RecordID], Mark: e.mark})
 	}
 	d.Job = carryLatestJob(st)
@@ -843,12 +845,17 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 		chosen = carryWithCompanions(chosen, evals, seen, skipped, ready)
 	}
 	need := carryNeeds(evals)
+	chosen = carryNoGoHistory(chosen, need, seen, skipped, skippedRecords, force)
 	if all {
 		chosen = carryWithNeeds(chosen, need, seen)
 	} else if missing := carryNeedsMissing(chosen, need, seen); len(missing) > 0 {
+		noGo := carryNoGoNeeds(evals)
+		if slices.ContainsFunc(missing, func(key string) bool { return len(noGo[byKey[key]]) != 0 }) {
+			return CarryJob{}, &CarryRefusal{Message: "A Conflict No-Go decision needs its matter, client login change, intake purge and sealed audit together. Choose the required listed records and clear any skips on required rows.", Items: missing}
+		}
 		return CarryJob{}, &CarryRefusal{Message: "These items need other saved work brought back with them, such as a file's new version or the record of where a version's contents are stored. Choose the items listed here too; one changed after the restore needs force, and one left out has to be taken back into the list first.", Items: missing}
 	}
-	chosen = append(chosen, carryHistoryWith(evals, chosen, seen, skipped, skippedRecords, all, force)...)
+	chosen = append(chosen, carryHistoryWith(evals, chosen, need, seen, skipped, skippedRecords, all, force)...)
 	// History and mirror rows start a job on their own: a download of a file that didn't
 	// change leaves only an audit row and a timeline event, and Bring back all writes
 	// them.
@@ -906,7 +913,7 @@ func carryAllItems(evals []carryEval, skipped map[string]bool, force bool, seen 
 // too). A row comes with a record the job writes, or with a bring-back of everything,
 // unless a record it goes with stays held. It never comes when skip names it or a record
 // it goes with. With all and no listed item ready, these rows are the whole job.
-func carryHistoryWith(evals []carryEval, chosen []*carryEval, seen, skipped, skippedRecords map[string]bool, all, force bool) []*carryEval {
+func carryHistoryWith(evals []carryEval, chosen []*carryEval, need map[*carryEval][]*carryEval, seen, skipped, skippedRecords map[string]bool, all, force bool) []*carryEval {
 	records := map[string]bool{}
 	for _, e := range chosen {
 		records[e.item.RecordID] = true
@@ -929,7 +936,8 @@ func carryHistoryWith(evals []carryEval, chosen []*carryEval, seen, skipped, ski
 	var out []*carryEval
 	for i := range evals {
 		e := &evals[i]
-		if !e.item.History || seen[e.item.Key] {
+		// Required No-Go history was considered with its bundle.
+		if !e.item.History || seen[e.item.Key] || len(need[e]) != 0 {
 			continue
 		}
 		// A mirror row changed after the restore only when its record was, so it comes
@@ -959,9 +967,16 @@ func carryHistoryWith(evals []carryEval, chosen []*carryEval, seen, skipped, ski
 // history rows.
 func carryAllHistory(evals []carryEval, need map[*carryEval][]*carryEval) map[string]bool {
 	seen := map[string]bool{}
-	chosen := carryWithNeeds(carryAllItems(evals, nil, false, seen), need, seen)
+	chosen := carryAllItems(evals, nil, false, seen)
+	chosen = carryNoGoHistory(chosen, need, seen, nil, nil, false)
+	chosen = carryWithNeeds(chosen, need, seen)
 	out := map[string]bool{}
-	for _, e := range carryHistoryWith(evals, chosen, seen, nil, nil, true, false) {
+	for _, e := range chosen {
+		if e.item.History {
+			out[e.item.Key] = true
+		}
+	}
+	for _, e := range carryHistoryWith(evals, chosen, need, seen, nil, nil, true, false) {
 		out[e.item.Key] = true
 	}
 	return out
@@ -987,6 +1002,9 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 		}
 	}
 	out := carryCompanions(evals)
+	for e, rows := range carryNoGoNeeds(evals) {
+		out[e] = append(out[e], rows...)
+	}
 	// A location row comes back only with the version or rendition it places.
 	carryLocationNeeds(evals, out)
 	carryIdemNeeds(evals, out)
@@ -1262,7 +1280,9 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		// The logins go back on before the cores start, so the modules the cores call
 		// can reach the database again by then.
 		loginErr = c.restoreLogins(ctx, &job, nil)
-		startErr = c.startJobCores(ctx, &job)
+		if loginErr == nil {
+			startErr = c.startJobCores(ctx, &job)
+		}
 		var heldStart *carryHeldError
 		switch {
 		case errors.As(startErr, &heldStart):
@@ -1271,7 +1291,7 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 		case startErr != nil:
 			job.Error = carryWithLine(job.Error, "The core didn't come back healthy. Togavsu keeps trying to start it. Cause: "+Scrub(startErr.Error()))
 			c.restarts.Store(true)
-		default:
+		case loginErr == nil:
 			job.Restart = false
 		}
 		if loginErr != nil {
@@ -1925,8 +1945,8 @@ func (c *Carryover) restartJob(ctx context.Context, job *CarryJob) error {
 // recoverJob finishes a job a supervisor restart cut off. It settles the job's write
 // first (outcome), then records the outcome with the cores still owed (Restart), and
 // only then turns the logins back on and starts the cores (startJobCores). The logins go
-// back on before the cores start, since the core's role is among them; a list that can't
-// be turned on stays for the scheduled retry. When the write can't be settled, the job
+// back on before the cores start, so the modules can reach the database. Failed login
+// restoration stays on the job for retry. When the write can't be settled, the job
 // stays running and unconfirmed with its logins off and its cores stopped, and the
 // scheduled retry settles it once the database answers (tendJob).
 func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
@@ -1974,7 +1994,10 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 	job.Restart = len(job.Stopped) > 0
 	_ = c.Store.FinishJob(job.SetID, job, written > 0)
 	loginErr := c.restoreLogins(ctx, &job, nil)
-	startErr := c.startJobCores(ctx, &job)
+	var startErr error
+	if loginErr == nil {
+		startErr = c.startJobCores(ctx, &job)
+	}
 	var held *carryHeldError
 	switch {
 	case errors.As(startErr, &held):
@@ -1984,7 +2007,7 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 		job.Error = carryWithLine(job.Error, "The core didn't come back healthy. Togavsu keeps trying to start it. Cause: "+Scrub(startErr.Error()))
 		body += " The core didn't come back healthy. Togavsu keeps trying to start it. Cause: " + Scrub(startErr.Error())
 		c.restarts.Store(true)
-	default:
+	case loginErr == nil:
 		job.Restart = false
 	}
 	if loginErr != nil {

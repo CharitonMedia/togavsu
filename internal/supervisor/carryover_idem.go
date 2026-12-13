@@ -443,6 +443,7 @@ func carryJSONStrings(doc any, path []string) []string {
 // operation or response Togavsu can't read.
 func carryIdemCovers(evals []carryEval) (covers map[*carryEval][]*carryEval, unknown []*carryEval) {
 	covers = map[*carryEval][]*carryEval{}
+	noGo := carryNoGoNeeds(evals)
 	// index finds the listed rows of a table (any table for "") by a column's value (""
 	// for the record id), built once per table and column the first time a replay
 	// record asks.
@@ -472,7 +473,9 @@ func carryIdemCovers(evals []carryEval) (covers map[*carryEval][]*carryEval, unk
 	}
 	for i := range evals {
 		r := &evals[i]
-		if !carryReplayRow(r.item) {
+		// No-Go replay changes follow the specific intake purge, not every ID
+		// the original response mentioned. carryNoGoNeeds links those rows.
+		if !carryReplayRow(r.item) || len(noGo[r]) != 0 {
 			continue
 		}
 		refs, ids, ok := carryIdemIDs(r.item)

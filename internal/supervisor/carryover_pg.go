@@ -1869,15 +1869,15 @@ var (
 // from the live rows. It is never carried over.
 const carryCommitTable = "core.togavsu_carry_commit"
 
-// buildCarryCommitTable makes carryCommitTable when it is missing, and lets app add rows
-// to it, for the admin's session. Togavsu's database always has the core schema; the DO
+// buildCarryCommitTable makes carryCommitTable when it is missing, and lets app write
+// commit records and read them in a backup. Togavsu's database has the core schema; the DO
 // block only creates it, and lets app use it, for a database without one. It reads no
 // table and names no value from the database, so it runs no module code.
 func buildCarryCommitTable(app string) string {
 	grantSchema, grantTable := "", ""
 	if app != "" {
 		grantSchema = " GRANT USAGE ON SCHEMA core TO " + ledgerseal.QuoteIdent(app) + ";"
-		grantTable = "GRANT INSERT ON " + carryCommitTable + " TO " + ledgerseal.QuoteIdent(app) + ";\n"
+		grantTable = "GRANT SELECT, INSERT ON " + carryCommitTable + " TO " + ledgerseal.QuoteIdent(app) + ";\n"
 	}
 	return carrySession +
 		carryDo("BEGIN IF to_regnamespace('core') IS NULL THEN CREATE SCHEMA core;"+grantSchema+" END IF; END") +

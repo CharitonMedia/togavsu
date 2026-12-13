@@ -86,6 +86,37 @@ func carrySortRows(rows [][]string) []string {
 	return out
 }
 
+func TestCarryAppBackupAfterBringBack(t *testing.T) {
+	db, exec := carryGuardDB(t, "carry_test_app_dump", "carry_test_dump_app")
+	exec(`CREATE ROLE carry_test_dump_app LOGIN NOSUPERUSER PASSWORD 'carry-test-dump';
+CREATE SCHEMA core AUTHORIZATION carry_test_dump_app;
+SET ROLE carry_test_dump_app;
+CREATE TABLE core.synthetic_records (id text PRIMARY KEY);
+RESET ROLE;
+CREATE TABLE core.togavsu_carry_commit (job_id text PRIMARY KEY, committed_at timestamptz NOT NULL DEFAULT now());
+GRANT INSERT ON core.togavsu_carry_commit TO carry_test_dump_app;`)
+	db.App = "carry_test_dump_app"
+	db.AppURL = carryRoleURL(t, db.URL, db.App, "carry-test-dump")
+	job := carryTestJobID()
+	item := CarryItem{Key: "synthetic", Table: "core.synthetic_records", RecordID: "row-1", Op: CarryAdded,
+		KeyColumns: []string{"id"}, SavedColumns: []string{"id"}, Saved: []string{"row-1"}}
+	if err := db.Apply(t.Context(), job, []CarryItem{item}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rows := carryDumpRows(t, db.AppURL, carryCommitTable); len(rows) != 1 || rows[0][0] != job {
+		t.Fatalf("app backup commit rows: %v", rows)
+	}
+	if rows := carryDumpRows(t, db.AppURL, item.Table); !reflect.DeepEqual(rows, [][]string{{"row-1"}}) {
+		t.Fatalf("app backup carried rows: %v", rows)
+	}
+	got := carryQuery(t, PsqlCarry{Bin: db.Bin, URL: db.AppURL}, `SELECT string_agg(privilege, ',' ORDER BY privilege)
+FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS p(privilege)
+WHERE has_table_privilege(current_user, 'core.togavsu_carry_commit', privilege);`)
+	if !reflect.DeepEqual(got, []string{"INSERT,SELECT"}) {
+		t.Fatalf("app commit table privileges: %v", got)
+	}
+}
+
 func TestCarrySchema(t *testing.T) {
 	c, exec := carryTestDB(t)
 	exec(`DROP SCHEMA IF EXISTS carry_test_schema CASCADE;

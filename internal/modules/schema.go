@@ -514,17 +514,16 @@ func (s *Schemas) applyOne(ctx context.Context, module, role string, m db.Migrat
 	if err := core.QueryRowContext(ctx, `SELECT current_user`).Scan(&coreUser); err != nil {
 		return err
 	}
-	type part struct{ gid, owner string }
-	var tried []part
+	var tried []prepared
 	undo := func(err error) error {
 		for _, p := range tried {
-			if ferr := s.finishPrepared(clean, p.gid, p.owner, false); ferr != nil {
-				log.Printf("modules: roll back %s after a failed migration: %v", p.gid, ferr)
+			if ferr := s.finishPrepared(clean, p.GID, p.Owner, false); ferr != nil {
+				log.Printf("modules: roll back %s after a failed migration: %v", p.GID, ferr)
 			}
 		}
 		return err
 	}
-	tried = append(tried, part{modGID, role})
+	tried = append(tried, prepared{GID: modGID, Owner: role})
 	if _, err := mod.ExecContext(ctx, `PREPARE TRANSACTION `+quoteLit(modGID)); err != nil {
 		return undo(fmt.Errorf("%w: %s: %v", ErrMigrationFailed, m.Name, err))
 	}
@@ -533,32 +532,49 @@ func (s *Schemas) applyOne(ctx context.Context, module, role string, m db.Migrat
 		Owner(module), m.Version, m.Checksum, s.now().UnixMicro()); err != nil {
 		return undo(err)
 	}
-	tried = append(tried, part{coreGID, coreUser})
+	tried = append(tried, prepared{GID: coreGID, Owner: coreUser})
 	if _, err := core.ExecContext(ctx, `PREPARE TRANSACTION `+quoteLit(coreGID)); err != nil {
 		return undo(err)
 	}
 	coreOpen = false
-	ok, err := s.decide(ctx, module, kindMig, nonce, []string{modGID, coreGID})
-	if err != nil {
-		// The decision's commit may have landed even though its answer didn't.
-		var derr error
-		if ok, derr = s.decided(clean, nonce); derr != nil {
-			return fmt.Errorf("modules: migration %s of %s is prepared but its outcome couldn't be recorded (%v, then %v); Togavsu finishes it when it next starts", m.Name, module, err, derr)
-		}
-		if !ok {
-			return undo(err)
-		}
-	}
+	ok, decisionErr := s.decide(ctx, module, kindMig, nonce, []string{modGID, coreGID})
 	if !ok {
+		if decisionErr != nil {
+			return undo(decisionErr)
+		}
 		return undo(fmt.Errorf("%w: %s: another Togavsu process rolled it back", ErrMigrationFailed, m.Name))
 	}
-	for _, p := range tried {
-		if err := s.finishPrepared(clean, p.gid, p.owner, true); err != nil {
-			return fmt.Errorf("modules: migration %s of %s is saved but couldn't be finished (%v); Togavsu finishes it in the background", m.Name, module, err)
+	return s.finishMigration(clean, module, m, nonce, tried, decisionErr)
+}
+
+// finishMigration settles a migration after its decision writer tried COMMIT.
+// decisionErr can be a lost answer even when the decision committed.
+func (s *Schemas) finishMigration(ctx context.Context, module string, m db.Migration, nonce string, parts []prepared, decisionErr error) error {
+	var recorded bool
+	outcome, err := s.finishDecision(ctx, nonce, func(conn *sql.Conn, commit bool) error {
+		if !commit && decisionErr != nil {
+			// A resolver that committed our parts may already have removed the
+			// decision. Its migration record survives that cleanup.
+			err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core.schema_migrations WHERE owner = $1 AND version = $2 AND checksum = $3)`,
+				Owner(module), m.Version, m.Checksum).Scan(&recorded)
+			if err != nil || recorded {
+				return err
+			}
 		}
+		for _, p := range parts {
+			if err := finishOn(ctx, conn, p.GID, p.Owner, commit || decisionErr == nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("modules: migration %s of %s couldn't be settled and Togavsu retries settlement: %w", m.Name, module, errors.Join(decisionErr, err))
 	}
-	s.forgetDecision(clean, nonce)
-	return nil
+	if outcome.committed || recorded {
+		return nil
+	}
+	return decisionErr
 }
 
 func (s *Schemas) now() time.Time {
@@ -987,6 +1003,9 @@ func (s *Schemas) relinkModule(ctx context.Context, tx *sql.Tx, corePID int, mod
 	if err != nil {
 		return zero, part, err
 	}
+	if err := lockDecisionWriter(ctx, tx, nonce); err != nil {
+		return zero, part, err
+	}
 	part = relinkPart{gid: gidParts{Kind: kindRelink, Nonce: nonce, Side: sideModule, Tag: coreTable, Module: mod}.String(), role: role, nonce: nonce, module: mod}
 	if err := s.watched(ctx, corePID, modPID, func() error {
 		_, err := conn.ExecContext(ctx, `PREPARE TRANSACTION `+quoteLit(part.gid))
@@ -1016,26 +1035,16 @@ func relinkRefusal(mod string, err error) error {
 // still finishing, and is settled by SettleDecided on the core's background schedule,
 // or by ResolvePrepared if the core stops first.
 func (s *Schemas) finishRelink(ctx context.Context, parts []relinkPart, pending *relinkPending) {
-	finish := s.finishPrepared
-	if s.relinkFinish != nil {
-		finish = s.relinkFinish
-	}
 	for _, p := range parts {
-		commit, err := s.decided(ctx, p.nonce)
+		_, err := s.finishDecision(ctx, p.nonce, func(conn *sql.Conn, commit bool) error {
+			if s.relinkFinish != nil {
+				return s.relinkFinish(ctx, p.gid, p.role, commit)
+			}
+			return finishOn(ctx, conn, p.gid, p.role, commit)
+		})
 		if err != nil {
 			pending.mark(p.module)
-			log.Printf("modules: read the outcome of %s: %v; Togavsu settles it in the background", p.gid, err)
-			continue
-		}
-		if err := finish(ctx, p.gid, p.role, commit); err != nil {
-			if commit {
-				pending.mark(p.module)
-			}
-			log.Printf("modules: finish %s: %v; Togavsu settles it in the background", p.gid, err)
-			continue
-		}
-		if commit {
-			s.forgetDecision(ctx, p.nonce)
+			log.Printf("modules: finish %s: %v. Togavsu retries settlement in the background", p.gid, err)
 		}
 	}
 }

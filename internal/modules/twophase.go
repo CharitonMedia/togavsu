@@ -101,6 +101,18 @@ func twoPhaseKey(module string) int64 {
 	return int64(binary.BigEndian.Uint64(sum[:]))
 }
 
+func decisionKey(nonce string) int64 {
+	sum := sha256.Sum256([]byte("togavsu-module-decision:" + nonce))
+	return int64(binary.BigEndian.Uint64(sum[:]))
+}
+
+// lockDecisionWriter fences recovery of this particular decision through COMMIT.
+// Take it after the backup fence and the module lock.
+func lockDecisionWriter(ctx context.Context, tx *sql.Tx, nonce string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, decisionKey(nonce))
+	return err
+}
+
 // TwoPhaseReady reports ErrTwoPhaseOff when Postgres runs with max_prepared_transactions
 // at 0. The setting takes effect only when Postgres restarts.
 func (s *Schemas) TwoPhaseReady(ctx context.Context) error {
@@ -139,6 +151,9 @@ func (s *Schemas) decide(ctx context.Context, module, kind, nonce string, gids [
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, twoPhaseKey(module)); err != nil {
 		return false, err
 	}
+	if err := lockDecisionWriter(ctx, tx, nonce); err != nil {
+		return false, err
+	}
 	var n int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_prepared_xacts WHERE database = current_database() AND gid = ANY($1)`, gids).Scan(&n); err != nil {
 		return false, err
@@ -168,18 +183,66 @@ func recordDecision(ctx context.Context, q interface {
 	return err
 }
 
-// decided reports whether nonce has a decision row.
-func (s *Schemas) decided(ctx context.Context, nonce string) (bool, error) {
-	var ok bool
-	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core.module_two_phase WHERE nonce = $1)`, nonce).Scan(&ok)
-	return ok, err
+// lockOutcome holds a session lock across the decision read and the prepared
+// transaction finishes, which PostgreSQL requires outside a transaction.
+func (s *Schemas) lockOutcome(ctx context.Context, key int64, wait bool) (*sql.Conn, func(), error) {
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var held bool
+	if wait {
+		_, err = conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, key)
+		held = err == nil
+	} else {
+		err = conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&held)
+	}
+	if err != nil {
+		discard(conn)
+		return nil, nil, err
+	}
+	if !held {
+		_ = conn.Close()
+		return nil, nil, nil
+	}
+	return conn, func() {
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, key); err != nil {
+			discard(conn)
+			return
+		}
+		_ = conn.Close()
+	}, nil
 }
 
-// forgetDecision removes nonce's decision row once every part is committed.
-func (s *Schemas) forgetDecision(ctx context.Context, nonce string) {
-	if _, err := s.DB.ExecContext(ctx, `DELETE FROM core.module_two_phase WHERE nonce = $1`, nonce); err != nil {
-		log.Printf("modules: remove the decision row of %s: %v", nonce, err)
+// finishDecision waits for the writer's transaction to end before reading its
+// outcome. Recovery takes only this decision's lock: a backup can hold the fence
+// while waiting for settlement, and another writer of the same module can hold
+// the module lock while waiting for this decision's prepared rows.
+func (s *Schemas) finishDecision(ctx context.Context, nonce string, finish func(*sql.Conn, bool) error) (decisionOutcome, error) {
+	var out decisionOutcome
+	conn, unlock, err := s.lockOutcome(ctx, decisionKey(nonce), true)
+	if err != nil {
+		return out, err
 	}
+	defer unlock()
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core.module_two_phase WHERE nonce = $1)`, nonce).Scan(&out.committed); err != nil {
+		return out, err
+	}
+	if err := finish(conn, out.committed); err != nil {
+		return out, err
+	}
+	if out.committed {
+		if _, err := conn.ExecContext(ctx, `DELETE FROM core.module_two_phase WHERE nonce = $1`, nonce); err != nil {
+			log.Printf("modules: remove the decision row of %s: %v", nonce, err)
+			out.cleanupErr = err
+		}
+	}
+	return out, nil
+}
+
+type decisionOutcome struct {
+	committed  bool
+	cleanupErr error
 }
 
 // undefinedObject is Postgres's 42704, which COMMIT PREPARED and ROLLBACK PREPARED
@@ -199,10 +262,11 @@ func (s *Schemas) finishPrepared(ctx context.Context, gid, owner string, commit 
 	if err != nil {
 		return err
 	}
+	defer conn.Close()
 	return finishOn(ctx, conn, gid, owner, commit)
 }
 
-// finishOn is finishPrepared on conn, which it closes.
+// finishOn runs the prepared transaction command on conn and restores its role.
 func finishOn(ctx context.Context, conn *sql.Conn, gid, owner string, commit bool) error {
 	var me string
 	if err := conn.QueryRowContext(ctx, `SELECT current_user`).Scan(&me); err != nil {
@@ -229,7 +293,6 @@ func finishOn(ctx context.Context, conn *sql.Conn, gid, owner string, commit boo
 			return err
 		}
 	}
-	_ = conn.Close()
 	if undefinedObject(err) {
 		return nil
 	}
@@ -344,28 +407,19 @@ func (s *Schemas) settle(ctx context.Context, atStart bool) (Resolved, error) {
 // the lock and leaves undecided parts alone.
 func (s *Schemas) resolveModule(ctx context.Context, module string, atStart bool) (Resolved, error) {
 	var out Resolved
-	conn, err := s.DB.Conn(ctx)
-	if err != nil {
+	conn, unlock, err := s.lockOutcome(ctx, twoPhaseKey(module), atStart)
+	if err != nil || conn == nil {
 		return out, err
 	}
-	defer conn.Close()
-	key := twoPhaseKey(module)
-	if atStart {
-		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
-			return out, err
-		}
-	} else {
-		var got bool
-		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&got); err != nil || !got {
-			return out, err
-		}
-	}
-	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, key) }()
+	defer unlock()
 	parts, err := listPrepared(ctx, conn, module)
 	if err != nil {
 		return out, err
 	}
-	decided := map[string]bool{}
+	byNonce := map[string][]prepared{}
+	for _, p := range parts {
+		byNonce[p.Parts.Nonce] = append(byNonce[p.Parts.Nonce], p)
+	}
 	rows, err := conn.QueryContext(ctx, `SELECT nonce FROM core.module_two_phase WHERE module_id = $1`, module)
 	if err != nil {
 		return out, err
@@ -376,40 +430,52 @@ func (s *Schemas) resolveModule(ctx context.Context, module string, atStart bool
 			rows.Close()
 			return out, err
 		}
-		decided[n] = true
+		if _, ok := byNonce[n]; !ok {
+			byNonce[n] = nil
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
-	left := map[string]bool{}
-	var errs []error
-	for _, p := range parts {
-		commit := decided[p.Parts.Nonce]
-		// Away from start an undecided part is rolled back only when it is a relink's: a
-		// merge holds the module's advisory lock shared from before it prepares until its
-		// transaction ends, so a relink part seen under the lock with no decision row
-		// belongs to a merge that ended without committing. A migration's part may still
-		// be on its way to its decision.
-		if !commit && !atStart && p.Parts.Kind != kindRelink {
-			continue
-		}
-		if err := s.finishPrepared(ctx, p.GID, p.Owner, commit); err != nil {
-			left[p.Parts.Nonce] = true
-			errs = append(errs, fmt.Errorf("%s: %w", p.GID, err))
-			continue
-		}
-		if commit {
-			out.Committed++
-		} else {
-			out.RolledBack++
-		}
+	nonces := make([]string, zero, len(byNonce))
+	for nonce := range byNonce {
+		nonces = append(nonces, nonce)
 	}
-	for n := range decided {
-		if !left[n] {
-			if _, err := conn.ExecContext(ctx, `DELETE FROM core.module_two_phase WHERE nonce = $1`, n); err != nil {
-				errs = append(errs, err)
+	sort.Strings(nonces)
+	var errs []error
+	for _, nonce := range nonces {
+		outcome, err := s.finishDecision(ctx, nonce, func(conn *sql.Conn, commit bool) error {
+			// A migration can have prepared its parts before the decision writer takes
+			// the module lock. During normal operation leave those parts to the writer.
+			var partErrs []error
+			for _, p := range byNonce[nonce] {
+				if !commit && !atStart && p.Parts.Kind == kindMig {
+					continue
+				}
+				// Foreground recovery may have finished a part since our first list.
+				var exists bool
+				if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_prepared_xacts WHERE database = current_database() AND gid = $1)`, p.GID).Scan(&exists); err != nil {
+					return errors.Join(append(partErrs, err)...)
+				}
+				if !exists {
+					continue
+				}
+				if err := finishOn(ctx, conn, p.GID, p.Owner, commit); err != nil {
+					partErrs = append(partErrs, fmt.Errorf("%s: %w", p.GID, err))
+				} else if commit {
+					out.Committed++
+				} else {
+					out.RolledBack++
+				}
 			}
+			return errors.Join(partErrs...)
+		})
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if outcome.cleanupErr != nil {
+			errs = append(errs, outcome.cleanupErr)
 		}
 	}
 	return out, errors.Join(errs...)

@@ -120,31 +120,68 @@ func TestCarryCutLoginsSavesFirst(t *testing.T) {
 }
 
 // A restore that fails keeps the list on the job and tells the admin; the scheduled
-// retry turns the logins back on and clears it.
+// retry turns the logins back on and then starts the core.
 func TestCarryLoginsRestoreFailureIsRetried(t *testing.T) {
-	c, db, job, _ := carryLoginJob(t, func(db *fakeCarryDB) {
+	c, db, job, order := carryLoginJob(t, func(db *fakeCarryDB) {
 		db.restoreErr, db.restoreFails = errors.New("psql: connection refused"), 1
 	})
 	if job.Status != "completed" || strings.Join(job.LockedRoles, ",") != "mod_a_1234,mod_b_5678" || !strings.Contains(job.Error, "logins") {
 		t.Fatalf("%+v", job)
 	}
-	if len(db.locked) != 2 || !c.restarts.Load() {
-		t.Fatalf("locked %v restarts %v", db.locked, c.restarts.Load())
+	if len(db.locked) != 2 || !job.Restart || !c.restarts.Load() || containsStep(order, "restart:core-1") {
+		t.Fatalf("job %+v locked %v order %v", job, db.locked, order)
 	}
 	notices, _ := c.Outbox.List()
 	if len(notices) != 1 || notices[0].Subject != "Saved work is back, but needs attention" || !strings.Contains(notices[0].Body, "logins") {
 		t.Fatalf("%+v", notices)
 	}
+	*db.order = nil
 	if err := c.RetryRestarts(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := c.Job(carryTestSet, job.ID)
-	if len(got.LockedRoles) != 0 || len(db.locked) != 0 {
+	if len(got.LockedRoles) != 0 || len(db.locked) != 0 || got.Restart {
 		t.Fatalf("%+v locked %v", got, db.locked)
 	}
+	order = *db.order
+	if carryStepAt(t, order, "restart:core-1") <= carryStepAt(t, order, "logins-on") || db.restores != 2 {
+		t.Fatalf("order %v, login restore attempts %d", order, db.restores)
+	}
 	notices, _ = c.Outbox.List()
-	if len(notices) != 2 || notices[1].Subject != "Database logins are back on" {
+	if len(notices) != 3 || notices[1].Subject != "Database logins are back on" || notices[2].Subject != "Togavsu is running again" {
 		t.Fatalf("%+v", notices)
+	}
+}
+
+func TestCarryRecoverKeepsRestartDutyUntilLoginsRestored(t *testing.T) {
+	c, db, rt, order := testCarryover(t)
+	job := CarryJob{
+		ID: "job-20261211T020000Z-0000000000000001", SetID: carryTestSet, Status: "running",
+		Items: []string{"pending"}, Stopped: []string{"core-1"}, LockedRoles: []string{"mod_a_1234"},
+	}
+	rt.states = map[string]string{"core-1": "exited"}
+	db.locked = map[string]bool{"mod_a_1234": true}
+	db.commits = map[string]bool{job.ID: true}
+	db.restoreErr, db.restoreFails = errors.New("database unavailable"), 1
+	if err := c.Store.PutJob(carryTestSet, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Recover(t.Context()); !errors.Is(err, db.restoreErr) {
+		t.Fatalf("recover: %v", err)
+	}
+	got, err := c.Job(carryTestSet, job.ID)
+	if err != nil || got.Status != "completed" || !got.Restart || len(got.LockedRoles) != 1 ||
+		containsStep(*order, "restart:core-1") || !c.restarts.Load() {
+		t.Fatalf("job %+v, order %v, err %v", got, *order, err)
+	}
+	*order = nil
+	if err := c.RetryRestarts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, err = c.Job(carryTestSet, job.ID)
+	if err != nil || got.Restart || len(got.LockedRoles) != 0 || len(db.locked) != 0 ||
+		carryStepAt(t, *order, "logins-on") >= carryStepAt(t, *order, "restart:core-1") {
+		t.Fatalf("job %+v, locked %v, order %v, err %v", got, db.locked, *order, err)
 	}
 }
 
