@@ -45,6 +45,12 @@ func runEditBrowser(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	mux := h.Routes()
+	mux.HandleFunc("GET /ui/static/app.css", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "../../web/static/app.css")
+	})
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
 	// The page links the practice stylesheet; the core serves it, so a stub stands in.
 	mux.HandleFunc("GET /practice/static/practice.css", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/css")
@@ -76,6 +82,9 @@ func runEditBrowser(t *testing.T, mode string) {
 		mux.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
+	// Use a fresh connection for fault injection. Chromium can transparently
+	// reconnect on a reused socket before the test observes the disconnect.
+	srv.Config.SetKeepAlivesEnabled(false)
 	f := e.create(e.staff, "Browser test.docx", e.matter, e.doc(Command{ID: "text.insert", Parameters: map[string]any{"text": "Synthetic browser document."}}), false)
 
 	_, here, _, _ := runtime.Caller(0)

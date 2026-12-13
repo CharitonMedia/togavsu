@@ -22,8 +22,9 @@ const browser = await puppeteer.launch({
   args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--window-size=1400,1000"],
   defaultViewport: { width: 1400, height: 1000 },
 });
+let page;
 try {
-  const page = await browser.newPage();
+  page = await browser.newPage();
   await page.setExtraHTTPHeaders({ "X-Test-User": user });
   page.on("console", (m) => { if (m.type() === "error") out.console.push(m.text()); });
   page.on("pageerror", (e) => out.console.push(String(e)));
@@ -61,7 +62,8 @@ try {
   await page.keyboard.press("KeyS");
   await page.keyboard.up("Control");
   if (mode === "before") {
-    await page.waitForFunction(() => document.getElementById("state").textContent === "Save unconfirmed");
+    await until(async () => await page.$eval("#state", e => e.textContent) === "Save unconfirmed", 30000, "the unconfirmed warning");
+    if (shots) await page.screenshot({ path: path.join(shots, "edit-before-unconfirmed.png") });
     let cancelled = false;
     page.once("dialog", async dialog => {
       cancelled = dialog.message().includes("Leave the editor?");
@@ -70,7 +72,8 @@ try {
     await page.click("#close");
     if (!cancelled) throw Error("No leave warning");
     await page.click("#versions");
-    await page.waitForFunction(() => document.querySelector("#history-list li")?.textContent.startsWith("Version 1 "));
+    await until(async () => await page.$eval("#history-list", el => el.textContent.startsWith("Version 1 ")), 10000, "version 1 in history");
+    if (shots) await page.screenshot({ path: path.join(shots, "edit-" + mode + "-history.png") });
     await page.click("#hide-history");
     // Save the still-open draft without retyping. Go reads version 2 back
     // and checks for the exact words entered before the dropped request.
@@ -85,18 +88,20 @@ try {
     await page.keyboard.up("Control");
   }
   if (mode === "drop") {
-    await page.waitForFunction(() => document.getElementById("state").textContent === "Save unconfirmed");
+    await until(async () => await page.$eval("#state", e => e.textContent) === "Save unconfirmed", 30000, "the unconfirmed warning");
     await page.click("#versions");
-    await page.waitForFunction(() => document.querySelector("#history-list li")?.textContent.startsWith("Version 2 "));
+    await until(async () => await page.$eval("#history-list", el => el.textContent.startsWith("Version 2 ")), 10000, "version 2 in history");
+    if (shots) await page.screenshot({ path: path.join(shots, "edit-" + mode + "-history.png") });
     await page.click("#hide-history");
     if (!await frame.evaluate(el => el.isConnected && !el.hidden && !!el.contentWindow)) throw Error("Draft closed");
-    await frame.focus();
+    const draftBox = await frame.boundingBox();
+    await page.mouse.click(draftBox.x + draftBox.width / 2, draftBox.y + draftBox.height / 3);
   } else {
     await until(async () => /^Saved as version/.test(await page.$eval("#state", (e) => e.textContent)), 30000, "the save");
   }
   out.state = await page.$eval("#state", (e) => e.textContent);
   out.saved = true;
-  if (shots) await page.screenshot({ path: path.join(shots, "edit-saved.png") });
+  if (shots) await page.screenshot({ path: path.join(shots, "edit-" + mode + "-result.png") });
   // New Pleading from Tell me, as a person opens it: the wrapper fills it from the matter.
   await page.keyboard.down("Alt");
   await page.keyboard.press("KeyQ");
@@ -114,6 +119,7 @@ try {
   out.violations = await page.evaluate(() => window.__csp || []);
 } catch (e) {
   out.error = String(e && e.message || e);
+  if (page) out.error += await page.evaluate(() => ["state","history-status","history-list","message"].map(id => document.getElementById(id)?.textContent).join(" / ")).catch(() => "");
 } finally {
   await browser.close();
 }

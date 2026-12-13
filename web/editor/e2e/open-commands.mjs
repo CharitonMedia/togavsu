@@ -51,7 +51,7 @@ const sandbox = {
       } catch (_) { this.onerror(); }
     }
   },
-  AbortController,
+  Blob, AbortController,
   setInterval: fn => { listeners.renew = fn; },
   setTimeout: fn => { listeners.deadline = fn; return 1; },
   clearTimeout: () => { delete listeners.deadline; },
@@ -99,7 +99,7 @@ for (const [reply, expected] of [
 let finish;
 const versions = [];
 sandbox.fetch = async (_, options) => {
-  versions.push(options.body.byteLength);
+  versions.push(options.body.size);
   if (versions.length === 1) await new Promise(resolve => { finish = resolve; });
   return new Response(JSON.stringify({number: versions.length + 3}), {status: 201});
 };
@@ -166,15 +166,15 @@ if (elements.message.textContent !== warning) throw Error("Stale renewal hid loc
 sandbox.confirm = () => true;
 const sent = [];
 sandbox.fetch = async (_, opts) => {
-  sent.push(opts.body.byteLength);
+  sent.push(opts.body.size);
   if (sent.length === 1) await new Promise(resolve => { finish = resolve; });
   return new Response('{"number":7}', {status: 201});
 };
 for (let i = 10; i <= 15; i++) send({type: "wordcraft:save", bytes: new ArrayBuffer(i)});
-if (!elements.message.textContent.includes("not queued")) throw Error("Missing queue limit warning");
+if (!elements.frame.inert) throw Error("Input remained enabled while queued");
 finish();
 await new Promise(r => setImmediate(r));
-if (sent.join() !== "10,11" || elements.state.textContent !== "Unsaved changes") throw Error("Unbounded save queue");
+if (sent.join() !== "10,11,12,13,14,15" || elements.frame.inert) throw Error("Lost explicit saves or blocked editor");
 
 let pendingCalls = 0;
 sandbox.fetch = () => { pendingCalls++; return new Promise(() => {}); };
@@ -196,3 +196,14 @@ sandbox.confirm = () => true;
 send({type: "wordcraft:save", bytes: new ArrayBuffer(14)});
 await new Promise(r => setImmediate(r));
 if (pendingCalls !== 2 || elements.state.textContent !== "Saved as version 8") throw Error("Explicit retry blocked");
+
+sandbox.fetch = async () => { throw Error("lost reply"); };
+send({type: "wordcraft:save", bytes: new ArrayBuffer(15)});
+await new Promise(r => setImmediate(r));
+let refused = 0;
+sandbox.fetch = async () => { refused++; return new Response("{}", {status:409}); };
+send({type: "wordcraft:save", bytes: new ArrayBuffer(16)});
+await new Promise(r => setImmediate(r));
+sandbox.confirm = () => false;
+send({type: "wordcraft:save", bytes: new ArrayBuffer(17)});
+if (refused !== 1 || !elements.message.textContent.includes("earlier save is unconfirmed")) throw Error("Refusal erased previous uncertainty");

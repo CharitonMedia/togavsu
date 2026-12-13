@@ -21,9 +21,18 @@
   var saving = false, queued = [], saveIssue = "", overflow = false, generation = 0;
   var RENEW_MS = 60 * 1000;
 
-  var saveNotice = "", lockNotice = "";
+  var saveNotice = "", lockNotice = "", uncertain = false;
+  function updateQueue() {
+    // Stop further input at the source while a second snapshot waits.
+    // Messages already posted by the editor still run in order.
+    frame.inert = queued.length > 0;
+    show("");
+  }
   function show(text) {
-    message.textContent = [saveNotice, lockNotice, text].filter(Boolean).join(" ");
+    message.textContent = [saveNotice,
+      uncertain && saveIssue !== "Save unconfirmed" ? "An earlier save is unconfirmed. Please check version history before saving again." : "",
+      frame.inert ? "Saving versions in order. Editing resumes when the waiting save starts." : "",
+      lockNotice, text].filter(Boolean).join(" ");
     message.hidden = !message.textContent;
   }
   function reportSave(text) { saveNotice = text; show(""); }
@@ -75,16 +84,12 @@
       show("The first request is still pending. This save was not sent. Keep your draft open.");
       return;
     }
-    if (saveIssue === "Save unconfirmed" &&
+    if (uncertain &&
         !confirm("The previous save may have created a version. Check version history first. Save another version?")) return;
-    if (saving && queued.length) {
-      overflow = true;
-      show("One save is already waiting. Your latest changes were not queued. Save them again after it finishes.");
-      return;
-    }
     dirty = false;
     overflow = false;
-    queued.push({name: name, bytes: m.bytes});
+    queued.push({name: name, bytes: new Blob([m.bytes], {type: "application/octet-stream"})});
+    if (saving) updateQueue();
     if (!saving) saveNext();
   }
 
@@ -98,6 +103,7 @@
 
   function saveNext() {
     var m = queued.shift();
+    updateQueue();
     saving = true;
     saveIssue = "";
     reportSave(overflow ? "Your latest changes were not queued. Save them again when this save finishes." : "");
@@ -107,6 +113,7 @@
     var deadline, attempt = ++generation;
     function unconfirmed(pending) {
       if (generation !== attempt) return;
+      uncertain = true;
       saveIssue = "Save unconfirmed";
       setState(saveIssue, "dirty");
       if (stopWaiting) stopWaiting.hidden = !pending;
@@ -115,6 +122,7 @@
         "Togavsu may have saved a new version. Keep the editor open and check version history before saving again." +
         (queued.length ? " Later saves were stopped. Your latest changes remain open." : ""));
       queued.length = 0;
+      updateQueue();
       // Only the terminal XHR event releases the write slot.
     }
     new Promise(function (resolve, reject) {
@@ -150,6 +158,7 @@
         return;
       }
       if (res.status !== 201 || !body || !Number.isSafeInteger(body.number) || body.number < 1) throw new Error();
+      uncertain = false;
       saveIssue = "";
       reportSave(overflow ? "Your latest changes were not saved. Save them again." : "");
       setState((dirty || overflow) ? "Unsaved changes" : "Saved as version " + body.number, (dirty || overflow) ? "dirty" : "");
@@ -164,6 +173,7 @@
       // Never create another version automatically after an uncertain outcome.
       // The user can submit the current document again after checking history.
       queued.length = 0;
+      updateQueue();
       reportSave(saveNotice + " Later saves were stopped. Your latest changes remain open.");
     });
   }
