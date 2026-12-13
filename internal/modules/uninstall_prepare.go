@@ -12,9 +12,15 @@ import (
 )
 
 const (
-	moduleDrainTimeout    = 3 * time.Minute
-	moduleRecoveryTimeout = 30 * time.Second
+	// A committed disable may still need to lock the login and stop its container.
+	pendingDisable = "disable-pending"
+	// An unconfirmed drain remains fenced from delete-data across restarts.
+	unconfirmedDisable = "disable-unconfirmed"
 )
+
+// These are fixed lifecycle safeguards, documented in the backup format.
+func moduleDrainTimeout() time.Duration    { return 3 * time.Minute }
+func moduleRecoveryTimeout() time.Duration { return 30 * time.Second }
 
 // A reversible preparation must be durable before asking a module to drain or
 // touching its login/container. A stop phase is recorded only after a confirmed
@@ -31,9 +37,9 @@ func (s *Service) setPreparation(ctx context.Context, id, state string) error {
 	return err
 }
 
-// drainForDelete asks the installed module to acknowledge its write hold before
-// the database sessions or container can be stopped.
-func (s *Service) drainForDelete(ctx context.Context, id, op string) error {
+// drainForStop asks the installed module to acknowledge its write hold before
+// the database sessions or container are stopped.
+func (s *Service) drainForStop(ctx context.Context, id, op string) error {
 	targets := []string{id}
 	results, err := s.Quiesce(ctx, QuiesceActionQuiesce, op, targets)
 	if err != nil {
@@ -61,8 +67,22 @@ func (s *Service) resumePreparation(ctx context.Context, id, op string) error {
 // must verify restore holds and deployment identity before starting a stopped
 // container. In the pause phase there was no stop or login lock to undo.
 func (s *Service) recoverPreparation(ctx context.Context, r modRow, state string) error {
-	if state == "" {
+	if state == "" || state == unconfirmedDisable {
 		return nil
+	}
+	if state == pendingDisable {
+		if r.Enabled || r.Status != StatusDisabled {
+			return errors.New("invalid pending disable state")
+		}
+		lockErr := s.schemas.Lock(ctx, r.ID)
+		var stopErr error
+		if s.d.Runtime != nil {
+			stopErr = s.d.Runtime.Stop(ctx, r.ID)
+		}
+		if err := errors.Join(lockErr, stopErr); err != nil {
+			return err
+		}
+		return s.setPreparation(ctx, r.ID, unconfirmedDisable)
 	}
 	if !r.Enabled || r.Status != StatusInstalled {
 		return s.setPreparation(ctx, r.ID, "")
@@ -104,10 +124,10 @@ func (s *Service) recoverPreparation(ctx context.Context, r modRow, state string
 // recoverPreparedUninstall is also called immediately after a failed request. A
 // failure leaves the durable marker for the next background reconciliation.
 func (s *Service) recoverPreparedUninstall(ctx context.Context, r modRow) error {
-	ctx, cancel := context.WithTimeout(ctx, moduleRecoveryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, moduleRecoveryTimeout())
 	defer cancel()
 	state, err := s.preparation(ctx, r.ID)
-	if err != nil || state == "" {
+	if err != nil || state == "" || state == unconfirmedDisable {
 		return err
 	}
 	if l, ok := s.d.Runtime.(Leaser); ok {
@@ -139,7 +159,7 @@ func (s *Service) recoverPreparedUninstall(ctx context.Context, r modRow) error 
 func (s *Service) RecoverPreparedUninstalls(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id FROM core.modules WHERE uninstall_prepare <> '' ORDER BY id`)
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id FROM core.modules WHERE uninstall_prepare <> '' AND uninstall_prepare <> $1 ORDER BY id`, unconfirmedDisable)
 	if err != nil {
 		return err
 	}
@@ -173,7 +193,7 @@ func (s *Service) RecoverPreparedUninstalls(ctx context.Context) error {
 // the module between the drain and the stop. Its caller releases the lease before
 // calling the supervisor's full-backup operation or running the returned undo.
 func (s *Service) prepareEnabledDelete(ctx context.Context, r modRow) (func(), error) {
-	ctx, cancel := context.WithTimeout(ctx, moduleDrainTimeout)
+	ctx, cancel := context.WithTimeout(ctx, moduleDrainTimeout())
 	defer cancel()
 	id, err := domain.NewID()
 	if err != nil {
@@ -188,7 +208,7 @@ func (s *Service) prepareEnabledDelete(ctx context.Context, r modRow) (func(), e
 		if err := s.recoverPreparedUninstall(recoveryCtx, r); err != nil {
 			log.Printf("modules: recover interrupted uninstall of %s: %v", r.ID, err)
 			body := "An uninstall of the module " + r.ID + " stopped before it deleted anything, and Togavsu couldn't put the module back as it was: " + err.Error() + ". Its recovery intent is saved; it will retry after the running maintenance ends."
-			noticeCtx, cancel := context.WithTimeout(recoveryCtx, moduleRecoveryTimeout)
+			noticeCtx, cancel := context.WithTimeout(recoveryCtx, moduleRecoveryTimeout())
 			defer cancel()
 			if err := s.tellAdmins(noticeCtx, r.ID, "Module "+r.ID+" needs a hand after a stopped uninstall", body); err != nil {
 				log.Printf("modules: email the admins about %s: %v", r.ID, err)
@@ -196,7 +216,7 @@ func (s *Service) prepareEnabledDelete(ctx context.Context, r modRow) (func(), e
 		}
 	}
 	if s.keepsData(ctx, r) {
-		if err := s.drainForDelete(ctx, r.ID, op); err != nil {
+		if err := s.drainForStop(ctx, r.ID, op); err != nil {
 			return undo, err
 		}
 	}

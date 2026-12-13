@@ -1599,3 +1599,66 @@ func preparedModuleEngine() (*DockerRuntime, *fakeEngine, *fakeContainer) {
 	rt.BaseURL = "http://docker.invalid"
 	return rt, engine, c
 }
+
+type lostModuleStopReply struct {
+	next http.RoundTripper
+	lost bool
+}
+
+func (f *lostModuleStopReply) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := f.next.RoundTrip(r)
+	if err == nil && !f.lost && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/m1/stop") {
+		f.lost = true
+		_ = resp.Body.Close()
+		return nil, io.ErrUnexpectedEOF
+	}
+	return resp, err
+}
+
+func TestFreezeModulesReconcilesALostStopAcknowledgement(t *testing.T) {
+	for _, failStart := range []bool{false, true} {
+		name := "starts immediately"
+		if failStart {
+			name = "restarts from durable marker"
+		}
+		t.Run(name, func(t *testing.T) {
+			rt, engine, c := preparedModuleEngine()
+			c.state, c.failStart = "restarting", failStart
+			rt.Client.Transport = &lostModuleStopReply{next: rt.Client.Transport}
+			if _, err := rt.FreezeModules(t.Context(), []string{"matter-clock"}); !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("backup did not report the lost stop reply: %v", err)
+			}
+			if failStart {
+				helpers := helpersOf(engine)
+				if c.state != "exited" || len(helpers) != 1 || helpers[0].labels[helperRestart] != c.id {
+					t.Fatalf("lost restart intent: state=%s markers=%v", c.state, helpers)
+				}
+				c.failStart = false
+				if err := rt.RecoverModuleData(t.Context(), keepNone); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.state != "running" || len(helpersOf(engine)) != 0 {
+				t.Fatalf("state=%s markers=%d", c.state, len(helpersOf(engine)))
+			}
+		})
+	}
+}
+
+func TestIntentionalStopRetiresBackupRestartMarker(t *testing.T) {
+	rt, engine, c := preparedModuleEngine()
+	c.state, c.lateStop, c.failStart = "restarting", true, true
+	if _, err := rt.FreezeModules(t.Context(), []string{"matter-clock"}); err == nil || len(helpersOf(engine)) != 1 {
+		t.Fatalf("ambiguous freeze stop: %v", err)
+	}
+	c.failStart = false
+	if err := rt.StopModule(t.Context(), "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.RecoverModuleData(t.Context(), keepNone); err != nil {
+		t.Fatal(err)
+	}
+	if c.state != "exited" || len(helpersOf(engine)) != 0 {
+		t.Fatalf("intentional stop was lost: state=%s markers=%d", c.state, len(helpersOf(engine)))
+	}
+}

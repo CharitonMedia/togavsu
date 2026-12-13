@@ -1298,6 +1298,15 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 	if r.Status != StatusDisabled && r.Status != StatusInstalled {
 		return View{}, domain.Conflict("module " + id + " isn't installed")
 	}
+	state, err := s.preparation(ctx, id)
+	if err != nil {
+		return View{}, err
+	}
+	if state == pendingDisable {
+		if err := s.recoverPreparedUninstall(ctx, r); err != nil {
+			return View{}, domain.Conflict("the previous disable is still being recovered: " + err.Error())
+		}
+	}
 	pkg, err := s.loadPackage(ctx, r.PackageID)
 	if err != nil {
 		return View{}, err
@@ -1365,22 +1374,7 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	} else if d != "" {
 		return View{}, domain.Conflict("module " + id + " replaces " + d + "; switch " + d + " back to the core first")
 	}
-	// A data-bearing module must drain before it is stopped, otherwise a later
-	// backup of the disabled module could be treated as complete after a torn write.
-	// The same durable preparation used by delete-data uninstall lets recovery
-	// put an enabled module back if the core exits before this disable commits.
-	if err := s.recoverPreparedUninstall(ctx, r); err != nil {
-		return View{}, domain.Conflict("the previous module stop is still being recovered: " + err.Error())
-	}
-	prepared, committed := false, false
-	var undo func()
-	defer func() {
-		if !committed && undo != nil {
-			undo()
-		}
-	}()
-	// Keep the lease across the drain, stop and commit. A restore between
-	// those steps could replace the module record or restart its container.
+	// Serialize the drain, disable and stop against backups and restores.
 	ctx, release, err := s.leaseWhenFree(ctx, id)
 	if err != nil {
 		return View{}, err
@@ -1393,19 +1387,40 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	if current != r {
 		return View{}, domain.Conflict("the module changed while waiting to stop it; try again")
 	}
-	if r.Enabled && s.keepsData(ctx, r) {
-		undo, err = s.prepareEnabledDelete(ctx, r)
-		if err != nil {
-			return View{}, domain.Conflict("the module could not be confirmed stopped: " + err.Error())
-		}
-		prepared = true
-		r.DataQuietSince = s.now().UnixMicro()
+	state, err := s.preparation(ctx, id)
+	if err != nil {
+		return View{}, err
 	}
-	if !r.Enabled && s.keepsData(ctx, r) && r.DataQuietSince == int64(zero) {
-		return View{}, domain.Conflict("the previous stop did not establish a quiet point; enable the module and disable it again")
+	data := s.keepsData(ctx, r) || state == pendingDisable || state == unconfirmedDisable
+	quiet := !data || (!r.Enabled && r.DataQuietSince != int64(zero) && state == "")
+	// An earlier preparation can leave a hold or a stopped container.
+	// Preserve that intent until disable commits, and treat its drain as unknown.
+	if r.Enabled && data && (state == "" || state == unconfirmedDisable) {
+		hold, err := domain.NewID()
+		if err != nil {
+			return View{}, err
+		}
+		op := "disable-" + string(hold)
+		if err := s.setPreparation(ctx, id, "pause:"+op); err != nil {
+			return View{}, err
+		}
+		drainCtx, cancel := context.WithTimeout(ctx, moduleDrainTimeout())
+		drainErr := s.drainForStop(drainCtx, id, op)
+		cancel()
+		quiet = drainErr == nil
+		if drainErr != nil {
+			log.Printf("modules: disable %s: drain unconfirmed: %v", id, drainErr)
+		}
+	}
+	// Revoke access and persist the fence before stopping the container or
+	// locking its login. A canceled request or crash leaves a safe retry.
+	if data {
+		r.DataQuietSince = int64(zero)
 	}
 	token := r.TokenID
 	r.Status, r.Enabled, r.TokenID, r.TokenSecret = StatusDisabled, false, "", ""
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), moduleRecoveryTimeout())
+	defer cancel()
 	if err := s.commit(ctx, func(ctx context.Context) error {
 		if token != "" {
 			if err := s.d.Tokens.RevokeModuleToken(ctx, p, token); err != nil && !isNotFound(err) {
@@ -1415,8 +1430,8 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 		if err := s.saveRow(ctx, r); err != nil {
 			return err
 		}
-		if prepared {
-			if err := s.setPreparation(ctx, id, ""); err != nil {
+		if data {
+			if err := s.setPreparation(ctx, id, pendingDisable); err != nil {
 				return err
 			}
 		}
@@ -1427,25 +1442,28 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	}); err != nil {
 		return View{}, err
 	}
-	committed = true
+	// Try both fences even if one fails. Lock first so no new database
+	// sessions can outlive an ambiguous container stop.
+	lockErr := s.schemas.Lock(ctx, id)
 	errs := s.bringDown(ctx, id, false)
 	if len(errs) > 0 {
 		log.Printf("modules: disable %s: %s", id, strings.Join(errs, "; "))
 	}
-	// Lock the login so the stopped module can't write; Enable unlocks it with a new
-	// password. From here a backup holds all of the module's data (Delete data, PRD 9.9),
-	// unless the container didn't stop: then it may still write its data folder, so
-	// no earlier backup can stand in for one taken at delete time.
-	if prepared {
-		// The login and container are already stopped, and the quiet point and
-		// disabled state were saved together.
-	} else if err := s.schemas.Lock(ctx, id); err != nil {
-		log.Printf("modules: disable %s: lock login: %v", id, err)
-	} else if containerFailed(errs) {
-		log.Printf("modules: disable %s: the container may still be running; a delete takes a new backup", id)
-	} else {
-		r.DataQuietSince = s.now().UnixMicro()
-		if err := s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) }); err != nil {
+	if lockErr != nil {
+		log.Printf("modules: disable %s: lock login: %v", id, lockErr)
+	}
+	if lockErr == nil && !containerFailed(errs) {
+		if quiet {
+			r.DataQuietSince = s.now().UnixMicro()
+			if err := s.commit(ctx, func(ctx context.Context) error {
+				if err := s.saveRow(ctx, r); err != nil {
+					return err
+				}
+				return s.setPreparation(ctx, id, "")
+			}); err != nil {
+				return View{}, err
+			}
+		} else if err := s.setPreparation(ctx, id, unconfirmedDisable); err != nil {
 			return View{}, err
 		}
 	}
@@ -1453,6 +1471,9 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 		// Disabled reports a stopped module; one whose container may still run and
 		// write its files isn't, so the admin hears it and can disable it again.
 		return View{}, domain.Conflict("module " + id + " is disabled, but its container couldn't be confirmed stopped, so it may still be running. Disable it again")
+	}
+	if data && lockErr != nil {
+		return View{}, domain.Conflict("module " + id + " is disabled, but its database login couldn't be confirmed locked. Disable it again")
 	}
 	return s.Get(ctx, p, id)
 }
@@ -2032,6 +2053,17 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	if err := s.recoverPreparedUninstall(ctx, r); err != nil {
 		return View{}, domain.Conflict("the previous uninstall's recovery is still pending: " + err.Error())
 	}
+	preparation, err := s.preparation(ctx, id)
+	if err != nil {
+		return View{}, err
+	}
+	if in.Data == "delete" && preparation == unconfirmedDisable {
+		next := "disable it again with a working quiesce endpoint"
+		if !r.Enabled {
+			next = "enable the module and disable it again with a working quiesce endpoint"
+		}
+		return View{}, domain.Conflict("the module's writes have not been confirmed stopped; " + next + " before deleting its data")
+	}
 	backup := ""
 	var checked Backup
 	named := false
@@ -2139,6 +2171,9 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		if err := s.saveRow(ctx, r); err != nil {
 			return err
 		}
+		if preparation == unconfirmedDisable && in.Data == "keep" {
+			return nil
+		}
 		return s.setPreparation(ctx, r.ID, "")
 	}); err != nil {
 		return View{}, err
@@ -2192,7 +2227,10 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			r.SchemaState, r.DataQuietSince = "dropped", int64(zero)
 		} else {
 			err = s.schemas.Lock(ctx, id)
-			r.SchemaState, r.DataQuietSince = "locked", s.now().UnixMicro()
+			r.SchemaState = "locked"
+			if preparation != unconfirmedDisable {
+				r.DataQuietSince = s.now().UnixMicro()
+			}
 		}
 		if err != nil {
 			return View{}, err

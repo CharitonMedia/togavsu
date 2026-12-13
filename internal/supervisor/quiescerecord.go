@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,8 +22,11 @@ type quiesceEntry struct {
 	Backup string    `json:"backup"`
 	Module string    `json:"module"`
 	Since  time.Time `json:"since"`
-	// Mailed is set once the admins have been told the module hasn't woken.
-	Mailed bool `json:"mailed,omitempty"`
+	// Older supervisors used Mailed for either notice. Honor it for the pause
+	// notice, but still allow an alert about a module that cannot save.
+	Mailed       bool `json:"mailed,omitempty"`
+	PauseMailed  bool `json:"pause_mailed,omitempty"`
+	ResumeMailed bool `json:"resume_mailed,omitempty"`
 }
 
 func (s *Store) quiesceRecordPath() string {
@@ -158,21 +162,34 @@ func (s *Store) moveQuiesce(from, to, module string) error {
 	return err
 }
 
-// markMailed notes that the admins were told module hasn't woken after backup, so a
-// restarted supervisor doesn't tell them again. It reports whether they had been
-// told already.
-func (s *Store) markMailed(backup, module string) (bool, error) {
-	already := false
-	err := s.changeQuiesceRecord(func(entries []quiesceEntry) []quiesceEntry {
-		for i := range entries {
-			if entries[i].Backup == backup && entries[i].Module == module {
-				already = entries[i].Mailed
-				entries[i].Mailed = true
-			}
+// notifyQuiesce queues a notice before recording delivery. The record lock
+// serializes recovery and backup cleanup so they cannot both queue the same notice.
+func (s *Store) notifyQuiesce(ctx context.Context, hold, module, subject, body string, resume bool) error {
+	s.quiesceGate.rec.Lock()
+	defer s.quiesceGate.rec.Unlock()
+	entries, err := s.readQuiesceRecord()
+	if err != nil {
+		return err
+	}
+	for i := range entries {
+		e := &entries[i]
+		if e.Backup != hold || e.Module != module {
+			continue
 		}
-		return entries
-	})
-	return already, err
+		sent := &e.PauseMailed
+		if resume {
+			sent = &e.ResumeMailed
+		}
+		if *sent || (!resume && e.Mailed) {
+			return nil
+		}
+		if err := s.Outbox.Notify(ctx, subject, body); err != nil {
+			return err
+		}
+		*sent = true
+		return s.writeQuiesceRecord(entries)
+	}
+	return nil
 }
 
 // quiescedEntries returns the record's entries for backup, keyed by module.

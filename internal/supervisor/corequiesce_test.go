@@ -144,12 +144,23 @@ func TestBackupQuiescesModulesBeforeThePauseAndResumesAfter(t *testing.T) {
 	resumedAfterThaw := func() bool {
 		got := events()
 		thaw := slices.Index(got, "thaw")
-		return thaw >= 0 && slices.Contains(got[thaw+1:], "resume:docs") && slices.Contains(got[thaw+1:], "resume:intake")
+		if thaw < 0 {
+			return false
+		}
+		woke := map[string]bool{}
+		for _, event := range got[thaw+1:] {
+			if names, ok := strings.CutPrefix(event, "resume:"); ok {
+				for _, m := range strings.Split(names, ",") {
+					woke[m] = true
+				}
+			}
+		}
+		return woke["docs"] && woke["intake"]
 	}
 	waitFor(t, "both post-thaw resumes", resumedAfterThaw)
 	got := events()
 	freeze := slices.Index(got, "freeze:docs,intake")
-	if freeze < 0 || len(got) != freeze+7 || strings.Join(got[freeze:freeze+5], "|") != "freeze:docs,intake|dump|export:docs|export:intake|thaw" {
+	if freeze < 0 || len(got) < freeze+6 || strings.Join(got[freeze:freeze+5], "|") != "freeze:docs,intake|dump|export:docs|export:intake|thaw" {
 		t.Fatalf("events %v", got)
 	}
 	for _, m := range []string{"docs", "intake"} {
@@ -1175,5 +1186,164 @@ func TestCompetingRestoreCancelsBothPauseWaves(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("module was paused again after cancellation: %v", pauses)
+	}
+}
+
+type quiesceFunc func(context.Context, string, string, []string) ([]QuiesceResult, error)
+
+func (f quiesceFunc) Quiesce(ctx context.Context, action, hold string, mods []string) ([]QuiesceResult, error) {
+	return f(ctx, action, hold, mods)
+}
+
+func TestCopyWaveReleasesRespondersWhileAnotherModuleDrains(t *testing.T) {
+	store := testStore(t)
+	store.pauseLimit = 30 * time.Second
+	firstReleased := make(chan struct{})
+	slowCopyStarted := make(chan struct{})
+	fastCopyReleased := make(chan struct{})
+	finishSlowCopy := make(chan struct{})
+	var mu sync.Mutex
+	holding := map[string]string{}
+	resumed := map[string]bool{}
+	store.Quiesce = quiesceFunc(func(ctx context.Context, action, hold string, mods []string) ([]QuiesceResult, error) {
+		m := mods[0]
+		key := m + "/" + hold
+		if action == resumeAction {
+			mu.Lock()
+			if !resumed[key] {
+				switch key {
+				case "quick/bk":
+					close(firstReleased)
+				case "quick/bk:copy":
+					close(fastCopyReleased)
+				}
+			}
+			resumed[key] = true
+			if holding[m] == hold {
+				delete(holding, m)
+			}
+			mu.Unlock()
+			return []QuiesceResult{{Module: m, State: "resumed"}}, nil
+		}
+		if m == "slow" {
+			wait := firstReleased
+			if hold == "bk:copy" {
+				close(slowCopyStarted)
+				wait = finishSlowCopy
+			}
+			select {
+			case <-wait:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if _, ok := store.quiescedEntries(hold)[m]; !ok {
+			t.Errorf("pause sent without durable intent: %s", key)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if resumed[key] || holding[m] != "" {
+			t.Errorf("nonunique or overlapping hold: %s (already holding %s)", key, holding[m])
+		}
+		holding[m] = hold
+		return []QuiesceResult{{Module: m, State: quiesceQuiet}}, nil
+	})
+
+	type result struct {
+		notQuiet map[string]string
+		holds    map[string][]string
+	}
+	done := make(chan result, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	go func() {
+		notQuiet, holds := store.quiesceModules(ctx, "bk", []string{"quick", "slow"})
+		done <- result{notQuiet, holds}
+	}()
+	select {
+	case <-slowCopyStarted:
+	case <-ctx.Done():
+		t.Fatal("second wave never started")
+	}
+	select {
+	case <-fastCopyReleased:
+	case <-ctx.Done():
+		t.Fatal("quick responder was held throughout the slow second pause")
+	}
+	mu.Lock()
+	if len(holding) != 0 || !resumed["slow/bk"] {
+		t.Errorf("modules still holding during second wave: %v", holding)
+	}
+	mu.Unlock()
+	close(finishSlowCopy)
+	var r result
+	select {
+	case r = <-done:
+	case <-ctx.Done():
+		t.Fatal("copy wave did not finish after its last reply")
+	}
+	if !strings.Contains(r.notQuiet["quick"], "released") || r.notQuiet["slow"] != "" {
+		t.Fatalf("wrong copy status after release: %v", r.notQuiet)
+	}
+	for hold, mods := range r.holds {
+		store.resumeUntilDone(ctx, hold, mods)
+	}
+	if _, err := os.Stat(store.quiesceRecordPath()); !os.IsNotExist(err) {
+		t.Fatalf("resume did not clear the recovery record: %v", err)
+	}
+}
+
+func TestPauseAndFailedResumeNoticesAreIndependentAcrossRestart(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		name := "new record"
+		if legacy {
+			name = "legacy mailed flag"
+		}
+		t.Run(name, func(t *testing.T) {
+			store := testStore(t)
+			store.Outbox = OpenOutbox(filepath.Join(t.TempDir(), MailOutboxFile))
+			store.pauseLimit = 10 * time.Millisecond
+			q := &fakeQuiesce{hang: map[string]bool{"notes": true}}
+			store.Quiesce = q
+			if legacy {
+				if err := os.WriteFile(store.quiesceRecordPath(), []byte(`[{"backup":"bk","module":"notes","mailed":true}]`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				store.mailPauseUnanswered(t.Context(), "bk", "notes", "timeout")
+			} else {
+				notQuiet, _ := store.quiesceModules(t.Context(), "bk", []string{"notes"})
+				if !strings.Contains(notQuiet["notes"], "didn't finish") {
+					t.Fatalf("missing timeout: %v", notQuiet)
+				}
+			}
+			want := 2
+			if legacy {
+				want = 1
+			}
+			for range 2 {
+				previous := countCalls(q, "resume:notes")
+				restarted := &Store{Dir: store.Dir, Outbox: store.Outbox, Quiesce: store.Quiesce}
+				restarted.quiesceGate.firstWait = time.Millisecond
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				go func() {
+					restarted.ResumeModules(ctx)
+					close(done)
+				}()
+				waitFor(t, "failed-resume notice recorded", func() bool {
+					return countCalls(q, "resume:notes") > previous+resumeMailAfter &&
+						restarted.quiescedEntries("bk")["notes"].ResumeMailed
+				})
+				cancel()
+				<-done
+			}
+			notices, err := store.Outbox.List()
+			if err != nil || len(notices) != want || notices[want-1].Subject != "Module paused after a backup: notes" {
+				t.Fatalf("notice count or subject: %+v %v", notices, err)
+			}
+			if !legacy && notices[0].Subject != "Module didn't finish its work for a backup: notes" {
+				t.Fatalf("missing timeout notice: %+v", notices)
+			}
+		})
 	}
 }

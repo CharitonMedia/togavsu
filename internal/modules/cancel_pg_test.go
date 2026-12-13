@@ -100,64 +100,160 @@ func TestPGPreparedUninstallRecoversAfterRestart(t *testing.T) {
 }
 
 func TestPGStalledModulePreparationReleasesLeaseAndRetries(t *testing.T) {
-	for _, action := range []string{"disable", "delete"} {
-		t.Run(action, func(t *testing.T) {
-			e := newEnv(t)
-			e.installWithQuiesce()
-			e.backups.During = func() { t.Error("backup started without a confirmed drain") }
-			var resumeOK atomic.Bool
-			var drainCalls, resumeCalls atomic.Int32
-			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				var call struct{ Action string }
-				if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
-					return nil, err
-				}
-				limit := 3 * time.Minute
-				if call.Action == modules.QuiesceActionResume {
-					resumeCalls.Add(1)
-					limit = 30 * time.Second
-				} else {
-					drainCalls.Add(1)
-				}
-				if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > limit {
-					t.Errorf("%s request lacks a deadline within %v", call.Action, limit)
-				}
-				if _, release, err := e.rt.Lease(e.ctx); !errors.Is(err, modules.ErrSupervisorBusy) {
-					if release != nil {
-						release()
-					}
-					t.Errorf("%s ran without a lifecycle lease: %v", call.Action, err)
-				}
-				if call.Action == modules.QuiesceActionResume && resumeOK.Load() {
-					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"quiet":false}`))}, nil
-				}
-				return nil, context.DeadlineExceeded
-			})}
-			svc := e.service(t, nil, func(d *modules.Deps) { d.HTTP = client })
-			var err error
-			if action == "disable" {
-				_, err = svc.Disable(e.ctx, e.admin, "matter-clock")
-			} else {
-				_, err = svc.Uninstall(e.ctx, e.admin, "matter-clock", modules.UninstallInput{Data: action, Confirmation: "matter-clock"})
-			}
-			if err == nil || drainCalls.Load() != 1 || resumeCalls.Load() != 1 {
-				t.Fatalf("stalled %s: %v, %d drain calls, %d resume calls", action, err, drainCalls.Load(), resumeCalls.Load())
-			}
-			if e.count("SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND uninstall_prepare LIKE 'pause:%' AND enabled = 1") != 1 || !e.schemaExists("matter-clock") {
-				t.Fatal("the preparation intent or module data was lost")
-			}
-			if _, release, err := e.rt.Lease(e.ctx); err != nil {
-				t.Fatalf("lease held after failed recovery: %v", err)
-			} else {
+	e := newEnv(t)
+	e.installWithQuiesce()
+	e.backups.During = func() { t.Error("backup started without a confirmed drain") }
+	var resumeOK atomic.Bool
+	var drainCalls, resumeCalls atomic.Int32
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var call struct{ Action string }
+		if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
+			return nil, err
+		}
+		limit := 3 * time.Minute
+		if call.Action == modules.QuiesceActionResume {
+			resumeCalls.Add(1)
+			limit = 30 * time.Second
+		} else {
+			drainCalls.Add(1)
+		}
+		if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > limit {
+			t.Errorf("%s request lacks a deadline within %v", call.Action, limit)
+		}
+		if _, release, err := e.rt.Lease(e.ctx); !errors.Is(err, modules.ErrSupervisorBusy) {
+			if release != nil {
 				release()
 			}
-			resumeOK.Store(true)
-			if err := svc.RecoverPreparedUninstalls(e.ctx); err != nil {
-				t.Fatal(err)
-			}
-			if e.count("SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND uninstall_prepare = '' AND enabled = 1") != 1 {
-				t.Fatal("a successful retry left the preparation intent behind")
-			}
-		})
+			t.Errorf("%s ran without a lifecycle lease: %v", call.Action, err)
+		}
+		if call.Action == modules.QuiesceActionResume && resumeOK.Load() {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"quiet":false}`))}, nil
+		}
+		return nil, context.DeadlineExceeded
+	})}
+	svc := e.service(t, nil, func(d *modules.Deps) { d.HTTP = client })
+	_, err := svc.Uninstall(e.ctx, e.admin, "matter-clock", modules.UninstallInput{Data: "delete", Confirmation: "matter-clock"})
+	if err == nil || drainCalls.Load() != 1 || resumeCalls.Load() != 1 {
+		t.Fatalf("stalled delete: %v, %d drain calls, %d resume calls", err, drainCalls.Load(), resumeCalls.Load())
+	}
+	if e.count("SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND uninstall_prepare LIKE 'pause:%' AND enabled = 1") != 1 || !e.schemaExists("matter-clock") {
+		t.Fatal("the preparation intent or module data was lost")
+	}
+	if _, release, err := e.rt.Lease(e.ctx); err != nil {
+		t.Fatalf("lease held after failed recovery: %v", err)
+	} else {
+		release()
+	}
+	resumeOK.Store(true)
+	if err := svc.RecoverPreparedUninstalls(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e.count("SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND uninstall_prepare = '' AND enabled = 1") != 1 {
+		t.Fatal("a successful retry left the preparation intent behind")
+	}
+}
+
+func TestPGDisableWithUnconfirmedDrainFencesDeletion(t *testing.T) {
+	e := newEnv(t)
+	e.installWithQuiesce()
+	const id = "matter-clock"
+	var drained atomic.Bool
+	var asks atomic.Int32
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var call struct{ Action string }
+		if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
+			return nil, err
+		}
+		if call.Action != modules.QuiesceActionQuiesce {
+			t.Errorf("unexpected action %s", call.Action)
+		}
+		asks.Add(1)
+		if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > 3*time.Minute {
+			t.Error("disable drain lacks a bounded deadline")
+		}
+		if !drained.Load() {
+			return nil, context.DeadlineExceeded
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"quiet":true}`))}, nil
+	})}
+	newService := func() *modules.Service {
+		return e.service(t, nil, func(d *modules.Deps) { d.HTTP = client })
+	}
+	svc := newService()
+	if v, err := svc.Disable(e.ctx, e.admin, id); err != nil || v.Status != modules.StatusDisabled {
+		t.Fatalf("disable: %+v %v", v, err)
+	}
+	if asks.Load() != 1 || len(e.rt.Stopped()) != 1 || !e.schemaExists(id) {
+		t.Fatal("disable did not attempt the drain and stop while retaining data")
+	}
+	if e.count(`SELECT COUNT(*) FROM core.api_tokens WHERE module_id = $1 AND revoked_at IS NULL`, id) != 0 ||
+		e.count(`SELECT COUNT(*) FROM pg_roles r JOIN core.modules m ON r.rolname = m.db_role WHERE m.id = $1 AND NOT r.rolcanlogin`, id) != 1 {
+		t.Fatal("disable left a token or database login usable")
+	}
+
+	svc = newService()
+	if err := svc.RecoverPreparedUninstalls(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Disable(e.ctx, e.admin, id); err != nil {
+		t.Fatalf("retry disable: %v", err)
+	}
+	if asks.Load() != 1 || e.count(`SELECT COUNT(*) FROM core.modules WHERE id = $1 AND enabled = 0 AND data_quiet_since = 0 AND uninstall_prepare = 'disable-unconfirmed'`, id) != 1 {
+		t.Fatal("restart or repeated disable lost the unconfirmed drain")
+	}
+	e.backups.ModuleData = []string{id}
+	bk, err := e.backups.Create(e.ctx, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, backup := range []*string{nil, &bk.ID} {
+		_, err := svc.Uninstall(e.ctx, e.admin, id, modules.UninstallInput{Data: "delete", Confirmation: id, BackupID: backup})
+		if err == nil || !strings.Contains(err.Error(), "not been confirmed") {
+			t.Fatalf("unsafe delete: %v", err)
+		}
+	}
+	if len(e.backups.Made()) != 1 || !e.schemaExists(id) {
+		t.Fatal("delete proceeded past the unconfirmed drain")
+	}
+
+	if _, err := svc.Enable(e.ctx, e.admin, id); err != nil {
+		t.Fatal(err)
+	}
+	drained.Store(true)
+	if _, err := svc.Disable(e.ctx, e.admin, id); err != nil {
+		t.Fatal(err)
+	}
+	if e.count(`SELECT COUNT(*) FROM core.modules WHERE id = $1 AND enabled = 0 AND data_quiet_since > 0 AND uninstall_prepare = ''`, id) != 1 {
+		t.Fatal("confirmed drain, lock and stop did not record a quiet point")
+	}
+	if _, err := svc.Uninstall(e.ctx, e.admin, id, modules.UninstallInput{Data: "delete", Confirmation: id, BackupID: &bk.ID}); err == nil {
+		t.Fatal("the backup from before the confirmed quiet point was accepted")
+	}
+	if _, err := svc.Uninstall(e.ctx, e.admin, id, modules.UninstallInput{Data: "delete", Confirmation: id}); err != nil {
+		t.Fatalf("delete with a fresh backup after confirmed drain: %v", err)
+	}
+	if e.schemaExists(id) || len(e.rt.DataRemoved()) != 1 {
+		t.Fatal("the confirmed delete did not remove the module data")
+	}
+}
+
+func TestPGDisableRecoversAnUnconfirmedStop(t *testing.T) {
+	e := newEnv(t)
+	e.installWithQuiesce()
+	const id = "matter-clock"
+	e.rt.StopFail = errors.New("synthetic lost container stop")
+	if _, err := e.svc.Disable(e.ctx, e.admin, id); err == nil || !strings.Contains(err.Error(), "confirmed stopped") {
+		t.Fatalf("ambiguous stop: %v", err)
+	}
+	if e.count(`SELECT COUNT(*) FROM core.modules WHERE id = $1 AND enabled = 0 AND data_quiet_since = 0 AND uninstall_prepare = 'disable-pending'`, id) != 1 {
+		t.Fatal("ambiguous stop did not preserve the disable intent")
+	}
+	e.rt.StopFail = nil
+	svc := e.service(t, nil)
+	if err := svc.RecoverPreparedUninstalls(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.rt.Stopped()) != 1 || e.count(`SELECT COUNT(*) FROM core.modules WHERE id = $1 AND enabled = 0 AND data_quiet_since = 0 AND uninstall_prepare = 'disable-unconfirmed'`, id) != 1 {
+		t.Fatal("reconciliation lost the stop or claimed a quiet point")
 	}
 }

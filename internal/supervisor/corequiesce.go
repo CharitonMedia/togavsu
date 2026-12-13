@@ -308,80 +308,126 @@ func (s *Store) quiesceModules(ctx context.Context, backup string, mods []string
 		return notQuiet, nil
 	}
 	// One cancellation registration covers both waves and the interim resumes.
-	// A competing operation must not allow a fresh second-wave pause after
-	// it has already called off this backup's waits.
-	// The SDK fences any later pause bearing a resumed ID. Give the copy wave
-	// its own ID so it can drain again without accepting delayed first-wave calls.
+	// A resumed ID cannot be used again, so the copy wave gets its own ID.
 	copyHold := backup + copyHoldSuffix
 	holds := map[string][]string{}
 	answers := make(chan pauseAnswer, len(ask))
-	// askOne asks module once its release (when it had one) is done, so a late
-	// resume never reaches it after the second ask.
-	askOne := func(m string, after <-chan pauseAnswer) {
-		go func() {
-			hold := backup
-			if after != nil {
-				select {
-				case r := <-after:
-					if !r.quiet {
-						answers <- r
-						return
-					}
-				case <-wctx.Done():
-					answers <- s.askPause(wctx, backup, m)
-					return
-				}
-				if wctx.Err() == nil {
-					if err := s.moveQuiesce(backup, copyHold, m); err != nil {
-						answers <- pauseAnswer{module: m, hold: backup, why: "couldn't record the second pause: " + Scrub(err.Error())}
-						return
-					}
-					hold = copyHold
-				}
+	for _, m := range ask {
+		go func() { answers <- s.askPause(wctx, backup, m) }()
+	}
+	record := func(a pauseAnswer) {
+		if a.hold != "" {
+			holds[a.hold] = append(holds[a.hold], a.module)
+		}
+		if !a.quiet {
+			notQuiet[a.module] = a.why
+			slog.Warn("backup: module didn't hold its writes through the copy", "backup", backup, "module", a.module, "err", a.why)
+			if a.calledOff {
+				s.mailPauseUnanswered(ctx, a.hold, a.module, a.why)
 			}
-			answers <- s.askPause(wctx, hold, m)
+		}
+	}
+	released := make(chan pauseAnswer, len(ask))
+	release := func(ctx context.Context, a pauseAnswer) {
+		left, why, _ := s.tryResume(ctx, a.hold, []string{a.module})
+		if len(left) != 0 {
+			a.quiet = false
+			a.why = "interim resume not confirmed: " + why[a.module]
+		}
+		released <- a
+	}
+
+	again := 0
+	for remaining := len(ask); remaining > 0; remaining-- {
+		a := <-answers
+		if a.quiet && (remaining > 1 || again > 0) {
+			again++
+			go release(wctx, a)
+		} else {
+			record(a)
+		}
+	}
+	if again > 0 {
+		s.quiesceGate.opened(copyHold)
+	}
+	// Finish the first releases before asking anyone to hold again. In
+	// particular the last first-wave responder can write during the copy wave.
+	var ready []string
+	for range again {
+		a := <-released
+		if !a.quiet {
+			record(a)
+			continue
+		}
+		if wctx.Err() != nil {
+			record(s.askPause(wctx, backup, a.module))
+			continue
+		}
+		if err := s.moveQuiesce(backup, copyHold, a.module); err != nil {
+			record(pauseAnswer{module: a.module, hold: backup, why: "couldn't record the second pause: " + Scrub(err.Error())})
+			continue
+		}
+		ready = append(ready, a.module)
+	}
+	for _, m := range ready {
+		go func() { answers <- s.askPause(wctx, copyHold, m) }()
+	}
+
+	// Allow replies that arrive together to form a quiet point. If the copy
+	// wave stalls, release early responders while it is still waiting. There
+	// is no third wave, so every released module has an unconfirmed copy.
+	var together []pauseAnswer
+	var grace <-chan time.Time
+	var timer *time.Timer
+	releasing := false
+	again = 0
+	gracePeriod := min(time.Second, s.waitLimit()/4)
+	releaseForCopy := func(a pauseAnswer) {
+		again++
+		go func() {
+			ctx, cancel := context.WithTimeout(wctx, gracePeriod)
+			defer cancel()
+			release(ctx, a)
 		}()
 	}
-	for _, m := range ask {
-		askOne(m, nil)
+	for remaining := len(ready); remaining > 0; {
+		select {
+		case <-grace:
+			grace = nil
+			releasing = true
+			for _, a := range together {
+				releaseForCopy(a)
+			}
+			together = nil
+		case a := <-answers:
+			remaining--
+			switch {
+			case !a.quiet || remaining == 0:
+				record(a)
+			case releasing:
+				releaseForCopy(a)
+			default:
+				together = append(together, a)
+				if timer == nil {
+					timer = time.NewTimer(gracePeriod)
+					defer timer.Stop()
+					grace = timer.C
+				}
+			}
+		}
 	}
-	out := len(ask)
-	firstRound := true
-	again := map[string]chan pauseAnswer{}
-	for out > 0 {
-		a := <-answers
-		out--
-		switch {
-		case a.quiet && firstRound && out > 0:
-			released := make(chan pauseAnswer, 1)
-			again[a.module] = released
-			go func() {
-				left, why, _ := s.tryResume(wctx, backup, []string{a.module})
-				if len(left) > 0 {
-					released <- pauseAnswer{module: a.module, hold: backup, why: "interim resume not confirmed: " + why[a.module], calledOff: true}
-					return
-				}
-				released <- pauseAnswer{module: a.module, quiet: true}
-			}()
-		default:
-			holds[a.hold] = append(holds[a.hold], a.module)
-			if !a.quiet {
-				notQuiet[a.module] = a.why
-				slog.Warn("backup: module didn't finish its work before the copy", "backup", backup, "module", a.module, "err", a.why)
-				if a.calledOff {
-					s.mailPauseUnanswered(ctx, a.hold, a.module, a.why)
-				}
-			}
+	for _, a := range together {
+		record(a)
+	}
+	for range again {
+		a := <-released
+		if a.quiet {
+			a.quiet = false
+			a.why = "the module was released while another module was still finishing its work"
 		}
-		if out == 0 && len(again) > 0 {
-			firstRound = false
-			s.quiesceGate.opened(copyHold)
-			for m, released := range again {
-				askOne(m, released)
-			}
-			out = len(again)
-			again = map[string]chan pauseAnswer{}
-		}
+		// Keep the durable intent until post-copy cleanup, even when the
+		// interim resume succeeded. The resume is fenced to this hold ID.
+		record(a)
 	}
 	for _, hold := range []string{backup, copyHold} {
 		if len(holds[hold]) == 0 {
@@ -399,18 +445,11 @@ func (s *Store) mailPauseUnanswered(ctx context.Context, backup, module, why str
 	if s.Outbox == nil {
 		return
 	}
-	already, err := s.markMailed(backup, module)
-	if err != nil {
-		slog.Warn("quiesce record not updated before mailing the admins", "module", module, "err", err)
-	}
-	if already {
-		return
-	}
 	body := fmt.Sprintf("Backup %s asked the %s module to finish its work and hold its writes. The module didn't answer, and the backup went on without it: %s.", strings.TrimSuffix(backup, copyHoldSuffix), module, why)
 	body += " The backup copied the module's data folder as it was and marked that copy not quiet. The other modules were backed up as usual."
 	body += " A not-quiet copy can be restored, but it is never used to clear the module's data when the module is uninstalled."
 	body += "\n\nThe next backup asks the module again. If this keeps happening, disable the module and enable it again to restart it."
-	if err := s.Outbox.Notify(ctx, "Module didn't finish its work for a backup: "+module, body); err != nil {
+	if err := s.notifyQuiesce(ctx, backup, module, "Module didn't finish its work for a backup: "+module, body, false); err != nil {
 		slog.Warn("admins not told a module didn't finish its work for a backup", "module", module, "err", err)
 	}
 }
@@ -566,13 +605,6 @@ func (s *Store) mailStillQuiet(ctx context.Context, backup, module, why string) 
 	if s.Outbox == nil {
 		return
 	}
-	already, err := s.markMailed(backup, module)
-	if err != nil {
-		slog.Warn("quiesce record not updated before mailing the admins", "module", module, "err", err)
-	}
-	if already {
-		return
-	}
 	since := s.quiescedEntries(backup)[module].Since
 	body := fmt.Sprintf("Backup %s asked the %s module to finish its work and hold its writes", strings.TrimSuffix(backup, copyHoldSuffix), module)
 	if !since.IsZero() {
@@ -582,7 +614,8 @@ func (s *Store) mailStillQuiet(ctx context.Context, backup, module, why string) 
 	if why != "" {
 		body += "\n\nLast answer: " + why
 	}
-	if err := s.Outbox.Notify(ctx, "Module paused after a backup: "+module, body); err != nil {
+	err := s.notifyQuiesce(ctx, backup, module, "Module paused after a backup: "+module, body, true)
+	if err != nil {
 		slog.Warn("admins not told a module is still holding its writes", "module", module, "err", err)
 	}
 }

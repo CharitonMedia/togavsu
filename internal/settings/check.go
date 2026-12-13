@@ -492,6 +492,9 @@ func fixedSite(path, fn string) bool {
 		case "ApplyReference", "ApplySynthetic", "insertSynthetic", "sid", "bit":
 			return true
 		}
+	case strings.HasSuffix(slash, "internal/modules/uninstall_prepare.go"):
+		// Fixed lifecycle safety limits in docs/platform/backup-format.md.
+		return fn == "moduleDrainTimeout" || fn == "moduleRecoveryTimeout"
 	case strings.HasSuffix(slash, "internal/modules/events.go"):
 		// Decimal wire encoding and the module specs' fixed five-minute verification
 		// ceiling are protocol rules, never firm tunables. Other functions stay checked.

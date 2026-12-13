@@ -640,9 +640,16 @@ const helperVolume = "togavsu.helper.volume"
 // that a folder holds the supervisor's restore state.
 const helperState = "togavsu.helper.state"
 
+// helperBackupStop identifies restart markers created before stopping a
+// restarting container for a backup.
+const helperBackupStop = "togavsu.helper.backup-stop"
+
 func (d *DockerRuntime) FreezeModules(ctx context.Context, modules []string) (func(), error) {
 	var paused []string
-	type restart struct{ module, marker, id string }
+	type restart struct {
+		module, marker, id string
+		stopUnconfirmed    bool
+	}
 	var stopped []restart
 	var once sync.Once
 	thaw := func() {
@@ -654,13 +661,27 @@ func (d *DockerRuntime) FreezeModules(ctx context.Context, modules []string) (fu
 				}
 			}
 			for _, r := range stopped {
-				if r.id != "" {
-					if err := d.Start(ctx, r.id); err != nil && !errors.Is(err, errDockerNotModified) && !errors.Is(err, ErrNotFound) {
-						// The marker keeps the restart intent for the supervisor's next
-						// start (RecoverModuleData).
-						slog.Error("module left stopped after a backup", "module", r.module, "container", r.id, "err", err)
+				if r.stopUnconfirmed {
+					// An active container could still have a stop in flight.
+					// Keep the intent unless Docker confirms it has exited.
+					var info struct {
+						State struct {
+							Status string `json:"Status"`
+						} `json:"State"`
+					}
+					err := d.call(ctx, http.MethodGet, dockerAPI+"/containers/"+r.id+"/json", nil, &info)
+					if errors.Is(err, ErrNotFound) {
+						d.removeHelper(ctx, r.marker)
 						continue
 					}
+					if err != nil || (info.State.Status != "exited" && info.State.Status != "dead") {
+						continue
+					}
+				}
+				if err := d.Start(ctx, r.id); err != nil && !errors.Is(err, ErrNotFound) {
+					// The marker keeps the restart intent for RecoverModuleData.
+					slog.Error("module left stopped after a backup", "module", r.module, "container", r.id, "err", err)
+					continue
 				}
 				d.removeHelper(ctx, r.marker)
 			}
@@ -690,17 +711,17 @@ func (d *DockerRuntime) FreezeModules(ctx context.Context, modules []string) (fu
 					thaw()
 					return func() {}, fmt.Errorf("stop module %s: %w", module, err)
 				}
-				marker, err := d.moduleDataHelper(ctx, module, vol, true, nil, map[string]string{helperRestart: c.ID})
+				marker, err := d.moduleDataHelper(ctx, module, vol, true, nil, map[string]string{helperRestart: c.ID, helperBackupStop: "true"})
 				if err != nil {
 					thaw()
 					return func() {}, fmt.Errorf("stop module %s: %w", module, err)
 				}
-				stopped = append(stopped, restart{module: module, marker: marker})
+				stopped = append(stopped, restart{module: module, marker: marker, id: c.ID})
 				if err := d.Stop(ctx, c.ID); err != nil && !errors.Is(err, errDockerNotModified) {
+					stopped[len(stopped)-1].stopUnconfirmed = true
 					thaw()
 					return func() {}, fmt.Errorf("stop module %s: %w", module, err)
 				}
-				stopped[len(stopped)-1].id = c.ID
 				continue
 			}
 			if err := d.call(ctx, http.MethodPost, dockerAPI+"/containers/"+c.ID+"/pause", nil, nil); err != nil {
@@ -952,6 +973,7 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keep func(restore
 	}
 	type intent struct {
 		restart, held  []string
+		backupStops    map[string]bool
 		restartMarkers []string
 		owners         []string
 		states         []string
@@ -975,7 +997,7 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keep func(restore
 		}
 		in := intents[module]
 		if in == nil {
-			in = &intent{}
+			in = &intent{backupStops: map[string]bool{}}
 			intents[module] = in
 			modules = append(modules, module)
 		}
@@ -986,7 +1008,13 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keep func(restore
 		}
 		in.restartMarkers = append(in.restartMarkers, h.ID)
 		in.owners = append(in.owners, h.Labels[helperRestore])
-		in.restart = append(in.restart, splitIDs(h.Labels[helperRestart])...)
+		ids := splitIDs(h.Labels[helperRestart])
+		in.restart = append(in.restart, ids...)
+		if h.Labels[helperBackupStop] == "true" {
+			for _, id := range ids {
+				in.backupStops[id] = true
+			}
+		}
 		if st := h.Labels[helperState]; st != "" {
 			in.states = append(in.states, st)
 		}
@@ -1014,6 +1042,19 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keep func(restore
 			} else {
 				started := true
 				for _, id := range in.restart {
+					if in.backupStops[id] {
+						// Complete any earlier stop before starting. An
+						// already-running reply to Start could race that stop.
+						err := d.Stop(ctx, id)
+						if errors.Is(err, ErrNotFound) {
+							continue
+						}
+						if err != nil && !errors.Is(err, errDockerNotModified) {
+							errs = append(errs, fmt.Errorf("reconcile stop for module %s: %w", module, err))
+							started = false
+							continue
+						}
+					}
 					if err := d.Start(ctx, id); err != nil && !errors.Is(err, errDockerNotModified) && !errors.Is(err, ErrNotFound) {
 						errs = append(errs, fmt.Errorf("start module %s: %w", module, err))
 						started = false

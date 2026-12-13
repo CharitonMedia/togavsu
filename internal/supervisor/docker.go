@@ -642,7 +642,24 @@ func (d *DockerRuntime) StartModule(ctx context.Context, name string) error {
 }
 
 func (d *DockerRuntime) StopModule(ctx context.Context, name string) error {
-	return d.module(ctx, name, "stop")
+	if err := d.module(ctx, name, "stop"); err != nil {
+		return err
+	}
+	// An intentional stop supersedes a pending restart from a failed backup.
+	// Leave restore markers alone: they may also track unfinished file recovery.
+	helpers, err := d.listByLabel(ctx, "togavsu.helper.module="+name, "")
+	if err != nil {
+		return err
+	}
+	for _, h := range helpers {
+		if h.Labels["togavsu.role"] == "module-data-helper" && h.Labels[helperVolume] == d.ModuleVolumeName(name) &&
+			h.Labels[helperBackupStop] == "true" {
+			if err := d.Remove(ctx, h.ID); err != nil && !errors.Is(err, ErrNotFound) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (d *DockerRuntime) module(ctx context.Context, name, action string) error {
