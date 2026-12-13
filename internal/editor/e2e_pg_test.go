@@ -1,7 +1,9 @@
 package editor
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -63,11 +65,17 @@ func runEditBrowser(t *testing.T, mode string) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"data": rows})
 	})
+	firstAttempt := make(chan []byte, 1)
 	var posts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/edit/save") {
 			attempt := posts.Add(1)
 			if mode == "before" && attempt == 1 {
+				doc, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read first submission: %v", err)
+				}
+				firstAttempt <- doc
 				panic(http.ErrAbortHandler)
 			}
 			if mode == "drop" {
@@ -147,7 +155,20 @@ func runEditBrowser(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	// AC-041: is this the package Word opened with no repair prompt (word_evidence_test.go)?
-	checkWordEvidence(t, b)
+	if mode == "before" {
+		// The Word sample represents one Ctrl+S. Verify that exact submission
+		// before comparing the second export, which increments the DOCX revision.
+		first := <-firstAttempt
+		checkWordEvidence(t, first)
+		want := mustLayout(t, first)
+		props := want.text(t, coreProps)
+		want.setText(t, coreProps, bytes.Replace(props, []byte("<cp:revision>2</cp:revision>"), []byte("<cp:revision>3</cp:revision>"), 1))
+		if diff, err := wordEvidenceDiff(want.serialize(), b); err != nil || len(diff) != 0 {
+			t.Fatalf("retry changed more than revision and timestamps: %v %v", diff, err)
+		}
+	} else {
+		checkWordEvidence(t, b)
+	}
 	if txt := e.text(b, "docx"); !strings.Contains(txt, "Typed in the browser editor.") || !strings.Contains(txt, "Synthetic browser document.") {
 		t.Fatalf("the saved version's text = %q", txt)
 	}
