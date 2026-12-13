@@ -83,29 +83,39 @@
     saveIssue = "";
     reportSave("");
     setState("Saving…");
-    // Abort covers both waiting for headers and reading the version body.
-    var request = new AbortController();
-    var deadline = setTimeout(function () { request.abort(); }, 60 * 1000);
-    fetch(base + "/edit/save", {
-      method: "POST", credentials: "same-origin", body: m.bytes, signal: request.signal,
-      headers: headers({ "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(m.name) })
-    }).then(function (res) {
-      if (res.redirected) throw new Error();
-      if ((res.status >= 400 && res.status < 500) || res.status === 503) {
-        return res.json().catch(function () { return {}; }).then(function (body) {
-          if (res.status === 503 && res.headers.get("Togavsu-Unavailable") !== "held" &&
-              (!body || body.code !== "restore_in_progress")) throw new Error();
-          saveIssue = "Not saved";
-          setState(saveIssue, "dirty");
-          reportSave("Togavsu refused this save. " + (body && body.message ? body.message + " " : "") +
-            "Your changes are still in the editor.");
-        });
+    // Measure inactivity, not total upload time. A large document may take
+    // several minutes even while bytes are moving continuously.
+    var deadline;
+    new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      function progress() {
+        clearTimeout(deadline);
+        deadline = setTimeout(function () { xhr.abort(); reject(); }, 60 * 1000);
       }
-      if (res.status !== 201) throw new Error();
-      return res.json().then(function (v) {
-        if (!Number.isSafeInteger(v.number) || v.number < 1) throw new Error();
-        setState(dirty ? "Unsaved changes" : "Saved as version " + v.number, dirty ? "dirty" : "");
-      });
+      xhr.open("POST", base + "/edit/save");
+      xhr.setRequestHeader("X-CSRF-Token", csrf);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.setRequestHeader("X-File-Name", encodeURIComponent(m.name));
+      xhr.upload.onprogress = xhr.upload.onload = xhr.onprogress = progress;
+      xhr.onerror = xhr.onabort = xhr.ontimeout = reject;
+      xhr.onload = function () { resolve(xhr); };
+      progress();
+      xhr.send(m.bytes);
+    }).then(function (res) {
+      if (res.responseURL !== location.origin + base + "/edit/save") throw new Error();
+      var body;
+      try { body = JSON.parse(res.responseText); } catch (e) { body = null; }
+      if ((res.status >= 400 && res.status < 500) ||
+          (res.status === 503 && (res.getResponseHeader("Togavsu-Unavailable") === "held" ||
+           (body && body.code === "restore_in_progress")))) {
+        saveIssue = "Not saved";
+        setState(saveIssue, "dirty");
+        reportSave("Togavsu refused this save. " + (body && body.message ? body.message + " " : "") +
+          "Your changes are still in the editor.");
+        return;
+      }
+      if (res.status !== 201 || !body || !Number.isSafeInteger(body.number) || body.number < 1) throw new Error();
+      setState(dirty ? "Unsaved changes" : "Saved as version " + body.number, dirty ? "dirty" : "");
     }).catch(function () {
       saveIssue = "Save unconfirmed";
       setState(saveIssue, "dirty");
@@ -136,9 +146,45 @@
     });
   }
 
+  var versions = document.getElementById("versions");
+  if (versions) {
+    var historyBox = document.getElementById("history"), reading;
+    function stopReading() { if (reading) reading.abort(); }
+    document.getElementById("hide-history").addEventListener("click", function () { historyBox.close(); });
+    historyBox.addEventListener("close", stopReading);
+    versions.addEventListener("click", function () {
+      stopReading();
+      var request = reading = new AbortController();
+      var status = document.getElementById("history-status"), list = document.getElementById("history-list");
+      list.textContent = "";
+      status.textContent = "Looking up saved versions…";
+      historyBox.showModal();
+      var timer = setTimeout(function () { request.abort(); }, 30000);
+      fetch(api + "/versions", { credentials: "same-origin", cache: "no-store", signal: request.signal })
+        .then(function (res) {
+          if (!res.ok || res.redirected) throw new Error();
+          return res.json();
+        }).then(function (body) {
+          if (request !== reading || !historyBox.open) return;
+          body.data.slice().reverse().forEach(function (v) {
+            var item = document.createElement("li");
+            item.textContent = "Version " + v.number + " — " + new Date(v.created_at).toLocaleString() +
+              " (" + v.size_bytes + " bytes, " + v.how + ")";
+            list.appendChild(item);
+          });
+          status.textContent = body.data.length ? "Newest first. A pending save may appear later." : "No versions found.";
+        }).catch(function () {
+          if (request === reading) status.textContent = "Could not load version history. Keep the draft open and try again later.";
+        }).finally(function () { clearTimeout(timer); });
+    });
+  }
+
+  var renewal = 0;
   function renew() {
     if (lost || closing) return;
+    var attempt = ++renewal;
     fetch(api + "/lock/renew", { method: "POST", credentials: "same-origin", headers: headers() }).then(function (res) {
+      if (attempt !== renewal || lost || closing) return;
       if (res.ok) {
         if (!lockNotice) return;
         lockNotice = "";
@@ -150,6 +196,7 @@
       }
       show("");
     }).catch(function () {
+      if (attempt !== renewal || lost || closing) return;
       lockNotice = "The edit lock could not be renewed. Keep this draft open and copy your changes.";
       show("");
     });

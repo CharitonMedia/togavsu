@@ -32,6 +32,24 @@ const sandbox = {
   window: { addEventListener: (type, fn) => { listeners[type] = fn; } },
   location: { origin: "https://firm.example" },
   fetch: async (url) => (String(url).endsWith("/edit/context") ? respond(context) : respond({}, { "X-File-Name": "Letter.docx" })),
+  XMLHttpRequest: class {
+    upload = {};
+    controller = new AbortController();
+    open(_, path) { this.responseURL = sandbox.location.origin + path; }
+    setRequestHeader() {}
+    getResponseHeader(k) { return this.headers.get(k); }
+    abort() { this.controller.abort(); this.onabort(); }
+    async send(body) {
+      listeners.request = this;
+      try {
+        const res = await sandbox.fetch(this.responseURL, {body, signal: this.controller.signal});
+        this.headers = res.headers;
+        this.status = res.status;
+        this.responseText = await res.text();
+        this.onload();
+      } catch (_) { this.onerror(); }
+    }
+  },
   AbortController,
   setInterval: fn => { listeners.renew = fn; },
   setTimeout: fn => { listeners.deadline = fn; return 1; },
@@ -98,7 +116,7 @@ for (const body of [false, true]) {
   sandbox.fetch = async (_, {signal}) => {
     attempts++;
     const stalled = new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error("timeout"))));
-    return body ? {status: 201, json: () => stalled} : stalled;
+    return body ? {status: 201, text: () => stalled} : stalled;
   };
   send({type: "wordcraft:save", bytes: new ArrayBuffer(6)});
   send({type: "wordcraft:save", bytes: new ArrayBuffer(7)});
@@ -107,8 +125,28 @@ for (const body of [false, true]) {
   await new Promise(r => setImmediate(r));
   if (attempts !== 1 || elements.state.textContent !== "Save unconfirmed" || elements.frame.hidden) throw Error("Stalled version not protected");
 }
+// Progress resets the inactivity deadline throughout a long upload.
+sandbox.fetch = () => new Promise(resolve => { finish = resolve; });
+send({type: "wordcraft:save", bytes: new ArrayBuffer(8)});
+for (let i = 1; i <= 5; i++) {
+  const prior = listeners.deadline;
+  listeners.request.upload.onprogress({loaded: i});
+  if (listeners.deadline === prior) throw Error("Progress did not extend deadline");
+}
+finish(new Response('{"number":6}', {status: 201}));
+await new Promise(r => setImmediate(r));
+if (elements.state.textContent !== "Saved as version 6") throw Error("Slow upload failed");
+sandbox.fetch = async () => { throw Error("offline"); };
+send({type: "wordcraft:save", bytes: new ArrayBuffer(9)});
+await new Promise(r => setImmediate(r));
+sandbox.fetch = () => new Promise(resolve => { finish = resolve; });
+listeners.renew();
 sandbox.fetch = async () => new Response("{}", {status: 409});
 listeners.renew();
 await new Promise(r => setImmediate(r));
 const warning = elements.message.textContent;
 if (!warning.includes("check version history") || !warning.includes("edit lock") || warning.includes("Download")) throw Error("Lost recovery guidance");
+
+finish(new Response("{}"));
+await new Promise(r => setImmediate(r));
+if (elements.message.textContent !== warning) throw Error("Stale renewal hid lock loss");
