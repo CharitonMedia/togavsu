@@ -21,8 +21,13 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the trust migrations (range 400-499). core.Migrate applies them after
-// db.Embedded() and billing's, with owner core.
+// Migrations returns the trust migrations (range 400-499, and 2390 in the carry-over
+// lane for the rebuild's balance checks). core.Migrate applies them
+// after db.Embedded() and billing's, with owner core. Bank import and matching (range
+// 2290-2299, PRD batch 3 section 7.9) and sign-off (2300-2309, sections 7.7 and 7.8)
+// ship in internal/db/migrations, because trust_matches and
+// trust_reconciliation_signoffs are sealed (ledgerseal.Tables) and every program that
+// seals the ledgers applies db.Embedded().
 // ponytail: ceiling: the migration ships from this package, so a tool that applies only
 // db.Embedded() gets no trust tables. Upgrade path: move the file into
 // internal/db/migrations unchanged (same version and checksum) and return none here.
@@ -41,6 +46,7 @@ type Practice interface {
 	Matter(ctx context.Context, id domain.ID) (domain.Matter, error)
 	Contact(ctx context.Context, id domain.ID) (domain.Contact, error)
 	Parties(matter, contact domain.ID) []domain.MatterParty
+	Emails(contact domain.ID) []domain.ContactEmail
 }
 
 // Users resolves admins and the responsible attorney for flags and notifications.
@@ -85,6 +91,23 @@ type Service struct {
 	sink     func(context.Context, domain.TrustBalance) error
 	now      func() time.Time
 	newID    func() (domain.ID, error)
+	// uploadKey seals statement files waiting on the Import page (bankupload.go). It is
+	// made at start and kept only in memory.
+	uploadKey []byte
+	// DeclaredKind and EmailWanted are CORE-03 hooks the core sets after modules and
+	// dashboard prefs are up. Nil skips the check (DeclaredKind) or email (EmailWanted).
+	DeclaredKind DeclaredModuleKind
+	EmailWanted  NotificationEmailWanted
+	// FirmDomain is the firm's public host for absolute links in module mail (CORE-04).
+	FirmDomain string
+	// MailSender delivers one outbox row immediately after queue for sendModuleMail
+	// (CORE-04). Nil leaves the row for DeliverMail. CORE-05 systemMailer implements
+	// Sender (and OutboxSender) when wired.
+	MailSender Sender
+	// Reports and RenderPDF are the sign-off report hooks (PRD batch 3 section 7.8): the
+	// core's files store for the saved PDF and the core's PDF writer. Sign-off needs both.
+	Reports   ReportFiles
+	RenderPDF ReportRenderer
 }
 
 // New checks the required dependencies.
@@ -96,10 +119,15 @@ func New(d Deps) (*Service, error) {
 	if now == nil {
 		now = time.Now
 	}
+	uploadKey, err := newUploadKey()
+	if err != nil {
+		return nil, err
+	}
 	return &Service{
 		db: d.DB, audit: d.Audit, settings: d.Settings, practice: d.Practice, users: d.Users,
 		policy: domain.Policy{Walls: d.Walls}, events: d.Events, sink: d.BalanceSink,
 		now: func() time.Time { return now().UTC().Truncate(time.Microsecond) }, newID: domain.NewID,
+		uploadKey: uploadKey,
 	}, nil
 }
 
@@ -112,6 +140,9 @@ func actorID(p domain.Principal) domain.ID {
 
 // allow checks a trust action. matter may be empty for account-level checks.
 func (s *Service) allow(ctx context.Context, who domain.Principal, res domain.Resource, action domain.Action, matter domain.ID) error {
+	if action != domain.ActionRead && who.Source != domain.SourceSystem && clientOnly(who) {
+		return domain.Forbidden("client trust writes require a pay route")
+	}
 	ref := domain.ResourceRef{Resource: res, Action: action, MatterID: matter}
 	d, err := s.policy.Authorize(ctx, who, ref)
 	if err != nil {
@@ -140,8 +171,12 @@ type readable struct {
 }
 
 func (s *Service) reader(ctx context.Context, who domain.Principal) (*readable, error) {
-	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, ""); err != nil {
-		return nil, err
+	// A client-only principal skips the firm-wide trust gate and is filtered per matter
+	// (and to the linked contact) by the list methods that use this reader (CORE-12).
+	if !clientOnly(who) {
+		if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, ""); err != nil {
+			return nil, err
+		}
 	}
 	return &readable{s: s, who: who, seen: map[domain.ID]bool{}}, nil
 }
@@ -187,6 +222,18 @@ func (s *Service) lock(ctx context.Context) error {
 	return rows.Close()
 }
 
+// Lock takes trust's write lock (lock) in the transaction ctx carries and holds it until
+// that transaction ends, so the caller reads what every earlier trust write committed and
+// no refund, reversal or other entry commits in between. Billing takes it before it sizes
+// an autopay application from the deposit's remaining amount. Outside a transaction it
+// locks nothing and answers an error.
+func (s *Service) Lock(ctx context.Context) error {
+	if audit.Tx(ctx, s.db) == nil {
+		return errors.New("trust: Lock needs the caller's transaction")
+	}
+	return s.lock(ctx)
+}
+
 func (s *Service) record(ctx context.Context, who domain.Principal, entity string, id domain.ID, field, old, nv, reason string) error {
 	_, err := s.audit.Record(ctx, who, audit.Change{Entity: entity, EntityID: id, Field: field, Old: old, New: nv, Reason: reason})
 	return err
@@ -203,6 +250,17 @@ func (s *Service) publish(ctx context.Context, joined bool, events []Event) {
 	if err := s.events.Publish(ctx, events); err != nil {
 		log.Printf("trust: publish events: %v", err)
 	}
+}
+
+// zone is the firm's time zone (firm.time_zone). Blank or unreadable is UTC.
+func (s *Service) zone(ctx context.Context) *time.Location {
+	if s.settings == nil {
+		return time.UTC
+	}
+	if loc, err := domain.LoadZone(s.setting(ctx, "firm.time_zone")); err == nil {
+		return loc
+	}
+	return time.UTC
 }
 
 func (s *Service) setting(ctx context.Context, key string) string {
@@ -277,18 +335,56 @@ func validDate(s string) bool {
 	return err == nil
 }
 
-// dayEnd is the first microsecond after the UTC date d.
-// ponytail: ceiling: report and reconciliation dates are UTC days, not firm-time-zone
-// days. Upgrade path: convert with the firm.time_zone setting. Trigger: a firm west of
-// UTC posts entries in the evening of a statement date.
-func dayEnd(d string) int64 {
-	t, _ := time.Parse("2006-01-02", d)
-	return micro(time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.UTC))
+// dayEnd is the first microsecond after the date d in loc, the firm's time zone.
+func dayEnd(d string, loc *time.Location) int64 {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return 0
+	}
+	return micro(localMidnight(t.AddDate(0, 0, 1), zoneOr(loc)))
 }
 
-func dayStart(d string) int64 {
-	t, _ := time.Parse("2006-01-02", d)
-	return micro(t)
+// dayStart is the first moment of the date d in loc, the firm's time zone.
+func dayStart(d string, loc *time.Location) int64 {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return 0
+	}
+	return micro(localMidnight(t, zoneOr(loc)))
+}
+
+// latestDayEnd is when the date d ends in the westernmost time zone, UTC-12: no zone's
+// day d runs later. A reconciliation's totals count the ledger before the end of its
+// statement date in the zone set when it was made, and the zone may have changed since,
+// so reading one checks every matter with a ledger row before this.
+func latestDayEnd(d string) int64 {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return 0
+	}
+	return micro(t.AddDate(0, 0, 1).Add(12 * time.Hour))
+}
+
+// localMidnight is the first moment of day's date in loc. Where clocks skip midnight,
+// the day starts at the jump.
+func localMidnight(day time.Time, loc *time.Location) time.Time {
+	y, m, d := day.Date()
+	t := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	if ty, tm, td := t.Date(); ty != y || tm != m || td != d {
+		// Go moved a skipped midnight back into the day before; the day starts when
+		// that zone period ends.
+		_, end := t.ZoneBounds()
+		t = end
+	}
+	return t
+}
+
+// zoneOr is loc, or UTC when loc is nil.
+func zoneOr(loc *time.Location) *time.Location {
+	if loc == nil {
+		return time.UTC
+	}
+	return loc
 }
 
 func trimmed(s string) string { return strings.TrimSpace(s) }

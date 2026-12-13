@@ -5,23 +5,30 @@ import (
 	"database/sql"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // Queries are portable SQL with $n placeholders: no jsonb, arrays or procedures.
 
-const entryCols = `id, created_at, created_by, trust_account_id, client_id, matter_id, entry_type, amount_cents, method, description, reverses_id`
+const entryCols = `id, created_at, created_by, trust_account_id, client_id, matter_id, entry_type, amount_cents, method, description, reverses_id, d.check_number, d.effective_on`
+
+// ledgerFrom joins each ledger row to its trust_ledger_details row. Entries made before
+// that table existed have none and read as blank. The subquery exposes only the details
+// columns, so the ledger's own column names stay unambiguous in WHERE and ORDER BY.
+const ledgerFrom = `trust_ledger LEFT JOIN (SELECT ledger_id, check_number, effective_on FROM trust_ledger_details) d ON d.ledger_id = trust_ledger.id`
 
 type scanner interface{ Scan(...any) error }
 
 func scanEntry(sc scanner) (Entry, error) {
 	var e Entry
 	var created, amount int64
-	var rev sql.NullString
-	if err := sc.Scan(&e.ID, &created, &e.CreatedBy, &e.TrustAccountID, &e.ClientID, &e.MatterID, &e.StoredType, &amount, &e.Method, &e.Description, &rev); err != nil {
+	var rev, check, effective sql.NullString
+	if err := sc.Scan(&e.ID, &created, &e.CreatedBy, &e.TrustAccountID, &e.ClientID, &e.MatterID, &e.StoredType, &amount, &e.Method, &e.Description, &rev, &check, &effective); err != nil {
 		return Entry{}, err
 	}
+	e.CheckNumber, e.EffectiveOn = check.String, effective.String
 	e.CreatedAt = fromMicro(created)
 	e.Signed = domain.Cents(amount)
 	e.EntryType = e.StoredType
@@ -48,14 +55,14 @@ func direction(amount int64) string {
 }
 
 func (s *Service) entry(ctx context.Context, id domain.ID) (Entry, error) {
-	row := s.q(ctx).QueryRowContext(ctx, `SELECT `+entryCols+` FROM trust_ledger WHERE id = $1`, string(id))
+	row := s.q(ctx).QueryRowContext(ctx, `SELECT `+entryCols+` FROM `+ledgerFrom+` WHERE id = $1`, string(id))
 	e, err := scanEntry(row)
 	return e, notFound(err, "trust_entry")
 }
 
 // entryWhere is the WHERE conditions and arguments for f's matter, client, account and
-// date filters.
-func entryWhere(f EntryFilter) ([]string, []any) {
+// date filters. Dates are days in loc, the firm's time zone.
+func entryWhere(f EntryFilter, loc *time.Location) ([]string, []any) {
 	var where []string
 	var args []any
 	add := func(cond string, v any) {
@@ -72,10 +79,10 @@ func entryWhere(f EntryFilter) ([]string, []any) {
 		add("trust_account_id =", string(f.TrustAccountID))
 	}
 	if f.FromDate != "" {
-		add("created_at >=", dayStart(f.FromDate))
+		add("created_at >=", dayStart(f.FromDate, loc))
 	}
 	if f.ToDate != "" {
-		add("created_at <", dayEnd(f.ToDate))
+		add("created_at <", dayEnd(f.ToDate, loc))
 	}
 	return where, args
 }
@@ -90,7 +97,7 @@ type balanceSum struct {
 // so a balance report reads one row per group instead of every entry. The ledger is still
 // the only source; each group's matter is checked by the caller.
 func (s *Service) balanceSums(ctx context.Context, f EntryFilter) ([]balanceSum, error) {
-	where, args := entryWhere(f)
+	where, args := entryWhere(f, s.zone(ctx))
 	q := `SELECT trust_account_id, client_id, matter_id, SUM(amount_cents) FROM trust_ledger`
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, " AND ")
@@ -112,7 +119,7 @@ func (s *Service) balanceSums(ctx context.Context, f EntryFilter) ([]balanceSum,
 }
 
 func (s *Service) entries(ctx context.Context, f EntryFilter) ([]Entry, error) {
-	where, args := entryWhere(f)
+	where, args := entryWhere(f, s.zone(ctx))
 	add := func(cond string, v any) {
 		args = append(args, v)
 		where = append(where, cond+" $"+strconv.Itoa(len(args)))
@@ -126,7 +133,7 @@ func (s *Service) entries(ctx context.Context, f EntryFilter) ([]Entry, error) {
 		args = append(args, f.newest)
 		order = ` ORDER BY id DESC LIMIT $` + strconv.Itoa(len(args))
 	}
-	q := `SELECT ` + entryCols + ` FROM trust_ledger`
+	q := `SELECT ` + entryCols + ` FROM ` + ledgerFrom
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, " AND ")
 	}
@@ -155,6 +162,13 @@ func (s *Service) insertEntry(ctx context.Context, e Entry) error {
 		VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		string(e.ID), micro(e.CreatedAt), string(e.CreatedBy), string(e.TrustAccountID), string(e.ClientID), string(e.MatterID),
 		e.StoredType, int64(e.Signed), e.Method, e.Description, rev)
+	if err != nil {
+		return err
+	}
+	// The details row shares the ledger row's id and commits with it (PRD batch 3
+	// section 7.3). Like the ledger, the table is sealed: insert and read only.
+	_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO trust_ledger_details (id, created_at, created_by, ledger_id, check_number, effective_on)
+		VALUES ($1,$2,$3,$1,$4,$5)`, string(e.ID), micro(e.CreatedAt), string(e.CreatedBy), e.CheckNumber, e.EffectiveOn)
 	return err
 }
 

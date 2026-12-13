@@ -5,7 +5,10 @@
 //   node ui-qc.mjs plan.json out-dir
 //
 // plan.json comes from TestUIVisualQC: {base, sessions: {role: [cookie...]}, pages:
-// [{name, role, path, expect, width, action}]}. Exit 1 on any unexpected status or error.
+// [{name, role, path, expect, width, action, steps, texts, absent}]}. steps are forms
+// to submit in turn ({name, click, texts}): each click must land on a 200 page with no
+// error notice and the step's texts, and saves <page>-<step>.png. texts must show on
+// the page at the end and absent must not. Exit 1 on any unexpected status or error.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -20,6 +23,15 @@ const browser = await puppeteer.launch({
   executablePath: process.env.CHROME || "/usr/bin/google-chrome",
   args: ["--no-sandbox", "--disable-gpu", "--font-render-hinting=none"],
 });
+// missingTexts names each of texts the page doesn't show and each of absent it does.
+async function missingTexts(page, texts, absent) {
+  if (!(texts || []).length && !(absent || []).length) return [];
+  const shown = await page.evaluate(() => document.body ? document.body.innerText : "");
+  return [
+    ...(texts || []).filter((t) => !shown.includes(t)).map((t) => `the page doesn't show "${t}"`),
+    ...(absent || []).filter((t) => shown.includes(t)).map((t) => `the page shows "${t}"`),
+  ];
+}
 const results = [];
 let failed = 0;
 for (const pg of plan.pages) {
@@ -58,8 +70,9 @@ for (const pg of plan.pages) {
       await page.click(".bell summary");
       await page.waitForSelector("#notify-panel .notifications, #notify-panel .hint", { timeout: 5000 });
     } else if (pg.action === "timers") {
-      await page.click(".timers summary");
-      await page.waitForSelector("#timer-panel .timers, #timer-panel .hint", { timeout: 5000 });
+      // The Timers button opens the timers popout (the same panel as /billing/timers).
+      await page.click("a.icon-btn.timers");
+      await page.waitForSelector("#popout:not([hidden]) #timers-panel", { timeout: 5000 });
     } else if (pg.action === "ctrlk") {
       await page.keyboard.down("Control"); await page.keyboard.press("k"); await page.keyboard.up("Control");
       const focused = await page.evaluate(() => document.activeElement && document.activeElement.id);
@@ -74,9 +87,39 @@ for (const pg of plan.pages) {
       await page.click("#sidebar-toggle");
       await new Promise((r) => setTimeout(r, 400));
     }
+    // Forms submitted through the real page: the POST goes through the core and the
+    // page it lands on must be a clean 200 without an error notice.
+    for (const [i, st] of (pg.steps || []).entries()) {
+      const label = `step ${i + 1} (${st.name})`;
+      const button = await page.$(st.click);
+      if (!button) { problems.push(`${label}: nothing matches ${st.click}`); break; }
+      // The save guard fetches the POST and its redirect, then replaces the shell
+      // in place. Wait for that exact GET response and the new document contents.
+      const action = await button.evaluate(el => el.form.action);
+      let destination;
+      const answer = page.waitForResponse(r => {
+        const method = r.request().method();
+        if (method === "POST" && r.url() === action) {
+          const location = r.headers()["togavsu-location"];
+          if (r.status() !== 204 || !location) throw new Error(`${label}: expected a save redirect, got ${r.status()}`);
+          destination = new URL(location, action).href;
+        }
+        return method === "GET" && r.url() === destination;
+      }, { timeout: 30000 });
+      const [res] = await Promise.all([answer, button.click()]);
+      await page.waitForFunction(href => window.location.href === href && document.readyState === "complete",
+        { timeout: 30000 }, res.url());
+      await page.waitForNetworkIdle({ timeout: 30000 });
+      const landed = new URL(page.url());
+      if (!res || res.status() !== 200) problems.push(`${label}: the form landed with status ${res ? res.status() : 0} at ${landed.pathname}${landed.search}`);
+      if (landed.searchParams.get("error")) problems.push(`${label}: the form answered an error: ${landed.searchParams.get("error")}`);
+      problems.push(...(await missingTexts(page, st.texts, []).catch((e) => ["text check: " + e.message])).map((p) => `${label}: ${p}`));
+      await page.screenshot({ path: path.join(outDir, `${pg.name}-${String(i + 1).padStart(2, "0")}-${st.name}.png`), fullPage: !!pg.full });
+    }
   } catch (e) {
     problems.push("navigation: " + e.message);
   }
+  problems.push(...(await missingTexts(page, pg.texts, pg.absent).catch((e) => ["text check: " + e.message])));
   // Home widgets: rows must get the same gutter as columns, and no widget may overlap another.
   const gridProblems = await page.evaluate(() => {
     const items = [...document.querySelectorAll("#home-grid.gs-ready .grid-stack-item-content")].map((e) => e.getBoundingClientRect());
@@ -99,13 +142,94 @@ for (const pg of plan.pages) {
     return out;
   }).catch((e) => ["grid check: " + e.message]);
   problems.push(...gridProblems);
+  // Phone-width pages: fail on document horizontal overflow or a control the
+  // viewport cannot scroll to (desk-fix settings plain values).
+  if ((pg.width || 1366) <= 430) {
+    const layoutProblems = await page.evaluate(() => {
+      const out = [];
+      const doc = document.documentElement;
+      if (doc.scrollWidth > doc.clientWidth + 1) {
+        out.push(`horizontal overflow: scrollWidth ${doc.scrollWidth} > clientWidth ${doc.clientWidth}`);
+      }
+      const vw = window.innerWidth, vh = window.innerHeight;
+      for (const el of document.querySelectorAll("button, input, select, textarea, a[href], summary")) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        const style = window.getComputedStyle(el);
+        if (style.visibility === "hidden" || style.display === "none") continue;
+        // Skip controls inside a closed <details> (Advanced closed).
+        const details = el.closest("details");
+        if (details && !details.open && !details.querySelector(":scope > summary")?.contains(el)) continue;
+        if (r.right > vw + 1 || r.left < -1) {
+          out.push(`control unreachable horizontally: ${el.tagName}#${el.id || el.name || ""} at right=${r.right.toFixed(0)} vw=${vw}`);
+          break;
+        }
+        // A fixed-height dashboard widget has its own vertical scrollbar. Its
+        // unscrolled descendants can be below the document's scrollHeight but
+        // still reachable. Exercise the scroll and verify the control can be
+        // hit, rather than assuming its initial document coordinate is final.
+        if (r.bottom + window.scrollY > doc.scrollHeight + 1) {
+          const scrolls = [];
+          let nested = false;
+          for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+            scrolls.push([parent, parent.scrollLeft, parent.scrollTop]);
+            if (/^(auto|scroll)$/.test(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight && parent !== document.scrollingElement) nested = true;
+          }
+          const sx = window.scrollX, sy = window.scrollY;
+          let reachable = false;
+          if (nested) {
+            try {
+              el.scrollIntoView({block: "center", inline: "nearest", behavior: "instant"});
+              const visible = el.getBoundingClientRect();
+              const x = (Math.max(0, visible.left) + Math.min(vw, visible.right)) / 2;
+              const y = (Math.max(0, visible.top) + Math.min(vh, visible.bottom)) / 2;
+              const hit = document.elementFromPoint(x, y);
+              const userScrollable = scrolls.every(([parent, left, top]) => {
+                if (parent === document.scrollingElement) return true;
+                const style = getComputedStyle(parent);
+                return (parent.scrollLeft === left || /^(auto|scroll)$/.test(style.overflowX)) &&
+                  (parent.scrollTop === top || /^(auto|scroll)$/.test(style.overflowY));
+              });
+              reachable = userScrollable && !!hit && (hit === el || el.contains(hit));
+            } finally {
+              for (const [parent, left, top] of scrolls) parent.scrollTo({left, top, behavior: "instant"});
+              window.scrollTo({left: sx, top: sy, behavior: "instant"});
+            }
+          }
+          if (!reachable) {
+            out.push(`control below document and unreachable: ${el.tagName}#${el.id || ""}`);
+            break;
+          }
+        }
+        void vh;
+      }
+      // Multiline Default/value cells must keep one item per line (desk-fix plain values).
+      for (const el of document.querySelectorAll(".setting-default, .setting-value")) {
+        const text = el.textContent || "";
+        if (!text.includes("\n")) continue;
+        const style = window.getComputedStyle(el);
+        const ws = style.whiteSpace;
+        if (ws !== "pre-line" && ws !== "pre-wrap" && ws !== "pre") {
+          out.push(`setting plain text collapses newlines: ${el.className} white-space=${ws}`);
+          break;
+        }
+        const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
+        if (el.getBoundingClientRect().height + 0.5 < line * 1.5) {
+          out.push(`setting plain text height does not show multiple lines: ${el.className}`);
+          break;
+        }
+      }
+      return out;
+    }).catch((e) => ["layout check: " + e.message]);
+    problems.push(...layoutProblems);
+  }
   const title = await page.title().catch(() => "");
   const file = path.join(outDir, pg.name + ".png");
   await page.screenshot({ path: file, fullPage: !!pg.full });
   const ok = status === (pg.expect || 200) && problems.length === 0;
   if (!ok) failed++;
-  results.push({ name: pg.name, role: pg.role, url: pg.path, action: pg.action || undefined, width: pg.width || 1366, status, expect: pg.expect || 200, title, problems, ok });
-  console.log(`${ok ? "ok  " : "FAIL"} ${pg.role.padEnd(10)} ${String(status).padEnd(4)} ${pg.path}${pg.action ? " [" + pg.action + "]" : ""}${problems.length ? "\n     " + problems.join("\n     ") : ""}`);
+  results.push({ name: pg.name, role: pg.role, url: pg.path, action: pg.action || undefined, steps: pg.steps ? pg.steps.map((st) => st.name) : undefined, width: pg.width || 1366, status, expect: pg.expect || 200, title, problems, ok });
+  console.log(`${ok ? "ok  " : "FAIL"} ${pg.role.padEnd(10)} ${String(status).padEnd(4)} ${pg.path}${pg.action ? " [" + pg.action + "]" : ""}${pg.steps ? " [" + pg.steps.map((st) => st.name).join(", ") + "]" : ""}${problems.length ? "\n     " + problems.join("\n     ") : ""}`);
   await ctx.close();
 }
 await browser.close();

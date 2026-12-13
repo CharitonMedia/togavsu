@@ -140,6 +140,17 @@ func TestPGCalendarReplacement(t *testing.T) {
 	}
 	// The contract list (listDomainHandlers) reports every replaceable domain.
 	handlers(t, e, map[string]string{"time": "", "trust": "", "calendar": "calendar-plus"})
+	// The existing enable route also reconnects an already enabled replacement,
+	// without disabling its domain or rotating the restored credentials.
+	before := e.rt.Last("calendar-plus")
+	if r := e.do("POST", "/api/v1/modules/calendar-plus/enable", nil, e.as("admin")...); r.code != http.StatusOK {
+		t.Fatalf("reconnect replacement: %d %s", r.code, r.body)
+	}
+	after := e.rt.Last("calendar-plus")
+	if before.Secrets["togavsu_api_token"] != after.Secrets["togavsu_api_token"] || before.Secrets["togavsu_db_password"] != after.Secrets["togavsu_db_password"] {
+		t.Fatal("reconnect rotated restored credentials")
+	}
+	handlers(t, e, map[string]string{"time": "", "trust": "", "calendar": "calendar-plus"})
 	// Next request, no restart: API and screens go to the module.
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/api/v1/calendar-events"}, {"POST", "/api/v1/calendar-events"}, {"GET", "/api/v1/deadlines"}, {"GET", "/calendar"}, {"GET", "/calendar/deadlines"},
@@ -176,6 +187,33 @@ func TestPGCalendarReplacement(t *testing.T) {
 	res.Body.Close()
 	if res.Header.Get("Set-Cookie") != "" {
 		t.Fatal("a module response set a cookie on the core's domain")
+	}
+	// Replacement routes mint a viewer context token from the session cookie: never
+	// answer credentialed CORS for Origin: null (sandboxed frames must not read them).
+	reqCORS, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/calendar-events", nil)
+	reqCORS.Header.Set("X-Test-User", "staff")
+	reqCORS.Header.Set("Origin", "null")
+	reqCORS.Header.Set("Cookie", "togavsu_session=secret")
+	resCORS, err := http.DefaultClient.Do(reqCORS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resCORS.Body)
+	resCORS.Body.Close()
+	if acao := resCORS.Header.Get("Access-Control-Allow-Origin"); acao != "" {
+		t.Fatalf("replacement route must not set ACAO for Origin null, got %q", acao)
+	}
+	opt, _ := http.NewRequest(http.MethodOptions, e.srv.URL+"/api/v1/calendar-events", nil)
+	opt.Header.Set("Origin", "null")
+	opt.Header.Set("Access-Control-Request-Method", "GET")
+	optRes, err := http.DefaultClient.Do(opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, optRes.Body)
+	optRes.Body.Close()
+	if acao := optRes.Header.Get("Access-Control-Allow-Origin"); acao != "" {
+		t.Fatalf("replacement OPTIONS must not set ACAO for Origin null, got %q", acao)
 	}
 	// Other domains stay with the core.
 	if r := e.do("GET", "/api/v1/time-entries", nil, e.as("staff")...); r.code != http.StatusOK || strings.Contains(r.body, "calendar-plus") {
@@ -370,7 +408,7 @@ func TestPGWebhookRetries(t *testing.T) {
 	if n, _ := e.svc.Deliver(e.ctx); n != 0 || fails != 1 {
 		t.Fatalf("first attempt: sent %d, module hit %d", n, fails)
 	}
-	ds, _ := e.svc.Deliveries(e.ctx, e.admin, "matter-clock")
+	ds, _, _ := e.svc.Deliveries(e.ctx, e.admin, modules.DeliveryQuery{Module: "matter-clock", Limit: 200})
 	if len(ds) != 1 || ds[0].Status != "pending" || ds[0].Attempts != 1 || !strings.Contains(ds[0].LastError, "503") {
 		t.Fatalf("after one failure (unsubscribed matter.updated must not be queued): %+v", ds)
 	}
@@ -386,7 +424,7 @@ func TestPGWebhookRetries(t *testing.T) {
 	if _, err := later.Deliver(e.ctx); err != nil || fails != 2 {
 		t.Fatalf("retry: %v, module hit %d", err, fails)
 	}
-	ds, _ = e.svc.Deliveries(e.ctx, e.admin, "matter-clock")
+	ds, _, _ = e.svc.Deliveries(e.ctx, e.admin, modules.DeliveryQuery{Module: "matter-clock", Limit: 200})
 	if ds[0].Status != "failed" || ds[0].Attempts != 2 {
 		t.Fatalf("after the last attempt: %+v", ds[0])
 	}

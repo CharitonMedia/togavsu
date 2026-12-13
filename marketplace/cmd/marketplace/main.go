@@ -29,6 +29,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := m.ApplyConfig(cfg); err != nil {
+		log.Fatal(err)
+	}
 	srv, err := marketplace.NewServer(m, cfg, token, nil)
 	if err != nil {
 		log.Fatal(err)
@@ -36,6 +39,7 @@ func main() {
 	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: cfg.ReadHeaderTimeout()}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	m.Start(ctx)
 	go func() {
 		<-ctx.Done()
 		_ = hs.Shutdown(context.WithoutCancel(ctx))

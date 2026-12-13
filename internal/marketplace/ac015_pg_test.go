@@ -11,11 +11,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +33,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/trust"
 	service "github.com/CharitonMedia/togavsu/marketplace"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
 // appDB is a migrated database owned by a fresh non-superuser role, connected as that
@@ -161,24 +165,25 @@ func (i *installed) InstalledModules(context.Context) ([]marketplace.InstalledMo
 const opToken = "synthetic-operator-token-0123456789abcdef"
 
 type world struct {
-	t        *testing.T
-	ctx      context.Context
-	db       *sql.DB
-	svc      *marketplace.Service
-	set      *settingsMap
-	inst     *installed
-	market   *httptest.Server
-	now      time.Time
-	admin    domain.Principal
-	admin2   domain.Principal
-	staff    domain.Principal
-	author   string
-	priv     ed25519.PrivateKey
-	keyID    string
-	adminA   domain.User
-	adminB   domain.User
-	staffU   domain.User
-	inactive domain.User
+	t             *testing.T
+	ctx           context.Context
+	db            *sql.DB
+	svc           *marketplace.Service
+	set           *settingsMap
+	inst          *installed
+	market        *httptest.Server
+	marketService *service.Market
+	now           time.Time
+	admin         domain.Principal
+	admin2        domain.Principal
+	staff         domain.Principal
+	author        string
+	priv          ed25519.PrivateKey
+	keyID         string
+	adminA        domain.User
+	adminB        domain.User
+	staffU        domain.User
+	inactive      domain.User
 }
 
 func (w *world) clock() time.Time { return w.now }
@@ -188,11 +193,30 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, ctx: context.Background(), db: appDB(t), now: time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC)}
 	// The marketplace service runs separately, on its own data directory.
 	cfg := service.Defaults()
+	// Synthetic mail and registry fixtures retain the real verification gate.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"example.test", "ghcr.io"}
 	cfg.SecureCookies = false
+	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer synthetic-scanner-token-0123456789abcdef" {
+			t.Error("bad scanner request")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
+	}))
+	t.Cleanup(scanner.Close)
+	cfg.ScannerURL = scanner.URL
+	cfg.ScannerTokenFile = filepath.Join(t.TempDir(), "scanner-token")
+	if err := os.WriteFile(cfg.ScannerTokenFile, []byte("synthetic-scanner-token-0123456789abcdef"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	m, err := service.Open(t.TempDir(), cfg.AuthorSession(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.marketService = m
 	srv, err := service.NewServer(m, cfg, opToken, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +289,25 @@ func (w *world) call(method, path, token string, body any) (int, []byte) {
 }
 
 func (w *world) registerAuthor() {
-	w.call("POST", "/v1/authors", "", map[string]any{"name": "Synthetic Author", "email": "author@example.test", "password": "synthetic author password"})
+	if code, b := w.call("POST", "/v1/authors", "", map[string]any{"name": "Synthetic Author", "email": "author@example.test", "password": "synthetic author password"}); code != http.StatusCreated {
+		w.t.Fatalf("signup %d %s", code, b)
+	}
+	var verification string
+	w.marketService.SetMailSender(func(_ context.Context, msg service.Message) error {
+		if msg.To == "author@example.test" && strings.Contains(msg.Body, "token=") {
+			verification = strings.TrimSpace(strings.SplitN(msg.Body, "token=", 2)[1])
+		}
+		return nil
+	})
+	if err := w.marketService.MailTick(w.ctx); err != nil {
+		w.t.Fatal(err)
+	}
+	if verification == "" {
+		w.t.Fatal("verification email missing")
+	}
+	if code, b := w.call("GET", "/verify-email?token="+verification, "", nil); code != http.StatusOK {
+		w.t.Fatalf("verify email %d %s", code, b)
+	}
 	_, b := w.call("POST", "/v1/sessions", "", map[string]any{"email": "author@example.test", "password": "synthetic author password"})
 	var tok struct{ Token string }
 	json.Unmarshal(b, &tok)
@@ -279,8 +321,22 @@ func (w *world) registerAuthor() {
 }
 
 func modulePackage(t *testing.T, id, version string) []byte {
-	man, _ := json.Marshal(map[string]any{"id": id, "name": "Module " + id, "version": version, "permissions": []string{"matters:read", "time:read"}})
-	p, err := marketplace.BuildPackage(man, nil)
+	man := fmt.Sprintf(`id: %s
+name: Module %s
+version: %s
+author: Synthetic Author
+permissions:
+  - scope: matters:read
+    reason: Read matters.
+  - scope: time:read
+    reason: Read time.
+network: []
+container:
+  image: example.test/module
+  digest: sha256:%s
+  port: 8080
+`, id, id, version, strings.Repeat("a", 64))
+	p, err := modulekit.Archive(map[string][]byte{modulekit.ManifestFile: []byte(man)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,8 +346,22 @@ func modulePackage(t *testing.T, id, version string) []byte {
 func (w *world) publish(id, version string) []byte {
 	p := modulePackage(w.t, id, version)
 	code, b := w.call("POST", "/v1/authors/me/packages", w.author, map[string]any{"package_base64": base64.StdEncoding.EncodeToString(p), "signature": marketplace.Sign(w.priv, p), "key_id": w.keyID})
-	if code != http.StatusCreated {
+	if code != http.StatusAccepted {
 		w.t.Fatalf("publish %d %s", code, b)
+	}
+	var accepted struct {
+		ListingID  string `json:"listing_id"`
+		Version    string `json:"version"`
+		ScanStatus string `json:"scan_status"`
+	}
+	if err := json.Unmarshal(b, &accepted); err != nil || accepted.ListingID != id || accepted.Version != version || accepted.ScanStatus != "pending" {
+		w.t.Fatalf("pending upload: %s %v", b, err)
+	}
+	if err := w.marketService.ScanTick(w.ctx); err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := w.marketService.Listing(id); err != nil {
+		w.t.Fatalf("scanned listing: %v", err)
 	}
 	return p
 }
@@ -657,7 +727,7 @@ func TestPGHTTPRoutes(t *testing.T) {
 	if res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad key %d", res.StatusCode)
 	}
-	if code, out := get("/api/v1/trusted-signing-keys"); code != http.StatusOK || len(out["data"].([]any)) != 1 {
+	if code, out := get("/api/v1/trusted-signing-keys"); code != http.StatusOK || len(out["data"].([]any)) != 2 || out["data"].([]any)[0].(map[string]any)["name"] != "Chariton Media (built in)" || out["data"].([]any)[1].(map[string]any)["key_id"] != marketplace.KeyID(pub) {
 		t.Fatalf("keys %d %v", code, out)
 	}
 	// Every route is admin-only, in the service.
@@ -708,11 +778,102 @@ func (noPractice) Contact(context.Context, domain.ID) (domain.Contact, error) {
 	return domain.Contact{}, domain.NotFound("contact")
 }
 func (noPractice) Parties(domain.ID, domain.ID) []domain.MatterParty { return nil }
+func (noPractice) Emails(domain.ID) []domain.ContactEmail            { return nil }
 
 type noWalls struct{}
 
 func (noWalls) View(context.Context, domain.Principal, domain.ID) (domain.WallView, error) {
 	return domain.WallView{}, nil
+}
+
+// TestComposeMarketplaceHTTPTrust: plain http to togavsu-marketplace reaches the
+// marketplace (via a test transport) but never stores or trusts marketplace keys; a
+// package signed only by a marketplace key is refused until that key is a trusted local
+// key. Loopback/https behavior stays on the existing tests that use httptest.NewServer.
+func TestComposeMarketplaceHTTPTrust(t *testing.T) {
+	w := newWorld(t)
+	pkg := w.publish("matter-clock", "0.1.0")
+	marketHost := strings.TrimPrefix(w.market.URL, "http://")
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				host = addr
+			}
+			if host == marketplace.ComposeMarketplaceHost {
+				addr = marketHost
+			}
+			var d net.Dialer
+			return d.DialContext(ctx, network, addr)
+		},
+	}
+	// Cache the marketplace keys over loopback first, so the switch below must clear them.
+	if _, err := w.svc.FetchForInstall(w.ctx, w.admin, "matter-clock", "0.1.0"); err != nil {
+		t.Fatalf("loopback install caches keys: %v", err)
+	}
+	if n := w.count(`SELECT count(*) FROM marketplace_signing_keys`); n == 0 {
+		t.Fatal("loopback stored no marketplace keys")
+	}
+	const composeAddr = "http://togavsu-marketplace:8090"
+	w.set.set("modules.marketplace_address", composeAddr)
+	au, err := audit.New(audit.NewPostgres(w.db), w.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := marketplace.New(marketplace.Deps{
+		DB: w.db, Audit: au, Settings: w.set, Users: users{w.adminA, w.staffU, w.adminB, w.inactive},
+		Installed: w.inst, Now: w.clock,
+		Client: &marketplace.Client{
+			Address: func(ctx context.Context) string { return composeAddr },
+			HTTP:    &http.Client{Transport: transport},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Listings still come from the compose host.
+	ls, err := svc.Listings(w.ctx, w.admin, "")
+	if err != nil || len(ls) != 1 || ls[0].ID != "matter-clock" {
+		t.Fatalf("browse over compose http %+v %v", ls, err)
+	}
+	// No marketplace key is stored or trusted.
+	if _, err := svc.FetchForInstall(w.ctx, w.admin, "matter-clock", "0.1.0"); status(err) != http.StatusUnprocessableEntity {
+		t.Fatalf("marketplace-only signer over compose http: %v", err)
+	}
+	if n := w.count(`SELECT count(*) FROM marketplace_signing_keys`); n != 0 {
+		t.Fatalf("compose http stored %d marketplace keys", n)
+	}
+	// The same package installs once its key is a trusted local key.
+	name, pemText := "Author key", marketplace.PublicKeyPEM(w.priv.Public().(ed25519.PublicKey))
+	if _, err := svc.CreateKey(w.ctx, w.admin, marketplace.KeyInput{Name: &name, PublicKeyPEM: &pemText}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := svc.FetchForInstall(w.ctx, w.admin, "matter-clock", "0.1.0")
+	if err != nil || v.Signer.Source != "local" || v.ModuleID != "matter-clock" {
+		t.Fatalf("local-key install over compose http %+v %v", v, err)
+	}
+	_ = pkg
+}
+
+// TestCachedMarketplaceKeysSurviveUnsetAddress: an empty or placeholder Marketplace
+// Address keeps the cached marketplace keys, so Install from a file still verifies a
+// package signed by a marketplace-published key.
+func TestCachedMarketplaceKeysSurviveUnsetAddress(t *testing.T) {
+	w := newWorld(t)
+	pkg := w.publish("matter-clock", "0.1.0")
+	if _, err := w.svc.FetchForInstall(w.ctx, w.admin, "matter-clock", "0.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"", "togavsu-marketplace"} {
+		w.set.set("modules.marketplace_address", addr)
+		v, err := w.svc.VerifyLocal(w.ctx, w.admin, pkg, marketplace.Sign(w.priv, pkg), w.keyID)
+		if err != nil || v.Signer.Source != "marketplace" {
+			t.Fatalf("address %q: file install with cached marketplace key %+v %v", addr, v, err)
+		}
+		if n := w.count(`SELECT count(*) FROM marketplace_signing_keys`); n == 0 {
+			t.Fatalf("address %q cleared the cached marketplace keys", addr)
+		}
+	}
 }
 
 // TestPGCurrentVersionFlagStaysOnThatVersion: a flag on the current version warns at its

@@ -2,10 +2,12 @@ package modulekit_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -269,8 +271,29 @@ func TestBuildPackageAndReadManifest(t *testing.T) {
 	if m2, err := modulekit.ReadManifest(gz); err != nil || m2.Version != "1.0.0" {
 		t.Fatalf("gzip manifest: %+v %v", m2, err)
 	}
+	pkg, err := modulekit.ReadPackage(tarball)
+	if err != nil {
+		t.Fatalf("BuildPackage output: %v", err)
+	}
+	if pkg.Manifest.ID != m.ID || pkg.Manifest.Version != m.Version || !bytes.Equal(pkg.Files["migrations/0001_matter_targets.sql"], files["migrations/0001_matter_targets.sql"]) {
+		t.Fatalf("BuildPackage contents: %+v", pkg)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(tarball))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := zr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := modulekit.ReadManifest(plain); err != nil || m.ID != "matter-clock" || len(m.Permissions) != 3 {
+		t.Fatalf("plain tar manifest: %+v %v", m, err)
+	}
 	// The core installs only gzip packages.
-	if _, err := modulekit.ReadPackage(tarball); err == nil {
+	if _, err := modulekit.ReadPackage(plain); err == nil {
 		t.Fatal("a plain tar read as an installable package")
 	}
 }

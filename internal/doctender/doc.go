@@ -13,7 +13,7 @@
 // itself, in the API, the review queue and the Doc Tender pages. A matter-matching
 // suggestion names another matter, so it is checked against that matter's wall for
 // each reader (Deps.Walls) and removed, with what matched it, for anyone walled from
-// it; mail and the daily summary, which go to lists, say nothing about a walled matter.
+// it; mail and the daily notice, which go to lists, say nothing about a walled matter.
 // A grouped photo PDF is as restricted as its most restricted photo, and photos are
 // grouped only within one matter or, with no matter, one contact.
 //

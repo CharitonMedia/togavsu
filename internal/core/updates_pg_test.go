@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 // TestReleaseUpdatesRoutes covers GET and POST /api/v1/updates (PRD 6 and the Updates tab,
@@ -45,7 +47,7 @@ func TestReleaseUpdatesRoutes(t *testing.T) {
 	}))
 	defer sup.Close()
 	dsn := testDSN(t)
-	app, err := Open(context.Background(), Config{DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
 		SupervisorURL: sup.URL, SupervisorSecret: supSecret, NoBackground: true, MailEvery: -1})
 	if err != nil {
 		t.Fatal(err)

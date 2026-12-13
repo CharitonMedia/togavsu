@@ -38,6 +38,7 @@ func (h *Handler) Routes() http.Handler {
 	m.HandleFunc("GET /api/v1/trusted-signing-keys/{key_id}", h.getKey)
 	m.HandleFunc("PATCH /api/v1/trusted-signing-keys/{key_id}", h.patchKey)
 	m.HandleFunc("DELETE /api/v1/trusted-signing-keys/{key_id}", h.deleteKey)
+	m.HandleFunc("POST /api/v1/trusted-signing-keys/{key_id}/restore", h.restoreKey)
 	return m
 }
 
@@ -65,7 +66,7 @@ func (h *Handler) writeCaller(r *http.Request) (domain.Principal, error) {
 	if r.Header.Get("Cookie") != "" {
 		c, err := r.Cookie(practice.CSRFCookie)
 		if err != nil || c.Value == "" || r.Header.Get("X-CSRF-Token") != c.Value {
-			return domain.Principal{}, domain.Forbidden("csrf")
+			return domain.Principal{}, domain.Forbidden("the security token is missing or out of date; reload the page and try again. A call that sends cookies must also send the X-CSRF-Token header")
 		}
 	}
 	return p, nil
@@ -92,7 +93,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		_ = json.NewEncoder(w).Encode(me)
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "internal error"})
+	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "Togavsu couldn't finish this request; try again, and if it keeps failing, use Report a problem at the bottom of the sidebar"})
 }
 
 var (
@@ -291,6 +292,7 @@ func keyJSON(k LocalKey) map[string]any {
 	return map[string]any{
 		"id": k.ID, "created_at": ts(k.CreatedAt), "created_by": k.CreatedBy, "updated_at": ts(k.UpdatedAt),
 		"name": k.Name, "public_key_pem": k.PublicKeyPEM, "key_id": k.KeyID,
+		"built_in": k.BuiltIn, "removed": k.Removed,
 	}
 }
 
@@ -406,6 +408,23 @@ func (h *Handler) deleteKey(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		if err = h.Svc.DeleteKey(r.Context(), p, id); err == nil {
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	writeErr(w, err)
+}
+
+func (h *Handler) restoreKey(w http.ResponseWriter, r *http.Request) {
+	p, err := h.writeCaller(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	id, err := pathID(r, "key_id")
+	if err == nil {
+		var k LocalKey
+		if k, err = h.Svc.RestoreKey(r.Context(), p, id); err == nil {
+			writeJSON(w, http.StatusOK, keyJSON(k))
 			return
 		}
 	}

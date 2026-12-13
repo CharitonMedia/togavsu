@@ -1,0 +1,2 @@
+# Statement fixtures keep their bytes: CRLF and CR line ends and Windows-1252 text are part of what they test.
+* binary

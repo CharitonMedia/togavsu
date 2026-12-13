@@ -165,9 +165,9 @@ class OperatorEvidence(SyntheticRepo):
         self.git("add", "-A")
         self.git("commit", "-qm", msg)
 
-    def set_evidence(self, oe):
+    def set_evidence(self, oe, checks=("ok-a",)):
         ev = json.loads(json.dumps(EVIDENCE))
-        ev["criteria"]["AC-006"] = {"checks": ["ok-a"], "gaps": [], "operator_evidence": oe}
+        ev["criteria"]["AC-006"] = {"checks": list(checks), "gaps": [], "operator_evidence": oe}
         self.write("docs/release/acceptance-evidence.json", json.dumps(ev))
         self.write("docs/build/acceptance.json", json.dumps([{"id": i} for i in ev["criteria"]]))
         self.commit("operator evidence")
@@ -197,6 +197,38 @@ class OperatorEvidence(SyntheticRepo):
         self.assertEqual(res["pending_acceptance_ids"], ["AC-006"])
         self.assertEqual(len(why), 1)
         self.assertIn("stale: watched/code.txt changed since", why[0])
+
+    def test_a_passing_reproduction_check_keeps_watched_changes_from_making_it_stale(self):
+        self.set_evidence(dict(self.oe, reproduced_by="ok-b"), checks=("ok-a", "ok-b"))
+        self.write("watched/code.txt", "v2\n")
+        self.commit("change the code the manual check covered")
+        proc, res, why = self.decide()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(why, [])
+        notes = res["criteria"]["AC-006"]["notes"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("watched/code.txt changed since", notes[0])
+        self.assertIn("ok-b reproduced the artifact", notes[0])
+
+    def test_a_failing_reproduction_check_leaves_it_stale(self):
+        self.set_evidence(dict(self.oe, reproduced_by="bad"), checks=("ok-a", "bad"))
+        self.write("watched/code.txt", "v2\n")
+        self.commit("change the code the manual check covered")
+        proc, res, why = self.decide()
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(res["pending_acceptance_ids"], ["AC-006"])
+        self.assertIn("reproduction check bad did not pass (fail)", why)
+        self.assertTrue(any("stale: watched/code.txt changed since" in w for w in why), why)
+
+    def test_a_reproduction_check_does_not_excuse_a_changed_artifact_or_revision(self):
+        self.set_evidence(dict(self.oe, reproduced_by="ok-b", sha256="0" * 64), checks=("ok-a", "ok-b"))
+        proc, _, why = self.decide()
+        self.assertEqual(proc.returncode, 1)
+        self.assertTrue(any("not the recorded one" in w for w in why), why)
+        self.set_evidence(dict(self.oe, reproduced_by="ok-b", tested_revision="0" * 40), checks=("ok-a", "ok-b"))
+        proc, _, why = self.decide()
+        self.assertEqual(proc.returncode, 1)
+        self.assertTrue(any("not an ancestor of HEAD" in w for w in why), why)
 
     def test_a_changed_or_missing_artifact_does_not_pass(self):
         self.write("docs/release/evidence/artifact.bin", "other bytes\n")
@@ -228,7 +260,9 @@ class OperatorEvidence(SyntheticRepo):
     def test_malformed_evidence_is_refused_before_anything_runs(self):
         for bad in ({k: v for k, v in self.oe.items() if k != "watch"}, dict(self.oe, sha256="abc"),
                     dict(self.oe, watch=[]), dict(self.oe, extra=1), "docs/x.md",
-                    dict(self.oe, record="notes/check.md"), dict(self.oe, artifact="docs/release/evidence/../x.bin")):
+                    dict(self.oe, record="notes/check.md"), dict(self.oe, artifact="docs/release/evidence/../x.bin"),
+                    dict(self.oe, reproduced_by=""), dict(self.oe, reproduced_by="ok-b"),
+                    dict(self.oe, reproduced_by="missing-check")):
             self.set_evidence(bad)
             proc, res, ran = self.run_script("AC-006")
             self.assertEqual(proc.returncode, 2, repr(bad))

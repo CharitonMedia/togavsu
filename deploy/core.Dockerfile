@@ -2,14 +2,26 @@
 # :8080; templates and the API contract are embedded. "core check" only validates
 # the four bootstrap values. The go.mod and cmd/core checks still fail the build if
 # those files are removed.
-FROM golang:1.22-bookworm AS build
+ARG TOGAVSU_BUILD_TAGS=
+FROM golang:1.27-bookworm AS build
+ARG TOGAVSU_BUILD_TAGS=
 WORKDIR /src
 COPY . .
 # TOGAVSU_VERSION is the release version /api/v1/health reports (internal/core.Version).
 ARG TOGAVSU_VERSION=dev
 RUN test -f go.mod \
     && test -d cmd/core \
-    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/CharitonMedia/togavsu/internal/core.Version=$TOGAVSU_VERSION" -o /out/core ./cmd/core
+    && CGO_ENABLED=0 go build -tags "$TOGAVSU_BUILD_TAGS" -trimpath -ldflags="-s -w -X github.com/CharitonMedia/togavsu/internal/core.Version=$TOGAVSU_VERSION" -o /out/core ./cmd/core
+
+# The LawCraft pin alone. defaults.go changes often for other reasons; the editor stage
+# copies only this one-line file, and BuildKit caches a copy by its content, so LawCraft
+# rebuilds only when the pin itself moves.
+FROM debian:bookworm-slim AS lawcraft-pin
+COPY internal/domain/defaults.go /in/defaults.go
+RUN pin=$(sed -n 's/^[[:space:]]*LawCraftCommit[[:space:]]*=[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' /in/defaults.go) \
+    && test -n "$pin" \
+    && mkdir -p /pin \
+    && printf '\tLawCraftCommit = "%s"\n' "$pin" > /pin/defaults.go
 
 # LawCraft (PRD 8.20) at the pinned commit, built by web/editor/build.sh: wordcraft-cli,
 # which the core runs for editor runs, merge fields, conversions and Doc Tender's Word
@@ -24,7 +36,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && rustup target add wasm32-unknown-unknown \
     && cargo install trunk --version "$TRUNK_VERSION" --locked
-COPY internal/domain/defaults.go /src/internal/domain/defaults.go
+COPY --from=lawcraft-pin /pin/defaults.go /src/internal/domain/defaults.go
 RUN pin=$(sed -n 's/^[[:space:]]*LawCraftCommit[[:space:]]*=[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' /src/internal/domain/defaults.go) \
     && test -n "$pin" \
     && git clone --filter=blob:none "$LAWCRAFT_REPO" /lawcraft \
@@ -34,7 +46,7 @@ RUN sh /src/web/editor/build.sh /lawcraft /out \
     && /out/wordcraft-cli --help >/dev/null \
     && test -f /out/editor/index.html
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS core-runtime
 # Tesseract is Doc Tender's second reader of scanned pages and photos, and ffmpeg reads
 # audio and video the native readers can't (PRD 8.21). The engine and its English data
 # are pinned: the data decides how a page reads (Alpine's eng.traineddata, not the
@@ -52,6 +64,10 @@ RUN apt-get update \
 # owner, so the non-root core can write upload staging and the local-disk file store.
 RUN install -d -o 65532 -g 65532 -m 0700 /var/lib/togavsu-core
 COPY --from=build /out/core /usr/local/bin/core
+# The core binary embeds the Noto fonts invoice and report PDFs print with
+# (internal/pdffont). The SIL Open Font License asks every copy to carry its terms and
+# the fonts' copyright notice, so the image ships the full text beside the binary.
+COPY internal/pdffont/fonts/OFL.txt /usr/share/licenses/togavsu/noto-fonts/OFL.txt
 # core.WordcraftCLI and core.EditorDist.
 COPY --from=editor /out/wordcraft-cli /usr/local/bin/wordcraft-cli
 COPY --from=editor /out/editor /usr/share/togavsu/editor
@@ -68,3 +84,12 @@ EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=4s --start-period=120s --start-interval=1s --retries=3 \
     CMD ["/usr/local/bin/core", "healthcheck"]
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/core-entrypoint"]
+
+# Docker cannot compute a LABEL using a RUN result. Select the labeled final
+# stage using the same build argument that selects the Go build. Supported image
+# variants are the release default (empty) and demo; other values fail closed.
+FROM core-runtime AS core
+LABEL togavsu.demo=false
+FROM core-runtime AS coredemo
+LABEL togavsu.demo=true
+FROM core${TOGAVSU_BUILD_TAGS} AS final

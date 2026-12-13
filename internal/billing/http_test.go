@@ -18,9 +18,10 @@ import (
 )
 
 type api struct {
-	f   *fx
-	srv http.Handler
-	who map[domain.ID]domain.Principal
+	f       *fx
+	srv     http.Handler
+	handler *Handler
+	who     map[domain.ID]domain.Principal
 }
 
 func newAPI(t *testing.T, f *fx) *api {
@@ -39,6 +40,8 @@ func newAPI(t *testing.T, f *fx) *api {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.Matters = f.ps
+	a.handler = h
 	a.srv = h.Routes()
 	return a
 }

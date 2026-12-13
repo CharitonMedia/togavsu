@@ -1,0 +1,124 @@
+{
+  "lane": "C",
+  "integration": "Integrated with lanes M and S on branch mkt-int.",
+  "base": "db72978",
+  "tested_implementation_head": "c3f75c8101214703ee9583cbc9443442d0fc48b9",
+  "scope": [
+    "Manifest network validation shared by core and modulekit; effective legacy access and HTTP proxy client.",
+    "Per-install network approvals share scope decisions, pending updates, decline handling and rollback. Migration 1900 backfills stored manifests.",
+    "Supervisor proxy/direct placement, internal modules network, legacy container replacement, replacement core placement and compose rendering checks.",
+    "CONNECT and HTTP forwarding, source-IP identity, approved destinations, pinned public-IP dialing, denial audits and durable daily notifications.",
+    "Admin report route and button, marketplace client, audit and event, malware alert delivery with migration 1901.",
+    "API/route inventories, module kit guide, notification preferences and settings catalogs."
+  ],
+  "implementation_commits": [
+    "9f1718a Add manifest network declarations and reuse install approval decisions",
+    "6ee745e Isolate module containers and preserve network placement on upgrades",
+    "7c84998 Enforce approved egress and deliver blocked-connection and malware alerts",
+    "0f82f47 Add admin module reports and document marketplace safety contracts",
+    "c3f75c8 Route a module's own egress warning directly through SMTP"
+  ],
+  "checks": [
+    {
+      "command": "go vet ./...",
+      "result": "passed"
+    },
+    {
+      "command": "go test ./internal/modules/... ./pkg/modulekit ./internal/egress/...",
+      "result": "passed, including modules Postgres lifecycle, update rollback, migration backfill, reports and notification de-duplication"
+    },
+    {
+      "command": "go test ./internal/marketplace/...",
+      "result": "passed in the full touched-package run, including Postgres malware delivery"
+    },
+    {
+      "command": "go test ./pkg/modulekit/...",
+      "result": "passed in the full touched-package run, including coretest Postgres suites; the new HTTPClient proxy test also passed after adding a dial guard that refuses nonlocal test connections"
+    },
+    {
+      "command": "go test ./internal/core/...",
+      "result": "full run completed in 581.552s; two failures were the core-table catalog and a no-internet reader fixture. Both were fixed and rerun successfully"
+    },
+    {
+      "command": "go test ./internal/core -run '^(TestModuleCheckKnowsTheCoreSchema|TestReleaseModuleUpdatesViewsAndRollback|TestModulesNetworkAndReportAdminUI|TestExtensionsMarketplaceCatalog)$'",
+      "result": "passed"
+    },
+    {
+      "command": "go test ./internal/core -run '^TestCORE05SystemMailRouting$'",
+      "result": "passed, including the new own-module egress-warning SMTP regression"
+    },
+    {
+      "command": "go test ./internal/settings/...",
+      "result": "passed after teaching the preference round-trip test the seventh notification kind"
+    },
+    {
+      "command": "go test ./internal/dashboard/... ./internal/db/... ./internal/domain/... ./cmd/core/... ./cmd/supervisor/... ./examples/matter-clock/... ./web/...",
+      "result": "passed in the full touched-package run"
+    },
+    {
+      "command": "go test ./internal/supervisor/...",
+      "result": "only two environment failures remain: SSH has no user entry for UID 1000, and /usr/sbin/sshd is absent. New fake-Docker tests pass. Caddy passes with writable temporary XDG directories"
+    },
+    {
+      "command": "go test -race ./internal/egress ./pkg/modulekit -run '^(TestProxyPolicyAndPlainHTTP|TestConnectTunnelsBufferedBytes|TestDestinationIPFilter|TestHTTPClientHonorsProxyEnvironment)$'",
+      "result": "passed"
+    },
+    {
+      "command": "sh api/check.sh",
+      "result": "passed: 159 tests, both OpenAPI validators, broken-schema rejection, generation and clean generated-file diff"
+    },
+    {
+      "command": "PYTHONPATH=api:tests python3 -m unittest tests.test_catalog tests.test_inventory tests.test_install_guide tests.test_matrix_files tests.test_full_acceptance",
+      "result": "passed: 38 tests"
+    },
+    {
+      "command": "PYTHONPATH=api:tests:/tmp/mkt-c-tools/python python3 -m unittest tests.test_catalog tests.test_inventory tests.test_install_guide tests.test_matrix_files tests.test_evidence tests.test_full_acceptance",
+      "result": "blocked at raster corpus setup by missing DejaVu Sans or Liberation Sans. Existing test was left intact"
+    },
+    {
+      "command": "bash scripts/ci/test-render-compose.sh",
+      "result": "passed source/static checks and full-file public/candidate rendering comparisons; Docker config checks skipped because Docker is unavailable"
+    },
+    {
+      "command": "find scripts deploy -name '*.sh' -print0 | xargs -0 -n1 bash -n",
+      "result": "passed"
+    },
+    {
+      "command": "gofmt on changed Go files; git diff --check; python3 scripts/release/check_debt.py",
+      "result": "passed"
+    }
+  ],
+  "postgres": {
+    "available": true,
+    "modules": "ran",
+    "marketplace": "ran",
+    "core_and_modulekit_coretest": "ran"
+  },
+  "open": [
+    "Run TestStalledSSHHandshakeRestartsWriters on a host with a valid OS user entry.",
+    "Run TestOpenSSHNamespaceFirstUseAndStoreDelete with real sshd installed.",
+    "Run tests.test_evidence with the required raster fonts installed.",
+    "Run the live Docker/Compose and Docker Desktop checks on a Docker host."
+  ],
+  "startup_context": {
+    "shared_rules_and_contract": "read before source work",
+    "session_memory_and_wiki": "unavailable in this container; required files are not mounted, SSH fails on the missing UID entry, and no LLM wiki tool is exposed. Ready was not reported",
+    "codebase_memory_index": "checked before source reads; no repository index was found"
+  },
+  "simplification": {
+    "review": "Reused scope approval persistence and rollback, existing audit transactions, notification preferences and the existing Docker API fake. Destination dialing uses the already checked IP answer.",
+    "implementation_added_lines": 2422,
+    "implementation_removed_lines": 90,
+    "implementation_net_lines": 2332,
+    "implementation_changed_files": 69,
+    "debt_entries_before": 70,
+    "debt_entries_after": 70,
+    "new_deliberate_shortcuts": 0
+  },
+  "boundaries": {
+    "marketplace_service_code_changed": false,
+    "new_go_dependencies": false,
+    "new_timeouts": false,
+    "pushed": false
+  }
+}

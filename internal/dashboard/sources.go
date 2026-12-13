@@ -3,12 +3,14 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"log"
 	"sort"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/trust"
@@ -21,6 +23,7 @@ import (
 // Documents > Doc Tender count (PRD 8.21).
 type CoreServices struct {
 	Practice  *practice.Service
+	Files     *files.Service
 	Trust     *trust.Service
 	Billing   *billing.Service
 	Calendar  *calendar.Service
@@ -33,6 +36,28 @@ type CoreServices struct {
 // items p can see, counted by the service as p (*doctender.Service satisfies it).
 type ReviewQueue interface {
 	OpenCount(ctx context.Context, p domain.Principal) (int, error)
+}
+
+// noticeWatch is the part of the Doc Tender service behind the home banner when the
+// daily needs-attention notice is overdue (*doctender.Service satisfies it).
+type noticeWatch interface {
+	NoticeAlert(ctx context.Context, p domain.Principal) (string, error)
+}
+
+// HomeAlerts are the home screen's banners for p: today, Doc Tender's warning to admins
+// that its daily notice has not gone out in over 26 hours. Nil when nothing can raise one.
+func (c CoreServices) HomeAlerts() func(ctx context.Context, p domain.Principal) ([]string, error) {
+	w, ok := c.DocTender.(noticeWatch)
+	if !ok || w == nil {
+		return nil
+	}
+	return func(ctx context.Context, p domain.Principal) ([]string, error) {
+		msg, err := w.NoticeAlert(ctx, p)
+		if err != nil || msg == "" {
+			return nil, err
+		}
+		return []string{msg}, nil
+	}
 }
 
 func (c CoreServices) now() time.Time {
@@ -235,7 +260,11 @@ func (c CoreServices) runningTimer(ctx context.Context, p domain.Principal, f ma
 		if t.Status == "stopped" || (f["matter_id"] != "" && string(t.MatterID) != f["matter_id"]) {
 			continue
 		}
-		w.Rows = append(w.Rows, WidgetRow{ID: string(t.ID), Title: t.Matter, Subtitle: fmt.Sprintf("%s, %d min", t.Status, t.Minutes), TargetPath: "/billing/time?matter_id=" + string(t.MatterID)})
+		target := "/billing/time?matter_id=" + string(t.MatterID)
+		if t.MatterID.IsZero() {
+			target = "/billing/timers"
+		}
+		w.Rows = append(w.Rows, WidgetRow{ID: string(t.ID), Title: t.Matter, Subtitle: fmt.Sprintf("%s, %d min", t.Status, t.Minutes), TargetPath: target})
 	}
 	return w, nil
 }
@@ -340,7 +369,11 @@ func (c CoreServices) Timers(ctx context.Context, p domain.Principal) ([]TimerRo
 			secs += int64(c.now().Sub(*t.RunningSince).Seconds())
 		}
 		label := c.matterLabel(ctx, p, t.MatterID)
-		if label == "" {
+		switch {
+		case t.MatterID.IsZero():
+			// As in the Timers popout: a timer may start before its matter is picked.
+			label = "No matter yet"
+		case label == "":
 			label = "Timer"
 		}
 		out = append(out, TimerRow{ID: t.ID, MatterID: t.MatterID, Matter: label, Status: t.Status(), Minutes: secs / 60})
@@ -417,6 +450,11 @@ func (c CoreServices) Searcher() Searcher {
 	if c.Practice == nil {
 		return nil
 	}
+	// Mount once during composition, so the header, full search and practice API
+	// all use the same file access checks and scope limits.
+	if c.Files != nil {
+		c.Practice.SetFileSearch(c.fileSearch)
+	}
 	return practiceSearch{c.Practice}
 }
 
@@ -429,9 +467,67 @@ func (s practiceSearch) Search(ctx context.Context, p domain.Principal, q, scope
 	for _, g := range res.Groups {
 		sg := SearchGroup{Scope: g.Scope, Hits: []SearchHit{}}
 		for _, h := range g.Hits {
-			sg.Hits = append(sg.Hits, SearchHit{Title: h.Title, Subtitle: h.Subtitle, RecordType: h.RecordType, TargetPath: h.TargetPath})
+			sg.Hits = append(sg.Hits, SearchHit{Title: h.Title, Subtitle: h.Subtitle, RecordType: h.RecordType, TargetPath: h.TargetPath, RecordID: string(h.RecordID)})
 		}
 		out = append(out, sg)
 	}
 	return out, nil
+}
+
+// quietExcerpts wraps an excerpt reader for one search: a copy that can't be read
+// shows no excerpt instead of failing the search, with one log line at most.
+func quietExcerpts(read func(context.Context, domain.Principal, domain.ID, string) (string, error)) func(context.Context, domain.Principal, domain.ID, string) string {
+	logged := false
+	return func(ctx context.Context, p domain.Principal, id domain.ID, q string) string {
+		ex, err := read(ctx, p, id, q)
+		if err != nil {
+			if !logged {
+				logged = true
+				log.Printf("dashboard: search excerpt for file %s: %v", id, err)
+			}
+			return ""
+		}
+		return ex
+	}
+}
+
+// fileSearch keeps files.Service's wall, role and attorney-only checks. Hits open
+// the matter's Files page or the current version inline, without taking an edit lock.
+func (c CoreServices) fileSearch(ctx context.Context, p domain.Principal, q string, limit int) ([]practice.SearchHit, error) {
+	hits := make([]practice.SearchHit, 0, limit)
+	query := files.ListQuery{Text: q}
+	excerpt := quietExcerpts(c.Files.SearchExcerpt)
+	for {
+		query.Limit = limit - len(hits)
+		rows, next, err := c.Files.List(ctx, p, query)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range rows {
+			var target string
+			if f.MatterID != nil {
+				target = Target{Path: "/practice/matters/" + string(*f.MatterID) + "/files", Query: map[string]string{"q": f.Name}}.URL()
+			} else {
+				if f.CurrentVersionID == nil {
+					continue
+				}
+				v, err := c.Files.Version(ctx, p, f.ID, *f.CurrentVersionID)
+				if err != nil {
+					return nil, err
+				}
+				// Search cannot confirm a quarantined download on the viewer's behalf.
+				if v.Quarantined {
+					continue
+				}
+				target = "/api/v1/files/" + string(f.ID) + "/versions/" + string(v.ID) + "/download?disposition=inline"
+			}
+			ex := excerpt(ctx, p, f.ID, q)
+			hits = append(hits, practice.SearchHit{Title: f.Name, Subtitle: ex, RecordType: "file", RecordID: f.ID, TargetPath: target})
+		}
+		if len(hits) == limit || next == "" {
+			return hits, nil
+		}
+		// Unusable download targets do not consume the scope's hit allowance.
+		query.Cursor = next
+	}
 }

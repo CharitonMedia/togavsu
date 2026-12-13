@@ -11,7 +11,8 @@ const motion = "MOTION TO WITHDRAW\nFiled 2026-10-15 in case 23AR-CV00825.\nCoun
 
 // AC-043 (P1, F1, F2): staff upload, client upload and a drop-folder style arrival are
 // each queued at arrival (no nightly batch), processed, and come out with the pattern
-// name as their only name, a category, a summary, a folder and a saved Markdown copy.
+// name as their only name, a category, a summary and a saved Markdown copy, in the folder
+// they arrived in.
 func TestAC043ArrivalsAreProcessedAtOnce(t *testing.T) {
 	e := newEnv(t)
 	sources := []struct{ name, source string }{{"Scan_0001 final(2).txt", "upload"}, {"from client.txt", "client_upload"}, {"dropped.txt", "drop_folder"}}
@@ -44,27 +45,15 @@ func TestAC043ArrivalsAreProcessedAtOnce(t *testing.T) {
 		if got.CategoryID == nil || *got.CategoryID != "court_filing" {
 			t.Fatalf("category %v", got.CategoryID)
 		}
-		if got.FolderID == nil {
-			t.Fatal("not filed into a folder")
-		}
-		folders, err := e.files.Folders(e.ctx, e.attorney, e.open)
-		if err != nil {
-			t.Fatal(err)
-		}
-		inPleadings := false
-		for _, fo := range folders {
-			if fo.ID == *got.FolderID && fo.Name == "Pleadings" {
-				inPleadings = true
-			}
-		}
-		if !inPleadings {
-			t.Fatalf("filed in %v, want Pleadings", *got.FolderID)
+		// Doc Tender renames in place: the file stays in the folder it arrived in.
+		if got.FolderID != nil {
+			t.Fatalf("moved into folder %v", *got.FolderID)
 		}
 		res, err := e.svc.FileResult(e.ctx, e.attorney, f.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.Summary == "" || res.NameParts.WhatItIs != "motion to withdraw" || res.CategorySource != "model_agreement" {
+		if res.Summary == "" || res.NameParts.WhatItIs != "motion to withdraw" || res.CategorySource != "model" {
 			t.Fatalf("result %+v", res)
 		}
 		if len(res.Fields) != 1 || res.Fields[0].Value != "23AR-CV00825" || *res.Fields[0].Citation.Page != 1 {
@@ -80,26 +69,29 @@ func TestAC043ArrivalsAreProcessedAtOnce(t *testing.T) {
 	}
 }
 
-// AC-043-F3: a high-tier category is published only when the check model agrees.
-func TestAC043HighTierNeedsAgreement(t *testing.T) {
+// AC-043-F3: a high-tier category is applied from one decision, the category model's
+// when it is sure and the language model's otherwise (PRD 8.21 step 4); no second model
+// vote holds it back and nothing goes to review.
+func TestAC043HighTierIsOneDecision(t *testing.T) {
 	e := newEnv(t)
 	e.ai.set(func(f *fakeAI) {
-		f.category["MOTION TO WITHDRAW"] = map[string]string{"gpt-6.1-sol": "court_filing", "gpt-test-fast": "correspondence"}
+		f.category["MOTION TO WITHDRAW"] = map[string]string{"gpt-6.1-sol": "court_filing", "gpt-test-fast": "correspondence", "gpt-test-strong": "court_filing"}
 	})
 	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
 	e.drain()
 	got := e.get(e.attorney, f.ID)
-	if got.CategoryID != nil {
-		t.Fatalf("court_filing published on disagreement: %v", *got.CategoryID)
+	if got.CategoryID == nil {
+		t.Fatal("no category published")
 	}
-	ex := e.openExceptions(f.ID)
-	if len(ex) != 1 || ex[0].Kind != "check_disagreement" || ex[0].BestAnswer["category"] != "court_filing" {
+	if ex := e.openExceptions(f.ID); len(ex) != 0 {
 		t.Fatalf("exceptions %+v", ex)
 	}
-	if j := e.jobFor(f.ID); j.Status != StatusException {
+	if j := e.jobFor(f.ID); j.Status != StatusPublished {
 		t.Fatalf("job %s", j.Status)
 	}
-	// The name passed its own checks and is still published.
+	if n := e.ai.callCount("categorizing:"); n != 1 {
+		t.Fatalf("%d categorizing calls", n)
+	}
 	if !strings.HasPrefix(got.Name, "example-2026-0001-motion-to-withdraw") {
 		t.Fatalf("name %q", got.Name)
 	}

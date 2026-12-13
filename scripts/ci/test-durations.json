@@ -1,0 +1,419 @@
+{
+ "go": {
+  "api": {
+   "_package": 0
+  },
+  "api/tests": {
+   "_package": 3
+  },
+  "cmd/core": {
+   "_package": 3
+  },
+  "cmd/supervisor": {
+   "_package": 2
+  },
+  "cmd/togavsu-module": {
+   "_package": 1
+  },
+  "internal/access": {
+   "_package": 0
+  },
+  "internal/audit": {
+   "_package": 1
+  },
+  "internal/billing": {
+   "_package": 30
+  },
+  "internal/bootstrap": {
+   "_package": 0
+  },
+  "internal/calendar": {
+   "_package": 0
+  },
+  "internal/calsync": {
+   "_package": 0
+  },
+  "internal/calsync/google": {
+   "_package": 0
+  },
+  "internal/calsync/google/googlefake": {
+   "_package": 0
+  },
+  "internal/calsync/msgraph": {
+   "_package": 0
+  },
+  "internal/core": {
+   "TestBackupCreateAuditsIntentBeforeTheSupervisor": 1,
+   "TestBackupMCPDenialsPreserveRESTStatus": 1,
+   "TestBackupsAreAdminOnlyAuditedAndOnMCP": 1,
+   "TestBearerScopesMCPAndSettings": 1,
+   "TestBrowserSetupAndSignIn": 1,
+   "TestCORE02BooksContactUpdatedPump": 2,
+   "TestCORE02BooksReads": 2,
+   "TestCORE05ModuleTimeoutStaysHeldAfterAttempts": 1,
+   "TestCORE14ClientAccess": 2,
+   "TestCORE23ClientProcessorPayment": 3,
+   "TestCORE2BCU201ScopeDenied": 2,
+   "TestCORE2BOpenAPIAndMCP": 2,
+   "TestCORE30ServiceCallPerOpLimit": 2,
+   "TestCORE30ServiceCallRefusedWithoutScope": 2,
+   "TestCORE30ServiceCallsWalls": 2,
+   "TestCORE30ServiceListContactsExactOnly": 2,
+   "TestCORE31ContractCall": 2,
+   "TestCORE31DisableKeepsLinks": 2,
+   "TestCORE31ManyProviderSelect": 2,
+   "TestCORE31OneProviderUnlessEveryMany": 3,
+   "TestCORE32OpaqueOriginCORS": 2,
+   "TestCORE32PublicAutosaveCSRF": 2,
+   "TestCORE32PublicOperationsCredentialLabel": 2,
+   "TestCORE32PublicPageSVGSandbox": 2,
+   "TestCORE32PublicPages": 2,
+   "TestCORE32PublicStepRequiresApprovedScopes": 2,
+   "TestCORE34StaffBanner": 2,
+   "TestCORE35StructuredPriceStoredOnModule": 2,
+   "TestCORE36BillingRowsAndModuleFK": 2,
+   "TestCORE36BillingRowsBackfill": 2,
+   "TestCORE36ConflictCheckDecidedEvent": 2,
+   "TestCORE36GetConflictCheckServiceCall": 2,
+   "TestCORE36MeAcceptsContextToken": 2,
+   "TestCORE36MissingScopeIsScopeDenied": 2,
+   "TestCORE36NotesWriteCoreNotes": 2,
+   "TestCORE36ProxyForwardsContextToken": 1,
+   "TestCORE37CSVPreviewAndIdempotentExternalRef": 6,
+   "TestCORE37DefaultStartFloor": 1,
+   "TestCORE37OpeningInvoiceImport": 2,
+   "TestCORE37PreviewCommitResultsAndRollback": 2,
+   "TestCORE37PreviewMatchesCommitSideChecks": 2,
+   "TestCU207Batch1ModulesUnchanged": 49,
+   "TestCU302ModuleEvents": 2,
+   "TestCU303PortalLink": 1,
+   "TestCU304PhoneLookup": 1,
+   "TestCU305FileShareLink": 1,
+   "TestCU305ShareLinkServesLikeADownload": 1,
+   "TestCalendarMatterEventsInBatches": 2,
+   "TestCalendarSyncAcceptance": 7,
+   "TestCalendarSyncChangeWithNoEditor": 5,
+   "TestCalendarSyncCloseStopsAPushPull": 2,
+   "TestCalendarSyncCredentialsStaySealed": 6,
+   "TestCalendarSyncGoogleEditorLookup": 7,
+   "TestCalendarSyncGoogleOutsideEventMovedPastWindow": 2,
+   "TestCalendarSyncMCPTools": 5,
+   "TestCalendarSyncOutsideOnlyEvents": 5,
+   "TestCalendarSyncOwnLinksAndFailedChanges": 6,
+   "TestCalendarSyncPushNotices": 4,
+   "TestCalendarSyncRestoreIsOneWrite": 5,
+   "TestCalendarSyncScreens": 2,
+   "TestCalendarSyncScreensRealClients": 3,
+   "TestCalendarSyncWalls": 5,
+   "TestCalendarWritesAreOneTransaction": 2,
+   "TestCheckpoint7ChargeIdempotency": 1,
+   "TestCheckpoint7ConcurrentChargeAndLostResult": 1,
+   "TestCheckpoint7IntakeModuleChargeIdempotency": 1,
+   "TestCheckpoint7PostChargeFailureReplay": 1,
+   "TestCheckpoint7WebhookAcknowledgesOnlyRecordedDelivery": 1,
+   "TestCheckpoint8ApprovedChargeSurvivesCancellation": 6,
+   "TestCheckpoint8ClientAndStaffPaymentErrorLogging": 1,
+   "TestCheckpoint8NoGoIntakeReadSurfaces": 1,
+   "TestCheckpointIntakeOperatingReceiptAndFailureMail": 1,
+   "TestCheckpointNoGoLoginAuditAndGenericStatusWrites": 1,
+   "TestCheckpointPortalClosedReplenishment": 4,
+   "TestClientMatterReadsAndAccessWindow": 2,
+   "TestClientTrustReads": 2,
+   "TestConflictAuditSealRequirementsAndImmutability": 4,
+   "TestConsultPaymentMatterPicker": 2,
+   "TestContractRoutesFailClosed": 1,
+   "TestCoreUpdate2DFileEventVisibility": 2,
+   "TestCoreUpdate2FFix2ClientOwnContactAfterAccessWindow": 2,
+   "TestCoreUpdate2FFix2FileEventPolicyFailsClosed": 1,
+   "TestCoreUpdate2FPermissionReasons": 2,
+   "TestCoreUpdate2FProxyRestoresFormAfterCSRF": 2,
+   "TestCoreUpdate2GContactPaymentExtensionWalls": 2,
+   "TestCoreUpdate2GFrameSessionCSRF": 2,
+   "TestCoreUpdate2GModuleMilestoneAppends": 2,
+   "TestCoreUpdate2GReservedAppends": 2,
+   "TestDeactivateUserSurfacesRevokeError": 1,
+   "TestDocumentsCalendarDeadlines": 1,
+   "TestDocumentsDocTenderCorpus": 36,
+   "TestDocumentsDocTenderTokensAndMCP": 2,
+   "TestDocumentsLawCraftEditor": 2,
+   "TestDocumentsStorageVersionsMoves": 20,
+   "TestEmailChangeOnMyProfile": 1,
+   "TestExpenseReceiptBrowserForm": 2,
+   "TestExtensionsAIMediation": 1,
+   "TestExtensionsMarketplaceAlerts": 1,
+   "TestExtensionsMarketplaceCatalog": 2,
+   "TestExtensionsModuleLifecycle": 1,
+   "TestFilesSearchFillsLimitAfterUnreadableNoMatterTargets": 1,
+   "TestFinalNoGoAttorneyOnlyAndRedaction": 1,
+   "TestFinalNoGoGuardsAndRepeat": 6,
+   "TestFinalPayRoutesScopesProcessorAndClientWriteLimits": 1,
+   "TestFinanceInvoiceWorkflows": 1,
+   "TestFirmProfileAndUserDirectory": 1,
+   "TestFirstRunGate": 1,
+   "TestLawPayMissedChargeUsesSystemMail": 1,
+   "TestLawPayNoGoStaffSeeSuccessfulAdvisories": 1,
+   "TestLawPayPaymentsSettingsApplyOnNextRequest": 1,
+   "TestLawPayWebhookTokenAndJSONGate": 1,
+   "TestLedgersSealedForApplicationRole": 1,
+   "TestMarkerDefinitionsAPI": 1,
+   "TestMatterWallWriters": 1,
+   "TestMeContactClearPhone": 1,
+   "TestModuleCardAccessAndBrowser": 1,
+   "TestModuleClientInvitations": 2,
+   "TestModuleMarkersAPI": 1,
+   "TestModulePracticeAreaDirectory": 1,
+   "TestModulesHTTPSNetworkAdminUI": 1,
+   "TestModulesNetworkAndReportAdminUI": 1,
+   "TestNoGoFailureReportsRefundToStaff": 9,
+   "TestOperatingExpectedPriceThroughMCP": 1,
+   "TestPMSCoreGenericPaymentRejectsLawPaySource": 1,
+   "TestPMSCoreNoGoRefundEmailPurgeLockAndSeal": 11,
+   "TestPMSCoreSessionIdentityAndAmountLimits": 1,
+   "TestPMSCoreTrustChargeAndFailures": 1,
+   "TestPMSCoreWebhookLogsAndOnlyUpdatesKnownPayments": 2,
+   "TestPMSRuntimeCredentialsRemainSealedAndRedacted": 1,
+   "TestPartyRolesAPI": 1,
+   "TestPortalDirectInvoicePaymentReturns422": 2,
+   "TestReleaseAccountantWritesNothing": 10,
+   "TestReleaseBulkCustomFieldsReplacedTime": 1,
+   "TestReleasePracticeBulk": 1,
+   "TestReleaseWallHidesMatterEverywhere": 2,
+   "TestRestoreHoldKeepsUsersOutUntilTheFilesAreBack": 6,
+   "TestRestoreOfKeylessArchiveNamesSecretsToReenter": 9,
+   "TestRestoreOnAnotherInstallKeepsSealedSecrets": 6,
+   "TestTrustBankImportBrowserForm": 1,
+   "TestWallsRolesAuditAndRestart": 1,
+   "_default": 0.53,
+   "_package": 493
+  },
+  "internal/dashboard": {
+   "_package": 1
+  },
+  "internal/dashboard/compose": {
+   "TestAdminPagePanelsAndSetups": 2,
+   "TestAdminPanelFormsClose": 3,
+   "TestBillingInvoiceMoveSkipsPanelsLeftOut": 2,
+   "TestBillingOverduePanelKeepsWarning": 2,
+   "TestBillingPanelsFitPhoneWidth": 2,
+   "TestBillingScreenArrangementAndSetups": 2,
+   "TestBillingScreenLayoutsRefuseClients": 2,
+   "TestBillingScreensDrawPanels": 2,
+   "TestCalendarPagesArrangementAndNamedSetups": 2,
+   "TestCalendarPagesRenderSetupBar": 2,
+   "TestDocumentPagesArrangeAndNamedSetups": 2,
+   "TestDocumentPagesClientGetsStandardArrangement": 2,
+   "TestEveryStaffScreenDrawsInTheShell": 3,
+   "TestMatterPageArrangementAndNamedSetups": 2,
+   "TestMatterPageCountsTheMattersFiles": 2,
+   "TestMatterPageHeaderActionsPanelsAndPickers": 3,
+   "TestMatterPageMoveUpPassesHiddenPanel": 2,
+   "TestMatterPageRefusesClientUsers": 2,
+   "TestMatterPageTimeMatchesBilling": 2,
+   "TestMatterPageUpcomingAfterManyPastEvents": 2,
+   "TestPGMigration2101DropsOldReminderDays": 2,
+   "TestQCMarketplaceUploads": 2,
+   "TestTrustLedgerArrangementAndNamedSetups": 2,
+   "TestTrustMatterMoveSkipsPanelsNotOffered": 2,
+   "TestTrustPageLayoutsRefuseClients": 2,
+   "TestTrustPagesDrawPanelsAndSetupBar": 2,
+   "TestUIAdminSettings": 57,
+   "TestUIAdminSettingsKeepsUnofferedProcessor": 2,
+   "TestUIAdminSettingsLabels": 2,
+   "TestUIAdminSettingsLayout": 2,
+   "TestUIAdminSettingsPlainValues": 3,
+   "TestUIAdminSettingsSaveOnce": 7,
+   "TestUIAdminSettingsStaleFormKeepsOthersChanges": 2,
+   "TestUIAgentsAndAPITokens": 2,
+   "TestUIAppearanceAndLLMs": 2,
+   "TestUIBearerTokensFollowTheContract": 2,
+   "TestUICalendarIsCoreCalendar": 2,
+   "TestUIHelp": 2,
+   "TestUIHelpMediaItems": 2,
+   "TestUIHelpMediaWithoutFiles": 2,
+   "TestUIHomeLayouts": 2,
+   "TestUIMySettingsFollowsFirmReminders": 2,
+   "TestUINotifications": 2,
+   "TestUIProblemReportAndSettings": 2,
+   "TestUIProfileAccount": 5,
+   "TestUIProfileSaveKeepsAdminChanges": 2,
+   "TestUIProfileTurnsOnTwoFactor": 2,
+   "TestUISearch": 2,
+   "TestUISidebar": 2,
+   "TestUISystemTabAuditScope": 2,
+   "TestUITimerWithNoMatterLabels": 2,
+   "TestUIUsersAndRoles": 3,
+   "TestUIWidgetClickThrough": 2,
+   "_default": 0.0,
+   "_package": 166
+  },
+  "internal/db": {
+   "_package": 5
+  },
+  "internal/demo": {
+   "_package": 0
+  },
+  "internal/doctender": {
+   "_package": 83
+  },
+  "internal/domain": {
+   "_package": 0
+  },
+  "internal/editor": {
+   "_package": 24
+  },
+  "internal/egress": {
+   "_package": 0
+  },
+  "internal/fieldkey": {
+   "_package": 0
+  },
+  "internal/files": {
+   "_package": 62
+  },
+  "internal/frame": {
+   "_package": 0
+  },
+  "internal/help": {
+   "_package": 0
+  },
+  "internal/identity": {
+   "_package": 20
+  },
+  "internal/lawpay/adapters": {
+   "_package": 0
+  },
+  "internal/lawpay/fake": {
+   "_package": 0
+  },
+  "internal/marketplace": {
+   "_package": 10
+  },
+  "internal/modules": {
+   "_package": 82
+  },
+  "internal/modules/yamlsubset": {
+   "_package": 0
+  },
+  "internal/netpolicy": {
+   "_package": 0
+  },
+  "internal/pagelayout": {
+   "_package": 0
+  },
+  "internal/practice": {
+   "_package": 36
+  },
+  "internal/qrcode": {
+   "_package": 0
+  },
+  "internal/repository": {
+   "_package": 0
+  },
+  "internal/settings": {
+   "_package": 0
+  },
+  "internal/smtpsend": {
+   "_package": 1
+  },
+  "internal/storage": {
+   "_package": 1
+  },
+  "internal/supervisor": {
+   "_package": 63
+  },
+  "internal/testkit": {
+   "_package": 0
+  },
+  "internal/trust": {
+   "_package": 34
+  },
+  "internal/trust/bankstatement": {
+   "_package": 0
+  },
+  "marketplace": {
+   "_package": 25
+  },
+  "marketplace/scanner": {
+   "_package": 2
+  },
+  "pkg/modulekit": {
+   "_package": 1
+  },
+  "pkg/modulekit/coretest": {
+   "TestAttachedIntakeReceiptUsesMatterWallOnPostgres": 1,
+   "TestBuiltInLawPayFeesAndAttachOnPostgres": 1,
+   "TestCORE29MailStandInAndNewRoutes": 2,
+   "TestClientProBonoCannotChangeLawPayOrAttachOnPostgres": 1,
+   "TestConsultFeeSettingsRenderedFormOnPostgres": 2,
+   "TestCoreUpdate2DContactPhoneItemsRESTAndMCPScopes": 4,
+   "TestCoreUpdate2DContractForwardingTargetAndLimit": 2,
+   "TestCoreUpdate2DDelegatedActorAcrossWriters": 1,
+   "TestCoreUpdate2DInboundAuthorizationOptIn": 2,
+   "TestCoreUpdate2DOwnSettingsRESTAndMCPScopes": 3,
+   "TestCoreUpdate2DPurgeRestrictAndConverter": 2,
+   "TestCoreUpdate2DReadsWallsMailSettingsAndPhone": 3,
+   "TestCoreUpdate2DServiceWallsEveryRecord": 3,
+   "TestCoreUpdate2EReservedSender": 1,
+   "TestCoreUpdate2ESenderPersistsAcrossUnlink": 1,
+   "TestCoreUpdate2FAdditionalConflictNames": 1,
+   "TestCoreUpdate2FBusyAcrossWalls": 1,
+   "TestCoreUpdate2FCountyService": 1,
+   "TestCoreUpdate2FDocumentGeneratedContractEnvelope": 2,
+   "TestCoreUpdate2FFileTrashDelivery": 1,
+   "TestCoreUpdate2FFix2ApprovedModuleIDs": 2,
+   "TestCoreUpdate2FFix2PurgedFileEvents": 2,
+   "TestCoreUpdate2FFixConflictNameLimits": 1,
+   "TestCoreUpdate2FFixFileEventVisibility": 1,
+   "TestCoreUpdate2FFixProcessorAuditIdentity": 1,
+   "TestCoreUpdate2FFixPublicationAuthorPlacement": 1,
+   "TestCoreUpdate2FFixPublicationCallerFirst": 1,
+   "TestCoreUpdate2FFixReservedSources": 1,
+   "TestCoreUpdate2FNamedConflictService": 1,
+   "TestCoreUpdate2FPublicationAuthorAndStatus": 1,
+   "TestCoreUpdate2GAllBindingContracts": 1,
+   "TestCoreUpdate2GBindingEnvelope": 2,
+   "TestCoreUpdate2GBogusPaymentEventDoesNotStall": 1,
+   "TestCoreUpdate2GContactPaymentPumpWalls": 2,
+   "TestCoreUpdate2GEventDedupeNamespaces": 1,
+   "TestCoreUpdate2GFirmOccupancy": 1,
+   "TestCoreUpdate2GLegacyContractDedupe": 1,
+   "TestCoreUpdate2GLegacyReceiptApprovalOrder": 1,
+   "TestCoreUpdate2GNonMoneyPaymentMilestoneReadable": 1,
+   "TestCoreUpdate2GOccupancyScopeRefusal": 1,
+   "TestCoreUpdate2GProcessorContactAndRefusals": 1,
+   "TestCoreUpdate2GProcessorRecording": 2,
+   "TestCoreUpdate2GTargetedCoreNamespace": 1,
+   "TestCoreUpdate2HOccupancyHeaders": 1,
+   "TestCoreUpdate2HUnassignedOccupancy": 7,
+   "TestCoreUpdate2IAllDayOccupancy": 1,
+   "TestCoreUpdate2IBusyViewerIndependent": 1,
+   "TestCoreUpdate2IMigrationAllocation": 1,
+   "TestCoreUpdate2IOccupancyCandidateActiveAssignment": 1,
+   "TestCoreUpdate2IVideo": 1,
+   "TestCoreUpdate2IVideoConcurrentMerge": 2,
+   "TestCoreUpdate2IVideoPatchAndInactiveHost": 1,
+   "TestCoreUpdate2IVideoRESTAndMCPScopes": 2,
+   "TestIntakeModuleSettingsFormAndQuickCreateOnPostgres": 1,
+   "TestOperatingExpectedAmountOnPostgres": 4,
+   "TestOperatingOmittedExpectedAmountChargesAsBeforeOnPostgres": 3,
+   "TestStaffConsultationFormConfirmsChangedFeeOnPostgres": 1,
+   "TestUnattachedIntakeReceiptCannotCrossMatterWallOnPostgres": 1,
+   "TestWallFailures": 2,
+   "TestWallLiftsAndRewalls": 1,
+   "_default": 0.77,
+   "_package": 109
+  },
+  "pkg/modulekit/forms": {
+   "_package": 0
+  },
+  "web": {
+   "_package": 0
+  },
+  "web/static": {
+   "_package": 0
+  },
+  "web/templates/shell": {
+   "_package": 0
+  }
+ }
+}

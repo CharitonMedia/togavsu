@@ -15,6 +15,9 @@ func TestScanSource(t *testing.T) {
 		src  string
 		bad  bool
 	}{
+		{"internal/core/setup_code.go", "package core\nfunc matchesSetupCode() int { return 1 }\n", false},
+		{"internal/core/setup_code.go", "package core\nfunc unrelatedLimit() int { return 25 }\n", true},
+		{"cmd/core/main.go", "package main\nfunc setupCode() int { return 2 }\n", false},
 		{"cmd/core/main.go", "package main\nimport \"os\"\nfunc f(){ os.Getenv(\"TOGAVSU_DATABASE_URL\") }\n", true},
 		{"cmd/core/alias.go", "package main\nimport env \"os\"\nfunc f(){ env.Getenv(\"X\") }\n", true},
 		{"cmd/core/syscall.go", "package main\nimport sys \"syscall\"\nfunc f(){ sys.Getenv(\"X\") }\n", true},
@@ -40,8 +43,8 @@ func TestScanSource(t *testing.T) {
 		{"internal/domain/notdefault.go", "package domain\nimport \"time\"\nfunc f() time.Duration { return time.Hour }\n", true},
 		{"internal/domain/defaults.go", "package domain\nconst title = \"AVAILABLE DATES FOR HEARING\"\n", false},
 		{"internal/billing/wait.go", "package billing\nimport \"time\"\nfunc f() { time.ParseDuration(\"15m\") }\n", true},
-		{"cmd/core/pin.go", "package main\nvar c = \"770a8fab12392485c0c2789fb254da7d9296df4d\"\n", true},
-		{"internal/domain/defaults.go", "package domain\nvar c = \"770a8fab12392485c0c2789fb254da7d9296df4d\"\n", false},
+		{"cmd/core/pin.go", "package main\nvar c = \"3b0d76e06eb780ea6c1b70fe42f8a818380a6f94\"\n", true},
+		{"internal/domain/defaults.go", "package domain\nvar c = \"3b0d76e06eb780ea6c1b70fe42f8a818380a6f94\"\n", false},
 		{"cmd/core/main.go", "package main\nimport \"os\"\nfunc f(){ _ = os.Stdout }\n", false},
 	}
 	for _, tc := range cases {
@@ -179,6 +182,13 @@ func TestModuleSupervisorBoundary(t *testing.T) {
 		bad  bool
 	}{
 		{"cmd/supervisor/config.go", false},
+		{"marketplace/config.go", false},
+		{"marketplace/scanner/config.go", false},
+		{"marketplace/cmd/marketplace-scanner/main.go", false},
+		{"internal/marketplace/config.go", true},
+		{"internal/core/marketplace/config.go", true},
+		{"other/marketplace/config.go", true},
+		{"marketplace-extra/config.go", true},
 		{"internal/supervisor/config.go", false},
 		{"internal/supervisor/nested/config.go", false},
 		{"internal/practice/internal/supervisor/config.go", true},
@@ -207,5 +217,20 @@ func TestModuleSupervisorBoundary(t *testing.T) {
 				t.Fatal("direct source scan lost environment violation")
 			}
 		})
+	}
+}
+
+func TestWebhookProtocolLiteralsStayFixedAndFunctionScoped(t *testing.T) {
+	for _, tc := range []struct {
+		function string
+		bad      bool
+	}{
+		{"VerifyWebhookHeaders", false}, {"WebhookTimestamp", false}, {"verifyWebhook", false}, {"webhookTime", false}, {"OtherWebhookConfiguration", true},
+	} {
+		src := "package modules\nimport \"time\"\nfunc " + tc.function + "() time.Duration { return 5*time.Minute }\n"
+		got := settings.ScanSource(filepath.Join("internal", "modules", "events.go"), src)
+		if (len(got) > 0) != tc.bad {
+			t.Fatalf("%s: %v", tc.function, got)
+		}
 	}
 }

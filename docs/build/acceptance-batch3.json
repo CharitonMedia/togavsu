@@ -1,0 +1,218 @@
+[
+  {
+    "id": "CU3-01",
+    "requirement": "Each new contract file in the core matches the copy in every module repo that names it, and a test that edits one copy fails that repo's CI."
+  },
+  {
+    "id": "CU3-02",
+    "requirement": "Each new core event reaches a fixture module holding the matching scope, and an event for a walled matter doesn't reach a module whose principal sits outside that wall."
+  },
+  {
+    "id": "CU3-03",
+    "requirement": "The portal link for an invoice equals the address in the core's invoice email for that invoice, and opening it without a session shows the portal sign-in page."
+  },
+  {
+    "id": "CU3-04",
+    "requirement": "Phone lookup on the synthetic firm returns Avery Sample with matter 2026-0001 for her number, and returns Avery Sample with no matter when 2026-0001 is walled and the caller sits outside the wall."
+  },
+  {
+    "id": "CU3-05",
+    "requirement": "A file share link serves the file once within its time, returns 410 after the setting's minutes, and never appears in the audit log, process log or any response but the one that made it."
+  },
+  {
+    "id": "PLN-01",
+    "requirement": "Staff create a $1,200 trust plan on 2026-0001 with a $100 down payment and 11 monthly installments of $100 starting tomorrow; the client email goes out with the portal link and the plan is offered."
+  },
+  {
+    "id": "PLN-02",
+    "requirement": "A plan of $1,000 with no down payment and 3 installments shows $333.33 installments and a $0.01 down payment before saving."
+  },
+  {
+    "id": "PLN-03",
+    "requirement": "Authorizing sends one charge request to the fake that pays the down payment and creates one recurring charge with max_occurrences 11 and max_amount 110000; the plan stores the frozen authorization text, time, user and IP."
+  },
+  {
+    "id": "PLN-04",
+    "requirement": "With the fake charging the down payment but returning no recurring charge id, the plan is setup_failed, the down payment is recorded once, the missed-charge email goes out, and no second charge is attempted."
+  },
+  {
+    "id": "PLN-05",
+    "requirement": "The fake marks an occurrence paid; one poll writes one payment and one trust deposit; a second poll and a webhook nudge write nothing more."
+  },
+  {
+    "id": "PLN-06",
+    "requirement": "A declined occurrence makes the plan past_due, emails the client and the attorney, and makes no charge call; after the client updates the card, the fake shows the new token on the recurring charge."
+  },
+  {
+    "id": "PLN-07",
+    "requirement": "An operating plan is refused while payments.plan_allow_operating is off; with it on, a paid occurrence is applied to the plan's invoice."
+  },
+  {
+    "id": "PLN-08",
+    "requirement": "Cancel calls the fake's cancel and leaves past payments in place; closing a matter with an active plan warns and names it."
+  },
+  {
+    "id": "PLN-09",
+    "requirement": "Staff phone enrollment stores \"Authorized by phone, recorded by\" the staff user, and is refused while payments.plan_allow_staff_enrollment is off."
+  },
+  {
+    "id": "PLN-10",
+    "requirement": "Autopay: paying a deposit with the box ticked and a $2,000 cap, then sending a $750 invoice, schedules one $750 charge from that charge on the due date; a $2,500 invoice schedules nothing and sends the over-limit email."
+  },
+  {
+    "id": "PLN-11",
+    "requirement": "Paying the $750 invoice by hand before its date cancels the scheduled charge; a credit that lowers it to $500 reschedules it for $500."
+  },
+  {
+    "id": "PLN-12",
+    "requirement": "With payments.autopay_apply_to_invoice on, a paid autopay charge is deposited to trust and applied to its invoice by the system, with both in the audit log; with it off, only the deposit is written."
+  },
+  {
+    "id": "PLN-13",
+    "requirement": "No table, log, page, event or response in the run holds a card number, bank account number, Hosted Fields token or LawPay key."
+  },
+  {
+    "id": "PLN-14",
+    "requirement": "Every plan and autopay action works through its API endpoint and MCP tool, and an agent token can't authorize a plan."
+  },
+  {
+    "id": "CAL-01",
+    "requirement": "With the Google fake and a firm calendar set, creating an event in Togavsu writes Google first; with the database write made to fail, the Google event is deleted and nothing is saved."
+  },
+  {
+    "id": "CAL-02",
+    "requirement": "With the Google fake failing a patch, the Togavsu update rolls back and the person sees the provider's message."
+  },
+  {
+    "id": "CAL-03",
+    "requirement": "Deleting an event deletes it in Google first; a 404 or 410 from Google counts as success."
+  },
+  {
+    "id": "CAL-04",
+    "requirement": "With calendar.sync_writes_paused on, saves succeed locally and are marked not sent; turning it off sends them in order."
+  },
+  {
+    "id": "CAL-05",
+    "requirement": "A time change made in the Google fake comes into Togavsu on the next poll with a history entry naming Google and the email; notes are unchanged."
+  },
+  {
+    "id": "CAL-06",
+    "requirement": "The same flow passes against the Microsoft Graph fake with delta links."
+  },
+  {
+    "id": "CAL-07",
+    "requirement": "Deleting a court date in the fake puts it back on the next poll and notifies the owner and responsible attorney; deleting a client meeting deletes it in Togavsu, restorable from history."
+  },
+  {
+    "id": "CAL-08",
+    "requirement": "An event made only on Riley Placeholder's Google calendar shows in Togavsu as busy to other users with no title, counts against Riley's available dates, and can be linked to 2026-0001 by Riley."
+  },
+  {
+    "id": "CAL-09",
+    "requirement": "A walled matter's event shows as Busy with no title on the firm calendar and on the calendar of a user outside the wall, and in full on the calendar of a user inside it."
+  },
+  {
+    "id": "CAL-10",
+    "requirement": "With calendar.sync_detail at title_and_matter, the fake receives no notes; at busy_only it receives no title; at full it receives the notes."
+  },
+  {
+    "id": "CAL-11",
+    "requirement": "A recurring series in the fake comes in as individual events inside the window and none outside it."
+  },
+  {
+    "id": "CAL-12",
+    "requirement": "No calendar table, log, page or response holds the service account key or client secret."
+  },
+  {
+    "id": "CAL-13",
+    "requirement": "Every calendar sync action works through its API endpoint and MCP tool."
+  },
+  {
+    "id": "TRC-01",
+    "requirement": "A new trust withdrawal by check without a check number is refused; with one, the details row is written in the same transaction, and the application role can't update or delete it."
+  },
+  {
+    "id": "TRC-02",
+    "requirement": "A synthetic OFX file imports its lines and fills the statement balance and date; importing it again skips every line."
+  },
+  {
+    "id": "TRC-03",
+    "requirement": "A synthetic CSV with separate debit and credit columns imports after mapping, and a second CSV for the same account reuses the mapping without asking."
+  },
+  {
+    "id": "TRC-04",
+    "requirement": "A $1,500 bank deposit three days after a $1,500 ledger deposit matches automatically; with two $1,500 ledger deposits in the window, it doesn't, and both show as candidates."
+  },
+  {
+    "id": "TRC-05",
+    "requirement": "Three card deposits of $100, $250 and $650 on one day and a $1,000 bank deposit the next day produce one suggestion that matches all four on one click."
+  },
+  {
+    "id": "TRC-06",
+    "requirement": "On the synthetic account, a worksheet with one deposit in transit and one outstanding check balances all three sides; removing a ledger entry from the fixture shows the exact difference."
+  },
+  {
+    "id": "TRC-07",
+    "requirement": "Signing an unbalanced reconciliation requires an explanation, and is refused when trust.recon_allow_unbalanced_signoff is off."
+  },
+  {
+    "id": "TRC-08",
+    "requirement": "After sign-off, unmatching inside the period is refused; an admin reopen writes a new version and the first report still opens."
+  },
+  {
+    "id": "TRC-09",
+    "requirement": "The saved PDF lists every client balance, deposit in transit and outstanding check from the worksheet, and its totals equal the worksheet's."
+  },
+  {
+    "id": "TRC-10",
+    "requirement": "For an account holding a walled matter's money, a staff user outside the wall gets not_found on import, matching, the worksheet, sign-off and the report, and nothing is stored; a user on every wall gets the full worksheet."
+  },
+  {
+    "id": "TRC-11",
+    "requirement": "The existing reconciliation reminder stops for an account once a reconciliation for last month is signed."
+  },
+  {
+    "id": "TRC-12",
+    "requirement": "Every reconciliation action works through its API endpoint and MCP tool."
+  },
+  {
+    "id": "B3-ALL-01",
+    "requirement": "Every module from batches 1, 2 and 3 installs together on one core; disabling or removing texting, texting-telnyx or lawpay-docuseal leaves the others and the core working, and anything that used it says so in plain words."
+  },
+  {
+    "id": "B3-ALL-02",
+    "requirement": "Every action on every new screen has an API endpoint, and each module serves its OpenAPI document; every new core action is in the core's OpenAPI spec and MCP."
+  },
+  {
+    "id": "B3-ALL-03",
+    "requirement": "Every feature's guide pages appear in help and search, under the module's heading for modules."
+  },
+  {
+    "id": "B3-ALL-04",
+    "requirement": "No table, log, page, event or response holds a password, token, API key, secret, card number, bank account number or plain SSN in any test run."
+  },
+  {
+    "id": "B3-ALL-05",
+    "requirement": "A staff user outside a wall gets nothing from a walled matter from any feature in this batch: no plan, installment, calendar title, text, conversation, signature request, generated value or reconciliation total that includes it."
+  },
+  {
+    "id": "B3-ALL-06",
+    "requirement": "Every setting named in this PRD exists with the default named here, shows on the admin page or the module's settings page with help text, and changes behavior as described."
+  },
+  {
+    "id": "B3-INT-01",
+    "requirement": "A payment plan offered on 2026-0001 texts Avery Sample the review link through texting and the Telnyx fake; she authorizes in the portal; the first installment paid in the LawPay fake shows on the plan, in trust and on the next reconciliation worksheet as a deposit to match."
+  },
+  {
+    "id": "B3-INT-02",
+    "requirement": "An engagement letter generated from a conditional template with two signers goes out for signature through lawpay-docuseal with the client's link by text and the co-signer's by email; the executed PDF and audit trail land on the matter."
+  },
+  {
+    "id": "B3-INT-03",
+    "requirement": "A court date made in Togavsu reaches the Google fake's firm calendar, a texting reminder is scheduled for it, moving it in the Google fake moves both, and deleting it in the fake puts it back and keeps the reminder."
+  },
+  {
+    "id": "B3-INT-04",
+    "requirement": "An invoice sent on a matter with autopay on schedules the charge, texts the invoice notice with its portal link when that notice is on, and once the charge is paid the invoice reminder texts stop."
+  }
+]

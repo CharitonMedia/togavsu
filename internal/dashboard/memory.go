@@ -12,7 +12,7 @@ import (
 // Memory is the in-process Store for unit tests. The running core uses PG.
 type Memory struct {
 	mu       sync.Mutex
-	working  map[domain.ID][]LayoutWidget
+	working  map[workKey][]LayoutWidget
 	layouts  map[domain.ID]Layout
 	roles    map[domain.Role]RoleLayout
 	prefs    map[domain.ID]Prefs
@@ -24,37 +24,47 @@ type Memory struct {
 // NewMemory returns an empty store.
 func NewMemory() *Memory {
 	return &Memory{
-		working: map[domain.ID][]LayoutWidget{}, layouts: map[domain.ID]Layout{},
+		working: map[workKey][]LayoutWidget{}, layouts: map[domain.ID]Layout{},
 		roles: map[domain.Role]RoleLayout{}, prefs: map[domain.ID]Prefs{}, notify: map[domain.ID][]NotificationPref{},
 		profiles: map[domain.ID]Profile{},
 	}
 }
 
-func (m *Memory) Working(_ context.Context, user domain.ID) ([]LayoutWidget, bool, error) {
+type workKey struct {
+	user domain.ID
+	page string
+}
+
+func (m *Memory) Working(_ context.Context, user domain.ID, page string) ([]LayoutWidget, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	w, ok := m.working[user]
+	w, ok := m.working[workKey{user, page}]
 	return cloneWidgets(w), ok, nil
 }
 
-func (m *Memory) PutWorking(_ context.Context, user domain.ID, widgets []LayoutWidget, _ time.Time) error {
+func (m *Memory) PutWorking(_ context.Context, user domain.ID, page string, widgets []LayoutWidget, _ time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.working[user] = cloneWidgets(widgets)
+	m.working[workKey{user, page}] = cloneWidgets(widgets)
 	return nil
 }
 
-func (m *Memory) Layouts(_ context.Context, user domain.ID) ([]Layout, error) {
+func (m *Memory) Layouts(_ context.Context, user domain.ID, page string) ([]Layout, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []Layout
 	for _, l := range m.layouts {
-		if l.UserID == user {
+		if l.UserID == user && (page == "" || l.Page == page) {
 			l.Widgets = cloneWidgets(l.Widgets)
 			out = append(out, l)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Slot < out[j].Slot })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Page != out[j].Page {
+			return out[i].Page < out[j].Page
+		}
+		return out[i].Slot < out[j].Slot
+	})
 	return out, nil
 }
 
@@ -62,7 +72,7 @@ func (m *Memory) InsertLayout(_ context.Context, l Layout) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, o := range m.layouts {
-		if o.UserID == l.UserID && o.Slot == l.Slot {
+		if o.UserID == l.UserID && o.Page == l.Page && o.Slot == l.Slot {
 			return ErrSlotTaken
 		}
 	}
@@ -78,7 +88,7 @@ func (m *Memory) UpdateLayout(_ context.Context, l Layout) error {
 	if !ok || old.UserID != l.UserID {
 		return ErrNotFound
 	}
-	l.Slot, l.Default = old.Slot, old.Default
+	l.Slot, l.Default, l.Page = old.Slot, old.Default, old.Page
 	l.Widgets = cloneWidgets(l.Widgets)
 	m.layouts[l.ID] = l
 	return nil
@@ -95,16 +105,16 @@ func (m *Memory) DeleteLayout(_ context.Context, user, id domain.ID) error {
 	return nil
 }
 
-func (m *Memory) SetDefault(_ context.Context, user, id domain.ID, at time.Time) error {
+func (m *Memory) SetDefault(_ context.Context, user domain.ID, page string, id domain.ID, at time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !id.IsZero() {
-		if l, ok := m.layouts[id]; !ok || l.UserID != user {
+		if l, ok := m.layouts[id]; !ok || l.UserID != user || l.Page != page {
 			return ErrNotFound
 		}
 	}
 	for k, l := range m.layouts {
-		if l.UserID != user {
+		if l.UserID != user || l.Page != page {
 			continue
 		}
 		want := k == id

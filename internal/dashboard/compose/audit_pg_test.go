@@ -34,25 +34,27 @@ func auditPanel(t *testing.T, c *client) string {
 }
 
 // TestUISystemTabAuditScope: the System tab's audit rows keep the practice read scope
-// of GET /api/v1/audit-log (PRD 4 walls, attorney-only redaction; AGENTS.md access
-// rules). An admin not named on a wall sees none of that matter's rows; a principal
-// without attorney-only access gets a conflict reason redacted; an admin on the wall
-// and with attorney-only access still sees both.
+// of GET /api/v1/audit-log (PRD 4 walls, attorney-only redaction; docs/build/AGENTS.md access
+// rules). No wall keeps out a signed-in admin, so an admin not named on a wall still
+// sees that matter's rows; staff off the wall see none of them; a principal without
+// attorney-only access gets a conflict reason redacted; an admin with attorney-only
+// access sees both.
 func TestUISystemTabAuditScope(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	outsider := e.enroll("Olive Outsider", "olive@firm.example", domain.RoleAdmin)
+	attorneyAdmin := e.enroll("Alex Attorney Admin", "alex@firm.example", domain.RoleAdmin, domain.RoleAttorney)
 
 	walled, _, _ := e.matter("Walled Estate of Quist", nil)
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/matters/"+walled, map[string]any{"name": "Quist Sealed Rename"})
-	e.wall(walled, e.admin.id, e.atty.id)
+	e.wall(walled, e.admin.id, e.atty.id, attorneyAdmin.id)
 
 	open, _, client := e.matter("Open Matter of Pell", nil)
-	pAdmin := e.principal(e.admin)
-	if _, err := e.app.Practice.CreateConflict(ctx, pAdmin, practice.ConflictInput{Name: "Client Pell", Relationship: "prior client", Reason: "synthetic prior representation"}); err != nil {
+	pAttorney := e.principal(e.atty)
+	if _, err := e.app.Practice.CreateConflict(ctx, pAttorney, practice.ConflictInput{Name: "Client Pell", Relationship: "prior client", Reason: "synthetic prior representation"}); err != nil {
 		t.Fatal(err)
 	}
-	run, err := e.app.Practice.RunConflictCheck(ctx, pAdmin, domain.ID(open))
+	run, err := e.app.Practice.RunConflictCheck(ctx, pAttorney, domain.ID(open))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,31 +62,38 @@ func TestUISystemTabAuditScope(t *testing.T) {
 		t.Fatalf("conflict check on %s (client %s) found no hit", open, client)
 	}
 	const secret = "Attorney-only conflict reason Zephyr"
-	if _, err := e.app.Practice.DecideConflict(ctx, pAdmin, run.Hits[0].ID, practice.DecisionClear, secret); err != nil {
+	if _, err := e.app.Practice.DecideConflict(ctx, pAttorney, run.Hits[0].ID, practice.DecisionClear, secret); err != nil {
 		t.Fatal(err)
 	}
 
-	// The admin on the wall, with attorney-only access, sees both rows in full.
-	in := auditPanel(t, e.admin)
+	// The admin who also holds Attorney and is on the wall sees both rows in full.
+	in := auditPanel(t, attorneyAdmin)
 	for _, want := range []string{"Quist Sealed Rename", secret} {
 		if !strings.Contains(in, want) {
 			t.Fatalf("admin on the wall lost audit value %q:\n%s", want, in)
 		}
 	}
 
-	// The admin outside the wall sees no row of the walled matter, through the page and
-	// through the core API alike, and still sees the open matter's rows.
+	// Admin alone retains wall access but cannot read the conflict reason.
+	admin := auditPanel(t, e.admin)
+	if !strings.Contains(admin, "Quist Sealed Rename") || strings.Contains(admin, secret) || !strings.Contains(admin, practice.Redacted) {
+		t.Fatalf("admin-only audit scope is wrong:\n%s", admin)
+	}
+	if api := e.admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body; strings.Contains(api, secret) || !strings.Contains(api, practice.Redacted) {
+		t.Fatalf("core audit-log does not redact the conflict reason for Admin alone: %s", api)
+	}
+
+	// The admin outside the wall still sees the walled matter's rows, through the page
+	// and through the core API alike, with the conflict reason redacted.
 	out := auditPanel(t, outsider)
-	for _, gone := range []string{"Quist", walled} {
-		if strings.Contains(out, gone) {
-			t.Fatalf("admin outside the wall sees %q on the System tab:\n%s", gone, out)
-		}
+	if !strings.Contains(out, "Quist Sealed Rename") {
+		t.Fatalf("admin outside the wall lost the walled matter on the System tab:\n%s", out)
 	}
-	if api := outsider.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body; strings.Contains(api, "Quist") {
-		t.Fatal("core audit-log leaks the walled matter")
+	if api := outsider.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body; !strings.Contains(api, "Quist") || strings.Contains(api, secret) || !strings.Contains(api, practice.Redacted) {
+		t.Fatalf("core audit-log hides the walled matter from an admin or fails to redact the conflict reason: %s", api)
 	}
-	if !strings.Contains(out, secret) {
-		t.Fatalf("admin outside the wall lost the open matter's conflict row:\n%s", out)
+	if strings.Contains(out, secret) || !strings.Contains(out, practice.Redacted) {
+		t.Fatalf("admin outside the wall must see the open matter's conflict row redacted:\n%s", out)
 	}
 
 	// The System hook as a principal without attorney-only access (staff assigned to the

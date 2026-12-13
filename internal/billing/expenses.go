@@ -3,10 +3,12 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // ExpenseInput creates or patches an expense. Nil fields stay as they are on a patch.
@@ -102,13 +104,12 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 	row := before
 	if create {
 		if in.MatterID == nil || in.IncurredOn == nil || in.Description == nil || in.AmountCents == nil || in.ExpenseTypeID == nil {
-			return Expense{}, domain.Invalid("expense", "matter_id, incurred_on, description, amount_cents and expense_type_id are required")
+			return Expense{}, domain.Invalid("expense", "matter_id, incurred_on, description, amount_cents, and expense_type_id are required")
 		}
 		row.Billable = true
-		row.MarkupPercent = s.settingInt(ctx, "billing.expense_markup_percent")
 		row.Source = sourceOf(p, "")
 	} else if !before.InvoiceID.IsZero() {
-		return Expense{}, domain.Conflict("a billed expense changes only after its invoice is voided")
+		return Expense{}, domain.Conflict("This expense is on an invoice. It can change only after that invoice is voided.")
 	}
 	if in.MatterID != nil {
 		row.MatterID = *in.MatterID
@@ -124,24 +125,40 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 	}
 	if in.AmountCents != nil {
 		if negative(int64(*in.AmountCents)) {
-			return Expense{}, domain.Invalid("amount_cents", "must be zero or greater")
+			return Expense{}, domain.Invalid("amount_cents", "The amount must be zero or greater.")
 		}
 		row.AmountCents = *in.AmountCents
 	}
-	if in.ExpenseTypeID != nil {
+	// An edit may keep a type the firm has since retired; a new pick must be active.
+	if in.ExpenseTypeID != nil && (create || string(*in.ExpenseTypeID) != before.ExpenseType) {
 		if err := s.activeType(ctx, true, *in.ExpenseTypeID, "expense_type_id"); err != nil {
 			return Expense{}, err
 		}
+	}
+	if in.ExpenseTypeID != nil {
 		row.ExpenseType = string(*in.ExpenseTypeID)
 	}
 	if in.Billable != nil {
 		row.Billable = *in.Billable
 	}
-	if in.MarkupPercent != nil {
+	switch {
+	case in.MarkupPercent != nil:
 		if negative(int64(*in.MarkupPercent)) {
-			return Expense{}, domain.Invalid("markup_percent", "must be zero or greater")
+			return Expense{}, domain.Invalid("markup_percent", "The markup must be zero or greater.")
+		}
+		// While markup is off, a new nonzero markup is refused. An update may send back the
+		// markup the expense already has; that keeps it unchanged.
+		unchanged := !create && *in.MarkupPercent == before.MarkupPercent
+		if !isZero(int64(*in.MarkupPercent)) && !unchanged && !s.markupOn(ctx) {
+			return Expense{}, domain.Invalid("markup_percent", "expense markup is turned off in the firm's billing settings; send 0, leave it out, or send the markup the expense already has")
 		}
 		row.MarkupPercent = *in.MarkupPercent
+	case create && s.markupOn(ctx):
+		m, err := s.defaultMarkup(ctx, domain.ID(row.ExpenseType))
+		if err != nil {
+			return Expense{}, err
+		}
+		row.MarkupPercent = m
 	}
 	receiptChanged := false
 	if in.ReceiptFileID != nil {
@@ -168,7 +185,7 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 		}
 	}
 	if _, err := expenseAmount(row.AmountCents, row.MarkupPercent); err != nil {
-		return Expense{}, domain.Invalid("amount_cents", "amount does not fit")
+		return Expense{}, domain.Invalid("amount_cents", "The amount is too large.")
 	}
 	return row, nil
 }
@@ -185,7 +202,7 @@ func (s *Service) CreateExpense(ctx context.Context, p domain.Principal, in Expe
 // BulkExpenses validates every expense, then writes them in one transaction.
 func (s *Service) BulkExpenses(ctx context.Context, p domain.Principal, items []ExpenseInput) ([]Expense, error) {
 	if len(items) == 0 {
-		return nil, domain.Invalid("items", "at least one item is required")
+		return nil, domain.Invalid("items", "Enter at least one expense.")
 	}
 	if s.overBulkMax(ctx, len(items)) {
 		return nil, domain.Invalid("items", "batch is larger than api.bulk_batch_max")
@@ -205,6 +222,10 @@ func (s *Service) BulkExpenses(ctx context.Context, p domain.Principal, items []
 	}
 	err := s.write(ctx, p, func(t *txn) error {
 		for _, row := range out {
+			// Checked again under the lock, so a type deleted since the check above isn't saved.
+			if err := s.activeType(t.ctx, true, domain.ID(row.ExpenseType), "expense_type_id"); err != nil {
+				return err
+			}
 			if err := t.put(kindExpense, row.ID, row); err != nil {
 				return err
 			}
@@ -280,7 +301,7 @@ func (s *Service) AttachReceipt(ctx context.Context, p domain.Principal, id doma
 		return Expense{}, err
 	}
 	if !row.InvoiceID.IsZero() {
-		return Expense{}, domain.Conflict("a billed expense changes only after its invoice is voided")
+		return Expense{}, domain.Conflict("This expense is on an invoice. It can change only after that invoice is voided.")
 	}
 	if s.d.Receipts == nil {
 		return Expense{}, domain.Invalid("receipt_file_id", "receipt files are not available: the file store is not connected to billing")
@@ -302,9 +323,53 @@ func (s *Service) checkReceipt(ctx context.Context, p domain.Principal, matterID
 	if err := s.d.Receipts.CheckReceipt(ctx, p, matterID, fileID); err != nil {
 		var ae *domain.APIError
 		if errors.As(err, &ae) {
-			return domain.Invalid("receipt_file_id", "is not a receipt file on this matter that you can read")
+			return domain.Invalid("receipt_file_id", "Pick a receipt file on this matter that you can open.")
 		}
 		return err
+	}
+	return nil
+}
+
+// Expense markup is the firm's option (decision 2026-12-08): off by default, and no expense
+// type is barred from it. An expense keeps the markup stored on it, so turning markup off
+// later does not change what an expense already recorded with a markup bills.
+const (
+	markupOnKey      = "billing.expense_markup_enabled"
+	markupPercentKey = "billing.expense_markup_percent"
+	markupShownKey   = "billing.expense_markup_show_on_invoice"
+)
+
+// markupOn reports whether the firm marks up expenses.
+func (s *Service) markupOn(ctx context.Context) bool { return s.setting(ctx, markupOnKey) == "true" }
+
+// markupShown reports whether invoice lines show an expense's cost and markup percent.
+func (s *Service) markupShown(ctx context.Context) bool {
+	return s.setting(ctx, markupShownKey) == "true"
+}
+
+// defaultMarkup is a new expense's markup while markup is on: its type's own percent, else
+// the firm default.
+func (s *Service) defaultMarkup(ctx context.Context, typeID domain.ID) (markup int, err error) {
+	t, err := s.namedType(ctx, true, typeID)
+	switch {
+	case err != nil:
+	case t.MarkupPercent != nil:
+		markup = *t.MarkupPercent
+	default:
+		markup = s.settingInt(ctx, markupPercentKey)
+	}
+	return markup, err
+}
+
+// checkMarkup refuses a percent outside the firm default's range.
+func checkMarkup(n int) error {
+	for _, def := range settings.Definitions() {
+		if def.Key != markupPercentKey {
+			continue
+		}
+		if (def.HasMin && int64(n) < def.Min) || (def.HasMax && int64(n) > def.Max) {
+			return domain.Invalid("markup_percent", fmt.Sprintf("must be a whole percent from %d to %d", def.Min, def.Max))
+		}
 	}
 	return nil
 }

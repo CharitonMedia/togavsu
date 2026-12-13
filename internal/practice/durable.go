@@ -285,6 +285,15 @@ func (d *Durable) reload(ctx context.Context) {
 	}
 }
 
+// Reload discards Memory changes whose Postgres rows another service's transaction rolled
+// back. A unit that joins that transaction (audit.WithTx) commits its rows inside it, so a
+// later failure there undoes the rows but not the Memory change.
+func (d *Durable) Reload(ctx context.Context) {
+	d.wmu.Lock()
+	defer d.wmu.Unlock()
+	d.reload(ctx)
+}
+
 // stopUnstored ends the process; tests replace it to observe the stop.
 var stopUnstored = func(err error) { log.Fatal(err) }
 
@@ -402,6 +411,11 @@ func (d *Durable) InsertContact(ctx context.Context, row domain.Contact) error {
 	return simple(ctx, d, func() error { return d.Memory.InsertContact(ctx, row) }, put("contact", row.ID, row))
 }
 func (d *Durable) UpdateContact(ctx context.Context, row domain.Contact) error {
+	previous, err := d.Memory.Contact(ctx, row.ID)
+	if err != nil {
+		return err
+	}
+	row.CreatedModuleID, row.CreatedWorkflowID = previous.CreatedModuleID, previous.CreatedWorkflowID
 	return simple(ctx, d, func() error { return d.Memory.UpdateContact(ctx, row) }, put("contact", row.ID, row))
 }
 func (d *Durable) InsertAddress(ctx context.Context, row domain.ContactAddress) error {
@@ -554,6 +568,15 @@ func (d *Durable) PutValue(ctx context.Context, row FieldValue) error {
 		record{kind: "value", id: string(row.DefinitionID) + "|" + string(row.RecordID), body: row})
 }
 
+func (d *Durable) DeleteValues(ctx context.Context, recordID domain.ID) error {
+	rows := d.Memory.Values(recordID)
+	recs := make([]record, 0, len(rows))
+	for _, row := range rows {
+		recs = append(recs, record{kind: "value", id: string(row.DefinitionID) + "|" + string(row.RecordID), del: true})
+	}
+	return simple(ctx, d, func() error { return d.Memory.DeleteValues(ctx, recordID) }, recs...)
+}
+
 func (d *Durable) EnsureMarkers(ctx context.Context, labels []string, at time.Time, actor domain.ID, ids func() (domain.ID, error)) error {
 	// Every matter view calls this; when each label already has its marker there is
 	// nothing to store, so skip the transaction.
@@ -661,6 +684,49 @@ func (d *Durable) Kinds(ctx context.Context) (map[string]int, error) {
 			return nil, err
 		}
 		out[kind] = n
+	}
+	return out, rows.Err()
+}
+
+// FileAttorneyOnly resolves the current file flag for event visibility. A missing
+// file matches the core feed's historical LEFT JOIN / COALESCE rule.
+func (d *Durable) FileAttorneyOnly(ctx context.Context, id domain.ID) (bool, error) {
+	var only bool
+	err := audit.Conn(ctx, d.db).QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM core.files WHERE id=$1 AND attorney_only<>0)`, string(id)).Scan(&only)
+	return only, err
+}
+
+// ReadEvents reads the append-only stream all domains and modules publish.
+func (d *Durable) ReadEvents(ctx context.Context, matter domain.ID, since time.Time) ([]domain.Event, error) {
+	// An unprojected standalone practice store still owns its document event stream.
+	if !d.project {
+		return d.Memory.Events(), nil
+	}
+
+	q := `SELECT id,created_at,updated_at,created_by,actor_kind,actor_id,action,record_type,record_id,COALESCE(matter_id,''),summary,client_visible,module_id FROM core.events WHERE created_at >= $1`
+	args := []any{domain.UnixMicroUTC(since)}
+	if !matter.IsZero() {
+		q += ` AND matter_id=$2`
+		args = append(args, string(matter))
+	}
+	rows, err := audit.Conn(ctx, d.db).QueryContext(ctx, q+` ORDER BY created_at,id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.Event
+	for rows.Next() {
+		var ev domain.Event
+		var at, updated int64
+		var visible int
+		if err := rows.Scan(&ev.ID, &at, &updated, &ev.CreatedBy, &ev.ActorKind, &ev.ActorID, &ev.Action, &ev.RecordType, &ev.RecordID, &ev.MatterID, &ev.Summary, &visible, &ev.ModuleID); err != nil {
+			return nil, err
+		}
+		ev.CreatedAt = domain.FromUnixMicro(at)
+		ev.UpdatedAt = domain.FromUnixMicro(updated)
+		ev.ClientVisible = visible != int(0)
+		out = append(out, ev)
 	}
 	return out, rows.Err()
 }

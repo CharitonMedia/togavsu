@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // Handler serves the trust JSON API (the /api/v1 contract routes) and the trust pages.
@@ -27,6 +28,13 @@ type Handler struct {
 	Scopes    func(r *http.Request, need ...string) error
 	FS        fs.FS
 	Templates *template.Template
+	// Layouts keeps each user's arrangement and named setups of the trust screens
+	// (internal/pagelayout). The core sets it to the dashboard; nil draws each screen's
+	// declared arrangement with no setup controls.
+	Layouts pagelayout.Layouts
+	// Matters lists the matters the posting form's picker offers. The core sets it to the
+	// practice service; nil leaves the picker a typed matter id box.
+	Matters MatterLister
 }
 
 // EntryTypeScopes is the contract's entry_type_scopes for postTrustEntry and
@@ -120,6 +128,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/notifications/{notification_id}", h.deleteNotification)
 	mux.HandleFunc("POST /api/v1/notifications/{notification_id}/read", h.readNotification)
 	mux.HandleFunc("POST /api/v1/notifications:read-all", h.readAll)
+	h.bankRoutes(mux)
 	h.pageRoutes(mux)
 	return mux
 }
@@ -153,7 +162,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(http.StatusInternalServerError)
-	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "internal error"})
+	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "Trust accounting couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
 }
 
 // decode reads a JSON body and rejects unknown fields (the contract's
@@ -493,12 +502,20 @@ func (h *Handler) listRepl(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	if s := q.Get("status"); s != "" && s != ReplenishActive && s != ReplenishSatisfied && s != ReplenishCancelled {
-		writeErr(w, domain.Invalid("status", "status is active, satisfied or cancelled"))
+		writeErr(w, domain.Invalid("status", "status is active, satisfied, or cancelled"))
 		return
 	}
 	page, err := h.Svc.Replenishments(r.Context(), p, qID(r, "matter_id"), q.Get("status"), q.Get("cursor"), limit)
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if clientOnly(p) {
+		rows := make([]ClientReplenishment, 0, len(page.Items))
+		for _, item := range page.Items {
+			rows = append(rows, clientReplenishment(item))
+		}
+		listJSON(w, Page[ClientReplenishment]{Items: rows, Limit: page.Limit, NextCursor: page.NextCursor})
 		return
 	}
 	listJSON(w, page)
@@ -550,6 +567,10 @@ func (h *Handler) getRepl(w http.ResponseWriter, r *http.Request) {
 	out, err := h.Svc.Replenishment(r.Context(), p, pathID(r, "replenishment_id"))
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if clientOnly(p) {
+		writeJSON(w, http.StatusOK, clientReplenishment(out))
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -795,22 +816,17 @@ func (h *Handler) sendNotification(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body struct {
-		UserID domain.ID `json:"user_id"`
-		Kind   string    `json:"kind"`
-		Title  string    `json:"title"`
-		Link   string    `json:"link"`
-	}
+	var body NotificationWrite
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
 		return
 	}
-	n, err := h.Svc.SendNotification(r.Context(), p, body.UserID, body.Kind, body.Title, body.Link)
+	out, err := h.Svc.CreateNotification(r.Context(), p, body)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, n)
+	writeJSON(w, http.StatusCreated, out)
 }
 
 func (h *Handler) readAll(w http.ResponseWriter, r *http.Request) {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -22,7 +23,7 @@ func TestRetriesThenCheckMethodThenException(t *testing.T) {
 	e.drain()
 	units := e.unitsFor(e.jobFor(f.ID).ID)
 	p2 := units[1]
-	if p2.Status != unitPassed || p2.Attempts != 7 || !strings.HasPrefix(p2.Method, methodCheckFallback) {
+	if p2.Status != unitPassed || p2.Attempts != 4 || !strings.HasPrefix(p2.Method, methodCheckFallback) {
 		t.Fatalf("page 2: %s attempts %d method %s", p2.Status, p2.Attempts, p2.Method)
 	}
 	// With the check model failing too, the page is an exception.
@@ -178,7 +179,7 @@ func TestRenderName(t *testing.T) {
 	}
 }
 
-func TestSweepAndDailySummary(t *testing.T) {
+func TestSweepAndDailyNotice(t *testing.T) {
 	e := newEnv(t)
 	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
 	// A version whose job went missing is found by the nightly sweep.
@@ -195,15 +196,6 @@ func TestSweepAndDailySummary(t *testing.T) {
 	e.drain()
 	e.upload(e.staff, e.open, "bad.pdf", "application/pdf", damagedPDF())
 	e.drain()
-	body, err := e.svc.DailySummary(e.ctx, e.clock.now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"Files processed since the last summary: 2", "Open review-queue items: 1", "Damaged file", "model calls"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("summary misses %q:\n%s", want, body)
-		}
-	}
 	before := len(e.mail.all())
 	e.clock.advance(16 * hourUnit) // past 07:00 the next morning (UTC firm time)
 	if err := e.svc.dailyWork(e.ctx); err != nil {
@@ -212,9 +204,13 @@ func TestSweepAndDailySummary(t *testing.T) {
 	if err := e.svc.dailyWork(e.ctx); err != nil {
 		t.Fatal(err)
 	}
-	mail := e.mail.all()
-	if len(mail) != before+1 || !strings.Contains(mail[len(mail)-1], "Doc Tender daily summary") {
-		t.Fatalf("summary mail %d -> %d", before, len(mail))
+	// The next morning brings one email: the needs-attention notice.
+	mail := strings.Join(e.mail.all()[before:], "\n")
+	if n := len(e.mail.all()); n != before+1 || strings.Count(mail, "Doc Tender: 1 file needs attention") != 1 || !strings.Contains(mail, "bad.pdf") {
+		t.Fatalf("morning mail %d -> %d:\n%s", before, n, mail)
+	}
+	if done, err := e.svc.ranOn(e.ctx, "sweep", e.clock.now().Format(time.DateOnly)); err != nil || !done {
+		t.Fatalf("the sweep did not run that morning (%v)", err)
 	}
 }
 
@@ -234,7 +230,8 @@ func TestSimilarityAndCitations(t *testing.T) {
 	if p := checkLabel(Label{Fields: []CitedField{{Name: "case_number", Value: "23AR-CV00825", Citation: Citation{Page: &other}}}}, c); len(p) != 1 {
 		t.Fatal("a wrong page citation passed")
 	}
-	if p := checkLabel(Label{DocDate: "2026-13-45"}, c); len(p) != 1 {
+	bad := Label{WhatItIs: "memo", Summary: "A memo.", DocDate: "2026-13-45"}
+	if p := normalizeLabel(&bad); len(p) != 1 {
 		t.Fatal("an impossible date passed")
 	}
 }

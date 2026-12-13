@@ -12,12 +12,35 @@ docker=${DOCKER:-docker}
 project=${TOGAVSU_CI_PROJECT:-togavsu-firstrun}
 base=${TOGAVSU_CI_BASE:-https://localhost}
 work=$(mktemp -d)
-compose() { "$docker" compose -p "$project" -f "$root/compose.yaml" "$@"; }
+# Git Bash on Windows: Docker Desktop reads paths in a Compose file and in container
+# arguments as Windows paths, and Git Bash would rewrite /usr/local/... arguments into
+# its own install folder. Use C:/... paths and turn that rewriting off.
+if command -v cygpath >/dev/null 2>&1; then
+  export MSYS_NO_PATHCONV=1
+  root=$(cygpath -m "$root")
+  work=$(cygpath -m "$work")
+fi
+# Synthetic mail configuration for the startup check; this test sends no author mail.
+python3 - "$root/deploy/marketplace/config.json" "$work/marketplace-config.json" <<'PYCONFIG'
+import json, sys
+from pathlib import Path
+config = json.loads(Path(sys.argv[1]).read_text())
+config["smtp_host"] = "127.0.0.1"
+config["mail_from"] = "marketplace@example.test"
+Path(sys.argv[2]).write_text(json.dumps(config))
+PYCONFIG
+cat > "$work/marketplace-ci.yaml" <<EOF
+services:
+  togavsu-marketplace:
+    volumes:
+      - $work/marketplace-config.json:/etc/togavsu-marketplace/config.json:ro
+EOF
+compose() { "$docker" compose -p "$project" -f "$root/compose.yaml" -f "$work/marketplace-ci.yaml" "$@"; }
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
     compose ps -a || true
-    compose logs --no-color --tail 80 core migrate dbinit postgres || true
+    compose logs --no-color --tail 80 core migrate dbinit postgres togavsu-marketplace || true
   fi
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -26,7 +49,22 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 compose down -v --remove-orphans >/dev/null 2>&1 || true
-compose up -d --build --wait --wait-timeout 300
+# Include the marketplace profile so a permissions mistake on marketsecrets fails CI.
+compose --profile marketplace up -d --build --wait --wait-timeout 300
+compose exec -T core /usr/local/bin/core setup-link
+
+# Startup check: GET /v1/listings answers 200 from inside the network (no published port).
+# caddy is alpine and already on the compose network.
+i=0
+until compose exec -T caddy wget -qO- http://togavsu-marketplace:8090/v1/listings >/dev/null; do
+  i=$((i + 1))
+  if [ "$i" -gt 60 ]; then
+    echo "marketplace did not answer GET /v1/listings on the internal network" >&2
+    exit 1
+  fi
+  sleep 1
+done
+echo "marketplace answered GET /v1/listings under the marketplace profile"
 
 wait_health() {
   i=0
@@ -40,8 +78,11 @@ wait_health() {
   done
 }
 wait_health
+core_release_container=$(compose ps -q core)
+core_release_image=$("$docker" inspect --format '{{.Image}}' "$core_release_container")
+sh "$root/scripts/release/check-non-demo.sh" "$base" "$core_release_image"
 cd "$root"
-python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
+compose exec -T core /usr/local/bin/core setup-code | python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
 
 psql_as() {
   compose exec -T postgres psql -v ON_ERROR_STOP=1 -U togavsu -d togavsu -Atc "$1"

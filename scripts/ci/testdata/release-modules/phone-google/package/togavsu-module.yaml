@@ -1,0 +1,20 @@
+# Synthetic fixture for release scripts, not a published module.
+id: phone-google
+name: Release fixture phone-google
+version: "1.0.0"
+author: Synthetic release tests
+license: MIT
+price: Free
+container:
+  image: example.test/togavsu-phone-google
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  port: 8080
+permissions:
+  - scope: matters:read
+    reason: Exercise signed release packaging.
+help:
+  heading: Release fixture
+  pages:
+    - id: overview
+      title: Release fixture
+      body: Synthetic help for release packaging tests.

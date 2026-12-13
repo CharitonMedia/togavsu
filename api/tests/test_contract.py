@@ -22,6 +22,7 @@ from contract.build import (
     render_coverage,
     render_mcp,
 )
+from contract.schemas import MODULE_DATA_RECORDS
 from contract.policy import (
     CORE_PAGE_TARGETS,
     CORE_EXTENSION_EXCLUSIONS,
@@ -239,60 +240,60 @@ REQUIRED_FEATURES = {
 
 PRD_SETTING_DEFAULTS = {
     "firm.matter_number_format": "YYYY-NNNN",
-    "firm.staff_portal_label": "Staff portal",
+    "appearance.staff_portal_label": "Staff portal",
     "security.totp_required.admin": False,
     "security.totp_required.attorney": False,
     "security.totp_required.staff": False,
     "security.totp_required.accountant": False,
     "security.totp_required.client": False,
-    "security.idle_timeout_seconds": 12 * 60 * 60,
-    "security.failed_sign_in_limit": 5,
-    "security.lockout_seconds": 15 * 60,
-    "security.api_rate_limit_per_minute": 600,
-    "practice.conflict_score_floor": 60,
+    "security.idle_timeout": "12h0m0s",
+    "security.lockout_attempts": 5,
+    "security.lockout_length": "15m0s",
+    "security.api_rate_per_minute": 600,
+    "practice.conflict_score_minimum": 60,
     "billing.time_increment_minutes": 6,
-    "billing.default_expense_markup_percent": 0,
+    "billing.expense_markup_percent": 0,
     "billing.payment_terms_days": 30,
     "billing.grace_period_days": 15,
     "billing.late_interest_enabled": False,
     "trust.reconciliation_reminder_day": 5,
-    "calendar.deadline_reminder_offsets_days": [7, 1],
-    "calendar.event_reminder_offsets_days": [1],
+    "calendar.deadline_reminder_days": "7,1",
+    "calendar.event_reminder_days": 1,
     "calendar.available_dates_range_months": 3,
     "calendar.available_dates_purpose": "one day trial",
     "calendar.available_dates_title": "AVAILABLE DATES FOR HEARING",
     "files.max_upload_bytes": 2 * 1024 * 1024 * 1024,
     "files.upload_chunk_bytes": 8 * 1024 * 1024,
-    "files.drop_settle_seconds": 30,
-    "editor.lock_timeout_seconds": 300,
-    "editor.max_concurrent_runs": 2,
-    "editor.run_timeout_seconds": 60,
+    "files.drop_steady_seconds": 30,
+    "editor.lock_timeout": "5m0s",
+    "editor.max_runs": 2,
+    "editor.run_timeout": "1m0s",
     "editor.run_memory_bytes": 1024 * 1024 * 1024,
     "editor.pdf_previews": True,
-    "doc_tender.enabled": True,
-    "doc_tender.naming_pattern": "<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>",
-    "doc_tender.confidence_floor": 0.90,
-    "doc_tender.photo_group_quiet_seconds": 600,
-    "home.saved_layouts_per_user": 10,
-    "search.min_characters": 2,
-    "search.delay_ms": 180,
-    "search.hits_per_scope_all": 5,
-    "search.hits_one_scope": 8,
+    "doctender.enabled": True,
+    "doctender.naming_pattern": "<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>",
+    "doctender.review_confidence": "0.955",
+    "doctender.photo_quiet": "10m0s",
+    "home.max_saved_layouts": 10,
+    "search.min_chars": 2,
+    "search.delay": "180ms",
+    "search.hits_all": 5,
+    "search.hits_scope": 8,
     "activity.window_days": 30,
     "activity.page_size": 100,
     "notes.page_size": 25,
     "appearance.mode": "device",
-    "ai.timeout_seconds": 30,
-    "ai.doc_tender.labeling_model": "gpt-6.1-sol",
-    "ai.doc_tender.categorizing_model": "gpt-6.1-sol",
-    "updates.window_start_local": "02:00",
-    "updates.window_end_local": "04:00",
-    "backups.nightly_local_time": "01:00",
+    "ai.timeout": "30s",
+    "ai.labeling_model": "gpt-6.1-sol",
+    "ai.categorizing_model": "gpt-6.1-sol",
+    "updates.window_start": "02:00",
+    "updates.window_end": "04:00",
+    "backups.nightly_time": "01:00",
     "backups.local_retention_days": 30,
     "backups.test_restore_day": 1,
-    "logs.retention_days": 400,
-    "webhooks.retry_attempts": 8,
-    "webhooks.retry_window_hours": 24,
+    "backups.log_retention_days": 400,
+    "api.webhook_attempts": 8,
+    "api.webhook_window_hours": 24,
 }
 
 HIGH_TIER = {
@@ -409,7 +410,7 @@ class ContractTest(unittest.TestCase):
             "confirmPasswordReset",
             "confirmTotpEnrollment",
             "createSetup",
-            "downloadIcal",
+            "downloadFileShareLink", "downloadIcal",
             "getHealth",
             "getHealthz",
             "getLlmsTxt",
@@ -417,6 +418,9 @@ class ContractTest(unittest.TestCase):
             "getOpenAPI",
             "getSetup",
             "login",
+            # Client payment diagnostics require authentication and payments:write.
+            "postInboundWebhook",
+            "receiveLawPayWebhook",
             "requestPasswordReset",
             "startTotpEnrollment",
             "verifyRecoveryCode",
@@ -430,16 +434,56 @@ class ContractTest(unittest.TestCase):
                 self.assertIn({"sessionCookie": []}, schemes, operation["operationId"])
                 self.assertIn({"bearerAuth": []}, schemes, operation["operationId"])
         transport = _operation(self.spec, "postMcp")
-        self.assertIn({}, transport["security"])
+        # Core authenticates every /mcp method but notifications/initialized (internal/core/mcp.go).
+        self.assertEqual(transport["security"], [{"sessionCookie": []}, {"bearerAuth": []}])
+        self.assertEqual(transport["x-togavsu-access"]["anonymous_methods"], ["notifications/initialized"])
+        self.assertNotIn("anonymous_when", transport["x-togavsu-access"])
         self.assertEqual(transport["x-togavsu-access"]["tool_authorization"], "underlying_http_operation")
 
-    def test_mcp_public_bootstrap_tools_need_no_credential(self):
+    def test_mcp_needs_a_credential_as_core_does(self):
+        # internal/core/mcp.go authenticates every method but notifications/initialized.
         anonymous = {"arguments": {}}
+        csrf = {"transport_headers": {"X-CSRF-Token": "csrf-1"}, "csrf_verifier": {"valid": True, "token": "csrf-1"}}
         for tool in ("createSetup", "startTotpEnrollment", "confirmTotpEnrollment", "login"):
             decision = mcp_tool_dispatch(self.spec, {**anonymous, "tool": tool})
-            self.assertEqual(decision["result"], "allowed", tool)
-            self.assertTrue(decision["effects"], tool)
-            self.assertTrue(decision["public"], tool)
+            self.assertEqual(decision["result"], "unauthenticated", tool)
+            self.assertFalse(decision["effects"], tool)
+        for method in ("initialize", "ping", "tools/list"):
+            refused = mcp_tool_dispatch(self.spec, {**anonymous, "method": method})
+            self.assertEqual(refused["result"], "unauthenticated", method)
+            self.assertFalse(refused["effects"], method)
+            forged = mcp_tool_dispatch(self.spec, {**anonymous, "method": method, "authorization": "Bearer bad", "authorization_scheme": "Bearer", "credential_valid": False})
+            self.assertEqual(forged["result"], "unauthenticated", method)
+            no_csrf = mcp_tool_dispatch(self.spec, {**anonymous, "method": method, "cookie": "session", "credential_valid": True})
+            self.assertEqual(no_csrf["result"], "csrf_required", method)
+            self.assertFalse(no_csrf["effects"], method)
+            signed_in = mcp_tool_dispatch(self.spec, {**anonymous, **csrf, "method": method, "cookie": "session", "credential_valid": True})
+            self.assertEqual(signed_in["result"], "allowed", method)
+            self.assertFalse(signed_in["effects"], method)
+            for header in ("bearer secret", "BEARER secret", "Bearer "):
+                lowercase = mcp_tool_dispatch(self.spec, {**anonymous, "method": method, "authorization": header, "credential_valid": True})
+                self.assertEqual(lowercase["result"], "unauthenticated", (method, header))
+            lower_scheme = mcp_tool_dispatch(self.spec, {**anonymous, "method": method, "authorization": "bearer secret", "authorization_scheme": "bearer", "credential_valid": True})
+            self.assertEqual(lower_scheme["result"], "unauthenticated", method)
+            # A "Bearer" scheme doesn't excuse a header core refuses.
+            for header in ("Bearer ", "Bearer    ", "bearer secret"):
+                stated = mcp_tool_dispatch(self.spec, {**anonymous, "method": method, "authorization": header, "authorization_scheme": "Bearer", "credential_valid": True})
+                self.assertEqual(stated["result"], "unauthenticated", (method, header))
+            stated_ok = mcp_tool_dispatch(self.spec, {**anonymous, "method": method, "authorization": "Bearer secret", "authorization_scheme": "Bearer", "credential_valid": True})
+            self.assertEqual(stated_ok["result"], "allowed", method)
+            exact = mcp_tool_dispatch(self.spec, {**anonymous, "method": method, "authorization": "Bearer secret", "credential_valid": True})
+            self.assertEqual(exact["result"], "allowed", method)
+        # The /mcp POST is a write: a cookie-only tools/call needs CSRF even for a read or public tool.
+        for tool in ("listMatter", "login"):
+            read = mcp_tool_dispatch(self.spec, {**anonymous, "tool": tool, "cookie": "session", "credential_valid": True, "role": "staff"})
+            self.assertEqual(read["result"], "csrf_required", tool)
+            self.assertFalse(read["effects"], tool)
+        cookie_read = mcp_tool_dispatch(self.spec, {**anonymous, **csrf, "tool": "listMatter", "cookie": "session", "credential_valid": True, "role": "staff"})
+        self.assertEqual(cookie_read["result"], "allowed")
+        self.assertEqual(mcp_tool_dispatch(self.spec, {**anonymous, "method": "notifications/initialized"})["result"], "allowed")
+        login = mcp_tool_dispatch(self.spec, {"tool": "login", "arguments": {}, "authorization": "Bearer secret", "authorization_scheme": "Bearer", "credential_valid": True})
+        self.assertEqual(login["result"], "allowed")
+        self.assertTrue(login["public"])
         protected = mcp_tool_dispatch(self.spec, {**anonymous, "tool": "listMatter"})
         self.assertEqual(protected["result"], "unauthenticated")
         self.assertFalse(protected["effects"])
@@ -526,7 +570,7 @@ class ContractTest(unittest.TestCase):
                 "authorization": "Bearer secret",
                 "authorization_scheme": "Bearer",
                 "credential_valid": True,
-                "role": "admin",
+                "role": "staff",
                 "token_scopes": ["matters:read"],
                 "matter_walled": True,
                 "on_wall": False,
@@ -535,6 +579,22 @@ class ContractTest(unittest.TestCase):
         )
         self.assertEqual(off_wall_context["result"], "not_found")
         self.assertFalse(off_wall_context["effects"])
+        admin_off_wall = mcp_tool_dispatch(
+            self.spec,
+            {
+                "tool": "getMatter",
+                "arguments": {"path": {"matter_id": matter_id}},
+                "authorization": "Bearer secret",
+                "authorization_scheme": "Bearer",
+                "credential_valid": True,
+                "role": "admin",
+                "token_scopes": ["matters:read"],
+                "matter_walled": True,
+                "on_wall": False,
+                "matter_membership": {matter_id: False},
+            },
+        )
+        self.assertEqual(admin_off_wall["result"], "allowed")
         module_denied = mcp_tool_dispatch(
             self.spec,
             {
@@ -568,7 +628,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(planted["result"], "forbidden")
         self.assertFalse(planted["effects"])
         listed = mcp_tool_dispatch(self.spec, {"method": "tools/list", "arguments": {}})
-        self.assertEqual(listed["result"], "allowed")
+        self.assertEqual(listed["result"], "unauthenticated")
         self.assertFalse(listed["effects"])
         grant = _operation(self.spec, "issueFilePublicationGrant")
         self.assertEqual(grant["x-togavsu-access"]["authorization_category"], "service_principal_issuance")
@@ -952,8 +1012,8 @@ class ContractTest(unittest.TestCase):
                 continue
             if operation["x-togavsu-mcp"]["parity"] == "transport":
                 continue
-            names = [_param_name(parameter) for parameter in operation["parameters"]]
-            self.assertIn("idempotencyKey", names, f"{method} {path}")
+            parameters = [self.spec["components"]["parameters"][parameter["$ref"].rsplit("/", 1)[1]] if "$ref" in parameter else parameter for parameter in operation["parameters"]]
+            self.assertTrue(any(parameter.get("in") == "header" and parameter.get("name") == "Idempotency-Key" for parameter in parameters), f"{method} {path}")
 
     def test_list_operations_use_cursor_pages(self):
         for _method, path, operation in _ops(self.spec):
@@ -968,7 +1028,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(rows["api.page_size"]["default"], 50)
         self.assertEqual(rows["api.page_size"]["minimum"], 1)
         self.assertEqual(rows["api.page_size"]["maximum"], 10000)
-        self.assertEqual(rows["api.page_size"]["tab"], "agents_and_api")
+        self.assertEqual(rows["api.page_size"]["tab"], "agents_api")
         self.assertEqual(rows["api.max_page_size"]["default"], 200)
         self.assertEqual(rows["api.max_page_size"]["maximum"], 10000)
         self.assertEqual(rows["activity.page_size"]["maximum"], 500)
@@ -1048,11 +1108,11 @@ class ContractTest(unittest.TestCase):
                 continue
             if not path.startswith(BILLING_PREFIXES):
                 continue
-            self.assertNotIn("accountant", operation["x-togavsu-access"]["roles"], f"{method} {path}")
+            self.assertEqual("accountant" in operation["x-togavsu-access"]["roles"], operation["operationId"] in ACCOUNTANT_BANK_WRITES, f"{method} {path}")
 
     def test_conflict_decisions_are_attorney_only(self):
         operation = self.spec["paths"]["/api/v1/conflict-checks/{conflict_check_id}/decisions"]["post"]
-        self.assertEqual(set(operation["x-togavsu-access"]["roles"]), {"admin", "attorney"})
+        self.assertEqual(set(operation["x-togavsu-access"]["roles"]), {"attorney"})
         self.assertIn("conflicts:decide", operation["x-togavsu-access"]["scopes"])
 
     def test_search_is_staff_only_and_walled(self):
@@ -1101,15 +1161,23 @@ class ContractTest(unittest.TestCase):
         editor = self.spec["components"]["schemas"]["EditorInfo"]
         self.assertEqual(
             editor["properties"]["commit"]["const"],
-            "770a8fab12392485c0c2789fb254da7d9296df4d",
+            "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94",
         )
 
     def test_naming_refuses_a_status_token(self):
+        # The core refuses a status token with validation on pattern, so neither
+        # settings write lists status_token_refused.
         operation = self.spec["paths"]["/api/v1/doc-tender/naming"]["put"]
-        self.assertIn("status_token_refused", operation["x-togavsu-error-codes"])
+        self.assertNotIn("status_token_refused", operation.get("x-togavsu-error-codes", []))
+        self.assertIn("returns validation on pattern", operation["description"])
+        update = self.spec["paths"]["/api/v1/settings/{setting_key}"]["patch"]
+        self.assertNotIn("status_token_refused", update.get("x-togavsu-error-codes", []))
 
     def test_settings_defaults_and_locked_admin_totp(self):
         rows = {item["key"]: item for item in self.spec["x-togavsu-settings"]}
+        # Go's settings registry has the backup passphrase as a secret on the Backups tab.
+        passphrase = rows["backups.passphrase"]
+        self.assertEqual((passphrase["type"], passphrase["tab"], passphrase["secret"]), ("string", "backups", True))
         for key, expected in PRD_SETTING_DEFAULTS.items():
             self.assertIn(key, rows, key)
             self.assertEqual(rows[key]["default"], expected, key)
@@ -1187,36 +1255,40 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(put_wall["x-togavsu-access"]["access_inherits"], "matter")
         self.assertEqual(get_wall["x-togavsu-access"]["access_inherits"], "matter")
         self.assertEqual(put_wall["x-togavsu-access"]["authorize_before"], "any_mutation")
-        self.assertFalse(put_wall["x-togavsu-access"]["admin_bypasses_wall"])
+        self.assertTrue(put_wall["x-togavsu-access"]["admin_bypasses_wall"])
         current = {"matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333", "user_ids": ["018f1a00-7b3c-7d4e-8a11-222222222222"]}
         off_wall = {
             "role": "admin",
             "matter_walled": True,
             "on_wall": False,
-            "user_ids": [],
+            "user_ids": ["018f1a00-7b3c-7d4e-8a11-111111111111"],
             "current_wall": current,
             "token_scopes": ["matters:write"],
             "matter_id": current["matter_id"],
         }
-        denied = replace_matter_wall(put_wall, off_wall)
-        self.assertEqual(denied["result"], "not_found")
-        self.assertFalse(denied["mutated"])
-        self.assertIsNone(denied["event"])
-        self.assertEqual(denied["wall"], current)
+        # No wall keeps out a signed-in admin, so an admin off the wall may replace it.
+        replaced = replace_matter_wall(put_wall, off_wall)
+        self.assertEqual(replaced["result"], "allowed")
+        self.assertTrue(replaced["mutated"])
+        self.assertEqual(replaced["event"], "matter.wall_changed")
         delegated = replace_matter_wall(
             put_wall,
-            {**off_wall, "viewer_role": "admin", "caller_module_id": "clock", "module_scopes": ["matters:write"], "user_ids": ["018f1a00-7b3c-7d4e-8a11-111111111111"]},
+            {**off_wall, "viewer_role": "admin", "caller_module_id": "clock", "module_scopes": ["matters:write"]},
         )
-        self.assertEqual(delegated["result"], "not_found")
-        self.assertFalse(delegated["mutated"])
-        self.assertIsNone(delegated["event"])
-        kept = replace_matter_wall(
+        self.assertEqual(delegated["result"], "allowed")
+        self.assertTrue(delegated["mutated"])
+        for role in ("attorney", "staff", "accountant", "client"):
+            denied = replace_matter_wall(put_wall, {**off_wall, "role": role})
+            self.assertEqual(denied["result"], "forbidden", role)
+            self.assertFalse(denied["mutated"], role)
+            self.assertIsNone(denied["event"], role)
+            self.assertEqual(denied["wall"], current, role)
+        nobody = replace_matter_wall(
             put_wall,
-            {**off_wall, "on_wall": True, "user_ids": ["018f1a00-7b3c-7d4e-8a11-111111111111"]},
+            {**off_wall, "role": "module", "caller_module_id": "clock", "module_scopes": ["matters:write"]},
         )
-        self.assertEqual(kept["result"], "allowed")
-        self.assertTrue(kept["mutated"])
-        self.assertEqual(kept["event"], "matter.wall_changed")
+        self.assertEqual(nobody["result"], "forbidden")
+        self.assertFalse(nobody["mutated"])
         opened = replace_matter_wall(
             put_wall,
             {"role": "admin", "matter_walled": False, "on_wall": False, "user_ids": ["018f1a00-7b3c-7d4e-8a11-111111111111"], "token_scopes": ["matters:write"], "matter_id": current["matter_id"]},
@@ -1225,12 +1297,15 @@ class ContractTest(unittest.TestCase):
         self.assertTrue(opened["mutated"])
         nav = _operation(self.spec, "getNavContext")
         self.assertTrue(nav["x-togavsu-access"]["matter_wall"])
-        self.assertFalse(nav["x-togavsu-access"]["admin_bypasses_wall"])
+        self.assertTrue(nav["x-togavsu-access"]["admin_bypasses_wall"])
         self.assertEqual(nav["x-togavsu-access"]["badge_counts"]["filter_before"], "count")
         for operation_id in ("getBillingWorklist", "widgetMyOpenMatters", "reportArAging", "search", "listEvents"):
             access = _operation(self.spec, operation_id)["x-togavsu-access"]
             self.assertTrue(access["matter_wall"], operation_id)
-            self.assertFalse(access.get("admin_bypasses_wall", False), operation_id)
+            self.assertIsNot(access.get("admin_bypasses_wall"), False, operation_id)
+        for _method, _path, candidate in _ops(self.spec):
+            # No wall keeps out a signed-in admin, so no operation may say otherwise.
+            self.assertIsNot(candidate["x-togavsu-access"].get("admin_bypasses_wall"), False, candidate["operationId"])
         matter_a = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaaa"
         matter_b = "018f1a00-7b3c-7d4e-8a11-bbbbbbbbbbbb"
         contributions = [
@@ -1240,18 +1315,20 @@ class ContractTest(unittest.TestCase):
             {"badge": "draft_invoices", "count": 1, "matter_walled": False, "required_scopes": ["invoices:read"]},
         ]
         off_wall_admin = authorized_badge_counts(nav, {"role": "admin", "on_wall": False, "scopes": ["matters:read", "invoices:read"]}, contributions)
-        self.assertEqual(off_wall_admin["badges"], {"active_matters": 2, "draft_invoices": 1})
+        self.assertEqual(off_wall_admin["badges"], {"active_matters": 5, "draft_invoices": 5})
+        off_wall_staff = authorized_badge_counts(nav, {"role": "staff", "on_wall": False, "scopes": ["matters:read", "invoices:read"]}, contributions)
+        self.assertEqual(off_wall_staff["badges"], {"active_matters": 2, "draft_invoices": 1})
         both = {"role": "admin", "matter_membership": {matter_a: True, matter_b: True}, "scopes": ["matters:read", "invoices:read"]}
         on_wall_admin = authorized_badge_counts(nav, both, contributions)
         self.assertEqual(on_wall_admin["badges"], {"active_matters": 5, "draft_invoices": 5})
         staff = authorized_badge_counts(nav, {"role": "staff", "matter_membership": {matter_a: True}, "scopes": ["matters:read"]}, contributions)
         self.assertEqual(staff["badges"], {"active_matters": 5})
         self.assertEqual(nav["x-togavsu-access"]["badge_counts"]["membership"], "per_matter_id")
-        mixed_caller = {"role": "admin", "matter_membership": {matter_a: True, matter_b: False}, "scopes": ["matters:read", "invoices:read"]}
+        mixed_caller = {"role": "attorney", "matter_membership": {matter_a: True, matter_b: False}, "scopes": ["matters:read", "invoices:read"]}
         mixed_badges = authorized_badge_counts(nav, mixed_caller, contributions)
         self.assertEqual(mixed_badges["badges"], {"active_matters": 5, "draft_invoices": 1})
         self.assertNotEqual(mixed_badges["badges"].get("draft_invoices"), 5)
-        lone_flag = authorized_badge_counts(nav, {"role": "admin", "on_wall": True, "scopes": ["matters:read", "invoices:read"]}, contributions)
+        lone_flag = authorized_badge_counts(nav, {"role": "attorney", "on_wall": True, "scopes": ["matters:read", "invoices:read"]}, contributions)
         self.assertEqual(lone_flag["badges"], {"active_matters": 2, "draft_invoices": 1})
         history = _operation(self.spec, "listEvents")
         rows = [
@@ -1259,7 +1336,10 @@ class ContractTest(unittest.TestCase):
             {"id": "b", "matter_id": matter_b, "matter_walled": True, "summary": "denied matter", "required_scopes": ["events:read"]},
             {"id": "firm", "matter_walled": False, "summary": "firm", "required_scopes": ["events:read"]},
         ]
-        caller = {"role": "admin", "matter_membership": {matter_a: True, matter_b: False}, "scopes": ["events:read"]}
+        admin = {"role": "admin", "matter_membership": {matter_a: False, matter_b: False}, "scopes": ["events:read"]}
+        self.assertEqual([row["id"] for row in inherited_history_rows(history, admin, rows)["rows"]], ["a", "b", "firm"])
+        self.assertEqual([row["id"] for row in matter_page(admin, rows, 10)["data"]], ["a", "b", "firm"])
+        caller = {"role": "attorney", "matter_membership": {matter_a: True, matter_b: False}, "scopes": ["events:read"]}
         kept = inherited_history_rows(history, caller, rows)
         self.assertEqual([row["id"] for row in kept["rows"]], ["a", "firm"])
         self.assertNotIn("denied matter", str(kept))
@@ -1447,112 +1527,7 @@ class ContractTest(unittest.TestCase):
             "name": "Matter Clock",
             "version": "0.1.0",
             "image": {"reference": "ghcr.io/example/matter-clock", "digest": "sha256:abc"},
-            "permissions": ["matters:read", {"scope": "files:write", "required": False}],
-            "widgets": [
-                {
-                    "id": "hours",
-                    "title": "Hours this month",
-                    "default_size": {"w": 3, "h": 2},
-                    "allowed_sizes": [{"w": 3, "h": 2}, {"w": 4, "h": 2}],
-                    "target": {"kind": "module", "path": "hours", "filters": {"month": "current"}, "scopes": ["matters:read"], "roles": ["staff"]},
-                },
-                {
-                    "id": "deadlines",
-                    "title": "Deadlines",
-                    "default_size": {"w": 4, "h": 2},
-                    "allowed_sizes": [{"w": 4, "h": 2}],
-                    "target": {
-                        "kind": "core",
-                        "route": "deadlines",
-                        "filters": {"from_date": "2026-11-01", "to_date": "2026-11-07"},
-                        "scopes": ["deadlines:read"],
-                        "roles": ["staff"],
-                    },
-                },
-            ],
-            "sidebar_panel": {
-                "id": "softphone",
-                "title": "Softphone",
-                "slot": "top-band",
-                "target": "softphone",
-                "scopes": ["matters:read"],
-                "roles": ["staff"],
-            },
-            "sidebar": [
-                {
-                    "id": "targets",
-                    "section": "Activity",
-                    "label": "Targets",
-                    "icon": "clock",
-                    "order": 10,
-                    "target": "targets",
-                    "scopes": ["matters:read"],
-                    "roles": ["staff"],
-                },
-                {
-                    "id": "reports",
-                    "section": "Activity",
-                    "label": "Reports",
-                    "icon": "clock",
-                    "order": 20,
-                    "target": "reports",
-                    "scopes": ["matters:read"],
-                    "roles": ["staff"],
-                },
-            ],
-            "quick_create": [
-                {"id": "set-target", "label": "Set target", "target": "target", "scopes": ["matters:read"], "roles": ["staff"]}
-            ],
-            "search_scopes": [{"id": "matter-clock", "label": "Targets"}],
-            "matter_screen": {
-                "panels": [
-                    {"id": "target", "title": "Monthly target", "target": "targets", "scopes": ["matters:read"], "roles": ["staff"]},
-                    {"id": "history", "title": "History", "target": "history", "scopes": ["matters:read"], "roles": ["staff"]},
-                ],
-                "actions": [
-                    {"id": "edit-target", "label": "Edit target", "target": "edit-target", "scopes": ["matters:write"], "roles": ["staff"]},
-                    {"id": "close-target", "label": "Close target", "target": "close-target", "scopes": ["matters:write"], "roles": ["staff"]},
-                ],
-            },
-            "tabs": [
-                {
-                    "id": "hours-home",
-                    "title": "Hours",
-                    "placement": "home-screen",
-                    "target": "hours",
-                    "guide": "hours-guide",
-                    "scopes": ["matters:read"],
-                    "roles": ["staff"],
-                },
-                {
-                    "id": "hours-matter",
-                    "title": "Matter hours",
-                    "placement": "matter-screen",
-                    "target": "history",
-                    "guide": "matter-guide",
-                    "scopes": ["matters:read"],
-                    "roles": ["staff"],
-                },
-            ],
-            "help": {
-                "heading": "Matter Clock",
-                "pages": [
-                    {
-                        "id": "hours-guide",
-                        "title": "Hours",
-                        "markdown": "Read the hours widget.",
-                        "keywords": ["hours"],
-                        "covers": [{"kind": "widget", "id": "hours"}, {"kind": "tab", "id": "hours-home"}],
-                    },
-                    {
-                        "id": "matter-guide",
-                        "title": "Matter hours",
-                        "markdown": "The matter tab. <script>alert(1)</script>",
-                        "keywords": ["matter"],
-                        "covers": [{"kind": "tab", "id": "hours-matter"}, {"kind": "screen", "id": "history"}],
-                    },
-                ],
-            },
+            "permissions": [{"scope": "matters:read"}, {"scope": "files:write", "required": False}],
             "data": {
                 "migrations": [{"version": 1, "name": "targets", "checksum": "sha256:" + ("ab" * 32)}],
                 "extensions": [{"core_record": "matter", "table": "matter_targets", "primary_key": "id", "foreign_key": "id"}],
@@ -1585,7 +1560,72 @@ class ContractTest(unittest.TestCase):
                 ],
             },
         }
-        validator.validate(manifest)
+        # core_manifest is shaped like internal/modules Manifest. manifest feeds the permission decisions below.
+        core_manifest = {"id": "matter-clock",
+         "name": "Matter Clock",
+         "version": "0.1.0",
+         "author": "Example Co",
+         "price": {"amount_cents": 900, "currency": "USD", "interval": "month", "note": "Per firm"},
+         "container": {"image": "ghcr.io/example/matter-clock", "digest": "sha256:" + ("ab" * 32), "port": 8080, "events": "/events"},
+         "permissions": [{"scope": "matters:read", "reason": "Shows hours"},
+                         {"scope": "files:write", "required": False},
+                         {"scope": "events:read"},
+                         {"scope": "contacts:read"},
+                         {"scope": "ai:use"}],
+         "widgets": [{"id": "hours",
+                      "title": "Hours this month",
+                      "path": "/widgets/hours",
+                      "size": {"w": 3, "h": 2},
+                      "sizes": [{"w": 3, "h": 2}, {"w": 4, "h": 2}],
+                      "target": {"tab": "hours-home", "params": ["month"]},
+                      "roles": ["staff"]},
+                     {"id": "deadlines",
+                      "title": "Deadlines",
+                      "path": "/widgets/deadlines",
+                      "size": {"w": 4, "h": 2},
+                      "target": {"page": "/deadlines"}}],
+         "tabs": [{"id": "hours-home", "title": "Hours", "placement": "home", "path": "/hours"},
+                  {"id": "hours-matter",
+                   "title": "Matter hours",
+                   "placement": "matter",
+                   "path": "/history",
+                   "params": ["matter_id"]},
+                  {"id": "portal", "title": "Hours", "placement": "client", "path": "/portal", "nav": False}],
+         "client_home": "portal",
+         "help": {"heading": "Matter Clock",
+                  "pages": [{"id": "hours-guide",
+                             "title": "Hours",
+                             "body": "Read the hours widget.",
+                             "keywords": ["hours"],
+                             "covers": ["matter-clock.hours", "/modules/matter-clock/hours"]}]},
+         "contact_phone_items": [{"id": "call", "title": "Call", "path": "/call"}],
+         "matter_items": [{"id": "target", "kind": "panel", "title": "Monthly target", "path": "/targets"},
+                          {"id": "edit-target", "kind": "action", "title": "Edit target", "path": "/edit-target"}],
+         "sidebar": [{"id": "targets",
+                      "title": "Targets",
+                      "path": "/hours",
+                      "section": "activity",
+                      "order": 10,
+                      "badge": {"path": "/badge", "tone": "warning"}}],
+         "quick_create": [{"id": "set-target", "title": "Set target", "path": "/target"}],
+         "search_scopes": [{"id": "matter-clock", "title": "Targets", "path": "/search"}],
+         "notifications": [{"kind": "target_missed", "label": "Target missed", "default_channels": ["in_app"]}],
+         "inbound_webhooks": [{"id": "provider", "path": "/hooks/provider"}],
+         "events": ["matter.created", "time_entry.*"],
+         "data": {"extends": [{"name": "targets",
+                               "record": "matter",
+                               "table": "matter_targets",
+                               "key": "matter_id",
+                               "columns": [{"name": "goal_hours"}, {"name": "rate_note", "attorney_only": True}]}],
+                  "views": [{"name": "target_view",
+                             "record": "matter",
+                             "key": "matter_id",
+                             "columns": [{"name": "goal_hours"}]}],
+                  "custom_fields": [{"record": "matter", "key": "goal_hours", "label": "Goal hours", "type": "number"}]},
+         "settings": [{"key": "region", "label": "Region", "type": "enum", "default": "us", "options": ["us", "eu"]},
+                      {"key": "api_key", "label": "API key", "type": "string", "secret": True, "required": True}],
+         "ai_tasks": [{"id": "summarize", "description": "Summarize hours"}]}
+        validator.validate(core_manifest)
         from contract.policy import MODULE_ID_PATTERN
 
         self.assertEqual(self.spec["components"]["schemas"]["ModuleManifest"]["properties"]["id"]["pattern"], MODULE_ID_PATTERN)
@@ -1615,10 +1655,10 @@ class ContractTest(unittest.TestCase):
         for hostile_id in hostile_ids:
             self.assertFalse(module_id_slug(hostile_id), hostile_id)
             self.assertIsNone(normalize_module_target(hostile_id, "hours"), hostile_id)
-            hostile_manifest = copy.deepcopy(manifest)
+            hostile_manifest = copy.deepcopy(core_manifest)
             hostile_manifest["id"] = hostile_id
             with self.assertRaises(Exception, msg=hostile_id):
-                validator.validate(hostile_manifest)
+                validator.validate({**core_manifest, "id": hostile_id})
             contributed = manifest_contributions(hostile_manifest, {"role": "staff"})
             self.assertEqual(contributed["result"], "validation_failed", hostile_id)
             self.assertEqual(contributed["pages"], [], hostile_id)
@@ -1626,7 +1666,7 @@ class ContractTest(unittest.TestCase):
             self.assertNotIn("/m/victim", str(contributed), hostile_id)
             self.assertNotIn("/m/foo", str(contributed), hostile_id)
             self.assertEqual(
-                sidebar_entries(hostile_id, manifest["sidebar"], {"role": "staff", "scopes": ["matters:read"]})["result"],
+                sidebar_entries(hostile_id, core_manifest["sidebar"], {"role": "staff"}, core_manifest["tabs"])["result"],
                 "validation_failed",
                 hostile_id,
             )
@@ -1652,49 +1692,50 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(bound["result"], "validation_failed", hostile_id)
             self.assertIsNone(bound["token"], hostile_id)
         widget = self.spec["components"]["schemas"]["ManifestWidget"]
-        self.assertIn("allowed_sizes", widget["required"])
-        for field in ("sidebar", "quick_create", "search_scopes", "matter_screen"):
+        self.assertIn("path", widget["required"])
+        for field in ("sidebar", "quick_create", "search_scopes", "matter_items"):
             self.assertIn(field, self.spec["components"]["schemas"]["ModuleManifest"]["properties"])
-        opened = sidebar_entries(
-            "matter-clock",
-            manifest["sidebar"],
-            {"role": "staff", "scopes": ["matters:read"]},
-        )
-        self.assertEqual(opened["result"], "allowed")
-        self.assertEqual([page["path"] for page in opened["pages"]], ["/m/matter-clock/targets", "/m/matter-clock/reports"])
-        self.assertEqual(len({page["path"] for page in opened["pages"]}), 2)
-        hidden = sidebar_entries("matter-clock", manifest["sidebar"], {"role": "client", "scopes": ["matters:read"]})
-        self.assertEqual(hidden["pages"], [])
-        for hostile in (
-            "https://evil.example/page",
-            "javascript:alert(1)",
-            "data:text/html,hi",
-            "//evil.example/page",
-            "../other-module/secret",
-            "/api/v1/matters",
-            "/m/other-module/page",
-            "reports/../../secrets",
-            "Targets",
+        staff_caller = {"role": "staff", "scopes": ["matters:read"]}
+        tabs = core_manifest["tabs"]
+        link = core_manifest["sidebar"][0]
+        opened = sidebar_entries("matter-clock", core_manifest["sidebar"], staff_caller, tabs)
+        self.assertEqual(opened, {"result": "allowed", "pages": [{"id": "targets", "path": "/m/matter-clock/hours"}]})
+        # Core's NavEntries keeps one entry per home tab.
+        again = sidebar_entries("matter-clock", [link, {**link, "id": "second", "title": "Again"}, {**link, "title": "Same id"}], staff_caller, tabs)
+        self.assertEqual(again["pages"], [{"id": "targets", "path": "/m/matter-clock/hours"}])
+        # It keeps a repeated id on another tab, and adds every home tab no sidebar link covers.
+        more_tabs = [*tabs, {"id": "reports", "title": "Reports", "placement": "home", "path": "/reports"},
+                     {"id": "archive", "title": "Archive", "placement": "home", "path": "/archive"}]
+        repeated = sidebar_entries("matter-clock", [link, {**link, "path": "/reports"}], staff_caller, more_tabs)
+        self.assertEqual(repeated["pages"], [
+            {"id": "targets", "path": "/m/matter-clock/hours"},
+            {"id": "targets", "path": "/m/matter-clock/reports"},
+            {"id": "archive", "path": "/m/matter-clock/archive"},
+        ])
+        bare = sidebar_entries("matter-clock", [], staff_caller, more_tabs)
+        self.assertEqual([page["id"] for page in bare["pages"]], ["hours-home", "reports", "archive"])
+        hidden = sidebar_entries("matter-clock", core_manifest["sidebar"], {"role": "client", "scopes": ["matters:read"]}, tabs)
+        self.assertEqual(hidden, {"result": "allowed", "pages": []})
+        for label, entry in (
+            ("not-a-home-tab", {**link, "path": "/history"}),
+            ("absolute-url", {**link, "path": "https://evil.example/page"}),
+            ("scheme", {**link, "path": "javascript:alert(1)"}),
+            ("protocol-relative", {**link, "path": "//evil.example/page"}),
+            ("traversal", {**link, "path": "/../other-module/secret"}),
+            ("relative", {**link, "path": "hours"}),
+            ("bad-escape", {**link, "path": "/a%zz"}),
+            ("blank-title", {**link, "title": " "}),
+            ("bad-id", {**link, "id": "Targets"}),
+            ("old-shape", {"id": "targets", "label": "Targets", "target": "hours", "roles": ["staff"], "scopes": ["matters:read"]}),
         ):
-            refused = sidebar_entries(
-                "matter-clock",
-                [{**manifest["sidebar"][0], "target": hostile}],
-                {"role": "staff", "scopes": ["matters:read"]},
-            )
-            self.assertEqual(refused["result"], "validation_failed", hostile)
-            self.assertEqual(refused["pages"], [], hostile)
-        duplicate = sidebar_entries(
-            "matter-clock",
-            [manifest["sidebar"][0], {**manifest["sidebar"][1], "id": "targets", "target": "other"}],
-            {"role": "staff", "scopes": ["matters:read"]},
-        )
-        self.assertEqual(duplicate["result"], "validation_failed")
-        panels = module_ui_targets("matter-clock", manifest["matter_screen"]["panels"], {"role": "staff", "scopes": ["matters:read"]})
-        actions = module_ui_targets("matter-clock", manifest["matter_screen"]["actions"], {"role": "staff", "scopes": ["matters:write"]})
-        self.assertEqual([page["path"] for page in panels["pages"]], ["/m/matter-clock/targets", "/m/matter-clock/history"])
-        self.assertEqual([page["path"] for page in actions["pages"]], ["/m/matter-clock/edit-target", "/m/matter-clock/close-target"])
-        self.assertEqual(module_ui_targets("matter-clock", manifest["matter_screen"]["panels"], {"role": "staff", "scopes": []})["pages"], [])
-        self.assertEqual(module_ui_targets("matter-clock", [{"id": "bad", "target": "https://evil.example", "roles": ["staff"], "scopes": ["matters:read"]}], {"role": "staff", "scopes": ["matters:read"]})["result"], "validation_failed")
+            refused = sidebar_entries("matter-clock", [entry], staff_caller, tabs)
+            self.assertEqual(refused, {"result": "validation_failed", "pages": []}, label)
+        items = module_ui_targets("matter-clock", core_manifest["matter_items"], staff_caller)
+        self.assertEqual([page["path"] for page in items["pages"]], ["/m/matter-clock/targets", "/m/matter-clock/edit-target"])
+        self.assertEqual(module_ui_targets("matter-clock", core_manifest["matter_items"], {"role": "client"})["pages"], [])
+        self.assertEqual(module_ui_targets("matter-clock", [{**core_manifest["matter_items"][0], "kind": "tab"}], staff_caller)["result"], "validation_failed")
+        self.assertEqual(module_ui_targets("matter-clock", [{**core_manifest["matter_items"][0], "path": "https://evil.example"}], staff_caller)["result"], "validation_failed")
+        self.assertEqual(module_ui_targets("matter-clock", core_manifest["quick_create"], staff_caller)["pages"], [{"id": "set-target", "path": "/m/matter-clock/target"}])
         install = _operation(self.spec, "installModule")
         self.assertEqual(install["x-togavsu-mcp"]["parity"], "required")
         self.assertIn("ModuleManifest", install["description"])
@@ -1703,79 +1744,95 @@ class ContractTest(unittest.TestCase):
             include_views_decision(matter, {"role": "staff", "approved_scopes": ["matters:read", "views:matter-clock.targets:read"], "include": ["matter-clock.targets"]}),
             "allowed",
         )
-        broken = copy.deepcopy(manifest)
-        broken["data"] = {"views": [{"name": "targets", "core_record": "not_a_record", "key_column": "id", "columns": ["goal_hours"], "scope": "views:matter-clock.targets:read"}]}
-        with self.assertRaises(Exception):
-            validator.validate(broken)
-        missing_columns = copy.deepcopy(manifest)
-        missing_columns["data"] = {"views": [{"name": "targets", "core_record": "matter", "key_column": "id", "columns": [], "scope": "views:matter-clock.targets:read"}]}
-        with self.assertRaises(Exception):
-            validator.validate(missing_columns)
-        bad_name = copy.deepcopy(manifest)
-        bad_name["data"] = {"extensions": [{"core_record": "matter", "table": "MatterTargets", "primary_key": "id", "foreign_key": "id"}]}
-        with self.assertRaises(Exception):
-            validator.validate(bad_name)
-        omitted = {key: value for key, value in manifest.items() if key != "data"}
+        view = core_manifest["data"]["views"][0]
+        for label, data in (
+            ("unknown-record", {"views": [{**view, "record": "not_a_record"}]}),
+            ("no-columns", {"views": [{**view, "columns": []}]}),
+            ("bad-name", {"extends": [{**core_manifest["data"]["extends"][0], "name": "MatterTargets"}]}),
+            ("old-extensions-key", {"extensions": []}),
+            ("old-migrations-key", {"migrations": []}),
+        ):
+            with self.assertRaises(Exception, msg=label):
+                validator.validate({**core_manifest, "data": data})
+        omitted = {key: value for key, value in core_manifest.items() if key != "data"}
         validator.validate(omitted)
         empty_data = {**omitted, "data": {}}
         validator.validate(empty_data)
-        no_ui = {key: value for key, value in manifest.items() if key not in ("help", "tabs")}
-        validator.validate(no_ui)
+        no_ui = {key: value for key, value in core_manifest.items() if key not in ("help", "tabs", "client_home")}
+        validator.validate({key: value for key, value in core_manifest.items() if key not in ("help", "tabs", "widgets", "client_home", "sidebar")})
+        tab = core_manifest["tabs"][0]
+        widget = core_manifest["widgets"][0]
         for label, broken_manifest in (
-            ("blank-help", {**manifest, "help": {}}),
-            ("blank-tab", {**manifest, "tabs": [{}]}),
-            ("admin-placement", {**manifest, "tabs": [{**manifest["tabs"][0], "placement": "admin"}]}),
-            ("profile-placement", {**manifest, "tabs": [{**manifest["tabs"][0], "placement": "profile"}]}),
-            ("raw-core-url", {**manifest, "widgets": [{**manifest["widgets"][1], "target": {**manifest["widgets"][1]["target"], "route": "https://evil.example/deadlines"}}]}),
-            ("other-module-widget", {**manifest, "widgets": [{**manifest["widgets"][0], "target": {**manifest["widgets"][0]["target"], "path": "/m/other-module/page"}}]}),
+            ("blank-tab", {**core_manifest, "tabs": [{}]}),
+            ("admin-placement", {**core_manifest, "tabs": [{**tab, "placement": "admin"}]}),
+            ("old-placement", {**core_manifest, "tabs": [{**tab, "placement": "home-screen"}]}),
+            ("old-tab-target", {**core_manifest, "tabs": [{**tab, "target": "hours"}]}),
+            ("no-widget-target", {**core_manifest, "widgets": [{key: value for key, value in widget.items() if key != "target"}]}),
+            ("old-widget-size", {**core_manifest, "widgets": [{**widget, "default_size": {"w": 3, "h": 2}}]}),
+            ("old-help-markdown", {**core_manifest, "help": {"pages": [{"id": "hours-guide", "title": "Hours", "markdown": "x"}]}}),
+            ("bare-permission", {**core_manifest, "permissions": ["matters:read"]}),
+            ("old-image", {**core_manifest, "image": {"reference": "x", "digest": "sha256:" + ("ab" * 32)}}),
+            ("no-container", {key: value for key, value in core_manifest.items() if key != "container"}),
+            ("no-author", {key: value for key, value in core_manifest.items() if key != "author"}),
+            ("old-event-key", {**core_manifest, "event_subscriptions": ["matter.created"]}),
+            ("old-settings-key", {**core_manifest, "settings_schema": {}}),
+            ("old-matter-screen", {**core_manifest, "matter_screen": {"panels": [], "actions": []}}),
         ):
             with self.assertRaises(Exception, msg=label):
                 validator.validate(broken_manifest)
         staff = {"role": "staff", "scopes": ["deadlines:read", "matters:read"]}
-        core_page = open_widget_target("matter-clock", manifest["widgets"][1]["target"], staff)
-        self.assertEqual(core_page["result"], "allowed")
-        self.assertEqual(core_page["route"], "deadlines")
-        self.assertEqual(core_page["operation"], "listDeadline")
-        self.assertEqual(core_page["filters"]["from_date"], "2026-11-01")
-        self.assertIsNone(core_page["path"])
-        own_page = open_widget_target("matter-clock", manifest["widgets"][0]["target"], {"role": "staff", "scopes": ["matters:read"]})
+        own_page = open_widget_target(core_manifest, "hours", staff, {"month": "current", "undeclared": "x"})
+        self.assertEqual(own_page["result"], "allowed")
         self.assertEqual(own_page["path"], "/m/matter-clock/hours")
-        unauthorized = open_widget_target(
-            "matter-clock",
-            {"kind": "core", "route": "ar_aging", "filters": {}, "scopes": ["reports:read"], "roles": ["staff"]},
-            {"role": "staff", "scopes": ["matters:read"]},
-        )
+        self.assertEqual(own_page["filters"], {"month": "current"})
+        self.assertEqual(open_widget_target(core_manifest, "hours", {"role": "attorney", "scopes": ["matters:read"]})["result"], "forbidden")
+        self.assertEqual(open_widget_target(core_manifest, "deadlines", {"role": "client", "scopes": ["deadlines:read"]})["result"], "forbidden")
+        core_page = open_widget_target(core_manifest, "deadlines", staff)
+        self.assertEqual((core_page["result"], core_page["route"], core_page["operation"], core_page["path"]), ("allowed", "deadlines", "listDeadline", "/deadlines"))
+        filtered = copy.deepcopy(core_manifest)
+        filtered["widgets"][1]["target"] = {"page": "/deadlines", "params": ["matter_id"]}
+        walled = open_widget_target(filtered, "deadlines", {**staff, "matter_walled": True, "on_wall": False}, {"matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333"})
+        self.assertEqual(walled["result"], "not_found")
+        filtered["widgets"][1]["target"] = {"page": "/ar_aging"}
+        unauthorized = open_widget_target(filtered, "deadlines", {"role": "staff", "scopes": ["matters:read"]})
         self.assertEqual(unauthorized["result"], "forbidden")
         self.assertIsNone(unauthorized["route"])
-        walled = open_widget_target(
-            "matter-clock",
-            {**manifest["widgets"][1]["target"], "filters": {"matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333"}},
-            {**staff, "matter_walled": True, "on_wall": False},
-        )
-        self.assertEqual(walled["result"], "not_found")
-        for hostile in (
-            {"kind": "module", "path": "javascript:alert(1)", "scopes": ["matters:read"], "roles": ["staff"]},
-            {"kind": "module", "path": "https://evil.example/page", "scopes": ["matters:read"], "roles": ["staff"]},
-            {"kind": "module", "path": "data:text/html,hi", "scopes": ["matters:read"], "roles": ["staff"]},
-            {"kind": "module", "path": "//evil.example/page", "scopes": ["matters:read"], "roles": ["staff"]},
-            {"kind": "module", "path": "../other-module/secret", "scopes": ["matters:read"], "roles": ["staff"]},
-            {"kind": "core", "route": "https://evil.example", "scopes": ["matters:read"], "roles": ["staff"]},
-            {"kind": "core", "route": "/api/v1/matters", "scopes": ["matters:read"], "roles": ["staff"]},
+        # Core takes any page path on this site; that page checks access when it opens.
+        filtered["widgets"][1]["target"] = {"page": "/reports/custom"}
+        self.assertEqual(open_widget_target(filtered, "deadlines", staff)["operation"], None)
+        self.assertEqual(open_widget_target(core_manifest, "missing", staff)["result"], "validation_failed")
+        for label, hostile in (
+            ("absolute-url", {"page": "https://evil.example/page"}),
+            ("protocol-relative", {"page": "//evil.example/page"}),
+            ("scheme", {"page": "javascript:alert(1)"}),
+            ("traversal", {"page": "/../api/v1/matters"}),
+            ("undeclared-tab", {"tab": "other"}),
+            ("tab-and-page", {"tab": "hours-home", "page": "/deadlines"}),
+            ("neither", {}),
+            ("bad-param", {"tab": "hours-home", "params": ["Month"]}),
+            ("old-shape", {"kind": "module", "path": "hours", "scopes": ["matters:read"], "roles": ["staff"]}),
         ):
-            refused_target = open_widget_target("matter-clock", hostile, staff)
-            self.assertEqual(refused_target["result"], "validation_failed", hostile)
-            self.assertIsNone(refused_target["path"], hostile)
+            broken = copy.deepcopy(core_manifest)
+            broken["widgets"][0]["target"] = hostile
+            refused_target = open_widget_target(broken, "hours", staff)
+            self.assertEqual(refused_target["result"], "validation_failed", label)
+            self.assertIsNone(refused_target["path"], label)
         for route, page in CORE_PAGE_TARGETS.items():
             operation = _operation(self.spec, page["operation"])
             self.assertEqual(operation["x-togavsu-access"]["roles"], page["roles"], route)
             self.assertEqual(operation["x-togavsu-access"]["scopes"], page["scopes"], route)
-        guides = manifest_contributions(manifest, {"role": "staff"})
+        guides = manifest_contributions(core_manifest, {"role": "staff"})
         self.assertEqual(guides["result"], "allowed")
         self.assertEqual(guides["namespace"], "matter-clock")
         self.assertEqual(guides["heading"], "Matter Clock")
-        self.assertEqual([page["id"] for page in guides["pages"]], ["hours-guide", "matter-guide"])
-        self.assertEqual([tab["path"] for tab in guides["tabs"]], ["/m/matter-clock/hours", "/m/matter-clock/history"])
-        rendered = guides["pages"][1]["markdown"]
+        self.assertEqual([page["id"] for page in guides["pages"]], ["hours-guide"])
+        self.assertEqual(guides["pages"][0]["covers"], ["matter-clock.hours", "/modules/matter-clock/hours"])
+        self.assertEqual([tab["path"] for tab in guides["tabs"]], ["/m/matter-clock/hours", "/m/matter-clock/history", "/m/matter-clock/portal"])
+        self.assertEqual([tab["placement"] for tab in guides["tabs"]], ["home", "matter", "client"])
+        self.assertIn("hours widget", guides["pages"][0]["markdown"])
+        scripted = copy.deepcopy(core_manifest)
+        scripted["help"]["pages"][0]["body"] = "The matter tab. <script>alert(1)</script>"
+        rendered = manifest_contributions(scripted, {"role": "staff"})["pages"][0]["markdown"]
         self.assertIn("matter tab", rendered)
         self.assertNotIn("<script", rendered.lower())
         self.assertNotIn("onmouseover", rendered.lower())
@@ -1801,57 +1858,81 @@ class ContractTest(unittest.TestCase):
                 self.assertIn("x", safe, hostile)
         self.assertIn(">x</a>", rendered_markdown('<a href="https://example.com/help" onclick="alert(1)">x</a>'))
         self.assertIn('href="https://example.com/help"', rendered_markdown('<a href="https://example.com/help" onclick="alert(1)">x</a>'))
-        self.assertEqual(manifest_contributions(manifest, {"role": "client"})["result"], "not_found")
-        self.assertEqual(manifest_contributions(manifest, {"role": "client"})["pages"], [])
-        dangling = copy.deepcopy(manifest)
-        dangling["tabs"][0]["guide"] = "missing-guide"
-        self.assertEqual(manifest_contributions(dangling)["result"], "validation_failed")
-        wrong_target = copy.deepcopy(manifest)
-        wrong_target["tabs"][1]["target"] = "https://evil.example/tab"
-        self.assertEqual(manifest_contributions(wrong_target)["result"], "validation_failed")
+        self.assertEqual(manifest_contributions(core_manifest, {"role": "client"})["result"], "not_found")
+        self.assertEqual(manifest_contributions(core_manifest, {"role": "client"})["pages"], [])
+        # Core's help.cleanPage refuses a cover without the module's prefix.
+        for cover in ("hours", "hours-home", "other-module.hours", "/modules/other-module/hours", "matter-clock"):
+            bare = copy.deepcopy(core_manifest)
+            bare["help"]["pages"][0]["covers"] = [cover]
+            self.assertEqual(manifest_contributions(bare)["result"], "validation_failed", cover)
+        for cover in ("matter-clock.widget", "/modules/matter-clock", "/modules/matter-clock/hours"):
+            prefixed = copy.deepcopy(core_manifest)
+            prefixed["help"]["pages"][0]["covers"] = [cover]
+            self.assertEqual(manifest_contributions(prefixed, {"role": "staff"})["pages"][0]["covers"], [cover], cover)
+        # Core's modulePath takes any one-slash path without "..", such as /time_entries.
+        for path in ("/time_entries", "/Hours", "/hours?view=week", "/hours/", "/a%20b"):
+            loose = copy.deepcopy(core_manifest)
+            loose["tabs"][0]["path"] = path
+            opened = manifest_contributions(loose, {"role": "staff"})
+            self.assertEqual(opened["result"], "allowed", path)
+            self.assertEqual(opened["tabs"][0]["path"], "/m/matter-clock" + path, path)
+        for label, edit in (
+            ("absolute-url", {"path": "https://evil.example/tab"}),
+            ("protocol-relative", {"path": "//evil.example/tab"}),
+            ("traversal", {"path": "/../other-module/tab"}),
+            ("relative", {"path": "hours"}),
+            ("bad-escape", {"path": "/a%zz"}),
+            ("control-character", {"path": "/a\nb"}),
+            ("old-placement", {"placement": "home-screen"}),
+            ("old-target", {"path": None, "target": "hours"}),
+        ):
+            wrong_target = copy.deepcopy(core_manifest)
+            wrong_target["tabs"][1].update(edit)
+            self.assertEqual(manifest_contributions(wrong_target)["result"], "validation_failed", label)
+        old_help = copy.deepcopy(core_manifest)
+        old_help["help"]["pages"][0]["covers"] = [{"kind": "widget", "id": "hours"}]
+        self.assertEqual(manifest_contributions(old_help)["result"], "validation_failed")
         omitted_ui = manifest_contributions(no_ui, {"role": "staff"})
         self.assertEqual(omitted_ui["result"], "allowed")
         self.assertEqual(omitted_ui["pages"], [])
-        panel = sidebar_panel("matter-clock", manifest["sidebar_panel"], {"role": "staff", "scopes": ["matters:read"]})
-        self.assertEqual(panel["result"], "allowed")
-        self.assertEqual(panel["path"], "/m/matter-clock/softphone")
-        self.assertEqual(sidebar_panel("matter-clock", manifest["sidebar_panel"], {"role": "client", "scopes": ["matters:read"]})["result"], "forbidden")
-        self.assertEqual(sidebar_panel("matter-clock", {**manifest["sidebar_panel"], "target": "https://evil.example"}, {"role": "staff", "scopes": ["matters:read"]})["result"], "validation_failed")
-        self.assertEqual(sidebar_panel("matter-clock", [manifest["sidebar_panel"], {**manifest["sidebar_panel"], "id": "second"}])["result"], "validation_failed")
-        two_panels = copy.deepcopy(manifest)
-        two_panels["sidebar_panel"] = [manifest["sidebar_panel"], manifest["sidebar_panel"]]
+        # Core's manifest has no sidebar panel field, so install refuses one and none opens.
+        softphone = {"id": "softphone", "title": "Softphone", "slot": "top-band", "path": "/softphone"}
+        self.assertEqual(sidebar_panel("matter-clock", None), {"result": "allowed", "path": None})
+        self.assertEqual(sidebar_panel("matter-clock", softphone, {"role": "staff"})["result"], "validation_failed")
         with self.assertRaises(Exception):
-            validator.validate(two_panels)
-        fields = manifest_custom_fields(manifest, "matter-clock")
+            validator.validate({**core_manifest, "sidebar_panel": softphone})
+        fields = manifest_custom_fields(core_manifest, "matter-clock")
         self.assertEqual(fields["result"], "allowed")
         self.assertEqual(fields["module_id"], "matter-clock")
-        self.assertEqual([field["key"] for field in fields["fields"]], ["matter-clock.goal_hours", "matter-clock.stage"])
-        self.assertEqual(fields["fields"][1]["options"], ["intake", "active"])
-        bare = {key: value for key, value in manifest.items() if key != "data"}
+        self.assertEqual([field["key"] for field in fields["fields"]], ["matter-clock.goal_hours"])
+        self.assertEqual((fields["fields"][0]["record"], fields["fields"][0]["type"]), ("matter", "number"))
+        bare = {key: value for key, value in core_manifest.items() if key != "data"}
         self.assertEqual(manifest_custom_fields(bare)["fields"], [])
         self.assertEqual(manifest_custom_fields({**bare, "data": {}})["fields"], [])
-        forged = manifest_custom_fields(manifest, "other-module")
+        forged = manifest_custom_fields(core_manifest, "other-module")
         self.assertEqual(forged["result"], "validation_failed")
         self.assertEqual(forged["fields"], [])
-        foreign_key = copy.deepcopy(manifest)
-        foreign_key["data"]["custom_fields"][0]["key"] = "other-module.goal_hours"
-        self.assertEqual(manifest_custom_fields(foreign_key)["result"], "validation_failed")
-        duplicate_key = copy.deepcopy(manifest)
+        for label, edit in (
+            ("foreign-key", {"key": "other-module.goal_hours"}),
+            ("bad-record", {"record": "not_a_record"}),
+            ("blank-label", {"label": " "}),
+            ("old-record-type", {"record": None, "record_type": "matter"}),
+        ):
+            broken = copy.deepcopy(core_manifest)
+            broken["data"]["custom_fields"][0].update(edit)
+            self.assertEqual(manifest_custom_fields(broken)["result"], "validation_failed", label)
+        duplicate_key = copy.deepcopy(core_manifest)
         duplicate_key["data"]["custom_fields"].append(dict(duplicate_key["data"]["custom_fields"][0]))
         self.assertEqual(manifest_custom_fields(duplicate_key)["result"], "validation_failed")
-        bad_pick = copy.deepcopy(manifest)
-        bad_pick["data"]["custom_fields"][1]["options"] = ["intake", "intake"]
-        self.assertEqual(manifest_custom_fields(bad_pick)["result"], "validation_failed")
+        field = core_manifest["data"]["custom_fields"][0]
         for label, broken_field in (
-            ("bad-type", {**manifest["data"]["custom_fields"][0], "field_type": "blob"}),
-            ("bad-record", {**manifest["data"]["custom_fields"][0], "record_type": "invoice"}),
-            ("pick-without-options", {"record_type": "matter", "key": "matter-clock.stage", "label": "Stage", "field_type": "pick_list", "sort_order": 1}),
-            ("options-on-text", {**manifest["data"]["custom_fields"][0], "options": ["a"]}),
+            ("bad-record", {**field, "record": "not_a_record"}),
+            ("no-label", {key: value for key, value in field.items() if key != "label"}),
+            ("dotted-key", {**field, "key": "matter-clock.goal_hours"}),
+            ("old-field-type", {**field, "field_type": "number"}),
         ):
-            bad_fields = copy.deepcopy(manifest)
-            bad_fields["data"]["custom_fields"] = [broken_field]
             with self.assertRaises(Exception, msg=label):
-                validator.validate(bad_fields)
+                validator.validate({**core_manifest, "data": {"custom_fields": [broken_field]}})
         optional = decide_module_permissions(
             manifest,
             [{"scope": "matters:read", "decision": "approve"}, {"scope": "files:write", "decision": "decline", "required": True}],
@@ -1869,7 +1950,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(required_decline["outcome"], "cancelled")
         self.assertEqual(required_decline["token_scopes"], [])
         waiting = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read", "trust:read"]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": "trust:read"}]},
             [],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read"]},
@@ -1878,7 +1959,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(waiting["version"], "0.1.0")
         self.assertEqual(waiting["token_scopes"], ["matters:read"])
         remove_and_add = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read", "trust:read"]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": "trust:read"}]},
             [],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read", "files:write"]},
@@ -1889,7 +1970,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(remove_and_add["active_scopes"], ["matters:read", "files:write"])
         self.assertNotIn("trust:read", remove_and_add["token_scopes"])
         revoked = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read", "trust:read"]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": "trust:read"}]},
             [{"scope": "files:write", "decision": "decline"}],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read", "files:write"]},
@@ -1900,20 +1981,22 @@ class ContractTest(unittest.TestCase):
         self.assertNotIn("files:write", revoked["token_scopes"])
         self.assertNotIn("trust:read", revoked["token_scopes"])
         self.assertEqual(decide_module_permissions(manifest, [{"scope": "matters:read", "decision": "approve"}], signature_verified=False)["result"], "unsigned_module")
-        self.assertEqual(decide_module_permissions({**manifest, "permissions": ["matters:read", "matters:read"]}, [], signature_verified=True)["result"], "validation_failed")
+        self.assertEqual(decide_module_permissions({**manifest, "permissions": [{"scope": "matters:read"}, {"scope": "matters:read"}]}, [], signature_verified=True)["result"], "validation_failed")
         self.assertEqual(
             decide_module_permissions(
-                {**manifest, "permissions": ["matters:read", {"scope": "matters:read", "required": False}]},
+                {**manifest, "permissions": [{"scope": "matters:read"}, {"scope": "matters:read", "required": False}]},
                 [],
                 signature_verified=True,
             )["result"],
             "validation_failed",
         )
-        self.assertEqual(decide_module_permissions({**manifest, "permissions": ["settings:write"]}, [], signature_verified=True)["result"], "validation_failed")
+        self.assertEqual(decide_module_permissions({**manifest, "permissions": [{"scope": "settings:write"}]}, [], signature_verified=True)["result"], "validation_failed")
+        # The core manifest takes permission objects only; a bare scope string is the old shape.
+        self.assertEqual(decide_module_permissions({**manifest, "permissions": ["matters:read"]}, [], signature_verified=True)["result"], "validation_failed")
         published = ["matter-clock.targets"]
         view_scope = "views:matter-clock.targets:read"
         unchanged = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read", {"scope": "files:write", "required": False}]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": "files:write", "required": False}]},
             [],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read", "files:write"]},
@@ -1922,7 +2005,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(unchanged["version"], "0.2.0")
         self.assertEqual(unchanged["token_scopes"], ["matters:read", "files:write"])
         only_new = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read", "trust:read"]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": "trust:read"}]},
             [{"scope": "trust:read", "decision": "approve"}],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read"]},
@@ -1931,7 +2014,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(only_new["token_scopes"], ["matters:read", "trust:read"])
         self.assertNotIn("notes:read", only_new["token_scopes"])
         removed = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read"]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}]},
             [{"scope": "files:write", "decision": "decline"}],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read", "files:write", "notes:read"]},
@@ -1941,12 +2024,12 @@ class ContractTest(unittest.TestCase):
         self.assertNotIn("notes:read", removed["token_scopes"])
         for bad_scope in ("views:matter-clock.*:read", "views:matter-clock.targets:write", "views:matter-clock.missing:read", "users:write"):
             self.assertEqual(
-                decide_module_permissions({**manifest, "permissions": ["matters:read", bad_scope]}, [], signature_verified=True, published_views=published)["result"],
+                decide_module_permissions({**manifest, "permissions": [{"scope": "matters:read"}, {"scope": bad_scope}]}, [], signature_verified=True, published_views=published)["result"],
                 "validation_failed",
                 bad_scope,
             )
         granted = decide_module_permissions(
-            {"id": "intake", "version": "0.2.0", "permissions": ["matters:read", {"scope": view_scope, "required": False}]},
+            {"id": "intake", "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": view_scope, "required": False}]},
             [{"scope": view_scope, "decision": "approve", "required": True}],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read"]},
@@ -1968,9 +2051,10 @@ class ContractTest(unittest.TestCase):
             include_views_decision(matter, {"role": "staff", "approved_scopes": granted["token_scopes"], "include": ["other.secret"]}),
             "forbidden",
         )
+        # CORE-11: a client may read matters they are party to, so include= follows the same gate.
         self.assertEqual(
             include_views_decision(matter, {"role": "client", "approved_scopes": granted["token_scopes"], "include": ["matter-clock.targets"]}),
-            "forbidden",
+            "allowed",
         )
         self.assertEqual(
             include_views_decision(
@@ -1980,7 +2064,7 @@ class ContractTest(unittest.TestCase):
             "not_found",
         )
         held = decide_module_permissions(
-            {"id": "intake", "version": "0.2.0", "permissions": ["matters:read", view_scope]},
+            {"id": "intake", "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": view_scope}]},
             [],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read"]},
@@ -2088,13 +2172,13 @@ class ContractTest(unittest.TestCase):
         self.assertNotEqual(firm["x-togavsu-access"].get("module_delegation"), "delegated_viewer")
         self.assertEqual(module_help_registration(firm, {"actor": "module", "module_id": "matter-clock", "path_module_id": "matter-clock", "scopes": ["help:write"]}), "forbidden")
         installed = decide_module_permissions(
-            {"id": "matter-clock", "version": "0.1.0", "permissions": ["help:write"]},
+            {"id": "matter-clock", "version": "0.1.0", "permissions": [{"scope": "help:write"}]},
             [{"scope": "help:write", "decision": "approve"}],
             signature_verified=True,
         )
         self.assertEqual(installed["token_scopes"], ["help:write"])
         omitted = decide_module_permissions(
-            {"id": "matter-clock", "version": "0.1.0", "permissions": ["matters:read"]},
+            {"id": "matter-clock", "version": "0.1.0", "permissions": [{"scope": "matters:read"}]},
             [{"scope": "matters:read", "decision": "approve"}],
             signature_verified=True,
         )
@@ -2189,7 +2273,7 @@ class ContractTest(unittest.TestCase):
         operation = _operation(self.spec, "bulkInvoice")
         self.assertEqual(operation["x-togavsu-mcp"]["parity"], "required")
         self.assertEqual(operation["x-togavsu-mcp"]["tool"], "bulkInvoice")
-        self.assertEqual(operation["x-togavsu-events"], ["invoice.created"])
+        self.assertEqual(operation["x-togavsu-events"], ["invoice.created", "invoice.imported"])
         self.assertEqual(operation["x-togavsu-access"]["reconciliation"], "exact_cents")
         self.assertEqual(operation["x-togavsu-access"]["batch_authorization"], "all_or_nothing")
         matter = "018f1a00-7b3c-7d4e-8a11-111111111111"
@@ -2339,6 +2423,7 @@ class ContractTest(unittest.TestCase):
 
         matter = _operation(self.spec, "getMatter")["x-togavsu-mcp"]["transfer"]
         self.assertEqual(matter["arguments"], ["path", "query", "context_token"])
+        self.assertNotIn("X-Togavsu-Event-Authorization", matter.get("headers", []))
         self.assertNotIn("matter_id", matter["arguments"])
         self.assertEqual(matter["credentials"]["context_token"]["header"], "X-Togavsu-Context-Token")
         self.assertFalse(matter["credentials"]["context_token"]["roles_from_arguments"])
@@ -2538,7 +2623,10 @@ class ContractTest(unittest.TestCase):
 
     def test_archive_quarantine_requires_confirmation(self):
         operation = _operation(self.spec, "createFileArchive")
-        self.assertIn("confirm_quarantine", self.spec["components"]["schemas"]["FileArchiveRequest"]["properties"])
+        archive_schema = self.spec["components"]["schemas"]["FileArchiveRequest"]
+        self.assertIn("oneOf", archive_schema)
+        self.assertTrue(all("confirm_quarantine" in branch["properties"] for branch in archive_schema["oneOf"]))
+        self.assertIn("FileArchiveEntry", self.spec["components"]["schemas"])
         self.assertIn("quarantine_confirmation_required", operation["x-togavsu-error-codes"])
         cases = {(case["confirm_quarantine"], case["result"]) for case in operation["x-togavsu-access"]["archive_cases"]}
         self.assertIn((False, "quarantine_confirmation_required"), cases)
@@ -2606,11 +2694,15 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(allowed["result"], "allowed", channel)
             self.assertTrue(allowed["provider_invoked"], channel)
             self.assertTrue(allowed["log_written"], channel)
-            denied = external_effect_decision(operation, {**allowed_call, "channel": channel, "on_wall": False, "role": "admin"})
-            self.assertEqual(denied["result"], "not_found", channel)
-            self.assertFalse(denied["provider_invoked"], channel)
-            self.assertFalse(denied["log_written"], channel)
-            self.assertFalse(denied["mutated"], channel)
+            for role in ("staff", "attorney"):
+                denied = external_effect_decision(operation, {**allowed_call, "channel": channel, "on_wall": False, "role": role})
+                self.assertEqual(denied["result"], "not_found", (channel, role))
+                self.assertFalse(denied["provider_invoked"], (channel, role))
+                self.assertFalse(denied["log_written"], (channel, role))
+                self.assertFalse(denied["mutated"], (channel, role))
+            admin = external_effect_decision(operation, {**allowed_call, "channel": channel, "on_wall": False, "role": "admin"})
+            self.assertEqual(admin["result"], "allowed", channel)
+            self.assertTrue(admin["provider_invoked"], channel)
         firmwide = external_effect_decision(operation, {"role": "staff", "token_scopes": ["ai:use"]})
         self.assertEqual(firmwide["result"], "allowed")
         self.assertTrue(firmwide["provider_invoked"])
@@ -2619,16 +2711,23 @@ class ContractTest(unittest.TestCase):
             move,
             {"role": "admin", "token_scopes": ["files:write"], "scope": "matter", "matter_id": matter, "matter_walled": True, "on_wall": False},
         )
-        self.assertEqual(copied["result"], "not_found")
-        self.assertEqual(copied["effects"]["byte_copy"], False)
-        self.assertFalse(copied["mutated"])
+        # Storage moves are admin-only, and no wall keeps out a signed-in admin.
+        self.assertEqual(copied["result"], "allowed")
+        self.assertTrue(copied["effects"]["byte_copy"])
+        self.assertTrue(copied["mutated"])
         confirm = _operation(self.spec, "confirmStorageMove")
         deleted = external_effect_decision(
             confirm,
             {"role": "admin", "token_scopes": ["files:write"], "matter_id": matter, "matter_walled": True, "on_wall": False},
         )
-        self.assertEqual(deleted["result"], "not_found")
-        self.assertFalse(deleted["effects"]["byte_delete"])
+        self.assertEqual(deleted["result"], "allowed")
+        self.assertTrue(deleted["effects"]["byte_delete"])
+        staff_move = external_effect_decision(
+            move,
+            {"role": "staff", "token_scopes": ["files:write"], "scope": "matter", "matter_id": matter, "matter_walled": True, "on_wall": False},
+        )
+        self.assertEqual(staff_move["result"], "forbidden")
+        self.assertFalse(staff_move["effects"]["byte_copy"])
         missing = []
         for method, path, candidate in _ops(self.spec):
             if method == "get" or candidate.get("x-togavsu-writes") is False:
@@ -2636,7 +2735,7 @@ class ContractTest(unittest.TestCase):
             if not operation_names_matter(self.spec, path, candidate):
                 continue
             access = candidate["x-togavsu-access"]
-            if not access.get("matter_wall") or access.get("admin_bypasses_wall") or access.get("effect_order") != "authorize_before_external_effect":
+            if not access.get("matter_wall") or access.get("effect_order") != "authorize_before_external_effect":
                 missing.append(candidate["operationId"])
         self.assertEqual(missing, [])
         incomplete = dict(row)
@@ -2650,11 +2749,15 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(policy["scope_bypasses_viewer_role"])
         self.assertFalse(policy["grants_admin"])
         self.assertEqual(policy["context_header"], "X-Togavsu-Context-Token")
+        # CORE-30 widens getMatter/listMatter to service principal; other viewer ops stay viewer-only.
+        for operation_id in ("getMatter", "listMatter"):
+            self.assertEqual(
+                _operation(self.spec, operation_id)["x-togavsu-access"]["module_delegation"],
+                "delegated_viewer_or_service_principal",
+                operation_id,
+            )
         for operation_id in (
-            "getMatter",
-            "listMatter",
             "updateFileMetadata",
-            "createNote",
             "createTimeEntry",
             "runEditor",
             "postTrustEntry",
@@ -2670,9 +2773,12 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(policy["noninteractive"]["firmwide_bypass"])
         self.assertTrue(policy["noninteractive"]["attorney_only_redaction"])
         for operation_id in background:
+            # CORE-30: createNote is also a service-principal op; a mail filing grant still
+            # lists it, but module_delegation is delegated_viewer_or_service_principal.
+            want = "delegated_viewer_or_service_principal" if operation_id == "createNote" else "delegated_viewer_or_noninteractive"
             self.assertEqual(
                 _operation(self.spec, operation_id)["x-togavsu-access"]["module_delegation"],
-                "delegated_viewer_or_noninteractive",
+                want,
                 operation_id,
             )
         for case in policy["noninteractive_cases"]:
@@ -2816,6 +2922,8 @@ class ContractTest(unittest.TestCase):
                 "locked_fields": [],
                 "warnings": [],
                 "financial_classification": classification,
+                "library": False,
+                "record": False,
                 "matter_id": matter,
                 "matter_walled": False,
             }
@@ -4213,7 +4321,7 @@ class ContractTest(unittest.TestCase):
                 "upload": "publishFile",
                 "new_version": "addFileVersion",
                 "copy": "restoreFileVersion",
-                "editor": "runEditor",
+                "editor": "runEditor", "pleading": "createPleading",
             },
         )
         for operation_id in ("completeFileUpload", "putFileChunk", "createFileUpload", "updateFileMetadata"):
@@ -4460,15 +4568,27 @@ class ContractTest(unittest.TestCase):
         secret = b"top-secret"
         payload = b'{"type":"matter.created"}'
         signature = webhook_signature(secret, payload)
-        self.assertEqual(signature, "sha256=e9464e954a1b5f9acf9da3a55d8f0a31d00090a745fa83e3591fe7d2afcbae88")
+        self.assertEqual(signature, "t=1800000000,v1=a4c62ca1c0c64efe8564cb0f7413c1d5cb952cd733635121d4cd6a6a8990c4e8")
+        legacy = "sha256=e9464e954a1b5f9acf9da3a55d8f0a31d00090a745fa83e3591fe7d2afcbae88"
+        self.assertTrue(webhook_signature_matches(secret, payload, legacy))
+        self.assertTrue(webhook_signature_matches(secret, payload, legacy, timestamp=1800000000))
+        self.assertFalse(webhook_signature_matches(secret, payload, legacy, now=1800000301, timestamp=1800000000))
+        self.assertFalse(webhook_signature_matches(secret, payload + b" ", legacy))
+        self.assertFalse(webhook_signature_matches(secret, payload, signature, timestamp=1800000001))
+        self.assertFalse(webhook_signature_matches(secret, payload, signature.replace("1800000000", "1800000301"), now=1800000301))
+        self.assertTrue(webhook_signature_matches(secret, payload, signature, timestamp=1800000000))
         self.assertTrue(webhook_signature_matches(secret, payload, signature))
-        self.assertFalse(webhook_signature_matches(secret, payload + b" ", signature))
-        self.assertFalse(webhook_signature_matches(b"other-secret", payload, signature))
+        self.assertFalse(webhook_signature_matches(secret, payload, signature, now=1800000301, timestamp=1800000000))
+        self.assertFalse(webhook_signature_matches(secret, payload, signature, now=1799999699, timestamp=1800000000))
+        self.assertFalse(webhook_signature_matches(b"", payload, signature, timestamp=1800000000))
+        self.assertEqual(webhook_signature(b"", payload), "")
+        self.assertFalse(webhook_signature_matches(secret, payload + b" ", signature, timestamp=1800000000))
+        self.assertFalse(webhook_signature_matches(b"other-secret", payload, signature, timestamp=1800000000))
         import hashlib
 
         plain = "sha256=" + hashlib.sha256(payload).hexdigest()
         self.assertNotEqual(plain, signature)
-        self.assertFalse(webhook_signature_matches(secret, payload, plain))
+        self.assertFalse(webhook_signature_matches(secret, payload, plain, timestamp=1800000000))
         self.assertIn("HMAC-SHA256", self.spec["components"]["schemas"]["WebhookEvent"]["description"])
         self.assertIn("keyed", self.spec["webhooks"]["moduleEvent"]["post"]["description"])
 
@@ -4493,6 +4613,7 @@ class ContractTest(unittest.TestCase):
             ("expense", "Expense", "expenses:read", ("listExpense", "getExpense")),
             ("invoice", "Invoice", "invoices:read", ("listInvoice", "getInvoice")),
             ("payment", "Payment", "payments:read", ("listPayment", "getPayment")),
+            ("payment_refund", "PaymentRefund", "payments:read", ("listPaymentRefunds",)),
             ("calendar_event", "CalendarEvent", "calendar:read", ("listCalendarEvent", "getCalendarEvent")),
             ("deadline", "Deadline", "deadlines:read", ("listDeadline", "getDeadline")),
             ("file", "File", "files:read", ("listFile", "getFile")),
@@ -4516,10 +4637,11 @@ class ContractTest(unittest.TestCase):
         )
         self.assertEqual(CORE_EXTENSION_TARGETS, expected)
         self.assertEqual(EXTENSIBLE_RECORDS, {schema: scope for _key, schema, scope, _reads in expected})
-        extension_enum = self.spec["components"]["schemas"]["ManifestExtension"]["properties"]["core_record"]["enum"]
-        view_enum = self.spec["components"]["schemas"]["ManifestView"]["properties"]["core_record"]["enum"]
-        self.assertEqual(extension_enum, [row[0] for row in expected])
-        self.assertEqual(view_enum, [row[0] for row in expected])
+        extension_enum = self.spec["components"]["schemas"]["ManifestExtension"]["properties"]["record"]["enum"]
+        view_enum = self.spec["components"]["schemas"]["ManifestView"]["properties"]["record"]["enum"]
+        self.assertEqual(extension_enum, MODULE_DATA_RECORDS)
+        self.assertEqual(view_enum, MODULE_DATA_RECORDS)
+        self.assertLessEqual(set(MODULE_DATA_RECORDS), {row[0] for row in expected})
         covered = set()
         for key, schema_name, scope, reads in expected:
             self.assertTrue(_schema_accepts_included(self.spec["components"]["schemas"][schema_name]), schema_name)
@@ -4546,11 +4668,15 @@ class ContractTest(unittest.TestCase):
                     "validation_failed",
                     operation_id,
                 )
-                hidden = include_views_decision(operation, {**positive, "matter_walled": True, "on_wall": False})
-                if operation["x-togavsu-access"].get("matter_wall"):
-                    self.assertEqual(hidden, "not_found", operation_id)
-                else:
-                    self.assertEqual(hidden, "allowed", operation_id)
+                admin_off_wall = include_views_decision(operation, {**positive, "matter_walled": True, "on_wall": False})
+                self.assertEqual(admin_off_wall, "allowed", operation_id)
+                others = [role for role in operation["x-togavsu-access"].get("roles", []) if role not in ("admin", "client")]
+                for role in others:
+                    hidden = include_views_decision(operation, {**positive, "role": role, "matter_walled": True, "on_wall": False})
+                    if operation["x-togavsu-access"].get("matter_wall"):
+                        self.assertEqual(hidden, "not_found", (operation_id, role))
+                    else:
+                        self.assertEqual(hidden, "allowed", (operation_id, role))
                 extension = {
                     "role": "admin",
                     "approved_scopes": [scope],
@@ -4577,23 +4703,17 @@ class ContractTest(unittest.TestCase):
                     "forbidden",
                     operation_id,
                 )
-            record_key = key
-            _component_validator(self.spec, "ManifestExtension").validate(
-                {"core_record": record_key, "table": "module_row", "primary_key": "id", "foreign_key": "id"}
-            )
-            _component_validator(self.spec, "ManifestView").validate(
-                {
-                    "name": "module_row",
-                    "core_record": record_key,
-                    "key_column": "id",
-                    "columns": ["note"],
-                    "scope": "views:clock.module_row:read",
-                }
-            )
+            if key in MODULE_DATA_RECORDS:
+                _component_validator(self.spec, "ManifestExtension").validate(
+                    {"name": "module_row", "record": key, "table": "module_row", "key": "id", "columns": [{"name": "note"}]}
+                )
+                _component_validator(self.spec, "ManifestView").validate(
+                    {"name": "module_row", "record": key, "key": "id", "columns": [{"name": "note"}]}
+                )
         self.assertEqual(covered, {row[1] for row in expected})
         with self.assertRaises(Exception):
             _component_validator(self.spec, "ManifestExtension").validate(
-                {"core_record": "not_a_record", "table": "module_row", "primary_key": "id", "foreign_key": "id"}
+                {"name": "module_row", "record": "not_a_record", "table": "module_row", "key": "id", "columns": [{"name": "note"}]}
             )
         users = _operation(self.spec, "listUser")
         approved = ["users:read", "views:clock.targets:read"]
@@ -4726,8 +4846,8 @@ class ContractTest(unittest.TestCase):
             branches = schema.get("oneOf") or [schema]
             return all("id" in (branch.get("properties") or {}) for branch in branches)
 
-        projections = {"InvoiceClient": "Invoice", "FileGrantView": "File", "FileVersionGrantView": "FileVersion"}
-        # The client invoice allowlist and grant views return only their listed fields, so they do not carry included.
+        projections = {"InvoiceClient": "Invoice", "FileGrantView": "File", "FileVersionGrantView": "FileVersion", "PracticeAreaDirectoryEntry": "PracticeArea"}
+        # Projections return only their listed fields, so they do not carry included.
         for projection in projections:
             self.assertNotIn("included", schemas[projection].get("properties") or {}, projection)
         unclassified = {}
@@ -4864,7 +4984,12 @@ class ContractTest(unittest.TestCase):
                 if "client" in roles:
                     shared = call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **trusted())
                     self.assertEqual(shared["result"], "allowed", label)
-                    denied(call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **trusted(shared=False)), "not_found", label)
+                    # CORE-12: client trust reads use ClientMatter, not SharedWithClient.
+                    if key.startswith("trust_"):
+                        still = call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **trusted(shared=False))
+                        self.assertEqual(still["result"], "allowed", label)
+                    else:
+                        denied(call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **trusted(shared=False)), "not_found", label)
                 else:
                     denied(call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **trusted()), "forbidden", label)
                 if "staff" not in roles:
@@ -5031,7 +5156,7 @@ class ContractTest(unittest.TestCase):
             [walled, firm],
             10,
         )
-        self.assertEqual([row["id"] for row in admin_off["data"]], ["own-firm"])
+        self.assertEqual([row["id"] for row in admin_off["data"]], ["own-walled", "own-firm"])
         notice_matter = "018f1a00-7b3c-7d4e-8a11-cccccccccccccccc"
         walled = {**walled, "matter_id": notice_matter}
         on_wall = notification_page(
@@ -5278,6 +5403,10 @@ class ContractTest(unittest.TestCase):
                     "createModuleMarker",
                     "updateModuleMarker",
                     "revokeModuleMarker",
+                    "putModuleSecret",
+                    "getModuleSecret",
+                    "deleteModuleSecret",
+                    "exchangeModuleDeviceGrant",
                 },
                 "issuance": {"createApiToken"},
                 "trust_debit": {"applyTrustToInvoice", "applyFlatFee"},
@@ -5307,17 +5436,22 @@ class ContractTest(unittest.TestCase):
 
         for operation_id in sorted(families["batch"]):
             operation = _operation(self.spec, operation_id)
-            role = operation["x-togavsu-access"]["roles"][0]
-            mixed = mcp_tool_dispatch(
-                self.spec,
-                {
-                    **bearer(role=role, token_scopes=list(operation["x-togavsu-access"]["scopes"]), matter_membership=membership),
-                    "tool": operation_id,
-                    "arguments": {"body": {"items": [item(visible), item(hidden)]}},
-                },
-            )
-            self.assertEqual(mixed["result"], "not_found", operation_id)
-            self.assertFalse(mixed["effects"], operation_id)
+            roles = operation["x-togavsu-access"]["roles"]
+            for role in roles:
+                mixed = mcp_tool_dispatch(
+                    self.spec,
+                    {
+                        **bearer(role=role, token_scopes=list(operation["x-togavsu-access"]["scopes"]), matter_membership=membership),
+                        "tool": operation_id,
+                        "arguments": {"body": {"items": [item(visible), item(hidden)]}},
+                    },
+                )
+                if role == "admin":
+                    # No wall keeps out a signed-in admin.
+                    self.assertNotEqual(mixed["result"], "not_found", operation_id)
+                else:
+                    self.assertEqual(mixed["result"], "not_found", (operation_id, role))
+                    self.assertFalse(mixed["effects"], (operation_id, role))
         admitted = mcp_tool_dispatch(
             self.spec,
             {
@@ -5353,6 +5487,10 @@ class ContractTest(unittest.TestCase):
             arguments = {"path": {"module_id": module_id}}
             if scope == "help:write":
                 arguments["body"] = {"heading": module_id}
+            elif scope == "module_secrets:write":
+                arguments["path"]["name"] = "qbo/access_token"
+                if operation_id == "putModuleSecret":
+                    arguments["body"] = {"value": "synthetic-secret"}
             else:
                 arguments["body"] = {"marker_id": "018f1a00-7b3c-7d4e-8a11-111111111111", "label": "After hours", "color": "#336699"}
                 arguments["path"]["marker_id"] = "018f1a00-7b3c-7d4e-8a11-111111111111"
@@ -5558,7 +5696,6 @@ class ContractTest(unittest.TestCase):
             ("ical_feed.created", "calendar:read"),
             ("ical_feed.revoked", "calendar:read"),
             ("file_upload.created", "files:write"),
-            ("file_upload.staged", "files:write"),
         ):
             sample = event_for(event_type, self_id, asserted=other_id)
             own = webhook_envelope(subscriber(event_type, self_id, "staff", [scope]), sample)
@@ -5656,8 +5793,8 @@ class ContractTest(unittest.TestCase):
             {"role": "admin", "token_scopes": ["invoices:write"], "matter_membership": {matter_a: True, matter_b: False}, "on_wall": True, "from_date": "2026-03-01", "to_date": "2026-03-31"},
             matters,
         )
-        self.assertEqual(admin["drafted"], [matter_a, matter_c])
-        self.assertNotIn(matter_b, str(admin))
+        # No wall keeps out a signed-in admin, so the admin's range drafts every matter in it.
+        self.assertEqual(admin["drafted"], [matter_a, matter_b, matter_c])
         outside = invoice_draft_decision(operation, {**staff, "from_date": "2026-01-01", "to_date": "2026-01-31"}, matters)
         self.assertEqual(outside["result"], "allowed")
         self.assertEqual(outside["drafted"], [])
@@ -5788,26 +5925,25 @@ class ContractTest(unittest.TestCase):
     def test_module_owned_upload_events_use_the_tagged_owner(self):
         owners = self.spec["x-togavsu-event-owners"]
         self.assertEqual(owners["file_upload.created"]["owner_form"], "tagged")
-        self.assertEqual(owners["file_upload.staged"]["owner_form"], "tagged")
+        self.assertNotIn("file_upload.staged", owners)
         upload = _operation(self.spec, "getFileUpload")
         self.assertEqual(upload["x-togavsu-access"]["scopes"], ["files:write"])
         self.assertEqual(event_read_scopes("file_upload.created"), ["files:write"])
-        self.assertEqual(event_read_scopes("file_upload.staged"), ["files:write"])
         self.assertEqual(next(tool["scopes"] for tool in render_mcp(self.spec)["tools"] if tool["name"] == "getFileUpload"), ["files:write"])
         write_gets = [
             operation["operationId"]
             for method, _path, operation in _ops(self.spec)
             if method == "get" and any(scope.endswith(":write") for scope in operation["x-togavsu-access"]["scopes"])
         ]
-        self.assertEqual(write_gets, ["getFileUpload", "listStorageBackend", "getStorageBackend"])
+        self.assertEqual(write_gets, ["getFileUpload", "listStorageBackend", "getStorageBackend", "getModuleSecret"])
         for event_type in ("storage_backend.created", "storage_backend.updated", "storage_backend.tested"):
             self.assertEqual(event_read_scopes(event_type), ["files:write"], event_type)
         secret = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa9"
         matter = "018f1a00-7b3c-7d4e-8a11-333333333333"
-        summary = "module staged the upload"
+        summary = "module created the upload"
         event = {
             "id": "018f1a00-7b3c-7d4e-8a11-eeeeeeeeeee9",
-            "type": "file_upload.staged",
+            "type": "file_upload.created",
             "occurred_at": "2026-11-07T18:00:00Z",
             "actor_kind": "module",
             "record_type": "file_upload",
@@ -5822,7 +5958,7 @@ class ContractTest(unittest.TestCase):
             "registered": True,
             "module_id": "drop-folder",
             "approved_scopes": ["files:write"],
-            "subscriptions": ["file_upload.staged"],
+            "subscriptions": ["file_upload.created"],
             "on_wall": True,
             "matter_id": matter,
             "matter_membership": {matter: True},
@@ -5844,7 +5980,7 @@ class ContractTest(unittest.TestCase):
             self.assertNotIn(secret, str(denied), label)
             self.assertNotIn(summary, str(denied), label)
         history = _operation(self.spec, "listWebhookDeliveries")
-        row = {**event, "required_scopes": ["files:read"], "action": "file_upload.staged"}
+        row = {**event, "required_scopes": ["files:read"], "action": "file_upload.created"}
         own_page = inherited_history_rows(history, {"module_id": "drop-folder", "role": "staff", "scopes": ["webhooks:read", "files:write"], "matter_membership": {matter: True}, "on_wall": True}, [row])
         read_only_page = inherited_history_rows(history, {"module_id": "drop-folder", "role": "staff", "scopes": ["webhooks:read", "files:read"], "matter_membership": {matter: True}, "on_wall": True}, [row])
         self.assertEqual(read_only_page["rows"], [])
@@ -5940,7 +6076,13 @@ class ContractTest(unittest.TestCase):
             "matter_walled": False,
             "source": {"trust_entry_id": hidden_entry, "matter_id": hidden_matter, "matter_walled": True, "client_id": client},
         }
-        for role in ("staff", "admin"):
+        admin_flags = trust_flag_rows(
+            {"role": "admin", "token_scopes": ["trust:read"], "firm_id": "firm-1", "matter_membership": {hidden_matter: False}, "on_wall": True},
+            [client_flag],
+            accounts,
+        )
+        self.assertEqual([row["id"] for row in admin_flags["rows"]], [client_flag["id"]])
+        for role in ("staff", "accountant"):
             denied_flags = trust_flag_rows(
                 {"role": role, "token_scopes": ["trust:read"], "firm_id": "firm-1", "matter_membership": {hidden_matter: False}, "on_wall": True},
                 [client_flag],
@@ -5972,8 +6114,8 @@ class ContractTest(unittest.TestCase):
                 continue
             rule = operation["x-togavsu-access"]["inherited_record_access"]
             self.assertTrue(operation["x-togavsu-access"]["matter_wall"], operation["operationId"])
-            self.assertFalse(operation["x-togavsu-access"]["admin_bypasses_wall"], operation["operationId"])
-            self.assertFalse(rule["admin_bypasses_wall"], operation["operationId"])
+            self.assertTrue(operation["x-togavsu-access"]["admin_bypasses_wall"], operation["operationId"])
+            self.assertTrue(rule["admin_bypasses_wall"], operation["operationId"])
             self.assertEqual(rule["scopes_from"], "underlying_record", operation["operationId"])
             self.assertEqual(rule["attorney_only_values"], "redacted", operation["operationId"])
             self.assertEqual(rule["membership"], "per_matter_id", operation["operationId"])
@@ -6015,8 +6157,10 @@ class ContractTest(unittest.TestCase):
             operation = _operation(self.spec, operation_id)
             page = inherited_history_rows(operation, admin_off_wall, [hidden, visible])
             self.assertEqual(page["result"], "allowed", operation_id)
-            self.assertEqual([row["id"] for row in page["rows"]], [visible["id"]], operation_id)
-            self.assertNotIn(hidden["entity_id"], str(page["rows"]), operation_id)
+            self.assertEqual([row["id"] for row in page["rows"]], [hidden["id"], visible["id"]], operation_id)
+            staff_page = inherited_history_rows(operation, {**admin_off_wall, "role": "staff"}, [hidden, visible])
+            self.assertEqual([row["id"] for row in staff_page["rows"]], [visible["id"]], operation_id)
+            self.assertNotIn(hidden["entity_id"], str(staff_page["rows"]), operation_id)
         audit = _operation(self.spec, "listAuditLog")
         redacted = inherited_history_rows(
             audit,
@@ -6338,20 +6482,20 @@ class ContractTest(unittest.TestCase):
         self.assertNotIn("module_principal", firm["x-togavsu-access"])
         self.assertNotIn("markers:write", firm["x-togavsu-access"]["scopes"])
         denied_settings = decide_module_permissions(
-            {"id": "intake", "version": "0.1.0", "permissions": ["settings:write"]},
+            {"id": "intake", "version": "0.1.0", "permissions": [{"scope": "settings:write"}]},
             [{"scope": "settings:write", "decision": "approve"}],
             signature_verified=True,
         )
         self.assertEqual(denied_settings["result"], "validation_failed")
         installed = decide_module_permissions(
-            {"id": "intake", "version": "0.1.0", "permissions": ["markers:write"]},
+            {"id": "intake", "version": "0.1.0", "permissions": [{"scope": "markers:write"}]},
             [{"scope": "markers:write", "decision": "approve"}],
             signature_verified=True,
         )
         self.assertEqual(installed["result"], "installed")
         self.assertEqual(installed["token_scopes"], ["markers:write"])
         unsigned = decide_module_permissions(
-            {"id": "intake", "version": "0.1.0", "permissions": ["markers:write"]},
+            {"id": "intake", "version": "0.1.0", "permissions": [{"scope": "markers:write"}]},
             [{"scope": "markers:write", "decision": "approve"}],
             signature_verified=False,
         )
@@ -7033,7 +7177,21 @@ class ContractTest(unittest.TestCase):
             if not operation["x-togavsu-events"]:
                 uncovered.append(operation["operationId"])
         self.assertEqual(uncovered, [])
-        self.assertEqual(exempt, ["putFileChunk"])
+        self.assertEqual(
+            exempt,
+            [
+                "saveCalendarAccount", "deleteCalendarAccount", "saveCalendarLink", "deleteCalendarLink", "syncCalendarLink", "testCalendarLink", "putFileChunk",
+                "completeFileUpload", "cancelScheduledRestore",
+                "deleteCarryover", "bringBackCarryover", "leaveOutCarryover",
+                "exchangeModuleDeviceGrant",
+                "putModuleSecret",
+                "deleteModuleSecret",
+                "callModuleContract",
+                "pushModuleContractEvent",
+                "putModuleBannerOrder",
+                "initPortalPay", "logPaymentClientError", "chargeOperatingFee", "reportOperatingIntakeWriteFailure", "receiveLawPayWebhook",
+            ],
+        )
         self.assertEqual(_operation(self.spec, "cancelTrustReplenishment")["x-togavsu-events"], ["trust.replenishment_cancelled"])
         self.assertEqual(_operation(self.spec, "satisfyTrustReplenishment")["x-togavsu-events"], ["trust.replenishment_satisfied"])
         self.assertEqual(_operation(self.spec, "bulkCustomFieldValue")["x-togavsu-events"], ["custom_field.updated"])
@@ -7099,6 +7257,36 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(_operation(self.spec, "postMcp")["x-togavsu-writes"])
 
     def test_marketplace_flag_and_pull(self):
+        from jsonschema import Draft202012Validator
+        schemas = self.market["components"]["schemas"]
+        validator = Draft202012Validator(schemas["Alert"])
+        validator.validate({"id": "scan-alert", "module_id": "matter-clock", "kind": "malware", "note": "Test signature", "created_at": "2026-12-06T00:00:00Z"})
+        self.assertTrue(list(validator.iter_errors({"module_id": "matter-clock", "kind": "unknown", "note": ""})))
+        report = self.market["paths"]["/v1/reports"]["post"]
+        Draft202012Validator(schemas["Report"]).validate({"module_id": "matter-clock", "version": "1.0.0", "reason": "Unexpected traffic.", "source": "firm"})
+        self.assertIn("202", report["responses"])
+        self.assertIn("429", report["responses"])
+        answer = Draft202012Validator(schemas["ReportAnswer"])
+        answer.validate({"status": "rescan_queued", "hidden": True})
+        answer.validate({"status": "received_protected", "hidden": False})
+        for invalid in (
+            {"status": "under_review", "hidden": True},
+            {"status": "rescan_queued"},
+            {"status": "rescan_queued", "hidden": "true"},
+            {"status": "rescan_queued", "hidden": True, "message": 1},
+            {"status": "rescan_queued", "hidden": True, "extra": True},
+        ):
+            self.assertFalse(answer.is_valid(invalid), invalid)
+        core = _operation(self.spec, "reportModule")
+        self.assertIn("rate_limited", core["x-togavsu-error-codes"])
+        self.assertIn("429", core["responses"])
+        install = _operation(self.spec, "installModule")
+        self.assertIn("under_review", install["x-togavsu-error-codes"])
+        self.assertIn("410", install["responses"])
+        package = self.market["paths"]["/v1/listings/{listing_id}/versions/{version}/package"]["get"]
+        self.assertEqual(package["x-togavsu-verification"]["hidden_after_report"], "under_review")
+        self.assertIn("410", package["responses"])
+
         paths = self.market["paths"]
         self.assertIn("/v1/operator/listings/{listing_id}/flag", paths)
         self.assertIn("/v1/operator/listings/{listing_id}/pull", paths)
@@ -7416,7 +7604,8 @@ class ContractTest(unittest.TestCase):
             {"family": "external_effects", "name": "cookie firm move", "result": "allowed", "call": {**cookie(role="admin"), "tool": "createStorageMove", "arguments": {"body": move_all}}},
             {"family": "external_effects", "name": "empty bearer move", "result": "scope_denied", "call": {**bearer(role="admin", token_scopes=[]), "tool": "createStorageMove", "arguments": {"body": move_all}}},
             {"family": "external_effects", "name": "matter move without matter", "result": "validation_failed", "call": {**bearer(role="admin", token_scopes=["files:write"]), "tool": "createStorageMove", "arguments": {"body": move_matter_blank}}},
-            {"family": "external_effects", "name": "off-wall matter move", "result": "not_found", "call": {**bearer(role="admin", token_scopes=["files:write"], matter_walled=True, matter_membership={visible: False}), "tool": "createStorageMove", "arguments": {"body": move_matter}}},
+            {"family": "external_effects", "name": "off-wall admin matter move", "result": "allowed", "call": {**bearer(role="admin", token_scopes=["files:write"], matter_walled=True, matter_membership={visible: False}), "tool": "createStorageMove", "arguments": {"body": move_matter}}},
+            {"family": "external_effects", "name": "staff matter move", "result": "forbidden", "call": {**bearer(role="staff", token_scopes=["files:write"], matter_walled=True, matter_membership={visible: False}), "tool": "createStorageMove", "arguments": {"body": move_matter}}},
             {"family": "external_effects", "name": "firm move names a matter", "result": "validation_failed", "call": {**bearer(role="admin", token_scopes=["files:write"]), "tool": "createStorageMove", "arguments": {"body": move_all_named}}},
             {"family": "batch_wall", "name": "mixed off-wall batch", "result": "not_found", "call": {**bearer(role="staff", token_scopes=["events:write"], matter_membership=membership), "tool": "bulkEvent", "arguments": {"body": {"items": [event_row, hidden_row]}}}},
             {"family": "batch_wall", "name": "cookie on-wall batch", "result": "allowed", "call": {**cookie(role="staff", matter_membership=membership), "tool": "bulkEvent", "arguments": {"body": {"items": [event_row, event_row]}}}},
@@ -7436,12 +7625,27 @@ class ContractTest(unittest.TestCase):
                 arguments["path"]["marker_id"] = "018f1a00-7b3c-7d4e-8a11-111111111111"
             if "{page_id}" in path:
                 arguments["path"]["page_id"] = "start"
+            if "{name}" in path:
+                arguments["path"]["name"] = "qbo/access_token"
+            if operation_id == "putModuleSecret":
+                arguments["body"] = {"value": "synthetic-secret"}
             held = {"viewer_present": False, "module_id": module_id, "installed": True, "approved_scopes": [scope], "module_scopes": [scope]}
             cases.append({"family": "module_principal", "name": operation_id + " empty token", "result": "scope_denied", "call": {**bearer(**held, token_scopes=[]), "tool": operation_id, "arguments": arguments}})
             cases.append({"family": "module_principal", "name": operation_id + " empty current approval", "result": "scope_denied", "call": {**bearer(**held, token_scopes=[scope], current_approved_scopes=[]), "tool": operation_id, "arguments": arguments}})
         self.assertEqual(
             set(principal_ids),
-            {"createModuleHelpPage", "replaceModuleHelpPages", "deleteModuleHelpPage", "createModuleMarker", "updateModuleMarker", "revokeModuleMarker"},
+            {
+                "createModuleHelpPage",
+                "replaceModuleHelpPages",
+                "deleteModuleHelpPage",
+                "createModuleMarker",
+                "updateModuleMarker",
+                "revokeModuleMarker",
+                "putModuleSecret",
+                "getModuleSecret",
+                "deleteModuleSecret",
+                "exchangeModuleDeviceGrant",
+            },
         )
         cases.append({"family": "module_principal", "name": "help bearer matches current approval", "result": "allowed", "call": {**bearer(viewer_present=False, module_id="matter-clock", installed=True, approved_scopes=["help:write"], token_scopes=["help:write"], current_approved_scopes=["help:write"]), "tool": "createModuleHelpPage", "arguments": {"path": {"module_id": "matter-clock"}, "body": help_body}}})
         grant_body = {"assignment": "matter", "matter_id": visible, "source": "email"}
@@ -8325,7 +8529,9 @@ class ContractTest(unittest.TestCase):
         created_contact = cookie_call("createContact", {"body": contact}, transport_headers={"X-CSRF-Token": "csrf-1"}, csrf_verifier={"valid": True, "token": "csrf-1"})
         self.assertEqual(created_contact["result"], "allowed")
         self.assertTrue(created_contact["effects"])
-        listed = cookie_call("listMatter", {})
+        # A cookie read tool still needs CSRF: the /mcp POST is the write core checks.
+        self.assertEqual(quiet(cookie_call("listMatter", {}))["result"], "csrf_required")
+        listed = cookie_call("listMatter", {}, transport_headers={"X-CSRF-Token": "csrf-1"}, csrf_verifier={"valid": True, "token": "csrf-1"})
         self.assertEqual(listed["result"], "allowed")
         bearer_contact = mcp_tool_dispatch(
             self.spec,
@@ -8530,7 +8736,14 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(mismatched["result"], "csrf_required")
         missing_verifier = quiet(cookie_write({"body": contact}, transport_headers={"X-CSRF-Token": "csrf-1"}, csrf_verifier={"token": "csrf-1"}))
         self.assertEqual(missing_verifier["result"], "csrf_required")
+        # The /mcp POST itself is a write, so a cookie read tool needs CSRF too (internal/identity/session.go).
         listed = mcp_tool_dispatch(self.spec, {"cookie": "togavsu_session", "credential_valid": True, "role": "staff", "tool": "listMatter", "arguments": {}})
+        self.assertEqual(listed["result"], "csrf_required")
+        listed = mcp_tool_dispatch(
+            self.spec,
+            {"cookie": "togavsu_session", "credential_valid": True, "role": "staff", "tool": "listMatter", "arguments": {},
+             "transport_headers": {"X-CSRF-Token": "csrf-1"}, "csrf_verifier": {"valid": True, "token": "csrf-1"}},
+        )
         self.assertEqual(listed["result"], "allowed")
         bearer_contact = mcp_tool_dispatch(
             self.spec,
@@ -8716,6 +8929,18 @@ class ContractTest(unittest.TestCase):
         _component_validator(self.spec, "FileLinkWrite").validate(link_body)
         _component_validator(self.spec, "FileArchiveRequest").validate({"file_ids": [file_id, other_file]})
         _component_validator(self.spec, "FileArchiveRequest").validate({"folder_id": folder_id})
+        version_id = "018f1a00-7b3c-7d4e-8a11-ccccccccccc1"
+        rendition_id = "018f1a00-7b3c-7d4e-8a11-ddddddddddd1"
+        _component_validator(self.spec, "FileArchiveRequest").validate(
+            {"entries": [{"file_id": file_id, "version_id": version_id, "path": "docs/a.pdf"}]}
+        )
+        _component_validator(self.spec, "FileArchiveRequest").validate(
+            {"entries": [{"file_id": file_id, "rendition_id": rendition_id, "path": "docs/a.md"}]}
+        )
+        with self.assertRaises(Exception):
+            _component_validator(self.spec, "FileArchiveRequest").validate(
+                {"file_ids": [file_id], "entries": [{"file_id": file_id, "version_id": version_id, "path": "a.pdf"}]}
+            )
         _component_validator(self.spec, "MatterWritePatch").validate({"status": "open"})
         self.assertIn({"from_visible": False, "to_visible": False, "result": "not_found"}, _operation(self.spec, "createFileLink")["x-togavsu-access"]["access_cases"])
 
@@ -8869,6 +9094,65 @@ class ContractTest(unittest.TestCase):
         bad_ids = archive({"file_ids": [{"id": file_id}]}, [row(file_id)])
         self.assertEqual(bad_ids["result"], "validation_failed")
         self.assertFalse(bad_ids["effects"])
+        version_id = "018f1a00-7b3c-7d4e-8a11-ccccccccccc1"
+        rendition_id = "018f1a00-7b3c-7d4e-8a11-ddddddddddd1"
+        entries_ok = archive(
+            {"entries": [{"file_id": file_id, "version_id": version_id, "path": "docs/a.pdf"}]},
+            [row(file_id)],
+        )
+        self.assertEqual(entries_ok["result"], "allowed")
+        self.assertTrue(entries_ok["effects"])
+        entries_rendition = archive(
+            {"entries": [{"file_id": file_id, "rendition_id": rendition_id, "path": "docs/a.md"}]},
+            [row(file_id)],
+        )
+        self.assertEqual(entries_rendition["result"], "allowed")
+        hidden_entry = quiet(
+            archive(
+                {
+                    "entries": [
+                        {"file_id": file_id, "version_id": version_id, "path": "ok.pdf"},
+                        {"file_id": other_file, "version_id": version_id, "path": "secret.pdf"},
+                    ]
+                },
+                [row(file_id), row(other_file, matter_walled=True)],
+                matter_membership={matter: False},
+            )
+        )
+        self.assertEqual(hidden_entry["result"], "not_found")
+        bad_entry_path = archive(
+            {"entries": [{"file_id": file_id, "version_id": version_id, "path": "../x.pdf"}]},
+            [row(file_id)],
+        )
+        self.assertEqual(bad_entry_path["result"], "validation_failed")
+        self.assertFalse(bad_entry_path["effects"])
+        dup_entry_path = archive(
+            {
+                "entries": [
+                    {"file_id": file_id, "version_id": version_id, "path": "Docs/A.pdf"},
+                    {"file_id": file_id, "rendition_id": rendition_id, "path": "docs/a.pdf"},
+                ]
+            },
+            [row(file_id)],
+        )
+        self.assertEqual(dup_entry_path["result"], "validation_failed")
+        self.assertFalse(dup_entry_path["effects"])
+        files_and_entries = archive(
+            {
+                "file_ids": [file_id],
+                "entries": [{"file_id": file_id, "version_id": version_id, "path": "a.pdf"}],
+            },
+            [row(file_id)],
+        )
+        self.assertEqual(files_and_entries["result"], "validation_failed")
+        self.assertFalse(files_and_entries["effects"])
+        quarantined_entry = quiet(
+            archive(
+                {"entries": [{"file_id": file_id, "version_id": version_id, "path": "q.pdf"}]},
+                [row(file_id, quarantined=True)],
+            )
+        )
+        self.assertEqual(quarantined_entry["result"], "quarantine_confirmation_required")
 
     def test_record_owner_and_client_file_access(self):
         matter = "018f1a00-7b3c-7d4e-8a11-333333333333"
@@ -10332,5 +10616,62 @@ def _param_name(parameter: dict) -> str:
     return parameter["name"]
 
 
+class PracticeAreaDirectoryContractTest(unittest.TestCase):
+    def test_module_practice_area_directory_contract(self):
+        spec = build_spec()
+        # AC-029 directory access changes only these two settings reads.
+        directory = spec["components"]["schemas"]["PracticeAreaDirectoryEntry"]
+        self.assertEqual(set(directory["properties"]), {"id", "name", "active"})
+        self.assertEqual(set(directory["required"]), {"id", "name", "active"})
+        self.assertFalse(directory["additionalProperties"])
+        self.assertEqual(directory["properties"]["id"]["format"], "uuid")
+        self.assertEqual(directory["properties"]["name"]["type"], "string")
+        self.assertEqual(directory["properties"]["active"]["type"], "boolean")
+        for operation_id in ("listPracticeArea", "getPracticeArea"):
+            operation = _operation(spec, operation_id)
+            self.assertEqual(operation["x-togavsu-access"]["module_delegation"], "delegated_viewer_or_service_principal")
+            self.assertEqual(operation["x-togavsu-access"]["scopes"], ["settings:read"])
+            tool = next(tool for tool in render_mcp(spec)["tools"] if tool["name"] == operation_id)
+            for transfer in (operation["x-togavsu-mcp"]["transfer"], tool["transfer"]):
+                bearer = transfer["credentials"]["module_bearer"]
+                self.assertEqual(bearer["header"], "Authorization")
+                self.assertEqual(bearer["scheme"], "Bearer")
+                self.assertFalse(bearer["viewer_required"])
+                self.assertIn("context_token", transfer["arguments"])
+                context = transfer["credentials"]["context_token"]
+                self.assertEqual(context["header"], "X-Togavsu-Context-Token")
+                self.assertEqual(context["argument"], "context_token")
+            self.assertIn("public_operations", operation["description"])
+            self.assertIn("only id, name and active", operation["description"])
+            self.assertIn("even when include is requested", operation["description"])
+            response = operation["responses"]["200"]["content"]["application/json"]["schema"]
+            row = response["properties"]["data"]["items"] if operation_id == "listPracticeArea" else response
+            self.assertEqual(row["oneOf"], [
+                {"$ref": "#/components/schemas/PracticeArea"},
+                {"$ref": "#/components/schemas/PracticeAreaDirectoryEntry"},
+            ])
+            if operation_id == "listPracticeArea":
+                self.assertIn("active", [_param_name(p) for p in operation["parameters"]])
+        for operation_id in ("createPracticeArea", "updatePracticeArea"):
+            operation = _operation(spec, operation_id)
+            self.assertEqual(operation["x-togavsu-access"]["scopes"], ["settings:write"])
+            self.assertFalse(operation["x-togavsu-access"].get("module_delegation"))
+        for operation_id in ("listCounty", "listReferralSource", "getReferralSource", "listFeeItem", "getFeeItem", "listActivityType", "getActivityType", "listExpenseType", "getExpenseType"):
+            operation = _operation(spec, operation_id)
+            self.assertEqual(operation["x-togavsu-access"]["scopes"], ["settings:read"])
+            self.assertNotIn(operation["x-togavsu-access"].get("module_delegation"), ("service_principal", "delegated_viewer_or_service_principal"))
+        for operation_id in ("getCounty", "listPartyRole", "getPartyRole", "listCustomFieldDefinition", "getCustomFieldDefinition"):
+            self.assertEqual(_operation(spec, operation_id)["x-togavsu-access"]["module_delegation"], "delegated_viewer_or_service_principal")
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+# Batch 3 PRD 7.10: "The accountant role can import, match and read." Bank import and
+# matching are the only trust writes an accountant may make; the ledger stays closed to
+# them. Kept at the end of the file so the runtime fixtures' line numbers hold.
+ACCOUNTANT_BANK_WRITES = {"import_bank_statement", "previewBankStatement", "match_trust_entries", "unmatchTrustEntries"}
+# Batch 3 PRD 7.10: the accountant "signs only if the firm adds it to
+# trust.recon_signoff_roles", so the route lists the role and the service checks the setting.
+ACCOUNTANT_BANK_WRITES |= {"sign_reconciliation"}

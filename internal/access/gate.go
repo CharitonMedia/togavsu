@@ -64,7 +64,7 @@ func Denial(ref domain.ResourceRef, d domain.Decision) error {
 	case domain.ReasonClientScope:
 		return domain.NotFound(string(ref.Resource))
 	default:
-		return domain.Forbidden("role does not allow this")
+		return domain.Forbidden("your role doesn't allow this")
 	}
 }
 

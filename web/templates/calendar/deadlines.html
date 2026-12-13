@@ -1,17 +1,34 @@
 {{template "subnav" .}}
-<details class="new"{{if .Error}} open{{end}}>
+{{.Layout.Tools}}
+{{template "cal-panels" .}}
+
+{{define "deadlines-panel"}}{{$id := .P.ID}}
+{{if eq $id "new-deadline"}}
+<details class="new"{{if .V.Error}} open{{end}}>
   <summary class="button primary">New deadline</summary>
   <form method="post" action="/calendar/deadlines">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label>Matter id <input name="matter_id" size="38" required></label>
+    <input type="hidden" name="csrf" value="{{.V.CSRF}}">
+    {{if .V.HasMatters}}<label>Matter {{.V.Matters.Pickable.Field "matter_id" "deadline-matter" "Select matter" true ""}}</label>
+    {{else}}<label>Matter id <input name="matter_id" size="38" required></label>{{end}}
     <label>Title <input name="title" required></label>
     <label>Due <input type="date" name="due_on" required></label>
-    <label>Responsible user id (blank is you) <input name="responsible_user_id" size="38"></label>
-    <label>Reminder days before (blank is the firm default) <input name="reminder_offsets_days" placeholder="7,1"></label>
+    {{with .V.Data}}{{if .HasRoster}}
+    <label>Responsible
+      <select name="responsible_user_id">
+        <option value="">Me</option>
+        {{range .Colleagues}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    {{else}}
+    <label>Responsible user id (blank means you) <input name="responsible_user_id" size="38"></label>
+    {{end}}{{else}}
+    <label>Responsible user id (blank means you) <input name="responsible_user_id" size="38"></label>
+    {{end}}
+    <label>Reminder days before (blank means 7 and 1 by default) <input name="reminder_offsets_days" placeholder="7,1"></label>
     <button type="submit">Save deadline</button>
   </form>
 </details>
-{{with .Data}}
+{{else if eq $id "filters"}}{{with .V.Data}}
 <form class="filters" method="get" action="/calendar/deadlines">
   <label>From <input type="date" name="from_date" value="{{.From}}"></label>
   <label>To <input type="date" name="to_date" value="{{.To}}"></label>
@@ -24,11 +41,14 @@
     </select>
   </label>
   <label><input type="checkbox" name="include_overdue" value="true"{{if .IncludeOverdue}} checked{{end}}> Include overdue</label>
-  <label>Matter id <input name="matter_id" value="{{.MatterID}}" size="38"></label>
+  {{if $.V.HasMatters}}<label>Matter {{$.V.Matters.Readable.Field "matter_id" "deadline-filter-matter" "All matters" false .MatterID}}</label>
+  {{else}}<label>Matter id <input name="matter_id" value="{{.MatterID}}" size="38"></label>{{end}}
   {{if .ResponsibleUserID}}<input type="hidden" name="responsible_user_id" value="{{.ResponsibleUserID}}">{{end}}
   <button type="submit">Filter</button>
 </form>
+{{end}}{{else if eq $id "list"}}{{with .V.Data}}
 {{if .Rows}}
+<div class="table-wrap">
 <table class="list">
   <thead><tr><th scope="col">Due</th><th scope="col">Deadline</th><th scope="col">Responsible</th><th scope="col">Status</th></tr></thead>
   <tbody>
@@ -42,5 +62,7 @@
   {{end}}
   </tbody>
 </table>
+</div>
 {{else}}<p class="muted">No deadlines match.</p>{{end}}
+{{end}}{{end}}
 {{end}}

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -86,11 +87,11 @@ func TestEventsFeedAndAppend(t *testing.T) {
 	if r := x.staff.do("POST", "/api/v1/events", ev(open, "intake.answer_saved", "")); r.code != http.StatusBadRequest {
 		t.Fatalf("an empty summary: %d %s", r.code, r.body)
 	}
-	for who, c := range map[string]*client{"staff": x.staff, "admin": x.admin} {
-		if r := c.do("POST", "/api/v1/events", ev(walled, "intake.answer_saved", "Behind the wall")); r.code != http.StatusNotFound {
-			t.Fatalf("%s wrote to a walled matter it is not on: %d %s", who, r.code, r.body)
-		}
+	if r := x.staff.do("POST", "/api/v1/events", ev(walled, "intake.answer_saved", "Behind the wall")); r.code != http.StatusNotFound {
+		t.Fatalf("staff wrote to a walled matter it is not on: %d %s", r.code, r.body)
 	}
+	// No wall keeps out a signed-in admin.
+	adminRow := x.admin.must(http.StatusCreated, "POST", "/api/v1/events", ev(walled, "intake.answer_saved", "Admin past the wall"))
 	missing, _ := domain.NewID()
 	if r := x.staff.do("POST", "/api/v1/events", ev(string(missing), "intake.answer_saved", "No such matter")); r.code != http.StatusNotFound {
 		t.Fatalf("a missing matter: %d %s", r.code, r.body)
@@ -155,8 +156,8 @@ func TestEventsFeedAndAppend(t *testing.T) {
 	if !staffFeed[str(t, made.json, "id")] || staffFeed[str(t, hidden.json, "id")] || !attyFeed[str(t, hidden.json, "id")] {
 		t.Fatalf("feed walls: staff %v atty %v", staffFeed, attyFeed)
 	}
-	if r := x.admin.must(http.StatusOK, "GET", "/api/v1/events?limit=200", nil); feedIDs(t, r)[str(t, hidden.json, "id")] {
-		t.Fatal("admin saw a walled matter's event")
+	if r := feedIDs(t, x.admin.must(http.StatusOK, "GET", "/api/v1/events?limit=200", nil)); !r[str(t, hidden.json, "id")] || !r[str(t, adminRow.json, "id")] || staffFeed[str(t, adminRow.json, "id")] {
+		t.Fatalf("admin feed should carry the walled matter's events, staff's none: admin %v", r)
 	}
 	if r := x.staff.do("GET", "/api/v1/events?matter_id="+walled, nil); r.code != http.StatusNotFound {
 		t.Fatalf("staff filtered to a walled matter: %d %s", r.code, r.body)
@@ -176,7 +177,7 @@ func TestEventsFeedAndAppend(t *testing.T) {
 	}
 	// Pages of one walk the whole feed newest first, once each.
 	seen := map[string]bool{}
-	cursor, last := "", ""
+	cursor, last := "", time.Time{}
 	for pages := 0; ; pages++ {
 		path := "/api/v1/events?limit=1"
 		if cursor != "" {
@@ -188,10 +189,16 @@ func TestEventsFeedAndAppend(t *testing.T) {
 				t.Fatalf("page %d repeated %s", pages, id)
 			}
 			seen[id] = true
-			if last != "" && strings.Compare(r.json["data"].([]any)[0].(map[string]any)["created_at"].(string), last) > 0 {
+			// Compare as times: RFC 3339 drops trailing zeros from the fraction, so
+			// the strings don't sort in time order.
+			at, err := time.Parse(time.RFC3339Nano, r.json["data"].([]any)[0].(map[string]any)["created_at"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !last.IsZero() && at.After(last) {
 				t.Fatal("feed is not newest first")
 			}
-			last = r.json["data"].([]any)[0].(map[string]any)["created_at"].(string)
+			last = at
 		}
 		next, _ := r.json["page"].(map[string]any)["next_cursor"].(string)
 		if next == "" {
@@ -240,7 +247,7 @@ func TestEventsFeedAndAppend(t *testing.T) {
 	mod := newClient(t, x.srv.URL)
 	mod.bearer = x.rt.Last("matter-clock").Secrets["togavsu_api_token"]
 	byModule := mod.must(http.StatusCreated, "POST", "/api/v1/events", ev(open, "matter-clock.target_met", "Target met"))
-	if byModule.json["actor_kind"] != "module" || byModule.json["actor_id"] != nil {
+	if byModule.json["actor_kind"] != "module" || byModule.json["actor_id"] != "matter-clock" || byModule.json["module_id"] != "matter-clock" || byModule.json["actor_name"] != nil {
 		t.Fatalf("module event: %s", byModule.body)
 	}
 	if r := mod.do("POST", "/api/v1/events", ev(walled, "matter-clock.target_met", "Walled")); r.code != http.StatusNotFound {
@@ -248,6 +255,17 @@ func TestEventsFeedAndAppend(t *testing.T) {
 	}
 	if r := mod.do("GET", "/api/v1/events", nil); r.code != http.StatusForbidden {
 		t.Fatalf("module read the feed with no viewer: %d %s", r.code, r.body)
+	}
+	delegatedContext := x.staff.must(http.StatusCreated, "POST", "/api/v1/modules/matter-clock/context-tokens", map[string]any{})
+	delegatedEvent := mod.do("POST", "/api/v1/events", ev(open, "matter-clock.delegated", "Staff via module"), modules.ContextHeader, str(t, delegatedContext.json, "token"))
+	if delegatedEvent.code != http.StatusCreated {
+		t.Fatalf("delegated event: %d %s", delegatedEvent.code, delegatedEvent.body)
+	}
+	for _, query := range []string{"actor_kind=module", "actor_kind=staff", "actor_id=" + x.staffID} {
+		feed := x.staff.must(http.StatusOK, "GET", "/api/v1/events?"+query, nil)
+		if !strings.Contains(feed.body, str(t, delegatedEvent.json, "id")) {
+			t.Fatalf("delegated module event missing for %s: %s", query, feed.body)
+		}
 	}
 	// A module subscribed to event.appended is queued a delivery naming the appended row.
 	later := x.staff.must(http.StatusCreated, "POST", "/api/v1/events", ev(open, "intake.subscribed", "Delivered to subscribers"))
@@ -292,6 +310,26 @@ func TestAIProviderKeys(t *testing.T) {
 	}
 	if r := x.admin.do("PUT", "/api/v1/ai/providers/local/key", map[string]any{"api_key": key, "base_url": "ftp://models.example"}); r.code != http.StatusBadRequest {
 		t.Fatalf("non-http base_url: %d", r.code)
+	}
+	// A hosted provider still needs a key; the local endpoint runs with none.
+	if r := x.admin.do("PUT", "/api/v1/ai/providers/openai_compatible/key", map[string]any{"base_url": "https://models.example"}); r.code != http.StatusBadRequest {
+		t.Fatalf("compatible endpoint with no key: %d", r.code)
+	}
+	if r := x.admin.do("PUT", "/api/v1/ai/providers/local/key", map[string]any{}); r.code != http.StatusBadRequest {
+		t.Fatalf("local with nothing to set: %d", r.code)
+	}
+	local := x.admin.must(http.StatusOK, "PUT", "/api/v1/ai/providers/local/key", map[string]any{"base_url": "http://models.example:8080/v1"})
+	if local.json["configured"] != true || local.json["last4"] != nil {
+		t.Fatalf("local endpoint with no key: %s", local.body)
+	}
+	x.admin.must(http.StatusOK, "PUT", "/api/v1/ai/providers/local/key", map[string]any{"api_key": "synthetic-local-key-LMNO"})
+	kept := x.admin.must(http.StatusOK, "PUT", "/api/v1/ai/providers/local/key", map[string]any{"base_url": "http://models.example:8081/v1"})
+	if kept.json["last4"] != "LMNO" {
+		t.Fatalf("base_url alone dropped the local key: %s", kept.body)
+	}
+	cleared := x.admin.must(http.StatusOK, "PUT", "/api/v1/ai/providers/local/key", map[string]any{"api_key": ""})
+	if cleared.json["configured"] != true || cleared.json["last4"] != nil {
+		t.Fatalf("clearing the local key: %s", cleared.body)
 	}
 	set := x.admin.must(http.StatusOK, "PUT", "/api/v1/ai/providers/openai/key", map[string]any{"api_key": key})
 	if set.json["configured"] != true || set.json["last4"] != "WXYZ" || strings.Contains(set.body, key) {
@@ -398,6 +436,9 @@ func TestEmailChange(t *testing.T) {
 	}
 	if got := str(t, x.staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "email"); got != next {
 		t.Fatalf("me after confirm: %s", got)
+	}
+	if got := x.smtp.to("sam@firm.example"); len(got) != 1 || !strings.Contains(got[0].Data, "Your Togavsu email changed") {
+		t.Fatalf("the old address's change notice: %d messages", len(got))
 	}
 	if r := x.staff.do("POST", "/api/v1/me/email-change/confirm", map[string]any{"token": token}); r.code != http.StatusUnauthorized {
 		t.Fatalf("token reused: %d %s", r.code, r.body)

@@ -41,3 +41,21 @@ func TestHoursMatchesFormat(t *testing.T) {
 		}
 	}
 }
+
+// TimeEntry.Amount and Hours are what other areas (the matter page) show: the invoice
+// rounding and the time pages' two decimals.
+func TestTimeEntryAmountAndHours(t *testing.T) {
+	e := TimeEntry{IncrementMinutes: 6}
+	e.Increments, e.RateCents = 1, 175_55
+	if a, err := e.Amount(); err != nil || a != 17_56 {
+		t.Fatalf("6 minutes at 175.55: %d %v", a, err)
+	}
+	e.IncrementMinutes, e.Increments = 15, 1
+	if h := e.Hours(); h != "0.25" {
+		t.Fatalf("15 minutes shows %q", h)
+	}
+	e.Increments = 3
+	if h := e.Hours(); h != "0.75" {
+		t.Fatalf("45 minutes shows %q", h)
+	}
+}

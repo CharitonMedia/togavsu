@@ -17,6 +17,8 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
+	"github.com/CharitonMedia/togavsu/internal/calsync"
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/editor"
@@ -31,6 +33,11 @@ import (
 // default local-disk storage backend (a Docker volume in compose.yaml).
 const DataDir = "/var/lib/togavsu-core"
 
+// SupervisorMailOutboxPath is the default path of the supervisor notice file the core
+// drains through systemMailer (CORE-05). Matches supervisor.MailOutboxDir/MailOutboxFile
+// on the shared mail-outbox volume (not the supervisor data volume).
+const SupervisorMailOutboxPath = "/var/lib/togavsu-mail/mail-outbox.jsonl"
+
 // WordcraftCLI and EditorDist are where the core image puts LawCraft's headless build
 // and its browser editor, both built at the pinned commit (PRD 8.20).
 const (
@@ -41,25 +48,47 @@ const (
 // documents is the calendar, file store, editor and Doc Tender half of the running core.
 type documents struct {
 	Calendar  *calendar.Service
+	CalSync   *calsync.Engine
 	Files     *files.Service
 	Editor    *editor.Service
 	DocTender *doctender.Service
 	editorH   *editor.Handler
+	calH      *calendar.Handler
+	calSyncH  *calsync.Handler
+	filesH    *files.Handler
 	handlers  []http.Handler
 	mail      adminMail
-	// bg is work started by a request that outlives it (a storage move); Close cancels
-	// it and waits.
+	// bg is work started by a request that outlives it (a storage move, a pull a push
+	// notice starts); Close cancels it and waits.
 	bgCtx  context.Context
 	stopBg context.CancelFunc
 	bg     sync.WaitGroup
+	// bgClosed, under bgMu, says close has begun, so calendar sync starts no more work.
+	bgMu     sync.Mutex
+	bgClosed bool
 }
 
 // close stops request-started background work and waits for it.
 func (d *documents) close() {
+	d.bgMu.Lock()
+	d.bgClosed = true
+	d.bgMu.Unlock()
 	if d.stopBg != nil {
 		d.stopBg()
 	}
 	d.bg.Wait()
+}
+
+// background runs f on the background group and returns true, or returns false once
+// close has begun. The lock keeps every start before close's wait.
+func (d *documents) background(f func()) bool {
+	d.bgMu.Lock()
+	defer d.bgMu.Unlock()
+	if d.bgClosed {
+		return false
+	}
+	spawn(&d.bg, f)
+	return true
 }
 
 // systemPrincipal is the actor for work no person started: Doc Tender's saves, drop
@@ -80,14 +109,16 @@ ON CONFLICT (id) DO NOTHING`, string(domain.SystemUserID), at)
 }
 
 // adminMail is system mail to people: the admins (storage alerts, Doc Tender
-// exceptions and the daily summary) or one address (calendar reminders).
+// exceptions and the daily notice) or one address (calendar reminders).
 type adminMail struct {
 	pool *sql.DB
-	smtp smtpMailer
+	mail interface {
+		Send(context.Context, billing.Message) error
+	}
 }
 
 func (m adminMail) Send(ctx context.Context, to, subject, body string) error {
-	return m.smtp.Send(ctx, billing.Message{To: []string{to}, Subject: subject, Text: body})
+	return m.mail.Send(ctx, billing.Message{To: []string{to}, Subject: subject, Text: body})
 }
 
 func (m adminMail) MailAdmins(ctx context.Context, subject, body string) error {
@@ -102,12 +133,13 @@ func (m adminMail) MailAdmins(ctx context.Context, subject, body string) error {
 	if len(list) == 0 {
 		return errors.New("no active admin to mail")
 	}
-	return m.smtp.Send(ctx, billing.Message{To: list, Subject: subject, Text: body})
+	return m.mail.Send(ctx, billing.Message{To: list, Subject: subject, Text: body})
 }
 
 type person struct {
 	ID    domain.ID
 	Email string
+	Roles []domain.Role
 }
 
 // usersWithRole lists active users holding any of roles. Roles are stored whole as JSON
@@ -129,6 +161,7 @@ func usersWithRole(ctx context.Context, pool *sql.DB, roles ...domain.Role) ([]p
 		if err != nil {
 			continue
 		}
+		p.Roles = have
 		pr := domain.Principal{UserID: p.ID, Roles: have}
 		for _, r := range roles {
 			if pr.HasRole(r) {
@@ -142,7 +175,8 @@ func usersWithRole(ctx context.Context, pool *sql.DB, roles ...domain.Role) ([]p
 
 // reviewNotices raises Doc Tender's review-queue notification for each admin and
 // attorney in the shared notifications table (the bell and GET /api/v1/notifications).
-// A notice about a walled matter goes only to readers inside the wall.
+// A notice about a walled matter goes only to readers inside the wall and to admins,
+// whom no wall keeps out.
 type reviewNotices struct {
 	pool  *sql.DB
 	walls domain.WallReader
@@ -157,8 +191,9 @@ func (n reviewNotices) NotifyReviewers(ctx context.Context, kind, title, link st
 	at := domain.UnixMicroUTC(n.now())
 	for _, p := range people {
 		if !matter.IsZero() {
-			v, err := n.walls.View(ctx, domain.Principal{UserID: p.ID}, matter)
-			if err != nil || (v.Walled && !v.Allows) {
+			who := domain.Principal{UserID: p.ID, Roles: p.Roles}
+			v, err := n.walls.View(ctx, who, matter)
+			if err != nil || v.Blocks(who) {
 				continue
 			}
 		}
@@ -180,11 +215,14 @@ VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,0)`, string(id), at, string(domain.SystemUser
 
 // documentsConfig is what openDocuments needs beyond the shared services.
 type documentsConfig struct {
-	DataDir      string // for editor run folders
-	WordcraftCLI string
-	EditorDist   string
-	ProviderURLs map[string]string
-	Worker       string
+	CalendarProviders map[string]calsync.Connector
+	DocTenderAdapters func(*doctender.Deps)
+	DataDir           string // for editor run folders
+	DocumentConverter func(context.Context, []byte, string, string) ([]byte, error)
+	WordcraftCLI      string
+	EditorDist        string
+	ProviderURLs      map[string]string
+	Worker            string
 }
 
 // openFiles wires the one file store on the core pool before finance, so billing keeps
@@ -193,14 +231,14 @@ type documentsConfig struct {
 // users by foreign key. Each new file version queues its Doc Tender job through
 // OnVersion once openDocuments has made Doc Tender.
 func openFiles(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *settings.Registry, store *practice.Durable,
-	walls domain.WallReader, key []byte, dataDir string, now func() time.Time) (*documents, error) {
+	walls domain.WallReader, key []byte, dataDir string, now func() time.Time, mail *systemMailer) (*documents, error) {
 	if err := ensureSystemUser(ctx, pool, now()); err != nil {
 		return nil, fmt.Errorf("core: system user: %w", err)
 	}
 	if err := store.EnableProjection(ctx); err != nil {
 		return nil, fmt.Errorf("core: practice projection: %w", err)
 	}
-	d := &documents{mail: adminMail{pool: pool, smtp: smtpMailer{Settings: reg}}}
+	d := &documents{mail: adminMail{pool: pool, mail: mail}}
 	fsvc, err := files.New(files.Config{
 		Pool: pool, Audit: aud, Settings: reg, Directory: files.PracticeDirectory{Store: store}, Walls: walls, Mail: d.mail, Key: key,
 		StagingDir: filepath.Join(dataDir, "staging"), Now: now,
@@ -230,15 +268,34 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	svc *practice.Service, users calendar.Users, domainName string, cfg documentsConfig,
 	p func(*http.Request) (domain.Principal, error), now func() time.Time) error {
 	fsvc, mail, walls := d.Files, d.mail, svc.Policy.Walls
-	cal, err := calendar.New(calendar.Deps{
-		Store: calendar.NewPostgres(pool), Policy: svc.Policy, Matters: calendar.PracticeMatters{Svc: svc}, Users: users,
-		Settings: reg, Audit: aud, Mailer: mail, BaseURL: "https://" + domainName, Now: now,
+	d.bgCtx, d.stopBg = context.WithCancel(context.Background())
+	// Calendar sync and the calendar need each other: the calendar pushes each write
+	// through the engine, and the engine writes pulled changes through the calendar.
+	engine, err := calsync.New(calsync.Deps{
+		Store: calsync.NewPostgres(pool), Settings: reg, Audit: aud, Policy: svc.Policy, Users: users,
+		Matter: func(ctx context.Context, id domain.ID) (calsync.MatterFacts, error) {
+			view, err := svc.GetMatter(ctx, systemPrincipal(), id)
+			if err != nil {
+				return calsync.MatterFacts{}, err
+			}
+			return calsync.MatterFacts{Number: view.Matter.Number, ResponsibleAttorney: view.Matter.ResponsibleAttorneyID}, nil
+		},
+		Providers: calendarProviders(cfg.CalendarProviders), PublicURL: "https://" + domainName, Now: now,
 	})
 	if err != nil {
 		return err
 	}
-	d.Calendar = cal
-	cli := &editor.CLI{Path: cfg.WordcraftCLI, TempDir: filepath.Join(cfg.DataDir, "runs")}
+	engine.UseBackground(d.bgCtx, d.background)
+	cal, err := calendar.New(calendar.Deps{
+		Store: calendar.NewPostgres(pool), Policy: svc.Policy, Matters: calendar.PracticeMatters{Svc: svc}, Users: users,
+		Settings: reg, Audit: aud, Mailer: mail, Leads: dashboard.PG{DB: pool}, BaseURL: "https://" + domainName, Now: now, Sync: engine,
+	})
+	if err != nil {
+		return err
+	}
+	engine.UseCalendar(cal)
+	d.Calendar, d.CalSync = cal, engine
+	cli := &editor.CLI{Converter: cfg.DocumentConverter, Path: cfg.WordcraftCLI, TempDir: filepath.Join(cfg.DataDir, "runs")}
 	if err := os.MkdirAll(cli.TempDir, os.ModePerm&0o700); err != nil {
 		return err
 	}
@@ -250,7 +307,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	d.Editor = ed
 	router := &doctender.Router{Settings: reg, BaseURLs: cfg.ProviderURLs}
 	deps := doctender.Deps{
-		Pool: pool, Files: fsvc, Settings: reg, Models: router, Matters: doctender.PracticeMatters{Store: store}, Walls: walls,
+		Pool: pool, Files: fsvc, Settings: reg, Models: router, Matters: doctender.PracticeMatters{Store: store, Svc: svc}, Walls: walls,
 		Mail: mail, Audit: aud, Notify: reviewNotices{pool: pool, walls: walls, now: now}, Docs: doctender.WordcraftCLI{Path: cfg.WordcraftCLI},
 		System: systemPrincipal(), Worker: cfg.Worker, Now: now,
 	}
@@ -259,6 +316,9 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	}
 	if _, err := exec.LookPath("ffmpeg"); err == nil {
 		deps.Media = doctender.FFmpeg{}
+	}
+	if cfg.DocTenderAdapters != nil {
+		cfg.DocTenderAdapters(&deps)
 	}
 	dt, err := doctender.New(deps)
 	if err != nil {
@@ -275,6 +335,9 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	if err != nil {
 		return err
 	}
+	d.calH = ch
+	d.calSyncH = calsync.NewHandler(engine, p)
+	d.calSyncH.People = func(ctx context.Context) ([]domain.User, error) { return firmUsers(ctx, pool) }
 	if d.editorH, err = editor.NewHandler(ed, editorpages.FS, editor.DistDir(cfg.EditorDist), p); err != nil {
 		return err
 	}
@@ -285,7 +348,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	if err != nil {
 		return err
 	}
-	d.bgCtx, d.stopBg = context.WithCancel(context.Background())
+	d.filesH = fh
 	fh.BackgroundContext = d.bgCtx
 	fh.Background = func(f func()) { spawn(&d.bg, f) }
 	fh.DocStatus = func(ctx context.Context, p domain.Principal, id domain.ID) (files.DocStatus, error) {
@@ -295,7 +358,19 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 		}
 		out := files.DocStatus{Label: st.Label}
 		for _, f := range st.Flags {
-			out.Flags = append(out.Flags, files.DocFlag{Kind: f.Kind, Label: f.Label, Detail: f.Detail})
+			out.Flags = append(out.Flags, files.DocFlag{Kind: f.Kind, Label: f.Label, Detail: f.Detail, Open: f.Open})
+		}
+		return out, nil
+	}
+	fh.Summaries = dt.SummaryMap
+	fh.DocViewer = func(ctx context.Context, p domain.Principal, id domain.ID) (files.DocViewer, error) {
+		t, err := dt.Tender(ctx, p, id)
+		if err != nil {
+			return files.DocViewer{}, err
+		}
+		out := files.DocViewer{Label: t.Status.Label, Action: t.Action, ActionLabel: t.ActionLabel}
+		for _, f := range t.Attention {
+			out.Attention = append(out.Attention, files.DocFlag{Kind: f.Kind, Label: f.Label, Detail: f.Detail, Open: true})
 		}
 		return out, nil
 	}
@@ -308,19 +383,20 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	}
 	// The editor's routes go before files': /files/{id}/edit and the Files tab's
 	// /files/static/{name} cannot share one ServeMux (editor.Handler.Owns).
-	d.handlers = []http.Handler{ch.Routes(), d.editorH.Routes(), fh.UnassignedRoutes(), fh.Routes(), dh.Routes()}
+	d.handlers = []http.Handler{ch.Routes(), d.calSyncH.Routes(), d.editorH.Routes(), fh.UnassignedRoutes(), fh.Routes(), dh.Routes()}
 	return nil
 }
 
 // runDocuments is the documents' background work until ctx ends: Doc Tender's worker
-// (each file as it arrives, retries, the nightly sweep and the daily summary), the drop
-// folder scan, resuming storage moves a stopped core left running, and calendar
-// reminders.
+// (each file as it arrives, retries, the nightly sweep and the daily notice), the
+// Files search text rebuild once at start, the drop folder scan, resuming storage moves
+// a stopped core left running, and calendar reminders and the daily invoices.due_soon
+// module events, and the hourly sweep of backup copies kept for an older supervisor.
 // ponytail: ceiling: in-process tickers (drop folder every 10 seconds, reminders every
 // minute) beside Doc Tender's Postgres-leased jobs. Upgrade path: the shared Postgres
 // job queue (PRD 6) runs drop scans, moves and reminders as jobs. Trigger: a second
 // core process, or the job-queue task.
-func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Duration) {
+func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery, sweepEvery time.Duration) {
 	d := a.docs
 	var wg sync.WaitGroup
 	spawn(&wg, func() {
@@ -328,6 +404,7 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Dura
 			log.Printf("core: doc tender worker: %v", err)
 		}
 	})
+	spawn(&wg, func() { rebuildSearchText(ctx, d.Files.RebuildSearchText, log.Printf) })
 	spawn(&wg, func() {
 		if err := d.Files.ResumeMoves(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("core: storage moves: %v", err)
@@ -343,8 +420,25 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Dura
 			if _, err := d.Calendar.RunReminders(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("core: calendar reminders: %v", err)
 			}
+			// CORE-41: the daily invoices.due_soon module events ride the same tick.
+			a.runDueSoon(ctx)
+			// PRD 5.7: invoice autopay reads LawPay every payments.plan_poll_minutes.
+			if a.Billing != nil {
+				if err := a.Billing.PollAutopayIfDue(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("core: invoice autopay: %v", err)
+				}
+			}
+			// Payment plans read LawPay every payments.plan_poll_minutes on the same tick.
+			a.runPlanPoll(ctx)
 		})
 	})
+	// Calendar sync pulls every calendar.sync_poll_minutes (batch 3 PRD 6.2).
+	spawn(&wg, func() { d.CalSync.Run(ctx, log.Printf) })
+	// Unfinished backup uploads and copies kept for an older supervisor are
+	// cleared every hour.
+	if a.backups != nil {
+		spawn(&wg, func() { tick(ctx, sweepEvery, func() { a.backups.sweepHourly(ctx) }) })
+	}
 	wg.Wait()
 }
 
@@ -370,5 +464,21 @@ func tick(ctx context.Context, every time.Duration, f func()) {
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// rebuildSearchText writes the Files search text that a carry-over left missing or
+// out of date (files.Service.RebuildSearchText) and logs what it changed and any file
+// it could not read. It runs once each time the background work starts: every
+// bring-back stops and starts the cores, and the background work starts only after a
+// restore's file bytes are back, so a Markdown copy brought back is read once it is in
+// storage. A file it could not read is tried again at the next start.
+func rebuildSearchText(ctx context.Context, rebuild func(context.Context) (files.SearchRebuild, error), logf func(string, ...any)) {
+	n, err := rebuild(ctx)
+	if n != (files.SearchRebuild{}) {
+		logf("core: files search text: wrote %d, removed %d", n.Written, n.Removed)
+	}
+	if err != nil && ctx.Err() == nil {
+		logf("core: files search text: %v", err)
 	}
 }

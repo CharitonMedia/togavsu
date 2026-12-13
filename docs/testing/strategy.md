@@ -51,4 +51,4 @@ AC-040-P1 moves files through a disposable S3-compatible endpoint and a disposab
 
 ## Security checks the cases already require
 
-Matter walls apply on list, search, widget, report, API, and module rows. An unnamed admin loses the matter too. Accountant writes are denied on the service, the UI, module tokens, and MCP. Attorney-only history values are redacted for staff. Walled files and their Markdown copies stay hidden. Module logins cannot read core contacts. Unsigned and tampered modules are refused before a container starts.
+Matter walls apply on list, search, widget, report, API, and module rows. An admin keeps every walled matter, named on the wall or not. Accountant writes are denied on the service, the UI, module tokens, and MCP. Attorney-only history values are redacted for staff. Walled files and their Markdown copies stay hidden. Module logins cannot read core contacts. Unsigned and tampered modules are refused before a container starts.

@@ -293,3 +293,29 @@ func TestCalendarPagesRender(t *testing.T) {
 		t.Fatalf("form without csrf: %d", res.StatusCode)
 	}
 }
+
+// A calendar bulk request is capped by api.bulk_batch_max, as billing's bulk writes are, and
+// api.max_page_size has no say in it.
+func TestBulkCappedByBulkBatchMax(t *testing.T) {
+	f := newFixture(t)
+	srv := f.server()
+	m := f.matter("Bulk cap case")
+	one := `{"matter_id":"` + string(m.ID) + `","title":"One","due_on":"2026-12-01","responsible_user_id":"` + string(f.attorney.UserID) + `"}`
+	three := `{"items":[` + one + `,` + one + `,` + one + `]}`
+	if _, err := f.reg.Set(f.ctx, "api.max_page_size", "2", f.admin); err != nil {
+		t.Fatal(err)
+	}
+	if status, out := send(t, srv.URL, f.staff, http.MethodPost, "/api/v1/deadlines:bulk", three, nil); status != http.StatusCreated {
+		t.Fatalf("api.max_page_size capped a bulk request: %d %s", status, out)
+	}
+	if _, err := f.reg.Set(f.ctx, "api.bulk_batch_max", "2", f.admin); err != nil {
+		t.Fatal(err)
+	}
+	status, out := send(t, srv.URL, f.staff, http.MethodPost, "/api/v1/deadlines:bulk", three, nil)
+	if status != http.StatusBadRequest || !strings.Contains(out, "a batch holds 1 to 2 items") {
+		t.Fatalf("over api.bulk_batch_max: %d %s", status, out)
+	}
+	if status, out := send(t, srv.URL, f.staff, http.MethodPost, "/api/v1/deadlines:bulk", `{"items":[`+one+`,`+one+`]}`, nil); status != http.StatusCreated {
+		t.Fatalf("at api.bulk_batch_max: %d %s", status, out)
+	}
+}

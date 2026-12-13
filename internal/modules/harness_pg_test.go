@@ -190,11 +190,15 @@ func (e *env) trustKey(name string, pub ed25519.PublicKey) domain.ID {
 
 // service is a module runtime over the env's database and fakes, with clock now
 // (nil for the wall clock).
-func (e *env) service(t *testing.T, now func() time.Time) *modules.Service {
+func (e *env) service(t *testing.T, now func() time.Time, configure ...func(*modules.Deps)) *modules.Service {
 	t.Helper()
 	app := e.app
-	svc, err := modules.New(modules.Deps{DB: app.Pool, Key: testKey, Audit: app.Audit, Settings: app.Settings, Walls: app.Practice.Policy.Walls, Contacts: app.Practice, Signing: e.market,
-		Users: app.Users, Tokens: modules.IdentityTokens{Svc: app.Identity}, Help: e.help, Widgets: e.cat, Runtime: e.rt, Backups: e.backups, Now: now})
+	deps := modules.Deps{DB: app.Pool, Key: testKey, Audit: app.Audit, Settings: app.Settings, Walls: app.Practice.Policy.Walls, Contacts: app.Practice, Signing: e.market,
+		Users: app.Users, Tokens: modules.IdentityTokens{Svc: app.Identity}, Help: e.help, Widgets: e.cat, Runtime: e.rt, Backups: e.backups, Now: now}
+	for _, set := range configure {
+		set(&deps)
+	}
+	svc, err := modules.New(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +280,7 @@ func (e *env) compose() http.Handler {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	cs, err := calendar.New(calendar.Deps{Store: calendar.NewMemory(), Policy: e.app.Practice.Policy, Matters: calendar.PracticeMatters{Svc: e.app.Practice},
+	cs, err := calendar.New(calendar.Deps{Store: calendar.NewMemory(calendar.UsersFunc(e.app.Users.Get)), Policy: e.app.Practice.Policy, Matters: calendar.PracticeMatters{Svc: e.app.Practice},
 		Users: calendar.UsersFunc(e.app.Users.Get), Settings: e.app.Settings, Audit: e.app.Audit})
 	if err != nil {
 		e.t.Fatal(err)
@@ -314,6 +318,7 @@ type resp struct {
 	code int
 	body string
 	json map[string]any
+	csp  string
 }
 
 func (e *env) do(method, path string, body any, hdr ...string) resp {
@@ -349,7 +354,7 @@ func (e *env) do(method, path string, body any, hdr ...string) resp {
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(res.Body)
-	out := resp{code: res.StatusCode, body: string(raw)}
+	out := resp{code: res.StatusCode, body: string(raw), csp: res.Header.Get("Content-Security-Policy")}
 	_ = json.Unmarshal(raw, &out.json)
 	return out
 }

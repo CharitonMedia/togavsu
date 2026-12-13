@@ -49,6 +49,28 @@ func validStatus(s string) bool {
 type Event struct {
 	domain.CalendarEvent
 	Attendees []domain.ID
+	// Origin is OriginTogavsu, or OriginExternal for an event that came in from a
+	// connected outside calendar (batch 3 PRD 6.6). Empty reads as OriginTogavsu.
+	Origin string
+	// ExternalOwner is the user whose own outside calendar an external event came from;
+	// zero for one from the firm calendar.
+	ExternalOwner domain.ID
+	// BusyOnly shows the event to everyone but ExternalOwner as busy with no title.
+	BusyOnly bool
+}
+
+// IsExternal reports whether the event came in from an outside calendar and was never
+// linked to a matter.
+func (e Event) IsExternal() bool { return e.Origin == OriginExternal }
+
+// OccupancyCandidate is internal persistence input to the service's occupancy
+// filter, never a response. Only OccupancyBlock may be returned to the caller.
+type OccupancyCandidate struct {
+	StartsAt          int64
+	EndsAt            int64
+	MatterID          domain.ID
+	AllDay            bool
+	HasActiveAttendee bool
 }
 
 // Start and End return the stored UTC instants.
@@ -67,6 +89,7 @@ type EventInput struct {
 	TravelMinutes int
 	Notes         string
 	Attendees     []domain.ID
+	Video         *domain.CalendarVideo
 }
 
 // EventPatch changes only the fields that are set.
@@ -81,6 +104,8 @@ type EventPatch struct {
 	TravelMinutes *int
 	Notes         *string
 	Attendees     *[]domain.ID
+	// Video nil preserves the value; a pointer to nil clears it.
+	Video **VideoPatch
 }
 
 // EventFilter selects events. From and To bound the overlap window; zero values are open.
@@ -90,6 +115,9 @@ type EventFilter struct {
 	MatterID domain.ID
 	UserID   domain.ID
 	Kind     string
+	// Origin keeps only events of that origin (OriginTogavsu or OriginExternal); empty
+	// keeps both.
+	Origin string
 	// Max stops the list after that many readable events; zero lists every one.
 	Max int
 }

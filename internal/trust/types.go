@@ -100,6 +100,10 @@ type Entry struct {
 	Method              string     `json:"method"`
 	Description         string     `json:"description"`
 	ReversesEntryID     *domain.ID `json:"reverses_entry_id"`
+	// CheckNumber and EffectiveOn come from trust_ledger_details (PRD batch 3 section
+	// 7.3). An entry made before that table existed has neither, and both are omitted.
+	CheckNumber string `json:"check_number,omitempty"`
+	EffectiveOn string `json:"effective_on,omitempty"`
 
 	Signed     domain.Cents `json:"-"`
 	StoredType string       `json:"-"`
@@ -119,6 +123,17 @@ type PostInput struct {
 	// ReversesEntryID is in the contract's TrustEntryWrite. It must be null or absent:
 	// a reversal is posted through /trust-ledger/{id}/reversals.
 	ReversesEntryID *domain.ID `json:"reverses_entry_id,omitempty"`
+	// CheckNumber is required on a withdrawal or refund paid by check, allowed on any
+	// other entry paid by check, and refused otherwise (PRD batch 3 section 7.3).
+	CheckNumber string `json:"check_number,omitempty"`
+	// EffectiveOn is the date on the check or deposit slip, YYYY-MM-DD. Blank means today
+	// in the firm's time zone.
+	EffectiveOn string `json:"effective_on,omitempty"`
+	// SetAside is billing's deposit of money a payment processor already collected for a
+	// client who lost access to the matter after starting the payment. It may go to a
+	// contact who is still a party on the matter but no longer its client, so the money is
+	// held in the payer's name until staff decide. It is never read from a request body.
+	SetAside bool `json:"-"`
 }
 
 // ReverseInput is the body of a reversal. The reason is required and becomes the
@@ -243,11 +258,16 @@ type Notification struct {
 }
 
 // Event is a commit event such as trust.entry_posted or trust.flag_raised.
+// ActorKind, ActorID and Summary are carried into core.events so the Activities
+// feed names the posting principal and a readable action (PRD 8.x).
 type Event struct {
-	Name     string            `json:"name"`
-	RecordID domain.ID         `json:"record_id"`
-	MatterID domain.ID         `json:"matter_id,omitempty"`
-	Data     map[string]string `json:"data,omitempty"`
+	Name      string            `json:"name"`
+	RecordID  domain.ID         `json:"record_id"`
+	MatterID  domain.ID         `json:"matter_id,omitempty"`
+	ActorKind string            `json:"actor_kind,omitempty"`
+	ActorID   domain.ID         `json:"actor_id,omitempty"`
+	Summary   string            `json:"summary,omitempty"`
+	Data      map[string]string `json:"data,omitempty"`
 }
 
 // FlatFee is one flat-fee worklist row.
@@ -307,7 +327,7 @@ type Page[T any] struct {
 	NextCursor string
 }
 
-// EntryFilter selects ledger rows. Dates are inclusive, YYYY-MM-DD, UTC.
+// EntryFilter selects ledger rows. Dates are inclusive, YYYY-MM-DD, days in the firm time zone.
 type EntryFilter struct {
 	Cursor         string
 	Limit          int

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"testing"
+	"testing/fstest"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
@@ -72,9 +73,25 @@ func billingDBWith(t *testing.T, extra ...db.Migration) *sql.DB {
 	if task, _ := db.TaskForVersion(mine[0].Version); task != "billing" {
 		t.Fatalf("migration %d is outside the billing range", mine[0].Version)
 	}
-	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: append(append(core, mine...), extra...)}); err != nil {
+	core = append(append(core, mine...), extra...)
+
+	// Gather every migration before applying the ordered set, as the composed core does.
+	for _, name := range []string{"1550_event_module.sql", "1801_matter_intake.sql"} {
+		raw, err := os.ReadFile("../core/migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms, err := db.LoadFS(fstest.MapFS{name: {Data: raw}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		core = append(core, ms...)
+	}
+
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: core}); err != nil {
 		t.Fatal(err)
 	}
+
 	_ = plain.Close()
 	pool, err := db.OpenPostgres(u.String(), "core")
 	if err != nil {

@@ -115,3 +115,36 @@ func TestPGBackupExcludesABackendTurnedOff(t *testing.T) {
 		t.Fatalf("export = %+v %v", rep, err)
 	}
 }
+
+// TestPGBackupScopeListNamesStorages: a files.backup_scope list copies the storages it
+// names by id, kind or name, and only those.
+func TestPGBackupScopeListNamesStorages(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	_, s3 := e.s3()
+	e.create(e.staff, NewFile{Name: "local.txt", MatterID: e.open}, "a")
+	e.makeDefault(s3)
+	e.create(e.staff, NewFile{Name: "s3.txt", MatterID: e.open}, "b")
+	for _, c := range []struct {
+		scope    string
+		objects  int
+		excluded domain.ID
+	}{
+		{`["s3"]`, 1, e.local.ID},
+		{`["` + string(s3.ID) + `"]`, 1, e.local.ID},
+		{`["` + e.local.Name + `"]`, 1, s3.ID},
+		{`["local_disk", "s3"]`, 2, ""},
+		{"all", 2, ""},
+	} {
+		if _, err := e.reg.Set(ctx, "files.backup_scope", c.scope, e.admin); err != nil {
+			t.Fatalf("%s: %v", c.scope, err)
+		}
+		rep, err := e.svc.ExportBytes(ctx, e.admin, io.Discard, nil)
+		if err != nil || rep.Objects != c.objects {
+			t.Fatalf("%s: export = %+v %v", c.scope, rep, err)
+		}
+		if c.excluded != "" && (len(rep.Excluded) != 1 || rep.Excluded[0] != c.excluded) {
+			t.Fatalf("%s: excluded = %v", c.scope, rep.Excluded)
+		}
+	}
+}

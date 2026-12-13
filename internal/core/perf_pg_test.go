@@ -20,6 +20,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 // TestReleasePerfP95 is AC-017: p95 page and API response under 300 ms on seed data of
@@ -41,7 +42,7 @@ func TestReleasePerfP95(t *testing.T) {
 		t.Fatal("TOGAVSU_PERF=1 needs TOGAVSU_TEST_DATABASE_URL")
 	}
 	dsn, fresh := perfDatabase(t, raw)
-	cfg := Config{DatabaseURL: dsn, Key: testKey, Domain: "firm.example", MailEvery: -1, DataDir: perfDataDir(t), NoBackground: true}
+	cfg := Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", MailEvery: -1, DataDir: perfDataDir(t), NoBackground: true}
 	var handler atomic.Pointer[http.Handler]
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*handler.Load()).ServeHTTP(w, r) }))
 	defer srv.Close()

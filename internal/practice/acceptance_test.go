@@ -43,7 +43,7 @@ func TestAC003WallHidesMatter(t *testing.T) {
 	db.PutInvoice(ctx, domain.Invoice{Meta: domain.Meta{ID: tid(20)}, MatterID: secret.ID, Number: "INV-WALL", Status: "sent", BalanceDueCents: 500, IssuedOn: "2026-06-01"})
 	db.PutTrust(ctx, domain.TrustBalance{Meta: domain.Meta{ID: tid(21)}, MatterID: secret.ID, BalanceCents: 800})
 
-	for _, caller := range []domain.Principal{staff, admin} {
+	for _, caller := range []domain.Principal{staff} {
 		views, err := svc.ListMatters(ctx, caller, "", "")
 		if err != nil {
 			t.Fatal(err)
@@ -113,6 +113,34 @@ func TestAC003WallHidesMatter(t *testing.T) {
 	status, apiBody = getAPI(t, svc, staff, "/api/v1/matters/"+string(secret.ID))
 	if status != 404 || strings.Contains(apiBody, "Walled estate") {
 		t.Fatalf("api get %d %s", status, apiBody)
+	}
+
+	// No wall keeps out a signed-in admin: the admin, off the wall, sees the walled
+	// matter on every surface the staff user is refused.
+	views, err := svc.ListMatters(ctx, admin, "", "")
+	if err != nil || !hasMatter(views, secret.ID) || !hasMatter(views, openMatter.ID) {
+		t.Fatalf("admin list: %v", err)
+	}
+	if got, err := svc.GetMatter(ctx, admin, secret.ID); err != nil || got.Matter.Name != "Walled estate" {
+		t.Fatalf("admin get: %v", err)
+	}
+	for _, scope := range []string{ScopeMatters, ScopeAll} {
+		result, err := svc.Search(ctx, admin, secret.Number, scope)
+		if err != nil || !searchHas(result, secret.ID) {
+			t.Fatalf("admin search %s: %v", scope, err)
+		}
+	}
+	if report, err := svc.MattersReport(ctx, admin); err != nil || !tableHas(report, string(secret.ID)) {
+		t.Fatalf("admin report: %v", err)
+	}
+	if aging, err := svc.ARAging(ctx, admin, ""); err != nil || !tableHas(aging, string(secret.ID)) {
+		t.Fatalf("admin ar aging: %v", err)
+	}
+	if trust, err := svc.TrustBalancesReport(ctx, admin); err != nil || !tableHas(trust, string(secret.ID)) {
+		t.Fatalf("admin trust report: %v", err)
+	}
+	if status, apiBody := getAPI(t, svc, admin, "/api/v1/matters/"+string(secret.ID)); status != 200 || !strings.Contains(apiBody, "Walled estate") {
+		t.Fatalf("admin api get %d %s", status, apiBody)
 	}
 }
 
@@ -235,7 +263,7 @@ func TestAC020SearchScopesAndWall(t *testing.T) {
 	if err != nil || !searchHas(acctInv, tid(40)) {
 		t.Fatal("accountant invoice search", err, acctInv)
 	}
-	if _, err := svc.Search(ctx, person(tid(9), domain.RoleClient), "2026-0001", ScopeAll); !isCode(err, domain.CodeForbidden) {
+	if _, err := svc.Search(ctx, person(tid(9), domain.RoleClient), "2026-0001", ScopeAll); !isCode(err, domain.CodeNotFound) {
 		t.Fatal(err)
 	}
 
@@ -317,7 +345,7 @@ func TestAC023ReopenAndZeroFee(t *testing.T) {
 	if !timelineHas(timeline, "client returned") {
 		t.Fatal(timeline)
 	}
-	card := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID))
+	card := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID)+"?tab=timeline")
 	if !strings.Contains(card, "data-reason=\"client returned\"") || !strings.Contains(card, ">Who<") || !strings.Contains(card, ">Note<") {
 		t.Fatal(card)
 	}
@@ -376,7 +404,7 @@ func TestAC024HistoryRedactsAttorneyOnly(t *testing.T) {
 	if !historyHas(history, "name", "First name", "Second name") || !historyHas(history, "name", "Second name", "Third name") {
 		t.Fatal(history)
 	}
-	card := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID))
+	card := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID)+"?tab=timeline")
 	if !strings.Contains(card, "Edit history") || !strings.Contains(card, "First name") || !strings.Contains(card, "Third name") {
 		t.Fatal(card)
 	}
@@ -432,11 +460,11 @@ func TestAC024HistoryRedactsAttorneyOnly(t *testing.T) {
 	if status != 200 || strings.Contains(body, secret) || !strings.Contains(body, `"redacted":true`) {
 		t.Fatalf("history api %d %s", status, body)
 	}
-	staffCard := getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID))
+	staffCard := getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID)+"?tab=timeline")
 	if strings.Contains(staffCard, secret) || strings.Contains(staffCard, other) || !strings.Contains(staffCard, Redacted) {
 		t.Fatal("staff card showed the secret")
 	}
-	attorneyCard := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID))
+	attorneyCard := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID)+"?tab=timeline")
 	if !strings.Contains(attorneyCard, secret) || !strings.Contains(attorneyCard, other) {
 		t.Fatal("attorney card dropped a change")
 	}

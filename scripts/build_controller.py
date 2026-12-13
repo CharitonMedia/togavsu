@@ -26,6 +26,16 @@ import zipfile
 import zlib
 
 REPO = "CharitonMedia/togavsu"
+# A plan may name another base_branch, such as an integration branch built beside main. Lane workflows are
+# always dispatched from main, where the protected Lane agent workflow lives.
+BASE_BRANCH_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]{0,40}"
+
+
+def base_branch(plan):
+    base = plan.get("base_branch", "main")
+    if not isinstance(base, str) or not re.fullmatch(BASE_BRANCH_PATTERN, base):
+        raise ValueError("Invalid base_branch: " + repr(base))
+    return base
 RUN_ACTIVE = {"CREATING", "RUNNING", "WAITING_FOR_BACKGROUND_WORK"}
 ACTIVE = RUN_ACTIVE | {"ACTIVE"}  # Agent lifecycle ACTIVE is only a conservative busy signal.
 TERMINAL = {"FINISHED", "ERROR", "CANCELLED", "EXPIRED"}  # Cursor v1 Get A Run outcomes.
@@ -42,16 +52,23 @@ CI_OWNERSHIP = (
     "Do not start another run or subscription to continue waiting."
 )
 CHECK_WORKFLOWS = {"Codex checkpoint": ".github/workflows/codex-checkpoint.yml",
-                   "Setup checks": ".github/workflows/setup-checks.yml"}
+                   "Setup checks": ".github/workflows/setup-checks.yml",
+                   "Release checks": ".github/workflows/release-checks.yml"}
 for _name in ("Core tests", "API contract tests", "QA harness tests", "Supervisor tests", "Backup integration", "Supervisor image", "Full acceptance"):
     CHECK_WORKFLOWS[_name] = ".github/workflows/product-ci.yml"
 PROTECTED = {
-    "AGENTS.md", "togavsu-core-prd.md", ".cursor/rules/togavsu.mdc",
+    "AGENTS.md", "docs/build/AGENTS.md", "togavsu-core-prd.md",
     ".github/workflows/codex-checkpoint.yml", ".github/workflows/setup-checks.yml", ".github/workflows/lane-agent.yml",
     "scripts/build_controller.py", "scripts/test_build_controller.py", "scripts/cursor_agents.py",
     "scripts/check_review.py", "scripts/check_setup.py", "scripts/test_review_gate.py",
     "docs/build/controller-plan.json", "docs/build/tasks.json", "docs/build/review.schema.json",
-    "docs/build/prompts/codex-review.md", "togavsu-initial-modules-prd.md", "docs/modules/CORE-CHANGES.md",
+    "docs/build/batch2-plan.json", "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/decisions/2026-12-03-lawpay-in-core.md",
+    "docs/build/acceptance-release.json", "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/decisions/2026-12-08-doc-tender-rebuild.md",
+    "docs/build/prompts/codex-review.md", "togavsu-initial-modules-prd.md", "docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md",
+    "togavsu-features-batch3-prd.md", "docs/build/acceptance-batch3.json",
+    ".github/workflows/module-checkpoint.yml", "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json",
+    "docs/decisions/2026-12-09-filed-text-records.md", "docs/build/acceptance-records.json",
+    "docs/decisions/2026-12-11-failed-update-after-start.md",
 } | {"docs/modules/" + _m + "/SPEC.md" for _m in ("documents", "email", "client-portal", "lawpay-docuseal", "quickbooks")}
 MODULES_PRD = ("This is an initial modules task: also read the full togavsu-initial-modules-prd.md, the approved scope for "
                "the initial modules (core PRD section 9.10), and the docs/modules files your assignment names. That PRD "
@@ -149,7 +166,7 @@ PROGRESS_FIELDS = ("agent_status", "pr", "last_submission", "last_dispatched_run
 
 
 class Mailer:
-    """Sends alerts the way Render-1's Doc Tender report does: SMTP over SSL, SMTP_* from the environment."""
+    """Sends alerts the way the build server's Doc Tender report does: SMTP over SSL, SMTP_* from the environment."""
     def send(self, to, subject, body):
         host, user, password = (os.environ.get(k, "") for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASS"))
         if not (host and user and password):
@@ -163,6 +180,10 @@ class Mailer:
             refused = server.send_message(message)
         if refused:
             raise RuntimeError("Mail server refused " + ", ".join(refused))
+
+
+def alert_email(plan):
+    return plan.get("alert_email") or os.environ.get("TOGAVSU_ALERT_EMAIL")
 
 
 NOTE_LIMIT = 4000  # Characters of one operator note.
@@ -499,6 +520,8 @@ class Remote:
 
 
 LANE_WORKFLOW = ".github/workflows/lane-agent.yml"
+LANE_WORKERS = ("claude", "cursor")
+LANE_MODEL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9.-]{0,60}"  # Mirrors the Lane agent workflow's dispatch check.
 LANE_PROMPT_LIMIT = 60_000  # GitHub caps a workflow_dispatch payload at 65,535 characters.
 LANE_ARTIFACT_LIMIT = 300_000_000
 LANE_DISPATCH_GRACE = dt.timedelta(minutes=15)  # A dispatched run appears within seconds, even while queued.
@@ -511,7 +534,13 @@ class LaneRejected(ValueError):
 
 
 class ActionsRemote(Remote):
-    """Claude Code lanes in GitHub Actions on the Max subscription, behind the Cursor-shaped interface.
+    """Implementation lanes in GitHub Actions, behind the Cursor-shaped interface.
+
+    Each lane records its worker at creation: "cursor" runs Cursor's CLI on the plan's cursor_model and the
+    repository's Cursor key (worker_backend "cursor", billed to the Cursor subscription), "claude" runs Claude
+    Code on the Max sign-in secret (worker_backend "claude-actions"). A lane keeps its worker until it finishes.
+    With new_on_cursor (worker_backend "cursor-cloud"), new assignments launch as Cursor Cloud Agents instead,
+    and every agent not in the lane registry runs on Cursor; lanes launched before that finish on Actions.
 
     The controller keeps calling cursor()/agent()/run(); this class answers them from a durable lane
     registry and the Lane agent workflow. A lane job holds a read-only token and returns a git bundle;
@@ -521,7 +550,14 @@ class ActionsRemote(Remote):
 
     push_url = "https://github.com/" + REPO + ".git"  # Owner credentials via gh's git credential helper.
 
-    def __init__(self, state_dir, repo_dir, dry=False):
+    def __init__(self, state_dir, repo_dir, dry=False, new_on_cursor=False, worker="claude", model=None, base="main"):
+        if worker not in LANE_WORKERS:
+            raise ValueError("Unknown lane worker: " + str(worker))
+        if worker == "cursor" and not re.fullmatch(LANE_MODEL_PATTERN, model or ""):
+            raise ValueError("Cursor lanes need a valid cursor_model")
+        self.new_on_cursor = new_on_cursor
+        self.base = base_branch({"base_branch": base})
+        self.worker, self.model = worker, (model if worker == "cursor" else None)
         self.registry_path = Path(state_dir) / "lane-agents.json"
         self.work_dir = Path(state_dir)
         self.repo_dir = Path(repo_dir)
@@ -545,13 +581,13 @@ class ActionsRemote(Remote):
         return urllib.error.HTTPError("lane:" + path, 404, reason, {}, None)
 
     def legacy(self, agent_id):
-        # Agents launched on Cursor before the switch stay on Cursor until they finish; new ones are lanes.
-        return agent_id not in self.load() and bool(os.environ.get("CURSOR_API_KEY"))
+        # Any agent outside the lane registry is a Cursor agent and stays on Cursor until it finishes.
+        return agent_id not in self.load() and (self.new_on_cursor or bool(os.environ.get("CURSOR_API_KEY")))
 
     def cursor(self, method, path, body=None):
         parts = path.strip("/").split("/")
         if method == "POST" and parts == ["agents"]:
-            return self.create(body)
+            return Remote.cursor(self, method, path, body) if self.new_on_cursor else self.create(body)
         if len(parts) >= 2 and parts[0] == "agents" and self.legacy(parts[1]):
             return Remote.cursor(self, method, path, body)
         if method == "GET" and len(parts) == 2 and parts[0] == "agents":
@@ -586,7 +622,10 @@ class ActionsRemote(Remote):
         if not re.fullmatch(r"[0-9a-f]{40}", starting):
             raise ValueError("Lane starting revision is malformed")
         registry[agent_id] = {"task": task, "branch": "claude/togavsu-" + task + "-" + agent_id[3:11],
-            "starting_sha": starting, "assignment": body["prompt"]["text"], "created_at": now(), "runs": []}
+            "starting_sha": starting, "assignment": body["prompt"]["text"], "created_at": now(), "runs": [],
+            "worker": self.worker}
+        if self.model:
+            registry[agent_id]["model"] = self.model
         run_id = self.dispatch(registry, agent_id, body["prompt"]["text"])
         return {"agent": {"id": agent_id}, "run": {"id": run_id}}
 
@@ -612,7 +651,7 @@ class ActionsRemote(Remote):
             modes = meta.lstrip(":").split()[:2]
             if any(m in {"120000", "160000"} for m in modes):
                 raise LaneRejected("Lane commits add a symlink or submodule: " + path)
-            if path in PROTECTED or path.startswith(("deploy/controller/", ".git/")) or path == ".gitmodules":
+            if path in PROTECTED or path.startswith(("deploy/controller/", ".cursor/", ".git/")) or path == ".gitmodules":
                 raise LaneRejected("Lane commits change a protected control-plane file: " + path)
             if path.startswith(".github/"):
                 raise LaneRejected("Lane commits change a GitHub workflow or setting file; propose it in the PR instead: " + path)
@@ -635,10 +674,12 @@ class ActionsRemote(Remote):
         # Persist before the non-idempotent POST: a lost response leaves a findable run ID.
         agent["runs"].append({"id": run_id, "base": base, "dispatched_at": now(), "state": "dispatching"})
         self.store(registry)
+        inputs = {"agent_id": agent_id, "run_id": run_id, "task": agent["task"], "branch": agent["branch"],
+                  "base": base, "prompt_z": packed}
+        if agent.get("worker") == "cursor":
+            inputs.update(worker="cursor", model=agent["model"])  # Lanes from before the field run Claude.
         try:
-            self.gh("actions/workflows/" + Path(LANE_WORKFLOW).name + "/dispatches", "POST", {"ref": "main", "inputs": {
-                "agent_id": agent_id, "run_id": run_id, "task": agent["task"], "branch": agent["branch"],
-                "base": base, "prompt_z": packed}})
+            self.gh("actions/workflows/" + Path(LANE_WORKFLOW).name + "/dispatches", "POST", {"ref": "main", "inputs": inputs})
         except RuntimeError as error:
             if not re.search(r"HTTP 4\d\d", str(error)):
                 raise  # Ambiguous: the run may exist; run() finds it or reports it lost after the grace period.
@@ -771,7 +812,7 @@ class ActionsRemote(Remote):
         if not agent.get("pr"):
             prs = self.gh("pulls?state=all&head=CharitonMedia:" + urllib.parse.quote(agent["branch"], safe=""))
             pr = prs[0] if len(prs) == 1 else self.gh("pulls", "POST", {"title": title, "head": agent["branch"],
-                "base": "main", "body": body, "draft": False})
+                "base": self.base, "body": body, "draft": False})
             agent["pr"], agent["pr_url"] = pr["number"], pr["html_url"]
         elif body.strip():
             pull = self.gh("pulls/" + str(agent["pr"]))
@@ -789,6 +830,7 @@ def protection_enforces_checkpoints(protection):
 class Controller:
     def __init__(self, remote, plan, state_dir, dry=False, mailer=None):
         self.remote, self.plan, self.dir, self.dry, self.mailer = remote, plan, Path(state_dir), dry, mailer
+        self.base = base_branch(plan)
         self.dir.mkdir(parents=True, exist_ok=True)
         path = self.dir / "controller.json"
         self.state = json.loads(path.read_text()) if path.exists() else {"tasks": {}, "events": [], "tick": 0}
@@ -866,7 +908,7 @@ class Controller:
         # differ; strict required checks, both checkpoints and pull request reviews stay mandatory.
         if not isinstance(operator, str) or not operator.strip():
             raise ValueError("Operator name is required for an audited protection adoption")
-        protection = self.remote.gh("branches/main/protection")
+        protection = self.remote.gh("branches/" + self.base + "/protection")
         if not protection_enforces_checkpoints(protection):
             raise ValueError("Main protection no longer requires strict checks, both checkpoints and reviews; "
                              "nothing is adopted")
@@ -1086,8 +1128,9 @@ class Controller:
     def rehome(self, task, operator):
         # Operator path: retire a stopped Cursor record so the next tick launches the task as a fresh lane.
         record = self.tasks.get(task)
-        if self.plan.get("worker_backend") != "claude-actions" or not isinstance(self.remote, ActionsRemote):
-            raise ValueError("Rehoming needs the claude-actions backend")
+        if (self.plan.get("worker_backend", "cursor") not in {"claude-actions", "cursor"}
+                or not isinstance(self.remote, ActionsRemote) or self.remote.new_on_cursor):
+            raise ValueError("Rehoming needs a lane backend (cursor or claude-actions)")
         if not record or record.get("completed"):
             raise ValueError("Task " + str(task) + " has no unfinished record")
         if not isinstance(operator, str) or not operator.strip():
@@ -1103,10 +1146,10 @@ class Controller:
             print("WOULD rehome " + task + " from Cursor agent " + record["agent_id"], flush=True)
             return
         self.state.setdefault("retired_records", {}).setdefault(task, []).append(
-            {"time": now(), "operator": operator, "reason": "rehomed to claude-actions lane", "record": record})
+            {"time": now(), "operator": operator, "reason": "rehomed to a " + self.remote.worker + " lane", "record": record})
         del self.tasks[task]
         self.event(task, "Operator " + operator + " retired Cursor agent " + record["agent_id"]
-            + " for a fresh Claude Code lane launch")
+            + " for a fresh " + ("Cursor CLI" if self.remote.worker == "cursor" else "Claude Code") + " lane launch")
         self.save()
 
     def flag_volume(self, record):
@@ -1233,7 +1276,7 @@ class Controller:
         if any(other != task and value.get("pr") == pr["number"] for other, value in self.tasks.items()):
             self.halt(task, record, "PR is already assigned to another task")
             return False
-        if pr["head"]["repo"]["full_name"] != REPO or pr["base"]["ref"] != "main":
+        if pr["head"]["repo"]["full_name"] != REPO or pr["base"]["ref"] != self.base:
             self.halt(task, record, "Unexpected PR repository or target branch")
             return False
         head, number = pr["head"]["sha"], pr["number"]
@@ -1279,7 +1322,7 @@ class Controller:
             return False
         for file in changed_files:
             paths = {file["filename"], file.get("previous_filename", "")}
-            if paths & PROTECTED or any(p.startswith("deploy/controller/") for p in paths):
+            if paths & PROTECTED or any(p.startswith(("deploy/controller/", ".cursor/")) for p in paths):
                 self.halt(task, record, "Worker changed protected control-plane file; requires independent control-plane review")
                 return False
         if pr.get("draft"):
@@ -1300,7 +1343,7 @@ class Controller:
                 return False
             if pr.get("mergeable") is False:
                 self.followup(task, record, snapshot, "conflict:" + head + ":" + main,
-                    "Merge origin/main into your existing PR branch and resolve integration conflicts, preserving both sides' "
+                    "Merge origin/" + self.base + " into your existing PR branch and resolve integration conflicts, preserving both sides' "
                     "requirements, tests and debt entries. You may edit shared files solely to reconcile this integration. "
                     "Run complete applicable tests, refresh the ORIGINAL PR body with current revision/results, commit and push. "
                     "Do not force-push, merge the PR, weaken checks or discard another domain's work.", repair=False)
@@ -1311,10 +1354,10 @@ class Controller:
                     self.save()  # A lost update response must still have a bounded deadline.
                 self.effect("update branch PR " + str(number), lambda: self.remote.gh("pulls/" + str(number) + "/update-branch",
                     "PUT", {"expected_head_sha": head}))
-                self.event(task, "Refresh branch against main; await fresh tests and Codex")
+                self.event(task, "Refresh branch against " + self.base + "; await fresh tests and Codex")
             return False
         checks = self.remote.checks(head)
-        existing_protection = self.remote.gh("branches/main/protection")
+        existing_protection = self.remote.gh("branches/" + self.base + "/protection")
         required = REQUIRED | set(spec.get("required_checks", [])) | set(
             (existing_protection.get("required_status_checks") or {}).get("contexts", []))
         if not required <= checks.keys() or any(c["status"] != "completed" for c in checks.values()):
@@ -1403,7 +1446,7 @@ class Controller:
                     "Never fabricate acceptance or change a failed result to pass. Report external blockers explicitly.",
                     problem={"phase_evidence": str(error)})
                 return False
-        protection = self.remote.gh("branches/main/protection")
+        protection = self.remote.gh("branches/" + self.base + "/protection")
         required_config = protection.get("required_status_checks") or {}
         if not (protection_enforces_checkpoints(protection) and self.admins_accepted(protection)):
             self.halt(task, record, PROTECTION_HALT)
@@ -1420,8 +1463,8 @@ class Controller:
             if self.dry:
                 self.effect("enforce product checks " + task, lambda: None)
             else:
-                self.remote.gh("branches/main/protection/required_status_checks", "PATCH", {"strict": True, "checks": bindings})
-                protection = self.remote.gh("branches/main/protection")
+                self.remote.gh("branches/" + self.base + "/protection/required_status_checks", "PATCH", {"strict": True, "checks": bindings})
+                protection = self.remote.gh("branches/" + self.base + "/protection")
                 if not required <= set(protection["required_status_checks"].get("contexts", [])):
                     self.halt(task, record, "GitHub did not enforce task-required product checks")
                     return False
@@ -1432,8 +1475,8 @@ class Controller:
             return False
         # Final metadata refresh follows product-check enforcement and observation.
         fresh = self.remote.gh("pulls/" + str(number))
-        current_main = self.remote.gh("git/ref/heads/main")["object"]["sha"]
-        if (fresh.get("base", {}).get("ref") != "main"
+        current_main = self.remote.gh("git/ref/heads/" + self.base)["object"]["sha"]
+        if (fresh.get("base", {}).get("ref") != self.base
                 or fresh.get("head", {}).get("ref") != record["expected_branch"]):
             self.halt(task, record, "PR was retargeted or its pinned branch changed during final refresh")
             return False
@@ -1522,13 +1565,13 @@ class Controller:
         self.save()
 
     def verify_merge(self, task, record, pr):
-        if pr.get("base", {}).get("ref") != "main":
-            self.halt(task, record, "Merge target changed; refusing dependency completion outside main")
+        if pr.get("base", {}).get("ref") != self.base:
+            self.halt(task, record, "Merge target changed; refusing dependency completion outside " + self.base)
             return False
         intent = record["merge_intent"]
         merged = intent.get("result_sha", pr.get("merge_commit_sha"))
         visible = pr.get("merged") and pr.get("merge_commit_sha") == merged and pr["head"]["sha"] == intent["head"]
-        current_main = self.remote.gh("git/ref/heads/main")["object"]["sha"]
+        current_main = self.remote.gh("git/ref/heads/" + self.base)["object"]["sha"]
         on_main = merged == current_main
         if visible and not on_main and isinstance(merged, str) and re.fullmatch(r"[0-9a-f]{40}", merged):
             graph = self.remote.gh("compare/" + merged + "..." + current_main)
@@ -1536,9 +1579,9 @@ class Controller:
         if not visible or not on_main:
             record.setdefault("merge_verify_since", now())
             elapsed = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(record["merge_verify_since"])).total_seconds()
-            record["waiting"] = "Await verified merge commit on main; dependencies remain blocked"
+            record["waiting"] = "Await verified merge commit on " + self.base + "; dependencies remain blocked"
             if elapsed > 900:
-                self.halt(task, record, "Merge response could not be verified on main within 15 minutes")
+                self.halt(task, record, "Merge response could not be verified on " + self.base + " within 15 minutes")
             self.save()
             return False
         record["completed"] = {"pr": pr["number"], "merge_sha": merged, "head": intent["head"], "report": pr["html_url"]}
@@ -1546,7 +1589,7 @@ class Controller:
         record.pop("merge_blocked", None)
         self.reset_fixed_problems(task, record, FIXED_PROBLEMS, "verified merge")
         self.state["last_productive_progress"] = {"time": now(), "task": task, "merge_sha": merged}
-        self.event(task, "Verified protected merge on main: " + merged)
+        self.event(task, "Verified protected merge on " + self.base + ": " + merged)
         self.save()
         return True
 
@@ -1613,12 +1656,12 @@ class Controller:
         self.occupied += 1
         record = self.tasks.setdefault(task, {"agent_id": "bc-" + str(uuid.uuid4()), "starting_sha": main, "repair_count": 0})
         self.save()
-        prompt = ("Implement Togavsu assignment " + task + ". Read AGENTS.md, the full togavsu-core-prd.md, "
+        prompt = ("Implement Togavsu assignment " + task + ". Read docs/build/AGENTS.md, the full togavsu-core-prd.md, "
             "docs/build/WORKFLOW.md and docs/build/AUTOMATION.md. "
             + (MODULES_PRD if spec.get("module_prd_sections") else "") + "Your exact approved assignment follows. "
             "Work in your isolated hosted workspace (a Cursor-hosted VM or a GitHub-hosted lane runner) on your own branch using synthetic data only. "
             "Implement working behavior with meaningful success/failure tests and honest pending criteria. "
-            "Do not merge, push main, force-push or alter controller/gates/acceptance criteria. "
+            "Do not merge, push " + self.base + ", force-push or alter controller/gates/acceptance criteria. "
             "Commit/push explicit paths and open a ready PR when your bounded assignment is complete. "
             "Keep original PR body current with tested code revision and results.\n\n" + json.dumps(spec)
             + "\n\n" + CI_OWNERSHIP)
@@ -1684,7 +1727,7 @@ class Controller:
 
     def _tick(self):
         self.adopt()
-        main = self.remote.gh("git/ref/heads/main")["object"]["sha"]
+        main = self.remote.gh("git/ref/heads/" + self.base)["object"]["sha"]
         specs = {t["id"]: t for t in self.plan["tasks"]}
         snapshots, unverified = {}, {}
         # Observe ALL workers before any dispatch; a later dictionary entry may already occupy a slot.
@@ -1839,7 +1882,7 @@ class Controller:
         if self.dry:
             return
         specs = {spec["id"]: spec for spec in self.plan.get("tasks", [])}
-        to = self.plan.get("alert_email")
+        to = alert_email(self.plan)
         for task, rec in self.tasks.items():
             done = rec.get("completed")
             if not done or not specs.get(task, {}).get("stage_report") or rec.get("stage_report_sent"):
@@ -1874,7 +1917,7 @@ class Controller:
 
     def alert(self):
         # Never raises: a failed alert is recorded and shown as needs_attention, then retried later.
-        to = self.plan.get("alert_email")
+        to = alert_email(self.plan)
         if not to or self.dry:
             return
         try:
@@ -2032,6 +2075,23 @@ class Controller:
             self.save()
 
 
+def select_remote(plan, state, dry=False):
+    # worker_backend selects who runs new assignments: "cursor" (the default; Cursor's CLI in a GitHub lane,
+    # on the Cursor subscription), "claude-actions" (Claude Code in a GitHub lane) or "cursor-cloud" (Cursor
+    # Cloud Agents, billed to Cursor's separate prepaid balance). Agents already running keep their own
+    # backend until they finish. Every gate after the PR is unchanged.
+    backend = plan.get("worker_backend", "cursor")
+    if backend == "cursor":
+        return ActionsRemote(state, state.resolve().parent, dry, worker="cursor", model=plan.get("cursor_model", "auto"), base=base_branch(plan))
+    if backend == "claude-actions":
+        return ActionsRemote(state, state.resolve().parent, dry, base=base_branch(plan))
+    if backend != "cursor-cloud":
+        raise ValueError("Unknown worker_backend: " + str(backend))
+    if (state / "lane-agents.json").exists():
+        return ActionsRemote(state, state.resolve().parent, dry, new_on_cursor=True, base=base_branch(plan))
+    return Remote()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--plan", required=True)
@@ -2056,6 +2116,9 @@ def main():
             or args.adopt_protection) and not args.operator:
         parser.error("--reconcile-intent, --rehome, --resume, --note, --clear-notes and --adopt-protection require --operator")
     plan = json.loads(Path(args.plan).read_text())
+    to = alert_email(plan)
+    if not to and (not args.dry_run or args.test_alert):
+        raise SystemExit("Set alert_email in the plan or TOGAVSU_ALERT_EMAIL in the environment")
     state = Path(args.state)
     state.mkdir(parents=True, exist_ok=True)
     with open(state / "controller.lock", "w") as lock:
@@ -2064,17 +2127,13 @@ def main():
         except BlockingIOError:
             print("Another controller tick owns the lock")
             return
-        # worker_backend selects who runs assignments; every gate after the PR is unchanged.
-        remote = (ActionsRemote(state, state.resolve().parent, args.dry_run)
-                  if plan.get("worker_backend") == "claude-actions" else Remote())
+        remote = select_remote(plan, state, args.dry_run)
         controller = Controller(remote, plan, state, args.dry_run, Mailer())
         if args.test_alert:
-            if not plan.get("alert_email"):
-                raise SystemExit("Plan has no alert_email")
             if args.dry_run:
-                print("WOULD email a test alert to " + plan["alert_email"], flush=True)
+                print("WOULD email a test alert to " + to, flush=True)
                 return
-            controller.mailer.send(plan["alert_email"], "Togavsu build controller: test alert",
+            controller.mailer.send(to, "Togavsu build controller: test alert",
                 "This is a test of the Togavsu build controller's stall alerts. No action is needed.\n")
         elif args.reconcile_intent:
             controller.reconcile_intent(*args.reconcile_intent, args.operator)

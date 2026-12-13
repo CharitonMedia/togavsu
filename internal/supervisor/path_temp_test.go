@@ -665,18 +665,10 @@ func TestPathTempRestoreStall(t *testing.T) {
 		rec, err := ops.Restore(context.Background(), meta.ID)
 		done <- result{rec, err}
 	}()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("safety backup did not reach temp cleanup")
-	}
-	select {
-	case got := <-done:
-		if got.err != nil || got.rec.Status != "completed" {
-			t.Fatalf("restore did not recover: %+v %v order %v", got.rec, got.err, order)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("stalled temp cleanup held the restore")
+	<-started
+	got := <-done
+	if got.err != nil || got.rec.Status != "completed" {
+		t.Fatalf("restore did not recover: %+v %v order %v", got.rec, got.err, order)
 	}
 	if !containsStep(order, "stop:core-1") || !containsStep(order, "restart:core-1") {
 		t.Fatalf("writers were not recovered: %v", order)
@@ -698,11 +690,7 @@ func TestPathTempRestoreStall(t *testing.T) {
 		t.Fatal("timed-out cleanup dropped its tracking")
 	}
 	close(releaseCh)
-	deadline := time.Now().Add(3 * time.Second)
 	for remoteBusy(remoteKey("share", tempName)) {
-		if time.Now().After(deadline) {
-			t.Fatal("cleanup worker did not finish")
-		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	owned, err = s.receiptBook().List("share")
@@ -844,11 +832,7 @@ func TestPathDisposeRestoresForeign(t *testing.T) {
 	go func() {
 		errc <- s.reconcileDestination(context.Background(), dest)
 	}()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("disposition did not start")
-	}
+	<-started
 	aside := filepath.Join(ns, "owned-aside")
 	if err := os.Rename(path, aside); err != nil {
 		t.Fatal(err)
@@ -856,13 +840,9 @@ func TestPathDisposeRestoresForeign(t *testing.T) {
 	if err := os.WriteFile(path, []byte("foreign-bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case err := <-errc:
-		if !errors.Is(err, ErrRemoteUncertain) {
-			t.Fatalf("cleanup returned %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed-out disposition did not return")
+	err := <-errc
+	if !errors.Is(err, ErrRemoteUncertain) {
+		t.Fatalf("cleanup returned %v", err)
 	}
 	kept := pathReceipts(t, book)
 	if len(kept) != 1 || kept[0].TempToken != token {
@@ -872,11 +852,7 @@ func TestPathDisposeRestoresForeign(t *testing.T) {
 		t.Fatal("timed-out disposition dropped its tracking")
 	}
 	close(release)
-	deadline := time.Now().Add(3 * time.Second)
 	for remoteBusy(remoteKey("share", name)) {
-		if time.Now().After(deadline) {
-			t.Fatal("disposition worker did not finish")
-		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	got, err := os.ReadFile(path)

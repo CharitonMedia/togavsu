@@ -1,9 +1,14 @@
 package domain
 
+import (
+	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
+	"time"
+)
+
 // Named product defaults. Settings and seed read these so the literal lives in one place.
 const (
 	MatterNumberFormat    = "YYYY-NNNN"
-	LawCraftCommit        = "770a8fab12392485c0c2789fb254da7d9296df4d"
+	LawCraftCommit        = "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94"
 	AvailableDatesTitle   = "AVAILABLE DATES FOR HEARING"
 	AvailableDatesPurpose = "one day trial"
 	LabelingModel         = "gpt-6.1-sol"
@@ -12,12 +17,30 @@ const (
 	// MarketplaceAddress is a sentinel until the marketplace task publishes a hostname.
 	// ponytail: sentinel is not a URL. Upgrade path: replace it with the marketplace origin. trigger: marketplace task publishes the service URL.
 	MarketplaceAddress = "togavsu-marketplace"
+	// InvoicesDueSoonDays is the invoices.due_soon module event window (PRD batch 3,
+	// CORE-41): each open invoice due today or in the next 14 days. It is part of the
+	// module event contract, so modules can pick their own reminder days inside it.
+	InvoicesDueSoonDays = 14
+	// NANPNationalDigits is a US or Canadian number without its country code. Phone
+	// lookup (CORE-43) reads a stored number of this length as +1 and the number.
+	NANPNationalDigits = 10
 )
 
 // Registry fallbacks. Practice uses these only when the settings registry is absent.
 // The catalog defaults in the settings package are these same values.
 const (
+	// DocTenderSummaryChars is the most characters a Doc Tender summary may have; it is
+	// read on hover (the PMS's label_acceptable).
+	DocTenderSummaryChars = 600
+	// DocTenderRuleHeadChars is how much of a document's start the category rules read
+	// (the PMS reads the first 300 characters).
+	DocTenderRuleHeadChars = 300
+	// DocTenderLayaTextChars is how much of a document the category model reads: it was
+	// trained on the file name and the first 6,000 characters.
+	DocTenderLayaTextChars      = 6000
 	ConflictScoreMinimum        = 60
+	ConflictAdditionalNamesMax  = 20
+	ConflictNameMaxChars        = 200
 	BillingTimeIncrementMinutes = 6
 	SearchMinChars              = 2
 	SearchHitsAll               = 5
@@ -25,6 +48,45 @@ const (
 	ActivityWindowDays          = 30
 	ActivityPageSize            = 100
 	NotesPageSize               = 25
+	APIMaxPageSize              = 200
+)
+
+// Matter page panels: how many rows each area panel shows, and the calendar window it
+// reads (months back and years ahead of today). Fixed display bounds, not firm settings.
+const (
+	MatterPanelRows        = 25
+	MatterEventsMonthsBack = 3
+	MatterEventsYearsAhead = 1
+	MatterRecentRows       = 6
+	MatterPeopleRows       = 5
+	MatterUpcomingRows     = 5
+	MatterPartyChoices     = 50
+	// MatterFilesCountMax caps the matter page's file count; more shows as "1000+".
+	MatterFilesCountMax = 1000
+)
+
+// Page layouts off home: a page's panels sit in two columns, main and side, on the same
+// 12-column grid as home, one row high each. PanelUnplaced orders a panel the saved
+// layout does not name after the named ones. Fixed geometry, not firm settings.
+const (
+	PanelMainX      = 0
+	PanelMainW      = 8
+	PanelSideX      = 8
+	PanelSideW      = 4
+	PanelHeight     = 1
+	PanelUnplaced   = 10000
+	PanelItemMaxLen = 128
+)
+
+// Time screen bounds that match the PMS. TimersActiveMax is the default of the
+// billing.timers_active_max setting (the PMS allows three); the others are fixed:
+// how many entries the time table shows, newest first, the most hours one entry holds, and
+// the smallest time increment (to the minute).
+const (
+	TimersActiveMax         = 3
+	TimeScreenRowsMax       = 500
+	TimeEntryHoursMax       = 24
+	TimeIncrementMinutesMin = 1
 )
 
 // Fixed API bounds, not firm settings: the contract's Idempotency-Key maxLength, and the
@@ -32,6 +94,36 @@ const (
 const (
 	IdempotencyKeyMaxChars = 200
 	KeyHintMinChars        = 8
+)
+
+// Module API update bounds (CORE-03 to CORE-07). Contract ceilings, not firm settings.
+const (
+	NotificationTitleMaxChars = 200
+	ModuleMailSubjectMaxChars = 200
+	ModuleMailTextMaxChars    = 20000
+	ModuleMailRecipientMax    = 20
+	ModuleSecretMaxPerModule  = 512
+	ModuleSecretMaxBytes      = 16 << 10
+	DirectoryIDsMax           = 100
+	SidebarDefaultOrder       = 1000
+	InboundWebhookMaxBytes    = 1048576
+	InboundWebhookRatePerMin  = 120
+	PublicPageMaxBytes        = 10 << 20
+	PublicPageRatePerMin      = 60
+	ContractCallMaxBytes      = 25 << 20
+	// ProcessorReferenceMaxChars is the fixed processor.payment.v1 wire bound.
+	ProcessorReferenceMaxChars = 200
+	StaffBannerDefaultHeight   = 48
+	// CalendarVideoMeetingIDMaxChars is the published calendar video provider meeting ID bound.
+	CalendarVideoMeetingIDMaxChars = 200
+	// FormsMaxRepeatingIndex is the highest accepted repeating-row index (0..N) in
+	// pkg/modulekit/forms ParseFormAnswers (CORE-33); larger forged indices are ignored.
+	FormsMaxRepeatingIndex     = 99
+	ClientAccessDaysAfterClose = 14
+	MailMatchListMax           = 50
+	ArchiveZipPathMaxBytes     = 255
+	ModuleDeviceUnusedDays     = 90
+	TempPasswordBytes          = 18
 )
 
 // DocCategory is one default filing category.
@@ -50,7 +142,7 @@ func (DocCategory) TableName() string { return "doc_categories" }
 func DefaultDocCategories() []DocCategory {
 	return []DocCategory{
 		{Name: "court_filing", Description: "Pleading, motion, petition, order, judgment, exhibit, or a party's notice of hearing", Tier: "high", Folder: "Pleadings", Active: true},
-		{Name: "court_notice", Description: "Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link", Tier: "high", Folder: "Pleadings", Active: true},
+		{Name: "court_notice", Description: "Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link", Tier: "high", Folder: "Pleadings", Active: true},
 		{Name: "discovery", Description: "Interrogatories, requests for production or admission, responses, depositions", Tier: "high", Folder: "Discovery", Active: true},
 		{Name: "correspondence", Description: "Letter or email to or from the client, counsel or a third party, including plea offers", Tier: "standard", Folder: "Correspondence", Active: true},
 		{Name: "agency_notice", Description: "Letter from a government agency, such as child support, IRS, DOR, Children's Division or MSPD", Tier: "high", Folder: "Correspondence", Active: true},
@@ -87,12 +179,14 @@ func DefaultMarkers() []string {
 	return []string{"Pro bono", "Zero fee", "Also asked about"}
 }
 
-// DefaultRetrySchedule is six attempts: two immediately, then 15 minutes, 2 hours, 12 hours, and 24 hours.
-const DefaultRetrySchedule = `["0s","0s","15m0s","2h0m0s","12h0m0s","24h0m0s"]`
+// DefaultRetrySchedule is the wait before each attempt of one Doc Tender unit: the
+// first try at once, the second after 1 minute, the third after 10 minutes, and the
+// last, on the fallback model, after 1 hour.
+const DefaultRetrySchedule = `["0s","1m0s","10m0s","1h0m0s"]`
 
 // DefaultNotificationPrefs is the firm channel grid: every kind in-app, and email for the named kinds.
 // The trust-flag email cannot be turned off.
-const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","update_failure","module_alert"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","replenishment","matter_assignment","update_failure","module_alert"]}`
+const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","replenishment","matter_assignment","update_failure","module_alert","module_egress_denied"]}`
 
 // HighTierCategories are the categories that need two agreeing models.
 func HighTierCategories() []string {
@@ -101,3 +195,90 @@ func HighTierCategories() []string {
 		"police_criminal", "estate_planning", "contracts_agreements",
 	}
 }
+
+// LawPay PMS diagnostic field limits.
+const (
+	PaymentErrorCodeMaxChars    = 16
+	PaymentErrorMessageMaxChars = 2000
+	PaymentErrorContextMaxChars = 1000
+	LawPayErrorCodeChars        = 10
+	LawPayChargeStatusChars     = 8
+)
+
+// Module network protocol bounds and defaults.
+const (
+	ModuleNetworkMaxEntries  = 32
+	ModuleNetworkDefaultPort = 443
+	ModuleNetworkMaxPort     = 65535
+	DNSLabelMaxBytes         = 63
+	DNSNameMaxBytes          = 253
+)
+
+const ModuleHTTPPort = 80
+
+// ModuleEgressProxyPort is the fixed container protocol used by core and supervisor.
+const ModuleEgressProxyPort = moduleproxy.Port
+
+// ModuleCallerRebuildInterval bounds Docker DNS rebuilds after a miss or failure.
+// Cached identities are still checked on every request before policy is applied.
+const ModuleCallerRebuildInterval = 5 * time.Second
+
+// ModuleCoreAlias exists only on the modules Docker network, for listener binding.
+const ModuleCoreAlias = moduleproxy.CoreAlias
+
+// Mail protocol ports supported by setting-based module egress, not firm tunables.
+const (
+	ModuleSMTPPort           = 25
+	ModuleSMTPSPort          = 465
+	ModuleSMTPSubmissionPort = 587
+	ModuleIMAPPort           = 143
+	ModuleIMAPSPort          = 993
+)
+
+// Values of mail.smtp_security, how system mail is encrypted. MailSecurityAuto picks
+// implicit TLS on ModuleSMTPSPort (465) and STARTTLS on any other port.
+const (
+	MailSecurityAuto        = "auto"
+	MailSecuritySTARTTLS    = "starttls"
+	MailSecurityImplicitTLS = "implicit_tls"
+)
+
+// ModuleDataDirMaxLen is the longest path a module may name as container.data_dir.
+const ModuleDataDirMaxLen = 200
+
+// Restore-file lock polling is an internal cancellation granularity, not a firm setting.
+const RestoreFileLockPoll = 25 * time.Millisecond
+
+// RestoreAuditRetryLimit bounds background retries of an incomplete audit replay.
+const RestoreAuditRetryLimit = time.Minute
+
+// RestoreAuditStartupLimit limits the first replay attempt before serving.
+const RestoreAuditStartupLimit = 3 * time.Second
+
+// RestoreReservationCleanupTimeout bounds best-effort cleanup during shutdown.
+const RestoreReservationCleanupTimeout = 2 * time.Second
+
+// SavedAnswerTTL limits how long a session's sensitive POST response is kept in
+// memory. SavedAnswerBackTTL limits its body-free navigation tombstone. These
+// are fixed security/lifecycle bounds, not firm-configurable retention policy.
+const (
+	SavedAnswerTTL     = 2 * time.Minute
+	SavedAnswerBackTTL = time.Hour
+	SavedAnswerEntries = 1024 // fixed upper bound on retained navigation and response records
+)
+
+// CarryoverRecheckLimit bounds database reads while Core is stopped for bring-back.
+const CarryoverRecheckLimit = 15 * time.Second
+
+// CarryoverStartupLimit bounds Core's wait for Supervisor recovery.
+const CarryoverStartupLimit = time.Minute
+
+// CarryoverWriteLimit bounds the write phase while Core is stopped.
+const CarryoverWriteLimit = 2 * time.Minute
+
+// CarryoverWriteLockLimit makes blocked database checks fail before the write deadline.
+const CarryoverWriteLockLimit = 15 * time.Second
+
+// ModuleSnapshotLock is the Postgres advisory lock shared by module decision writers
+// and taken exclusively by the supervisor through backup snapshot export.
+const ModuleSnapshotLock int64 = 6242911242958205267

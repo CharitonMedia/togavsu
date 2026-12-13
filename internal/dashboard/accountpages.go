@@ -13,6 +13,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -54,6 +55,8 @@ func (h *Handler) accountRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /me/picture/remove", h.form(h.pictureRemovePost))
 	m.HandleFunc("GET /ui/pictures/{user_id}", h.picture)
 	m.HandleFunc("POST /me/password", h.form(h.passwordPost))
+	m.HandleFunc("POST /me/email-change", h.form(h.emailChangePost))
+	m.HandleFunc("POST /me/email-change/confirm", h.form(h.emailConfirmPost))
 	m.HandleFunc("POST /me/totp/reset", h.screen(h.totpResetPost))
 	m.HandleFunc("POST /me/totp/reset/confirm", h.screen(h.totpConfirmPost))
 	m.HandleFunc("POST /me/recovery-codes", h.screen(h.recoveryPost))
@@ -71,7 +74,7 @@ func (h *Handler) accounts() (*Accounts, error) {
 // redirectErr sends a screen-rendering POST back to back with the error's message.
 func redirectErr(w http.ResponseWriter, r *http.Request, back string, err error) (string, string, any, error) {
 	var api *domain.APIError
-	msg := "Something went wrong. Try again."
+	msg := "Togavsu hit an unexpected error. Try again. If it keeps happening, tell an admin. On a wider screen you can also send a report with Report a problem near the bottom of the sidebar; if the sidebar is collapsed, click the menu button first."
 	if errors.As(err, &api) {
 		msg = api.Message
 	}
@@ -91,7 +94,7 @@ func optional(r *http.Request, key string) *string {
 // with roles_sent, so an edit that clears every box is refused rather than ignored.
 func userForm(r *http.Request) (UserInput, error) {
 	if err := r.ParseForm(); err != nil {
-		return UserInput{}, domain.Invalid("body", "the form could not be read")
+		return UserInput{}, domain.Invalid("body", "the form couldn't be read; reload the page and try again")
 	}
 	in := UserInput{Name: optional(r, "name"), Email: optional(r, "email"), Password: r.PostForm.Get("password"),
 		BarNumber: optional(r, "bar_number"), BarState: optional(r, "bar_state"), Phone: optional(r, "phone")}
@@ -150,7 +153,7 @@ func (h *Handler) createUserPost(r *http.Request, p domain.Principal) (string, s
 	if err != nil {
 		return back, "", err
 	}
-	return "/admin/users/" + string(u.ID), "Added " + u.Name + ". They set up two-factor at their first sign-in.", nil
+	return "/admin/users/" + string(u.ID), "Added " + u.Name + ". Two-factor stays optional for them unless the Security tab requires it for one of their roles.", nil
 }
 
 type userPageView struct {
@@ -159,6 +162,9 @@ type userPageView struct {
 	Walls    []WallRow
 	Self     bool
 	RateText string
+	// Layout is the viewer's arrangement of the page's panels (admin_layout.go).
+	Layout pagelayout.Arrangement
+	csrf   string
 }
 
 func (h *Handler) userPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
@@ -176,6 +182,12 @@ func (h *Handler) userPage(w http.ResponseWriter, r *http.Request, p domain.Prin
 		return "", "", nil, err
 	}
 	v := userPageView{Row: row, Roles: AllRoles, Walls: walls, Self: id == p.UserID, RateText: dollars(int64(row.User.DefaultHourlyRateCents))}
+	if v.Layout, err = h.arrangeAdmin(r, p, pagelayout.AdminUserLayout(), "", "/admin/users/"+string(id), nil); err != nil {
+		return "", "", nil, err
+	}
+	if h.CSRF != nil {
+		v.csrf = h.CSRF(r)
+	}
 	return "admin_user.html", "Administrative · " + row.User.Name, v, nil
 }
 
@@ -256,7 +268,7 @@ func (h *Handler) adminIssueTokenPost(w http.ResponseWriter, r *http.Request, p 
 		return redirectErr(w, r, back, err)
 	}
 	if err := r.ParseForm(); err != nil {
-		return redirectErr(w, r, back, domain.Invalid("body", "the form could not be read"))
+		return redirectErr(w, r, back, domain.Invalid("body", "the form couldn't be read; reload the page and try again"))
 	}
 	scopes := r.PostForm["scopes"]
 	if len(scopes) > fixed.TokenScopesMax {
@@ -336,7 +348,7 @@ func (h *Handler) profilePost(r *http.Request, p domain.Principal) (string, stri
 		return back, "", err
 	}
 	if err := r.ParseForm(); err != nil {
-		return back, "", domain.Invalid("body", "the form could not be read")
+		return back, "", domain.Invalid("body", "the form couldn't be read; reload the page and try again")
 	}
 	if _, err := a.UpdateMe(r.Context(), p, optional(r, "name"), optional(r, "phone"), optional(r, "initials")); err != nil {
 		return back, "", err
@@ -425,6 +437,32 @@ func (h *Handler) passwordPost(r *http.Request, p domain.Principal) (string, str
 	return back, "Changed your password. Your other sessions were signed out.", nil
 }
 
+func (h *Handler) emailChangePost(r *http.Request, p domain.Principal) (string, string, error) {
+	back := "/me/profile"
+	a, err := h.accounts()
+	if err != nil {
+		return back, "", err
+	}
+	email, err := a.RequestEmailChange(r.Context(), p, r.FormValue("email"), r.FormValue("current_password"))
+	if err != nil {
+		return back, "", err
+	}
+	return back, "Sent a token to " + email + ". Paste it under Change email to finish. Your email stays the same until then.", nil
+}
+
+func (h *Handler) emailConfirmPost(r *http.Request, p domain.Principal) (string, string, error) {
+	back := "/me/profile"
+	a, err := h.accounts()
+	if err != nil {
+		return back, "", err
+	}
+	email, err := a.ConfirmEmailChange(r.Context(), p, r.FormValue("token"))
+	if err != nil {
+		return back, "", err
+	}
+	return back, "Changed your email to " + email + ". Use it the next time you sign in.", nil
+}
+
 func (h *Handler) totpResetPost(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
 	back := "/me/profile"
 	a, err := h.accounts()
@@ -491,7 +529,7 @@ func (h *Handler) myIssueTokenPost(w http.ResponseWriter, r *http.Request, p dom
 		return redirectErr(w, r, back, err)
 	}
 	if err := r.ParseForm(); err != nil {
-		return redirectErr(w, r, back, domain.Invalid("body", "the form could not be read"))
+		return redirectErr(w, r, back, domain.Invalid("body", "the form couldn't be read; reload the page and try again"))
 	}
 	scopes := r.PostForm["scopes"]
 	if len(scopes) > fixed.TokenScopesMax {

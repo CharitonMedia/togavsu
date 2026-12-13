@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -69,15 +70,35 @@ func testDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fileMigrations, err := files.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dtMigrations, err := Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ValidateMigrationVersions(fileMigrations); err != nil {
+		t.Fatal(err)
+	}
+	ms = append(ms, fileMigrations...)
+	ms = append(ms, dtMigrations...)
+	// Apply the same migrations as one ordered set, including later embedded core updates.
+	for _, name := range []string{"1302_library_files.sql", "1550_event_module.sql", "1801_matter_intake.sql"} {
+		raw, err := os.ReadFile("../core/migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release, err := db.LoadFS(fstest.MapFS{name: {Data: raw}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms = append(ms, release...)
+	}
 	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
 		t.Fatal(err)
 	}
-	if err := files.Migrate(ctx, plain); err != nil {
-		t.Fatalf("files migrations: %v", err)
-	}
-	if err := Migrate(ctx, plain); err != nil {
-		t.Fatalf("doc tender migrations: %v", err)
-	}
+
 	_ = plain.Close()
 	pool, err := db.OpenPostgres(u.String(), "core")
 	if err != nil {
@@ -239,6 +260,7 @@ type env struct {
 	// proposes); Doc Tender reads them through the overlay.
 	extra  map[string]string
 	ai     *fakeAI
+	laya   *fakeLaya
 	router *Router
 
 	admin, attorney, staff, outsider, system domain.Principal
@@ -356,6 +378,8 @@ VALUES (?,?,?,?,?,?,?,?,'',?,'','','','','','','hourly',0,0,?)`, m, at, at, sys,
 	e.set("ai.primary_strong_model", "gpt-test-strong")
 	e.set("ai.primary_fast_model", "gpt-test-fast")
 	e.set("ai.speech_to_text_model", "whisper-test")
+	e.laya = newFakeLaya(t)
+	e.set("doctender.laya_url", e.laya.srv.URL)
 	e.router = &Router{Settings: reg, BaseURLs: map[string]string{ProviderOpenAI: e.ai.srv.URL, ProviderAnthropic: e.ai.srv.URL}}
 	e.extra = map[string]string{}
 	e.deps = Deps{Pool: pool, Files: e.files, Settings: overlay{reg: reg, extra: e.extra}, Models: e.router, Matters: e.dir, Walls: e.dir, Mail: e.mail, Notify: e.notes, Audit: aud,

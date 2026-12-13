@@ -113,7 +113,7 @@ def main():
                 raise RuntimeError("Uncertain submission belongs to another revision; reconcile before relaunch")
             save(STATE/"agents.json",records)
             prompt = (
-                "Implement Togavsu assignment " + task["id"] + ". Read AGENTS.md, the full togavsu-core-prd.md, "
+                "Implement Togavsu assignment " + task["id"] + ". Read docs/build/AGENTS.md, the full togavsu-core-prd.md, "
                 "docs/build/WORKFLOW.md and your task in docs/build/tasks.json. "
                 "Work only inside this Cursor-hosted VM on your own branch. No client data or production access. "
                 "Owned paths: " + ", ".join(task["owned_paths"]) + ". "

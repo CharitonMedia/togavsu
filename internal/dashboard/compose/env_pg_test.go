@@ -26,6 +26,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 // These tests need TOGAVSU_TEST_DATABASE_URL (a superuser on a disposable Postgres 17).
@@ -55,8 +56,7 @@ func appRoleDSN(t *testing.T) string {
 		`DROP DATABASE IF EXISTS ` + name,
 		`DROP ROLE IF EXISTS ` + role,
 		`CREATE ROLE ` + role + ` LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '` + password + `'`,
-		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'togavsu_audit_writer') THEN
-		   CREATE ROLE togavsu_audit_writer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END $$`,
+		testkit.SharedRoleSQL("togavsu_audit_writer"),
 		`GRANT togavsu_audit_writer TO ` + role + ` WITH ADMIN OPTION`,
 		`CREATE DATABASE ` + name + ` OWNER ` + role,
 	} {
@@ -242,6 +242,7 @@ type env struct {
 	t                         *testing.T
 	dsn, dataDir              string
 	opt                       Options
+	cfg                       func(*core.Config)
 	recovery                  map[string][]string
 	app                       *core.App
 	ui                        *UI
@@ -258,7 +259,14 @@ func newEnv(t *testing.T) *env {
 // newEnvWith mounts the ui with opt over a running core.
 func newEnvWith(t *testing.T, opt Options) *env {
 	t.Helper()
-	e := &env{t: t, dsn: appRoleDSN(t), dataDir: t.TempDir(), opt: opt, recovery: map[string][]string{}}
+	return newEnvConfig(t, opt, nil)
+}
+
+// newEnvConfig is newEnvWith with cfg applied to the core's config each time the core
+// opens, such as a fake supervisor's address.
+func newEnvConfig(t *testing.T, opt Options, cfg func(*core.Config)) *env {
+	t.Helper()
+	e := &env{t: t, dsn: appRoleDSN(t), dataDir: t.TempDir(), opt: opt, cfg: cfg, recovery: map[string][]string{}}
 	e.open()
 	t.Cleanup(e.shut)
 	e.admin = e.firstRun()
@@ -276,7 +284,11 @@ func (e *env) open() {
 	t := e.t
 	t.Helper()
 	ctx := context.Background()
-	app, err := core.Open(ctx, core.Config{DatabaseURL: e.dsn, Key: testKey, Domain: "firm.example", MailEvery: -1, DataDir: e.dataDir})
+	cfg := core.Config{SetupLog: testkit.SetupLog(t), DatabaseURL: e.dsn, Key: testKey, Domain: "firm.example", MailEvery: -1, DataDir: e.dataDir}
+	if e.cfg != nil {
+		e.cfg(&cfg)
+	}
+	app, err := core.Open(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +332,7 @@ func (e *env) firstRun() *client {
 	t := e.t
 	admin := newClient(t, e.srv.URL)
 	admin.must(http.StatusCreated, "POST", "/api/v1/setup", map[string]string{
-		"firm_name": "Synthetic Firm LLP", "time_zone": "America/Chicago", "admin_name": "Avery Admin",
+		"setup_code": testkit.SetupCode(t), "firm_name": "Synthetic Firm LLP", "time_zone": "America/Chicago", "admin_name": "Avery Admin",
 		"admin_email": "avery@firm.example", "password": adminPassword, "backup_passphrase": "synthetic-backup-passphrase",
 	})
 	// Two-factor is optional by default. These UI tests cover the firm that requires it for

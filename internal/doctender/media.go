@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // imagesToPDF writes one page per photo, in order, each page the photo's size. JPEG
@@ -533,4 +534,215 @@ func checkPixels(raw []byte) error {
 		return fmt.Errorf("%w: %d by %d pixels", errDecodeLimit, cfg.Width, cfg.Height)
 	}
 	return nil
+}
+
+// ---- EXIF: a photo's own date, camera and location ----
+
+// exifFacts is what a photo's EXIF data says about it, in plain words.
+type exifFacts struct {
+	Taken  string // YYYY-MM-DD HH:MM:SS, as the camera recorded it
+	Camera string // make and model
+	Place  string // decimal latitude, longitude
+}
+
+// line names the facts for a description, or "" when there are none.
+func (x exifFacts) line() string {
+	var parts []string
+	if x.Taken != "" {
+		parts = append(parts, "Taken "+x.Taken+".")
+	}
+	if x.Camera != "" {
+		parts = append(parts, "Camera: "+x.Camera+".")
+	}
+	if x.Place != "" {
+		parts = append(parts, "Location: "+x.Place+".")
+	}
+	return strings.Join(parts, " ")
+}
+
+// TIFF and EXIF facts (TIFF 6.0, EXIF 2.3): tag numbers, field types and markers.
+const (
+	exifTagMake      = uint16(zero) + 0x010F
+	exifTagModel     = uint16(zero) + 0x0110
+	exifTagDateTime  = uint16(zero) + 0x0132
+	exifTagExifIFD   = uint16(zero) + 0x8769
+	exifTagGPSIFD    = uint16(zero) + 0x8825
+	exifTagOriginal  = uint16(zero) + 0x9003
+	exifTagLatRef    = uint16(zero) + 1
+	exifTagLat       = uint16(zero) + 2
+	exifTagLongRef   = uint16(zero) + 3
+	exifTagLong      = uint16(zero) + 4
+	exifTypeASCII    = uint16(zero) + 2
+	exifTypeShort    = uint16(zero) + 3
+	exifTypeLong     = uint16(zero) + 4
+	exifTypeRational = uint16(zero) + 5
+	exifEntrySize    = zero + 12
+	exifMaxEntries   = zero + 512
+	jpegMarker       = byte(zero) + 0xFF
+	jpegAPP1         = byte(zero) + 0xE1
+	jpegSOS          = byte(zero) + 0xDA
+	minutesPerDegree = float64(zero) + 60
+)
+
+var exifHeader = []byte("Exif\x00\x00")
+
+// readEXIF reads a JPEG's or TIFF's EXIF date, camera and GPS position. A photo with
+// none, or with EXIF this reader can't follow, gives empty facts; it is never an error.
+func readEXIF(data []byte) exifFacts {
+	tiff := data
+	if !bytes.HasPrefix(data, []byte("II*\x00")) && !bytes.HasPrefix(data, []byte("MM\x00*")) {
+		tiff = jpegEXIF(data)
+	}
+	if len(tiff) < eight {
+		return exifFacts{}
+	}
+	var bo binary.ByteOrder
+	switch string(tiff[:two]) {
+	case "II":
+		bo = binary.LittleEndian
+	case "MM":
+		bo = binary.BigEndian
+	default:
+		return exifFacts{}
+	}
+	ifd0 := readIFD(tiff, bo, int(bo.Uint32(tiff[four:])))
+	var x exifFacts
+	mk, model := strings.TrimSpace(ifdText(tiff, bo, ifd0[exifTagMake])), strings.TrimSpace(ifdText(tiff, bo, ifd0[exifTagModel]))
+	if model != "" && mk != "" && strings.HasPrefix(strings.ToLower(model), strings.ToLower(mk)) {
+		mk = ""
+	}
+	x.Camera = strings.TrimSpace(mk + " " + model)
+	taken := ifdText(tiff, bo, ifd0[exifTagDateTime])
+	if e, ok := ifd0[exifTagExifIFD]; ok {
+		if orig := ifdText(tiff, bo, readIFD(tiff, bo, int(e.value))[exifTagOriginal]); orig != "" {
+			taken = orig
+		}
+	}
+	x.Taken = exifDate(taken)
+	if g, ok := ifd0[exifTagGPSIFD]; ok {
+		gps := readIFD(tiff, bo, int(g.value))
+		lat, okLat := gpsDegrees(tiff, bo, gps[exifTagLat])
+		long, okLong := gpsDegrees(tiff, bo, gps[exifTagLong])
+		if okLat && okLong {
+			if strings.HasPrefix(ifdText(tiff, bo, gps[exifTagLatRef]), "S") {
+				lat = -lat
+			}
+			if strings.HasPrefix(ifdText(tiff, bo, gps[exifTagLongRef]), "W") {
+				long = -long
+			}
+			x.Place = fmt.Sprintf("%.5f, %.5f", lat, long)
+		}
+	}
+	return x
+}
+
+// jpegEXIF finds a JPEG's APP1 Exif segment and returns its TIFF bytes.
+func jpegEXIF(data []byte) []byte {
+	if len(data) < four || data[zero] != jpegMarker || data[one] == jpegMarker {
+		return nil
+	}
+	for at := two; at+four <= len(data); {
+		if data[at] != jpegMarker {
+			return nil
+		}
+		marker := data[at+one]
+		if marker == jpegSOS {
+			return nil
+		}
+		n := int(binary.BigEndian.Uint16(data[at+two:]))
+		if n < two || at+two+n > len(data) {
+			return nil
+		}
+		body := data[at+four : at+two+n]
+		if marker == jpegAPP1 && bytes.HasPrefix(body, exifHeader) {
+			return body[len(exifHeader):]
+		}
+		at += two + n
+	}
+	return nil
+}
+
+type ifdEntry struct {
+	kind  uint16
+	count uint32
+	value uint32 // the value itself when it fits in four bytes, else its offset
+	at    int    // where the four value bytes are
+}
+
+// readIFD reads one image file directory's entries by tag.
+func readIFD(tiff []byte, bo binary.ByteOrder, off int) map[uint16]ifdEntry {
+	out := map[uint16]ifdEntry{}
+	if off < eight || off+two > len(tiff) {
+		return out
+	}
+	n := min(int(bo.Uint16(tiff[off:])), exifMaxEntries)
+	for k := zero; k < n; k++ {
+		e := off + two + k*exifEntrySize
+		if e+exifEntrySize > len(tiff) {
+			break
+		}
+		out[bo.Uint16(tiff[e:])] = ifdEntry{kind: bo.Uint16(tiff[e+two:]), count: bo.Uint32(tiff[e+four:]), value: bo.Uint32(tiff[e+eight:]), at: e + eight}
+	}
+	return out
+}
+
+// ifdBytes is an entry's value bytes, inline or at its offset.
+func ifdBytes(tiff []byte, e ifdEntry, size int) []byte {
+	total := int(e.count) * size
+	if total <= zero || total > len(tiff) {
+		return nil
+	}
+	start := e.at
+	if total > four {
+		start = int(e.value)
+	}
+	if start < zero || start+total > len(tiff) {
+		return nil
+	}
+	return tiff[start : start+total]
+}
+
+func ifdText(tiff []byte, _ binary.ByteOrder, e ifdEntry) string {
+	if e.kind != exifTypeASCII {
+		return ""
+	}
+	b := ifdBytes(tiff, e, one)
+	if k := bytes.IndexByte(b, byte(zero)); k >= zero {
+		b = b[:k]
+	}
+	if !utf8.Valid(b) {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// gpsDegrees reads a GPS latitude or longitude: three rationals, degrees, minutes and
+// seconds.
+func gpsDegrees(tiff []byte, bo binary.ByteOrder, e ifdEntry) (float64, bool) {
+	if e.kind != exifTypeRational || e.count != uint32(three) {
+		return float64(zero), false
+	}
+	b := ifdBytes(tiff, e, eight)
+	if b == nil {
+		return float64(zero), false
+	}
+	var v [3]float64
+	for k := range v {
+		num, den := bo.Uint32(b[k*eight:]), bo.Uint32(b[k*eight+four:])
+		if den == uint32(zero) {
+			return float64(zero), false
+		}
+		v[k] = float64(num) / float64(den)
+	}
+	return v[zero] + v[one]/minutesPerDegree + v[two]/(minutesPerDegree*minutesPerDegree), true
+}
+
+// exifDate turns EXIF's "2026:10:01 14:03:22" into "2026-10-01 14:03:22"; anything
+// that is not a date is dropped.
+func exifDate(s string) string {
+	t, err := time.Parse("2006:01:02 15:04:05", strings.TrimSpace(s))
+	if err != nil {
+		return ""
+	}
+	return t.Format(time.DateTime)
 }

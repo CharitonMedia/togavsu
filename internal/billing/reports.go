@@ -85,7 +85,7 @@ func (s *Service) reportGate(ctx context.Context, p domain.Principal, f ReportFi
 		}
 	}
 	if f.FromDate != "" && f.ToDate != "" && f.FromDate > f.ToDate {
-		return nil, domain.Invalid("from_date", "must be on or before to_date")
+		return nil, domain.Invalid("from_date", "The From date must be on or before the To date.")
 	}
 	if !f.MatterID.IsZero() {
 		if err := s.readBilling(ctx, p, f.MatterID); err != nil {
@@ -657,6 +657,9 @@ func (s *Service) PaymentsReport(ctx context.Context, p domain.Principal, f Repo
 	r := Report{Report: "payments-received", Columns: []string{"payment_id", "received_on", "matter_id", "matter_number", "contact", "method", "destination", "reference_number", "invoice_number", "amount_cents"}, Rows: []map[string]any{}}
 	for _, pay := range pays {
 		if pay.Status != PayCompleted || !inRange(pay.ReceivedOn, f.FromDate, f.ToDate) {
+			continue
+		}
+		if pay.MatterID.IsZero() && s.allowPayment(ctx, p, domain.ActionRead, pay) != nil {
 			continue
 		}
 		if vis, err := ok(pay.MatterID); err != nil {

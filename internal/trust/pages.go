@@ -4,17 +4,17 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"html"
 	"html/template"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // csrfCookie is the practice double-submit cookie; the core checks the form field.
@@ -24,14 +24,15 @@ const csrfCookie = "togavsu_practice_csrf"
 // balances and replenishment.
 var trustTabs = []struct{ Path, Label string }{
 	{"/trust/ledger", "Ledger"}, {"/trust/balances", "Balances"}, {"/trust/replenishment", "Replenishment"},
-	{"/trust/flags", "Flags"}, {"/trust/reconciliation", "Reconciliation"}, {"/trust/notifications", "Trust notifications"},
+	{"/trust/flags", "Flags"}, {"/trust/reconciliation", "Reconciliation"}, {"/trust/bank", "Bank statements"}, {"/trust/notifications", "Trust notifications"},
 }
 
 var funcs = template.FuncMap{
 	"tabs":      func() []struct{ Path, Label string } { return trustTabs },
 	"on":        func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
 	"money":     func(c int64) string { return domain.Cents(c).String() },
-	"date":      func(t time.Time) string { return t.UTC().Format("2006-01-02") },
+	"date":      dateIn,
+	"methods":   func() []string { return []string{"check", "ach", "card", "cash", "internal_transfer", "other"} },
 	"label":     func(m map[string]string, k any) string { return m[fmt.Sprint(k)] },
 	"flagLabel": func(m map[string]string, id domain.ID) string { return m["flag:"+string(id)] },
 	"feeLabel": func(s string) string {
@@ -53,9 +54,15 @@ var funcs = template.FuncMap{
 	},
 }
 
-// Matters lists matters for the page pickers. practice.Memory and Durable satisfy it.
-type Matters interface {
-	Matters() []domain.Matter
+// dateIn is t's date in loc, the firm's time zone. Nil is UTC.
+func dateIn(t time.Time, loc *time.Location) string {
+	return t.In(zoneOr(loc)).Format("2006-01-02")
+}
+
+// MatterLister lists the matters p can pick, walls checked by practice. *practice.Service
+// satisfies it.
+type MatterLister interface {
+	PickerMatters(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
 }
 
 type matterOption struct {
@@ -71,11 +78,11 @@ type view struct {
 	Unread                     int
 	CanWithdraw, CanDeposit    bool
 	Accounts                   []Account
-	Matters                    []matterOption
-	// MatterOptions is Matters as <option> elements, built once (AC-017: 20,000 matters).
-	MatterOptions template.HTML
-	Matter        matterOption
-	Entries       []Entry
+	// Matters feeds the posting form's matter picker. Lists that couldn't be read stay
+	// empty, and the picker is a matter id box.
+	Matters practice.MatterLists
+	Matter  matterOption
+	Entries []Entry
 	// OlderEntries and MoreBalances link the ledger and balances screens' next pages.
 	OlderEntries, MoreBalances string
 	Balances                   []map[string]string
@@ -88,7 +95,28 @@ type view struct {
 	Evergreen                  string
 	MatterBalance              int64
 	Today, Status              string
-	Labels                     map[string]string
+	// Zone is the firm's time zone; dates show in it. Nil is UTC.
+	Zone          *time.Location
+	Labels        map[string]string
+	ReportAccount domain.ID
+	ReportCSV     string
+	// Layout is the viewer's arrangement of the screen's panels and its setup bar.
+	Layout pagelayout.Arrangement
+	// Bank is the Bank statements screens' content; Prefill fills the ledger's new-entry
+	// form from a bank line.
+	Bank    *bankView
+	Prefill entryPrefill
+	// Signoff is the reconciliation page; SignStates labels the history's sign-offs.
+	Signoff    *signoffScreen
+	SignStates map[domain.ID]string
+}
+
+func reportCSV(name string, account domain.ID) string {
+	query := url.Values{"format": {"csv"}}
+	if !account.IsZero() {
+		query.Set("trust_account_id", string(account))
+	}
+	return "/api/v1/reports/" + name + "?" + query.Encode()
 }
 
 func (h *Handler) pageRoutes(mux *http.ServeMux) {
@@ -124,7 +152,8 @@ func (h *Handler) base(w http.ResponseWriter, r *http.Request, title string) (do
 		h.fail(w, r, err)
 		return p, nil, false
 	}
-	v := &view{Title: title, Path: r.URL.Path, Notice: r.URL.Query().Get("notice"), Error: r.URL.Query().Get("error"), Today: h.Svc.now().Format("2006-01-02"), Labels: map[string]string{}}
+	zone := h.Svc.zone(r.Context())
+	v := &view{Title: title, Path: r.URL.Path, Notice: r.URL.Query().Get("notice"), Error: r.URL.Query().Get("error"), Today: dateIn(h.Svc.now(), zone), Labels: map[string]string{}, Zone: zone}
 	if c, err := r.Cookie(csrfCookie); err == nil {
 		v.CSRF = c.Value
 	}
@@ -136,9 +165,12 @@ func (h *Handler) base(w http.ResponseWriter, r *http.Request, title string) (do
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	status := http.StatusInternalServerError
-	msg := "Something went wrong."
+	msg := "This page didn't load because of a server error. Reload it; if it still fails, tell your admin."
 	if api, ok := err.(*domain.APIError); ok {
 		status, msg = api.HTTPStatus(), api.Message
+		if api.Code == "csrf_required" {
+			msg = "Togavsu couldn't verify this form. Reload the page and submit it again."
+		}
 	}
 	h.write(w, r, status, "error.html", &view{Title: "Trust", Path: r.URL.Path, Error: msg})
 }
@@ -151,7 +183,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, v 
 func (h *Handler) write(w http.ResponseWriter, r *http.Request, status int, name string, v *view) {
 	var buf bytes.Buffer
 	if err := h.Templates.ExecuteTemplate(&buf, name, v); err != nil {
-		http.Error(w, "template error", http.StatusInternalServerError)
+		http.Error(w, "This page didn't load because of a server error. Reload it; if it still fails, tell your admin.", http.StatusInternalServerError)
 		return
 	}
 	frame.Write(w, r, frame.Page{Title: v.Title, Area: "trust", Body: template.HTML(buf.String()), Status: status, Notice: v.Notice, Error: v.Error})
@@ -162,7 +194,7 @@ func back(w http.ResponseWriter, r *http.Request, to string, err error, notice s
 	u, _ := url.Parse(to)
 	q := u.Query()
 	if err != nil {
-		msg := "The change was not saved."
+		msg := "The change wasn't saved because of a server error. Try again; if it still fails, tell your admin."
 		if api, ok := err.(*domain.APIError); ok {
 			msg = api.Message
 		}
@@ -174,36 +206,15 @@ func back(w http.ResponseWriter, r *http.Request, to string, err error, notice s
 	http.Redirect(w, r, u.String(), http.StatusSeeOther)
 }
 
-// matterOptions lists matters the caller may see, by label, for the posting picker.
-func (h *Handler) matterOptions(ctx context.Context, p domain.Principal) []matterOption {
-	src, ok := h.Svc.practice.(Matters)
-	if !ok {
-		return nil
+// pickers loads the matter picker lists for p. When Matters is unset or can't list them,
+// the lists stay empty and the picker is a typed matter id box.
+func (h *Handler) pickers(ctx context.Context, p domain.Principal, v *view) {
+	if h.Matters == nil {
+		return
 	}
-	rd := &readable{s: h.Svc, who: p, seen: map[domain.ID]bool{}}
-	var out []matterOption
-	for _, m := range src.Matters() {
-		if ok, _ := rd.ok(ctx, m.ID); !ok {
-			continue
-		}
-		out = append(out, matterOption{ID: m.ID, Label: m.Number + " " + m.Name})
+	if lists, err := h.Matters.PickerMatters(ctx, p); err == nil {
+		v.Matters = lists
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
-	return out
-}
-
-// optionsHTML writes one <option> per matter.
-func optionsHTML(list []matterOption) template.HTML {
-	var b strings.Builder
-	b.Grow(len(list) * 96)
-	for _, m := range list {
-		b.WriteString(`<option value="`)
-		b.WriteString(html.EscapeString(string(m.ID)))
-		b.WriteString(`">`)
-		b.WriteString(html.EscapeString(m.Label))
-		b.WriteString(`</option>`)
-	}
-	return template.HTML(b.String())
 }
 
 func (h *Handler) labels(ctx context.Context, v *view, ids ...domain.ID) {
@@ -254,8 +265,14 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 		h.labels(ctx, v, e.MatterID, e.ClientID)
 	}
 	v.Accounts = h.activeAccounts(ctx)
-	v.Matters = h.matterOptions(ctx, p)
-	v.MatterOptions = optionsHTML(v.Matters)
+	h.pickers(ctx, p, v)
+	var refused string
+	if v.Prefill, refused = prefillFrom(r.URL.Query(), v.CanDeposit, v.CanWithdraw); refused != "" && v.Error == "" {
+		v.Error = refused
+	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustLedger(), dropUnless(v.CanDeposit, pagelayout.PanelTrustNewEntry)...) {
+		return
+	}
 	h.render(w, r, "ledger.html", v)
 }
 
@@ -283,7 +300,7 @@ func (h *Handler) activeAccounts(ctx context.Context) []Account {
 func cents(r *http.Request, key string) (int64, error) {
 	c, err := domain.ParseCents(r.FormValue(key))
 	if err != nil {
-		return 0, domain.Invalid(key, "enter an amount such as 125.00")
+		return 0, domain.Invalid(key, "Enter an amount such as 125.00.")
 	}
 	return int64(c), nil
 }
@@ -305,7 +322,8 @@ func (h *Handler) ledgerPost(w http.ResponseWriter, r *http.Request) {
 	}
 	in := PostInput{TrustAccountID: domain.ID(r.FormValue("trust_account_id")), MatterID: domain.ID(r.FormValue("matter_id")),
 		ClientID: domain.ID(r.FormValue("client_id")), EntryType: r.FormValue("entry_type"), AmountCents: amount,
-		Method: r.FormValue("method"), Description: r.FormValue("description")}
+		Method: r.FormValue("method"), Description: r.FormValue("description"),
+		CheckNumber: r.FormValue("check_number"), EffectiveOn: r.FormValue("effective_on")}
 	if in.ClientID.IsZero() {
 		in.ClientID = h.Svc.primaryClient(in.MatterID)
 	}
@@ -318,7 +336,12 @@ func (h *Handler) ledgerPost(w http.ResponseWriter, r *http.Request) {
 	res, err := h.Svc.Post(r.Context(), p, in, r.FormValue("idempotency_key"))
 	notice := "Posted."
 	if len(res.Flags) > 0 {
-		notice = "Posted. The balance is below zero: a trust flag was raised and the admins and the responsible attorney were emailed."
+		notice = "Posted. The balance is now below zero. Togavsu raised a trust flag and emailed the admins and the lead attorney."
+	}
+	// Create ledger entry on a bank line comes back here with the line to match.
+	if line := domain.ID(r.FormValue("bank_line_id")); err == nil && !line.IsZero() {
+		notice += h.matchBankLine(r.Context(), p, in.TrustAccountID, line, res.Entry.ID)
+		ret = "/trust/bank/" + string(in.TrustAccountID)
 	}
 	back(w, r, ret, err, notice)
 }
@@ -332,7 +355,7 @@ func (h *Handler) reversePost(w http.ResponseWriter, r *http.Request) {
 	res, err := h.Svc.Reverse(r.Context(), p, pathID(r, "trust_entry_id"), ReverseInput{Reason: r.FormValue("reason")}, "")
 	notice := "Reversal posted. The original entry is unchanged."
 	if len(res.Flags) > 0 {
-		notice += " The balance is below zero: a trust flag was raised."
+		notice += " The balance is now below zero. Togavsu raised a trust flag and emailed the admins and the lead attorney."
 	}
 	back(w, r, "/trust/ledger", err, notice)
 }
@@ -342,7 +365,10 @@ func (h *Handler) balancesPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rep, err := h.Svc.BalancesReport(r.Context(), p, qID(r, "trust_account_id"))
+	v.ReportAccount = qID(r, "trust_account_id")
+	v.ReportCSV = reportCSV("trust-balances", v.ReportAccount)
+	v.Accounts, _ = h.Svc.accounts(r.Context())
+	rep, err := h.Svc.BalancesReport(r.Context(), p, v.ReportAccount)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -363,6 +389,9 @@ func (h *Handler) balancesPage(w http.ResponseWriter, r *http.Request) {
 			v.Balances, v.MoreBalances = v.Balances[:n], "/trust/balances?"+more.Encode()
 		}
 	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustBalances()) {
+		return
+	}
 	h.render(w, r, "balances.html", v)
 }
 
@@ -382,6 +411,9 @@ func (h *Handler) flagsPage(w http.ResponseWriter, r *http.Request) {
 		h.labels(r.Context(), v, f.entryMatter, f.entryClient)
 		v.Labels["flag:"+string(f.ID)] = v.Labels[string(f.entryMatter)]
 	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustFlags()) {
+		return
+	}
 	h.render(w, r, "flags.html", v)
 }
 
@@ -400,6 +432,9 @@ func (h *Handler) flagPage(w http.ResponseWriter, r *http.Request) {
 	v.Labels["flag:"+string(f.ID)] = v.Labels[string(f.entryMatter)]
 	if e, err := h.Svc.Entry(r.Context(), p, f.TrustEntryID); err == nil {
 		v.Entries = []Entry{e}
+	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustFlag()) {
+		return
 	}
 	h.render(w, r, "flag.html", v)
 }
@@ -430,6 +465,9 @@ func (h *Handler) replPage(w http.ResponseWriter, r *http.Request) {
 	for _, x := range v.Repls {
 		h.labels(r.Context(), v, x.MatterID, x.ClientID)
 	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustReplenishment()) {
+		return
+	}
 	h.render(w, r, "replenishment.html", v)
 }
 
@@ -458,7 +496,9 @@ func (h *Handler) reconPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.Accounts, _ = h.Svc.accounts(r.Context())
-	recons, err := h.Svc.readRecons(r.Context(), p, qID(r, "trust_account_id"))
+	v.ReportAccount = qID(r, "trust_account_id")
+	v.ReportCSV = reportCSV("reconciliations", v.ReportAccount)
+	recons, err := h.Svc.readRecons(r.Context(), p, v.ReportAccount)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -466,8 +506,12 @@ func (h *Handler) reconPage(w http.ResponseWriter, r *http.Request) {
 	for i := range recons {
 		v.Recons = append(v.Recons, recons[len(recons)-1-i])
 	}
+	v.SignStates = h.signoffStates(r, recons)
 	for _, a := range v.Accounts {
 		v.Labels[string(a.ID)] = a.Name + " ****" + a.LastFour
+	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustReconciliation(), dropUnless(v.CanDeposit, pagelayout.PanelTrustReconcile)...) {
+		return
 	}
 	h.render(w, r, "reconciliation.html", v)
 }
@@ -527,6 +571,11 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	v.Entries = newestFirst(entries)
 	v.Accounts = h.activeAccounts(ctx)
 	h.labels(ctx, v, v.Matter.Client)
+	drop := dropUnless(v.Fee.Status == FeeReadyToApply && v.CanWithdraw, pagelayout.PanelTrustApplyFee)
+	drop = append(drop, dropUnless(v.CanDeposit, pagelayout.PanelTrustEvergreen, pagelayout.PanelTrustPost)...)
+	if !h.arrange(w, r, p, v, pagelayout.TrustMatter(), drop...) {
+		return
+	}
 	h.render(w, r, "matter.html", v)
 }
 
@@ -553,7 +602,9 @@ func (h *Handler) flatFeePost(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r, "matter_id")
 	amount, err := cents(r, "amount")
 	if err == nil {
-		_, err = h.Svc.ApplyFlatFee(r.Context(), p, ApplyFlatFeeInput{MatterID: id, AmountCents: &amount}, r.FormValue("idempotency_key"))
+		// A blank account lets ApplyFlatFee use the one account holding the client's funds.
+		in := ApplyFlatFeeInput{MatterID: id, TrustAccountID: domain.ID(r.FormValue("trust_account_id")), AmountCents: &amount}
+		_, err = h.Svc.ApplyFlatFee(r.Context(), p, in, r.FormValue("idempotency_key"))
 	}
 	back(w, r, "/trust/matters/"+string(id), err, "Flat fee moved from trust to operating.")
 }
@@ -569,7 +620,7 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	v := &view{Title: "Notifications", Path: r.URL.Path, Notes: notes, Notice: r.URL.Query().Get("notice")}
+	v := &view{Title: "Notifications", Path: r.URL.Path, Notes: notes, Notice: r.URL.Query().Get("notice"), Zone: h.Svc.zone(r.Context())}
 	if c, err := r.Cookie(csrfCookie); err == nil {
 		v.CSRF = c.Value
 	}

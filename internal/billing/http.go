@@ -18,7 +18,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
@@ -34,6 +36,23 @@ type Handler struct {
 	Scopes    func(r *http.Request, need ...string) error
 	Templates *template.Template
 	FS        fs.FS
+	// Layouts keeps each user's arrangement and named setups of the billing screens
+	// (layouts.go). The core sets it to the dashboard; nil draws each screen's declared
+	// arrangement with no setup controls.
+	Layouts pagelayout.Layouts
+	// Matters lists the matters the screens' matter pickers offer. The core sets it to the
+	// practice service; nil leaves each picker a typed matter id box.
+	Matters MatterLister
+	// ClientIP is the address a request came from, stored with a client's autopay
+	// authorization. The core sets it to the module runtime's ClientIP; nil stores the
+	// request's RemoteAddr.
+	ClientIP func(*http.Request) string
+}
+
+// MatterLister lists the matters p can pick, walls checked by practice. *practice.Service
+// satisfies it.
+type MatterLister interface {
+	PickerMatters(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
 }
 
 // NewHandler parses the billing templates in fsys. fsys may be nil for an API-only handler.
@@ -81,10 +100,15 @@ func (h *Handler) Routes() http.Handler {
 		api("POST "+t.path, func(w http.ResponseWriter, r *http.Request, p domain.Principal) { h.createType(w, r, p, t.expense) })
 		api("GET "+t.path+"/{"+t.param+"}", func(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 			row, err := h.Svc.Type(r.Context(), p, t.expense, domain.ID(r.PathValue(t.param)))
-			respond(w, http.StatusOK, typeView(row), err)
+			respond(w, http.StatusOK, typeViewOf(t.expense)(row), err)
 		})
 		api("PATCH "+t.path+"/{"+t.param+"}", func(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 			h.patchType(w, r, p, t.expense, t.param)
+		})
+		api("DELETE "+t.path+"/{"+t.param+"}", func(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+			h.write(w, r, p, nil, func() (int, any, error) {
+				return http.StatusNoContent, nil, h.Svc.DeleteType(r.Context(), p, t.expense, domain.ID(r.PathValue(t.param)))
+			})
 		})
 	}
 	api("GET /api/v1/time-entries", h.listTime)
@@ -92,11 +116,16 @@ func (h *Handler) Routes() http.Handler {
 	api("POST /api/v1/time-entries:bulk", h.bulkTime)
 	api("GET /api/v1/time-entries/{time_entry_id}", h.getTime)
 	api("PATCH /api/v1/time-entries/{time_entry_id}", h.patchTime)
+	api("DELETE /api/v1/time-entries/{time_entry_id}", h.deleteTime)
 	api("GET /api/v1/time-entries/{time_entry_id}/history", h.history("time_entry", "time_entry_id"))
 	api("PUT /api/v1/time-entries/{time_entry_id}/custom-fields", h.putCustom(practice.RecordTimeEntry, "time_entry_id"))
 	api("GET /api/v1/timers", h.listTimers)
 	api("POST /api/v1/timers", h.startTimer)
 	api("GET /api/v1/timers/{timer_id}", h.getTimer)
+	api("PATCH /api/v1/timers/{timer_id}", h.patchTimer)
+	api("DELETE /api/v1/timers/{timer_id}", h.discardTimer)
+	api("POST /api/v1/timers/{timer_id}/reset", h.moveTimer(h.Svc.ResetTimer))
+	api("POST /api/v1/timers/{timer_id}/save", h.saveTimer)
 	api("POST /api/v1/timers/{timer_id}/pause", h.moveTimer(h.Svc.PauseTimer))
 	api("POST /api/v1/timers/{timer_id}/resume", h.moveTimer(h.Svc.ResumeTimer))
 	api("POST /api/v1/timers/{timer_id}/stop", h.stopTimer)
@@ -129,6 +158,9 @@ func (h *Handler) Routes() http.Handler {
 	api("GET /api/v1/payments/{payment_id}", h.getPayment)
 	api("POST /api/v1/payments/{payment_id}/status", h.paymentStatus)
 	api("POST /api/v1/payments/{payment_id}/reverse", h.reversePayment)
+	api("GET /api/v1/payments/{payment_id}/refunds", h.listRefunds)
+	api("POST /api/v1/payments/{payment_id}/refunds", h.createRefund)
+	api("POST /api/v1/payments/{payment_id}/refunds/{refund_id}/status", h.refundStatus)
 	api("GET /api/v1/billing/worklist", h.worklist)
 	api("POST /api/v1/billing/flat-fees/{matter_id}/apply", h.applyFlatFee)
 	for name, fn := range map[string]func(context.Context, domain.Principal, ReportFilter) (Report, error){
@@ -156,6 +188,15 @@ func (h *Handler) principal(r *http.Request) (domain.Principal, error) {
 }
 
 func writeErr(w http.ResponseWriter, err error) {
+	var payment *PaymentError
+	if errors.As(err, &payment) {
+		body := map[string]any{"code": payment.Code, "message": payment.Message, "error": payment.Message}
+		if payment.Details != nil {
+			body["details"] = payment.Details
+		}
+		writeJSON(w, payment.HTTPStatus, body)
+		return
+	}
 	var api *domain.APIError
 	if errors.As(err, &api) {
 		w.Header().Set("Content-Type", "application/problem+json")
@@ -166,7 +207,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "internal error"})
+	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "Billing couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {
@@ -178,6 +219,10 @@ func writeJSON(w http.ResponseWriter, code int, body any) {
 func respond(w http.ResponseWriter, code int, body any, err error) {
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if code == http.StatusNoContent {
+		w.WriteHeader(code)
 		return
 	}
 	writeJSON(w, code, body)
@@ -204,14 +249,81 @@ type idemRecord struct {
 	Fingerprint string          `json:"fingerprint"`
 	Status      int             `json:"status"`
 	Body        json.RawMessage `json:"body"`
+	// Checkout is the processor initialization an autopay submission made, when its answer
+	// carried a payment module's authorization_url. Body then holds the answer without the
+	// address, and a replay opens the module's page again for that same initialization.
+	Checkout domain.ID `json:"checkout,omitempty"`
+}
+
+// idemClaim is the Idempotency-Key of the request a write runs for, carried in its
+// context so a service can bind the key inside its own transaction (claimIdempotency).
+type idemClaim struct {
+	ID          string
+	Fingerprint string
+}
+
+type idemClaimKey struct{}
+
+// errIdemClaimed is a write whose Idempotency-Key another request already bound; nothing
+// it did committed, and the handler answers with that request's result instead.
+var errIdemClaimed = errors.New("billing: the Idempotency-Key is bound to another request")
+
+// claimIdempotency binds the request's Idempotency-Key, if it has one, to processor
+// initialization row inside t, before any checkout for it opens. The key's row is inserted
+// only when no row holds it (billing_records' primary key), so of two first submissions
+// with one key only one commits an initialization and its grant; the other's transaction
+// rolls back with errIdemClaimed. The stored answer never holds a module page's address.
+func (t *txn) claimIdempotency(row ProcessorInit) error {
+	claim, _ := t.ctx.Value(idemClaimKey{}).(*idemClaim)
+	if claim == nil {
+		return nil
+	}
+	body, err := json.Marshal(ProcessorInitView(row))
+	if err != nil {
+		return err
+	}
+	rec := idemRecord{Fingerprint: claim.Fingerprint, Status: http.StatusCreated, Body: body}
+	if row.Checkout != nil {
+		rec.Checkout = row.ID
+	}
+	if pg, ok := t.s.d.Store.(*Postgres); ok {
+		// Waits on another transaction inserting the same key, then inserts nothing if it
+		// committed.
+		res, err := audit.Conn(t.ctx, pg.pool).ExecContext(t.ctx, `INSERT INTO billing_records (kind, id, body) VALUES ($1, $2, '{}') ON CONFLICT (kind, id) DO NOTHING`, kindIdem, claim.ID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == int64(planZero) {
+			return errIdemClaimed
+		}
+	} else {
+		var held idemRecord
+		if err := t.s.d.Store.Get(t.ctx, kindIdem, claim.ID, &held); err == nil {
+			return errIdemClaimed
+		} else if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return t.s.d.Store.Put(t.ctx, kindIdem, claim.ID, rec)
 }
 
 // write decodes the body into dst and runs fn once per Idempotency-Key: a replay with the same
 // body returns the stored result; another body with that key is a conflict and writes nothing.
-// ponytail: ceiling: the stored result is written after the business commit, so two concurrent
-// first requests with one key can both run. Upgrade path: claim the key inside the write
-// transaction. Trigger: a module or importer that retries in parallel.
 func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Principal, dst any, fn func() (int, any, error)) {
+	h.writeClaimed(w, r, p, dst, func(context.Context) (int, any, error) { return fn() })
+}
+
+// writeClaimed is write with the request's context for fn, which carries the key's claim.
+// A service that binds the key in its own transaction (claimIdempotency) makes concurrent
+// first requests with one key safe; with it, a request that finds the key bound answers
+// with the first request's result, or a conflict while that request is still opening its
+// checkout. ponytail: ceiling: a write whose service doesn't claim the key stores its
+// result after the business commit, so two concurrent first requests with one key can both
+// run. Upgrade path: call claimIdempotency in that write's transaction, as
+// InitiateProcessorPayment does. Trigger: a module or importer that retries in parallel.
+func (h *Handler) writeClaimed(w http.ResponseWriter, r *http.Request, p domain.Principal, dst any, fn func(ctx context.Context) (int, any, error)) {
 	raw, err := readBody(r, dst)
 	if err != nil {
 		writeErr(w, err)
@@ -219,7 +331,7 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 	}
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if key == "" {
-		code, body, err := fn()
+		code, body, err := fn(r.Context())
 		respond(w, code, body, err)
 		return
 	}
@@ -229,22 +341,28 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 	fp := hex.EncodeToString(sumBody[:])
 	var rec idemRecord
 	if err := h.Svc.d.Store.Get(r.Context(), kindIdem, id, &rec); err == nil {
-		if rec.Fingerprint != fp {
-			writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Idempotent-Replay", "true")
-		w.WriteHeader(rec.Status)
-		_, _ = w.Write(rec.Body)
+		h.replay(w, r, p, rec, fp)
 		return
 	} else if !errors.Is(err, ErrNotFound) {
 		writeErr(w, err)
 		return
 	}
-	code, body, err := fn()
+	code, body, err := fn(context.WithValue(r.Context(), idemClaimKey{}, &idemClaim{ID: id, Fingerprint: fp}))
+	if errors.Is(err, errIdemClaimed) {
+		if err := h.Svc.d.Store.Get(r.Context(), kindIdem, id, &rec); err != nil {
+			writeErr(w, err)
+			return
+		}
+		h.replay(w, r, p, rec, fp)
+		return
+	}
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if code == http.StatusNoContent {
+		_ = h.Svc.d.Store.Put(context.WithoutCancel(r.Context()), kindIdem, id, idemRecord{Fingerprint: fp, Status: code, Body: json.RawMessage("null")})
+		w.WriteHeader(code)
 		return
 	}
 	enc, err := json.Marshal(body)
@@ -252,10 +370,61 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 		writeErr(w, err)
 		return
 	}
-	_ = h.Svc.d.Store.Put(context.WithoutCancel(r.Context()), kindIdem, id, idemRecord{Fingerprint: fp, Status: code, Body: enc})
+	// A preview must never persist even an idempotency response row. An answer carrying a
+	// payment module's authorization_url (payment.plans.v1) keeps the key bound to its
+	// processor initialization, without the address, which is never stored; a replay opens
+	// the module's page again for that initialization. Any other such answer isn't kept.
+	preview, _ := body.(map[string]any)
+	_, moduleURL := preview["authorization_url"]
+	switch {
+	case preview["preview"] == true || code >= http.StatusBadRequest:
+	case moduleURL:
+		if init, ok := preview["id"].(domain.ID); ok && r.URL.Path == "/api/v1/payments/processor-initializations" {
+			kept := map[string]any{}
+			for k, v := range preview {
+				if k != "authorization_url" {
+					kept[k] = v
+				}
+			}
+			if stored, err := json.Marshal(kept); err == nil {
+				_ = h.Svc.d.Store.Put(context.WithoutCancel(r.Context()), kindIdem, id, idemRecord{Fingerprint: fp, Status: code, Body: stored, Checkout: init})
+			}
+		}
+	default:
+		_ = h.Svc.d.Store.Put(context.WithoutCancel(r.Context()), kindIdem, id, idemRecord{Fingerprint: fp, Status: code, Body: enc})
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_, _ = w.Write(append(enc, '\n'))
+}
+
+// replay answers a request whose Idempotency-Key is already bound to rec: a conflict for
+// another body, the stored result for the same one, or, for an autopay checkout, the
+// module's page opened again for the same initialization after the caller is checked again.
+func (h *Handler) replay(w http.ResponseWriter, r *http.Request, p domain.Principal, rec idemRecord, fp string) {
+	if rec.Fingerprint != fp {
+		writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
+		return
+	}
+	w.Header().Set("Idempotent-Replay", "true")
+	if !rec.Checkout.IsZero() {
+		row, err := h.Svc.ReopenAutopayCheckout(r.Context(), p, rec.Checkout)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		view := ProcessorInitView(row)
+		view["authorization_url"] = row.AuthorizationURL
+		writeJSON(w, rec.Status, view)
+		return
+	}
+	if rec.Status == http.StatusNoContent {
+		w.WriteHeader(rec.Status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(rec.Status)
+	_, _ = w.Write(rec.Body)
 }
 
 // pageOf slices items by the opaque cursor and limit. The cap is api.max_page_size.
@@ -418,6 +587,37 @@ type typeBody struct {
 	Active *bool   `json:"active"`
 }
 
+// expenseTypeBody adds an expense type's own markup percent. null clears it, so the type
+// uses the firm default; leaving it out keeps it.
+type expenseTypeBody struct {
+	typeBody
+	MarkupPercent optInt `json:"markup_percent"`
+}
+
+// optInt tells a JSON field that is left out from one sent as null.
+type optInt struct {
+	Set   bool
+	Value *int
+}
+
+func (o *optInt) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	return json.Unmarshal(b, &o.Value)
+}
+
+func (b expenseTypeBody) input() TypeInput {
+	return TypeInput{b.Name, b.Active, b.MarkupPercent.Set, b.MarkupPercent.Value}
+}
+
+// typeDst is where a type body decodes. An activity type body has no markup_percent, so one
+// sent there is refused as an unknown field.
+func typeDst(expense bool, body *expenseTypeBody) any {
+	if expense {
+		return body
+	}
+	return &body.typeBody
+}
+
 func (h *Handler) listTypes(w http.ResponseWriter, r *http.Request, p domain.Principal, expense bool) {
 	active, err := qBool(r, "active")
 	if err != nil {
@@ -425,22 +625,22 @@ func (h *Handler) listTypes(w http.ResponseWriter, r *http.Request, p domain.Pri
 		return
 	}
 	rows, err := h.Svc.Types(r.Context(), p, expense, active)
-	h.list(w, r, "types", anys(rows, typeView), err)
+	h.list(w, r, "types", anys(rows, typeViewOf(expense)), err)
 }
 
 func (h *Handler) createType(w http.ResponseWriter, r *http.Request, p domain.Principal, expense bool) {
-	var body typeBody
-	h.write(w, r, p, &body, func() (int, any, error) {
-		row, err := h.Svc.CreateType(r.Context(), p, expense, TypeInput{body.Name, body.Active})
-		return http.StatusCreated, typeView(row), err
+	var body expenseTypeBody
+	h.write(w, r, p, typeDst(expense, &body), func() (int, any, error) {
+		row, err := h.Svc.CreateType(r.Context(), p, expense, body.input())
+		return http.StatusCreated, typeViewOf(expense)(row), err
 	})
 }
 
 func (h *Handler) patchType(w http.ResponseWriter, r *http.Request, p domain.Principal, expense bool, param string) {
-	var body typeBody
-	h.write(w, r, p, &body, func() (int, any, error) {
-		row, err := h.Svc.UpdateType(r.Context(), p, expense, domain.ID(r.PathValue(param)), TypeInput{body.Name, body.Active})
-		return http.StatusOK, typeView(row), err
+	var body expenseTypeBody
+	h.write(w, r, p, typeDst(expense, &body), func() (int, any, error) {
+		row, err := h.Svc.UpdateType(r.Context(), p, expense, domain.ID(r.PathValue(param)), body.input())
+		return http.StatusOK, typeViewOf(expense)(row), err
 	})
 }
 
@@ -537,6 +737,12 @@ func (h *Handler) patchTime(w http.ResponseWriter, r *http.Request, p domain.Pri
 	})
 }
 
+func (h *Handler) deleteTime(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	h.write(w, r, p, nil, func() (int, any, error) {
+		return http.StatusNoContent, nil, h.Svc.DeleteTime(r.Context(), p, domain.ID(r.PathValue("time_entry_id")))
+	})
+}
+
 func (h *Handler) history(entity, param string) func(http.ResponseWriter, *http.Request, domain.Principal) {
 	return func(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 		rows, err := h.Svc.History(r.Context(), p, entity, domain.ID(r.PathValue(param)))
@@ -553,10 +759,11 @@ func (h *Handler) listTimers(w http.ResponseWriter, r *http.Request, p domain.Pr
 
 func (h *Handler) startTimer(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
-		MatterID domain.ID `json:"matter_id"`
+		MatterID    domain.ID `json:"matter_id"`
+		Description string    `json:"description"`
 	}
 	h.write(w, r, p, &body, func() (int, any, error) {
-		row, created, err := h.Svc.StartTimer(r.Context(), p, body.MatterID)
+		row, created, err := h.Svc.StartTimerWith(r.Context(), p, body.MatterID, body.Description)
 		code := http.StatusCreated
 		if !created {
 			code = http.StatusOK
@@ -582,6 +789,58 @@ func (h *Handler) moveTimer(fn func(context.Context, domain.Principal, domain.ID
 	}
 }
 
+func (h *Handler) patchTimer(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	var body struct {
+		MatterID       json.RawMessage `json:"matter_id"`
+		Description    *string         `json:"description"`
+		ActivityTypeID *domain.ID      `json:"activity_type_id"`
+	}
+	h.write(w, r, p, &body, func() (int, any, error) {
+		// matter_id null clears the timer's matter; omitted leaves it as it is.
+		var matter *domain.ID
+		if len(body.MatterID) > 0 {
+			var id domain.ID
+			if string(body.MatterID) != "null" {
+				if err := json.Unmarshal(body.MatterID, &id); err != nil || id.IsZero() {
+					return 0, nil, domain.Invalid("matter_id", "must be a matter id or null")
+				}
+			}
+			matter = &id
+		}
+		row, err := h.Svc.UpdateTimer(r.Context(), p, domain.ID(r.PathValue("timer_id")), TimerInput{matter, body.Description, body.ActivityTypeID})
+		return http.StatusOK, timerView(row), err
+	})
+}
+
+func (h *Handler) discardTimer(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	h.write(w, r, p, nil, func() (int, any, error) {
+		return http.StatusNoContent, nil, h.Svc.DiscardTimer(r.Context(), p, domain.ID(r.PathValue("timer_id")))
+	})
+}
+
+// saveTimer stops the timer and saves its time entry in one step.
+func (h *Handler) saveTimer(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	var body struct {
+		MatterID       *domain.ID `json:"matter_id"`
+		UserID         *domain.ID `json:"user_id"`
+		WorkedOn       *string    `json:"worked_on"`
+		Increments     *int       `json:"increments"`
+		Description    *string    `json:"description"`
+		ActivityTypeID *domain.ID `json:"activity_type_id"`
+		Billable       *bool      `json:"billable"`
+	}
+	h.write(w, r, p, &body, func() (int, any, error) {
+		in := TimeInput{MatterID: body.MatterID, UserID: body.UserID, WorkedOn: body.WorkedOn, Increments: body.Increments,
+			Description: body.Description, ActivityTypeID: body.ActivityTypeID, Billable: body.Billable}
+		tm, entry, err := h.Svc.SaveTimer(r.Context(), p, domain.ID(r.PathValue("timer_id")), in)
+		if err != nil {
+			return 0, nil, err
+		}
+		stopped := stoppedJSON{tm.ID, tm.MatterID, tm.UserID, ts(tm.StartedAt), ts(*tm.StoppedAt), tm.AccumulatedSeconds, "stopped", tm.TimeEntryID}
+		return http.StatusOK, map[string]any{"timer": stopped, "time_entry": h.timeView(entry)}, nil
+	})
+}
+
 func (h *Handler) stopTimer(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	h.write(w, r, p, nil, func() (int, any, error) {
 		tm, entry, err := h.Svc.StopTimer(r.Context(), p, domain.ID(r.PathValue("timer_id")))
@@ -605,13 +864,16 @@ func (h *Handler) runningTimerWidget(w http.ResponseWriter, r *http.Request, p d
 		if !matter.IsZero() && t.MatterID != matter {
 			continue
 		}
-		title := "Timer"
-		if m, err := h.Svc.d.Practice.Matter(r.Context(), t.MatterID); err == nil {
+		title, target := "Timer", "/billing/time?matter_id="+string(t.MatterID)
+		if t.MatterID.IsZero() {
+			// As in the Timers popout: a timer may start before its matter is picked.
+			title, target = "No matter yet", "/billing/timers"
+		} else if m, err := h.Svc.d.Practice.Matter(r.Context(), t.MatterID); err == nil {
 			title = m.Number + " " + m.Name
 		}
 		out = append(out, map[string]any{"id": t.ID, "title": title,
 			"subtitle":    t.Status() + ", " + fmt.Sprint(t.AccumulatedSeconds/60) + " min counted",
-			"target_path": "/billing/time?matter_id=" + string(t.MatterID)})
+			"target_path": target})
 	}
 	query := map[string]any{}
 	if !matter.IsZero() {
@@ -802,7 +1064,35 @@ func (h *Handler) send(w http.ResponseWriter, r *http.Request, p domain.Principa
 }
 
 func (h *Handler) pdf(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	pdf, inv, err := h.Svc.InvoicePDF(r.Context(), p, domain.ID(r.PathValue("invoice_id")))
+	inv, err := h.Svc.Invoice(r.Context(), p, domain.ID(r.PathValue("invoice_id")))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var pdf []byte
+	// CORE-37: document of record replaces a rendered invoice for opening imports.
+	// Explicit PDF negotiation (including MCP) streams bytes. Browser/default requests
+	// redirect to the pinned version, checked through the same file access rules.
+	// confirm_quarantine works like confirm on a file version download: any caller who
+	// can read the file may confirm, and confirming opens no file the caller can't read.
+	confirm := quarantineConfirmed(r)
+	if inv.Imported && !inv.DocumentOfRecordFileID.IsZero() {
+		if r.Header.Get("Accept") != "application/pdf" {
+			path, pathErr := h.Svc.DocumentOfRecordURL(r.Context(), p, inv)
+			if pathErr != nil {
+				writeErr(w, pathErr)
+				return
+			}
+			if confirm {
+				path += "?confirm=true"
+			}
+			http.Redirect(w, r, path, http.StatusSeeOther)
+			return
+		}
+		pdf, inv, err = h.Svc.DocumentOfRecordPDF(r.Context(), p, inv.ID, confirm)
+	} else {
+		pdf, inv, err = h.Svc.InvoicePDF(r.Context(), p, inv.ID)
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -810,6 +1100,12 @@ func (h *Handler) pdf(w http.ResponseWriter, r *http.Request, p domain.Principal
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", `attachment; filename="invoice-`+strings.Map(safeName, inv.Number)+`.pdf"`)
 	_, _ = w.Write(pdf)
+}
+
+// quarantineConfirmed reads getInvoicePdf's confirm_quarantine query the way the files
+// download reads confirm: only the exact value true confirms.
+func quarantineConfirmed(r *http.Request) bool {
+	return r.URL.Query().Get("confirm_quarantine") == "true"
 }
 
 func safeName(r rune) rune {
@@ -901,29 +1197,35 @@ func (h *Handler) replenish(w http.ResponseWriter, r *http.Request, p domain.Pri
 // Payments.
 
 type paymentBody struct {
-	ContactID       domain.ID     `json:"contact_id"`
-	MatterID        domain.ID     `json:"matter_id"`
-	AmountCents     *domain.Cents `json:"amount_cents"`
-	Destination     string        `json:"destination"`
-	TrustAccountID  *domain.ID    `json:"trust_account_id"`
-	Method          string        `json:"method"`
-	ReferenceNumber string        `json:"reference_number"`
-	Status          string        `json:"status"`
-	InvoiceID       *domain.ID    `json:"invoice_id"`
-	Source          string        `json:"source"`
+	FeeType                string        `json:"fee_type"`
+	IsProBono              bool          `json:"is_pro_bono"`
+	ContactID              domain.ID     `json:"contact_id"`
+	MatterID               domain.ID     `json:"matter_id"`
+	AmountCents            *domain.Cents `json:"amount_cents"`
+	Destination            string        `json:"destination"`
+	TrustAccountID         *domain.ID    `json:"trust_account_id"`
+	Method                 string        `json:"method"`
+	ReferenceNumber        string        `json:"reference_number"`
+	Status                 string        `json:"status"`
+	InvoiceID              *domain.ID    `json:"invoice_id"`
+	Source                 string        `json:"source"`
+	ReplenishmentRequestID *domain.ID    `json:"replenishment_request_id"`
 }
 
 func (b paymentBody) input() (PaymentInput, error) {
 	if b.AmountCents == nil {
 		return PaymentInput{}, domain.Invalid("amount_cents", "is required")
 	}
-	in := PaymentInput{ContactID: b.ContactID, MatterID: b.MatterID, AmountCents: *b.AmountCents, Destination: b.Destination,
+	in := PaymentInput{FeeType: b.FeeType, IsProBono: b.IsProBono, ContactID: b.ContactID, MatterID: b.MatterID, AmountCents: *b.AmountCents, Destination: b.Destination,
 		Method: b.Method, ReferenceNumber: b.ReferenceNumber, Status: b.Status, Source: b.Source}
 	if b.TrustAccountID != nil {
 		in.TrustAccountID = *b.TrustAccountID
 	}
 	if b.InvoiceID != nil {
 		in.InvoiceID = *b.InvoiceID
+	}
+	if b.ReplenishmentRequestID != nil {
+		in.ReplenishmentRequestID = *b.ReplenishmentRequestID
 	}
 	return in, nil
 }
@@ -932,6 +1234,13 @@ func (h *Handler) listPayments(w http.ResponseWriter, r *http.Request, p domain.
 	rows, err := h.Svc.Payments(r.Context(), p, PaymentFilter{MatterID: domain.ID(q(r, "matter_id")), InvoiceID: domain.ID(q(r, "invoice_id")),
 		FromDate: q(r, "from_date"), ToDate: q(r, "to_date"), Status: q(r, "status")})
 	h.list(w, r, "payments", anys(rows, paymentView), err)
+}
+
+// moduleServiceCall is a module's own token with no viewer (CORE-01). Processor and
+// refund writes need a task authorization; a bare service call is refused.
+func moduleServiceCall(p domain.Principal) bool {
+	return p.ModuleID != "" && p.UserID.IsZero() &&
+		(p.Source == domain.SourceModule || p.Source == domain.SourceService)
 }
 
 func (h *Handler) createPayment(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -947,6 +1256,8 @@ func (h *Handler) createPayment(w http.ResponseWriter, r *http.Request, p domain
 				return 0, nil, err
 			}
 			row, err = h.Svc.CreateProcessorPayment(r.Context(), p, grant, in)
+		} else if moduleServiceCall(p) {
+			return 0, nil, domain.Forbidden("a processor authorization is required")
 		} else {
 			row, err = h.Svc.CreatePayment(r.Context(), p, in)
 		}
@@ -978,6 +1289,19 @@ func (h *Handler) getPayment(w http.ResponseWriter, r *http.Request, p domain.Pr
 }
 
 func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	// A processor grant names its one payment and is checked by UpdateProcessorPaymentStatus,
+	// which also refuses a LawPay payment; the module token alone may not see a walled matter.
+	if r.Header.Get(ProcessorHeader) == "" {
+		pay, err := h.Svc.Payment(r.Context(), p, domain.ID(r.PathValue("payment_id")))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if pay.Source == BuiltinLawPay {
+			writeErr(w, domain.Forbidden("LawPay payment status is maintained by its payment flow and webhook"))
+			return
+		}
+	}
 	var body struct {
 		Status string `json:"status"`
 	}
@@ -990,6 +1314,9 @@ func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain
 			row, err := h.Svc.UpdateProcessorPaymentStatus(r.Context(), p, grant, id, body.Status)
 			return http.StatusOK, paymentView(row), err
 		}
+		if moduleServiceCall(p) {
+			return 0, nil, domain.Forbidden("a processor authorization is required")
+		}
 		row, err := h.Svc.UpdatePaymentStatus(r.Context(), p, id, body.Status)
 		return http.StatusOK, paymentView(row), err
 	})
@@ -1000,6 +1327,65 @@ func (h *Handler) reversePayment(w http.ResponseWriter, r *http.Request, p domai
 	h.write(w, r, p, &body, func() (int, any, error) {
 		row, err := h.Svc.ReversePayment(r.Context(), p, domain.ID(r.PathValue("payment_id")), body.Reason)
 		return http.StatusOK, paymentView(row), err
+	})
+}
+
+func (h *Handler) listRefunds(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	rows, err := h.Svc.ListPaymentRefunds(r.Context(), p, domain.ID(r.PathValue("payment_id")))
+	h.list(w, r, "payment_refunds", anys(rows, RefundView), err)
+}
+
+func (h *Handler) createRefund(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	var body struct {
+		AmountCents     *domain.Cents `json:"amount_cents"`
+		Reason          string        `json:"reason"`
+		ReferenceNumber string        `json:"reference_number"`
+		Status          string        `json:"status"`
+	}
+	h.write(w, r, p, &body, func() (int, any, error) {
+		if body.AmountCents == nil {
+			return 0, nil, domain.Invalid("amount_cents", "is required")
+		}
+		payID := domain.ID(r.PathValue("payment_id"))
+		pay, err := h.Svc.Payment(r.Context(), p, payID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if pay.Destination == DestTrust {
+			if err := h.scopes(r, "trust:withdraw"); err != nil {
+				return 0, nil, err
+			}
+		}
+		row, err := h.Svc.CreatePaymentRefund(r.Context(), p, payID, RefundInput{
+			AmountCents: *body.AmountCents, Reason: body.Reason, ReferenceNumber: body.ReferenceNumber, Status: body.Status,
+		})
+		return http.StatusCreated, RefundView(row), err
+	})
+}
+
+func (h *Handler) refundStatus(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	var body struct {
+		Status          string `json:"status"`
+		ReferenceNumber string `json:"reference_number"`
+	}
+	h.write(w, r, p, &body, func() (int, any, error) {
+		payID := domain.ID(r.PathValue("payment_id"))
+		refundID := domain.ID(r.PathValue("refund_id"))
+		grant := r.Header.Get(RefundHeader)
+		if grant == "" {
+			pay, err := h.Svc.Payment(r.Context(), p, payID)
+			if err != nil {
+				return 0, nil, err
+			}
+			if pay.Destination == DestTrust && body.Status == RefundCompleted {
+				if err := h.scopes(r, "trust:withdraw"); err != nil {
+					return 0, nil, err
+				}
+			}
+		}
+		row, err := h.Svc.SetPaymentRefundStatus(r.Context(), p, payID, refundID,
+			RefundStatusInput{Status: body.Status, ReferenceNumber: body.ReferenceNumber}, grant)
+		return http.StatusOK, RefundView(row), err
 	})
 }
 

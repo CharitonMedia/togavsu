@@ -8,8 +8,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"net/http"
+	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
@@ -34,7 +37,16 @@ func realFilesFx(t *testing.T) *realFiles {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := billingDBWith(t, mig...)
+	// Core release migration the files package reads but does not own (CORE-17 library).
+	libRaw, err := os.ReadFile("../core/migrations/1302_library_files.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	libMig, err := db.LoadFS(fstest.MapFS{"1302_library_files.sql": {Data: libRaw}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := billingDBWith(t, append(mig, libMig...)...)
 	f := newFxStore(t, NewPostgres(pool))
 	f.newService(audit.NewPostgres(pool))
 	ctx := f.ctx
@@ -408,5 +420,261 @@ func TestFilesUnwiredRefusesReceiptsAndStoresNoPDF(t *testing.T) {
 	pdf, got, err := f.svc.InvoicePDF(f.ctx, f.attorney, inv.ID)
 	if err != nil || len(pdf) == 0 || !got.PDFFileID.IsZero() {
 		t.Fatalf("unwired PDF: %d %s %v", len(pdf), got.PDFFileID, err)
+	}
+}
+
+// The firm logo is the library file named by firm.logo_file_id. FileLink.Logo reads its
+// current version as the system, so the client's copy of the invoice carries the logo too,
+// and the read is not logged as a download. A trashed logo file prints no logo.
+func TestRealFilesInvoiceLogo(t *testing.T) {
+	r := realFilesFx(t)
+	r.svc.d.Logo = r.link.Logo
+	m, contact := r.matterPG("Logo estate")
+	client := r.clientOf(contact)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 4, nil)
+	inv := r.sent(m.ID)
+	logo := pngLogo(t)
+	fv, err := r.files.Create(r.ctx, r.admin, files.NewFile{Name: "logo.png", Library: true, MediaType: "image/png"}, bytes.NewReader(logo), int64(len(logo)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.link.Logo(r.ctx, fv.ID)
+	if err != nil || !bytes.Equal(got, logo) {
+		t.Fatalf("logo read back: %v %d bytes", err, len(got))
+	}
+	downloads := r.count(`SELECT count(*) FROM audit_log WHERE entity_id = ? AND field = 'download'`, fv.ID)
+	restore := overrideSettings(r.svc, settingOverride{"firm.logo_file_id": string(fv.ID)})
+	defer restore()
+	pdf, _, err := r.svc.InvoicePDF(r.ctx, client, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(pdf, []byte("/Width 24 /Height 12")) || !bytes.Contains(pdf, []byte("/Im1 Do")) {
+		t.Fatal("the client's invoice PDF lacks the firm logo")
+	}
+	if n := r.count(`SELECT count(*) FROM audit_log WHERE entity_id = ? AND field = 'download'`, fv.ID); n != downloads {
+		t.Fatalf("rendering the logo logged %d downloads", n-downloads)
+	}
+	if _, err := r.files.Trash(r.ctx, r.admin, fv.ID); err != nil {
+		t.Fatal(err)
+	}
+	pdf, _, err = r.svc.InvoicePDF(r.ctx, r.staff, inv.ID)
+	if err != nil || bytes.Contains(pdf, []byte("/Im1")) {
+		t.Fatalf("a trashed logo still prints: %v", err)
+	}
+}
+
+// The logo read passes every wall, so a matter file or an attorney-only file named as the
+// logo prints no logo, on the client's copy or anyone else's.
+func TestRealFilesInvoiceLogoOnlyLibrary(t *testing.T) {
+	r := realFilesFx(t)
+	r.svc.d.Logo = r.link.Logo
+	m, contact := r.matterPG("Walled logo estate")
+	client := r.clientOf(contact)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 4, nil)
+	inv := r.sent(m.ID)
+	other, _ := r.matterPG("Exhibit estate")
+	logo := pngLogo(t)
+	cases := []struct {
+		name string
+		nf   files.NewFile
+	}{
+		{"matter file", files.NewFile{Name: "exhibit.png", MatterID: other.ID, MediaType: "image/png"}},
+		{"attorney-only library file", files.NewFile{Name: "private.png", Library: true, AttorneyOnly: true, MediaType: "image/png"}},
+	}
+	for _, c := range cases {
+		fv, err := r.files.Create(r.ctx, r.admin, c.nf, bytes.NewReader(logo), int64(len(logo)))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if _, err := r.link.Logo(r.ctx, fv.ID); err == nil {
+			t.Fatalf("%s: read as the logo", c.name)
+		}
+		restore := overrideSettings(r.svc, settingOverride{"firm.logo_file_id": string(fv.ID)})
+		pdf, _, err := r.svc.InvoicePDF(r.ctx, client, inv.ID)
+		restore()
+		if err != nil || bytes.Contains(pdf, []byte("/Im1")) {
+			t.Fatalf("%s: printed on the client's invoice: %v", c.name, err)
+		}
+	}
+}
+
+// A firm library logo whose version the virus scanner quarantined prints on no invoice,
+// so a flagged file never reaches the client's copy.
+func TestRealFilesInvoiceLogoQuarantined(t *testing.T) {
+	r := realFilesFx(t)
+	r.svc.d.Logo = r.link.Logo
+	m, contact := r.matterPG("Quarantined logo estate")
+	client := r.clientOf(contact)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 4, nil)
+	inv := r.sent(m.ID)
+	logo := pngLogo(t)
+	fv, err := r.files.Create(r.ctx, r.admin, files.NewFile{Name: "logo.png", Library: true, MediaType: "image/png"}, bytes.NewReader(logo), int64(len(logo)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := overrideSettings(r.svc, settingOverride{"firm.logo_file_id": string(fv.ID)})
+	defer restore()
+	pdf, _, err := r.svc.InvoicePDF(r.ctx, client, inv.ID)
+	if err != nil || !bytes.Contains(pdf, []byte("/Im1 Do")) {
+		t.Fatalf("the clean logo does not print: %v", err)
+	}
+	if _, err := r.files.Quarantine(r.ctx, r.admin, fv.ID, *fv.CurrentVersionID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.link.Logo(r.ctx, fv.ID); err == nil {
+		t.Fatal("a quarantined version reads as the logo")
+	}
+	pdf, _, err = r.svc.InvoicePDF(r.ctx, client, inv.ID)
+	if err != nil || bytes.Contains(pdf, []byte("/Im1")) {
+		t.Fatalf("a quarantined logo printed on the client's invoice: %v", err)
+	}
+}
+
+// A voided invoice's PDF reprints from the lines it stored. Editing the time entries and the
+// expense after the void, including one whose line text was rewritten on the draft, changes
+// nothing on the PDF and stores no new version.
+func TestRealFilesVoidedInvoicePDFIgnoresLaterSourceEdits(t *testing.T) {
+	r := realFilesFx(t)
+	m, _ := r.matterPG("Void estate")
+	kept := r.logTime(r.attorney, m.ID, "2026-06-01", 5, nil)
+	reworded := r.logTime(r.attorney, m.ID, "2026-06-03", 5, nil)
+	cost := r.expense(m.ID, 25_00, 0)
+	drafts, err := r.svc.DraftInvoices(r.ctx, r.staff, DraftRequest{MatterID: m.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := drafts[0].ID
+	var lines []LineInput
+	for _, l := range drafts[0].Lines {
+		li := LineInput{Kind: l.Kind, SourceID: l.SourceID, Description: l.Description}
+		switch l.SourceID {
+		case reworded.ID:
+			li.Description = "Research memo"
+		case cost.ID:
+			li.Description = "Filing fee"
+		}
+		lines = append(lines, li)
+	}
+	if _, err := r.svc.EditDraft(r.ctx, r.staff, id, DraftEdit{Lines: lines}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.ApproveInvoice(r.ctx, r.attorney, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.SendInvoice(r.ctx, r.attorney, id, "file"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.VoidInvoice(r.ctx, r.attorney, id, "billed to the wrong matter"); err != nil {
+		t.Fatal(err)
+	}
+	before, inv, err := r.svc.InvoicePDF(r.ctx, r.attorney, id)
+	if err != nil || inv.PDFFileID.IsZero() {
+		t.Fatalf("voided invoice PDF: %v %+v", err, inv.PDFFileID)
+	}
+	stored := len(r.versions(inv.PDFFileID))
+
+	day, incr, desc, rate := "2026-07-01", 10, "Changed after the void", domain.Cents(400_00)
+	for _, te := range []TimeEntry{kept, reworded} {
+		if _, err := r.svc.UpdateTime(r.ctx, r.attorney, te.ID, TimeInput{WorkedOn: &day, Increments: &incr, Description: &desc, RateCents: &rate}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.svc.UpdateExpense(r.ctx, r.staff, cost.ID, ExpenseInput{IncurredOn: &day, Description: &desc}); err != nil {
+		t.Fatal(err)
+	}
+
+	after, inv, err := r.svc.InvoicePDF(r.ctx, r.attorney, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) || len(r.versions(inv.PDFFileID)) != stored {
+		t.Fatalf("editing the sources changed the voided invoice's PDF:\n%s", strings.Join(pdfStrings(after), "\n"))
+	}
+	got := pdfStrings(after)
+	text := strings.Join(got, "\n")
+	if !inOrder(got, "Draft pleading", "Jun 1, 2026 · Ada Attorney", "Research memo", "Filing fee") {
+		t.Fatalf("stored lines:\n%s", text)
+	}
+	for _, not := range []string{"Changed after the void", "$400.00/h", "Jul 1, 2026", "Jun 3, 2026"} {
+		if strings.Contains(text, not) {
+			t.Fatalf("PDF printed %q from the edited source:\n%s", not, text)
+		}
+	}
+}
+
+// getInvoicePdf honors confirm_quarantine for an imported invoice's document of record, the
+// way a file version download honors confirm: no bytes without it, the pinned bytes with it,
+// and the browser redirect carries the confirmation to the file download.
+func TestRealFilesDocumentOfRecordQuarantineConfirm(t *testing.T) {
+	r := realFilesFx(t)
+	a := newAPI(t, r.fx)
+	m, _ := r.matterPG("Imported estate")
+	r.logTime(r.attorney, m.ID, "2026-06-01", 2, nil)
+	inv := r.sent(m.ID)
+	original := []byte("%PDF-1.4 original invoice")
+	fv, err := r.files.Create(r.ctx, r.attorney, files.NewFile{Name: "original.pdf", MatterID: m.ID, MediaType: "application/pdf"}, bytes.NewReader(original), int64(len(original)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Imported, inv.DocumentOfRecordFileID, inv.DocumentOfRecordVersionID = true, fv.ID, *fv.CurrentVersionID
+	if err := r.st.Put(r.ctx, kindInvoice, string(inv.ID), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.files.Quarantine(r.ctx, r.admin, fv.ID, *fv.CurrentVersionID, true); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/invoices/" + string(inv.ID) + "/pdf"
+	for _, q := range []string{"", "?confirm_quarantine=false", "?confirm_quarantine=1"} {
+		code, body, _ := a.do(r.attorney, "GET", path+q, nil, "Accept", "application/pdf")
+		if code == http.StatusOK || !strings.Contains(string(body), "quarantine_confirmation_required") {
+			t.Fatalf("%q streamed a quarantined document of record: %d %s", q, code, body)
+		}
+	}
+	code, body, _ := a.do(r.attorney, "GET", path+"?confirm_quarantine=true", nil, "Accept", "application/pdf")
+	if code != http.StatusOK || !bytes.Equal(body, original) {
+		t.Fatalf("confirmed download: %d %q", code, body)
+	}
+	want := "/api/v1/files/" + string(fv.ID) + "/versions/" + string(*fv.CurrentVersionID) + "/download"
+	code, _, hdr := a.do(r.attorney, "GET", path, nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != want {
+		t.Fatalf("unconfirmed redirect: %d %s", code, hdr.Get("Location"))
+	}
+	code, _, hdr = a.do(r.attorney, "GET", path+"?confirm_quarantine=true", nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != want+"?confirm=true" {
+		t.Fatalf("confirmed redirect: %d %s", code, hdr.Get("Location"))
+	}
+	// Confirming opens nothing the caller can't read: staff can read this invoice, but its
+	// document of record sits behind a wall staff isn't on.
+	walled, _ := r.matterPG("Walled estate")
+	if err := r.ps.SetWall(r.ctx, r.admin, walled.ID, []domain.ID{r.attorney.UserID, r.admin.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := r.files.Create(r.ctx, r.attorney, files.NewFile{Name: "hidden.pdf", MatterID: walled.ID, MediaType: "application/pdf"}, bytes.NewReader(original), int64(len(original)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.files.Quarantine(r.ctx, r.admin, hidden.ID, *hidden.CurrentVersionID, true); err != nil {
+		t.Fatal(err)
+	}
+	inv.DocumentOfRecordFileID, inv.DocumentOfRecordVersionID = hidden.ID, *hidden.CurrentVersionID
+	if err := r.st.Put(r.ctx, kindInvoice, string(inv.ID), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Invoice(r.ctx, r.staff, inv.ID); err != nil {
+		t.Fatalf("staff can't read the invoice, so the file check is never reached: %v", err)
+	}
+	if _, err := r.files.Versions(r.ctx, r.staff, hidden.ID); err == nil {
+		t.Fatal("staff can read the walled file")
+	}
+	code, body, _ = a.do(r.staff, "GET", path+"?confirm_quarantine=true", nil, "Accept", "application/pdf")
+	if code != http.StatusNotFound || bytes.Contains(body, original) {
+		t.Fatalf("staff read a walled document of record by confirming: %d %s", code, body)
+	}
+	if _, _, err := r.svc.DocumentOfRecordPDF(r.ctx, r.staff, inv.ID, true); err == nil {
+		t.Fatal("DocumentOfRecordPDF opened a walled file for staff")
+	}
+	if pdf, _, err := r.svc.DocumentOfRecordPDF(r.ctx, r.attorney, inv.ID, true); err != nil || !bytes.Equal(pdf, original) {
+		t.Fatalf("the attorney on the wall: %v %q", err, pdf)
 	}
 }

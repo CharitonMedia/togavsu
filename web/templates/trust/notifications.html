@@ -5,7 +5,7 @@
 <li class="{{if .ReadAt}}read{{else}}unread{{end}}">
   <form method="post" action="/trust/notifications/{{.ID}}/open" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">
   <button class="link" type="submit">{{.Title}}</button></form>
-  <small>{{date .CreatedAt}} · {{.Kind}}</small>
+  <small>{{date .CreatedAt $.Zone}} · {{.Kind}}</small>
 </li>
 {{else}}<li>No notifications.</li>{{end}}
 </ul>

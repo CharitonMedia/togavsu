@@ -148,7 +148,9 @@ func (m *Memory) List(_ context.Context, kind string) ([][]byte, error) {
 // same pool, so billing rows and their audit_log rows commit in one transaction.
 // ponytail: ceiling: Find narrows by indexed matter, user, date and invoice columns (migration
 // 1200), but the remaining filters, report totals and List callers (payments, catalog, events)
-// still decode rows in Go; one core process serializes billing writes with Service.mu. Upgrade
+// still decode rows in Go; one core process serializes billing writes with Service.mu, and
+// a write that changes an invoice locks its row first (lockInvoice), so invoice balances
+// hold across core processes too. Upgrade
 // path: typed tables with indexed filters, SQL aggregates and SELECT ... FOR UPDATE. Trigger: a
 // second core replica, or a billing list or report over 300 ms p95 in TestReleasePerfP95.
 type Postgres struct {
@@ -204,13 +206,22 @@ func (p *Postgres) Put(ctx context.Context, kind, id string, v any) error {
 	if err != nil {
 		return err
 	}
-	if err := syncProjections(ctx, audit.Conn(ctx, p.pool), kind, id, v); err != nil {
+	conn := audit.Conn(ctx, p.pool)
+	if err := syncProjections(ctx, conn, kind, id, v); err != nil {
 		return err
+	}
+	// CORE-36: keep section-5 invoice/payment/expense rows in step for module FKs.
+	// Only on the composed core (PublishEvents): billing-package tests lack practice
+	// matter projection and core migration 1300 refund columns.
+	if p.publish {
+		if err := syncCoreBillingRows(ctx, conn, kind, id, v); err != nil {
+			return err
+		}
 	}
 	// Billing's events also go to core.events in the same transaction, so the module
 	// runtime delivers time, expense, invoice and payment writes to subscribers.
 	if ev, ok := v.(domain.Event); ok && kind == kindEvent && p.publish {
-		return db.PublishEvent(ctx, audit.Conn(ctx, p.pool), ev)
+		return db.PublishEvent(ctx, conn, ev)
 	}
 	return nil
 }

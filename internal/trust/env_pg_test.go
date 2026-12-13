@@ -10,6 +10,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -79,9 +80,25 @@ func appDB(t *testing.T) (app *sql.DB, super *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: append(ms, mine...)}); err != nil {
+	ms = append(ms, mine...)
+
+	// Gather every migration before applying the ordered set, as the composed core does.
+	for _, name := range []string{"1550_event_module.sql", "1801_matter_intake.sql"} {
+		raw, err := os.ReadFile("../core/migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release, err := db.LoadFS(fstest.MapFS{name: {Data: raw}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms = append(ms, release...)
+	}
+
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
 		t.Fatal(err)
 	}
+
 	_ = plain.Close()
 	super, err = db.OpenPostgres(superURL, "core")
 	if err != nil {
@@ -112,9 +129,9 @@ func appDB(t *testing.T) (app *sql.DB, super *sql.DB) {
 
 // The running core's stores satisfy the trust interfaces.
 var (
-	_ Practice = (*practice.Durable)(nil)
-	_ Matters  = (*practice.Durable)(nil)
-	_ Users    = (&identity.PG{}).Users()
+	_ Practice     = (*practice.Durable)(nil)
+	_ MatterLister = (*practice.Service)(nil)
+	_ Users        = (&identity.PG{}).Users()
 )
 
 // memWalls reads matter walls from the practice memory store.
@@ -273,8 +290,14 @@ func (e *env) newMatter(number, name, billing string, fee domain.Cents, client d
 	return m
 }
 
+// in is a check entry. A withdrawal or refund by check needs its check number (TRC-01),
+// so those carry one.
 func (e *env) in(typ string, cents int64) PostInput {
-	return PostInput{TrustAccountID: e.account, ClientID: e.clientID, MatterID: e.matter.ID, EntryType: typ, AmountCents: cents, Method: "check", Description: "synthetic " + typ}
+	in := PostInput{TrustAccountID: e.account, ClientID: e.clientID, MatterID: e.matter.ID, EntryType: typ, AmountCents: cents, Method: "check", Description: "synthetic " + typ}
+	if typ == TypeWithdrawal || typ == TypeRefund {
+		in.CheckNumber = "1001"
+	}
+	return in
 }
 
 func (e *env) post(who domain.Principal, in PostInput) PostResult {

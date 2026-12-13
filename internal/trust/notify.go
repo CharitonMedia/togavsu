@@ -2,6 +2,8 @@ package trust
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/smtp"
@@ -49,7 +51,8 @@ func (s *Service) activeUser(ctx context.Context, id domain.ID) (domain.User, bo
 }
 
 // flagRecipients is every active admin and the matter's active responsible attorney,
-// each marked with whether the matter's wall lets them read it. PRD 8.4 and 8.17: the
+// each marked with whether the matter's wall lets them read it (it always lets an
+// admin in). PRD 8.4 and 8.17: the
 // below-zero email to the admins and the responsible attorney always goes out, so a
 // walled-out recipient is kept, but raise sends them a notice without the matter's
 // identifiers or balances and no in-app notification (PRD 3: walls apply on every
@@ -366,6 +369,29 @@ type Sender interface {
 	Send(ctx context.Context, to, subject, body string) error
 }
 
+// OutboxSender receives the full outbox row (id and kind) for CORE-05 routing.
+type OutboxSender interface {
+	SendOutbox(ctx context.Context, m Mail) error
+}
+
+// PermanentMailError is a permanent delivery failure (module 422); DeliverMail records
+// it on the row and does not retry.
+type PermanentMailError struct{ Msg string }
+
+func (e PermanentMailError) Error() string { return e.Msg }
+
+// IsPermanentMail reports a PermanentMailError.
+func IsPermanentMail(err error) bool {
+	var p PermanentMailError
+	return errors.As(err, &p)
+}
+
+// ErrNotDue is a send the mailer put off because the mail's next try isn't due yet
+// (CORE-05 spreads module tries over api.webhook_window_hours) or a setting it needs
+// can't be read. DeliverMail leaves the row as it is, so the skip doesn't count as a
+// try.
+var ErrNotDue = errors.New("trust: the mail's next try isn't due yet")
+
 // Mail is one outbox row.
 type Mail struct {
 	ID       domain.ID
@@ -377,12 +403,14 @@ type Mail struct {
 	SentAt   *time.Time
 	Attempts int
 	Error    string
+	// UpdatedAt is when the row last changed, which is its last try once Attempts > 0.
+	UpdatedAt time.Time
 }
 
 // Outbox lists queued system mail for record (all records when empty), oldest first.
 // It is for the admin problem view and tests; it does not check a principal.
 func (s *Service) Outbox(ctx context.Context, record domain.ID) ([]Mail, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, record_id, to_address, subject, body, sent_at, attempts, last_error FROM mail_outbox WHERE ($1 = '' OR record_id = $1) ORDER BY id`, string(record))
+	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, record_id, to_address, subject, body, sent_at, attempts, last_error, updated_at FROM mail_outbox WHERE ($1 = '' OR record_id = $1) ORDER BY id`, string(record))
 	if err != nil {
 		return nil, err
 	}
@@ -390,10 +418,11 @@ func (s *Service) Outbox(ctx context.Context, record domain.ID) ([]Mail, error) 
 	var out []Mail
 	for rows.Next() {
 		var m Mail
-		var sent int64
-		if err := rows.Scan(&m.ID, &m.Kind, &m.RecordID, &m.To, &m.Subject, &m.Body, &sent, &m.Attempts, &m.Error); err != nil {
+		var sent, updated int64
+		if err := rows.Scan(&m.ID, &m.Kind, &m.RecordID, &m.To, &m.Subject, &m.Body, &sent, &m.Attempts, &m.Error, &updated); err != nil {
 			return nil, err
 		}
+		m.UpdatedAt = fromMicro(updated)
 		if sent != int64(0) {
 			t := fromMicro(sent)
 			m.SentAt = &t
@@ -404,10 +433,17 @@ func (s *Service) Outbox(ctx context.Context, record domain.ID) ([]Mail, error) 
 }
 
 // DeliverMail sends every unsent outbox row through sender. A failure stays queued with
-// its error and is retried on the next run. It returns the number sent.
-// ponytail: ceiling: no backoff and no attempt cap; the core job runner calls it on its
-// schedule. Upgrade path: the Postgres job queue owns retries with backoff. Trigger: the
-// job queue ships (PRD section 6).
+// its error and is retried on a later run. It returns the number sent. Each row is sent
+// under a row lock held through the send and the write of its result, so two cores
+// draining at once never both send it: the second skips a row the first holds, and
+// sees the first's result if it reads the row after that.
+// ponytail: ceiling: the outbox has no backoff or attempt cap of its own; the core
+// calls it on its schedule and the sender decides when a row is due. The system mailer
+// spaces email module tries over api.webhook_window_hours and caps them at
+// api.webhook_attempts before SMTP, and mail the module may hold waits for its answer
+// (CORE-05). Mail that only goes by SMTP gets no backoff and no cap: a failed row is
+// tried again on every run. Upgrade path: the Postgres job queue owns retries with
+// backoff. Trigger: the job queue ships (PRD section 6).
 func (s *Service) DeliverMail(ctx context.Context, sender Sender) (int, error) {
 	pending, err := s.Outbox(ctx, "")
 	if err != nil {
@@ -422,23 +458,71 @@ func (s *Service) DeliverMail(ctx context.Context, sender Sender) (int, error) {
 			// Shutting down: the rows not yet tried stay as they are for the next run.
 			return sent, ctx.Err()
 		}
-		now := micro(s.now())
-		if err := sender.Send(ctx, m.To, m.Subject, m.Body); err != nil {
-			// A send cut off by ctx's deadline or cancellation is still recorded, so the
-			// admin sees why the row is waiting.
-			if _, err := s.db.ExecContext(context.WithoutCancel(ctx), `UPDATE mail_outbox SET attempts = attempts + 1, last_error = $1, updated_at = $2 WHERE id = $3`, err.Error(), now, string(m.ID)); err != nil {
-				return sent, err
-			}
-			continue
+		deliver := s.deliverRow
+		if m.Kind == "module_egress_denied" {
+			deliver = s.deliverEgressMail
 		}
-		// The server took the message, so it is recorded as sent even when shutdown
-		// cancels ctx now; otherwise the next start would send it a second time.
-		if _, err := s.db.ExecContext(context.WithoutCancel(ctx), `UPDATE mail_outbox SET attempts = attempts + 1, sent_at = $1, last_error = '', updated_at = $1 WHERE id = $2`, now, string(m.ID)); err != nil {
+		ok, err := deliver(ctx, sender, m)
+		if err != nil {
 			return sent, err
 		}
-		sent++
+		if ok {
+			sent++
+		}
 	}
 	return sent, nil
+}
+
+// deliverRow sends one outbox row under a row lock held through the send and the
+// write of its result, as deliverEgressMail does. The row is read again under the
+// lock, so the sender sees its current attempts, error and last try. A row another
+// drain has locked is skipped: that drain sends it and records the result.
+func (s *Service) deliverRow(ctx context.Context, sender Sender, m Mail) (bool, error) {
+	durable := context.WithoutCancel(ctx)
+	tx, err := s.db.BeginTx(durable, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var sentAt, updated int64
+	err = tx.QueryRowContext(durable, `SELECT sent_at, attempts, last_error, updated_at FROM mail_outbox WHERE id = $1 FOR UPDATE SKIP LOCKED`, string(m.ID)).Scan(&sentAt, &m.Attempts, &m.Error, &updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil // another drain holds the row
+	}
+	if err != nil {
+		return false, err
+	}
+	if sentAt != int64(0) {
+		return false, nil
+	}
+	m.UpdatedAt = fromMicro(updated)
+	now := micro(s.now())
+	var sendErr error
+	if os, ok := sender.(OutboxSender); ok {
+		sendErr = os.SendOutbox(ctx, m)
+	} else {
+		sendErr = sender.Send(ctx, m.To, m.Subject, m.Body)
+	}
+	if errors.Is(sendErr, ErrNotDue) {
+		return false, nil // the deferred rollback leaves the row as it was
+	}
+	// The result is written with durable, so a send cut off by ctx's deadline or
+	// cancellation is still recorded and the admin sees why the row is waiting, and a
+	// message the server took is marked sent even when shutdown cancels ctx now;
+	// otherwise the next start would send it a second time. A permanent failure (module
+	// 422) is marked sent so DeliverMail does not retry it (CORE-05).
+	switch {
+	case sendErr == nil:
+		_, err = tx.ExecContext(durable, `UPDATE mail_outbox SET attempts = attempts + 1, sent_at = $1, last_error = '', updated_at = $1 WHERE id = $2`, now, string(m.ID))
+	case IsPermanentMail(sendErr):
+		_, err = tx.ExecContext(durable, `UPDATE mail_outbox SET attempts = attempts + 1, sent_at = $1, last_error = $2, updated_at = $1 WHERE id = $3`, now, sendErr.Error(), string(m.ID))
+	default:
+		_, err = tx.ExecContext(durable, `UPDATE mail_outbox SET attempts = attempts + 1, last_error = $1, updated_at = $2 WHERE id = $3`, sendErr.Error(), now, string(m.ID))
+	}
+	if err != nil {
+		return false, err
+	}
+	return sendErr == nil, tx.Commit()
 }
 
 // SMTP sends through the admin's mail.smtp_* settings, read on every send so a change
@@ -471,9 +555,20 @@ func (m SMTP) Send(ctx context.Context, to, subject, body string) error {
 	if err != nil {
 		return fmt.Errorf("trust: system mail is not configured (mail.smtp_timeout_seconds)")
 	}
+	// A failed read of mail.smtp_security must not become "" (auto): that could turn an
+	// explicit implicit_tls into STARTTLS or plaintext. The registry supplies the default
+	// when nothing is stored, so an error here is a real failure.
+	security, err := m.Settings.Get(ctx, "mail.smtp_security")
+	if err != nil {
+		return fmt.Errorf("trust: read mail.smtp_security: %w", err)
+	}
+	// A saved blank is an error, not auto; the mail waits until an admin picks a value.
+	if _, err := smtpsend.ImplicitTLS(security, port); errors.Is(err, smtpsend.ErrSecurityBlank) {
+		return fmt.Errorf("trust: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	return smtpsend.Send(ctx, net.JoinHostPort(host, port), get("mail.smtp_starttls") != "false", auth, from, []string{to}, []byte(msg))
+	return smtpsend.Send(ctx, net.JoinHostPort(host, port), security, get("mail.smtp_starttls") != "false", auth, from, []string{to}, []byte(msg))
 }
 
 func headerSafe(s string) string {

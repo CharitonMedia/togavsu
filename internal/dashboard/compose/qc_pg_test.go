@@ -1,19 +1,32 @@
 package compose
 
 import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"html"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/practice"
+	service "github.com/CharitonMedia/togavsu/marketplace"
 )
 
 type qcPage struct {
@@ -26,6 +39,20 @@ type qcPage struct {
 	Action string `json:"action,omitempty"`
 	Query  string `json:"query,omitempty"`
 	Full   bool   `json:"full,omitempty"`
+	// Texts must show on the page once its action and steps are done; Absent must not.
+	Texts  []string `json:"texts,omitempty"`
+	Absent []string `json:"absent,omitempty"`
+	// Steps are forms to submit in turn, each by clicking its button.
+	Steps []qcStep `json:"steps,omitempty"`
+}
+
+// qcStep is one form submitted on a QC page: ui-qc.mjs clicks Click, waits for the page
+// the form lands on (a 200 with no error notice), checks Texts there and saves a
+// screenshot named after the page and Name.
+type qcStep struct {
+	Name  string   `json:"name"`
+	Click string   `json:"click"`
+	Texts []string `json:"texts,omitempty"`
 }
 
 // TestUIVisualQC seeds synthetic records, serves the composed core and runs
@@ -60,7 +87,7 @@ func TestUIVisualQC(t *testing.T) {
 	}
 	e.staff.must(http.StatusCreated, "POST", "/api/v1/timers", map[string]any{"matter_id": harlow})
 	e.admin.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{"trust_account_id": e.account, "client_id": morenoClient, "matter_id": moreno, "entry_type": "deposit", "amount_cents": 100_00, "method": "check", "description": "Retainer"})
-	e.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{"trust_account_id": e.account, "client_id": morenoClient, "matter_id": moreno, "entry_type": "withdrawal", "amount_cents": 140_00, "method": "check", "description": "Filing fee"})
+	e.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{"trust_account_id": e.account, "client_id": morenoClient, "matter_id": moreno, "entry_type": "withdrawal", "amount_cents": 140_00, "method": "check", "check_number": "1042", "description": "Filing fee"})
 	e.admin.form("/admin/help/sections", url.Values{"title": {"Firm procedures"}})
 	sec := items(t, e.admin.must(http.StatusOK, "GET", "/api/v1/help/sections", nil))[0]["id"].(string)
 	e.admin.form("/admin/help/items", url.Values{"section_id": {sec}, "title": {"Opening a new file"}, "kind": {"text"}, "body": {"Run the **conflict check** before the engagement letter goes out.\n\n- Add every party\n- Record the decision"}})
@@ -79,16 +106,6 @@ func TestUIVisualQC(t *testing.T) {
 	render(t, e.admin, "/admin/api-tokens", url.Values{"name": {"Research agent"}, "owner_user_id": {e.atty.id}, "scopes": {"matters:read", "profile:read"}})
 	render(t, e.admin, "/admin/api-tokens", url.Values{"name": {"Intake agent"}, "owner_user_id": {e.staff.id}, "scopes": {"contacts:read"}})
 
-	cookies := func(c *client) []map[string]string {
-		u, _ := url.Parse(e.srv.URL)
-		var out []map[string]string
-		for _, ck := range c.http.Jar.Cookies(u) {
-			if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
-				out = append(out, map[string]string{"name": ck.Name, "value": ck.Value})
-			}
-		}
-		return out
-	}
 	var pages []qcPage
 	add := func(p qcPage) {
 		p.Name = p.Role + "-" + p.Name
@@ -140,6 +157,34 @@ func TestUIVisualQC(t *testing.T) {
 	add(qcPage{Name: "11-profile", Role: "staff", Path: "/me/profile", Full: true})
 	add(qcPage{Name: "12-user-edit-refused", Role: "staff", Path: "/admin/users/" + e.atty.id, Expect: http.StatusForbidden})
 	add(qcPage{Name: "08-phone-home", Role: "staff", Path: "/", Width: 390, Height: 844, Full: true})
+	add(qcPage{Name: "13-phone-time", Role: "staff", Path: "/billing/time", Width: 390, Height: 844, Full: true})
+	// Desk-fix plain settings: Firm, Practice, Files and AI at phone width with
+	// Advanced closed and open. ui-qc.mjs fails on horizontal overflow or an
+	// unreachable control at width ≤ 430.
+	for _, tab := range []string{"firm_profile", "practice", "files_storage", "ai"} {
+		add(qcPage{Name: "settings-" + tab + "-phone", Role: "admin", Path: "/admin?tab=" + tab, Width: 390, Height: 844, Full: true})
+		add(qcPage{Name: "settings-" + tab + "-phone-advanced", Role: "admin", Path: "/admin?tab=" + tab + "&advanced=1", Width: 390, Height: 844, Full: true})
+	}
+	// Desk-fix marketplace catalog: Modules tab at phone width with three listings.
+	seedMarketplaceListings(t, e)
+	add(qcPage{Name: "modules-marketplace-phone", Role: "admin", Path: "/admin?tab=modules", Width: 390, Height: 844, Full: true})
+	// Billing screens at phone width, standard and Customize: every table row, control
+	// and fieldset stays inside its panel. The invoice is a draft so Edit draft shows.
+	lark, _, _ := e.matter("Estate of Lark", nil)
+	e.atty.must(http.StatusCreated, "POST", "/api/v1/time-entries", map[string]any{"matter_id": lark, "worked_on": today, "increments": 4,
+		"description": "Synthetic review of the inventory and the long list of assets for the court", "activity_type_id": e.activityID, "billable": true, "rate_cents": 300_00})
+	draft := items(t, e.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": lark}))[0]["id"].(string)
+	for _, b := range []struct{ name, path string }{
+		{"generate", "/billing"}, {"invoices", "/billing/invoices"}, {"invoice-draft", "/billing/invoices/" + draft}, {"invoice-sent", "/billing/invoices/" + invoice},
+		{"payments", "/billing/payments"}, {"ar-aging", "/billing/reports/ar-aging"}, {"expenses", "/billing/expenses"},
+	} {
+		sep := "?"
+		if strings.Contains(b.path, "?") {
+			sep = "&"
+		}
+		add(qcPage{Name: "billing-" + b.name + "-phone", Role: "attorney", Path: b.path, Width: 390, Height: 844, Full: true})
+		add(qcPage{Name: "billing-" + b.name + "-phone-arrange", Role: "attorney", Path: b.path + sep + "edit=1", Width: 390, Height: 844, Full: true})
+	}
 	add(qcPage{Name: "09-collapsed-sidebar", Role: "staff", Path: "/", Action: "collapse"})
 	add(qcPage{Name: "10-deadlines-click-through", Role: "staff", Path: "/calendar/deadlines?from_date=" + today + "&to_date=" + time.Now().AddDate(0, 0, 7).Format("2006-01-02") + "&status=open&include_overdue=true"})
 	add(qcPage{Name: "01-home", Role: "accountant", Path: "/", Full: true})
@@ -148,11 +193,33 @@ func TestUIVisualQC(t *testing.T) {
 	add(qcPage{Name: "01-help-404", Role: "client", Path: "/help", Expect: http.StatusNotFound})
 	add(qcPage{Name: "02-guide-404", Role: "client", Path: "/help/guide", Expect: http.StatusNotFound})
 	add(qcPage{Name: "01-llms", Role: "anonymous", Path: "/llms.txt"})
-	plan := map[string]any{"base": e.srv.URL, "pages": pages, "sessions": map[string]any{
-		"admin": cookies(e.admin), "attorney": cookies(e.atty), "staff": cookies(e.staff), "accountant": cookies(e.acct), "client": cookies(cl), "anonymous": []any{},
-	}}
-	dir := t.TempDir()
-	planFile := filepath.Join(dir, "plan.json")
+	runQCPlan(t, e, pages, out, mods, map[string]*client{
+		"admin": e.admin, "attorney": e.atty, "staff": e.staff, "accountant": e.acct, "client": cl, "anonymous": nil,
+	})
+	// The Backups tab's Work saved after a restore panel, over a fake supervisor
+	// (carryover_qc_pg_test.go): its own core, so the rest keeps no supervisor.
+	t.Run("carryover", func(t *testing.T) { runCarryQC(t, out, mods) })
+}
+
+// runQCPlan runs qc/ui-qc.mjs over pages on e's server, signed in as each role's
+// client (nil for no one), saving the screenshots and qc.json in out.
+func runQCPlan(t *testing.T, e *env, pages []qcPage, out, mods string, roles map[string]*client) {
+	t.Helper()
+	u, _ := url.Parse(e.srv.URL)
+	sessions := map[string]any{}
+	for role, c := range roles {
+		cookies := []map[string]string{}
+		if c != nil {
+			for _, ck := range c.http.Jar.Cookies(u) {
+				if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+					cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+				}
+			}
+		}
+		sessions[role] = cookies
+	}
+	plan := map[string]any{"base": e.srv.URL, "pages": pages, "sessions": sessions}
+	planFile := filepath.Join(t.TempDir(), "plan.json")
 	rawPlan, _ := json.Marshal(plan)
 	if err := os.WriteFile(planFile, rawPlan, 0o600); err != nil {
 		t.Fatal(err)
@@ -161,7 +228,7 @@ func TestUIVisualQC(t *testing.T) {
 	cmd.Env = append(os.Environ(), "QC_NODE_MODULES="+mods)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("visual QC failed: %v", err)
+		t.Errorf("visual QC failed: %v", err)
 	}
 }
 
@@ -170,4 +237,232 @@ func twoDigits(n int) string {
 		return "0" + string(rune('0'+n))
 	}
 	return string(rune('0'+n/10)) + string(rune('0'+n%10))
+}
+
+// TestQCMarketplaceUploads exercises the visual QC upload and catalog fixtures with
+// Postgres even when browser tooling is unavailable.
+func TestQCMarketplaceUploads(t *testing.T) {
+	e := newEnv(t)
+	seedMarketplaceListings(t, e)
+	page := e.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	for _, id := range []string{"qc-mod-one", "qc-mod-two", "qc-mod-three"} {
+		if !strings.Contains(page.body, `id="listing-`+id+`"`) {
+			t.Fatalf("QC listing %s missing from Modules page", id)
+		}
+	}
+}
+
+// seedMarketplaceListings publishes three synthetic listings and points the firm at that
+// in-process marketplace so the Modules tab QC page has a browsable catalog.
+func seedMarketplaceListings(t *testing.T, e *env) {
+	t.Helper()
+	cfg := service.Defaults()
+	// Synthetic mail and registry fixtures retain the real verification gate.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"example.test", "ghcr.io"}
+	cfg.SecureCookies = false
+	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer synthetic-scanner-token-0123456789abcdef" {
+			t.Error("unexpected scanner request")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
+	}))
+	t.Cleanup(scanner.Close)
+	cfg.ScannerURL = scanner.URL
+	cfg.ScannerTokenFile = filepath.Join(t.TempDir(), "scanner-token")
+	if err := os.WriteFile(cfg.ScannerTokenFile, []byte("synthetic-scanner-token-0123456789abcdef"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := service.Open(t.TempDir(), cfg.AuthorSession(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	var verificationToken string
+	m.SetMailSender(func(_ context.Context, msg service.Message) error {
+		if msg.To == "qc-author@example.test" && strings.Contains(msg.Body, "token=") {
+			verificationToken = strings.TrimSpace(strings.SplitN(msg.Body, "token=", 2)[1])
+		}
+		return nil
+	})
+	srv, err := service.NewServer(m, cfg, "synthetic-operator-token-0123456789abcdef", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	market := httptest.NewServer(srv.Handler())
+	t.Cleanup(market.Close)
+	call := func(method, path, token string, body any) []byte {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		req, _ := http.NewRequest(method, market.URL+path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode >= 300 {
+			t.Fatalf("%s %s: %d %s", method, path, res.StatusCode, b)
+		}
+		return b
+	}
+	call("POST", "/v1/authors", "", map[string]any{"name": "QC Author", "email": "qc-author@example.test", "password": "synthetic author password"})
+	if err := m.MailTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if verificationToken == "" {
+		t.Fatal("missing author verification email")
+	}
+	call("GET", "/verify-email?token="+url.QueryEscape(verificationToken), "", nil)
+	var tok struct{ Token string }
+	_ = json.Unmarshal(call("POST", "/v1/sessions", "", map[string]any{"email": "qc-author@example.test", "password": "synthetic author password"}), &tok)
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	var k service.KeyView
+	_ = json.Unmarshal(call("POST", "/v1/authors/me/keys", tok.Token, map[string]any{"public_key_pem": marketplace.PublicKeyPEM(pub)}), &k)
+	call("POST", "/v1/authors/me/keys/"+k.KeyID+"/verify", tok.Token, map[string]any{"signature": marketplace.Sign(priv, marketplace.KeyProofMessage(k.KeyID, k.Challenge))})
+	for i, id := range []string{"qc-mod-one", "qc-mod-two", "qc-mod-three"} {
+		price := "Free"
+		if i == 0 {
+			price = "$1 for QC"
+		}
+		man := []byte(fmt.Sprintf(`id: %s
+name: QC Module %s
+version: "1.0.0"
+author: QC Author
+container:
+  image: example.test/module
+  digest: sha256:%s
+  port: 8080
+network: []
+permissions:
+  - scope: matters:read
+    reason: Read synthetic matters.
+  - scope: notes:write
+    reason: Write synthetic notes.
+price: %q
+`, id, id, strings.Repeat("a", 64), price))
+		pkg, err := marketplace.BuildPackage(man, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := map[string]any{
+			"package_base64": base64.StdEncoding.EncodeToString(pkg),
+			"signature":      marketplace.Sign(priv, pkg),
+			"key_id":         k.KeyID,
+		}
+		call("POST", "/v1/authors/me/packages", tok.Token, body)
+		if err := m.ScanTick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": market.URL})
+}
+
+// TestRestoreOutageInBrowser runs qc/restore-outage.mjs in headless Chrome: a staff
+// member's typed profile survives a save pressed while Togavsu is down and a save whose
+// answer never came, and the page recovers when Togavsu answers again. A proxy in front
+// of the core stands in for Caddy: while it is down it answers as the Caddyfile's
+// handle_errors does. It runs only with TOGAVSU_UI_QC_NODE_MODULES set (tests/ui/run.sh).
+func TestRestoreOutageInBrowser(t *testing.T) {
+	mods := os.Getenv("TOGAVSU_UI_QC_NODE_MODULES")
+	if mods == "" {
+		t.Skip("TOGAVSU_UI_QC_NODE_MODULES is not set")
+	}
+	e := newEnv(t)
+	target, _ := url.Parse(e.srv.URL)
+	pass := httputil.NewSingleHostReverseProxy(target)
+	var mu sync.Mutex
+	mode := "up"
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__qc/mode" {
+			to := r.URL.Query().Get("to")
+			if to != "up" && to != "down" && to != "save" && to != "answer" && to != "legacy-save" && to != "redirect" {
+				http.Error(w, "unknown mode", http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			mode = to
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		mu.Lock()
+		m := mode
+		mu.Unlock()
+		if m == "legacy-save" && r.Method == http.MethodPost {
+			// A host whose proxy has not yet received the maintenance-page config.
+			http.Error(w, "Bad Gateway", http.StatusBadGateway)
+			return
+		}
+		if m == "down" || (m == "save" && r.Method != http.MethodGet && r.Method != http.MethodHead) ||
+			(m == "answer" && r.Method == http.MethodGet && r.URL.Query().Has("togavsu_answer")) ||
+			(m == "redirect" && r.Method == http.MethodGet && r.URL.Path == "/me/profile" && r.URL.Query().Has("error")) {
+			// The Caddyfile's handle_errors answer for a 502/503/504 from the core.
+			w.Header().Set("Togavsu-Unavailable", "1")
+			w.Header().Set("Retry-After", "10")
+			w.Header().Set("Cache-Control", "no-store")
+			if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/mcp") {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"code":"unavailable","message":"Togavsu is restarting or restoring a backup. Try again in a minute."}`)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `<!doctype html><title>Togavsu is unavailable</title><p>Togavsu is restarting or restoring a backup.</p>`)
+			return
+		}
+		pass.ServeHTTP(w, r)
+	}))
+	t.Cleanup(proxy.Close)
+
+	var cookies []map[string]string
+	for _, ck := range e.staff.http.Jar.Cookies(target) {
+		if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+			cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+		}
+	}
+	var adminCookies []map[string]string
+	for _, ck := range e.admin.http.Jar.Cookies(target) {
+		if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+			adminCookies = append(adminCookies, map[string]string{"name": ck.Name, "value": ck.Value})
+		}
+	}
+	dir := t.TempDir()
+	// Columns Togavsu doesn't know, so the import asks how to read them.
+	csv := filepath.Join(dir, "nov.csv")
+	if err := os.WriteFile(csv, []byte("Transaction Date,Posting Date,Payee,Debit,Credit,Check #,Ref No.\n"+
+		"2026-11-02,2026-11-03,Avery Sample retainer,,\"1,500.00\",,TX1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const phone, phone2 = "+1 (314) 555-0199", "+1 (314) 555-0177"
+	raw, _ := json.Marshal(map[string]any{"base": proxy.URL, "cookies": cookies, "phone": phone, "phone2": phone2,
+		"admin_cookies": adminCookies, "account": e.account, "csv": csv})
+	planFile := filepath.Join(dir, "plan.json")
+	if err := os.WriteFile(planFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node", "qc/restore-outage.mjs", planFile)
+	cmd.Env = append(os.Environ(), "QC_NODE_MODULES="+mods)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("restore outage browser case failed: %v", err)
+	}
+	// The second save reached the core: the profile holds the second phone.
+	me := e.staff.must(http.StatusOK, "GET", "/me/profile", nil)
+	if !strings.Contains(html.UnescapeString(me.body), `id="pf-phone" name="phone" type="tel" value="`+phone2+`"`) {
+		t.Fatal("a fresh profile GET does not hold the second phone")
+	}
+	if !e.audited(e.staff.id, "phone", phone, phone2) {
+		t.Fatal("the second phone change was not audited")
+	}
 }

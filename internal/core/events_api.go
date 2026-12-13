@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -45,9 +44,9 @@ func staffRole(p domain.Principal) bool {
 	return p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff)
 }
 
-// moduleOwn is a module's own token with no viewer (PRD 9.3).
+// moduleOwn is a module's own token with no viewer (PRD 9.3 / CORE-01 service call).
 func moduleOwn(p domain.Principal) bool {
-	return p.Source == domain.SourceModule && p.ModuleID != "" && p.UserID.IsZero()
+	return (p.Source == domain.SourceModule || p.Source == domain.SourceService) && p.ModuleID != "" && p.UserID.IsZero()
 }
 
 // moduleEnabled reports whether module is installed and enabled.
@@ -67,9 +66,10 @@ func (a *App) moduleEnabled(ctx context.Context, module string) (bool, error) {
 }
 
 // matterAccess applies the matter wall and role to one matter. A missing matter and a
-// wall the caller is not on are both not_found. A module's own token (noninteractive)
+// wall that keeps the caller out are both not_found. A module's own token (noninteractive)
 // may reach an unwalled matter only, and only while the module is installed and
-// enabled; an admin is not let past a wall.
+// enabled. An admin's own call passes every wall (domain.PassesWalls); a module's own
+// token has no user and never does.
 func (a *App) matterAccess(ctx context.Context, p domain.Principal, matter domain.ID, action domain.Action) error {
 	if _, err := a.Store.Matter(ctx, matter); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -105,43 +105,15 @@ func (a *App) eventWriter(ctx context.Context, p domain.Principal) error {
 		return nil
 	}
 	if !staffRole(p) {
-		return domain.Forbidden("admin, attorney or staff role is required")
+		return domain.Forbidden("admin, attorney, or staff role is required")
 	}
 	return nil
 }
 
-var (
-	coreActionsOnce sync.Once
-	coreActions     map[string]bool
-)
-
-// reservedAction reports an action the core itself emits (every x-togavsu-events name in
-// the contract). An appended event may not take one, so a module or token cannot make a
-// feed row or a webhook that looks like the core's own matter.created or
-// trust.flag_raised.
+// reservedAction prevents impersonating emitted core actions while preserving
+// module timeline actions under shared domain roots (for example signing milestones).
 func reservedAction(action string) bool {
-	coreActionsOnce.Do(func() {
-		coreActions = map[string]bool{}
-		var doc struct {
-			Paths map[string]map[string]json.RawMessage `json:"paths"`
-		}
-		if json.Unmarshal(api.OpenAPI, &doc) != nil {
-			return
-		}
-		for _, item := range doc.Paths {
-			for _, raw := range item {
-				var op struct {
-					Events []string `json:"x-togavsu-events"`
-				}
-				if json.Unmarshal(raw, &op) == nil {
-					for _, e := range op.Events {
-						coreActions[e] = true
-					}
-				}
-			}
-		}
-	})
-	return coreActions[action]
+	return api.CoreReservedAction(action)
 }
 
 // validID is a UUIDv7.
@@ -209,6 +181,8 @@ func (a *App) appendEvents(ctx context.Context, p domain.Principal, items []even
 		if it.MatterID != nil {
 			ev.MatterID = *it.MatterID
 		}
+		ev.ActorID = p.EventActor()
+		ev.ModuleID = p.ModuleID
 		if err := db.PublishEvent(ctx, tx, ev); err != nil {
 			return nil, err
 		}
@@ -222,7 +196,7 @@ func (a *App) appendEvents(ctx context.Context, p domain.Principal, items []even
 		}
 		notice := domain.Event{
 			Meta:      domain.Meta{ID: nid, CreatedAt: now, UpdatedAt: now, CreatedBy: actor},
-			ActorKind: kind, ActorID: actor, Action: "event.appended", RecordType: "event",
+			ActorKind: kind, ActorID: p.EventActor(), ModuleID: p.ModuleID, Action: "event.appended", RecordType: "event",
 			RecordID: id, MatterID: ev.MatterID, Summary: "Event appended: " + it.Action,
 		}
 		if err := db.PublishEvent(ctx, tx, notice); err != nil {
@@ -237,17 +211,7 @@ func (a *App) appendEvents(ctx context.Context, p domain.Principal, items []even
 }
 
 // eventActorKind is set from the token, never from the body.
-func eventActorKind(p domain.Principal) string {
-	switch p.Source {
-	case domain.SourceSystem:
-		return "system"
-	case domain.SourceModule:
-		return "module"
-	case domain.SourceAPIToken:
-		return "agent"
-	}
-	return "staff"
-}
+func eventActorKind(p domain.Principal) string { return p.EventActorKind() }
 
 func eventJSON(ev domain.Event) map[string]any {
 	var actor, matter any
@@ -263,7 +227,7 @@ func eventJSON(ev domain.Event) map[string]any {
 	}
 	return map[string]any{
 		"id": ev.ID, "created_at": ev.CreatedAt.UTC().Format(time.RFC3339Nano), "created_by": by,
-		"actor_kind": ev.ActorKind, "actor_id": actor, "action": ev.Action, "record_type": ev.RecordType,
+		"actor_kind": ev.ActorKind, "actor_id": actor, "module_id": ev.ModuleID, "action": ev.Action, "record_type": ev.RecordType,
 		"record_id": ev.RecordID, "matter_id": matter, "summary": ev.Summary, "client_visible": ev.ClientVisible,
 	}
 }
@@ -401,7 +365,7 @@ func (a *App) parseEventQuery(ctx context.Context, r *http.Request) (eventQuery,
 	case "", "staff", "client", "agent", "module", "system":
 		out.ActorKind = k
 	default:
-		return out, domain.Invalid("actor_kind", "actor_kind is staff, client, agent, module or system")
+		return out, domain.Invalid("actor_kind", "actor_kind is staff, client, agent, module, or system")
 	}
 	for name, dst := range map[string]*domain.ID{"actor_id": &out.ActorID, "matter_id": &out.MatterID} {
 		if v := q.Get(name); v != "" {
@@ -474,7 +438,7 @@ func (a *App) listEventsJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !staffRole(p) {
-		writeErr(w, domain.Forbidden("admin, attorney or staff role is required"))
+		writeErr(w, domain.Forbidden("admin, attorney, or staff role is required"))
 		return
 	}
 	ctx := r.Context()
@@ -503,14 +467,14 @@ func (a *App) listEventsJSON(w http.ResponseWriter, r *http.Request) {
 
 // feed reads pages of core.events until it has q.Limit rows the caller may see.
 func (a *App) feed(ctx context.Context, p domain.Principal, q eventQuery) ([]map[string]any, *eventCursor, error) {
-	attorney := p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney)
 	out := []map[string]any{}
 	after := q.After
+	var lastVisible *eventCursor
 	batch := q.Limit + 1
 	for {
 		sql := `SELECT e.id, e.created_at, e.created_by, e.actor_kind, e.actor_id, e.action, e.record_type, e.record_id,
-COALESCE(e.matter_id, ''), e.summary, e.client_visible, COALESCE(f.attorney_only, 0)
-FROM events e LEFT JOIN files f ON e.record_type = 'file' AND f.id = e.record_id
+COALESCE(e.matter_id, ''), e.summary, e.client_visible, e.module_id
+FROM events e
 WHERE e.created_at >= $1`
 		args := []any{q.From}
 		add := func(cond string, v any) {
@@ -520,7 +484,9 @@ WHERE e.created_at >= $1`
 		if q.To != nil {
 			add("e.created_at < ?", *q.To)
 		}
-		if q.ActorKind != "" {
+		if q.ActorKind == "module" {
+			sql += " AND (e.actor_kind = 'module' OR e.module_id <> '')"
+		} else if q.ActorKind != "" {
 			add("e.actor_kind = ?", q.ActorKind)
 		}
 		if !q.ActorID.IsZero() {
@@ -541,36 +507,35 @@ WHERE e.created_at >= $1`
 			return nil, nil, err
 		}
 		var page []domain.Event
-		var hidden []bool
 		for rows.Next() {
 			var ev domain.Event
 			var at int64
-			var visible, attorneyOnly int
+			var visible int
 			if err := rows.Scan(&ev.ID, &at, &ev.CreatedBy, &ev.ActorKind, &ev.ActorID, &ev.Action, &ev.RecordType, &ev.RecordID,
-				&ev.MatterID, &ev.Summary, &visible, &attorneyOnly); err != nil {
+				&ev.MatterID, &ev.Summary, &visible, &ev.ModuleID); err != nil {
 				rows.Close()
 				return nil, nil, err
 			}
 			ev.CreatedAt, ev.UpdatedAt = domain.FromUnixMicro(at), domain.FromUnixMicro(at)
 			ev.ClientVisible = visible != none
 			page = append(page, ev)
-			hidden = append(hidden, attorneyOnly != none && !attorney)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return nil, nil, err
 		}
-		for i, ev := range page {
+		for _, ev := range page {
 			last := &eventCursor{At: domain.UnixMicroUTC(ev.CreatedAt), ID: ev.ID}
-			if hidden[i] || !a.Practice.FeedAllows(ctx, p, ev) {
+			if !a.Practice.FeedAllows(ctx, p, ev) {
 				after = last
 				continue
 			}
 			if len(out) == q.Limit {
-				// A further visible row exists: the page ends at the previous row.
-				return out, after, nil
+				// Scan past hidden events, but never expose their IDs or times in the cursor.
+				return out, lastVisible, nil
 			}
 			out = append(out, eventJSON(ev))
+			lastVisible = last
 			after = last
 		}
 		if len(page) < batch {

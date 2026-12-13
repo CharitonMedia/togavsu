@@ -3,11 +3,14 @@ package smtpsend
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // fakeServer answers a minimal SMTP dialogue and records the DATA body.
@@ -20,16 +23,31 @@ func fakeServer(t *testing.T, ln net.Listener, got chan<- string) {
 // stallQuit, never answers QUIT.
 func serve(t *testing.T, ln net.Listener, got chan<- string, seen chan<- string, stallQuit bool) {
 	t.Helper()
+	fake{got: got, seen: seen, stallQuit: stallQuit}.serve(t, ln)
+}
+
+// fake is one SMTP dialogue. With startTLS it offers STARTTLS and upgrades with that
+// config; with auth it offers AUTH PLAIN. Serve it on a tls.NewListener for implicit TLS.
+type fake struct {
+	got       chan<- string
+	seen      chan<- string
+	stallQuit bool
+	startTLS  *tls.Config
+	auth      bool
+}
+
+func (f fake) serve(t *testing.T, ln net.Listener) {
+	t.Helper()
 	conn, err := ln.Accept()
 	if err != nil {
 		return
 	}
-	defer conn.Close()
+	defer func() { conn.Close() }()
 	r := bufio.NewReader(conn)
 	say := func(s string) { conn.Write([]byte(s + "\r\n")) }
 	say("220 fake ESMTP")
 	var body strings.Builder
-	inData := false
+	inData, upgraded := false, false
 	for {
 		line, err := r.ReadString('\n')
 		if err != nil {
@@ -38,7 +56,7 @@ func serve(t *testing.T, ln net.Listener, got chan<- string, seen chan<- string,
 		if inData {
 			if line == ".\r\n" {
 				inData = false
-				got <- body.String()
+				f.got <- body.String()
 				say("250 queued")
 				continue
 			}
@@ -46,15 +64,35 @@ func serve(t *testing.T, ln net.Listener, got chan<- string, seen chan<- string,
 			continue
 		}
 		cmd := strings.ToUpper(strings.TrimSpace(line))
-		if seen != nil {
-			seen <- cmd
+		if f.seen != nil {
+			f.seen <- cmd
 		}
 		switch {
-		case strings.HasPrefix(cmd, "QUIT") && stallQuit:
+		case strings.HasPrefix(cmd, "QUIT") && f.stallQuit:
 			time.Sleep(10 * time.Second)
 			return
 		case strings.HasPrefix(cmd, "EHLO"):
-			say("250 fake")
+			ext := []string{"fake"}
+			if f.startTLS != nil && !upgraded {
+				ext = append(ext, "STARTTLS")
+			}
+			if f.auth {
+				ext = append(ext, "AUTH PLAIN")
+			}
+			for i, e := range ext {
+				if i < len(ext)-1 {
+					say("250-" + e)
+				} else {
+					say("250 " + e)
+				}
+			}
+		case strings.HasPrefix(cmd, "STARTTLS") && f.startTLS != nil && !upgraded:
+			say("220 go ahead")
+			conn = tls.Server(conn, f.startTLS)
+			r = bufio.NewReader(conn)
+			upgraded = true
+		case strings.HasPrefix(cmd, "AUTH") && f.auth:
+			say("235 ok")
 		case strings.HasPrefix(cmd, "DATA"):
 			inData = true
 			say("354 go ahead")
@@ -75,7 +113,7 @@ func TestSendDeliversMessage(t *testing.T) {
 	defer ln.Close()
 	got := make(chan string, 1)
 	go fakeServer(t, ln, got)
-	err = Send(context.Background(), ln.Addr().String(), false, nil, "from@example.test", []string{"to@example.test"}, []byte("Subject: hi\r\n\r\nbody\r\n"))
+	err = Send(context.Background(), ln.Addr().String(), domain.MailSecurityAuto, false, nil, "from@example.test", []string{"to@example.test"}, []byte("Subject: hi\r\n\r\nbody\r\n"))
 	if err != nil {
 		t.Fatalf("send: %v", err)
 	}
@@ -106,7 +144,7 @@ func TestSendReturnsWhenCanceledOnSilentServer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- Send(ctx, ln.Addr().String(), false, nil, "a@example.test", []string{"b@example.test"}, []byte("x"))
+		done <- Send(ctx, ln.Addr().String(), domain.MailSecurityAuto, false, nil, "a@example.test", []string{"b@example.test"}, []byte("x"))
 	}()
 	time.Sleep(200 * time.Millisecond)
 	cancel()
@@ -142,7 +180,7 @@ func TestSendHonorsDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	err = Send(ctx, ln.Addr().String(), false, nil, "a@example.test", []string{"b@example.test"}, []byte("x"))
+	err = Send(ctx, ln.Addr().String(), domain.MailSecurityAuto, false, nil, "a@example.test", []string{"b@example.test"}, []byte("x"))
 	if err == nil {
 		t.Fatal("want an error from a silent server")
 	}
@@ -163,7 +201,7 @@ func TestSendRequiresSTARTTLSWhenAsked(t *testing.T) {
 	seen := make(chan string, 32)
 	done := make(chan struct{})
 	go func() { serve(t, ln, got, seen, false); close(done) }()
-	err = Send(context.Background(), ln.Addr().String(), true, nil, "from@example.test", []string{"to@example.test"}, []byte("Subject: hi\r\n\r\nclient data\r\n"))
+	err = Send(context.Background(), ln.Addr().String(), domain.MailSecurityAuto, true, nil, "from@example.test", []string{"to@example.test"}, []byte("Subject: hi\r\n\r\nclient data\r\n"))
 	if !errors.Is(err, ErrNoSTARTTLS) {
 		t.Fatalf("err = %v, want ErrNoSTARTTLS", err)
 	}
@@ -191,7 +229,7 @@ func TestSendSucceedsWhenQuitStalls(t *testing.T) {
 	go serve(t, ln, got, nil, true)
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	if err := Send(ctx, ln.Addr().String(), false, nil, "from@example.test", []string{"to@example.test"}, []byte("Subject: hi\r\n\r\nbody\r\n")); err != nil {
+	if err := Send(ctx, ln.Addr().String(), domain.MailSecurityAuto, false, nil, "from@example.test", []string{"to@example.test"}, []byte("Subject: hi\r\n\r\nbody\r\n")); err != nil {
 		t.Fatalf("Send reported %v for a message the server accepted", err)
 	}
 	if len(got) != 1 {

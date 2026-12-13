@@ -11,3 +11,176 @@
 <tbody>{{range .}}<tr><td class="nowrap">{{.When}}</td><td>{{.Who}}</td><td>{{.Role}}</td><td>{{.Field}}</td><td class="clip">{{.Old}}</td><td class="clip">{{.New}}</td><td>{{.Kind}}</td><td class="clip">{{.Note}}</td></tr>{{else}}<tr><td colspan="8" class="muted">No changes recorded.</td></tr>{{end}}</tbody></table></div>
 </details>
 {{end}}
+
+{{/* The billing screens' panels, arranged as the matter page arranges its own
+(internal/pagelayout): the setup bar, the main and side columns, and in Customize each
+panel's buttons and the hidden panels. A screen's panel bodies are its bp-* templates. */}}
+{{define "billing-panels"}}{{$l := .Layout}}
+{{$l.Tools}}
+{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
+{{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
+<div class="matter-grid billing-grid{{if not $side}} one{{end}}">
+  <div class="matter-main">
+    {{range $i, $p := $main}}{{template "billing-panel" ($.Cell $p $i $main)}}{{else}}{{if $l.Panels}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
+  </div>
+  {{if $side}}<aside class="matter-side" aria-label="Side panels">
+    {{range $i, $p := $side}}{{template "billing-panel" ($.Cell $p $i $side)}}{{end}}
+  </aside>{{end}}
+</div>
+{{if $l.Editing}}{{$hidden := $l.HiddenIn ""}}
+<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "billing-panel-op" ($.Cell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
+</section>
+{{end}}{{end}}
+
+{{define "billing-panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+
+{{define "billing-panel"}}{{$id := .P.ID}}{{$k := .Key}}
+{{if .Fold}}<details class="card panel fold{{with .Class}} {{.}}{{end}}" id="panel-{{$id}}" data-panel="{{$id}}"><summary>{{.P.Title}}</summary>
+{{else}}<section class="card panel{{with .Class}} {{.}}{{end}}" id="panel-{{$id}}" data-panel="{{$id}}">
+  <div class="panel-head">
+    <h2>{{.P.Title}}</h2>
+    {{if .Pg.Layout.Editing}}<div class="panel-ops">{{if not .Top}}{{template "billing-panel-op" .Up}}{{end}}{{if not .End}}{{template "billing-panel-op" .Down}}{{end}}{{template "billing-panel-op" .Move}}{{template "billing-panel-op" .Hide}}</div>{{end}}
+  </div>
+{{end}}
+{{if eq $k "billing-generate/flat-fees"}}{{template "bp-flat-fees" .Pg}}
+{{else if eq $k "billing-generate/hourly"}}{{template "bp-hourly" .Pg}}
+{{else if eq $k "billing-invoices/overdue"}}{{template "bp-overdue" .Pg}}
+{{else if eq $k "billing-invoices/invoices"}}{{template "bp-invoices" .Pg}}
+{{else if eq $k "billing-invoice/summary"}}{{template "bp-invoice-summary" .Pg}}
+{{else if eq $k "billing-invoice/draft"}}{{template "bp-invoice-draft" .Pg}}
+{{else if eq $k "billing-invoice/notes"}}{{template "bp-invoice-notes" .Pg}}
+{{else if eq $k "billing-invoice/collections"}}{{template "bp-invoice-collections" .Pg}}
+{{else if eq $k "billing-invoice/payments"}}{{template "bp-invoice-payments" .Pg}}
+{{else if eq $k "billing-invoice/void"}}{{template "bp-invoice-void" .Pg}}
+{{else if eq $k "billing-invoice/history"}}{{template "bp-history" .Pg.History}}
+{{else if eq $k "billing-payments/payments"}}{{template "bp-payments" .Pg}}
+{{else if eq $k "billing-reports/options"}}{{template "bp-report-options" .Pg}}
+{{else if eq $k "billing-reports/rows"}}{{template "bp-report-rows" .Pg}}
+{{else if eq $k "billing-expenses/bulk"}}{{template "bp-expenses-bulk" .Pg}}
+{{else if eq $k "billing-expenses/recent"}}{{template "bp-expenses-recent" .Pg}}
+{{end}}
+{{if .Fold}}</details>{{else}}</section>{{end}}
+{{end}}
+
+{{define "bp-history"}}<div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>Role</th><th>Field</th><th>Old</th><th>New</th><th>Kind</th><th>Note</th></tr></thead>
+<tbody>{{range .}}<tr><td class="nowrap">{{.When}}</td><td>{{.Who}}</td><td>{{.Role}}</td><td>{{.Field}}</td><td class="clip">{{.Old}}</td><td class="clip">{{.New}}</td><td>{{.Kind}}</td><td class="clip">{{.Note}}</td></tr>{{else}}<tr><td colspan="8" class="muted">No changes recorded.</td></tr>{{end}}</tbody></table></div>{{end}}
+
+{{/* The time popouts and table rows. The shell loads timers_panel and log_panel into
+its slide-in panel; /billing/timers and /billing/time/log show them as pages. */}}
+
+{{define "time_row"}}<tr id="row-{{.ID}}">
+<td><a href="/billing/time/{{.ID}}">{{.WorkedOn}}</a></td>
+<td><span title="{{.StaffFull}}">{{.Staff}}</span>{{if .EnteredBy}}<span class="row-sub">entered by {{.EnteredBy}}</span>{{end}}</td>
+<td><a href="/practice/matters/{{.MatterID}}" title="{{.MatterName}}">{{.MatterNumber}}</a></td>
+<td>{{.Client}}</td>
+<td>{{.Activity}}</td>
+<td class="desc">{{.Description}}{{if .NeedsReview}} <span class="tag">timer draft: needs review</span>{{end}}{{if .Error}}<span class="error" role="alert">{{.Error}}</span>{{end}}</td>
+<td class="num">{{.Hours}}</td>
+<td class="num">{{money .RateCents}}</td>
+<td class="num">{{.Value}}</td>
+<td>{{if .Billable}}Yes{{else}}No{{end}}</td>
+<td>{{if .Locked}}<a class="tag tag-billed" href="/billing/invoices/{{.InvoiceID}}">Billed</a>{{else}}<span class="tag">Unbilled</span>{{end}}</td>
+<td class="actions">{{if .Editable}}<a href="/billing/time/{{.ID}}" hx-get="/billing/ui/time/{{.ID}}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</a>
+<form class="inline" method="post" action="/billing/time/{{.ID}}/delete" data-confirm="Delete this {{.Hours}} hr entry? You can't undo this. The audit log keeps a copy." hx-post="/billing/time/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML" hx-confirm="Delete this {{.Hours}} hr entry? You can't undo this. The audit log keeps a copy.">{{template "csrf" .CSRF}}<button type="submit" class="link danger">Delete</button></form>
+{{else if .Locked}}<span class="tag tag-locked" title="A billed entry changes only after its invoice is voided.">Locked</span>{{end}}</td>
+</tr>{{end}}
+
+{{define "time_row_edit"}}<tr id="row-{{.ID}}" class="editing">
+<td><input type="date" name="worked_on" value="{{.WorkedOn}}" form="edit-{{.ID}}" required aria-label="Date"></td>
+<td>{{.Staff}}</td>
+<td><label><span class="sr">Matter</span>{{.Picks.Field "matter_id" (printf "edit-%s-matter" .ID) "Select matter" true (print .MatterID)}}</label></td>
+<td>{{.Client}}</td>
+<td>{{$a := .ActivityType}}<select name="activity_type_id" form="edit-{{.ID}}" required aria-label="Activity">{{range .Activities}}<option value="{{.ID}}"{{if eq (print .ID) $a}} selected{{end}}>{{.Name}}</option>{{end}}</select></td>
+<td class="desc"><input name="description" value="{{.Description}}" form="edit-{{.ID}}" required aria-label="Description">{{if .Error}}<span class="error" role="alert">{{.Error}}</span>{{end}}</td>
+<td><input class="hrs" type="number" name="hours" value="{{.Hours}}" min="0.01" max="24" step="any" form="edit-{{.ID}}" required aria-label="Hours"></td>
+<td class="num">{{money .RateCents}}</td>
+<td class="num">{{.Value}}</td>
+<td><input type="checkbox" name="billable" value="1" form="edit-{{.ID}}" aria-label="Billable"{{if .Billable}} checked{{end}}></td>
+<td><span class="tag">Unbilled</span></td>
+<td class="actions"><form id="edit-{{.ID}}" class="inline" method="post" action="/billing/time/{{.ID}}" hx-post="/billing/time/{{.ID}}" hx-target="closest tr" hx-swap="outerHTML">{{template "csrf" .CSRF}}<button type="submit" class="primary">Save</button>
+<button type="button" hx-get="/billing/ui/time/{{.ID}}/row" hx-target="closest tr" hx-swap="outerHTML">Cancel</button></form></td>
+</tr>{{end}}
+
+{{define "log_fields"}}{{$matterID := "log-matter"}}{{if and (ne .Path "/billing/time") (ne .Path "/billing/time/log")}}{{$matterID = "popout-log-matter"}}{{end}}
+<label class="wide">Matter {{.Matters.Pickable.Field "matter_id" $matterID "Select matter" true (print .Log.MatterID)}}</label>
+<label>Logged for <select name="user_id">{{range .Log.Users}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label>Date <input type="date" name="worked_on" value="{{.Log.Date}}" required></label>
+<label>Duration (hours) <input type="number" name="hours" min="0.01" max="24" step="any" value="{{.Log.Hours}}" placeholder="1.5" required><span class="field-hint">{{.Log.Hint}}</span></label>
+<label>Activity {{$a := .Log.Activity}}<select name="activity_type_id" required><option value="">Select an activity</option>{{range .Activities}}<option value="{{.ID}}"{{if eq (print .ID) $a}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label class="wide">Description <textarea name="description" rows="3" required placeholder="What did you do? One sentence is best.">{{.Log.Description}}</textarea><span class="field-hint">Clients read this on the invoice.</span></label>
+<label class="check"><input type="checkbox" name="billable" value="1"{{if .Log.Billable}} checked{{end}}> Billable{{if .Log.Flat}}<span class="field-hint">Flat-fee matters start as non-billable.</span>{{end}}</label>
+{{end}}
+
+{{define "log_panel"}}{{$pop := ne .Path "/billing/time/log"}}
+<div class="log-panel popout-panel" id="log-panel">
+{{if $pop}}<header class="popout-head"><div><h2 id="popout-title">Log time</h2>{{if .Log.Matter}}<p class="muted">on {{.Log.Matter}}</p>{{end}}</div><button type="button" class="link popout-close" data-popout-close aria-label="Close">&times;</button></header>
+{{else if .Log.Matter}}<p class="muted">on {{.Log.Matter}}</p>{{end}}
+{{if .Log.Error}}<p class="error" role="alert">{{.Log.Error}}</p>{{end}}
+{{if .CanWrite}}
+<form method="post" action="/billing/time" class="popout-form" aria-label="Log time"{{if $pop}} hx-post="/billing/time" hx-target="closest .log-panel" hx-swap="outerHTML"{{end}}>
+  {{template "csrf" .CSRF}}
+  <input type="hidden" name="back" value="/billing/time/log{{if .Log.MatterID}}?matter_id={{.Log.MatterID}}{{end}}">
+  {{template "log_fields" .}}
+  <p class="popout-foot">{{if $pop}}<button type="button" data-popout-close>Cancel</button>{{else}}<a class="button" href="/billing/time">Cancel</a>{{end}} <button type="submit" class="primary">Save time entry</button></p>
+</form>
+{{else}}<p class="muted">Your role can't log time.</p>{{end}}
+</div>
+{{end}}
+
+{{define "timers_panel"}}{{$pop := ne .Path "/billing/timers"}}{{$csrf := .CSRF}}{{$t := .TimerPanel}}
+<div class="timers-panel popout-panel" id="timers-panel"{{if $pop}} hx-target="this" hx-swap="outerHTML"{{end}}>
+{{if $pop}}<header class="popout-head"><div><h2 id="popout-title">Timers</h2><p class="muted">Up to {{$t.Max}} timers at once, running or paused.</p></div><button type="button" class="link popout-close" data-popout-close aria-label="Close">&times;</button></header>
+{{else}}<p class="muted">Up to {{$t.Max}} timers at once, running or paused.</p>{{end}}
+{{if $t.Notice}}<p class="notice" role="status">{{$t.Notice}}</p>{{end}}
+{{if $t.Error}}<p class="error" role="alert">{{$t.Error}}</p>{{end}}
+{{with $t.Review}}
+<form class="timer-review popout-form" method="post" action="/billing/timers/{{.ID}}/save" aria-label="Save time entry"{{if $pop}} hx-post="/billing/timers/{{.ID}}/save"{{end}}>
+  {{template "csrf" $csrf}}
+  <h3>Save time entry</h3>
+  <p class="muted">Timed <span class="clock">{{.Clock}}</span>, which rounds to {{.Hours}} hr.</p>
+  <label>Matter {{.Picks.Field "matter_id" (printf "review-%s-matter" .ID) "Select matter" true .Selected}}</label>
+  <label>Logged for <select name="user_id">{{range .Users}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  <label>Date <input type="date" name="worked_on" value="{{.Date}}" required></label>
+  <label>Activity {{$a := .Activity}}<select name="activity_type_id" required><option value="">Select an activity</option>{{range $.Activities}}<option value="{{.ID}}"{{if eq (print .ID) $a}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  <input type="hidden" name="increments" value="{{.Increments}}"><input type="hidden" name="hours_shown" value="{{if .Shown}}{{.Shown}}{{else}}{{.Hours}}{{end}}">
+  <label>Duration (hours) <input type="number" name="hours" value="{{.Hours}}" min="0.01" max="24" step="any" required><span class="field-hint">{{.Hint}}</span></label>
+  <label>Description <textarea name="description" rows="3" required placeholder="What did you do?">{{.Description}}</textarea><span class="field-hint">Clients read this on the invoice.</span></label>
+  <label class="check"><input type="checkbox" name="billable" value="1"{{if .Billable}} checked{{end}}> Billable{{if .Flat}}<span class="field-hint">Flat-fee matters start as non-billable.</span>{{end}}</label>
+  <p class="popout-foot"><a class="button" href="/billing/timers"{{if $pop}} hx-get="/billing/ui/timers"{{end}}>Back to timer</a> <button type="submit" class="primary">Save time entry</button></p>
+</form>
+{{else}}
+{{range $t.Cards}}
+<article class="timer-card{{if .Running}} running{{end}}" aria-label="Timer on {{.Matter}}">
+<form method="post" action="/billing/timers/{{.ID}}/update" hx-post="/billing/timers/{{.ID}}/update" hx-trigger="change"{{if not $pop}} hx-swap="none"{{end}}>
+  {{template "csrf" $csrf}}
+  <p class="timer-top"><span class="clock" data-clock data-seconds="{{.Seconds}}"{{if .Running}} data-running="1"{{end}}>{{.Clock}}</span>
+  <span class="tag{{if .Running}} tag-running{{end}}">{{if .Running}}Running{{else}}Paused{{end}}</span></p>
+  {{if $t.CanWrite}}
+  <label>Matter {{.Picks.Field "matter_id" (printf "timer-%s-matter" .ID) "No matter yet" (not .NoMatter) (print .MatterID)}}</label>
+  <label>Description <textarea name="description" rows="2" placeholder="What did you do?">{{.Description}}</textarea></label>
+  <p class="timer-actions">
+  {{if .Running}}<button type="submit" formaction="/billing/timers/{{.ID}}/pause"{{if $pop}} hx-post="/billing/timers/{{.ID}}/pause"{{end}}>Pause</button>
+  {{else}}<button type="submit" formaction="/billing/timers/{{.ID}}/resume"{{if $pop}} hx-post="/billing/timers/{{.ID}}/resume"{{end}}>Resume</button>{{end}}
+  <button type="submit" formaction="/billing/timers/{{.ID}}/reset"{{if $pop}} hx-post="/billing/timers/{{.ID}}/reset" hx-confirm="Reset this timer to 0:00?"{{end}}>Reset</button>
+  <button type="submit" class="danger" formaction="/billing/timers/{{.ID}}/discard"{{if $pop}} hx-post="/billing/timers/{{.ID}}/discard" hx-confirm="Discard this timer? No time is logged."{{end}}>Discard</button>
+  <button type="submit" class="primary" formaction="/billing/timers/{{.ID}}/review"{{if $pop}} hx-post="/billing/timers/{{.ID}}/review"{{end}}>Stop and save</button>
+  </p>
+  {{else}}<p>{{.Matter}}</p>{{end}}
+</form>
+</article>
+{{else}}<p class="muted">No timers running.</p>{{end}}
+{{if $t.CanWrite}}
+<form class="timer-add popout-form" method="post" action="/billing/timers"{{if $pop}} hx-post="/billing/timers"{{end}}>
+  {{template "csrf" $csrf}}
+  {{if $t.Full}}<p class="muted">You have {{$t.Max}} timers. Save or discard one to add another.</p>
+  {{else}}<label>Matter {{$.Matters.Pickable.Field "matter_id" "timer-add-matter" "No matter yet" false ""}}<span class="field-hint">You can pick the matter later, before you save.</span></label>
+  <label>Description <input name="description" placeholder="What are you working on?"></label>{{end}}
+  <p><button type="submit"{{if $t.Full}} disabled{{end}}>Add timer ({{$t.Used}} of {{$t.Max}} used)</button></p>
+</form>
+{{end}}
+{{end}}
+<p class="muted popout-note">A timer becomes a time entry only when you save it.</p>
+</div>
+{{end}}

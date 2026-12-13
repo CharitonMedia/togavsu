@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
@@ -24,7 +25,10 @@ type Handler struct {
 	Templates *template.Template
 	FS        fs.FS
 	Principal func(*http.Request) (domain.Principal, error)
-	idemMu    sync.Mutex
+	// Layouts keeps each user's arrangement and named setups of the calendar pages;
+	// nil draws each page's default arrangement with no setup bar.
+	Layouts pagelayout.Layouts
+	idemMu  sync.Mutex
 }
 
 // NewHandler parses templates from fsys (web/templates/calendar). A nil fsys
@@ -95,7 +99,7 @@ func (h *Handler) writeCaller(r *http.Request) (domain.Principal, error) {
 		c, err := r.Cookie(csrfCookie)
 		token := r.Header.Get("X-CSRF-Token")
 		if err != nil || c.Value == "" || token != c.Value {
-			return domain.Principal{}, domain.Forbidden("csrf")
+			return domain.Principal{}, domain.Forbidden("the security token is missing or out of date; reload the page and try again. A call that sends cookies must also send the X-CSRF-Token header")
 		}
 	}
 	return p, nil
@@ -108,7 +112,7 @@ func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	f := EventFilter{MatterID: domain.ID(q.Get("matter_id")), UserID: domain.ID(q.Get("user_id")), Kind: q.Get("kind")}
+	f := EventFilter{MatterID: domain.ID(q.Get("matter_id")), UserID: domain.ID(q.Get("user_id")), Kind: q.Get("kind"), Origin: q.Get("origin")}
 	if v := q.Get("from_time"); v != "" {
 		if f.From, err = parseInstant("from_time", v); err != nil {
 			writeErr(w, err)
@@ -121,7 +125,7 @@ func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if v := q.Get("view"); v != "" {
+	if v := q.Get("view"); v != "" && v != "busy" && v != "occupancy" {
 		// view=day|week|month with from_time sets the window when to_time is absent.
 		if f.From.IsZero() {
 			writeErr(w, domain.Invalid("from_time", "view needs from_time"))
@@ -144,6 +148,34 @@ func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.Max = off + limit + 1
+	if q.Get("view") == "occupancy" {
+		rows, err := h.Svc.ListOccupancy(r.Context(), p, f)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		items, pg, err := page(h.Svc, r, rows)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": items, "page": pg})
+		return
+	}
+	if q.Get("view") == "busy" {
+		rows, err := h.Svc.ListBusy(r.Context(), p, f)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		items, pg, err := page(h.Svc, r, rows)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": items, "page": pg})
+		return
+	}
 	rows, err := h.Svc.ListEvents(r.Context(), p, f)
 	if err != nil {
 		writeErr(w, err)
@@ -596,5 +628,5 @@ func viewWindow(view string, date time.Time, loc *time.Location) (time.Time, tim
 		next := time.Date(date.Year(), date.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		return dayStart(first, loc), dayStart(next, loc), nil
 	}
-	return time.Time{}, time.Time{}, domain.Invalid("view", "view must be day, week or month")
+	return time.Time{}, time.Time{}, domain.Invalid("view", "view must be day, week, or month")
 }

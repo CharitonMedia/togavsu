@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from contract.metadata import (
     BACKGROUND_FILE_PUBLICATION,
+    MAIL_FILING,
+    MAIL_MATCHING,
     MALWARE_DELIVERY,
     NONINTERACTIVE_OPERATIONS,
     PAYMENT_PROCESSOR,
+    PAYMENT_REFUND,
     SERVICE_PRINCIPAL_ISSUANCE,
 )
 from contract.schemas import COMPONENTS, PARAM_SCHEMA, QUERY
@@ -33,6 +36,7 @@ DELEGABLE_SCOPES = {
     "notes:write",
     "files:read",
     "files:write",
+    "files:share",
     "time:read",
     "time:write",
     "expenses:read",
@@ -66,7 +70,94 @@ DELEGABLE_SCOPES = {
     "help:read",
     "help:write",
     "markers:write",
+    "firm:read",
+    "users:directory",
+ "module_settings:write",
 }
+
+# Additional background read operations. Only these override earlier viewer-only marks.
+BACKGROUND_READ_OPERATIONS = frozenset({
+        "getDeadline", "listDeadline", "getCalendarEvent", "listMatterParty", "getMatterParty",
+        "getNote", "listNote", "listFile",
+        "getFirmProfile", "listUserDirectory", "listContactAddress", "getContactAddress",
+        "listPartyRole", "getPartyRole", "listCustomFieldDefinition", "getCustomFieldDefinition",
+        "listSettings", "getSetting", "getModuleSettings", "getCounty",
+})
+
+# Operations that accept a module service principal with no viewer (CORE-01), and a
+# viewer context token when present. createEvent/bulkEvent keep today's module append.
+SERVICE_PRINCIPAL_OPERATIONS = BACKGROUND_READ_OPERATIONS | frozenset(
+    {
+        "createEvent",
+        "bulkEvent",
+        "createNotification",
+        "sendModuleMail",
+        "matchMail",
+        "updateFeeAgreement",
+        "markFileStatus",
+        "listInvoice",
+        "getInvoice",
+        "listPayment",
+        "getPayment",
+        "listExpense",
+        "getExpense",
+        "listTrustAccount",
+        "getTrustAccount",
+        "listTrustEntry",
+        "getTrustEntry",
+        "getTrustBalances",
+        # CORE-36 / CORE-30 service calls
+        "getConflictCheck",
+        "runConflictCheck",
+        "createConflictRecord",
+        "createContact",
+        "getContact",
+        "listContact",
+        "createContactEmail",
+        "updateContactEmail",
+        "getContactEmail",
+        "listContactEmail",
+        "createContactPhone",
+        "updateContactPhone",
+        "getContactPhone",
+        "listContactPhone",
+        "createMatter",
+        "createMatterParty",
+        "getMatter",
+        "listMatter",
+        "createCalendarEvent",
+        "updateCalendarEvent",
+        "deleteCalendarEvent",
+        "listCalendarEvent",
+        "previewAvailableDates",
+        "createDeadline",
+        "updateDeadline",
+        "createNote",
+        "listMatterTimeline",
+        "listFileRenditions",
+        "downloadFileRendition",
+    }
+)
+
+# Money reads that a books:read service call elevates to the accountant books reader (CORE-02).
+BOOKS_READER_OPERATIONS = frozenset(
+    {
+        "listInvoice",
+        "getInvoice",
+        "listPayment",
+        "getPayment",
+        "listExpense",
+        "getExpense",
+        "listTrustAccount",
+        "getTrustAccount",
+        "listTrustEntry",
+        "getTrustEntry",
+        "getTrustBalances",
+        "getBooksProfile",
+        "getBooksMatter",
+        "getBooksContact",
+    }
+)
 
 # Background calls use a core-issued workflow grant. The set is the union of those workflows.
 
@@ -104,7 +195,10 @@ MODULE_DELEGATION_POLICY = {
         "attorney_only_redaction": True,
         "malware_scan": MALWARE_DELIVERY,
         "payment_processor": PAYMENT_PROCESSOR,
+        "payment_refund": PAYMENT_REFUND,
         "background_file_publication": BACKGROUND_FILE_PUBLICATION,
+        "mail_filing": MAIL_FILING,
+        "mail_matching": MAIL_MATCHING,
         "operations": sorted(NONINTERACTIVE_OPERATIONS),
     },
     "service_principal_issuance": {
@@ -120,6 +214,16 @@ MODULE_DELEGATION_POLICY = {
         "missing_scope": "scope_denied",
         "wrong_matter": "not_found",
         "wrong_recipient": "forbidden",
+    },
+    "service_principal": {
+        "mode": "delegated_viewer_or_service_principal",
+        "operations": sorted(SERVICE_PRINCIPAL_OPERATIONS),
+        "credential": "module_bearer",
+        "viewer_required": False,
+        "task_grant_required": False,
+        "missing_mark": "scope_denied",
+        "audit_source": "service",
+        "unmarked_write": "scope_denied",
     },
     "cases": [
         {"operation_scope": "ai:use", "module_scopes": ["ai:use"], "viewer_role": "staff", "result": "allowed"},
@@ -287,8 +391,8 @@ def _delegated_viewer(access: dict, public: bool, mcp: str) -> bool:
     scopes = access.get("scopes") or []
     if not scopes or not all(scope in DELEGABLE_SCOPES for scope in scopes):
         return False
-    # Firm help and firm markers stay admin-only. These two scopes are own-namespace principals, not viewer delegation.
-    if scopes == ["help:write"] or scopes == ["markers:write"]:
+    # Firm help, firm markers, and module secrets stay own-namespace principals, not viewer delegation.
+    if scopes == ["help:write"] or scopes == ["markers:write"] or scopes == ["module_secrets:write"]:
         return False
     return True
 
@@ -296,6 +400,19 @@ def _delegated_viewer(access: dict, public: bool, mcp: str) -> bool:
 def _delegation_mode(access: dict, public: bool, mcp: str, operation_id: str) -> str | None:
     if access.get("authorization_category") == "service_principal_issuance":
         return "service_principal"
+    # New background reads override their earlier viewer-only marks.
+    if operation_id in BACKGROUND_READ_OPERATIONS:
+        return "delegated_viewer_or_service_principal"
+    explicit = access.get("module_delegation")
+    if explicit in (
+        "delegated_viewer",
+        "delegated_viewer_or_noninteractive",
+        "delegated_viewer_or_service_principal",
+        "service_principal",
+    ):
+        return explicit
+    if operation_id in SERVICE_PRINCIPAL_OPERATIONS:
+        return "delegated_viewer_or_service_principal"
     if not _delegated_viewer(access, public, mcp):
         return None
     if operation_id in NONINTERACTIVE_OPERATIONS:
@@ -360,7 +477,22 @@ class Contract:
         if mcp == "required" and public and roles:
             raise ContractError(f"public operation {operation_id} cannot also require roles")
         module_principal = (extra_access or {}).get("module_principal")
-        if not public and mcp == "required" and not roles and not module_principal:
+        delegation = (extra_access or {}).get("module_delegation")
+        # Module-only ops may omit human roles when they declare a service/viewer
+        # delegation (CORE-01/04/27) or an own-namespace module_principal.
+        if (
+            not public
+            and mcp == "required"
+            and not roles
+            and not module_principal
+            and delegation
+            not in (
+                "service_principal",
+                "delegated_viewer_or_service_principal",
+                "delegated_viewer_or_noninteractive",
+                "delegated_viewer",
+            )
+        ):
             raise ContractError(f"{operation_id} needs roles")
 
         parameters: list = []
@@ -388,7 +520,6 @@ class Contract:
             if not public:
                 parameters.append({"$ref": "#/components/parameters/csrfToken"})
         parameters.extend(extra_parameters or [])
-
         access = {
             "roles": roles or [],
             "scopes": scopes,
@@ -588,7 +719,7 @@ class Contract:
                 item,
                 operation_id=f"delete{schema}",
                 summary=f"Delete a {singular}",
-                description=f"Deletes the {singular}. Core client files and append-only ledgers do not use this method.",
+                description=f"Deletes the {singular}.",
                 tag=tag,
                 features=features,
                 roles=write_roles,
@@ -664,12 +795,14 @@ def _skeleton() -> dict:
         "info": {
             "title": "Togavsu Core API",
             "version": "1.0.0",
-            "summary": "Versioned HTTP contract for every core feature of the Togavsu practice-management system.",
+            "summary": "The versioned HTTP contract for every core feature of Togavsu, a law-practice management system.",
             "description": (
-                "Proposal for /api/v1, the unauthenticated agent card at /llms.txt, and the MCP transport at /mcp. "
-                "Handlers are not part of this document. Money is integer cents. Identifiers are UUIDv7. "
-                "Timestamps are UTC. Lists use an opaque cursor. Errors are application/problem+json. "
-                "See docs/api/conventions.md."
+                "Covers /api/v1, the agent card at /llms.txt (no sign-in), and the MCP transport at /mcp. "
+                "Money is integer cents, ids are UUIDv7, timestamps are UTC, and lists page with an opaque cursor. "
+                "The running core sends error bodies with code, message, and, when one field is at fault, field, "
+                "and they don't match the Problem schema here. Where an operation lists validation_failed, the "
+                "running core sends validation; only the routes under /api/v1/backups, /api/v1/backup-destinations, /api/v1/backup-uploads, and /api/v1/restores send validation_failed. "
+                "docs/api/conventions.md describes what the running core does."
             ),
         },
         "servers": [{"url": "/", "description": "The firm install, same origin."}],
@@ -819,13 +952,20 @@ def _attach_mcp_transfer(operation: dict) -> None:
             arguments.append("idempotency_key")
             break
     headers = [parameter["name"] for parameter in operation.get("parameters", []) if parameter.get("in") == "header"]
+    file_ranges = {"downloadFileVersion", "downloadFileRendition", "createFileArchive"}
+    if operation["operationId"] in file_ranges:
+        headers.append("Range")
     if headers:
         arguments.append("headers")
         transfer["headers"] = headers
     access = operation.get("x-togavsu-access") or {}
     delegation = access.get("module_delegation")
     credentials: dict = {}
-    if delegation in ("delegated_viewer", "delegated_viewer_or_noninteractive"):
+    if delegation in (
+        "delegated_viewer",
+        "delegated_viewer_or_noninteractive",
+        "delegated_viewer_or_service_principal",
+    ):
         credentials["context_token"] = {
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
@@ -841,7 +981,7 @@ def _attach_mcp_transfer(operation: dict) -> None:
             "roles_from_arguments": False,
         }
         arguments.append("task_authorization")
-    if delegation == "service_principal":
+    if delegation in ("service_principal", "delegated_viewer_or_service_principal"):
         credentials["module_bearer"] = {
             "header": "Authorization",
             "scheme": "Bearer",
@@ -895,6 +1035,18 @@ def _attach_mcp_transfer(operation: dict) -> None:
             "encoding": "per_media_type",
             "media_types": {media: _mcp_encoding(media) for media in result_content},
         }
+    result = transfer["result"]
+    if result["encoding"] == "base64" or "base64" in result.get("media_types", {}).values():
+        result["max_bytes"] = 16 << 20
+    if "Range" in headers:
+        transfer["range"] = {
+            "header": "Range",
+            "format": "bytes=start-end or bytes=start-",
+            "result_fields": ["content_range", "total_bytes"],
+            "whole_if_omitted": True,
+        }
+        if operation["operationId"] == "createFileArchive":
+            transfer["range"]["checksum"] = "SHA-256 of the complete ZIP, in checksum."
     transfer["arguments"] = arguments
     mcp["transfer"] = transfer
 

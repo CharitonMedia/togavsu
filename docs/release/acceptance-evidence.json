@@ -78,12 +78,20 @@
       ],
       "about": "The editor, browser and Doc Tender cases inside the core image with its wordcraft-cli, browser editor and Tesseract."
     },
+    "word-evidence": {
+      "command": "sh scripts/ci/test-word-evidence.sh",
+      "needs": [
+        "db",
+        "docker"
+      ],
+      "about": "AC-041's reproduction check: inside the core image, the browser editor saves a DOCX the same way the Word-tested file was saved, and it must be the same file byte for byte (local headers, compressed data, data descriptors, layout, central directory, end record), except entry times and the two docProps/core.xml dates with what follows from them."
+    },
     "module-container": {
       "command": "sh scripts/ci/test-module-container.sh",
       "needs": [
         "docker"
       ],
-      "about": "The supervisor pulls the Matter Clock image by digest and creates, starts, replaces and removes its container on a real Docker engine."
+      "about": "The supervisor pulls the Matter Clock image by digest and creates, starts, replaces and removes its container on a real Docker engine, then backs up and restores the module's rows in a throwaway Postgres 17 and its data volume in one restore."
     },
     "ui-qc": {
       "command": "sh scripts/ci/ui-qc.sh",
@@ -123,7 +131,7 @@
       "needs": [
         "docker"
       ],
-      "about": "cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true of the release tag's ghcr.io core and supervisor images (signed off GitHub, not in the public transparency log), and the supervisor image ships that key; refuses to pass without a published, signed tag."
+      "about": "cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true of the release tag's ghcr.io core, supervisor and togavsu-laya images (signed off GitHub, not in the public transparency log), and the supervisor image ships that key; refuses to pass without a published, signed tag."
     },
     "debt-audit": {
       "command": "python3 scripts/release/check_debt.py",
@@ -199,7 +207,7 @@
       ]
     },
     "go-ai": {
-      "command": "go test -count=1 -run '^(TestExtensionsAIMediation|TestAC052LabelingModelAndNoLocalEndpoint)$' ./internal/core/ ./internal/doctender/",
+      "command": "go test -count=1 -run '^(TestExtensionsAIMediation|TestAC052LabelingModelAndLocalEndpoint|TestLocalModelAloneStartsDocTender)$' ./internal/core/ ./internal/doctender/",
       "needs": [
         "db"
       ]
@@ -334,7 +342,9 @@
         "update-load",
         "supervisor-suite"
       ],
-      "gaps": []
+      "gaps": [
+        "rollback: no release check yet covers AC-016 F2 (new core started, changes stay, admin emailed), F3 (failed migration undone in place) or F4 (backup restored when the undo can't run); the release-module-api assignment adds them"
+      ]
     },
     "AC-017": {
       "checks": [
@@ -495,7 +505,8 @@
     "AC-041": {
       "checks": [
         "go-lawcraft",
-        "core-image-cases"
+        "core-image-cases",
+        "word-evidence"
       ],
       "gaps": [],
       "operator_evidence": {
@@ -508,7 +519,8 @@
           "web/editor/",
           "internal/domain/defaults.go",
           "deploy/core.Dockerfile"
-        ]
+        ],
+        "reproduced_by": "word-evidence"
       }
     },
     "AC-042": {

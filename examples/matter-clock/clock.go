@@ -96,7 +96,10 @@ type Config struct {
 }
 
 // Server is the module's HTTP server.
-type Server struct{ c Config }
+type Server struct {
+	c Config
+	q *modulekit.Quiescer
+}
 
 // New returns the server.
 func New(c Config) *Server {
@@ -106,19 +109,31 @@ func New(c Config) *Server {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	return &Server{c: c}
+	q := modulekit.NewQuiescer(c.WebhookSecret)
+	q.Path = QuiescePath
+	q.Now = c.Now
+	if skew, err := time.ParseDuration(strconv.Itoa(c.SkewSeconds) + "s"); err == nil {
+		q.Tolerance = skew
+	}
+	return &Server{c: c, q: q}
 }
 
-// Handler serves the widget, the tabs, target edits and event webhooks.
+// QuiescePath is the manifest's container.quiesce path. Before a backup copies the data
+// folder the core posts quiesce here, and resume after the copy.
+const QuiescePath = "/quiesce"
+
+// Handler serves the widget, the tabs, target edits, event webhooks and the quiesce
+// call. Writes wait while a backup has the module quiet.
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
+	m.Handle("POST "+QuiescePath, s.q.Handler())
 	m.HandleFunc("GET /widget", s.widget)
 	m.HandleFunc("GET /tab", s.widget)
 	m.HandleFunc("GET /matter", s.matter)
 	m.HandleFunc("POST /targets", s.setTarget)
 	m.HandleFunc("POST /events", s.events)
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
-	return m
+	return s.q.Hold(m)
 }
 
 var errCore = errors.New("matter-clock: core API")

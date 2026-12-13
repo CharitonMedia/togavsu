@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // Handler serves the files, uploads, folders, storage-backend and storage-move
@@ -37,6 +38,27 @@ type Handler struct {
 	// is Not processed (matter closed)). The core sets it to Doc Tender's Status; files
 	// cannot import Doc Tender, which builds on files.
 	DocStatus func(ctx context.Context, p domain.Principal, fileID domain.ID) (DocStatus, error)
+	// Layouts keeps each user's arrangement and named setups of the Files tab and the
+	// storage page (the dashboard's layout store). Nil draws each page's declared
+	// arrangement with no setup bar.
+	Layouts pagelayout.Layouts
+	// Summaries, when set, is each file's Doc Tender summary as p may read it, keyed by
+	// file; a file p can't read or with no summary yet is left out. Every file link on
+	// the Files tab and the file page carries it for the summary popup.
+	Summaries func(ctx context.Context, p domain.Principal, ids []domain.ID) (map[domain.ID]string, error)
+	// DocViewer, when set, is the file page's Doc Tender part: what failed and the
+	// button an admin or attorney may press. The core sets it to Doc Tender's Tender.
+	DocViewer func(ctx context.Context, p domain.Principal, fileID domain.ID) (DocViewer, error)
+}
+
+// DocViewer is the file page's Doc Tender line: the state, the open items naming what
+// failed, and Action ("process" or "rerun", posted to /doc-tender/files/{id}/run) with
+// its button label, or "" for no button.
+type DocViewer struct {
+	Label       string
+	Attention   []DocFlag
+	Action      string
+	ActionLabel string
 }
 
 // DocStatus is what the Files tab shows beside a file for Doc Tender.
@@ -48,6 +70,8 @@ type DocStatus struct {
 // DocFlag is one open or kept review item on the file, named for people.
 type DocFlag struct {
 	Kind, Label, Detail string
+	// Open is true while the item is open: the file needs attention.
+	Open bool
 }
 
 // NewHandler parses the Files tab templates from fsys (web/templates/files). A nil
@@ -229,6 +253,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	if h.Templates != nil {
 		m.HandleFunc("GET /files/static/{name}", h.static)
 		m.HandleFunc("GET /practice/matters/{matter_id}/files", h.matterPage)
+		m.HandleFunc("GET /files/{file_id}", h.filePage)
 		m.HandleFunc("GET /files/admin/storage", h.storagePage)
 	}
 	return m
@@ -279,7 +304,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(http.StatusInternalServerError)
-	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "internal error"})
+	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "Togavsu couldn't finish this file request. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {
@@ -321,6 +346,10 @@ func (h *Handler) limit(r *http.Request) (int, error) {
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		if n, err = strconv.ParseInt(raw, 10, 64); err != nil || n < zero+1 {
 			return int(zero), domain.Invalid("limit", "limit must be a positive integer")
+		}
+		// An asked-for limit over the cap is refused, as calendar lists do.
+		if n > max {
+			return int(zero), domain.Invalid("limit", "limit must not exceed api.max_page_size ("+strconv.Itoa(int(max))+")")
 		}
 	}
 	if n > max {
@@ -386,6 +415,10 @@ func (h *Handler) list(r *http.Request, p domain.Principal) (map[string]any, err
 		f := domain.ID(q.Get("folder_id"))
 		lq.FolderID = &f
 	}
+	if q.Has("library") {
+		lib := q.Get("library") == "true"
+		lq.Library = &lib
+	}
 	rows, next, err := h.Svc.List(r.Context(), p, lq)
 	if err != nil {
 		return nil, err
@@ -399,27 +432,65 @@ func (h *Handler) list(r *http.Request, p domain.Principal) (map[string]any, err
 // serve streams a verified download. A failed check after the headers are out
 // aborts the connection, so the client sees a broken transfer, never a clean one.
 func serve(w http.ResponseWriter, r *http.Request, d *Download) {
-	defer d.Close()
-	disp := "attachment"
-	if r.URL.Query().Get("disposition") == "inline" && previewable(d.MediaType) {
-		disp = "inline"
-	} else {
-		// Anything that is not a plain preview type downloads in a sandbox, so an
-		// uploaded HTML or SVG file never runs as this origin.
-		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	}
-	w.Header().Set("Content-Type", d.MediaType)
-	w.Header().Set("Content-Length", fmt.Sprint(d.Size))
-	w.Header().Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": d.Name}))
-	w.Header().Set("X-Content-SHA256", d.SHA256)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+	stream(w, r, d, r.URL.Query().Get("disposition") == "inline")
+}
+
+// ServeShared streams a share link's download (CORE-44) with the same protection as a
+// signed-in download: a plain preview type opens in the browser, and anything else
+// downloads as an attachment in a sandbox, so an uploaded HTML or SVG file never runs
+// as the firm's origin. The bytes are verified against the version's SHA-256 as they
+// go, and a failed check aborts the connection.
+func ServeShared(w http.ResponseWriter, r *http.Request, d *Download) {
+	stream(w, r, d, true)
+}
+
+// SharedHeaders answers a HEAD request on a share link with the headers ServeShared
+// would send and no body. d carries the version's details only.
+func SharedHeaders(w http.ResponseWriter, d Download) {
+	downloadHeaders(w, &d, true)
 	w.WriteHeader(http.StatusOK)
+}
+
+func stream(w http.ResponseWriter, r *http.Request, d *Download, inline bool) {
+	defer d.Close()
+	downloadHeaders(w, d, inline)
+	status := http.StatusOK
+	if d.Part != nil {
+		// A partial download gets
+		// just those bytes with the range they hold.
+		w.Header().Set("Content-Length", fmt.Sprint(d.Part.Length()))
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", d.Part.First, d.Part.Last, d.Size))
+		status = http.StatusPartialContent
+	}
+	w.WriteHeader(status)
 	if r.Method == http.MethodHead {
 		return
 	}
 	if _, err := io.Copy(w, d.Body); err != nil {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// downloadHeaders sets a download's headers. inline asks for in-browser display, which
+// only a plain preview type gets; anything else is an attachment in a sandbox.
+func downloadHeaders(w http.ResponseWriter, d *Download, inline bool) {
+	disp := "attachment"
+	if inline && previewable(d.MediaType) {
+		disp = "inline"
+	} else {
+		// Anything that is not a plain preview type downloads in a sandbox, so an
+		// uploaded HTML or SVG file never runs as this origin.
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	}
+	media := d.MediaType
+	if media == "" {
+		media = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", media)
+	w.Header().Set("Content-Length", fmt.Sprint(d.Size))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": d.Name}))
+	w.Header().Set("X-Content-SHA256", d.SHA256)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 }
 
 // previewable is what opens in the browser (PRD 8.19): PDFs, raster images, audio,
@@ -471,27 +542,29 @@ func (h *Handler) putChunk(r *http.Request, p domain.Principal) (Upload, error) 
 	return h.Svc.PutChunk(r.Context(), p, pathID(r, "upload_id"), start, end, total, r.Body)
 }
 
-// archive checks every selected file before the first byte, then streams the zip.
+// archive authenticates once, checks every selected member before the first byte, then
+// streams the zip to completion even if the caller's token would later expire (CORE-21).
 func (h *Handler) archive(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.who(w, r)
 	if !ok {
 		return
 	}
 	var in struct {
-		FileIDs           []domain.ID `json:"file_ids"`
-		FolderID          *domain.ID  `json:"folder_id"`
-		ConfirmQuarantine bool        `json:"confirm_quarantine"`
+		FileIDs           []domain.ID    `json:"file_ids"`
+		FolderID          *domain.ID     `json:"folder_id"`
+		Entries           []ArchiveEntry `json:"entries"`
+		ConfirmQuarantine bool           `json:"confirm_quarantine"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	var folder domain.ID
+	req := ArchiveRequest{FileIDs: in.FileIDs, Entries: in.Entries, ConfirmQuarantine: in.ConfirmQuarantine}
 	if in.FolderID != nil {
-		folder = *in.FolderID
+		req.FolderID = *in.FolderID
 	}
 	pw := &pendingWriter{w: w}
-	if err := h.Svc.Archive(r.Context(), p, in.FileIDs, folder, in.ConfirmQuarantine, pw); err != nil {
+	if err := h.Svc.Archive(r.Context(), p, req, pw); err != nil {
 		if !pw.started {
 			writeErr(w, err)
 			return

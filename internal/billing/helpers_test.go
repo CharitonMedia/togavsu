@@ -39,3 +39,8 @@ func overrideSettings(s *Service, values settingOverride) func() {
 	s.d.Settings = reg
 	return func() { s.d.Settings = old }
 }
+
+// markupOn turns expense markup on for the firm, as an admin would, and returns the undo.
+func markupOn(s *Service) func() {
+	return overrideSettings(s, settingOverride{"billing.expense_markup_enabled": "true"})
+}

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -97,13 +98,20 @@ func TestReadManifest(t *testing.T) {
 	if m.ID != "matter-clock" || m.Version != "1.2.3" || strings.Join(m.Permissions, ",") != "matters:read,time:read" {
 		t.Fatalf("manifest %+v", m)
 	}
-	// gzip-compressed packages read the same way.
-	var gz bytes.Buffer
-	w := gzip.NewWriter(&gz)
-	w.Write(testPackage(t, "matter-clock", "1.2.3"))
-	w.Close()
-	if m, err := ReadManifest(gz.Bytes()); err != nil || m.ID != "matter-clock" {
-		t.Fatalf("gzip: %v", err)
+	// BuildPackage emits gzip; legacy plain tar packages still read the same way.
+	gz, err := gzip.NewReader(bytes.NewReader(testPackage(t, "matter-clock", "1.2.3")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := io.ReadAll(gz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := ReadManifest(plain); err != nil || m.ID != "matter-clock" {
+		t.Fatalf("plain tar: %v", err)
 	}
 	bad := map[string][]byte{
 		"no manifest": func() []byte {
@@ -134,13 +142,44 @@ func TestReadManifest(t *testing.T) {
 	}
 }
 
+func TestReservedModuleID(t *testing.T) {
+	if ValidModuleID("core") || !ValidModuleID("core-tools") {
+		t.Fatal("core must be reserved without reserving ordinary module ids")
+	}
+	client := &Client{Address: func(context.Context) string {
+		t.Fatal("reserved ids must be refused before a catalog lookup")
+		return ""
+	}}
+	if _, err := client.Listing(context.Background(), "core"); !errors.Is(err, ErrReservedModuleID) {
+		t.Fatalf("reserved listing lookup: %v", err)
+	}
+	if _, err := client.Package(context.Background(), "core", "1.0.0"); !errors.Is(err, ErrReservedModuleID) {
+		t.Fatalf("reserved package lookup: %v", err)
+	}
+	for _, body := range []string{
+		`{"id":"core","name":"Core impostor","version":"1.0.0"}`,
+		"id: core\nname: Core impostor\nversion: 1.0.0\n",
+	} {
+		pkg, err := BuildPackage([]byte(body), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadManifest(pkg); !errors.Is(err, ErrManifest) || !errors.Is(err, ErrReservedModuleID) {
+			t.Fatalf("reserved manifest: %v", err)
+		}
+	}
+}
+
 func TestBaseURL(t *testing.T) {
 	for addr, ok := range map[string]bool{
 		"https://marketplace.example.test":    true,
 		"https://marketplace.example.test/":   true,
 		"http://127.0.0.1:8090":               true,
 		"http://localhost:8090":               true,
+		"http://togavsu-marketplace:8090":     true,
+		"http://togavsu-marketplace":          true,
 		"http://marketplace.example.test":     false,
+		"http://other-single-label":           false,
 		"togavsu-marketplace":                 false,
 		"ftp://marketplace.example.test":      false,
 		"https://user:pw@marketplace.example": false,
@@ -148,6 +187,46 @@ func TestBaseURL(t *testing.T) {
 	} {
 		if _, err := BaseURL(addr); (err == nil) != ok {
 			t.Errorf("%q: %v", addr, err)
+		}
+	}
+	if !TrustsMarketplaceKeys("https://marketplace.example.test") || !TrustsMarketplaceKeys("http://127.0.0.1:8090") || !TrustsMarketplaceKeys("http://localhost:8090") {
+		t.Fatal("https and loopback must trust marketplace keys")
+	}
+	if TrustsMarketplaceKeys("http://togavsu-marketplace:8090") || TrustsMarketplaceKeys("http://togavsu-marketplace") || !TrustsMarketplaceKeys("togavsu-marketplace") || !TrustsMarketplaceKeys("") {
+		t.Fatal("plain http to togavsu-marketplace must not trust marketplace keys")
+	}
+	if !IsComposeMarketplaceHTTP("http://togavsu-marketplace:8090") || IsComposeMarketplaceHTTP("http://127.0.0.1:8090") {
+		t.Fatal("compose http detection")
+	}
+}
+
+func TestNewerVersion(t *testing.T) {
+	if !NewerVersion("1.1.0", "1.0.0") || NewerVersion("1.0.0", "1.0.0") || NewerVersion("1.0.0", "1.1.0") {
+		t.Fatal("semver compare")
+	}
+	if NewerVersion("", "1.0.0") || !NewerVersion("1.0.0", "") {
+		t.Fatal("empty installed")
+	}
+	for _, c := range []struct {
+		listed, installed string
+		newer             bool
+	}{
+		{"1.0.0", "999999999999999999999.0", false},
+		{"999999999999999999999.0", "1.0.0", false},
+		{"1.0.0", "unknown", false},
+		{"unknown", "1.0.0", false},
+		{"1.0.0", "1.0.0-rc1", true},
+		{"1.0.0-rc1", "1.0.0", false},
+		{"1.0.0-beta", "1.0.0-alpha", true},
+		{"1.0.0-alpha.1", "1.0.0-alpha", true},
+		{"1.0.0-alpha", "1.0.0-alpha.1", false},
+		{"1.0.0-alpha.beta", "1.0.0-alpha.1", true},
+		{"1.0.0-rc.11", "1.0.0-rc.2", true},
+		{"1.0.0+build.2", "1.0.0+build.1", false},
+		{"1.0.1-rc1", "1.0.0", true},
+	} {
+		if got := NewerVersion(c.listed, c.installed); got != c.newer {
+			t.Errorf("NewerVersion(%q, %q) = %v, want %v", c.listed, c.installed, got, c.newer)
 		}
 	}
 }

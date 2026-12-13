@@ -1,0 +1,776 @@
+{
+  "task_id": "core-update-2i",
+  "status": "pass",
+  "tested_revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+  "revision_policy": "Required acceptance and auxiliary checks ran without overlays on tested_revision. Base comparison runs and logging-only diagnostics are labeled separately. Only this report changes afterward among tracked files; the requested stage report is outside the checkout.",
+  "assignment": "Final registered held core-update-2i assignment in docs/build/tasks.json and CORE-CHANGES-2.md section 4.5, measured by CU2-01, CU2-02, CU2-07, CU2-09 and CU2-10. PR targets batch2.",
+  "review_base_revision": "88a44bf6cdd57279a92d17f61be49aebd65f974c",
+  "equipped_host_ci": {
+    "result": "pass",
+    "revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+    "workflow": ".github/workflows/product-ci.yml",
+    "jobs": [
+      {
+        "conclusion": "success",
+        "job_id": 144038821334,
+        "name": "API bootstrap validation"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821280,
+        "name": "API contract tests"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821681,
+        "name": "Backup integration"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821118,
+        "name": "Codex checkpoint"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038820296,
+        "name": "Core settings checks"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038820866,
+        "name": "Core tests"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821318,
+        "name": "Full acceptance"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038822183,
+        "name": "QA bootstrap tests"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821299,
+        "name": "QA harness tests"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821376,
+        "name": "Setup checks"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038806556,
+        "name": "Setup checks"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821284,
+        "name": "Supervisor image"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821260,
+        "name": "Supervisor tests"
+      }
+    ],
+    "required_checks": [
+      "Setup checks",
+      "Codex checkpoint",
+      "API contract tests",
+      "Backup integration",
+      "Core tests",
+      "QA harness tests",
+      "Supervisor image",
+      "Supervisor tests"
+    ],
+    "required_checks_result": "all success"
+  },
+  "equipped_host_ci_note": "GitHub product CI on tested_revision is the equipped-host run for CU2-01. Every package passed there, and the supervisor package passed under -race. The local ./... race run passed every package except internal/supervisor; its six supervisor failures need host facilities this host lacks (writable /home/patrick for Caddy, sudo for Compose, a passwd entry for UID 1000 and a real sshd) or are the two pre-existing failures classified in supervisor_failure_classification, which fail identically on batch2 at 88a44bf with byte-identical supervisor sources.",
+  "environment": {
+    "go_version": "go1.22.12 linux/amd64",
+    "database_A": "pga:5432/togavsu (synthetic Postgres)",
+    "database_B": "pgb:5432/togavsu (synthetic Postgres)",
+    "harness": "scripts/ci/core2g-check.py with the task-supplied TOGAVSU_TEST_DATABASE_URL and TOGAVSU_TEST_DATABASE_URL_B; B swaps A/B exactly as the harness defines.",
+    "go_checks": "go test -timeout 0 -race -count=1 -p 1 -json; no new timeouts or limits.",
+    "batch1": "TOGAVSU_BATCH1_MODS was unset. The existing test cloned the five public repositories read-only at main, built unchanged packages and installed, ran and uninstalled them plus matter-clock.",
+    "artifacts": ".build-state/.git/scope-rebind/checks; real excluded directory, no symlink ancestor. All caches, temp directories, diagnostic overlays, API virtualenv and pip cache remained inside /work/core-pr93. Copied Go dependencies were removed before the final formatting scan.",
+    "startup": "Session memory and wiki unavailable; SSH cannot start because uid 1000 has no user entry. No repository codebase-memory index found. No Ready claim. Initial Go launches did not execute tests because /usr/local/go/bin was missing from PATH; corrected PATH before all recorded runs."
+  },
+  "scope_removal": {
+    "revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+    "restored_files": [
+      "internal/settings/registry.go",
+      "internal/settings/case_examples_set_test.go",
+      "internal/marketplace/manifest.go",
+      "internal/marketplace/signing_test.go",
+      "internal/db/schema_test.go"
+    ],
+    "verification": "All five files match 88a44bf exactly; no diff. The settings audit and marketplace version changes removed by 8d771c1 were not restored."
+  },
+  "tests": [
+    {
+      "name": "api-mcp-scopes",
+      "command": "GitHub product CI (.github/workflows/product-ci.yml) on tested_revision: Core tests job runs sh scripts/ci/test-core.sh (go vet ./... and go test -count=1 over every package from go list ./..., including internal/supervisor) and sh scripts/ci/test-compose-first-run.sh; Supervisor tests job runs sh scripts/ci/test-supervisor.sh (go test and go test -race of ./internal/supervisor and ./cmd/supervisor)",
+      "exit_code": 0,
+      "status": "pass",
+      "evidence": "equipped_host_ci jobs Core tests and Supervisor tests"
+    },
+    {
+      "name": "local-full-race",
+      "command": "python3 scripts/ci/core2g-check.py api-mcp-scopes A go test -timeout 0 -race -count=1 -p 1 -json ./...",
+      "exit_code": 1,
+      "database": "A",
+      "evidence": ".build-state/.git/scope-rebind/checks/api-mcp-scopes.log",
+      "top_level_tests": {
+        "pass": 1341,
+        "fail": 6,
+        "skip": 45
+      },
+      "failed_tests": [
+        "github.com/CharitonMedia/togavsu/internal/supervisor.TestCaddyConsecutiveSwitchesPreserveAdmin",
+        "github.com/CharitonMedia/togavsu/internal/supervisor.TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired",
+        "github.com/CharitonMedia/togavsu/internal/supervisor.TestTwoComposeProjectsStaySeparate",
+        "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters",
+        "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledSSHHandshakeRestartsWriters",
+        "github.com/CharitonMedia/togavsu/internal/supervisor.TestOpenSSHNamespaceFirstUseAndStoreDelete"
+      ],
+      "skipped_tests": [
+        "github.com/CharitonMedia/togavsu/internal/core.TestDocumentsLawCraftEditor",
+        "github.com/CharitonMedia/togavsu/internal/core.TestDocumentsScreens",
+        "github.com/CharitonMedia/togavsu/internal/core.TestExtensionsScreens",
+        "github.com/CharitonMedia/togavsu/internal/core.TestReleasePerfP95",
+        "github.com/CharitonMedia/togavsu/internal/dashboard/compose.TestUIVisualQC",
+        "github.com/CharitonMedia/togavsu/internal/doctender.TestWriteCorpus",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGDocxOpensAndSavesAsANewWordCompatibleVersion",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGOtherFormatsSaveAsDocx",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGSaveRefusesExportsAndBrokenPackages",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGSecondUserSeesTheLockUntilItLapses",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGLockTimeoutFollowsTheDocumentEditorTab",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGOnlyTheHolderOrAnAdminReleasesAndAdminReleasesAreAudited",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorAccessFollowsTheFile",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGNewPleadingFillsItsCaptionFromTheMatter",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGNewPleadingFollowsTheMatter",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGDocumentEditorTabShowsThePinnedCommit",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunFillsMergeFieldsAsANewVersion",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunCanSaveANewFileWithTheSourcesAccess",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunThatReadsALocalFileIsRefused",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunFailuresAreReportedAndAudited",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGConversionToPDFIsANewLinkedFile",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGConversionsToEveryFormatAndTheirRestrictions",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGTrackChangesAndCommentsSurviveARun",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGPDFPreviewForEachEditableVersion",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPinnedCommandListIsFiltered",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestBrowserEditPageE2E",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestEditPageSendsEachOpenCommandAsItsOwnJob",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorAPIOverHTTP",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditPageOpensSavesAndShowsTheLock",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGNewPleadingFormMakesAFileAndOpensIt",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestEditorBuildAtThePinIsServable",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGCourtProfilesStayUnverifiedUntilAPersonApproves",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGCourtProfilesAreCheckedByLawCraft",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunsApplyTheFirmsCourtProfiles",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditContextGivesLawCraftTheFirmAndTheMatter",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGCourtProfileBodyCannotMakeLawCraftReadAFile",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunGivenAnAddressIsRefused",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGRunsAndConversionsThatFailAfterLawCraftAreAudited",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGSaveHoldsTheLockUntilTheVersionIsIn",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGLockHolderIsHiddenFromThoseWhoCannotEdit",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGRunIntoAVersionUnderYourOwnEditorIsRefused",
+        "github.com/CharitonMedia/togavsu/internal/modules.TestBannerBridgeRejectsOriginFilter",
+        "github.com/CharitonMedia/togavsu/internal/modules.TestModuleContainerOnDocker",
+        "github.com/CharitonMedia/togavsu/internal/storage.TestLiveS3Compatible",
+        "github.com/CharitonMedia/togavsu/pkg/modulekit/forms.TestOpaqueOriginOfflineQueueJS"
+      ],
+      "role": "local host run of ./... under -race; not the CU2-01 evidence"
+    },
+    {
+      "name": "service-call-walls",
+      "command": "python3 scripts/ci/core2g-check.py service-call-walls B go test -timeout 0 -race -count=1 -p 1 -json ./internal/calendar ./internal/core ./internal/modules ./pkg/modulekit/coretest -run '^(TestCoreUpdate2I|TestCoreUpdate2H|TestCoreUpdate2G.*Occupancy|TestCoreUpdate2FBusyAcrossWalls|TestCoreUpdate2D(ServiceWallsEveryRecord|ReadsWallsMailSettingsAndPhone)|TestCORE30)'",
+      "exit_code": 0,
+      "database": "B",
+      "evidence": ".build-state/.git/scope-rebind/checks/service-call-walls.log",
+      "top_level_tests": {
+        "pass": 30,
+        "fail": 0,
+        "skip": 0
+      }
+    },
+    {
+      "name": "calendar-video",
+      "command": "python3 scripts/ci/core2g-check.py calendar-video B go test -timeout 0 -race -count=1 -p 1 -json ./internal/calendar ./pkg/modulekit/coretest -run '^(TestCoreUpdate2IVideo|TestCoreUpdate2IAllDayOccupancy|TestCoreUpdate2IMigrationAllocation)'",
+      "exit_code": 0,
+      "database": "B",
+      "evidence": ".build-state/.git/scope-rebind/checks/calendar-video.log",
+      "top_level_tests": {
+        "pass": 8,
+        "fail": 0,
+        "skip": 0
+      }
+    },
+    {
+      "name": "linked-navigation",
+      "command": "python3 scripts/ci/core2g-check.py linked-navigation B go test -timeout 0 -race -count=1 -p 1 -json ./internal/modules ./pkg/modulekit/coretest -run '^(TestCoreUpdate2ILinkedNavigation|TestCoreUpdate2IFrameBridges|Test.*FrameBridge|TestBridgeNavigateURL)'",
+      "exit_code": 0,
+      "database": "B",
+      "evidence": ".build-state/.git/scope-rebind/checks/linked-navigation.log",
+      "top_level_tests": {
+        "pass": 7,
+        "fail": 0,
+        "skip": 0
+      }
+    },
+    {
+      "name": "batch1-unchanged",
+      "command": "python3 scripts/ci/core2g-check.py batch1-unchanged B go test -timeout 0 -race -count=1 -p 1 -json ./internal/core -run '^TestCU207Batch1ModulesUnchanged$'",
+      "exit_code": 0,
+      "database": "B",
+      "evidence": ".build-state/.git/scope-rebind/checks/batch1-unchanged.log",
+      "top_level_tests": {
+        "pass": 1,
+        "fail": 0,
+        "skip": 0
+      }
+    },
+    {
+      "name": "api-contract",
+      "command": "python3 scripts/ci/core2g-check.py api-contract A sh api/check.sh",
+      "exit_code": 0,
+      "database": "A",
+      "evidence": ".build-state/.git/scope-rebind/checks/api-contract.log"
+    },
+    {
+      "name": "api-contract-ci",
+      "command": "python3 scripts/ci/core2g-check.py api-contract-ci B sh scripts/ci/test-api.sh",
+      "exit_code": 0,
+      "database": "B",
+      "evidence": ".build-state/.git/scope-rebind/checks/api-contract-ci.log",
+      "result": "Ran the actual scripts/ci/test-api.sh CI entrypoint, including its clean virtualenv, api/check.sh, TestContractRoutesFailClosed, TestBearerScopesMCPAndSettings and TestFirstRunGate. Its own PASS checks succeeded."
+    },
+    {
+      "name": "setup",
+      "command": "python3 scripts/ci/core2g-check.py setup A python3 scripts/check_setup.py",
+      "exit_code": 0,
+      "database": "A",
+      "evidence": ".build-state/.git/scope-rebind/checks/setup.log"
+    },
+    {
+      "name": "formatting-with-dependency-cache",
+      "command": "python3 scripts/ci/core2g-check.py formatting A gofmt -l .",
+      "exit_code": 0,
+      "database": "A",
+      "evidence": ".build-state/.git/scope-rebind/checks/formatting-with-dependency-cache.log",
+      "clean": false,
+      "result": "Exited 0 but listed 109 ignored scratch paths: 60 generated build files, 47 copied dependency sources and two logging-only diagnostic overlays. Original output retained; tracked source unchanged."
+    },
+    {
+      "name": "formatting",
+      "command": "python3 scripts/ci/core2g-check.py formatting A gofmt -l .",
+      "exit_code": 0,
+      "database": "A",
+      "evidence": ".build-state/.git/scope-rebind/checks/formatting.log",
+      "clean": true,
+      "result": "Same command rerun after Go checks finished and only ignored scratch dependency/build/diagnostic Go files were removed or renamed. No paths returned; no tracked source reformatted."
+    },
+    {
+      "name": "vet",
+      "command": "python3 scripts/ci/core2g-check.py vet A go vet ./...",
+      "exit_code": 0,
+      "database": "A",
+      "evidence": ".build-state/.git/scope-rebind/checks/vet.log"
+    },
+    {
+      "name": "debt-audit",
+      "command": "python3 scripts/ci/core2g-check.py debt-audit A python3 scripts/release/check_debt.py",
+      "exit_code": 0,
+      "database": "A",
+      "evidence": ".build-state/.git/scope-rebind/checks/debt-audit.log"
+    },
+    {
+      "name": "diff-check",
+      "command": "python3 scripts/ci/core2g-check.py diff-check A git diff --check",
+      "exit_code": 0,
+      "database": "A",
+      "evidence": ".build-state/.git/scope-rebind/checks/diff-check.log"
+    }
+  ],
+  "passed_acceptance_ids": [
+    "CU2-01",
+    "CU2-02",
+    "CU2-07",
+    "CU2-09",
+    "CU2-10"
+  ],
+  "pending_acceptance_ids": [],
+  "phase_cases": [
+    {
+      "id": "api-mcp-scopes",
+      "status": "pass",
+      "command": "GitHub product CI (.github/workflows/product-ci.yml) on tested_revision: Core tests job runs sh scripts/ci/test-core.sh (go vet ./... and go test -count=1 over every package from go list ./..., including internal/supervisor) and sh scripts/ci/test-compose-first-run.sh; Supervisor tests job runs sh scripts/ci/test-supervisor.sh (go test and go test -race of ./internal/supervisor and ./cmd/supervisor)",
+      "exit_code": 0,
+      "acceptance_ids": [
+        "CU2-01"
+      ],
+      "local_run": "local-full-race in tests: exit 1, 1341 pass, 6 fail, 45 skip; all six failures are in internal/supervisor and are host limits or pre-existing on 88a44bf (see full_suite_result and supervisor_failure_classification)"
+    },
+    {
+      "id": "service-call-walls",
+      "status": "pass",
+      "command": "python3 scripts/ci/core2g-check.py service-call-walls B go test -timeout 0 -race -count=1 -p 1 -json ./internal/calendar ./internal/core ./internal/modules ./pkg/modulekit/coretest -run '^(TestCoreUpdate2I|TestCoreUpdate2H|TestCoreUpdate2G.*Occupancy|TestCoreUpdate2FBusyAcrossWalls|TestCoreUpdate2D(ServiceWallsEveryRecord|ReadsWallsMailSettingsAndPhone)|TestCORE30)'",
+      "exit_code": 0,
+      "acceptance_ids": [
+        "CU2-02"
+      ]
+    },
+    {
+      "id": "calendar-video",
+      "status": "pass",
+      "command": "python3 scripts/ci/core2g-check.py calendar-video B go test -timeout 0 -race -count=1 -p 1 -json ./internal/calendar ./pkg/modulekit/coretest -run '^(TestCoreUpdate2IVideo|TestCoreUpdate2IAllDayOccupancy|TestCoreUpdate2IMigrationAllocation)'",
+      "exit_code": 0,
+      "acceptance_ids": [
+        "CU2-09"
+      ]
+    },
+    {
+      "id": "linked-navigation",
+      "status": "pass",
+      "command": "python3 scripts/ci/core2g-check.py linked-navigation B go test -timeout 0 -race -count=1 -p 1 -json ./internal/modules ./pkg/modulekit/coretest -run '^(TestCoreUpdate2ILinkedNavigation|TestCoreUpdate2IFrameBridges|Test.*FrameBridge|TestBridgeNavigateURL)'",
+      "exit_code": 0,
+      "acceptance_ids": [
+        "CU2-10"
+      ]
+    },
+    {
+      "id": "batch1-unchanged",
+      "status": "pass",
+      "command": "python3 scripts/ci/core2g-check.py batch1-unchanged B go test -timeout 0 -race -count=1 -p 1 -json ./internal/core -run '^TestCU207Batch1ModulesUnchanged$'",
+      "exit_code": 0,
+      "acceptance_ids": [
+        "CU2-07"
+      ]
+    }
+  ],
+  "supervisor_failure_classification": [
+    {
+      "test": "TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired",
+      "classification": "pre-existing unsynchronized test logging; concurrent host Caddy storage/config path failure",
+      "fails_on_base": true,
+      "predates_pr": true,
+      "head_revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+      "base_revision": "88a44bf6cdd57279a92d17f61be49aebd65f974c",
+      "head_runs": [
+        {
+          "name": "head-accepted-load-1",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py head-accepted-load-1 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/head-accepted-load-1.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired"
+          ],
+          "revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+          "working_directory": "/work/core-pr93",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        },
+        {
+          "name": "head-accepted-load-2",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py head-accepted-load-2 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/head-accepted-load-2.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired"
+          ],
+          "revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+          "working_directory": "/work/core-pr93",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        },
+        {
+          "name": "head-accepted-load-3",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py head-accepted-load-3 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/head-accepted-load-3.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired"
+          ],
+          "revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+          "working_directory": "/work/core-pr93",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        }
+      ],
+      "base_runs": [
+        {
+          "name": "base-accepted-load-1",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py base-accepted-load-1 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/base-accepted-load-1.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired"
+          ],
+          "revision": "88a44bf6cdd57279a92d17f61be49aebd65f974c",
+          "working_directory": "/work/core-base88",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        },
+        {
+          "name": "base-accepted-load-2",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py base-accepted-load-2 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/base-accepted-load-2.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired"
+          ],
+          "revision": "88a44bf6cdd57279a92d17f61be49aebd65f974c",
+          "working_directory": "/work/core-base88",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        },
+        {
+          "name": "base-accepted-load-3",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py base-accepted-load-3 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/base-accepted-load-3.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired"
+          ],
+          "revision": "88a44bf6cdd57279a92d17f61be49aebd65f974c",
+          "working_directory": "/work/core-base88",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        }
+      ],
+      "root_cause": "Pre-existing test defect plus a host path failure. caddy_test.go:545-546 directs live subprocess stdout/stderr to an unsynchronized strings.Builder; caddy_test.go:586 calls logs.String() after /load fails while os/exec is still copying process output. All six runs reported DATA RACE. The underlying /load refusal is HTTP 400: Caddy cannot save its local CA root because mkdir /home/patrick/.local returns permission denied; autosave under /home/patrick/.config also fails. The inherited HOME path causes the Caddy refusal, but does not make the logging race a host-only issue.",
+      "host_limits": [
+        "unwritable inherited HOME paths /home/patrick/.local and /home/patrick/.config"
+      ],
+      "action": "Recorded; not fixed here because it predates this PR. Supervisor source and tests are byte-identical on the compared revisions."
+    },
+    {
+      "test": "TestStalledPostgresCleanupStillRestartsWriters",
+      "classification": "pre-existing test timing assumption under race instrumentation",
+      "fails_on_base": true,
+      "predates_pr": true,
+      "head_revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+      "base_revision": "88a44bf6cdd57279a92d17f61be49aebd65f974c",
+      "head_runs": [
+        {
+          "name": "head-postgres-cleanup-1",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py head-postgres-cleanup-1 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestStalledPostgresCleanupStillRestartsWriters$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/head-postgres-cleanup-1.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters"
+          ],
+          "revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+          "working_directory": "/work/core-pr93",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        },
+        {
+          "name": "head-postgres-cleanup-2",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py head-postgres-cleanup-2 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestStalledPostgresCleanupStillRestartsWriters$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/head-postgres-cleanup-2.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters"
+          ],
+          "revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+          "working_directory": "/work/core-pr93",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        },
+        {
+          "name": "head-postgres-cleanup-3",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py head-postgres-cleanup-3 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestStalledPostgresCleanupStillRestartsWriters$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/head-postgres-cleanup-3.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters"
+          ],
+          "revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+          "working_directory": "/work/core-pr93",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        }
+      ],
+      "base_runs": [
+        {
+          "name": "base-postgres-cleanup-1",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py base-postgres-cleanup-1 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestStalledPostgresCleanupStillRestartsWriters$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/base-postgres-cleanup-1.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters"
+          ],
+          "revision": "88a44bf6cdd57279a92d17f61be49aebd65f974c",
+          "working_directory": "/work/core-base88",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        },
+        {
+          "name": "base-postgres-cleanup-2",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py base-postgres-cleanup-2 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestStalledPostgresCleanupStillRestartsWriters$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/base-postgres-cleanup-2.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters"
+          ],
+          "revision": "88a44bf6cdd57279a92d17f61be49aebd65f974c",
+          "working_directory": "/work/core-base88",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        },
+        {
+          "name": "base-postgres-cleanup-3",
+          "command": "python3 /work/core-pr93/scripts/ci/core2g-check.py base-postgres-cleanup-3 A go test -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestStalledPostgresCleanupStillRestartsWriters$'",
+          "exit_code": 1,
+          "database": "A",
+          "evidence": ".build-state/.git/scope-rebind/checks/base-postgres-cleanup-3.log",
+          "top_level_tests": {
+            "pass": 0,
+            "fail": 1,
+            "skip": 0
+          },
+          "failed_tests": [
+            "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters"
+          ],
+          "revision": "88a44bf6cdd57279a92d17f61be49aebd65f974c",
+          "working_directory": "/work/core-base88",
+          "harness_path": "/work/core-pr93/scripts/ci/core2g-check.py"
+        }
+      ],
+      "root_cause": "Pre-existing timing defect in the test, exposed under -race on this host. lifecycle_test.go:2014 gives the whole executing restore two seconds, including safety-backup encryption and original-archive decryption. operations.go:639 starts that deadline before Store.Create at line 662; Store.Restore decrypts synchronously at backup.go:1944 before calling apply. Both encryption and decryption run the 200,000-iteration PBKDF2-HMAC-SHA256 in crypto.go:19,141,180. In the logging-only timing diagnostic, the final two KDF calls took 1.044825365 and 1.114584165 seconds (2.159409530 seconds combined). The context is expired at operations.go:667 before ApplyRestore is called. The diagnostic returns context deadline exceeded with an empty SQL trace; no CREATE or DROP DATABASE was attempted. The absent dropped marker is consequently not evidence of a Postgres cleanup failure. No missing user, sudo, path permission or sshd causes this failure.",
+      "host_limits": [],
+      "action": "Recorded; not fixed here because it predates this PR. Supervisor source and tests are byte-identical on the compared revisions."
+    }
+  ],
+  "supervisor_comparison": {
+    "source_blobs": {
+      "internal/supervisor/caddy_test.go": {
+        "88a44bf": "3b3bd0092b729a0534b6890856f8125e1f393c2c",
+        "8d771c1": "3b3bd0092b729a0534b6890856f8125e1f393c2c"
+      },
+      "internal/supervisor/lifecycle_test.go": {
+        "88a44bf": "7e2bde083c2815960226581b656019d999e74866",
+        "8d771c1": "7e2bde083c2815960226581b656019d999e74866"
+      },
+      "internal/supervisor/postgres.go": {
+        "88a44bf": "0d8130f91c7f441c60607e9df684eb910e2b93b8",
+        "8d771c1": "0d8130f91c7f441c60607e9df684eb910e2b93b8"
+      },
+      "internal/supervisor/operations.go": {
+        "88a44bf": "3ecd07f4795bc1b18d4530737a66a03d1d33e867",
+        "8d771c1": "3ecd07f4795bc1b18d4530737a66a03d1d33e867"
+      },
+      "internal/supervisor/backup.go": {
+        "88a44bf": "79e37ebcf6ad907460d93e9fe937fa1a1a864a66",
+        "8d771c1": "79e37ebcf6ad907460d93e9fe937fa1a1a864a66"
+      },
+      "internal/supervisor/crypto.go": {
+        "88a44bf": "4b6880a537833f09debd186af8d3515ff9cf1696",
+        "8d771c1": "4b6880a537833f09debd186af8d3515ff9cf1696"
+      }
+    },
+    "scratch_worktree": "Created with git worktree add --detach /work/core-base88 88a44bf6cdd57279a92d17f61be49aebd65f974c and removed after all six base runs; clean before removal.",
+    "fix_passes": 0,
+    "logging_only_diagnostics": [
+      {
+        "name": "postgres-cleanup-diagnostic",
+        "command": "python3 scripts/ci/core2g-check.py postgres-cleanup-diagnostic A go test -overlay /work/core-pr93/.build-state/.git/scope-rebind/overlay.json -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestStalledPostgresCleanupStillRestartsWriters$'",
+        "exit_code": 1,
+        "database": "A",
+        "evidence": ".build-state/.git/scope-rebind/checks/postgres-cleanup-diagnostic.log",
+        "top_level_tests": {
+          "pass": 0,
+          "fail": 1,
+          "skip": 0
+        },
+        "failed_tests": [
+          "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters"
+        ],
+        "purpose": "Diagnostic overlay adds logging only; separate from the twelve unmodified comparison runs and all acceptance runs. No assertion, deadline or limit changed; not acceptance evidence."
+      },
+      {
+        "name": "postgres-cleanup-timing-diagnostic",
+        "command": "python3 scripts/ci/core2g-check.py postgres-cleanup-timing-diagnostic A go test -overlay /work/core-pr93/.build-state/.git/scope-rebind/timing-overlay.json -race -count=1 -timeout 0 -p 1 -json ./internal/supervisor -run '^TestStalledPostgresCleanupStillRestartsWriters$'",
+        "exit_code": 1,
+        "database": "A",
+        "evidence": ".build-state/.git/scope-rebind/checks/postgres-cleanup-timing-diagnostic.log",
+        "top_level_tests": {
+          "pass": 0,
+          "fail": 1,
+          "skip": 0
+        },
+        "failed_tests": [
+          "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters"
+        ],
+        "purpose": "Diagnostic overlay adds logging only; separate from the twelve unmodified comparison runs and all acceptance runs. No assertion, deadline or limit changed; not acceptance evidence."
+      }
+    ]
+  },
+  "implementation_checked": [
+    "Occupancy and per-user busy expose exactly starts_at, ends_at and all_day; no video or record identifiers.",
+    "Only service occupancy treats attendees with no active user as unassigned. Reactivation affects the next read; per-user busy retains the requested-user attendee filter.",
+    "Calendar video metadata uses existing REST/MCP calendar operations, scopes and CORE-30 policy. Create requires requested for an object; PATCH preserves omission, clears null and merges supplied fields under the event lock. New or changed hosts must be active; invalid video fields return validation with a field.",
+    "Linked navigation checks enabled source and target, staff/attorney/admin viewer, a current approved contract link in either direction, declared staff tabs and readable matter context. Both frame implementations resolve cross-module navigation through the live staff route."
+  ],
+  "changes_this_pass": [
+    "Rebound all required checks to 8d771c1 after the scope removal; no tracked runtime or test changes.",
+    "Ran each named Supervisor test alone three times on both revisions; recorded both as pre-existing, separating the Caddy path failure from its real logging race.",
+    "Used separate logging-only overlays to identify the cleanup test deadline expiring during encryption/decryption, before SQL or the restore callback.",
+    "Recorded GitHub product CI on tested_revision as the equipped-host CU2-01 run: every required check succeeded, including Core tests and Supervisor tests."
+  ],
+  "earlier_occupancy_test_changes": [
+    "TestCoreUpdate2GFirmOccupancy and the 2g/2h API contract tests now require all_day as the sole added interval field.",
+    "TestCoreUpdate2HUnassignedOccupancy now expects occupancy when the sole attendee is deactivated, while retaining wall/window/paging/refusal assertions.",
+    "TestCoreUpdate2FBusyAcrossWalls remains covered; requested-user busy filtering is unchanged."
+  ],
+  "full_suite_result": {
+    "exit_code": 1,
+    "top_level_tests": {
+      "pass": 1341,
+      "fail": 6,
+      "skip": 45
+    },
+    "status": "local host run exit 1 (six internal/supervisor failures, each a host limit or pre-existing on base 88a44bf); CU2-01 is established by the equipped-host CI run recorded in equipped_host_ci and phase case api-mcp-scopes",
+    "unresolved_failures": [
+      {
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestCaddyConsecutiveSwitchesPreserveAdmin",
+        "reason": "Host path: Caddy admin startup fails because it cannot save its local CA root under /home/patrick/.local (permission denied)."
+      },
+      {
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired",
+        "reason": "Pre-existing test defect plus a host path failure. caddy_test.go:545-546 directs live subprocess stdout/stderr to an unsynchronized strings.Builder; caddy_test.go:586 calls logs.String() after /load fails while os/exec is still copying process output. All six runs reported DATA RACE. The underlying /load refusal is HTTP 400: Caddy cannot save its local CA root because mkdir /home/patrick/.local returns permission denied; autosave under /home/patrick/.config also fails. The inherited HOME path causes the Caddy refusal, but does not make the logging race a host-only issue."
+      },
+      {
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestTwoComposeProjectsStaySeparate",
+        "reason": "Host tool: sudo is not installed in PATH."
+      },
+      {
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters",
+        "reason": "Pre-existing timing defect in the test, exposed under -race on this host. lifecycle_test.go:2014 gives the whole executing restore two seconds, including safety-backup encryption and original-archive decryption. operations.go:639 starts that deadline before Store.Create at line 662; Store.Restore decrypts synchronously at backup.go:1944 before calling apply. Both encryption and decryption run the 200,000-iteration PBKDF2-HMAC-SHA256 in crypto.go:19,141,180. In the logging-only timing diagnostic, the final two KDF calls took 1.044825365 and 1.114584165 seconds (2.159409530 seconds combined). The context is expired at operations.go:667 before ApplyRestore is called. The diagnostic returns context deadline exceeded with an empty SQL trace; no CREATE or DROP DATABASE was attempted. The absent dropped marker is consequently not evidence of a Postgres cleanup failure. No missing user, sudo, path permission or sshd causes this failure."
+      },
+      {
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledSSHHandshakeRestartsWriters",
+        "reason": "Host user: ssh-keygen fails with No user exists for uid 1000."
+      },
+      {
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestOpenSSHNamespaceFirstUseAndStoreDelete",
+        "reason": "Host tool: real sshd is required and is unavailable."
+      }
+    ],
+    "recording_policy": "A new complete ./... run on tested_revision, without overlays. Original exit code, failures and existing skips are preserved. Focused passes do not turn a failed full run or skips into passes. No test assertion, deadline or limit changed."
+  },
+  "formatting_recheck": "The initial scan included 109 ignored scratch files. After Go checks finished, the same gofmt -l . command returned no paths; both outputs retained.",
+  "simplification": {
+    "scope": "This scope-removal evidence pass against 8d771c1; reports excluded.",
+    "added_excluding_reports": 0,
+    "removed_excluding_reports": 0,
+    "net_excluding_reports": 0,
+    "pr_against_base_excluding_reports": {
+      "base_revision": "88a44bf6cdd57279a92d17f61be49aebd65f974c",
+      "added": 1918,
+      "removed": 118,
+      "net": 1800
+    },
+    "debt_entries": 70,
+    "debt_markers": 113,
+    "new_debt_this_pass": 0,
+    "new_dependencies_this_pass": 0,
+    "new_migrations_this_pass": 0,
+    "review": "No implementation change or new abstraction was needed. Reused the existing check harness; left unrelated pre-existing Supervisor defects outside this PR. Kept the settings/marketplace scope removal.",
+    "previous_rebind_result": {
+      "scope": "This rebind pass against review_base_revision, excluding reports.",
+      "added_excluding_reports": 57,
+      "removed_excluding_reports": 4,
+      "net_excluding_reports": 53,
+      "debt_entries": 70,
+      "debt_markers": 113,
+      "new_debt_this_pass": 0,
+      "new_dependencies_this_pass": 0,
+      "new_migrations_this_pass": 0,
+      "review": "Reused the existing transport-paired test, request/MCP helpers and CI harness. Added only criterion-named coverage and the corrected contributor mapping; no runtime abstraction or shortcut was needed.",
+      "previous_completion_result": {
+        "tested_revision": "0599d36843e9e0b908e81084f1cc1e758fb4fdc2",
+        "registration_base_revision": "02c850dfa70f03fdee00213c9e7924f37df893c2",
+        "scope": "This registration/completion pass against registration_base_revision; reports excluded from line counts.",
+        "added_excluding_reports": 144,
+        "removed_excluding_reports": 5,
+        "net_excluding_reports": 139,
+        "debt_entries": 70,
+        "debt_markers": 113,
+        "new_debt_this_pass": 0,
+        "new_dependencies_this_pass": 0,
+        "new_migrations_this_pass": 0,
+        "review": "Reused existing coretest installation, request and MCP helpers, embedded bridge assets and service policies. Required refusal coverage and registration notes were added without a new runtime abstraction or shortcut. Existing migration 1700 and its allocated range are retained."
+      },
+      "tested_revision": "3a3bc25991b2d0604265d9c0a7034c05d884b92f",
+      "review_base_revision": "64dd683d34cb0139c1a2736cb512572c3626818e"
+    }
+  },
+  "limitations": [
+    "This report is the author's implementation and test evidence, not an independent checkpoint. CU2-01 rests on GitHub product CI, not the local host run.",
+    "Navigation tests assert both shipped bridges' live-route wiring and exercise the authenticated route against real Postgres. No browser execution or visual-QC pass is claimed.",
+    "The Caddy logging race and cleanup test timing defect also fail on the named base; they remain unfixed per task scope.",
+    "Session memory/wiki and a codebase-memory index were unavailable. See environment.startup."
+  ],
+  "independent_review": "Codex checkpoint passed on tested_revision (job 144038821118); this report is not itself a checkpoint"
+}

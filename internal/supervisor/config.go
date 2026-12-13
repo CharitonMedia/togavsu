@@ -12,17 +12,16 @@ import (
 
 // Config is the bootstrap configuration the supervisor can read before the
 // settings registry exists. Database URL, field key, domain, and the local
-// API token are installer secrets. Tunables that the PRD puts on the admin
-// page keep the PRD default here until core can push the live setting.
-//
-// ponytail: firm settings are environment values, ceiling: no settings table,
-// upgrade: a SettingsReader backed by the core registry, trigger: the
-// settings registry is present in the database this process can read.
+// API token are installer secrets. The schedule values here (update window,
+// backup time, retention, test restore day, pause, time zone) are first-boot
+// defaults only; LiveSettings replaces them with the admin page settings once
+// the database can be read.
 type Config struct {
 	Token              string
 	FieldKey           []byte
 	Listen             string
 	DataDir            string
+	MailOutboxDir      string
 	BackupDir          string
 	Passphrase         string
 	PassphraseFile     string
@@ -32,11 +31,13 @@ type Config struct {
 	CaddyAdminSocket   string
 	UpstreamFile       string
 	DockerSocket       string
+	ModuleNetwork      string
 	DockerNetwork      string
 	AppSecretsVolume   string
 	AdminSecretsVolume string
 	BackupKeyVolume    string
 	CoreDataVolume     string
+	MailOutboxVolume   string
 	FirmTimezone       string
 	ReleaseIndexURL    string
 	CosignBin          string
@@ -63,13 +64,16 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		Listen:             envDefault(getenv, "SUPERVISOR_LISTEN", ":8081"),
 		DataDir:            envDefault(getenv, "SUPERVISOR_DATA", "/var/lib/togavsu"),
+		MailOutboxDir:      envDefault(getenv, "SUPERVISOR_MAIL_OUTBOX", MailOutboxDir),
 		CaddyAdminSocket:   envDefault(getenv, "CADDY_ADMIN_SOCKET", "/run/caddy-admin/admin.sock"),
 		DockerSocket:       envDefault(getenv, "DOCKER_SOCKET", "/var/run/docker.sock"),
+		ModuleNetwork:      envDefault(getenv, "TOGAVSU_MODULE_NETWORK", "togavsu_modules"),
 		DockerNetwork:      envDefault(getenv, "TOGAVSU_DOCKER_NETWORK", "togavsu_default"),
 		AppSecretsVolume:   envDefault(getenv, "TOGAVSU_APPSECRETS_VOLUME", "togavsu_appsecrets"),
 		AdminSecretsVolume: envDefault(getenv, "TOGAVSU_ADMINSECRETS_VOLUME", "togavsu_adminsecrets"),
 		BackupKeyVolume:    envDefault(getenv, "TOGAVSU_BACKUPKEY_VOLUME", "togavsu_backupkey"),
 		CoreDataVolume:     envDefault(getenv, "TOGAVSU_CORE_DATA_VOLUME", "togavsu_core_data"),
+		MailOutboxVolume:   envDefault(getenv, "TOGAVSU_MAIL_OUTBOX_VOLUME", "togavsu_mail_outbox"),
 		FirmTimezone:       envDefault(getenv, "FIRM_TIMEZONE", "UTC"),
 		ReleaseIndexURL:    getenv("TOGAVSU_RELEASE_INDEX"),
 		CosignBin:          envDefault(getenv, "COSIGN_BIN", "cosign"),
@@ -182,6 +186,21 @@ func (c Config) Schedule() (Schedule, error) {
 		BackupAt:       backupAt,
 		Window:         Window{Start: start, End: end, Location: loc},
 		TestRestoreDay: c.TestRestoreDay,
+	}, nil
+}
+
+// ScheduleSettings is the environment's schedule. It's used only until the
+// supervisor first reads the admin page settings from the database.
+func (c Config) ScheduleSettings() (ScheduleSettings, error) {
+	sched, err := c.Schedule()
+	if err != nil {
+		return ScheduleSettings{}, err
+	}
+	return ScheduleSettings{
+		Schedule:       sched,
+		Paused:         c.UpdatesPaused,
+		LocalRetention: time.Duration(c.LocalRetentionDays) * 24 * time.Hour,
+		LogRetention:   time.Duration(c.LogRetentionDays) * 24 * time.Hour,
 	}, nil
 }
 

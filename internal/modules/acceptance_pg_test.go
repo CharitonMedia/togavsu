@@ -13,6 +13,7 @@ import (
 	"time"
 
 	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
@@ -149,7 +150,8 @@ WHERE c.contype = 'f' AND c.confdeltype = 'r' AND n.nspname = 'core' AND t.relna
 
 	// Widget page frames the module page in a sandbox with a context token, no cookie.
 	r = e.do("GET", "/modules/matter-clock/widgets/hours", nil, e.as("staff")...)
-	if r.code != http.StatusOK || !strings.Contains(r.body, `sandbox="allow-scripts allow-forms"`) || strings.Contains(r.body, "allow-same-origin") ||
+	staffSandbox := `sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"`
+	if r.code != http.StatusOK || !strings.Contains(r.body, staffSandbox) || strings.Contains(r.body, "allow-same-origin") ||
 		!strings.Contains(r.body, "/m/matter-clock/widget?context=") {
 		t.Fatalf("widget frame page: %d %s", r.code, r.body)
 	}
@@ -272,7 +274,7 @@ VALUES ($1,$2,$2,$3,'staff',$3,'matter.created','matter',$4,$4,'synthetic',0)`, 
 	if err := mdb.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM received_events WHERE event_id = $1 AND action = 'matter.created'`, string(evID)).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("module didn't receive the matter event: %d %v", n, err)
 	}
-	ds, _ := e.svc.Deliveries(e.ctx, e.admin, "matter-clock")
+	ds, _, _ := e.svc.Deliveries(e.ctx, e.admin, modules.DeliveryQuery{Module: "matter-clock", Limit: 200})
 	for _, d := range ds {
 		if d.Status != "delivered" {
 			t.Fatalf("delivery: %+v", d)
@@ -441,30 +443,37 @@ func TestPGHardDeleteBlockedAndRelink(t *testing.T) {
 	if h, _ := e.svc.Schemas().Holders(e.ctx, "matters", e.walled.ID); len(h) != 0 {
 		t.Fatalf("unlinked matter has holders: %v", h)
 	}
-	tx, err := e.app.Pool.BeginTx(e.ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	moved, err := e.svc.Schemas().Relink(e.ctx, tx, "matters", e.open.ID, e.walled.ID)
-	if err != nil {
+	// Relink commits the module's part with two-phase commit when the merge transaction
+	// (audit.WithTx) finishes.
+	var moved []modules.Relinked
+	if err := audit.WithTx(e.ctx, e.app.Pool, func(ctx context.Context) error {
+		var rerr error
+		moved, rerr = e.svc.Schemas().Relink(ctx, audit.Tx(ctx, e.app.Pool), "matters", e.open.ID, e.walled.ID)
+		return rerr
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if len(moved) != 1 || moved[0].Module != "matter-clock" || moved[0].Rows != 1 {
 		t.Fatalf("relink counts: %+v", moved)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
 	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.walled.ID)) != 1 {
 		t.Fatal("relink didn't move the row")
+	}
+	if e.count(`SELECT COUNT(*) FROM pg_prepared_xacts`) != 0 || e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 0 {
+		t.Fatal("relink left a prepared transaction or a decision row")
 	}
 	if err := matterclock.SetTarget(e.ctx, mdb, string(e.open.ID), 9, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	tx, _ = e.app.Pool.BeginTx(e.ctx, nil)
-	defer func() { _ = tx.Rollback() }()
-	if _, err := e.svc.Schemas().Relink(e.ctx, tx, "matters", e.open.ID, e.walled.ID); err == nil || !strings.Contains(err.Error(), "matter-clock") {
+	err = audit.WithTx(e.ctx, e.app.Pool, func(ctx context.Context) error {
+		_, rerr := e.svc.Schemas().Relink(ctx, audit.Tx(ctx, e.app.Pool), "matters", e.open.ID, e.walled.ID)
+		return rerr
+	})
+	if err == nil || !strings.Contains(err.Error(), "matter-clock") {
 		t.Fatalf("relink onto an existing extension row: %v", err)
+	}
+	if e.count(`SELECT COUNT(*) FROM pg_prepared_xacts`) != 0 {
+		t.Fatal("a refused relink left a prepared transaction")
 	}
 }
 
@@ -476,10 +485,25 @@ func TestPGUninstallDeleteData(t *testing.T) {
 	if r := e.do("POST", "/api/v1/modules/matter-clock/uninstall", map[string]any{"data": "delete", "confirmation": "matter clock"}, e.as("admin")...); r.code != http.StatusBadRequest {
 		t.Fatalf("mistyped confirmation: %d", r.code)
 	}
+	// The module's container is down for the whole backup, so no file it writes to
+	// its data folder can miss the backup the delete relies on.
+	stoppedDuring := false
+	e.backups.During = func() {
+		stopped := e.rt.Stopped()
+		stoppedDuring = len(stopped) > 0 && stopped[len(stopped)-1] == "matter-clock"
+	}
+	deployed := len(e.rt.Deployments())
 	e.backups.Fail = errors.New("backup volume full")
 	if r := e.do("POST", "/api/v1/modules/matter-clock/uninstall", map[string]any{"data": "delete", "confirmation": "matter-clock"}, e.as("admin")...); r.code != http.StatusConflict {
 		t.Fatalf("failed backup: %d %s", r.code, r.body)
 	}
+	if !stoppedDuring {
+		t.Fatal("the module kept running through the backup taken before its data is deleted")
+	}
+	if len(e.rt.Deployments()) != deployed+1 || e.rt.Last("matter-clock").Secrets["togavsu_db_role"] != role {
+		t.Fatal("the module wasn't started again after the failed backup")
+	}
+	e.backups.During = nil
 	if !e.schemaExists("matter-clock") || !catalogHas(e, e.staff, "matter-clock.hours") {
 		t.Fatal("a failed backup still removed the module or its data")
 	}
@@ -547,6 +571,7 @@ func TestPGPublishedViewNeedsApproval(t *testing.T) {
 			}
 			f[modules.ManifestFile] = []byte(`id: target-reader
 name: Target Reader
+network: []
 version: "` + version + `"
 author: Synthetic author
 container:
@@ -685,7 +710,9 @@ func TestPGModuleObjectsRunAsModuleRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if !strings.Contains(res.Header.Get("Content-Security-Policy"), "sandbox") {
-		t.Fatalf("module page without a sandbox policy: %v", res.Header)
+	csp := res.Header.Get("Content-Security-Policy")
+	wantCSP := "sandbox allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
+	if !strings.Contains(csp, wantCSP) || strings.Contains(csp, "allow-same-origin") {
+		t.Fatalf("module page sandbox policy: %v", res.Header)
 	}
 }

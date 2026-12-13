@@ -139,7 +139,7 @@ func TestEditableFormatsAreThePRDs(t *testing.T) {
 
 func TestPinnedInfoIsTheVersionedCommit(t *testing.T) {
 	info := PinnedInfo()
-	if info.Commit != "770a8fab12392485c0c2789fb254da7d9296df4d" || info.Source != "CharitonMedia/LawCraft" || !info.ReadOnly {
+	if info.Commit != "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94" || info.Source != "CharitonMedia/LawCraft" || !info.ReadOnly {
 		t.Fatalf("editor info = %+v", info)
 	}
 }

@@ -10,17 +10,20 @@ import (
 
 // PaymentInput records a payment. Status defaults to completed.
 type PaymentInput struct {
-	ContactID       domain.ID
-	MatterID        domain.ID
-	AmountCents     domain.Cents
-	Destination     string
-	TrustAccountID  domain.ID
-	Method          string
-	ReferenceNumber string
-	Status          string
-	InvoiceID       domain.ID
-	Source          string
-	ReceivedOn      string
+	FeeType                string
+	IsProBono              bool
+	ContactID              domain.ID
+	MatterID               domain.ID
+	AmountCents            domain.Cents
+	Destination            string
+	TrustAccountID         domain.ID
+	Method                 string
+	ReferenceNumber        string
+	Status                 string
+	InvoiceID              domain.ID
+	Source                 string
+	ReceivedOn             string
+	ReplenishmentRequestID domain.ID
 }
 
 // PaymentFilter narrows a payment list.
@@ -54,10 +57,63 @@ func (s *Service) Payment(ctx context.Context, p domain.Principal, id domain.ID)
 	if err != nil {
 		return Payment{}, err
 	}
-	if err := s.allow(ctx, p, domain.ResPayment, domain.ActionRead, row.MatterID); err != nil {
+	if err := s.allowPayment(ctx, p, domain.ActionRead, row); err != nil {
 		return Payment{}, err
 	}
 	return row, nil
+}
+
+// PaymentEventReadable applies the live payment policy to money event records.
+// Refund IDs differ from payment IDs; never treat a missing parent as visible.
+// A plan event follows the plan's read; an installment event follows its plan.
+func (s *Service) PaymentEventReadable(ctx context.Context, p domain.Principal, ev domain.Event) (bool, error) {
+	id := ev.RecordID
+	switch ev.RecordType {
+	case RecordPlan:
+		plan, err := s.loadPlan(ctx, id)
+		if err != nil {
+			return paymentEventVisibility(err)
+		}
+		return paymentEventVisibility(s.readPlan(ctx, p, plan))
+	case RecordPlanOccurrence:
+		planID, err := s.eventOccurrencePlan(ctx, ev)
+		if err != nil {
+			return paymentEventVisibility(err)
+		}
+		plan, err := s.loadPlan(ctx, planID)
+		if err != nil {
+			return paymentEventVisibility(err)
+		}
+		return paymentEventVisibility(s.readPlan(ctx, p, plan))
+	case "payment":
+	case "payment_refund":
+		row, err := s.refund(ctx, id)
+		if err != nil {
+			return paymentEventVisibility(err)
+		}
+		id = row.PaymentID
+	case "processor_initialization":
+		var row ProcessorInit
+		if err := s.d.Store.Get(ctx, kindProcessorInit, string(id), &row); err != nil {
+			return paymentEventVisibility(err)
+		}
+		// Initialization may precede creation of the reserved payment.
+		return paymentEventVisibility(s.allowPayment(ctx, p, domain.ActionRead, Payment{Payment: domain.Payment{MatterID: row.MatterID, ContactID: row.ContactID}}))
+	default:
+		return false, nil
+	}
+	_, err := s.Payment(ctx, p, id)
+	return paymentEventVisibility(err)
+}
+
+// Missing records and denied reads are invisible, while unexpected failures remain
+// errors so callers can log them without exposing an unreadable money record.
+func paymentEventVisibility(err error) (bool, error) {
+	var api *domain.APIError
+	if errors.Is(err, ErrNotFound) || errors.As(err, &api) && (api.Code == domain.CodeNotFound || api.Code == domain.CodeForbidden) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Payments lists payments on matters the caller can see.
@@ -77,7 +133,7 @@ func (s *Service) Payments(ctx context.Context, p domain.Principal, f PaymentFil
 			f.Status != "" && r.Status != f.Status {
 			continue
 		}
-		if s.allow(ctx, p, domain.ResPayment, domain.ActionRead, r.MatterID) == nil {
+		if s.allowPayment(ctx, p, domain.ActionRead, r) == nil {
 			out = append(out, r)
 		}
 	}
@@ -85,6 +141,9 @@ func (s *Service) Payments(ctx context.Context, p domain.Principal, f PaymentFil
 }
 
 func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in PaymentInput) (Payment, error) {
+	if strings.EqualFold(strings.TrimSpace(sourceOf(p, in.Source)), BuiltinLawPay) {
+		return Payment{}, domain.Invalid("source", "lawpay is reserved for the built-in payment flow")
+	}
 	if err := viewerless(p); err != nil {
 		return Payment{}, err
 	}
@@ -92,7 +151,7 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 		return Payment{}, err
 	}
 	if !methods[in.Method] {
-		return Payment{}, domain.Invalid("method", "must be cash, check, card, ach, internal_transfer or other")
+		return Payment{}, domain.Invalid("method", "must be cash, check, card, ach, internal_transfer, or other")
 	}
 	if in.Method == MethodInternal {
 		return Payment{}, domain.Invalid("method", "internal_transfer is reserved for applying trust")
@@ -103,7 +162,7 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	switch in.Status {
 	case PayPending, PayCompleted, PayFailed:
 	default:
-		return Payment{}, domain.Invalid("status", "a new payment is pending, completed or failed")
+		return Payment{}, domain.Invalid("status", "a new payment is pending, completed, or failed")
 	}
 	if err := s.allow(ctx, p, domain.ResPayment, domain.ActionWrite, in.MatterID); err != nil {
 		return Payment{}, err
@@ -112,7 +171,7 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 		return Payment{}, err
 	}
 	if in.ContactID.IsZero() || !s.isParty(in.MatterID, in.ContactID) {
-		return Payment{}, domain.Invalid("contact_id", "must be a party on the matter")
+		return Payment{}, domain.Invalid("contact_id", "The payer must be a party on the matter.")
 	}
 	switch in.Destination {
 	case DestOperating:
@@ -144,11 +203,12 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	if err != nil {
 		return Payment{}, err
 	}
-	row := Payment{TrustAccountID: in.TrustAccountID, ReceivedOn: in.ReceivedOn}
+	row := Payment{FeeType: in.FeeType, IsProBono: in.IsProBono, TrustAccountID: in.TrustAccountID, ReceivedOn: in.ReceivedOn, ReplenishmentRequestID: in.ReplenishmentRequestID}
 	row.Payment = domain.Payment{
 		Meta: meta, ContactID: in.ContactID, MatterID: in.MatterID, AmountCents: in.AmountCents,
 		Destination: in.Destination, Method: in.Method, ReferenceNumber: strings.TrimSpace(in.ReferenceNumber),
 		Status: in.Status, InvoiceID: in.InvoiceID, Source: sourceOf(p, in.Source),
+		RefundState: "none",
 	}
 	return row, nil
 }
@@ -198,10 +258,10 @@ func (s *Service) insertPayment(t *txn, row *Payment) error {
 	if !row.InvoiceID.IsZero() {
 		inv, err := s.invoice(t.ctx, row.InvoiceID)
 		if err != nil || inv.MatterID != row.MatterID {
-			return domain.Invalid("invoice_id", "must be an invoice on this matter")
+			return domain.Invalid("invoice_id", "The invoice must be on this matter.")
 		}
 		if !inv.Open() {
-			return domain.Conflict("payments apply only to a sent invoice with a balance")
+			return domain.Conflict("A payment can go only on a sent invoice with a balance due.")
 		}
 	}
 	if row.Status == PayCompleted {
@@ -225,17 +285,39 @@ func (s *Service) insertPayment(t *txn, row *Payment) error {
 }
 
 // complete applies a payment that just became completed: it reduces the invoice balance or
-// posts the trust deposit. An operating payment may not exceed the balance due.
+// posts the trust deposit. An operating payment may not exceed the balance due. A payment
+// completed set aside (txn.aside) posts its trust deposit in the payer's name and applies
+// to nothing: no invoice and no replenishment request.
 func (s *Service) complete(t *txn, row *Payment) error {
+	aside := !t.aside.IsZero() && t.aside == row.ID
+	if aside {
+		row.InvoiceID, row.ReplenishmentRequestID = "", ""
+	}
 	if row.Destination == DestTrust {
 		posted, err := s.d.Trust.Post(t.ctx, t.p, TrustPosting{
 			EntryType: "deposit", MatterID: row.MatterID, ClientID: row.ContactID, AccountID: row.TrustAccountID,
 			AmountCents: row.AmountCents, Method: row.Method, Description: "Payment " + row.ReferenceNumber, PaymentID: row.ID,
+			SetAside: aside,
 		})
 		if err != nil {
 			return err
 		}
 		row.TrustEntryID = t.trusted(posted).EntryID
+		if row.Source == BuiltinLawPay && !row.ReplenishmentRequestID.IsZero() {
+			// Post holds the trust transaction lock. Re-check under that lock:
+			// a concurrent deposit, or this deposit's evergreen check, can close it.
+			row.ReplenishmentRequestID, err = s.activePayReplenishment(t.ctx, t.p, row.ReplenishmentRequestID, row.MatterID, row.ContactID)
+			if err != nil {
+				return err
+			}
+		}
+		if !row.ReplenishmentRequestID.IsZero() {
+			sat, err := s.d.Trust.SatisfyReplenishment(t.ctx, t.p, row.ReplenishmentRequestID)
+			if err != nil {
+				return err
+			}
+			t.trusted(sat)
+		}
 		return nil
 	}
 	if row.InvoiceID.IsZero() {
@@ -252,43 +334,54 @@ func (s *Service) complete(t *txn, row *Payment) error {
 // trust on the invoice), so trust's page cannot take it a second time. The payment may cover
 // the invoice's other lines.
 func (s *Service) outsideCap(t *txn, id domain.ID, amount domain.Cents) error {
-	inv, err := s.invoice(t.ctx, id)
-	if err != nil {
+	inv, owed, room, err := s.outsideRoom(t, id, amount)
+	if err != nil || !positive(int64(owed)) {
 		return err
 	}
+	return domain.Invalid("amount_cents", "the flat fee "+money(owed)+" on invoice "+inv.Number+
+		" is collected from trust (Apply flat fee or Apply trust); an outside payment may cover only the other "+money(room))
+}
+
+// outsideRoom is outsideCap's check. owed is zero when amount fits; otherwise owed is the
+// flat fee trust collects and room is what an outside payment may still cover.
+func (s *Service) outsideRoom(t *txn, id domain.ID, amount domain.Cents) (Invoice, domain.Cents, domain.Cents, error) {
+	inv, err := s.invoice(t.ctx, id)
+	if err != nil {
+		return Invoice{}, noCents, noCents, err
+	}
 	if inv, err = s.syncInvoiceFee(t, inv); err != nil {
-		return err
+		return Invoice{}, noCents, noCents, err
 	}
 	ok, err := s.trustSettled(t.ctx, inv)
 	if err != nil || !ok {
-		return err
+		return inv, noCents, noCents, err
 	}
 	owed, err := s.feeOwed(t.ctx, inv)
-	if err != nil {
-		return err
+	if err != nil || !positive(int64(owed)) {
+		return inv, noCents, noCents, err
 	}
-	if !positive(int64(owed)) {
-		return nil
+	room := inv.BalanceDueCents - owed
+	if amount <= room {
+		return inv, noCents, noCents, nil
 	}
-	if room := inv.BalanceDueCents - owed; amount > room {
-		return domain.Invalid("amount_cents", "the flat fee "+money(owed)+" on invoice "+inv.Number+
-			" is collected from trust (Apply flat fee or Apply trust); an outside payment may cover only the other "+money(max(room, noCents)))
-	}
-	return nil
+	return inv, owed, max(room, noCents), nil
 }
 
-// applyToInvoice adds amount (negative for a reversal) to the invoice's amount paid.
+// applyToInvoice adds amount (negative for a reversal) to the invoice's amount paid. It
+// reads the invoice under its row lock, so the balance it checks and saves is the one every
+// core process sees.
 func (s *Service) applyToInvoice(t *txn, id domain.ID, amount domain.Cents) error {
-	inv, err := s.invoice(t.ctx, id)
+	inv, err := s.lockedInvoice(t, id)
 	if err != nil {
 		return err
 	}
 	if positive(int64(amount)) && amount > inv.BalanceDueCents {
-		return domain.Invalid("amount_cents", "is more than the balance due "+money(inv.BalanceDueCents))
+		t.overBalance = true
+		return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
 	}
 	before := inv
 	if inv.AmountPaidCents, err = sum(inv.AmountPaidCents, amount); err != nil {
-		return domain.Invalid("amount_cents", "does not fit")
+		return domain.Invalid("amount_cents", "The amount is too large.")
 	}
 	if err := recompute(&inv); err != nil {
 		return err
@@ -309,22 +402,43 @@ func (s *Service) applyToInvoice(t *txn, id domain.ID, amount domain.Cents) erro
 // UpdatePaymentStatus moves a pending payment to completed or failed. The same status writes
 // nothing. Completed, failed and reversed payments do not move here.
 func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, id domain.ID, status string) (Payment, error) {
-	if status != PayPending && status != PayCompleted && status != PayFailed {
-		return Payment{}, domain.Invalid("status", "must be pending, completed or failed")
-	}
-	if err := viewerless(p); err != nil {
+	if err := statusUpdateAllowed(p, status); err != nil {
 		return Payment{}, err
 	}
 	var out Payment
 	err := s.write(ctx, p, func(t *txn) error {
+		var err error
+		out, _, err = s.updatePaymentStatusIn(t, p, id, status)
+		return err
+	})
+	return out, err
+}
+
+// statusUpdateAllowed checks a status update's status and caller before any read.
+func statusUpdateAllowed(p domain.Principal, status string) error {
+	if status != PayPending && status != PayCompleted && status != PayFailed {
+		return domain.Invalid("status", "must be pending, completed, or failed")
+	}
+	return viewerless(p)
+}
+
+// updatePaymentStatusIn is UpdatePaymentStatus inside t. changed reports whether the
+// status moved; a repeat of the current status changes nothing.
+func (s *Service) updatePaymentStatusIn(t *txn, p domain.Principal, id domain.ID, status string) (Payment, bool, error) {
+	var out Payment
+	changed := false
+	err := func() error {
 		row, err := s.payment(t.ctx, id)
 		if err != nil {
 			return err
 		}
-		if err := s.allow(t.ctx, p, domain.ResPayment, domain.ActionWrite, row.MatterID); err != nil {
+		if err := s.allowPayment(t.ctx, p, domain.ActionWrite, row); err != nil {
 			return err
 		}
 		out = row
+		if row.Source == BuiltinLawPay {
+			return domain.Forbidden("LawPay payment status is maintained by its payment flow and webhook")
+		}
 		if row.Status == status {
 			return nil
 		}
@@ -343,13 +457,14 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 		row.Status = status
 		row.UpdatedAt = s.now()
 		if status == PayCompleted {
-			if !row.InvoiceID.IsZero() {
+			// A payment completed set aside is applied to no invoice (complete).
+			if !row.InvoiceID.IsZero() && t.aside != id {
 				inv, err := s.invoice(t.ctx, row.InvoiceID)
 				if err != nil {
 					return err
 				}
 				if !inv.Open() {
-					return domain.Conflict("the invoice no longer has a balance")
+					return domain.Conflict("This invoice no longer has a balance due.")
 				}
 			}
 			if err := s.complete(t, &row); err != nil {
@@ -359,7 +474,7 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 		if err := t.put(kindPayment, id, row); err != nil {
 			return err
 		}
-		out = row
+		out, changed = row, true
 		if err := t.diff("payment", id, before, row, ""); err != nil {
 			return err
 		}
@@ -368,8 +483,8 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 			action = "payment.completed"
 		}
 		return t.event(action, "payment", id, row.MatterID, "Payment "+status, false)
-	})
-	return out, err
+	}()
+	return out, changed, err
 }
 
 // ReversePayment reverses a completed payment. The payment row keeps its amount; its status
@@ -378,7 +493,7 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id domain.ID, reason string) (Payment, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return Payment{}, domain.Invalid("reason", "is required")
+		return Payment{}, domain.Invalid("reason", "Type a reason.")
 	}
 	var out Payment
 	err := s.write(ctx, p, func(t *txn) error {
@@ -386,8 +501,11 @@ func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id dom
 		if err != nil {
 			return err
 		}
-		if err := s.allow(t.ctx, p, domain.ResPayment, domain.ActionApproveInvoice, row.MatterID); err != nil {
+		if err := s.allowPayment(t.ctx, p, domain.ActionApproveInvoice, row); err != nil {
 			return err
+		}
+		if row.Source == BuiltinLawPay {
+			return domain.Forbidden("Handle LawPay refunds in the LawPay console")
 		}
 		if !row.TrustEntryID.IsZero() {
 			if err := s.allow(t.ctx, p, domain.ResTrust, domain.ActionTrustWithdraw, row.MatterID); err != nil {
@@ -415,6 +533,9 @@ func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id dom
 			if err := s.applyToInvoice(t, row.InvoiceID, -row.AmountCents); err != nil {
 				return err
 			}
+		} else if err := s.unapplyPlanPayment(t, row, row.RefundedCents, row.AmountCents-row.RefundedCents); err != nil {
+			// An operating plan payment gives back what refunds haven't already.
+			return err
 		}
 		now := s.now()
 		row.Status, row.ReversedAt, row.ReverseReason, row.UpdatedAt = PayReversed, &now, reason, now
@@ -437,16 +558,33 @@ func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id dom
 // any rest is a second transfer and payment for the invoice's other lines. The fee payment
 // is returned when there is one.
 func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents) (Payment, TrustPosted, error) {
+	return s.applyTrust(ctx, p, invoiceID, client, account, amount, "", nil, nil)
+}
+
+// trustFit decides, in the applying transaction, how much to apply from the invoice as that
+// transaction reads it (after its flat fee is brought in line). Zero applies nothing.
+type trustFit func(t *txn, inv Invoice) (domain.Cents, error)
+
+// applyTrust is ApplyTrust with the transfer's description, when the system applies trust
+// for a reason of its own (autopay), and a step that joins the same transaction. With fit
+// set, the amount is fit's, not amount: an invoice paid down since the caller read it gets
+// a smaller application, and one with nothing left due gets none; after still runs then,
+// with a zero Payment, so the caller's step commits in the same transaction.
+func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents, desc string, fit trustFit, after func(t *txn, applied Payment) error) (Payment, TrustPosted, error) {
 	if err := amountField("amount_cents", amount); err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
 	if account.IsZero() {
-		return Payment{}, TrustPosted{}, domain.Invalid("trust_account_id", "is required")
+		return Payment{}, TrustPosted{}, domain.Invalid("trust_account_id", "Pick a trust account.")
 	}
 	var out Payment
 	var posted TrustPosted
+	overBalance := false
 	err := s.write(ctx, p, func(t *txn) error {
-		inv, err := s.invoice(t.ctx, invoiceID)
+		defer func() { overBalance = t.overBalance }()
+		// The row lock holds the invoice from this read to the commit, so fit sizes the
+		// application from a balance no other core can change before it is applied.
+		inv, err := s.lockedInvoice(t, invoiceID)
 		if err != nil {
 			return err
 		}
@@ -456,23 +594,38 @@ func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID,
 		if s.d.Trust == nil {
 			return ErrTrustUnavailable
 		}
-		if !inv.Open() {
-			return domain.Conflict("trust applies only to a sent invoice with a balance")
-		}
-		if amount > inv.BalanceDueCents {
-			return domain.Invalid("amount_cents", "is more than the balance due "+money(inv.BalanceDueCents))
+		if fit == nil {
+			if !inv.Open() {
+				return domain.Conflict("Trust can be applied only to a sent invoice with a balance due.")
+			}
+			if amount > inv.BalanceDueCents {
+				return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
+			}
 		}
 		if !s.isClient(inv.MatterID, client) {
-			return domain.Invalid("client_id", "must be a client on the matter")
+			return domain.Invalid("client_id", "Pick a client on this matter.")
 		}
-		if inv, err = s.syncInvoiceFee(t, inv); err != nil {
-			return err
+		if fit == nil || inv.Open() {
+			if inv, err = s.syncInvoiceFee(t, inv); err != nil {
+				return err
+			}
+		}
+		if fit != nil {
+			if amount, err = fit(t, inv); err != nil {
+				return err
+			}
+			if !positive(int64(amount)) {
+				if after != nil {
+					return after(t, Payment{})
+				}
+				return nil
+			}
 		}
 		if !inv.Open() {
-			return domain.Conflict("invoice " + inv.Number + " has no balance: its flat fee was applied on the trust page")
+			return domain.Conflict("Invoice " + inv.Number + " has no balance due. Its flat fee was applied on the matter's trust page.")
 		}
 		if amount > inv.BalanceDueCents {
-			return domain.Invalid("amount_cents", "is more than the balance due "+money(inv.BalanceDueCents))
+			return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
 		}
 		rest := amount
 		if ok, err := s.trustSettled(t.ctx, inv); err != nil {
@@ -489,21 +642,45 @@ func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID,
 				rest -= fee
 			}
 		}
-		if !positive(int64(rest)) {
-			return nil
+		if positive(int64(rest)) {
+			if desc == "" {
+				desc = "Applied to invoice " + inv.Number
+			}
+			other, otherPosted, err := s.transfer(t, inv, client, account, rest, desc, false)
+			if err != nil {
+				return err
+			}
+			if out.ID.IsZero() {
+				out, posted = other, otherPosted
+			}
 		}
-		other, otherPosted, err := s.transfer(t, inv, client, account, rest, "Applied to invoice "+inv.Number, false)
-		if out.ID.IsZero() {
-			out, posted = other, otherPosted
+		if after != nil {
+			return after(t, out)
 		}
-		return err
+		return nil
 	})
+	if err != nil && fit != nil && overBalance {
+		err = &staleFit{err: err}
+	}
 	return out, posted, err
 }
+
+// staleFit is applyTrust's error when fit sized the application and applyToInvoice then
+// found it larger than the balance due: the balance moved after fit read it. The invoice
+// row lock keeps that from happening on Postgres; if it does anyway, the caller sizes the
+// application again on its next try instead of treating it as a refusal.
+type staleFit struct{ err error }
+
+func (e *staleFit) Error() string { return e.err.Error() }
+func (e *staleFit) Unwrap() error { return e.err }
 
 // transfer posts the trust transfer to operating and records the matching payment on inv.
 // matterFee marks the payment as Apply flat fee's transfer for the matter's own fee.
 func (s *Service) transfer(t *txn, inv Invoice, client, account domain.ID, amount domain.Cents, desc string, matterFee bool) (Payment, TrustPosted, error) {
+	// The invoice is locked before trust is, as in every billing write that posts to trust.
+	if err := s.lockInvoice(t, inv.ID); err != nil {
+		return Payment{}, TrustPosted{}, err
+	}
 	meta, err := s.meta(t.p)
 	if err != nil {
 		return Payment{}, TrustPosted{}, err
@@ -558,10 +735,10 @@ func (s *Service) RequestReplenishment(ctx context.Context, p domain.Principal, 
 			return ErrTrustUnavailable
 		}
 		if inv.Status == StatusVoid || inv.Status == StatusDraft {
-			return domain.Conflict("replenishment links only to a sent invoice")
+			return domain.Conflict("A replenishment request can link only to a sent invoice.")
 		}
 		if !s.isClient(inv.MatterID, client) {
-			return domain.Invalid("client_id", "must be a client on the matter")
+			return domain.Invalid("client_id", "Pick a client on this matter.")
 		}
 		posted, err := s.d.Trust.RequestReplenishment(t.ctx, p, ReplenishmentInput{
 			MatterID: inv.MatterID, ClientID: client, AmountCents: amount, InvoiceID: inv.ID, Message: message,
@@ -584,4 +761,26 @@ func viewerless(p domain.Principal) error {
 		return domain.Forbidden("a module writes a payment with a processor authorization or a viewer")
 	}
 	return nil
+}
+
+// allowPayment keeps contact-only receipt payments behind the contact's walls
+// when that contact is subsequently attached to a matter. Existing matter-bound
+// payments continue to use only their own matter's policy.
+func (s *Service) allowPayment(ctx context.Context, p domain.Principal, act domain.Action, row Payment) error {
+	if err := s.allow(ctx, p, domain.ResPayment, act, row.MatterID); err != nil {
+		return err
+	}
+	if !row.MatterID.IsZero() {
+		return nil
+	}
+	parties := s.d.Practice.Parties("", row.ContactID)
+	if len(parties) == 0 {
+		return nil
+	}
+	for _, party := range parties {
+		if s.allow(ctx, p, domain.ResPayment, act, party.MatterID) == nil {
+			return nil
+		}
+	}
+	return domain.NotFound("payment")
 }

@@ -3,7 +3,7 @@
     <h2>{{.Scope}}</h2>
     {{if .Hits}}
       <ul>
-      {{range .Hits}}<li><a href="{{.TargetPath}}">{{.Title}}</a> <span class="muted">{{.Subtitle}}</span></li>{{end}}
+      {{range .Hits}}<li><a href="{{.TargetPath}}"{{if and (eq .RecordType "file") .RecordID}} data-file-id="{{.RecordID}}"{{end}}>{{.Title}}</a> <span class="muted">{{.Subtitle}}</span></li>{{end}}
       </ul>
     {{else}}
       <p>No matches for {{$.Query}} in {{.Scope}}.</p>

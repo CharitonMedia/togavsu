@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -84,13 +83,11 @@ type ManifestWidget struct {
 	H      int           `json:"h"`
 }
 
-var moduleSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
-
 // ValidateManifestWidgets is the install-time check: every widget names a click-through
 // target inside the core's site, and ids are unique. The module runtime calls it before
 // it approves an install; a refusal installs nothing.
 func ValidateManifestWidgets(module string, ws []ManifestWidget) error {
-	if !moduleSlug.MatchString(module) {
+	if !domain.ValidModuleID(module) {
 		return domain.Invalid("module_id", "module id must be a slug")
 	}
 	seen := map[string]bool{}

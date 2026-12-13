@@ -10,9 +10,9 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 
 | ID | Full phase | Recheck | Implementing domains | Cases | Status |
 | --- | --- | --- | --- | --- | --- |
-| AC-001 | 1 | 7 | contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
-| AC-002 | 7 | none | api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core | 5 | pending |
-| AC-003 | 6 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core | 8 | pending |
+| AC-001 | 1 | 7 | contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-first-run | 3 | pending |
+| AC-002 | 7 | none | api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite | 5 | pending |
+| AC-003 | 6 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite | 8 | pending |
 | AC-004 | 7 | none | identity, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 9 | pending |
 | AC-005 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
 | AC-006 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
@@ -25,9 +25,9 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-013 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, module-core | 3 | pending |
 | AC-014 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 4 | pending |
 | AC-015 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, marketplace, integrate-extensions | 5 | pending |
-| AC-016 | 7 | none | platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api | 3 | pending |
+| AC-016 | 7 | none | platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api, update-rollback | 5 | pending |
 | AC-017 | 7 | none | integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-perf | 3 | pending |
-| AC-018 | 7 | none | platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 6 | pending |
+| AC-018 | 7 | none | platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, restore-warning | 6 | pending |
 | AC-019 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
 | AC-020 | 5 | 7 | practice, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
 | AC-021 | 5 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, ui, integrate-extensions | 4 | pending |
@@ -38,7 +38,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-026 | 3 | 7 | integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
 | AC-027 | 4 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-028 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions | 6 | pending |
-| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 367 | pending |
+| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees, intake-portal-invite, restore-warning | 401 | pending |
 | AC-030 | 7 | none | contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
 | AC-031 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 4 | pending |
 | AC-032 | 7 | none | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
@@ -52,16 +52,16 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-040 | 7 | none | integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
 | AC-041 | 4 | 7 | integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions | 7 | pending |
 | AC-042 | 4 | 7 | integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions | 4 | pending |
-| AC-043 | 6 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 7 | pending |
-| AC-044 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 3 | pending |
-| AC-045 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 4 | pending |
-| AC-046 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 4 | pending |
-| AC-047 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 4 | pending |
-| AC-048 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 4 | pending |
-| AC-049 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 5 | pending |
-| AC-050 | 7 | none | integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 5 | pending |
-| AC-051 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 4 | pending |
-| AC-052 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 3 | pending |
+| AC-043 | 6 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 7 | pending |
+| AC-044 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 3 | pending |
+| AC-045 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
+| AC-046 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
+| AC-047 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
+| AC-048 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
+| AC-049 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 5 | pending |
+| AC-050 | 7 | none | integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 5 | pending |
+| AC-051 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
+| AC-052 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 5 | pending |
 
 ## Criteria
 
@@ -72,9 +72,9 @@ A fresh install reaches the first-run setup (firm name, first admin, optional tw
 Phases in scope: 1, 7.
 Full behavior phase: 1.
 Recheck phases: 7.
-Responsible domains: contracts, platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-final.
-Implementing domains: contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
-Pending dependencies: contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
+Responsible domains: contracts, platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-final, alpha-first-run.
+Implementing domains: contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-first-run.
+Pending dependencies: contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-first-run.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -127,9 +127,9 @@ Every core feature is reachable through /api/v1 and through /mcp, and the OpenAP
 Phases in scope: 1, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-final, module-core.
-Implementing domains: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core.
-Pending dependencies: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, contracts, platform, identity, practice, billing, trust, calendar, files, editor, doc-tender, ui, modules, marketplace.
+Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-final, module-core, intake-consult-fees, intake-portal-invite.
+Implementing domains: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite.
+Pending dependencies: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite, contracts, platform, identity, practice, billing, trust, calendar, files, editor, doc-tender, ui, modules, marketplace.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -206,13 +206,13 @@ A staff user can't see a walled matter anywhere: list, search, widget, report or
 Phases in scope: 1, 2, 3, 5, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, module-core.
-Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core.
-Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, billing, trust, ui, files, modules.
+Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, module-core, intake-consult-fees, intake-portal-invite.
+Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite.
+Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite, billing, trust, ui, files, modules.
 Legacy Doc Tender failures: none.
 Status: pending.
 
-A wall names the users who keep the matter. Everyone else loses it, including an admin who was not named. List, search, widget, report, and API are the AC-003 surfaces. Module rows are the same rule.
+A wall names the users who keep the matter. Everyone else loses it except an admin: no wall keeps an admin out, named or not (Patrick, Dec 11, 2026). List, search, widget, report, and API are the AC-003 surfaces. Module rows are the same rule.
 
 ### Positive
 
@@ -290,7 +290,7 @@ Expect: The matter id on any one of those five surfaces fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-003-F2 Unnamed admin still loses the matter
+#### AC-003-F2 Unnamed admin retains access
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
@@ -298,7 +298,7 @@ Arrange: Wall names one attorney. Admin user is not on it.
 
 Action: Admin checks list, search, widget, report, and API.
 
-Expect: The matter id is absent on all five.
+Expect: The matter id missing from any one of the five fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -1317,13 +1317,13 @@ An overnight update swaps the core with no failed requests during a load test; a
 Phases in scope: 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: platform, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, release-module-api.
-Implementing domains: platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api.
-Pending dependencies: platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api.
+Responsible domains: platform, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, release-module-api, update-rollback.
+Implementing domains: platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api, update-rollback.
+Pending dependencies: platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api, update-rollback.
 Legacy Doc Tender failures: none.
 Status: pending.
 
-The load test runs during a signed swap. A bad signature or a failed health check keeps the old version. A migration that ran before a failed health check restores the backup.
+The load test runs during a signed swap. A bad signature or a failed health check keeps the old version. A failure before the new core starts undoes the update's database changes or restores the pre-update backup. Once the new core has started it may have written firm data, so a failed health check leaves those changes in place and emails the admin which backup to restore (decision 2026-12-11-failed-update-after-start).
 
 ### Positive
 
@@ -1361,7 +1361,31 @@ Arrange: Candidate whose signature is valid and whose health check fails after m
 
 Action: Run the updater.
 
-Expect: The candidate is refused.; The old version serves health.; The pre-update backup is restored.
+Expect: The candidate is refused.; The old version serves health.; The update's database changes stay in place, and the admin is emailed which pre-update backup to restore.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-016-F3 Failed migration undone in place
+
+Phase 7. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Candidate whose second migration fails after its first committed; both have down sections. A row is saved through the old core after the pre-update backup.
+
+Action: Run the updater.
+
+Expect: The candidate is refused, and the new core never starts.; The old version serves health.; The committed migration is undone, and the row saved after the backup is still there.; The admin is emailed that the database changes were reversed.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-016-F4 Undo can't run, so the backup is restored
+
+Phase 7. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Candidate whose migration committed and has no down section, and whose new core fails to start.
+
+Action: Run the updater.
+
+Expect: The candidate is refused.; The pre-update backup is restored, once, and the old version serves health.; The admin is emailed that the pre-update backup was restored.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -1427,9 +1451,9 @@ Audit log records every write with actor and source. A backup downloads to the a
 Phases in scope: 1, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
-Pending dependencies: platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
+Responsible domains: platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, restore-warning.
+Implementing domains: platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, restore-warning.
+Pending dependencies: platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, restore-warning.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -2296,15 +2320,63 @@ Every default named in this PRD is a setting on its admin page tab with that def
 Phases in scope: 1, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final.
-Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
-Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
+Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final, intake-consult-fees, intake-portal-invite, restore-warning.
+Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees, intake-portal-invite, restore-warning.
+Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees, intake-portal-invite, restore-warning.
 Legacy Doc Tender failures: none.
 Status: pending.
 
 The harness inventory in tests/harness/defaults.py is the list of named defaults, including every Doc Tender category and the conditional labeling, categorizing, and check-model defaults. Phase 1 checks the registry. Phase 5 changes, audits, and resets each resettable default on its own. One working setting does not cover the rest. Fixed rules are not switches.
 
 ### Positive
+
+#### AC-029-P4-consult-fees Consultation charges use the firm's fees
+
+Phase 5. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: A fresh firm has charging on, a $175 consultation fee and a $500 emergency fee. Admin changes both fees in Payments.
+
+Action: Charge a consultation through core LawPay and initialize a consultation processor payment; also make a trust deposit and record manual and bulk payments and complete an earlier authorization after changing the fees.
+
+Expect: New consultation charges and consultation processor payments use the changed server fee; other payments, including deposits, are unchanged.; Manual and bulk entries keep the entered amount; completion keeps the authorized amount.; Only an admin, attorney or staff member can choose pro bono.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P5-practice-area-directory Modules can read practice areas for public intake
+
+Phase 5. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: Synthetic Postgres has active and inactive practice areas. A signed module has approved settings:read and lists listPracticeArea and getPracticeArea in public_operations; it has a service token and a core-signed public step, without a viewer.
+
+Action: With each credential, call listPracticeArea with active=true and getPracticeArea for each returned id through the API and MCP; load the public intake picker from those reads.
+
+Expect: Both credentials read the active areas, and the active=true list excludes inactive areas.; Each directory row contains only id, name and active, with no audit metadata, creator identities, matter types, stages, default folders or included extension data; no display-order field is added.; The picker shows practice-area names and carries the selected core id as practice_area_id for createMatter.; Existing delegated-viewer reads keep their current field set.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P6-client-portal-invite Modules invite new intake clients through core mail
+
+Phase 5. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: Synthetic Postgres and a test mail receiver. A signed module has approved client_access:write and lists grantClientAccess in public_operations. Its intake creates separate new contacts with primary emails in core-verified public-step workflows; none has a portal account.
+
+Action: Call grantClientAccess through API and MCP with the module service token and with the matching core-signed public step, without a viewer, using a fresh eligible contact for each call and a different request-body email. Inspect core mail and the created users, responses, events and audit data.
+
+Expect: Each credential creates a client-only account for its eligible contact, with must_change_password true.; Core system mail sends each invitation to the contact's primary email on file; the request-body email is ignored.; Only core generates the temporary password and sign-in link; neither appears in a module response, event or audit record, and the module cannot set either value.; The grant result keeps user_id, created, email and mail_status; mail_status reports sent, failed or skipped honestly, including when mail fails or is not configured.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P7-client-portal-staff Staff keep today's portal grant and refresh behavior
+
+Phase 5. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: Synthetic Postgres has a contact without an account and a contact with an existing client account. Admin, attorney, staff and delegated staff callers have today's required access.
+
+Action: Grant and refresh access through API and MCP, including today's staff email override and temporary-password operations.
+
+Expect: Staff and delegated staff keep today's account creation, password refresh, email handling and client-access behavior.; The create-only module rule does not change these staff calls.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
 #### AC-029-P1 Registry holds every named default
 
@@ -2534,6 +2606,30 @@ Expect: time_increment is back to its inventoried default: 6 minutes.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
+#### AC-029-P2-expense_markup_enabled Change expense_markup_enabled applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting expense_markup_enabled on the Time and billing tab starts at its inventoried default.
+
+Action: Change expense_markup_enabled on its admin tab and issue the next request.
+
+Expect: The new value of expense_markup_enabled is in effect.; The audit row for expense_markup_enabled has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-expense_markup_enabled Reset expense_markup_enabled to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_enabled on the Time and billing tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on expense_markup_enabled and issue the next request.
+
+Expect: expense_markup_enabled is back to its inventoried default: off.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
 #### AC-029-P2-expense_markup Change expense_markup applies on the next request
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
@@ -2555,6 +2651,54 @@ Arrange: expense_markup on the Time and billing tab has been changed away from i
 Action: Press Reset to default on expense_markup and issue the next request.
 
 Expect: expense_markup is back to its inventoried default: 0 percent.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P2-expense_markup_show_on_invoice Change expense_markup_show_on_invoice applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting expense_markup_show_on_invoice on the Time and billing tab starts at its inventoried default.
+
+Action: Change expense_markup_show_on_invoice on its admin tab and issue the next request.
+
+Expect: The new value of expense_markup_show_on_invoice is in effect.; The audit row for expense_markup_show_on_invoice has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-expense_markup_show_on_invoice Reset expense_markup_show_on_invoice to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_show_on_invoice on the Time and billing tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on expense_markup_show_on_invoice and issue the next request.
+
+Expect: expense_markup_show_on_invoice is back to its inventoried default: off.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P2-timers_per_person Change timers_per_person applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting timers_per_person on the Time and billing tab starts at its inventoried default.
+
+Action: Change timers_per_person on its admin tab and issue the next request.
+
+Expect: The new value of timers_per_person is in effect.; The audit row for timers_per_person has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-timers_per_person Reset timers_per_person to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: timers_per_person on the Time and billing tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on timers_per_person and issue the next request.
+
+Expect: timers_per_person is back to its inventoried default: 3.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -2675,6 +2819,30 @@ Arrange: reconciliation_reminder_day on the Trust tab has been changed away from
 Action: Press Reset to default on reconciliation_reminder_day and issue the next request.
 
 Expect: reconciliation_reminder_day is back to its inventoried default: the 5th.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P2-lawpay.consult_fee_enabled Change lawpay.consult_fee_enabled applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting lawpay.consult_fee_enabled on the Payments tab starts at its inventoried default.
+
+Action: Change lawpay.consult_fee_enabled on its admin tab and issue the next request.
+
+Expect: The new value of lawpay.consult_fee_enabled is in effect.; The audit row for lawpay.consult_fee_enabled has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-lawpay.consult_fee_enabled Reset lawpay.consult_fee_enabled to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: lawpay.consult_fee_enabled on the Payments tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on lawpay.consult_fee_enabled and issue the next request.
+
+Expect: lawpay.consult_fee_enabled is back to its inventoried default: on.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -3106,7 +3274,55 @@ Arrange: review_confidence on the Doc Tender tab has been changed away from its 
 
 Action: Press Reset to default on review_confidence and issue the next request.
 
-Expect: review_confidence is back to its inventoried default: 0.90.
+Expect: review_confidence is back to its inventoried default: 0.955.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P2-category_model_address Change category_model_address applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting category_model_address on the Doc Tender tab starts at its inventoried default.
+
+Action: Change category_model_address on its admin tab and issue the next request.
+
+Expect: The new value of category_model_address is in effect.; The audit row for category_model_address has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-category_model_address Reset category_model_address to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: category_model_address on the Doc Tender tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on category_model_address and issue the next request.
+
+Expect: category_model_address is back to its inventoried default: http://laya:8000.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P2-court_email_domains Change court_email_domains applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting court_email_domains on the Doc Tender tab starts at its inventoried default.
+
+Action: Change court_email_domains on its admin tab and issue the next request.
+
+Expect: The new value of court_email_domains is in effect.; The audit row for court_email_domains has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-court_email_domains Reset court_email_domains to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: court_email_domains on the Doc Tender tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on court_email_domains and issue the next request.
+
+Expect: court_email_domains is back to its inventoried default: none.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -3154,7 +3370,7 @@ Arrange: retry_schedule on the Doc Tender tab has been changed away from its inv
 
 Action: Press Reset to default on retry_schedule and issue the next request.
 
-Expect: retry_schedule is back to its inventoried default: 6 attempts: 2 at once, then 15 minutes, 2 hours, 12 hours, and 24 hours.
+Expect: retry_schedule is back to its inventoried default: 4 tries: at once, then 1 minute, 10 minutes, and 1 hour on the fallback model.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -3182,51 +3398,27 @@ Expect: review_queue_recipients is back to its inventoried default: the admins.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-029-P2-daily_summary_email Change daily_summary_email applies on the next request
+#### AC-029-P2-needs_attention_email Change needs_attention_email applies on the next request
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
 
-Arrange: Record the process start time. Setting daily_summary_email on the Doc Tender tab starts at its inventoried default.
+Arrange: Record the process start time. Setting needs_attention_email on the Doc Tender tab starts at its inventoried default.
 
-Action: Change daily_summary_email on its admin tab and issue the next request.
+Action: Change needs_attention_email on its admin tab and issue the next request.
 
-Expect: The new value of daily_summary_email is in effect.; The audit row for daily_summary_email has the old value and the new value.; The process start time is unchanged.
+Expect: The new value of needs_attention_email is in effect.; The audit row for needs_attention_email has the old value and the new value.; The process start time is unchanged.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-029-P3-daily_summary_email Reset daily_summary_email to its default
+#### AC-029-P3-needs_attention_email Reset needs_attention_email to its default
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
 
-Arrange: daily_summary_email on the Doc Tender tab has been changed away from its inventoried default.
+Arrange: needs_attention_email on the Doc Tender tab has been changed away from its inventoried default.
 
-Action: Press Reset to default on daily_summary_email and issue the next request.
+Action: Press Reset to default on needs_attention_email and issue the next request.
 
-Expect: daily_summary_email is back to its inventoried default: on, 7:00 a.m. firm time.
-
-Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
-
-#### AC-029-P2-exception_email_bundle Change exception_email_bundle applies on the next request
-
-Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
-
-Arrange: Record the process start time. Setting exception_email_bundle on the Doc Tender tab starts at its inventoried default.
-
-Action: Change exception_email_bundle on its admin tab and issue the next request.
-
-Expect: The new value of exception_email_bundle is in effect.; The audit row for exception_email_bundle has the old value and the new value.; The process start time is unchanged.
-
-Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
-
-#### AC-029-P3-exception_email_bundle Reset exception_email_bundle to its default
-
-Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
-
-Arrange: exception_email_bundle on the Doc Tender tab has been changed away from its inventoried default.
-
-Action: Press Reset to default on exception_email_bundle and issue the next request.
-
-Expect: exception_email_bundle is back to its inventoried default: at most one email every 15 minutes.
+Expect: needs_attention_email is back to its inventoried default: 7:00 a.m. firm time.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -4138,7 +4330,7 @@ Arrange: doc_category_court_notice on the Doc Tender tab has been changed away f
 
 Action: Press Reset to default on doc_category_court_notice and issue the next request.
 
-Expect: doc_category_court_notice is back to its inventoried default: court_notice: Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link; folder Pleadings; tier high.
+Expect: doc_category_court_notice is back to its inventoried default: court_notice: Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link; folder Pleadings; tier high.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -4732,6 +4924,30 @@ Expect: A value of time_increment other than 6 minutes fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
+#### AC-029-F2-expense_markup_enabled Change to expense_markup_enabled requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_enabled on the Time and billing tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: expense_markup_enabled still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-expense_markup_enabled Reset leaves expense_markup_enabled changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_enabled was changed away from its inventoried default.
+
+Action: Reset expense_markup_enabled and read it.
+
+Expect: A value of expense_markup_enabled other than off fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
 #### AC-029-F2-expense_markup Change to expense_markup requires a restart
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
@@ -4753,6 +4969,54 @@ Arrange: expense_markup was changed away from its inventoried default.
 Action: Reset expense_markup and read it.
 
 Expect: A value of expense_markup other than 0 percent fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F2-expense_markup_show_on_invoice Change to expense_markup_show_on_invoice requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_show_on_invoice on the Time and billing tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: expense_markup_show_on_invoice still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-expense_markup_show_on_invoice Reset leaves expense_markup_show_on_invoice changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_show_on_invoice was changed away from its inventoried default.
+
+Action: Reset expense_markup_show_on_invoice and read it.
+
+Expect: A value of expense_markup_show_on_invoice other than off fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F2-timers_per_person Change to timers_per_person requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: timers_per_person on the Time and billing tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: timers_per_person still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-timers_per_person Reset leaves timers_per_person changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: timers_per_person was changed away from its inventoried default.
+
+Action: Reset timers_per_person and read it.
+
+Expect: A value of timers_per_person other than 3 fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -4873,6 +5137,30 @@ Arrange: reconciliation_reminder_day was changed away from its inventoried defau
 Action: Reset reconciliation_reminder_day and read it.
 
 Expect: A value of reconciliation_reminder_day other than the 5th fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F2-lawpay.consult_fee_enabled Change to lawpay.consult_fee_enabled requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: lawpay.consult_fee_enabled on the Payments tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: lawpay.consult_fee_enabled still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-lawpay.consult_fee_enabled Reset leaves lawpay.consult_fee_enabled changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: lawpay.consult_fee_enabled was changed away from its inventoried default.
+
+Action: Reset lawpay.consult_fee_enabled and read it.
+
+Expect: A value of lawpay.consult_fee_enabled other than on fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -5304,7 +5592,55 @@ Arrange: review_confidence was changed away from its inventoried default.
 
 Action: Reset review_confidence and read it.
 
-Expect: A value of review_confidence other than 0.90 fails the criterion.
+Expect: A value of review_confidence other than 0.955 fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F2-category_model_address Change to category_model_address requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: category_model_address on the Doc Tender tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: category_model_address still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-category_model_address Reset leaves category_model_address changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: category_model_address was changed away from its inventoried default.
+
+Action: Reset category_model_address and read it.
+
+Expect: A value of category_model_address other than http://laya:8000 fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F2-court_email_domains Change to court_email_domains requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: court_email_domains on the Doc Tender tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: court_email_domains still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-court_email_domains Reset leaves court_email_domains changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: court_email_domains was changed away from its inventoried default.
+
+Action: Reset court_email_domains and read it.
+
+Expect: A value of court_email_domains other than none fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -5352,7 +5688,7 @@ Arrange: retry_schedule was changed away from its inventoried default.
 
 Action: Reset retry_schedule and read it.
 
-Expect: A value of retry_schedule other than 6 attempts: 2 at once, then 15 minutes, 2 hours, 12 hours, and 24 hours fails the criterion.
+Expect: A value of retry_schedule other than 4 tries: at once, then 1 minute, 10 minutes, and 1 hour on the fallback model fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -5380,51 +5716,27 @@ Expect: A value of review_queue_recipients other than the admins fails the crite
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-029-F2-daily_summary_email Change to daily_summary_email requires a restart
+#### AC-029-F2-needs_attention_email Change to needs_attention_email requires a restart
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
 
-Arrange: daily_summary_email on the Doc Tender tab was changed.
+Arrange: needs_attention_email on the Doc Tender tab was changed.
 
 Action: Issue the next request without a restart.
 
-Expect: daily_summary_email still at its previous value fails the criterion.
+Expect: needs_attention_email still at its previous value fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-029-F3-daily_summary_email Reset leaves daily_summary_email changed
+#### AC-029-F3-needs_attention_email Reset leaves needs_attention_email changed
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
 
-Arrange: daily_summary_email was changed away from its inventoried default.
+Arrange: needs_attention_email was changed away from its inventoried default.
 
-Action: Reset daily_summary_email and read it.
+Action: Reset needs_attention_email and read it.
 
-Expect: A value of daily_summary_email other than on, 7:00 a.m. firm time fails the criterion.
-
-Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
-
-#### AC-029-F2-exception_email_bundle Change to exception_email_bundle requires a restart
-
-Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
-
-Arrange: exception_email_bundle on the Doc Tender tab was changed.
-
-Action: Issue the next request without a restart.
-
-Expect: exception_email_bundle still at its previous value fails the criterion.
-
-Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
-
-#### AC-029-F3-exception_email_bundle Reset leaves exception_email_bundle changed
-
-Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
-
-Arrange: exception_email_bundle was changed away from its inventoried default.
-
-Action: Reset exception_email_bundle and read it.
-
-Expect: A value of exception_email_bundle other than at most one email every 15 minutes fails the criterion.
+Expect: A value of needs_attention_email other than 7:00 a.m. firm time fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -6336,7 +6648,7 @@ Arrange: doc_category_court_notice was changed away from its inventoried default
 
 Action: Reset doc_category_court_notice and read it.
 
-Expect: A value of doc_category_court_notice other than court_notice: Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link; folder Pleadings; tier high fails the criterion.
+Expect: A value of doc_category_court_notice other than court_notice: Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link; folder Pleadings; tier high fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -6697,6 +7009,126 @@ Arrange: doc_category_reference was changed away from its inventoried default.
 Action: Reset doc_category_reference and read it.
 
 Expect: A value of doc_category_reference other than reference: Article, statute, template, logo or blank form; not about a client matter; folder Notes; tier standard fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F5-consult-fees A client cannot waive a consultation fee
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: A client can pay on their own matter through its portal. The firm has configured consultation fees.
+
+Action: Submit a one-cent consultation with is_pro_bono true through each payment API and MCP tool, the module card window and receipt attachment; try saving each fee as blank or zero through the admin settings form and API, then turn charging off and try consultation charges and manual payments.
+
+Expect: The client pro bono request is refused or uses the full server fee, with no discounted authorization or receipt.; Validation refuses blank or zero fees with a plain message and preserves the saved amounts; the admin turns the switch off to stop charging.; With the switch off, consultation charges are refused with consult_fee_off and a plain message before the gateway or processor runs; staff manual payments keep the entered amount.; Staff pro bono authorizations still preserve the entered amount and flag.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F6-practice-area-scope Directory reads require approved settings scope
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: A signed module lacks approved settings:read but lists both directory operations in public_operations. Synthetic Postgres has an active practice area.
+
+Action: Call listPracticeArea and getPracticeArea through API and MCP with the module service token and with its core-signed public step, including a known area id.
+
+Expect: Both reads are refused with scope_denied for both credentials, with no practice-area data returned.; A public_operations entry cannot substitute for approved settings:read.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F7-practice-area-public-operations Public directory reads require each listed operation
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: Signed modules have approved settings:read. One omits both directory operations from public_operations; two others list only listPracticeArea or only getPracticeArea.
+
+Action: With each module's core-signed public step, call each omitted read through API and MCP using a known practice-area id for getPracticeArea.
+
+Expect: Each unlisted read is refused with scope_denied, with no directory data returned.; Listing one directory operation does not authorize the other.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F8-practice-area-writes Directory access grants no practice-area writes
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: A signed module has approved settings:read and settings:write and lists both reads and every practice-area write in public_operations. A practice area exists.
+
+Action: Attempt every practice-area write through API and MCP using the service token and a core-signed public step; also try a settings read previously refused to service callers, such as listSettings.
+
+Expect: Every practice-area write is refused with scope_denied for both credentials and no practice-area record is created or changed.; Approved settings:write and a listed public operation cannot grant a practice-area service write.; Other settings reads keep their current permissions and delegation; listSettings is still refused to these callers.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F9-client-portal-scope Portal invites require approved client-access scope
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: A signed module lacks approved client_access:write but lists grantClientAccess in public_operations. Its intake has created eligible new contacts in verified public-step workflows.
+
+Action: Call grantClientAccess through API and MCP with the module service token and the matching core-signed public step.
+
+Expect: Both credentials are refused with scope_denied; no account is created or changed and no invitation is sent.; Listing the operation cannot replace approved client_access:write.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F10-client-portal-public-operation Public portal invites require the listed operation
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: A signed module has approved client_access:write but omits grantClientAccess from public_operations. Its intake created an eligible new contact in this public-step workflow.
+
+Action: Call grantClientAccess through API and MCP with that core-signed public step, as bearer and as the signed step accompanying the module service token.
+
+Expect: Each public-step call is refused with scope_denied, with no account change or invitation.; Approved client_access:write alone cannot authorize the public operation.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F11-client-portal-existing-account Module invites cannot reset an existing portal account
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: Eligible contacts in the module's verified intake workflows have active and inactive portal accounts, passwords and sessions. Include an account just created by a successful module grant.
+
+Action: Repeat grantClientAccess through API and MCP with the service token and matching public step; also race two grants for one eligible new contact.
+
+Expect: Existing-account calls return conflict before changing any account, password, must_change_password flag or session and before sending mail.; Inactive accounts are not reactivated and invitations are not resent.; Concurrent grants create at most one account and one invitation; the losing grant returns conflict without resetting the winner's password.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F12-client-portal-provenance Module invites stay within their intake workflow
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: Synthetic contacts without portal accounts were created by another module, by staff outside the workflow, and by the same module in another public-step workflow. Include a missing contact and a matter-walled contact.
+
+Action: Through API and MCP, use the service token for contacts not created by its intake in a verified public-step workflow, and use a core-signed public step for every contact outside its workflow; submit known ids and claimed module/workflow ids.
+
+Expect: Calls outside the permitted provenance or matter access return not_found without exposing contact data, creating or changing an account, changing a password or session, or sending an invitation.; A public step cannot invite a contact from another workflow of the same module.; Core-recorded creation provenance is required even with a service token; submitted ids or module assertions cannot establish it.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F13-client-portal-input Portal invites need a primary email and unused account email
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: Eligible contacts in verified intake workflows have no primary email, or a primary email already used by another portal user. A module has approved client_access:write and lists grantClientAccess.
+
+Action: Call grantClientAccess through API and MCP with each allowed credential, including a request-body email for the contact with none on file and requests missing required input.
+
+Expect: Missing primary email and invalid required input return validation, even if the request supplies an email.; An email already in use returns conflict; no existing account is relinked or reset.; Refusals create no account, change no account, password or session, and send no invitation.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F14-client-portal-other-operations Invite permission grants no other client-access operations
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: A signed module has approved client_access:read and client_access:write and lists all client-access operations in public_operations. A client account exists.
+
+Action: Try getClientAccess, resetClientAccessPassword, deactivateClientAccess and reactivateClientAccess through API and MCP using the service token and a core-signed public step without a staff viewer.
+
+Expect: Every operation remains refused with scope_denied for these callers.; No account data or credential is returned, no account, password or session changes, and no mail is sent.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -7583,7 +8015,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-041
 
-A DOCX opens in the editor, saves as a new version and opens in Word with no repair prompt; a second user sees the edit lock, which frees 5 minutes after the editor closes without saving; New Pleading fills its caption from the matter; the Document editor tab shows commit 770a8fab12392485c0c2789fb254da7d9296df4d.
+A DOCX opens in the editor, saves as a new version and opens in Word with no repair prompt; a second user sees the edit lock, which frees 5 minutes after the editor closes without saving; New Pleading fills its caption from the matter; the Document editor tab shows commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94.
 
 Phases in scope: 4, 7.
 Full behavior phase: 4.
@@ -7594,7 +8026,7 @@ Pending dependencies: integrate-practice, integrate-finance, editor, integrate-d
 Legacy Doc Tender failures: none.
 Status: pending.
 
-LawCraft commit 770a8fab12392485c0c2789fb254da7d9296df4d. A DOCX round-trips through Word with no repair prompt. The lock is visible to the second user and frees 5 minutes after the editor closes without a save. New Pleading fills the caption from the matter.
+LawCraft commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94. A DOCX round-trips through Word with no repair prompt. The lock is visible to the second user and frees 5 minutes after the editor closes without a save. New Pleading fills the caption from the matter.
 
 ### Positive
 
@@ -7642,7 +8074,7 @@ Arrange: Admin session.
 
 Action: Open the Document editor tab.
 
-Expect: The tab shows 770a8fab12392485c0c2789fb254da7d9296df4d.
+Expect: The tab shows 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -7753,14 +8185,14 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-043
 
-A staff upload, a client upload, a file written by the sample module and a drop-folder file are each processed within 10 minutes of arrival with no nightly run, and each comes out with the pattern name as its only name, a category, a summary, its folder and a saved Markdown copy.
+A staff upload, a client upload, a file written by the sample module and a drop-folder file are each processed within 10 minutes of arrival with no nightly run, and each comes out with the pattern name as its only name, a category, a summary and a saved Markdown copy, in the folder it arrived in.
 
 Phases in scope: 4, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, modules.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender, modules.
 Legacy Doc Tender failures: old_doc.
 Status: pending.
 
@@ -7776,7 +8208,7 @@ Arrange: Corpus files sources/staff-upload.txt, sources/client-upload.txt, and s
 
 Action: Deliver each and wait for its job.
 
-Expect: Each job finishes within 10 minutes of arrival.; None waited for a nightly run.; Each file's only name is the naming pattern, with a category, a summary, a folder, and a saved Markdown copy.
+Expect: Each job finishes within 10 minutes of arrival.; None waited for a nightly run.; Each file's only name is the naming pattern, with a category, a summary, and a saved Markdown copy, in the folder it arrived in.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -7788,19 +8220,19 @@ Arrange: Corpus file sources/module/matter-clock.txt written through the sample 
 
 Action: Wait for the job.
 
-Expect: It finishes within 10 minutes with the pattern name, category, summary, folder, and Markdown copy.
+Expect: It finishes within 10 minutes with the pattern name, category, summary, and Markdown copy, in the folder it arrived in.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-043-P3 Legacy .doc converts and checks counts
+#### AC-043-P3 Legacy .doc converts and records its counts
 
 Phase 4. Kind: integration. Status: pending. Expected exit code: 0.
 
 Arrange: A .doc that wordcraft-cli opens. Do not use the corpus OLE stand-in hash.
 
-Action: Process it and compare wordcraft-cli's word count and page count to the document's own counts.
+Action: Process it and read its result.
 
-Expect: The counts match.; The file is not the structural stand-in.
+Expect: It is published with a Markdown copy.; The document's own word and page counts are recorded beside it.; The file is not the structural stand-in.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -7830,15 +8262,15 @@ Expect: The arrival name in that field fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-043-F3 High-tier category published on disagreement
+#### AC-043-F3 Unsure category model pick published
 
 Phase 4. Kind: integration. Status: pending. Expected exit code: 0.
 
-Arrange: Label model says court_filing. Check model says correspondence.
+Arrange: The category model says court_filing at 0.950. The categorizing model says correspondence.
 
 Action: Read the published category.
 
-Expect: court_filing is not published.
+Expect: court_filing is not published.; correspondence is published, decided by the categorizing model.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -7861,9 +8293,9 @@ A 120-page PDF with scanned pages processes page by page, and a failure injected
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: scanned_pdf_page_49.
 Status: pending.
 
@@ -7916,9 +8348,9 @@ Eight photos of a three-page letter and a five-page lease, uploaded together, co
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: merged_then_split.
 Status: pending.
 
@@ -7983,9 +8415,9 @@ An audio file and a video come out with Markdown transcripts with timestamps, an
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -8050,9 +8482,9 @@ A file on a closed matter makes no model call, and reopening the matter processe
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, practice.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender, practice.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -8112,18 +8544,18 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-048
 
-A password-protected PDF, a damaged file and a low-confidence label each land in the review queue, email the admin, and stay listed, viewable and downloadable with a flag.
+A password-protected PDF, a damaged file and a file whose matter can't be matched each land in the review queue, are on the next morning's needs-attention email, and stay listed, viewable and downloadable with a flag.
 
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: password_pdf.
 Status: pending.
 
-Password-protected, damaged, and low-confidence files go to the review queue, email the admin, and stay listed, viewable, and downloadable with a flag. The corpus password PDF is a structural stand-in. Evidence has to come from a file a PDF library reports as encrypted. Score 890 of 1000 queues. Score 900 does not queue for low confidence.
+Password-protected, damaged, and unmatched files go to the review queue, are on the next morning's needs-attention email, and stay listed, viewable, and downloadable with a flag. The corpus password PDF is a structural stand-in. Evidence has to come from a file a PDF library reports as encrypted. A category model pick at the confidence setting (0.955) stands; one just below it goes to the categorizing model, never to the queue.
 
 ### Positive
 
@@ -8131,11 +8563,11 @@ Password-protected, damaged, and low-confidence files go to the review queue, em
 
 Phase 4. Kind: e2e. Status: pending. Expected exit code: 0.
 
-Arrange: A PDF the library reports as encrypted, corpus exceptions/damaged.pdf, and a label at 890 thousandths.
+Arrange: A PDF the library reports as encrypted, corpus exceptions/damaged.pdf, and a file with no matter whose parties match none.
 
-Action: Process each.
+Action: Process each, then let the needs-attention email time pass.
 
-Expect: Each is in the review queue.; Each emails the admin.; Each is listed, viewable, and downloadable.; Each shows a flag naming the failure.
+Expect: Each is in the review queue.; Each is on one needs-attention email to the admin.; Each is listed, viewable, and downloadable.; Each shows a flag naming the failure.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -8153,15 +8585,15 @@ Expect: A missing file or a blocked download fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-048-F2 Threshold boundary
+#### AC-048-F2 Category model threshold boundary
 
 Phase 4. Kind: integration. Status: pending. Expected exit code: 0.
 
-Arrange: One result at 900 thousandths and one at 899.
+Arrange: One category model pick at 0.955 and one at 0.954.
 
-Action: Read the review queue.
+Action: Read each published category and the review queue.
 
-Expect: 900 is not queued for low confidence.; 899 is queued.
+Expect: The 0.955 pick is published as the category model's.; The 0.954 file's category is the categorizing model's.; Neither is in the review queue.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -8184,9 +8616,9 @@ A name, category or matter a person set is never changed by a later reprocess; r
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -8263,9 +8695,9 @@ The Markdown copy has the original's base name with .md, follows the original's 
 Phases in scope: 4, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: qa, integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, platform.
+Responsible domains: qa, integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender, platform.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -8342,9 +8774,9 @@ A naming pattern edited on the Doc Tender tab names the next file, and a pattern
 Phases in scope: 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -8372,7 +8804,7 @@ Arrange: Admin adds a synthetic category on the Doc Tender tab and maps a folder
 
 Action: Process a file the model places in that category.
 
-Expect: The file's category is the new one.; It is filed in the mapped folder.
+Expect: The file's category is the new one.; It stays in the folder it arrived in.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -8404,18 +8836,18 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-052
 
-With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI tab offers no local endpoint for labeling or categorizing.
+With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI tab offers a local endpoint for labeling and categorizing as it does for every other task.
 
 Phases in scope: 4, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.
 Status: pending.
 
-With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers no local endpoint for labeling or categorizing.
+With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers a local endpoint for labeling and categorizing.
 
 ### Positive
 
@@ -8431,9 +8863,21 @@ Expect: The model is gpt-6.1-sol.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
+#### AC-052-P2 Local model alone starts Doc Tender
+
+Phase 4. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: No cloud provider key. A local endpoint's address set, with local picked as the primary provider. Synthetic file uploaded.
+
+Action: Let the file's jobs run, then read the AI call log for its labeling and categorizing calls.
+
+Expect: The file is labeled and categorized.; Its labeling and categorizing calls show the local provider.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
 ### Failure
 
-#### AC-052-F1 AI tab offers a local endpoint for labeling
+#### AC-052-F1 AI tab leaves the local endpoint out for labeling
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
 
@@ -8441,7 +8885,7 @@ Arrange: Admin on the AI tab.
 
 Action: Open the model choices for labeling and for categorizing.
 
-Expect: A local endpoint in either list fails the criterion.
+Expect: A list without the local endpoint fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -8454,6 +8898,18 @@ Arrange: Test keys set.
 Action: Read the labeling call.
 
 Expect: Any model other than gpt-6.1-sol fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-052-F3 Jobs run with no usable model
+
+Phase 4. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: No cloud provider key. A local endpoint's address set while a cloud provider is still the primary one. Synthetic file uploaded.
+
+Action: Look at the file and the AI call log.
+
+Expect: Any AI call for the file, or the file leaving its held state, fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 

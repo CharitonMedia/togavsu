@@ -1,7 +1,7 @@
 # API and MCP coverage
 
-Generated from `api/openapi/v1/openapi.json`. This is the contract matrix for AC-002.
-It does not claim the handlers or the MCP server are implemented.
+Generated from `api/openapi/v1/openapi.json`. Each row is one operation and its MCP tool, roles, and scopes.
+docs/api/conventions.md describes where the running core differs from the OpenAPI document.
 
 | Feature | Method | Path | Operation | MCP | Roles | Scopes |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -23,6 +23,11 @@ It does not claim the handlers or the MCP server are implemented.
 | auth | `POST` | `/api/v1/auth/password-resets/confirm` | `confirmPasswordReset` | required:confirmPasswordReset | public | none |
 | profile | `GET` | `/api/v1/me` | `getMe` | required:getMe | admin, attorney, staff, accountant, client | profile:read |
 | profile | `PATCH` | `/api/v1/me` | `updateMe` | required:updateMe | admin, attorney, staff, accountant, client | profile:write |
+| calendar | `GET` | `/api/v1/me/appointments` | `listMeAppointments` | required:listMeAppointments | client | calendar:read |
+| trust-replenishment | `GET` | `/api/v1/me/trust` | `getMeTrust` | required:getMeTrust | client | trust:read |
+| trust-ledger | `GET` | `/api/v1/me/trust-ledger` | `getMeTrustLedger` | required:getMeTrustLedger | client | trust:read |
+| profile | `GET` | `/api/v1/me/contact` | `getMeContact` | required:getMeContact | client | profile:read |
+| profile | `PATCH` | `/api/v1/me/contact` | `updateMeContact` | required:updateMeContact | client | profile:write |
 | profile | `POST` | `/api/v1/me/email-change` | `requestEmailChange` | required:requestEmailChange | admin, attorney, staff, accountant, client | profile:write |
 | profile | `POST` | `/api/v1/me/email-change/confirm` | `confirmEmailChange` | required:confirmEmailChange | admin, attorney, staff, accountant, client | profile:write |
 | profile | `POST` | `/api/v1/me/password` | `changePassword` | required:changePassword | admin, attorney, staff, accountant, client | profile:write |
@@ -42,6 +47,17 @@ It does not claim the handlers or the MCP server are implemented.
 | users | `GET` | `/api/v1/users/{user_id}` | `getUser` | required:getUser | admin | users:read |
 | users | `PATCH` | `/api/v1/users/{user_id}` | `updateUser` | required:updateUser | admin | users:write |
 | users | `POST` | `/api/v1/users/{user_id}/deactivate` | `deactivateUser` | required:deactivateUser | admin | users:write |
+| firm-profile | `GET` | `/api/v1/firm-profile` | `getFirmProfile` | required:getFirmProfile | admin, attorney, staff, accountant, client | firm:read |
+| books | `GET` | `/api/v1/books/profile` | `getBooksProfile` | required:getBooksProfile | admin, attorney, staff, accountant | books:read |
+| books | `GET` | `/api/v1/books/matters/{matter_id}` | `getBooksMatter` | required:getBooksMatter | admin, attorney, staff, accountant | books:read |
+| books | `GET` | `/api/v1/books/contacts/{contact_id}` | `getBooksContact` | required:getBooksContact | admin, attorney, staff, accountant | books:read |
+| modules | `GET` | `/api/v1/modules/contact-phone-items` | `listContactPhoneItems` | required:listContactPhoneItems | admin, attorney, staff | contacts:read |
+| user-directory | `GET` | `/api/v1/user-directory` | `listUserDirectory` | required:listUserDirectory | admin, attorney, staff, client | users:directory |
+| client-access | `GET` | `/api/v1/client-access` | `getClientAccess` | required:getClientAccess | admin, attorney, staff | client_access:read |
+| client-access | `POST` | `/api/v1/client-access` | `grantClientAccess` | required:grantClientAccess | admin, attorney, staff | client_access:write |
+| client-access | `POST` | `/api/v1/client-access/{user_id}/temporary-password` | `resetClientAccessPassword` | required:resetClientAccessPassword | admin, attorney, staff | client_access:write |
+| client-access | `POST` | `/api/v1/client-access/{user_id}/deactivate` | `deactivateClientAccess` | required:deactivateClientAccess | admin, attorney, staff | client_access:write |
+| client-access | `POST` | `/api/v1/client-access/{user_id}/reactivate` | `reactivateClientAccess` | required:reactivateClientAccess | admin, attorney, staff | client_access:write |
 | api-tokens, profile | `GET` | `/api/v1/api-tokens` | `listApiToken` | required:listApiToken | admin, attorney, staff, accountant, client | tokens:read |
 | api-tokens | `POST` | `/api/v1/api-tokens` | `createApiToken` | required:createApiToken | admin | tokens:write |
 | api-tokens, profile | `GET` | `/api/v1/api-tokens/{token_id}` | `getApiToken` | required:getApiToken | admin, attorney, staff, accountant, client | tokens:read |
@@ -73,14 +89,16 @@ It does not claim the handlers or the MCP server are implemented.
 | contact-channels | `GET` | `/api/v1/contact-tags/{tag_id}` | `getContactTag` | required:getContactTag | admin, attorney, staff | contacts:read |
 | contact-channels | `PATCH` | `/api/v1/contact-tags/{tag_id}` | `updateContactTag` | required:updateContactTag | admin, attorney, staff | contacts:write |
 | contact-channels, bulk | `POST` | `/api/v1/contact-tags:bulk` | `bulkContactTag` | required:bulkContactTag | admin, attorney, staff | contacts:write |
+| contacts, contact-channels | `GET` | `/api/v1/contacts/lookup-phone` | `lookupContactPhone` | required:lookupContactPhone | admin, attorney, staff | contacts:read |
 | contacts, merge | `POST` | `/api/v1/contacts/{contact_id}/merge` | `mergeContact` | required:mergeContact | admin, attorney | contacts:write |
-| matters, matter-glance, include-extensions | `GET` | `/api/v1/matters` | `listMatter` | required:listMatter | admin, attorney, staff | matters:read |
+| matters, matter-glance, include-extensions | `GET` | `/api/v1/matters` | `listMatter` | required:listMatter | admin, attorney, staff, client | matters:read |
 | matters, matter-glance, include-extensions | `POST` | `/api/v1/matters` | `createMatter` | required:createMatter | admin, attorney, staff | matters:write |
-| matters, matter-glance, include-extensions | `GET` | `/api/v1/matters/{matter_id}` | `getMatter` | required:getMatter | admin, attorney, staff | matters:read |
+| matters, matter-glance, include-extensions | `GET` | `/api/v1/matters/{matter_id}` | `getMatter` | required:getMatter | admin, attorney, staff, client | matters:read |
 | matters, matter-glance, include-extensions | `PATCH` | `/api/v1/matters/{matter_id}` | `updateMatter` | required:updateMatter | admin, attorney, staff | matters:write |
 | matters, matter-glance, include-extensions | `POST` | `/api/v1/matters/{matter_id}/archive` | `archiveMatter` | required:archiveMatter | admin, attorney, staff | matters:write |
-| matters, matter-glance, include-extensions, edit-history | `GET` | `/api/v1/matters/{matter_id}/history` | `historyMatter` | required:historyMatter | admin, attorney, staff | matters:read |
+| matters, matter-glance, include-extensions, edit-history | `GET` | `/api/v1/matters/{matter_id}/history` | `historyMatter` | required:historyMatter | admin, attorney, staff, client | matters:read |
 | matters, matter-glance, include-extensions, bulk | `POST` | `/api/v1/matters:bulk` | `bulkMatter` | required:bulkMatter | admin, attorney, staff | matters:write |
+| matters | `GET` | `/api/v1/matters/lookup` | `lookupMatters` | required:lookupMatters | admin, attorney, staff | matters:read |
 | matter-close | `GET` | `/api/v1/matters/{matter_id}/close-preview` | `previewMatterClose` | required:previewMatterClose | admin, attorney, staff | matters:read |
 | matter-close | `POST` | `/api/v1/matters/{matter_id}/close` | `closeMatter` | required:closeMatter | admin, attorney, staff | matters:write |
 | matter-reopen | `POST` | `/api/v1/matters/{matter_id}/reopen` | `reopenMatter` | required:reopenMatter | admin, attorney | matters:write |
@@ -127,7 +145,7 @@ It does not claim the handlers or the MCP server are implemented.
 | conflicts | `POST` | `/api/v1/matters/{matter_id}/conflict-checks` | `runConflictCheck` | required:runConflictCheck | admin, attorney, staff | conflicts:read |
 | conflicts | `GET` | `/api/v1/conflict-checks` | `listConflictChecks` | required:listConflictChecks | admin, attorney, staff | conflicts:read |
 | conflicts | `GET` | `/api/v1/conflict-checks/{conflict_check_id}` | `getConflictCheck` | required:getConflictCheck | admin, attorney, staff | conflicts:read |
-| conflicts | `POST` | `/api/v1/conflict-checks/{conflict_check_id}/decisions` | `decideConflictHit` | required:decideConflictHit | admin, attorney | conflicts:decide |
+| conflicts | `POST` | `/api/v1/conflict-checks/{conflict_check_id}/decisions` | `decideConflictHit` | required:decideConflictHit | attorney | conflicts:decide |
 | practice-areas | `GET` | `/api/v1/practice-areas` | `listPracticeArea` | required:listPracticeArea | admin, attorney, staff | settings:read |
 | practice-areas | `POST` | `/api/v1/practice-areas` | `createPracticeArea` | required:createPracticeArea | admin | settings:write |
 | practice-areas | `GET` | `/api/v1/practice-areas/{practice_area_id}` | `getPracticeArea` | required:getPracticeArea | admin, attorney, staff | settings:read |
@@ -152,10 +170,12 @@ It does not claim the handlers or the MCP server are implemented.
 | activity-types | `POST` | `/api/v1/activity-types` | `createActivityType` | required:createActivityType | admin | settings:write |
 | activity-types | `GET` | `/api/v1/activity-types/{activity_type_id}` | `getActivityType` | required:getActivityType | admin, attorney, staff | settings:read |
 | activity-types | `PATCH` | `/api/v1/activity-types/{activity_type_id}` | `updateActivityType` | required:updateActivityType | admin | settings:write |
+| activity-types | `DELETE` | `/api/v1/activity-types/{activity_type_id}` | `deleteActivityType` | required:deleteActivityType | admin | settings:write |
 | expense-types | `GET` | `/api/v1/expense-types` | `listExpenseType` | required:listExpenseType | admin, attorney, staff | settings:read |
 | expense-types | `POST` | `/api/v1/expense-types` | `createExpenseType` | required:createExpenseType | admin | settings:write |
 | expense-types | `GET` | `/api/v1/expense-types/{expense_type_id}` | `getExpenseType` | required:getExpenseType | admin, attorney, staff | settings:read |
 | expense-types | `PATCH` | `/api/v1/expense-types/{expense_type_id}` | `updateExpenseType` | required:updateExpenseType | admin | settings:write |
+| expense-types | `DELETE` | `/api/v1/expense-types/{expense_type_id}` | `deleteExpenseType` | required:deleteExpenseType | admin | settings:write |
 | custom-fields | `GET` | `/api/v1/custom-field-definitions` | `listCustomFieldDefinition` | required:listCustomFieldDefinition | admin, attorney, staff | settings:read |
 | custom-fields | `POST` | `/api/v1/custom-field-definitions` | `createCustomFieldDefinition` | required:createCustomFieldDefinition | admin | settings:write |
 | custom-fields | `GET` | `/api/v1/custom-field-definitions/{definition_id}` | `getCustomFieldDefinition` | required:getCustomFieldDefinition | admin, attorney, staff | settings:read |
@@ -170,11 +190,16 @@ It does not claim the handlers or the MCP server are implemented.
 | time-entries | `POST` | `/api/v1/time-entries` | `createTimeEntry` | required:createTimeEntry | admin, attorney, staff | time:write |
 | time-entries | `GET` | `/api/v1/time-entries/{time_entry_id}` | `getTimeEntry` | required:getTimeEntry | admin, attorney, staff, accountant | time:read |
 | time-entries | `PATCH` | `/api/v1/time-entries/{time_entry_id}` | `updateTimeEntry` | required:updateTimeEntry | admin, attorney, staff | time:write |
+| time-entries | `DELETE` | `/api/v1/time-entries/{time_entry_id}` | `deleteTimeEntry` | required:deleteTimeEntry | admin, attorney, staff | time:write |
 | time-entries, edit-history | `GET` | `/api/v1/time-entries/{time_entry_id}/history` | `historyTimeEntry` | required:historyTimeEntry | admin, attorney, staff, accountant | time:read |
 | time-entries, bulk | `POST` | `/api/v1/time-entries:bulk` | `bulkTimeEntry` | required:bulkTimeEntry | admin, attorney, staff | time:write |
 | timers | `GET` | `/api/v1/timers` | `listTimer` | required:listTimer | admin, attorney, staff | time:read |
 | timers | `POST` | `/api/v1/timers` | `createTimer` | required:createTimer | admin, attorney, staff | time:write |
 | timers | `GET` | `/api/v1/timers/{timer_id}` | `getTimer` | required:getTimer | admin, attorney, staff | time:read |
+| timers | `PATCH` | `/api/v1/timers/{timer_id}` | `updateTimer` | required:updateTimer | admin, attorney, staff | time:write |
+| timers | `DELETE` | `/api/v1/timers/{timer_id}` | `deleteTimer` | required:deleteTimer | admin, attorney, staff | time:write |
+| timers | `POST` | `/api/v1/timers/{timer_id}/reset` | `resetTimer` | required:resetTimer | admin, attorney, staff | time:write |
+| timers | `POST` | `/api/v1/timers/{timer_id}/save` | `saveTimer` | required:saveTimer | admin, attorney, staff | time:write |
 | timers | `POST` | `/api/v1/timers/{timer_id}/pause` | `pauseTimer` | required:pauseTimer | admin, attorney, staff | time:write |
 | timers | `POST` | `/api/v1/timers/{timer_id}/stop` | `stopTimer` | required:stopTimer | admin, attorney, staff | time:write |
 | timers | `POST` | `/api/v1/timers/{timer_id}/resume` | `resumeTimer` | required:resumeTimer | admin, attorney, staff | time:write |
@@ -202,9 +227,12 @@ It does not claim the handlers or the MCP server are implemented.
 | payments, collections | `POST` | `/api/v1/payments` | `createPayment` | required:createPayment | admin, attorney, staff | payments:write |
 | payments, collections | `GET` | `/api/v1/payments/{payment_id}` | `getPayment` | required:getPayment | admin, attorney, staff, accountant | payments:read |
 | payments, collections, bulk | `POST` | `/api/v1/payments:bulk` | `bulkPayment` | required:bulkPayment | admin, attorney, staff | payments:write |
-| payments | `POST` | `/api/v1/payments/processor-initializations` | `initiateProcessorPayment` | required:initiateProcessorPayment | admin, attorney, staff | payments:write |
+| payments | `POST` | `/api/v1/payments/processor-initializations` | `initiateProcessorPayment` | required:initiateProcessorPayment | admin, attorney, staff, client | payments:write |
 | payments | `POST` | `/api/v1/payments/{payment_id}/status` | `updatePaymentStatus` | required:updatePaymentStatus | admin, attorney, staff | payments:write |
 | payments | `POST` | `/api/v1/payments/{payment_id}/reverse` | `reversePayment` | required:reversePayment | admin, attorney | payments:write |
+| payments | `GET` | `/api/v1/payments/{payment_id}/refunds` | `listPaymentRefunds` | required:listPaymentRefunds | admin, attorney, staff, accountant | payments:read |
+| payments | `POST` | `/api/v1/payments/{payment_id}/refunds` | `createPaymentRefund` | required:createPaymentRefund | admin, attorney | payments:write |
+| payments | `POST` | `/api/v1/payments/{payment_id}/refunds/{refund_id}/status` | `updatePaymentRefundStatus` | required:updatePaymentRefundStatus | admin, attorney | payments:write |
 | billing-worklist | `GET` | `/api/v1/billing/worklist` | `getBillingWorklist` | required:getBillingWorklist | admin, attorney, staff, accountant | invoices:read |
 | billing-worklist, trust-ledger | `POST` | `/api/v1/billing/flat-fees/{matter_id}/apply` | `applyFlatFee` | required:applyFlatFee | admin, attorney | trust:withdraw |
 | reports, trust-reports | `GET` | `/api/v1/reports/unbilled-time` | `reportUnbilledTime` | required:reportUnbilledTime | admin, attorney, staff, accountant | reports:read |
@@ -230,9 +258,9 @@ It does not claim the handlers or the MCP server are implemented.
 | trust-flags | `GET` | `/api/v1/trust-flags` | `listTrustFlag` | required:listTrustFlag | admin, attorney, staff, accountant | trust:read |
 | trust-flags | `GET` | `/api/v1/trust-flags/{trust_flag_id}` | `getTrustFlag` | required:getTrustFlag | admin, attorney, staff, accountant | trust:read |
 | trust-flags | `POST` | `/api/v1/trust-flags/{trust_flag_id}/resolve` | `resolveTrustFlag` | required:resolveTrustFlag | admin, attorney | trust:write |
-| trust-replenishment | `GET` | `/api/v1/trust-replenishment-requests` | `listTrustReplenishment` | required:listTrustReplenishment | admin, attorney, staff, accountant | trust:read |
+| trust-replenishment | `GET` | `/api/v1/trust-replenishment-requests` | `listTrustReplenishment` | required:listTrustReplenishment | admin, attorney, staff, accountant, client | trust:read |
 | trust-replenishment | `POST` | `/api/v1/trust-replenishment-requests` | `createTrustReplenishment` | required:createTrustReplenishment | admin, attorney, staff | trust:write |
-| trust-replenishment | `GET` | `/api/v1/trust-replenishment-requests/{replenishment_id}` | `getTrustReplenishment` | required:getTrustReplenishment | admin, attorney, staff, accountant | trust:read |
+| trust-replenishment | `GET` | `/api/v1/trust-replenishment-requests/{replenishment_id}` | `getTrustReplenishment` | required:getTrustReplenishment | admin, attorney, staff, accountant, client | trust:read |
 | trust-replenishment, bulk | `POST` | `/api/v1/trust-replenishment-requests:bulk` | `bulkTrustReplenishment` | required:bulkTrustReplenishment | admin, attorney, staff | trust:write |
 | trust-replenishment | `POST` | `/api/v1/trust-replenishment-requests/{replenishment_id}/cancel` | `cancelTrustReplenishment` | required:cancelTrustReplenishment | admin, attorney, staff | trust:write |
 | trust-replenishment | `POST` | `/api/v1/trust-replenishment-requests/{replenishment_id}/satisfy` | `satisfyTrustReplenishment` | required:satisfyTrustReplenishment | admin, attorney, staff | trust:write |
@@ -240,6 +268,20 @@ It does not claim the handlers or the MCP server are implemented.
 | trust-reconciliation | `POST` | `/api/v1/trust-reconciliations` | `createTrustReconciliation` | required:createTrustReconciliation | admin, attorney, staff | trust:write |
 | trust-reconciliation | `GET` | `/api/v1/trust-reconciliations/{reconciliation_id}` | `getTrustReconciliation` | required:getTrustReconciliation | admin, attorney, staff, accountant | trust:read |
 | trust-reconciliation, bulk | `POST` | `/api/v1/trust-reconciliations:bulk` | `bulkTrustReconciliation` | required:bulkTrustReconciliation | admin, attorney, staff | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/accounts/{trust_account_id}/statements` | `listBankStatements` | required:listBankStatements | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/accounts/{trust_account_id}/statements` | `import_bank_statement` | required:import_bank_statement | admin, attorney, staff, accountant | trust:write |
+| trust-reconciliation | `POST` | `/api/v1/trust/accounts/{trust_account_id}/statements:preview` | `previewBankStatement` | required:previewBankStatement | admin, attorney, staff, accountant | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/accounts/{trust_account_id}/bank-lines` | `list_bank_lines` | required:list_bank_lines | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `GET` | `/api/v1/trust/accounts/{trust_account_id}/unmatched-entries` | `listUnmatchedTrustEntries` | required:listUnmatchedTrustEntries | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `GET` | `/api/v1/trust/accounts/{trust_account_id}/worksheet` | `get_reconciliation_worksheet` | required:get_reconciliation_worksheet | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/matches` | `match_trust_entries` | required:match_trust_entries | admin, attorney, staff, accountant | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/matches/{match_id}` | `getTrustMatch` | required:getTrustMatch | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/matches/{match_id}/unmatch` | `unmatchTrustEntries` | required:unmatchTrustEntries | admin, attorney, staff, accountant | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/match-suggestions` | `listTrustMatchSuggestions` | required:listTrustMatchSuggestions | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/reconciliations/{reconciliation_id}/signoff` | `sign_reconciliation` | required:sign_reconciliation | admin, attorney, staff, accountant | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/reconciliations/{reconciliation_id}/signoff` | `getReconciliationSignoff` | required:getReconciliationSignoff | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/reconciliations/{reconciliation_id}/reopen` | `reopenTrustReconciliation` | required:reopenTrustReconciliation | admin | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/reconciliations/{reconciliation_id}/report` | `getReconciliationReport` | required:getReconciliationReport | admin, attorney, staff, accountant | trust:read |
 | calendar | `GET` | `/api/v1/calendar-events` | `listCalendarEvent` | required:listCalendarEvent | admin, attorney, staff | calendar:read |
 | calendar | `POST` | `/api/v1/calendar-events` | `createCalendarEvent` | required:createCalendarEvent | admin, attorney, staff | calendar:write |
 | calendar | `GET` | `/api/v1/calendar-events/{calendar_event_id}` | `getCalendarEvent` | required:getCalendarEvent | admin, attorney, staff | calendar:read |
@@ -252,6 +294,17 @@ It does not claim the handlers or the MCP server are implemented.
 | deadlines | `PATCH` | `/api/v1/deadlines/{deadline_id}` | `updateDeadline` | required:updateDeadline | admin, attorney, staff | deadlines:write |
 | deadlines, bulk | `POST` | `/api/v1/deadlines:bulk` | `bulkDeadline` | required:bulkDeadline | admin, attorney, staff | deadlines:write |
 | available-dates | `POST` | `/api/v1/calendar/available-dates` | `previewAvailableDates` | required:previewAvailableDates | admin, attorney, staff | calendar:read |
+| calendar-sync | `GET` | `/api/v1/calendar/accounts` | `listCalendarAccounts` | required:listCalendarAccounts | admin | calendar:read |
+| calendar-sync | `POST` | `/api/v1/calendar/accounts` | `saveCalendarAccount` | required:saveCalendarAccount | admin | calendar:write |
+| calendar-sync | `DELETE` | `/api/v1/calendar/accounts/{account_id}` | `deleteCalendarAccount` | required:deleteCalendarAccount | admin | calendar:write |
+| calendar-sync | `GET` | `/api/v1/calendar/links` | `listCalendarLinks` | required:listCalendarLinks | admin, attorney, staff | calendar:read |
+| calendar-sync | `POST` | `/api/v1/calendar/links` | `saveCalendarLink` | required:saveCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `DELETE` | `/api/v1/calendar/links/{link_id}` | `deleteCalendarLink` | required:deleteCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `POST` | `/api/v1/calendar/links/{link_id}/sync` | `syncCalendarLink` | required:syncCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `POST` | `/api/v1/calendar/links/{link_id}/test` | `testCalendarLink` | required:testCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `POST` | `/api/v1/calendar/events/{calendar_event_id}/link-matter` | `linkExternalEvent` | required:linkExternalEvent | admin, attorney, staff | calendar:write |
+| calendar-sync | `GET` | `/api/v1/calendar/deleted-events` | `listDeletedCalendarEvents` | required:listDeletedCalendarEvents | admin, attorney, staff | calendar:read |
+| calendar-sync | `POST` | `/api/v1/calendar/deleted-events/{calendar_event_id}/restore` | `restoreCalendarEvent` | required:restoreCalendarEvent | admin, attorney, staff | calendar:write |
 | ical | `GET` | `/api/v1/ical-feeds` | `listIcalFeed` | required:listIcalFeed | admin, attorney, staff | calendar:read |
 | ical | `POST` | `/api/v1/ical-feeds` | `createIcalFeed` | required:createIcalFeed | admin, attorney, staff | calendar:write |
 | ical | `GET` | `/api/v1/ical-feeds/{feed_id}` | `getIcalFeed` | required:getIcalFeed | admin, attorney, staff | calendar:read |
@@ -276,6 +329,8 @@ It does not claim the handlers or the MCP server are implemented.
 | files, conversions | `GET` | `/api/v1/files/{file_id}/links` | `listFileLinks` | required:listFileLinks | admin, attorney, staff, accountant, client | files:read |
 | files | `POST` | `/api/v1/files/{file_id}/links` | `createFileLink` | required:createFileLink | admin, attorney, staff, client | files:write |
 | file-versions, quarantine | `GET` | `/api/v1/files/{file_id}/versions/{version_id}/download` | `downloadFileVersion` | required:downloadFileVersion | admin, attorney, staff, accountant, client | files:read |
+| file-share-links | `GET` | `/api/v1/files/{file_id}/share-link` | `getFileShareLink` | required:getFileShareLink | admin, attorney, staff | files:read, files:share |
+| file-share-links | `GET` | `/share/f/{share_token}` | `downloadFileShareLink` | required:downloadFileShareLink | public | none |
 | file-versions | `POST` | `/api/v1/files/{file_id}/versions/{version_id}/restore` | `restoreFileVersion` | required:restoreFileVersion | admin, attorney, staff | files:write |
 | quarantine | `POST` | `/api/v1/files/{file_id}/versions/{version_id}/quarantine` | `quarantineFileVersion` | required:quarantineFileVersion | admin, attorney, staff | files:write |
 | file-renditions | `GET` | `/api/v1/files/{file_id}/renditions` | `listFileRenditions` | required:listFileRenditions | admin, attorney, staff, accountant, client | files:read |
@@ -297,6 +352,7 @@ It does not claim the handlers or the MCP server are implemented.
 | editor-runs | `GET` | `/api/v1/editor/commands` | `listEditorCommands` | required:listEditorCommands | admin, attorney, staff | editor:run |
 | editor-runs | `POST` | `/api/v1/files/{file_id}/editor-runs` | `runEditor` | required:runEditor | admin, attorney, staff | editor:run |
 | conversions | `POST` | `/api/v1/files/{file_id}/conversions` | `convertFile` | required:convertFile | admin, attorney, staff | editor:run |
+| editor-runs | `POST` | `/api/v1/matters/{matter_id}/pleadings` | `createPleading` | required:createPleading | admin, attorney, staff | editor:run |
 | court-profiles | `GET` | `/api/v1/court-profiles` | `listCourtProfile` | required:listCourtProfile | admin, attorney, staff | files:read |
 | court-profiles | `POST` | `/api/v1/court-profiles` | `createCourtProfile` | required:createCourtProfile | admin, attorney, staff | files:write |
 | court-profiles | `GET` | `/api/v1/court-profiles/{court_profile_id}` | `getCourtProfile` | required:getCourtProfile | admin, attorney, staff | files:read |
@@ -319,7 +375,9 @@ It does not claim the handlers or the MCP server are implemented.
 | doc-tender | `POST` | `/api/v1/doc-tender/exceptions/{exception_id}/resolve` | `resolveDocTenderException` | required:resolveDocTenderException | admin, attorney | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/files/{file_id}/doc-tender-result` | `getDocTenderResult` | required:getDocTenderResult | admin, attorney, staff | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/files/{file_id}/doc-tender-status` | `getDocTenderStatus` | required:getDocTenderStatus | admin, attorney, staff | doc_tender:read |
+| doc-tender | `GET` | `/api/v1/doc-tender/summaries` | `getDocTenderSummaries` | required:getDocTenderSummaries | admin, attorney, staff | doc_tender:read |
 | doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-reprocess` | `reprocessDocTenderFile` | required:reprocessDocTenderFile | admin, attorney | doc_tender:write |
+| doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-rerun` | `rerunDocTenderFile` | required:rerunDocTenderFile | admin, attorney | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/doc-tender/model-choices` | `getDocTenderModelChoices` | required:getDocTenderModelChoices | admin | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/doc-tender/categories` | `listDocCategory` | required:listDocCategory | admin, attorney, staff | doc_tender:read |
 | doc-tender | `POST` | `/api/v1/doc-tender/categories` | `createDocCategory` | required:createDocCategory | admin | doc_tender:write |
@@ -328,6 +386,8 @@ It does not claim the handlers or the MCP server are implemented.
 | doc-tender | `GET` | `/api/v1/doc-tender/naming` | `getDocTenderNaming` | required:getDocTenderNaming | admin, attorney, staff | doc_tender:read |
 | doc-tender | `PUT` | `/api/v1/doc-tender/naming` | `putDocTenderNaming` | required:putDocTenderNaming | admin | doc_tender:write |
 | search | `GET` | `/api/v1/search` | `search` | required:search | admin, attorney, staff | search:use |
+| nav, client-portal | `GET` | `/api/v1/nav/client-context` | `getClientNavContext` | required:getClientNavContext | client | profile:read |
+| client-portal, modules | `GET` | `/api/v1/portal/links` | `getPortalLink` | required:getPortalLink | admin, attorney, staff | invoices:read |
 | nav | `GET` | `/api/v1/nav/context` | `getNavContext` | required:getNavContext | admin, attorney, staff, accountant | profile:read |
 | notifications | `GET` | `/api/v1/notifications` | `listNotification` | required:listNotification | admin, attorney, staff, accountant, client | notifications:read |
 | notifications | `POST` | `/api/v1/notifications` | `createNotification` | required:createNotification | admin, attorney, staff | notifications:write |
@@ -357,6 +417,7 @@ It does not claim the handlers or the MCP server are implemented.
 | layouts | `DELETE` | `/api/v1/me/layouts/{layout_id}` | `deleteHomeLayout` | required:deleteHomeLayout | admin, attorney, staff, accountant | layouts:write |
 | layouts | `POST` | `/api/v1/me/layouts/{layout_id}/default` | `setDefaultLayout` | required:setDefaultLayout | admin, attorney, staff, accountant | layouts:write |
 | layouts | `POST` | `/api/v1/me/layouts/{layout_id}/apply` | `applyLayout` | required:applyLayout | admin, attorney, staff, accountant | layouts:write |
+| layouts | `GET` | `/api/v1/layout-pages` | `listLayoutPages` | required:listLayoutPages | admin, attorney, staff, accountant | layouts:read |
 | layouts, role-layouts | `GET` | `/api/v1/me/layout-reset-options` | `listLayoutResetOptions` | required:listLayoutResetOptions | admin, attorney, staff, accountant | layouts:read |
 | role-layouts | `GET` | `/api/v1/role-layouts/{role}` | `getRoleLayout` | required:getRoleLayout | admin | layouts:read |
 | role-layouts | `PUT` | `/api/v1/role-layouts/{role}` | `putRoleLayout` | required:putRoleLayout | admin | layouts:write |
@@ -397,6 +458,9 @@ It does not claim the handlers or the MCP server are implemented.
 | ai | `GET` | `/api/v1/ai/calls` | `listAiCalls` | required:listAiCalls | admin | ai:admin |
 | mail | `PUT` | `/api/v1/mail/smtp-password` | `putSmtpPassword` | required:putSmtpPassword | admin | settings:write |
 | mail | `POST` | `/api/v1/mail/test` | `testMail` | required:testMail | admin | settings:write |
+| mail | `POST` | `/api/v1/mail/messages` | `sendModuleMail` | required:sendModuleMail | public | mail:send |
+| mail | `POST` | `/api/v1/mail/matches` | `matchMail` | required:matchMail | admin, attorney, staff | matters:read, contacts:read |
+| mail | `POST` | `/api/v1/mail/filing-grants` | `issueMailFilingGrant` | required:issueMailFilingGrant | public | notes:write, files:write |
 | problem-reports | `GET` | `/api/v1/problem-reports` | `listProblemReport` | required:listProblemReport | admin | settings:read |
 | problem-reports | `POST` | `/api/v1/problem-reports` | `createProblemReport` | required:createProblemReport | admin, attorney, staff, accountant | profile:write |
 | problem-reports | `GET` | `/api/v1/problem-reports/{problem_report_id}` | `getProblemReport` | required:getProblemReport | admin | settings:read |
@@ -415,12 +479,22 @@ It does not claim the handlers or the MCP server are implemented.
 | restores | `GET` | `/api/v1/restores` | `listRestore` | required:listRestore | admin | backups:admin |
 | restores | `POST` | `/api/v1/restores` | `createRestore` | required:createRestore | admin | backups:admin |
 | restores | `GET` | `/api/v1/restores/{restore_id}` | `getRestore` | required:getRestore | admin | backups:admin |
+| restores | `GET` | `/api/v1/restores/scheduled` | `getScheduledRestore` | required:getScheduledRestore | admin | backups:admin |
+| restores | `DELETE` | `/api/v1/restores/scheduled` | `cancelScheduledRestore` | required:cancelScheduledRestore | admin | backups:admin |
+| restores | `GET` | `/api/v1/restore-notice` | `getRestoreNotice` | required:getRestoreNotice | admin, attorney, staff, accountant, client | profile:read |
 | backups, restores | `POST` | `/api/v1/backup-uploads` | `createBackupUpload` | required:createBackupUpload | admin | backups:admin |
+| carryovers, restores | `GET` | `/api/v1/carryovers` | `listCarryover` | required:listCarryover | admin | backups:admin |
+| carryovers, restores | `GET` | `/api/v1/carryovers/{carryover_id}` | `getCarryover` | required:getCarryover | admin | backups:admin |
+| carryovers, restores | `DELETE` | `/api/v1/carryovers/{carryover_id}` | `deleteCarryover` | required:deleteCarryover | admin | backups:admin |
+| carryovers, restores | `POST` | `/api/v1/carryovers/{carryover_id}/bring-back` | `bringBackCarryover` | required:bringBackCarryover | admin | backups:admin |
+| carryovers | `GET` | `/api/v1/carryovers/{carryover_id}/jobs/{job_id}` | `getCarryoverJob` | required:getCarryoverJob | admin | backups:admin |
+| carryovers | `POST` | `/api/v1/carryovers/{carryover_id}/leave-out` | `leaveOutCarryover` | required:leaveOutCarryover | admin | backups:admin |
 | updates | `GET` | `/api/v1/updates` | `listUpdates` | required:listUpdates | admin | updates:admin |
 | updates | `POST` | `/api/v1/updates` | `startUpdate` | required:startUpdate | admin | updates:admin |
 | modules | `GET` | `/api/v1/modules` | `listModules` | required:listModules | admin | modules:read |
 | modules, marketplace | `POST` | `/api/v1/modules` | `installModule` | required:installModule | admin | modules:write |
 | modules | `GET` | `/api/v1/modules/{module_id}` | `getModule` | required:getModule | admin | modules:read |
+| modules, marketplace | `POST` | `/api/v1/modules/{module_id}/report` | `reportModule` | required:reportModule | admin | modules:write |
 | modules | `POST` | `/api/v1/modules/{module_id}/permissions` | `decideModulePermissions` | required:decideModulePermissions | admin | modules:write |
 | modules | `POST` | `/api/v1/modules/{module_id}/enable` | `enableModule` | required:enableModule | admin | modules:write |
 | modules | `POST` | `/api/v1/modules/{module_id}/disable` | `disableModule` | required:disableModule | admin | modules:write |
@@ -428,7 +502,23 @@ It does not claim the handlers or the MCP server are implemented.
 | modules | `POST` | `/api/v1/modules/{module_id}/update` | `updateModule` | required:updateModule | admin | modules:write |
 | modules | `GET` | `/api/v1/modules/{module_id}/settings` | `getModuleSettings` | required:getModuleSettings | admin | modules:read |
 | modules | `PUT` | `/api/v1/modules/{module_id}/settings` | `putModuleSettings` | required:putModuleSettings | admin | modules:write |
+| modules | `PUT` | `/api/v1/modules/{module_id}/own-settings` | `putOwnModuleSettings` | required:putOwnModuleSettings | admin | module_settings:write |
+| modules, profile | `POST` | `/api/v1/me/module-devices` | `createModuleDeviceGrant` | required:createModuleDeviceGrant | admin, attorney, staff | none |
+| modules, profile | `GET` | `/api/v1/me/module-devices` | `listModuleDeviceGrants` | required:listModuleDeviceGrants | admin, attorney, staff | profile:read |
+| modules, profile | `DELETE` | `/api/v1/me/module-devices/{device_id}` | `revokeModuleDeviceGrant` | required:revokeModuleDeviceGrant | admin, attorney, staff | profile:write |
+| modules | `POST` | `/api/v1/modules/{module_id}/device-context-tokens` | `exchangeModuleDeviceGrant` | required:exchangeModuleDeviceGrant | public | modules:read |
+| modules | `PUT` | `/api/v1/modules/{module_id}/secrets/{name}` | `putModuleSecret` | required:putModuleSecret | public | module_secrets:write |
+| modules | `GET` | `/api/v1/modules/{module_id}/secrets/{name}` | `getModuleSecret` | required:getModuleSecret | public | module_secrets:write |
+| modules | `DELETE` | `/api/v1/modules/{module_id}/secrets/{name}` | `deleteModuleSecret` | required:deleteModuleSecret | public | module_secrets:write |
 | modules | `POST` | `/api/v1/modules/{module_id}/context-tokens` | `createModuleContextToken` | required:createModuleContextToken | admin, attorney, staff, accountant, client | modules:read |
+| modules | `GET` | `/api/v1/modules/contract-links` | `listModuleContractLinks` | required:listModuleContractLinks | admin | modules:read |
+| modules | `POST` | `/api/v1/modules/contract-links` | `createModuleContractLink` | required:createModuleContractLink | admin | modules:write |
+| modules | `DELETE` | `/api/v1/modules/contract-links/{link_id}` | `deleteModuleContractLink` | required:deleteModuleContractLink | admin | modules:write |
+| modules | `GET` | `/api/v1/modules/contracts/{contract}/providers` | `listModuleContractProviders` | required:listModuleContractProviders | public | contracts:call |
+| modules | `POST` | `/api/v1/modules/contracts/{contract}/{operation}` | `callModuleContract` | required:callModuleContract | public | contracts:call |
+| modules | `POST` | `/api/v1/modules/contracts/{contract}/events` | `pushModuleContractEvent` | required:pushModuleContractEvent | public | contracts:provide |
+| modules | `GET` | `/api/v1/modules/banners` | `listModuleBanners` | required:listModuleBanners | admin | modules:read |
+| modules | `PUT` | `/api/v1/modules/banner-order` | `putModuleBannerOrder` | required:putModuleBannerOrder | admin | modules:write |
 | marketplace | `GET` | `/api/v1/marketplace/listings` | `listMarketplaceListings` | required:listMarketplaceListings | admin | modules:read |
 | marketplace | `GET` | `/api/v1/marketplace/listings/{listing_id}` | `getMarketplaceListing` | required:getMarketplaceListing | admin | modules:read |
 | marketplace | `GET` | `/api/v1/module-alerts` | `listModuleAlert` | required:listModuleAlert | admin | modules:read |
@@ -438,7 +528,38 @@ It does not claim the handlers or the MCP server are implemented.
 | modules | `GET` | `/api/v1/trusted-signing-keys/{key_id}` | `getTrustedKey` | required:getTrustedKey | admin | modules:read |
 | modules | `PATCH` | `/api/v1/trusted-signing-keys/{key_id}` | `updateTrustedKey` | required:updateTrustedKey | admin | modules:write |
 | modules | `DELETE` | `/api/v1/trusted-signing-keys/{key_id}` | `deleteTrustedKey` | required:deleteTrustedKey | admin | modules:write |
+| modules | `POST` | `/api/v1/trusted-signing-keys/{key_id}/restore` | `restoreTrustedKey` | required:restoreTrustedKey | admin | modules:write |
 | domain-replacement | `GET` | `/api/v1/domain-handlers` | `listDomainHandlers` | required:listDomainHandlers | admin | modules:read |
 | domain-replacement | `PUT` | `/api/v1/domain-handlers/{domain}` | `putDomainHandler` | required:putDomainHandler | admin | modules:write |
+| modules, inbound-webhooks | `POST` | `/hooks/{module_id}/{hook_id}` | `postInboundWebhook` | required:postInboundWebhook | public | none |
+| payments | `POST` | `/api/v1/portal/pay/init` | `initPortalPay` | required:initPortalPay | client | payments:write, trust:write |
+| payments | `POST` | `/api/v1/portal/pay` | `chargePortalPay` | required:chargePortalPay | client | payments:write, trust:write |
+| payments | `POST` | `/api/v1/portal/pay/client-error` | `logPaymentClientError` | required:logPaymentClientError | admin, attorney, staff, client | payments:write |
+| payments | `POST` | `/api/v1/operating/pay` | `chargeOperatingFee` | required:chargeOperatingFee | admin, attorney, staff, client | payments:write |
+| payments | `GET` | `/api/v1/payments/hosted-fields` | `getPaymentHostedFields` | required:getPaymentHostedFields | admin, attorney, staff, accountant, client | payments:read |
+| payments | `GET` | `/api/v1/invoices/{invoice_id}/payability` | `getInvoicePayability` | required:getInvoicePayability | admin, attorney, staff, accountant, client | invoices:read |
+| payments | `GET` | `/api/v1/matters/{matter_id}/payability` | `getMatterPayability` | required:getMatterPayability | admin, attorney, staff, client | matters:read |
+| payments | `GET` | `/api/v1/payments/consult-fees` | `getConsultFees` | required:getConsultFees | admin, attorney, staff, accountant | settings:read |
+| payments | `POST` | `/api/v1/operating/payments/{payment_id}/attach` | `attachOperatingIntakePayment` | required:attachOperatingIntakePayment | admin, attorney, staff | payments:write |
+| conflicts | `GET` | `/api/v1/matters/{matter_id}/conflict-audit-records` | `listConflictAuditRecords` | required:listConflictAuditRecords | admin, attorney, staff | conflicts:read, matters:read |
+| payments | `GET` | `/api/v1/operating/payments/{payment_id}` | `getOperatingIntakePayment` | required:getOperatingIntakePayment | admin, attorney, staff | payments:read |
+| payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
+| payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
+| payments | `GET` | `/api/v1/invoice-autopay` | `list_invoice_autopay` | required:list_invoice_autopay | admin, attorney, staff, accountant, client | payments:read |
+| payments | `GET` | `/api/v1/invoice-autopay/{autopay_id}` | `getInvoiceAutopay` | required:getInvoiceAutopay | admin, attorney, staff, accountant, client | payments:read |
+| payments | `POST` | `/api/v1/invoice-autopay/{autopay_id}/stop` | `stop_invoice_autopay` | required:stop_invoice_autopay | admin, attorney, staff, client | payments:write |
+| payments | `POST` | `/api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked` | `markInvoiceAutopayChargeChecked` | required:markInvoiceAutopayChargeChecked | admin, attorney, staff, client | payments:write |
+| payment-plans | `GET` | `/api/v1/payment-plans` | `listPaymentPlans` | required:listPaymentPlans | admin, attorney, staff, accountant, client | payments:read |
+| payment-plans | `POST` | `/api/v1/payment-plans` | `createPaymentPlan` | required:createPaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/preview` | `previewPaymentPlan` | required:previewPaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `GET` | `/api/v1/payment-plans/{plan_id}` | `getPaymentPlan` | required:getPaymentPlan | admin, attorney, staff, accountant, client | payments:read |
+| payment-plans | `PATCH` | `/api/v1/payment-plans/{plan_id}` | `updatePaymentPlan` | required:updatePaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/withdraw` | `withdrawPaymentPlan` | required:withdrawPaymentPlan | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/cancel` | `cancelPaymentPlan` | required:cancelPaymentPlan | admin, attorney, staff, client | payments:write |
+| payment-plans | `GET` | `/api/v1/payment-plans/{plan_id}/occurrences` | `listPaymentPlanOccurrences` | required:listPaymentPlanOccurrences | admin, attorney, staff, accountant, client | payments:read |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/authorize` | `authorizePaymentPlan` | required:authorizePaymentPlan | admin, attorney, staff, client | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/method` | `updatePaymentPlanMethod` | required:updatePaymentPlanMethod | client | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
+| payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 435.
+Operations: 556.

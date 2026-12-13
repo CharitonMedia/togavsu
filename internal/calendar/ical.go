@@ -66,7 +66,7 @@ func (s *Service) CreateFeed(ctx context.Context, p domain.Principal, owner doma
 		return Feed{}, "", err
 	}
 	if !on {
-		return Feed{}, "", domain.Invalid("calendar.ical_enabled", "iCal feeds are turned off on the admin page")
+		return Feed{}, "", domain.Invalid("calendar.ical_enabled", "iCal feeds are off; an admin can turn them on with the iCal feeds setting under Administrative > Calendar")
 	}
 	if owner.IsZero() {
 		if !p.HasRole(domain.RoleAdmin) {
@@ -74,7 +74,7 @@ func (s *Service) CreateFeed(ctx context.Context, p domain.Principal, owner doma
 		}
 	} else {
 		if owner != p.UserID && !p.HasRole(domain.RoleAdmin) {
-			return Feed{}, "", domain.Forbidden("a user feed belongs to its user")
+			return Feed{}, "", domain.Forbidden("only an admin can make a feed for another user")
 		}
 		if _, err := s.activeUser(ctx, "owner_user_id", owner); err != nil {
 			return Feed{}, "", err
@@ -204,8 +204,9 @@ func (s *Service) Download(ctx context.Context, secret string) ([]byte, error) {
 		}
 		name = u.Name + " calendar"
 		see = func(matter domain.ID) bool { return s.visible(ctx, owner, matter) }
-		// Walls bind admins too: a feed an admin made for another user carries only
-		// matters the admin can also see, because the admin holds its secret URL.
+		// A feed someone made for another user carries only matters its maker can also
+		// see, because the maker holds its secret URL. An admin passes every wall, so
+		// for an admin maker this trims nothing a wall would.
 		if by := f.CreatedBy; !by.IsZero() && by != f.OwnerUserID {
 			var creator domain.Principal
 			ok := false
@@ -229,7 +230,10 @@ func (s *Service) Download(ctx context.Context, secret string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	loc := s.Zone(ctx)
+	loc, err := s.zone(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var b icsWriter
 	b.line("BEGIN:VCALENDAR")
 	b.line("VERSION:2.0")
@@ -239,12 +243,13 @@ func (s *Service) Download(ctx context.Context, secret string) ([]byte, error) {
 	b.prop("X-WR-CALNAME", name)
 	stamp := icsUTC(s.now())
 	for _, e := range events {
-		if !f.OwnerUserID.IsZero() && !hasID(e.Attendees, f.OwnerUserID) {
+		if !f.OwnerUserID.IsZero() && !hasID(e.Attendees, f.OwnerUserID) && e.ExternalOwner != f.OwnerUserID {
 			continue
 		}
 		if !see(e.MatterID) {
 			continue
 		}
+		e = viewFor(domain.Principal{UserID: f.OwnerUserID}, e)
 		b.line("BEGIN:VEVENT")
 		b.line("UID:" + string(e.ID) + "@togavsu")
 		b.line("DTSTAMP:" + stamp)

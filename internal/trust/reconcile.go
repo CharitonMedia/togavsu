@@ -55,10 +55,10 @@ func (s *Service) ReconcileBulk(ctx context.Context, who domain.Principal, items
 	}
 	for i, in := range items {
 		if !validDate(in.StatementOn) {
-			return nil, itemErr(i, domain.Invalid("statement_on", "the statement date is required as YYYY-MM-DD"))
+			return nil, itemErr(i, domain.Invalid("statement_on", "Enter the statement date as YYYY-MM-DD."))
 		}
 		if in.StatementBalanceCents == nil {
-			return nil, itemErr(i, domain.Invalid("statement_balance_cents", "the statement balance is required"))
+			return nil, itemErr(i, domain.Invalid("statement_balance_cents", "Enter the statement balance."))
 		}
 	}
 	var out []Reconciliation
@@ -96,12 +96,12 @@ func (s *Service) ReconcileBulk(ctx context.Context, who domain.Principal, items
 	if err != nil {
 		return nil, err
 	}
-	s.publish(ctx, joined, events)
+	s.publish(ctx, joined, stampActors(who, events))
 	return out, nil
 }
 
 func (s *Service) reconcileOne(ctx context.Context, who domain.Principal, in ReconcileInput) (Reconciliation, error) {
-	end := dayEnd(in.StatementOn)
+	end := dayEnd(in.StatementOn, s.zone(ctx))
 	ledger, err := s.sum(ctx, `trust_account_id = $1 AND created_at < $2`, string(in.TrustAccountID), end)
 	if err != nil {
 		return Reconciliation{}, err
@@ -146,10 +146,11 @@ func (s *Service) reconcileOne(ctx context.Context, who domain.Principal, in Rec
 }
 
 // seesAccount reports whether rd may read every matter with ledger rows in the account
-// before the end of the statement date: the matters a reconciliation's totals count.
+// before the statement date ends in any time zone: every matter a reconciliation's
+// totals could count, whatever the firm's zone was when it was made.
 func (s *Service) seesAccount(ctx context.Context, rd *readable, account domain.ID, statementOn string) (bool, error) {
 	rows, err := s.q(ctx).QueryContext(ctx, `SELECT DISTINCT matter_id FROM trust_ledger WHERE trust_account_id = $1 AND created_at < $2`,
-		string(account), dayEnd(statementOn))
+		string(account), latestDayEnd(statementOn))
 	if err != nil {
 		return false, err
 	}
@@ -238,7 +239,8 @@ func (s *Service) Reconciliations(ctx context.Context, who domain.Principal, acc
 }
 
 // RemindReconciliations notifies the admins once per account per month when, on or after
-// the trust.reconciliation_reminder_day, last month has no reconciliation. The job runner
+// the trust.reconciliation_reminder_day, last month has no signed reconciliation. A
+// reconciliation saved and not signed, or signed and then reopened, doesn't count. The job runner
 // calls it daily. It returns how many reminders it sent.
 func (s *Service) RemindReconciliations(ctx context.Context, now time.Time) (int, error) {
 	day, err := s.intSetting(ctx, "trust.reconciliation_reminder_day")
@@ -261,22 +263,17 @@ func (s *Service) RemindReconciliations(ctx context.Context, now time.Time) (int
 		if err != nil {
 			return err
 		}
-		recs, err := s.reconciliations(ctx, "")
-		if err != nil {
-			return err
-		}
 		for _, a := range accts {
 			if !a.Active {
 				continue
 			}
-			done := false
-			for _, r := range recs {
-				// Dates are YYYY-MM-DD, so text order is date order.
-				if r.TrustAccountID == a.ID && r.StatementOn >= lastMonth {
-					done = true
-				}
+			// Signed, not reopened, through last month (PRD batch 3 section 7.7). Dates are
+			// YYYY-MM-DD, so text order is date order.
+			through, err := s.signedThrough(ctx, a.ID)
+			if err != nil {
+				return err
 			}
-			if done {
+			if through >= lastMonth {
 				continue
 			}
 			link := "/trust/reconciliation?trust_account_id=" + string(a.ID) + "&month=" + lastMonth

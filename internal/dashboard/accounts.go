@@ -27,6 +27,8 @@ import (
 type IdentityAPI interface {
 	CreateUser(ctx context.Context, caller identity.Caller, in identity.NewUser) (domain.User, error)
 	ChangePassword(ctx context.Context, caller identity.Caller, current, next string) error
+	CheckPassword(ctx context.Context, caller identity.Caller, current string) error
+	GuardEmailChange(ctx context.Context, userID domain.ID) error
 	ResetTOTP(ctx context.Context, caller identity.Caller, factor identity.Factor) (identity.Enrollment, error)
 	ConfirmReset(ctx context.Context, caller identity.Caller, enrollmentToken, code string) ([]string, error)
 	RegenerateRecovery(ctx context.Context, caller identity.Caller, factor identity.Factor) ([]string, error)
@@ -53,7 +55,7 @@ type Recorder interface {
 type WallService interface {
 	ListMatters(ctx context.Context, p domain.Principal, status string, area domain.ID) ([]practice.MatterView, error)
 	MatterWall(ctx context.Context, p domain.Principal, id domain.ID) ([]domain.MatterWall, error)
-	SetWall(ctx context.Context, p domain.Principal, matter domain.ID, users []domain.ID) error
+	SetWallMember(ctx context.Context, p domain.Principal, matter, user domain.ID, on bool) error
 }
 
 // Profile is the part of a user's profile the users table has no column for: phone,
@@ -94,6 +96,10 @@ type Accounts struct {
 	WallSvc  WallService
 	Profiles ProfileStore
 	Now      func() time.Time
+	// EmailChange and ConfirmEmail are the core's verified email change, each with its
+	// event: one mails a token to the new address, the other applies it.
+	EmailChange  func(ctx context.Context, p domain.Principal, email string) (string, error)
+	ConfirmEmail func(ctx context.Context, p domain.Principal, token string) (string, error)
 
 	// mu serializes this process's users-row writes (admin edits, deactivation and the
 	// My profile name save), so two admins cannot each remove the other as the last
@@ -227,7 +233,7 @@ func (a *Accounts) CreateUser(ctx context.Context, p domain.Principal, in UserIn
 		return domain.User{}, err
 	}
 	if in.Name == nil || in.Email == nil || in.Roles == nil {
-		return domain.User{}, domain.Invalid("name", "name, email and roles are required")
+		return domain.User{}, domain.Invalid("name", "name, email, and roles are required")
 	}
 	if err := checkUserFields(*in.Roles, in); err != nil {
 		return domain.User{}, err
@@ -297,7 +303,7 @@ func checkUserFields(roles []domain.Role, in UserInput) error {
 	}
 	for _, f := range []*string{in.Name, in.Email, in.BarNumber, in.Phone} {
 		if f != nil && utf8.RuneCountInString(*f) > fixed.FieldMax {
-			return domain.Invalid("name", "a field is too long")
+			return domain.Invalid("name", "name, email, and bar number can each be up to 200 characters, and phone up to 40; shorten the long one")
 		}
 	}
 	return nil
@@ -540,7 +546,8 @@ type WallRow struct {
 	OnWall   bool
 }
 
-// Walls lists the walled matters the admin can see, marking those the user is on.
+// Walls lists every walled matter (no wall keeps an admin out), marking those the user
+// is on. Being on a wall matters for the other roles; an admin passes every wall.
 // Matters without a wall are open to every staff role and are not listed.
 func (a *Accounts) Walls(ctx context.Context, p domain.Principal, user domain.ID) ([]WallRow, error) {
 	if err := admin(p); err != nil {
@@ -584,34 +591,7 @@ func (a *Accounts) SetOnWall(ctx context.Context, p domain.Principal, user, matt
 	if _, err := a.Users.Get(ctx, user); err != nil {
 		return missingUser(err)
 	}
-	ws, err := a.WallSvc.MatterWall(ctx, p, matter)
-	if err != nil {
-		return err
-	}
-	if len(ws) == 0 {
-		return domain.Invalid("matter_id", "this matter has no wall; set one on the matter first")
-	}
-	var ids []domain.ID
-	found := false
-	for _, w := range ws {
-		if w.UserID == user {
-			found = true
-			if !on {
-				continue
-			}
-		}
-		ids = append(ids, w.UserID)
-	}
-	if on == found {
-		return nil
-	}
-	if on {
-		ids = append(ids, user)
-	}
-	if len(ids) == 0 {
-		return domain.Invalid("matter_id", "this is the last person on the wall; remove the wall on the matter instead")
-	}
-	return a.WallSvc.SetWall(ctx, p, matter, ids)
+	return a.WallSvc.SetWallMember(ctx, p, matter, user, on)
 }
 
 // MyProfile is the signed-in user's profile.
@@ -650,11 +630,11 @@ func (a *Accounts) Me(ctx context.Context, p domain.Principal) (MyProfile, error
 
 func checkPhone(ph string) error {
 	if utf8.RuneCountInString(ph) > fixed.PhoneMax {
-		return domain.Invalid("phone", "the phone number is too long")
+		return domain.Invalid("phone", "a phone number can be up to 40 characters; shorten it")
 	}
 	for _, r := range ph {
 		if !strings.ContainsRune("0123456789+-(). x", r) {
-			return domain.Invalid("phone", "a phone number has digits, spaces and + - ( ) . x only")
+			return domain.Invalid("phone", "a phone number has digits, spaces, and + - ( ) . x only")
 		}
 	}
 	return nil
@@ -888,13 +868,49 @@ func (a *Accounts) ChangePassword(ctx context.Context, p domain.Principal, curre
 	if utf8.RuneCountInString(next) < fixed.PasswordMin {
 		return domain.Invalid("new_password", "the new password needs at least "+strconv.Itoa(fixed.PasswordMin)+" characters")
 	}
-	if err := a.Identity.ChangePassword(ctx, caller(p), current, next); err != nil {
-		if isCode(err, domain.CodeUnauthenticated) || isCode(err, domain.CodeForbidden) {
-			return domain.Forbidden("the current password is not correct")
-		}
-		return err
+	return currentPasswordErr(a.Identity.ChangePassword(ctx, caller(p), current, next))
+}
+
+// currentPasswordErr gives a wrong current password the screen's one message.
+func currentPasswordErr(err error) error {
+	if isCode(err, domain.CodeUnauthenticated) || isCode(err, domain.CodeForbidden) {
+		return domain.Forbidden("the current password is not correct")
 	}
-	return nil
+	return err
+}
+
+// RequestEmailChange checks the current password the way ChangePassword does, then mails
+// a confirmation token to the new address. The account keeps its email until
+// ConfirmEmailChange. A demo sign-in button's account is refused before the password.
+func (a *Accounts) RequestEmailChange(ctx context.Context, p domain.Principal, email, current string) (string, error) {
+	if err := staff(p); err != nil {
+		return "", err
+	}
+	if a.EmailChange == nil {
+		return "", domain.NotFound("email change")
+	}
+	if err := a.Identity.GuardEmailChange(ctx, p.UserID); err != nil {
+		return "", err
+	}
+	if err := currentPasswordErr(a.Identity.CheckPassword(ctx, caller(p), current)); err != nil {
+		return "", err
+	}
+	return a.EmailChange(ctx, p, strings.TrimSpace(email))
+}
+
+// ConfirmEmailChange applies the mailed token and returns the new email.
+func (a *Accounts) ConfirmEmailChange(ctx context.Context, p domain.Principal, token string) (string, error) {
+	if err := staff(p); err != nil {
+		return "", err
+	}
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", domain.Invalid("token", "paste the token from the email")
+	}
+	if a.ConfirmEmail == nil {
+		return "", domain.NotFound("email change")
+	}
+	return a.ConfirmEmail(ctx, p, token)
 }
 
 // StartTOTPReset proves the password and returns the new secret, shown once. The current

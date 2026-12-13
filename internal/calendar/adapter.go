@@ -50,3 +50,8 @@ func (m PracticeMatters) Search(ctx context.Context, p domain.Principal, query s
 	}
 	return out, nil
 }
+
+// MatterLists returns practice's matter picker lists for p, walls checked there.
+func (m PracticeMatters) MatterLists(ctx context.Context, p domain.Principal) (practice.MatterLists, error) {
+	return m.Svc.PickerMatters(ctx, p)
+}

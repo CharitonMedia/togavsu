@@ -209,6 +209,125 @@ COALESCE(markdown_rendition_id, ''), confidences FROM doc_tender_results WHERE f
 	return r, nil
 }
 
+// File viewer actions: process a file Doc Tender never read, or run a finished one again.
+const (
+	ActionProcess = "process" // a file Doc Tender never processed
+	ActionRerun   = "rerun"   // a finished file: run naming and category again
+)
+
+// FileTender is what the file viewer shows for Doc Tender: the file's state, the open
+// items naming what failed, and the one button an admin or attorney may press.
+type FileTender struct {
+	Status FileStatus
+	// Attention is the open items: the file needs attention while it has any.
+	Attention []Flag
+	// Action is ActionProcess, ActionRerun or "" (no button for p, a closed matter, a
+	// library file, or a job still under way).
+	Action      string
+	ActionLabel string
+	// Closed is true when the file's matter is closed; nothing is processed then.
+	Closed bool
+}
+
+// Tender reads the file's Doc Tender state for the viewer as p sees the file.
+func (s *Service) Tender(ctx context.Context, p domain.Principal, fileID domain.ID) (FileTender, error) {
+	st, err := s.Status(ctx, p, fileID)
+	if err != nil {
+		return FileTender{}, err
+	}
+	out := FileTender{Status: st}
+	for _, f := range st.Flags {
+		if f.Open {
+			out.Attention = append(out.Attention, f)
+		}
+	}
+	f, err := s.visibleFile(ctx, p, fileID)
+	if err != nil {
+		return FileTender{}, err
+	}
+	if out.Closed, err = s.fileMatterClosed(ctx, f.MatterID); err != nil {
+		return FileTender{}, err
+	}
+	out.Action = s.actionFor(p, f.Library, out.Closed, st.Status)
+	switch out.Action {
+	case ActionProcess:
+		out.ActionLabel = "Process with Doc Tender"
+	case ActionRerun:
+		out.ActionLabel = "Re-run naming and category"
+	}
+	return out, nil
+}
+
+func (s *Service) fileMatterClosed(ctx context.Context, matter *domain.ID) (bool, error) {
+	if matter == nil {
+		return false, nil
+	}
+	m, err := s.d.Matters.Matter(ctx, *matter)
+	if err != nil {
+		return false, err
+	}
+	return m.Status == "closed", nil
+}
+
+// actionFor is the viewer's button: Process for a file with no job yet, Re-run for a
+// finished one, none while a job is queued, running or held, and none on a closed
+// matter, a library file or for anyone but an admin or attorney.
+func (s *Service) actionFor(p domain.Principal, library, closed bool, status string) string {
+	if !reviewer(p) || library || closed {
+		return ""
+	}
+	switch status {
+	case "":
+		return ActionProcess
+	case StatusPublished:
+		return ActionRerun
+	}
+	return ""
+}
+
+// RunFile is the viewer's Process with Doc Tender or Re-run naming and category button.
+// It refuses a file on a closed matter (closed matters spend nothing) and a file whose
+// state no longer allows that action (a stale page), then queues the file: Process
+// through Reprocess, Re-run through Rerun, which keeps the file's reads.
+func (s *Service) RunFile(ctx context.Context, p domain.Principal, fileID domain.ID, action string) (domain.ID, error) {
+	if !reviewer(p) {
+		return "", domain.Forbidden("only admins and attorneys run Doc Tender on a file")
+	}
+	if action != ActionProcess && action != ActionRerun {
+		return "", domain.Invalid("action", "action is process or rerun")
+	}
+	t, err := s.Tender(ctx, p, fileID)
+	if err != nil {
+		return "", err
+	}
+	if t.Closed {
+		return "", domain.Conflict("the matter is closed, so Doc Tender does not process its files")
+	}
+	if t.Action != action {
+		return "", domain.Conflict("the file is not in a state that allows this; reload the page")
+	}
+	if action == ActionRerun {
+		return s.Rerun(ctx, p, fileID)
+	}
+	return s.Reprocess(ctx, p, fileID)
+}
+
+// refuseClosed is the reprocess API's closed-matter check.
+func (s *Service) refuseClosed(ctx context.Context, p domain.Principal, fileID domain.ID) error {
+	f, err := s.visibleFile(ctx, p, fileID)
+	if err != nil {
+		return err
+	}
+	closed, err := s.fileMatterClosed(ctx, f.MatterID)
+	if err != nil {
+		return err
+	}
+	if closed {
+		return domain.Conflict("the matter is closed, so Doc Tender does not process its files")
+	}
+	return nil
+}
+
 func notFoundRow(err error, entity string) error {
 	if err != nil && strings.Contains(err.Error(), "no rows") {
 		return domain.NotFound(entity)
@@ -262,11 +381,45 @@ func (h *Handler) Routes() *http.ServeMux {
 		return h.Svc.Status(r.Context(), p, domain.ID(r.PathValue("file_id")))
 	}))
 	m.HandleFunc("POST /api/v1/files/{file_id}/doc-tender-reprocess", h.op(http.StatusAccepted, func(r *http.Request, p domain.Principal) (any, error) {
+		if !reviewer(p) {
+			return nil, domain.Forbidden("only admins and attorneys reprocess files")
+		}
+		if err := h.Svc.refuseClosed(r.Context(), p, domain.ID(r.PathValue("file_id"))); err != nil {
+			return nil, err
+		}
 		id, err := h.Svc.Reprocess(r.Context(), p, domain.ID(r.PathValue("file_id")))
 		if err != nil {
 			return nil, err
 		}
 		return h.Svc.Job(r.Context(), p, id)
+	}))
+	m.HandleFunc("POST /api/v1/files/{file_id}/doc-tender-rerun", h.op(http.StatusAccepted, func(r *http.Request, p domain.Principal) (any, error) {
+		if !reviewer(p) {
+			return nil, domain.Forbidden("only admins and attorneys re-run naming and category")
+		}
+		if err := h.Svc.refuseClosed(r.Context(), p, domain.ID(r.PathValue("file_id"))); err != nil {
+			return nil, err
+		}
+		id, err := h.Svc.Rerun(r.Context(), p, domain.ID(r.PathValue("file_id")))
+		if err != nil {
+			return nil, err
+		}
+		return h.Svc.Job(r.Context(), p, id)
+	}))
+	m.HandleFunc("GET /api/v1/doc-tender/summaries", h.op(ok, func(r *http.Request, p domain.Principal) (any, error) {
+		var ids []domain.ID
+		for _, v := range r.URL.Query()["file_id"] {
+			for _, one := range strings.Split(v, ",") {
+				if one = strings.TrimSpace(one); one != "" {
+					ids = append(ids, domain.ID(one))
+				}
+			}
+		}
+		if !staffLike(p) {
+			return nil, domain.Forbidden("Doc Tender summaries are for firm staff")
+		}
+		rows, err := h.Svc.Summaries(r.Context(), p, ids)
+		return map[string]any{"data": rows}, err
 	}))
 	m.HandleFunc("GET /api/v1/doc-tender/categories", h.op(ok, func(r *http.Request, p domain.Principal) (any, error) {
 		rows, err := h.Svc.Categories(r.Context(), p)
@@ -317,6 +470,8 @@ func (h *Handler) Routes() *http.ServeMux {
 	m.HandleFunc("POST /admin/doc-tender/naming", h.namingForm)
 	m.HandleFunc("POST /admin/doc-tender/categories", h.categoryForm)
 	m.HandleFunc("GET /doc-tender/guide", h.guidePage)
+	m.HandleFunc("GET /admin/doc-tender/category-training.jsonl", h.trainingFile)
+	m.HandleFunc("POST /doc-tender/files/{file_id}/run", h.runForm)
 	return m
 }
 
@@ -398,7 +553,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func writeErr(w http.ResponseWriter, err error) {
 	var api *domain.APIError
 	if !errors.As(err, &api) {
-		api = &domain.APIError{Code: "internal", Message: "internal error"}
+		api = &domain.APIError{Code: "internal", Message: "Doc Tender couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."}
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": api})
 		return
 	}
@@ -472,6 +627,10 @@ type pageData struct {
 	Spend     []SpendRow
 	Enabled   bool
 	Choices   map[string][]string
+	// Matters is the Assign matter picker. HasMatters is false when matters can't be
+	// listed, and the form takes a typed matter id instead.
+	Matters    practice.MatterList
+	HasMatters bool
 }
 
 type itemRow struct {
@@ -483,6 +642,8 @@ type itemRow struct {
 	BestJSON  string
 	MatterNum string
 	Flags     []Flag
+	// Opened is when the exception opened, in the firm's time zone.
+	Opened string
 }
 
 func csrfOf(r *http.Request) string {
@@ -510,7 +671,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 func (h *Handler) pageErr(w http.ResponseWriter, r *http.Request, err error) {
 	var api *domain.APIError
 	code := http.StatusInternalServerError
-	msg := "Something went wrong."
+	msg := "Togavsu hit an unexpected error. Try again. If it keeps happening, tell an admin. On a wider screen you can also send a report with Report a problem near the bottom of the sidebar; if the sidebar is collapsed, click the menu button first."
 	if errors.As(err, &api) {
 		code, msg = api.HTTPStatus(), api.Message
 	}
@@ -519,6 +680,13 @@ func (h *Handler) pageErr(w http.ResponseWriter, r *http.Request, err error) {
 
 func (h *Handler) row(r *http.Request, p domain.Principal, e Exception) itemRow {
 	row := itemRow{Exception: e, FileName: string(e.FileID), FileLink: "/files/" + string(e.FileID)}
+	if t, err := domain.ParseUTC(e.CreatedAt); err == nil {
+		zone, _ := h.Svc.setting(r.Context(), "firm.time_zone")
+		if in, err := domain.InZone(t, zone); err == nil {
+			t = in
+		}
+		row.Opened = t.Format("2006-01-02 15:04 MST")
+	}
 	if f, err := h.Svc.d.Files.Get(r.Context(), p, e.FileID); err == nil {
 		row.FileName = f.Name
 		if f.CurrentVersionID != nil {
@@ -573,6 +741,7 @@ func (h *Handler) itemPage(w http.ResponseWriter, r *http.Request) {
 	count, _ := h.Svc.OpenCount(r.Context(), p)
 	data := pageData{Title: "Review: " + row.FileName, CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Reviewer: true, Item: &row, Cats: cats,
 		OpenCount: count, Notice: r.URL.Query().Get("notice")}
+	data.Matters, data.HasMatters = h.Svc.PickableMatters(r.Context(), p)
 	h.render(w, r, "item.html", data, http.StatusOK)
 }
 
@@ -582,7 +751,7 @@ func (h *Handler) resolveForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		h.pageErr(w, r, domain.Invalid("form", "the form did not parse"))
+		h.pageErr(w, r, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	in := Resolve{Action: r.PostForm.Get("action"), Name: strings.TrimSpace(r.PostForm.Get("name")), Grouping: r.PostForm.Get("grouping"), Note: r.PostForm.Get("note")}
@@ -600,6 +769,26 @@ func (h *Handler) resolveForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/doc-tender/review?notice="+url.QueryEscape("Resolved"), http.StatusSeeOther)
+}
+
+// trainingFile downloads the category training file (CategoryTraining).
+func (h *Handler) trainingFile(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.who(w, r)
+	if !ok {
+		return
+	}
+	if err := adminOnly(p); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="category-training.jsonl"`)
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := h.Svc.CategoryTraining(r.Context(), p, w); err != nil {
+		// The file is already streaming: drop the connection so the download fails
+		// instead of ending as a short file that looks complete.
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request) {
@@ -644,7 +833,7 @@ func (h *Handler) namingForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		h.pageErr(w, r, domain.Invalid("form", "the form did not parse"))
+		h.pageErr(w, r, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if _, err := h.Svc.PutNaming(r.Context(), p, h.Settings, strings.TrimSpace(r.PostForm.Get("pattern"))); err != nil {
@@ -665,7 +854,7 @@ func (h *Handler) categoryForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		h.pageErr(w, r, domain.Invalid("form", "the form did not parse"))
+		h.pageErr(w, r, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	f := r.PostForm
@@ -704,4 +893,33 @@ func (h *Handler) guidePage(w http.ResponseWriter, r *http.Request) {
 	}
 	count, _ := h.Svc.OpenCount(r.Context(), p)
 	h.render(w, r, "guide.html", pageData{Title: "Doc Tender guide", CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Reviewer: reviewer(p), OpenCount: count}, http.StatusOK)
+}
+
+// runForm is the file viewer's Doc Tender button. It goes back to the file page with a
+// notice or the reason it was refused.
+func (h *Handler) runForm(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.who(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		h.pageErr(w, r, domain.Invalid("form", "the form did not parse"))
+		return
+	}
+	id := domain.ID(r.PathValue("file_id"))
+	back := "/files/" + url.PathEscape(string(id))
+	if _, err := h.Svc.RunFile(r.Context(), p, id, r.PostForm.Get("action")); err != nil {
+		var api *domain.APIError
+		if errors.As(err, &api) && (api.Code == domain.CodeConflict || api.Code == domain.CodeValidation) {
+			http.Redirect(w, r, back+"?error="+url.QueryEscape(api.Message), http.StatusSeeOther)
+			return
+		}
+		h.pageErr(w, r, err)
+		return
+	}
+	msg := "Doc Tender will process this file shortly"
+	if r.PostForm.Get("action") == ActionRerun {
+		msg = "Doc Tender will run naming and category again shortly"
+	}
+	http.Redirect(w, r, back+"?notice="+url.QueryEscape(msg), http.StatusSeeOther)
 }

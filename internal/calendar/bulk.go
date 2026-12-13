@@ -21,12 +21,13 @@ func (s *Service) BulkEvents(ctx context.Context, p domain.Principal, ins []Even
 	for i := range ins {
 		cp := ins[i]
 		cp.Attendees = append([]domain.ID(nil), ins[i].Attendees...)
-		if err := s.validateEvent(ctx, p, &cp, nil); err != nil {
+		if err := s.validateEvent(ctx, p, &cp, Event{}); err != nil {
 			return nil, indexed(i, err)
 		}
 	}
 	var out []Event
-	err := s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
+	ctx, undo := collectUndo(ctx)
+	err := undo.finish(ctx, s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 		out = make([]Event, 0, len(ins))
 		for _, in := range ins {
 			e, err := s.CreateEvent(ctx, p, in)
@@ -36,7 +37,7 @@ func (s *Service) BulkEvents(ctx context.Context, p domain.Principal, ins []Even
 			out = append(out, e)
 		}
 		return nil
-	})
+	}))
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +60,9 @@ func (s *Service) BulkDeadlines(ctx context.Context, p domain.Principal, ins []D
 	for i := range ins {
 		cp := ins[i]
 		if len(cp.Offsets) == 0 {
-			cp.Offsets = defaults
+			if cp.Offsets, err = s.deadlineOffsets(ctx, cp.ResponsibleUserID, defaults); err != nil {
+				return nil, indexed(i, err)
+			}
 		}
 		if err := s.validateDeadline(ctx, p, &cp, ""); err != nil {
 			return nil, indexed(i, err)
@@ -83,10 +86,10 @@ func (s *Service) BulkDeadlines(ctx context.Context, p domain.Principal, ins []D
 	return out, nil
 }
 
-// batchSize bounds one bulk request by api.max_page_size, the most rows one API call
-// returns, so a batch is never larger than a page.
+// batchSize bounds one bulk request by api.bulk_batch_max, the same cap billing's bulk
+// writes use.
 func batchSize[T any](s *Service, ctx context.Context, items []T) error {
-	_, most, err := s.pageLimits(ctx)
+	most, err := s.settingInt(ctx, "api.bulk_batch_max")
 	if err != nil {
 		return err
 	}

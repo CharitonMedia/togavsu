@@ -183,10 +183,18 @@ func TestStaffCannotSeeWalledMatterOnAnySurface(t *testing.T) {
 	if err := g.VisibleMatter(ctx, admin(), walledMatter); err != nil {
 		t.Fatal(err)
 	}
+	// Patrick, Dec 11 2026: "An admin can't admin if they are walled out." An admin
+	// who is not on the wall still sees the matter.
 	off := admin()
 	off.UserID = "user-other-admin"
-	if err := g.VisibleMatter(ctx, off, walledMatter); !IsNotFound(err) {
+	if err := g.VisibleMatter(ctx, off, walledMatter); err != nil {
 		t.Fatal(err)
+	}
+	// A module's service principal has no user, so it stays outside every wall even
+	// when it carries the admin role.
+	svc := domain.Principal{Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceService, ModuleID: "books"}
+	if err := g.VisibleMatter(ctx, svc, walledMatter); !IsNotFound(err) {
+		t.Fatalf("service principal: %v", err)
 	}
 }
 

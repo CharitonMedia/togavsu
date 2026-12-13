@@ -1,30 +1,35 @@
 {{define "matter_files.html"}}
 <p class="crumbs"><a href="/practice/matters/{{.MatterID}}">Matter {{.MatterNumber}}</a> · Files{{if eq .MatterStatus "closed"}} · <span class="tag">closed</span>{{end}}</p>
-<section class="card" id="upload" data-matter="{{.MatterID}}" data-folder="{{.FolderID}}">
-  <h2>Upload</h2>
-  <p class="hint">Drop files here or pick them. Uploads go in {{bytes .ChunkBytes}} pieces and pick up where they stopped if the connection drops. Largest file: {{bytes .MaxBytes}}.</p>
+{{.Layout.Tools}}
+{{template "doc-grid" .}}
+{{end}}
+
+{{define "files-upload"}}
+  <p class="hint">Drag files here, or click below to pick them. Each file goes up in {{bytes .ChunkBytes}} pieces; if the connection drops, the upload picks up where it stopped. Largest file: {{bytes .MaxBytes}}.</p>
   <label class="drop" for="pick">Drop files or <span class="link">choose files</span></label>
   <input id="pick" type="file" multiple>
+  <p><label><input id="keep-record" type="checkbox"> Keep as a record. Nobody can replace or delete a record file later, admins included.</label></p>
   <ul id="progress" aria-live="polite"></ul>
-</section>
-<section class="card">
-  <h2>Folders</h2>
+{{end}}
+
+{{define "files-folders"}}
   <ul class="folders">
     <li><a href="?"{{if not .FolderID}} aria-current="page"{{end}}>All files</a></li>
     {{range .Folders}}<li><a href="?folder_id={{.ID}}"{{if eq .ID $.FolderID}} aria-current="page"{{end}}>{{.Name}}</a></li>{{end}}
     <li><a href="?trashed=true"{{if .Trashed}} aria-current="page"{{end}}>Trash</a></li>
   </ul>
   <form method="get" class="filter"><label for="q">Search files</label> <input id="q" name="q" value="{{.Query}}"> <button type="submit">Search</button></form>
-</section>
-<section class="card">
-  <h2>{{if .Trashed}}Trash{{else}}Files{{end}} <span class="count">{{len .Files}}</span></h2>
+{{end}}
+
+{{define "files-list"}}
   {{if not .Files}}<p class="empty">No files here yet.</p>{{else}}
-  <table class="files">
+  <div class="table-wrap"><table class="files">
     <thead><tr><th>Name</th><th>Folder</th><th>Size</th><th>Versions</th><th></th></tr></thead>
     <tbody>
     {{range .Files}}<tr>
-      <td><span class="name">{{.Name}}</span>{{if .Status}} <span class="tag status-{{.Status}}">{{.Status}}</span>{{end}}{{if .AttorneyOnly}} <span class="tag">attorney only</span>{{end}}{{if .Quarantined}} <span class="tag warn">quarantined</span>{{end}}
-        {{with .Doc}}<div class="doc-tender"><span class="tag dt" title="Doc Tender">{{.Label}}</span>{{range .Flags}} <span class="tag warn flag flag-{{.Kind}}">{{.Label}}</span>{{if .Detail}} <span class="flag-detail">{{.Detail}}</span>{{end}}{{end}}</div>{{end}}</td>
+      <td><a class="name file-link" href="/files/{{.ID}}" data-file-id="{{.ID}}"{{if .Summary}} data-summary="{{.Summary}}"{{end}}>{{.Name}}</a>{{if .Status}} <span class="tag status-{{.Status}}">{{.Status}}</span>{{end}}{{if .AttorneyOnly}} <span class="tag">attorney only</span>{{end}}{{if .Record}} <span class="tag record">Kept as record</span>{{end}}{{if .Quarantined}} <span class="tag warn">quarantined</span>{{end}}
+        {{range .Attention}} <span class="tag attention flag flag-{{.Kind}}" title="Doc Tender could not finish this file. It stays fully usable.">Needs attention: {{.Label}}</span>{{if .Detail}} <span class="flag-detail">{{.Detail}}</span>{{end}}{{end}}
+        {{with .Doc}}<div class="doc-tender"><span class="tag dt" title="Doc Tender">{{.Label}}</span>{{range .Flags}}{{if not .Open}} <span class="tag flag flag-{{.Kind}}">{{.Label}}</span>{{end}}{{end}}</div>{{end}}</td>
       <td>{{.Folder}}</td>
       <td>{{bytes .Size}}</td>
       <td>{{.Versions}}</td>
@@ -32,10 +37,9 @@
         <a href="/api/v1/files/{{.ID}}/versions/{{.VersionID}}/download?disposition=inline{{if .Quarantined}}&amp;confirm=true{{end}}"{{if .Quarantined}} data-confirm="A scanner quarantined this version. Open it anyway?"{{end}}>Open</a>
         <a href="/api/v1/files/{{.ID}}/versions/{{.VersionID}}/download{{if .Quarantined}}?confirm=true{{end}}"{{if .Quarantined}} data-confirm="A scanner quarantined this version. Download it anyway?"{{end}}>Download</a>
         {{if .Markdown}}<a href="/api/v1/files/{{.ID}}/renditions/{{.Markdown}}">{{.MarkdownName}}</a>{{end}}
-        {{if $.Trashed}}<button type="button" data-post="/api/v1/files/{{.ID}}/restore">Restore</button>{{else}}<button type="button" data-post="/api/v1/files/{{.ID}}/trash">Move to trash</button>{{end}}
+        {{if $.Trashed}}<button type="button" data-post="/api/v1/files/{{.ID}}/restore">Restore</button>{{else if not .Record}}<button type="button" data-post="/api/v1/files/{{.ID}}/trash">Move to trash</button>{{end}}
       </div></td>
     </tr>{{end}}
     </tbody>
-  </table>{{end}}
-</section>
+  </table></div>{{end}}
 {{end}}

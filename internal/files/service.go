@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/storage"
 )
 
@@ -68,6 +70,9 @@ type VersionCreated struct {
 	Number    int
 	How       string
 	Source    string
+	Library   bool
+	// FinancialClass is the file's class. Doc Tender never reads a trust_record file.
+	FinancialClass string
 }
 
 // Config wires the service.
@@ -94,22 +99,29 @@ type Config struct {
 // Service is the one file store. Every method checks the caller in this layer, so the
 // API, MCP, UI, search, widgets and modules get the same answer.
 type Service struct {
-	st        *store
-	audit     *audit.Service
-	settings  Settings
-	dir       Directory
-	policy    domain.Policy
-	mail      Mailer
-	blobKey   []byte
-	configKey []byte
-	staging   string
-	http      *http.Client
-	now       func() time.Time
-	newID     func() (domain.ID, error)
-	onVersion func(ctx context.Context, ev VersionCreated)
+	// PurgeHolders names modules whose RESTRICT links retain a file. Called under its row lock.
+	PurgeHolders func(context.Context, domain.ID) ([]string, error)
+	st           *store
+	audit        *audit.Service
+	settings     Settings
+	dir          Directory
+	policy       domain.Policy
+	mail         Mailer
+	blobKey      []byte
+	configKey    []byte
+	staging      string
+	http         *http.Client
+	now          func() time.Time
+	newID        func() (domain.ID, error)
+	onVersion    func(ctx context.Context, ev VersionCreated)
 	// moduleOn reports whether a module is installed and enabled; nil refuses every
 	// module principal (SetModuleCheck).
 	moduleOn func(ctx context.Context, module string) (bool, error)
+	// mailFiling checks a mail_filing task authorization on module writes (CORE-27).
+	mailFiling func(ctx context.Context, p domain.Principal, matter domain.ID) error
+	// feeSignedFile reports whether fileID is the signed copy for module's fee agreement
+	// (CORE-25 markFileStatus service call). Nil refuses every signature service mark.
+	feeSignedFile func(ctx context.Context, module string, fileID domain.ID) (bool, error)
 
 	mu       sync.Mutex
 	adapters map[domain.ID]cached
@@ -122,6 +134,8 @@ type Service struct {
 	afterMoveItem func(done int)
 	// beforeMoveCommit lets a test act between a move's copy and its record change.
 	beforeMoveCommit func(object domain.ID)
+	// readBytes, when a test sets it, gets the count of each read from storage.
+	readBytes func(n int)
 }
 
 type cached struct {
@@ -182,23 +196,22 @@ func actor(p domain.Principal, fallback domain.ID) domain.ID {
 	return fallback
 }
 
-func actorKind(p domain.Principal) string {
-	switch {
-	case p.Source == domain.SourceSystem:
-		return "system"
-	case p.Source == domain.SourceModule:
-		return "module"
-	case p.Source == domain.SourceAPIToken:
-		return "agent"
-	case clientOnly(p):
-		return "client"
-	default:
-		return "staff"
-	}
-}
+func actorKind(p domain.Principal) string { return p.EventActorKind() }
 
 func clientOnly(p domain.Principal) bool {
 	return p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff)
+}
+
+// firmTime is t in the firm's time zone, or UTC when none is set or it can't be read.
+func (s *Service) firmTime(ctx context.Context, t time.Time) time.Time {
+	if s.settings != nil {
+		if zone, err := s.settings.Get(ctx, "firm.time_zone"); err == nil {
+			if in, err := domain.InZone(t, zone); err == nil {
+				return in
+			}
+		}
+	}
+	return t.UTC()
 }
 
 func (s *Service) intSetting(ctx context.Context, key string) (int64, error) {
@@ -231,7 +244,7 @@ func (s *Service) event(ctx context.Context, p domain.Principal, f fileRow, acti
 		return err
 	}
 	return s.st.appendEvent(ctx, domain.Event{
-		Meta: m, ActorKind: actorKind(p), ActorID: actor(p, domain.SystemUserID), Action: action,
+		Meta: m, ActorKind: actorKind(p), ActorID: p.EventActor(), ModuleID: p.ModuleID, Action: action,
 		RecordType: "file", RecordID: f.ID, MatterID: f.MatterID, Summary: summary,
 		ClientVisible: clientSees(p, f),
 	})
@@ -252,16 +265,26 @@ func (s *Service) SetModuleCheck(fn func(ctx context.Context, module string) (bo
 	s.moduleOn = fn
 }
 
+// SetMailFilingCheck wires CORE-27 mail_filing grant verification for module writes.
+func (s *Service) SetMailFilingCheck(fn func(ctx context.Context, p domain.Principal, matter domain.ID) error) {
+	s.mailFiling = fn
+}
+
+// SetFeeSignatureFile gives the service billing's signed-copy check for CORE-25.
+func (s *Service) SetFeeSignatureFile(fn func(ctx context.Context, module string, fileID domain.ID) (bool, error)) {
+	s.feeSignedFile = fn
+}
+
 // moduleOnly is a module's own token with no viewer (PRD 9.3): no user and no roles, only
 // the approved scopes the core checked on the route.
 func moduleOnly(p domain.Principal) bool {
-	return p.Source == domain.SourceModule && p.ModuleID != "" && p.UserID.IsZero()
+	return (p.Source == domain.SourceModule || p.Source == domain.SourceService) && p.ModuleID != "" && p.UserID.IsZero()
 }
 
 // clientViaModule is a client user acting through a module's frame (a context token):
 // the client portal module (PRD 8.19).
 func clientViaModule(p domain.Principal) bool {
-	return p.Source == domain.SourceModule && p.ModuleID != "" && !p.UserID.IsZero() && clientOnly(p)
+	return (p.Source == domain.SourceModule || p.Source == domain.SourceService) && p.ModuleID != "" && !p.UserID.IsZero() && clientOnly(p)
 }
 
 // moduleDecision applies the file rule for a module's own token and for a client's
@@ -308,6 +331,11 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, f fileRow, act
 	}
 	if f.FinancialClass == string(domain.FileReceipt) || f.FinancialClass == string(domain.FileInvoicePDF) {
 		in.FileClass = domain.FileClass(f.FinancialClass)
+	}
+	// A trust record holds totals across every matter in a trust account, so the files
+	// screens and API never show it; trust serves it with its own roles and walls.
+	if f.FinancialClass == string(domain.FileTrustRecord) && p.Source != domain.SourceSystem {
+		return domain.Decision{Allow: false, Reason: domain.ReasonRole}, nil
 	}
 	switch {
 	case f.MatterID != "":
@@ -372,6 +400,11 @@ func (s *Service) writable(ctx context.Context, p domain.Principal, f fileRow) e
 
 // canWriteTo checks a new file's placement before any byte is accepted.
 func (s *Service) canWriteTo(ctx context.Context, p domain.Principal, matter, contact domain.ID, attorneyOnly bool) error {
+	if contact != "" {
+		if err := s.contactReachable(ctx, p, contact); err != nil {
+			return err
+		}
+	}
 	probe := fileRow{File: domain.File{MatterID: matter, ContactID: contact, AttorneyOnly: attorneyOnly}}
 	if matter != "" {
 		if _, err := s.dir.Matter(ctx, matter); err != nil {
@@ -390,6 +423,11 @@ func (s *Service) canWriteTo(ctx context.Context, p domain.Principal, matter, co
 			return domain.NotFound("matter")
 		}
 		return domain.Forbidden("this role cannot add files here")
+	}
+	if moduleOnly(p) && s.mailFiling != nil && matter != "" {
+		if err := s.mailFiling(ctx, p, matter); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -460,14 +498,23 @@ func (s *Service) at(ctx context.Context, loc location) (storage.Backend, error)
 	if !loc.known {
 		sealed = sealsNew(row)
 	}
+	raw = s.counted(raw)
 	if !sealed {
 		return raw, nil
 	}
 	return storage.NewSealed(raw, s.blobKey)
 }
 
-// defaultBackend is the row marked default. files.default_backend names the kind a
-// fresh install starts on; EnsureLocalDisk creates that row.
+// counted wraps b so a test sees each read from storage.
+func (s *Service) counted(b storage.Backend) storage.Backend {
+	if s.readBytes == nil {
+		return b
+	}
+	return countingBackend{Backend: b, read: s.readBytes}
+}
+
+// defaultBackend is the row marked default. EnsureLocalDisk creates the first one on a
+// fresh install; newFileBackend decides where new files go.
 func (s *Service) defaultBackend(ctx context.Context) (domain.StorageBackend, error) {
 	rows, err := s.st.backends(ctx)
 	if err != nil {
@@ -498,9 +545,73 @@ func (s *Service) putOn(ctx context.Context, backend domain.ID, key string, r io
 	return loc, nil
 }
 
-// putObject stores r under key on the default backend.
+// newFileBackend is where new files go: a storage of the kind files.default_backend
+// names. Among several of that kind, the one marked default wins, then the oldest.
+// A drop folder is skipped there, since it's where files come in. With none of that
+// kind, the storage marked default takes new files.
+func (s *Service) newFileBackend(ctx context.Context) (domain.StorageBackend, error) {
+	kind, err := s.settings.Get(ctx, "files.default_backend")
+	if err != nil {
+		return domain.StorageBackend{}, err
+	}
+	rows, err := s.st.backends(ctx)
+	if err != nil {
+		return domain.StorageBackend{}, err
+	}
+	var marked, first *domain.StorageBackend
+	for i := range rows {
+		b := &rows[i]
+		usable := b.Kind == kind && !b.DropFolder
+		if usable && b.IsDefault {
+			return *b, nil
+		}
+		if usable && first == nil {
+			first = b
+		}
+		if b.IsDefault {
+			marked = b
+		}
+	}
+	switch {
+	case first != nil:
+		return *first, nil
+	case marked != nil:
+		return *marked, nil
+	}
+	return domain.StorageBackend{}, domain.Conflict("no default storage backend is set")
+}
+
+// settingWriter is the settings registry's write side, when Config.Settings has one.
+type settingWriter interface {
+	Set(ctx context.Context, key, value string, who domain.Principal) (settings.Change, error)
+}
+
+// keepDefaultKind saves a storage newly marked default as files.default_backend, so
+// the setting and the marked storage agree on where new files go. It runs after the
+// storage change commits, so a failed save is logged, not returned.
+func (s *Service) keepDefaultKind(ctx context.Context, p domain.Principal, b domain.StorageBackend) {
+	w, ok := s.settings.(settingWriter)
+	if !ok || !b.IsDefault {
+		return
+	}
+	cur, err := s.settings.Get(ctx, "files.default_backend")
+	if err == nil && cur == b.Kind {
+		return
+	}
+	if p.UserID.IsZero() {
+		p.UserID = domain.SystemUserID
+	}
+	if err == nil {
+		_, err = w.Set(ctx, "files.default_backend", b.Kind, p)
+	}
+	if err != nil {
+		log.Printf("files: storage %s is marked default, but saving files.default_backend=%s failed: %v", b.ID, b.Kind, err)
+	}
+}
+
+// putObject stores r under key where new files go.
 func (s *Service) putObject(ctx context.Context, key string, r io.Reader, size int64) (location, error) {
-	row, err := s.defaultBackend(ctx)
+	row, err := s.newFileBackend(ctx)
 	if err != nil {
 		return location{}, err
 	}
@@ -540,7 +651,9 @@ func (s *Service) open(ctx context.Context, o object) (*storage.Verified, error)
 		}
 		return nil, err
 	}
-	v.OnMismatch = func(err error) { s.alert(context.WithoutCancel(ctx), loc.Backend, o, err) }
+	v.OnMismatch = func(err error) {
+		s.alert(context.WithoutCancel(ctx), loc.Backend, o, err)
+	}
 	return v, nil
 }
 
@@ -554,13 +667,56 @@ func (s *Service) readAll(ctx context.Context, o object) ([]byte, error) {
 	return io.ReadAll(v)
 }
 
+// heldAlerts keeps storage alerts raised while a caller's transaction holds a
+// database connection. Sending one then would wait on a second connection for
+// the admin lookup and write into a transaction that may already be over.
+type heldAlerts struct {
+	mu      sync.Mutex
+	pending []func()
+	sent    bool
+}
+
+type heldAlertsKey struct{}
+
+// HoldAlerts returns ctx, under which a storage alert waits, and send, which
+// sends the alerts held so far. Call send once the transaction has ended;
+// an alert raised after that, such as a mismatch found while the file streams,
+// goes out at once. Every alert goes out apart from the caller's transaction.
+func HoldAlerts(ctx context.Context) (held context.Context, send func()) {
+	h := &heldAlerts{}
+	return context.WithValue(ctx, heldAlertsKey{}, h), func() {
+		h.mu.Lock()
+		pending := h.pending
+		h.pending, h.sent = nil, true
+		h.mu.Unlock()
+		for _, fn := range pending {
+			fn()
+		}
+	}
+}
+
 // alert stores the storage alert and emails the admins. It never hides the file.
+// It runs apart from any transaction in ctx, and waits under HoldAlerts.
 func (s *Service) alert(ctx context.Context, backend domain.ID, o object, cause error) {
+	ctx = audit.Detach(context.WithoutCancel(ctx))
+	if h, ok := ctx.Value(heldAlertsKey{}).(*heldAlerts); ok {
+		h.mu.Lock()
+		if !h.sent {
+			h.pending = append(h.pending, func() { s.sendAlert(ctx, backend, o, cause) })
+			h.mu.Unlock()
+			return
+		}
+		h.mu.Unlock()
+	}
+	s.sendAlert(ctx, backend, o, cause)
+}
+
+func (s *Service) sendAlert(ctx context.Context, backend domain.ID, o object, cause error) {
 	detail := fmt.Sprintf("%s %s of file %s failed its check on backend %s: %v", o.Kind, o.ID, o.FileID, backend, cause)
 	emailed := false
 	if s.mail != nil {
-		emailed = s.mail.MailAdmins(ctx, "Togavsu storage alert: a file failed its integrity check", detail+
-			"\n\nThe file stays listed. Restore the bytes from a backup or another backend copy.") == nil
+		emailed = s.mail.MailAdmins(ctx, "Togavsu storage alert: a file failed its integrity check", "A stored file no longer matches the checksum Togavsu saved for it, or it's missing, so Togavsu refused to read it.\n\n"+detail+
+			"\n\nThe file stays listed. Put back a good copy from a backup or from another storage backend.") == nil
 	}
 	m, err := s.meta(domain.SystemUserID)
 	if err == nil {

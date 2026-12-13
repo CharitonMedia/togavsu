@@ -3,6 +3,7 @@ package trust
 import (
 	"context"
 	"fmt"
+	"log"
 	"regexp"
 	"sort"
 
@@ -10,7 +11,11 @@ import (
 )
 
 // Entry returns one ledger row. A walled matter's row is not found.
+// Firm ledger reads stay staff-facing; a client uses /api/v1/me/trust-ledger (CORE-12).
 func (s *Service) Entry(ctx context.Context, who domain.Principal, id domain.ID) (Entry, error) {
+	if clientOnly(who) {
+		return Entry{}, domain.NotFound("trust")
+	}
 	e, err := s.entry(ctx, id)
 	if err != nil {
 		return Entry{}, err
@@ -22,7 +27,11 @@ func (s *Service) Entry(ctx context.Context, who domain.Principal, id domain.ID)
 }
 
 // Entries lists ledger rows the caller may see, in posting order.
+// Firm ledger reads stay staff-facing; a client uses /api/v1/me/trust-ledger (CORE-12).
 func (s *Service) Entries(ctx context.Context, who domain.Principal, f EntryFilter) (Page[Entry], error) {
+	if clientOnly(who) {
+		return Page[Entry]{}, domain.NotFound("trust")
+	}
 	rows, err := s.visibleEntries(ctx, who, f)
 	if err != nil {
 		return Page[Entry]{}, err
@@ -65,6 +74,18 @@ func (s *Service) visibleEntries(ctx context.Context, who domain.Principal, f En
 		}
 	}
 	return out, nil
+}
+
+// NewestEntries is the newest n ledger entries the caller may read for the filter,
+// newest first. It reads newest-first batches, never the whole ledger, so a screen that
+// shows the latest rows (the matter page) stays cheap on a long ledger.
+func (s *Service) NewestEntries(ctx context.Context, who domain.Principal, f EntryFilter, n int) ([]Entry, error) {
+	if clientOnly(who) {
+		return nil, domain.NotFound("trust")
+	}
+	var from int
+	rows, _, err := s.ledgerPage(ctx, who, EntryFilter{MatterID: f.MatterID, ClientID: f.ClientID, TrustAccountID: f.TrustAccountID}, from, n)
+	return rows, err
 }
 
 // ledgerPage is the ledger screen's page: the entries p may read, newest first, after
@@ -116,6 +137,9 @@ func (s *Service) ledgerPage(ctx context.Context, who domain.Principal, f EntryF
 // matter per account, one per client, one per account. Rows for a walled matter are
 // absent and do not count toward the client and account rows the caller sees.
 func (s *Service) Balances(ctx context.Context, who domain.Principal, f EntryFilter) ([]BalanceRow, error) {
+	if clientOnly(who) {
+		return nil, domain.NotFound("trust")
+	}
 	rd, err := s.reader(ctx, who)
 	if err != nil {
 		return nil, err
@@ -235,9 +259,18 @@ func (s *Service) VerifyBalances(ctx context.Context) error {
 
 // RebuildBalances recomputes every cache row from the ledger, then pushes every row to
 // the balance sink, which repairs a practice copy left wrong by a failed sink call.
+//
+// Rows written straight into the ledger (records brought back from a backup) skip the
+// posting path, so the rebuild raises the below-zero flags, notifications and email a
+// post would have, for each owner whose cached balance it lowered. A rebuild that lowers
+// nothing raises nothing. Each lowered owner gets a trust_balance_checks row in the
+// transaction that writes its lowered cache row, and flagRebuilt works through every
+// such row, so a check lost to a crash or a failure after that commit runs on the next
+// start.
 func (s *Service) RebuildBalances(ctx context.Context) error {
 	var pushed []domain.TrustBalance
 	_, err := s.tx(ctx, func(ctx context.Context) error {
+		pushed = nil
 		if err := s.lock(ctx); err != nil {
 			return err
 		}
@@ -245,13 +278,9 @@ func (s *Service) RebuildBalances(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		type owner struct {
-			a, c, m domain.ID
-			v       int64
-		}
-		var all []owner
+		var all []rebuiltOwner
 		for rows.Next() {
-			var o owner
+			var o rebuiltOwner
 			if err := rows.Scan(&o.a, &o.c, &o.m, &o.v); err != nil {
 				rows.Close()
 				return err
@@ -262,18 +291,157 @@ func (s *Service) RebuildBalances(ctx context.Context) error {
 			return err
 		}
 		for _, o := range all {
+			old, had, err := s.cacheRow(ctx, o.a, o.c, o.m)
+			if err != nil {
+				return err
+			}
 			row, err := s.cache(ctx, domain.SystemPrincipal(), o.a, o.c, o.m, o.v)
 			if err != nil {
 				return err
 			}
 			pushed = append(pushed, row)
+			// Only a balance the rebuild lowered can need a flag, as only a debit raises one
+			// when posting.
+			if !had || o.v < int64(old.BalanceCents) {
+				if err := s.owesCheck(ctx, o); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+	s.flagRebuilt(ctx)
 	return s.syncBalances(ctx, pushed)
+}
+
+// rebuiltOwner is one (account, client, matter) ledger sum the rebuild cached.
+type rebuiltOwner struct {
+	a, c, m domain.ID
+	v       int64
+}
+
+// owesCheck records that the owner's lowered balance still needs its below-zero check. An
+// owner already waiting from an earlier start keeps its one row.
+func (s *Service) owesCheck(ctx context.Context, o rebuiltOwner) error {
+	id, err := s.newID()
+	if err != nil {
+		return err
+	}
+	_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO trust_balance_checks (id, created_at, trust_account_id, client_id, matter_id) VALUES ($1,$2,$3,$4,$5)
+		ON CONFLICT (trust_account_id, client_id, matter_id) DO NOTHING`,
+		string(id), micro(s.now()), string(o.a), string(o.c), string(o.m))
+	return err
+}
+
+// flagRebuilt runs every waiting trust_balance_checks row, this rebuild's and any an
+// earlier start left. For each owner it raises the flags raise gives a post: the matter,
+// client and account totals below zero, with the notifications and email. A scope that
+// already has an open flag for that owner gets no second one. The flag points to the
+// owner's newest ledger entry. Each owner runs in its own transaction, which also deletes
+// its row, so a failure leaves the rebuilt cache, the other owners' flags and this
+// owner's row in place for the next start; it is logged, not returned, so the core still
+// starts. It runs after the rebuild's transaction has committed, so the two never wait on
+// each other for the trust lock.
+func (s *Service) flagRebuilt(ctx context.Context) {
+	sys := domain.SystemPrincipal()
+	waiting, err := s.waitingChecks(ctx)
+	if err != nil {
+		log.Printf("trust: below-zero checks after a balance rebuild: %v", err)
+		return
+	}
+	for _, o := range waiting {
+		var events []Event
+		joined, err := s.tx(ctx, func(ctx context.Context) error {
+			events = nil
+			if err := s.lock(ctx); err != nil {
+				return err
+			}
+			// Deleting under the lock claims the check: a row another run finished first is
+			// gone, and a failure below rolls the delete back.
+			res, err := s.q(ctx).ExecContext(ctx, `DELETE FROM trust_balance_checks WHERE id = $1`, string(o.id))
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n == 0 {
+				return err
+			}
+			bal, err := s.balances(ctx, o.a, o.c, o.m)
+			if err != nil {
+				return err
+			}
+			open, err := s.openFlagScopes(ctx, o.a, o.c, o.m)
+			if err != nil {
+				return err
+			}
+			if (!negative(bal.MatterCents) || open[ScopeMatter]) && (!negative(bal.ClientCents) || open[ScopeClient]) && (!negative(bal.AccountCents) || open[ScopeAccount]) {
+				return nil
+			}
+			newest, err := s.entries(ctx, EntryFilter{TrustAccountID: o.a, ClientID: o.c, MatterID: o.m, newest: 1})
+			if err != nil || len(newest) == 0 {
+				return err
+			}
+			matter, err := s.practice.Matter(ctx, o.m)
+			if err != nil {
+				return notFound(err, "matter")
+			}
+			_, events, err = s.raise(ctx, sys, newest[0], bal, matter, s.unwalled, raiseCause{restored: true, open: open})
+			return err
+		})
+		if err != nil {
+			log.Printf("trust: below-zero flags after a balance rebuild (account %s client %s matter %s): %v", o.a, o.c, o.m, err)
+			continue
+		}
+		s.publish(ctx, joined, stampActors(sys, events))
+	}
+}
+
+// balanceCheck is one waiting trust_balance_checks row.
+type balanceCheck struct {
+	id, a, c, m domain.ID
+}
+
+// waitingChecks is every trust_balance_checks row, oldest first.
+func (s *Service) waitingChecks(ctx context.Context) ([]balanceCheck, error) {
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, trust_account_id, client_id, matter_id FROM trust_balance_checks ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []balanceCheck
+	for rows.Next() {
+		var c balanceCheck
+		if err := rows.Scan(&c.id, &c.a, &c.c, &c.m); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// openFlagScopes is the scopes with an unresolved flag for the owner: a matter flag on the
+// same account, client and matter (an older flag stored no account), a client flag on the
+// client, an account flag on the account.
+func (s *Service) openFlagScopes(ctx context.Context, account, client, matter domain.ID) (map[string]bool, error) {
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT DISTINCT scope FROM trust_flags WHERE resolved_at = 0 AND (
+		(scope = 'matter' AND matter_id = $3 AND client_id = $2 AND (trust_account_id = $1 OR trust_account_id IS NULL))
+		OR (scope = 'client' AND client_id = $2)
+		OR (scope = 'account' AND trust_account_id = $1))`, string(account), string(client), string(matter))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	open := map[string]bool{}
+	for rows.Next() {
+		var scope string
+		if err := rows.Scan(&scope); err != nil {
+			return nil, err
+		}
+		open[scope] = true
+	}
+	return open, rows.Err()
 }
 
 // Accounts.
@@ -317,7 +485,7 @@ func (s *Service) CreateAccount(ctx context.Context, who domain.Principal, in Ac
 	if err != nil {
 		return Account{}, err
 	}
-	s.publish(ctx, joined || replay, []Event{{Name: "trust_account.created", RecordID: out.ID}})
+	s.publish(ctx, joined || replay, stampActors(who, []Event{{Name: "trust_account.created", RecordID: out.ID}}))
 	return out, nil
 }
 
@@ -379,7 +547,7 @@ func (s *Service) UpdateAccount(ctx context.Context, who domain.Principal, id do
 	if err != nil {
 		return Account{}, err
 	}
-	s.publish(ctx, joined, []Event{{Name: "trust_account.updated", RecordID: id}})
+	s.publish(ctx, joined, stampActors(who, []Event{{Name: "trust_account.updated", RecordID: id}}))
 	return out, nil
 }
 
@@ -417,6 +585,9 @@ func (s *Service) Accounts(ctx context.Context, who domain.Principal, active *bo
 
 // Flag returns one flag the caller may see.
 func (s *Service) Flag(ctx context.Context, who domain.Principal, id domain.ID) (Flag, error) {
+	if clientOnly(who) {
+		return Flag{}, domain.NotFound("trust")
+	}
 	f, err := s.flag(ctx, id)
 	if err != nil {
 		return Flag{}, err
@@ -456,11 +627,14 @@ type FlagFilter struct {
 // Flags lists flags the caller may see. A flag raised by an entry on a walled matter is
 // absent, whatever its scope.
 func (s *Service) Flags(ctx context.Context, who domain.Principal, f FlagFilter) (Page[Flag], error) {
+	if clientOnly(who) {
+		return Page[Flag]{}, domain.NotFound("trust")
+	}
 	if f.Status != "" && f.Status != "open" && f.Status != "resolved" {
 		return Page[Flag]{}, domain.Invalid("status", "status is open or resolved")
 	}
 	if f.Scope != "" && f.Scope != ScopeMatter && f.Scope != ScopeClient && f.Scope != ScopeAccount {
-		return Page[Flag]{}, domain.Invalid("flag_scope", "flag_scope is matter, client or account")
+		return Page[Flag]{}, domain.Invalid("flag_scope", "flag_scope is matter, client, or account")
 	}
 	rows, err := s.visibleFlags(ctx, who, f)
 	if err != nil {
@@ -508,7 +682,7 @@ func (s *Service) visibleFlags(ctx context.Context, who domain.Principal, f Flag
 func (s *Service) ResolveFlag(ctx context.Context, who domain.Principal, id domain.ID, note string) (Flag, error) {
 	note = trimmed(note)
 	if note == "" {
-		return Flag{}, domain.Invalid("note", "a resolution note is required")
+		return Flag{}, domain.Invalid("note", "Type a resolution note.")
 	}
 	f, err := s.flag(ctx, id)
 	if err != nil {
@@ -526,7 +700,7 @@ func (s *Service) ResolveFlag(ctx context.Context, who domain.Principal, id doma
 			return err
 		}
 		if cur.Status != "open" {
-			return domain.Conflict("the flag is already resolved")
+			return domain.Conflict("This flag is already resolved.")
 		}
 		now := s.now()
 		if _, err := s.q(ctx).ExecContext(ctx, `UPDATE trust_flags SET resolved_at = $1, resolved_by = $2, resolution_note = $3, updated_at = $1 WHERE id = $4`,
@@ -544,6 +718,6 @@ func (s *Service) ResolveFlag(ctx context.Context, who domain.Principal, id doma
 	if err != nil {
 		return Flag{}, err
 	}
-	s.publish(ctx, joined, []Event{{Name: "trust.flag_resolved", RecordID: id, MatterID: f.entryMatter}})
+	s.publish(ctx, joined, stampActors(who, []Event{{Name: "trust.flag_resolved", RecordID: id, MatterID: f.entryMatter}}))
 	return f, nil
 }

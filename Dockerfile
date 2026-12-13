@@ -1,12 +1,17 @@
 # Supervisor image. The product core image is deploy/core.Dockerfile. cmd/core
 # accepts bootstrap configuration and does not start HTTP or migrations.
 
-FROM golang:1.22-bookworm AS supervisor-build
+FROM golang:1.27-bookworm AS supervisor-build
 WORKDIR /src
 COPY cmd/supervisor ./cmd/supervisor
 COPY internal/supervisor ./internal/supervisor
 COPY internal/ledgerseal ./internal/ledgerseal
-RUN printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.22\n' > go.mod \
+COPY internal/demo ./internal/demo
+COPY internal/bootstrap ./internal/bootstrap
+COPY internal/moduleproxy ./internal/moduleproxy
+COPY internal/fieldkey ./internal/fieldkey
+COPY internal/domain ./internal/domain
+RUN printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.27\n' > go.mod \
     && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/supervisor ./cmd/supervisor
 
 # ponytail: the supervisor image runs as root so it can use the Docker socket,
@@ -44,6 +49,11 @@ RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
 # release signatures are made there and are not in the public transparency log.
 COPY deploy/release/cosign.pub /usr/share/togavsu/cosign.pub
 RUN chmod 644 /usr/share/togavsu/cosign.pub
+# Shared mail outbox (CORE-05): compose.yaml core runs as CoreUID/CoreGID (65532).
+# A fresh named volume inherits this directory's owner/mode so the core can Take
+# notices the root supervisor writes; runtime Chown in wire() covers existing volumes.
+RUN install -d -o 65532 -g 65532 -m 0770 /var/lib/togavsu-mail \
+    && test "$(stat -c '%u:%g %a' /var/lib/togavsu-mail)" = "65532:65532 770"
 COPY --from=supervisor-build /out/supervisor /usr/local/bin/supervisor
 ENTRYPOINT ["/usr/local/bin/supervisor"]
 CMD ["serve"]

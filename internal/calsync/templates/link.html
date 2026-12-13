@@ -1,0 +1,21 @@
+{{define "link.html"}}{{template "subnav" .}}{{$csrf := .CSRF}}{{with .Data}}
+<h2>Link {{.Title}} to a matter</h2>
+<p>{{.When}}. It came in from an outside calendar. Once it's linked it becomes a Togavsu event on the matter and goes out to the linked calendars.</p>
+<form method="get" action="/calendar/connected/events/{{.ID}}/link">
+  <label>Find a matter <input name="q" value="{{.Query}}" placeholder="Name or number"></label>
+  <button type="submit">Search</button>
+</form>
+{{if .Searched}}{{if .Matters}}
+<form method="post" action="/calendar/connected/events/{{.ID}}/link">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <fieldset><legend>Matter</legend>
+  {{range $i, $m := .Matters}}<label><input type="radio" name="matter_id" value="{{$m.ID}}"{{if eq $i 0}} checked{{end}}> {{$m.Label}}</label>{{end}}
+  </fieldset>
+  <label>Kind
+    <select name="kind">{{$k := .Kind}}{{range .Kinds}}<option value="{{.}}"{{if eq . $k}} selected{{end}}>{{kindLabel .}}</option>{{end}}</select>
+  </label>
+  <button type="submit">Link to this matter</button>
+</form>
+{{else}}<p>No matter matches "{{.Query}}". Try part of the name or the matter number.</p>{{end}}{{end}}
+<p><a href="/calendar/events/{{.ID}}">Back to the event</a></p>
+{{end}}{{end}}

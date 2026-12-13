@@ -32,9 +32,13 @@ func eventJSON(e Event) map[string]any {
 		"created_by": e.CreatedBy, "title": e.Title, "kind": e.Kind,
 		"starts_at": fmtTime(e.StartsAt), "ends_at": fmtTime(e.EndsAt), "all_day": e.AllDay,
 		"matter_id": nullID(e.MatterID), "location": e.Location, "travel_minutes": e.TravelMinutes,
-		"notes": e.Notes, "attendee_user_ids": att,
+		"notes": e.Notes, "attendee_user_ids": att, "video": e.Video,
+		"origin": originOf(e), "external_owner_user_id": nullID(e.ExternalOwner), "external_busy_only": e.BusyOnly,
 	}
 }
+
+// EventJSON is the contract CalendarEvent body for e, for other packages' handlers.
+func EventJSON(e Event) map[string]any { return eventJSON(e) }
 
 func deadlineJSON(d Deadline) map[string]any {
 	offsets := d.Offsets
@@ -70,16 +74,17 @@ func nullID(id domain.ID) any {
 // --- request bodies ---
 
 type eventBody struct {
-	Title         *string      `json:"title"`
-	Kind          *string      `json:"kind"`
-	StartsAt      *string      `json:"starts_at"`
-	EndsAt        *string      `json:"ends_at"`
-	AllDay        *bool        `json:"all_day"`
-	MatterID      *string      `json:"matter_id"`
-	Location      *string      `json:"location"`
-	TravelMinutes *int         `json:"travel_minutes"`
-	Notes         *string      `json:"notes"`
-	Attendees     *[]domain.ID `json:"attendee_user_ids"`
+	Video         json.RawMessage `json:"video"`
+	Title         *string         `json:"title"`
+	Kind          *string         `json:"kind"`
+	StartsAt      *string         `json:"starts_at"`
+	EndsAt        *string         `json:"ends_at"`
+	AllDay        *bool           `json:"all_day"`
+	MatterID      *string         `json:"matter_id"`
+	Location      *string         `json:"location"`
+	TravelMinutes *int            `json:"travel_minutes"`
+	Notes         *string         `json:"notes"`
+	Attendees     *[]domain.ID    `json:"attendee_user_ids"`
 }
 
 // parseInstant reads RFC 3339 and keeps the written offset, which all-day events
@@ -94,6 +99,16 @@ func parseInstant(field, v string) (time.Time, error) {
 
 func (b eventBody) patch() (EventPatch, error) {
 	var p EventPatch
+	if b.Video != nil {
+		var video *VideoPatch
+		if !bytes.Equal(bytes.TrimSpace(b.Video), []byte("null")) {
+			video = &VideoPatch{}
+			if err := json.Unmarshal(b.Video, video); err != nil {
+				return p, err
+			}
+		}
+		p.Video = &video
+	}
 	p.Title, p.Kind, p.AllDay, p.Location, p.TravelMinutes, p.Notes, p.Attendees = b.Title, b.Kind, b.AllDay, b.Location, b.TravelMinutes, b.Notes, b.Attendees
 	if b.StartsAt != nil {
 		t, err := parseInstant("starts_at", *b.StartsAt)
@@ -127,6 +142,17 @@ func (b eventBody) input() (EventInput, error) {
 		return EventInput{}, err
 	}
 	in := EventInput{Title: *p.Title, Kind: *p.Kind, StartsAt: *p.StartsAt, EndsAt: *p.EndsAt}
+	if p.Video != nil {
+		if *p.Video != nil {
+			var fields map[string]json.RawMessage
+			_ = json.Unmarshal(b.Video, &fields)
+			requested, ok := fields["requested"]
+			if !ok || bytes.Equal(bytes.TrimSpace(requested), []byte("null")) {
+				return EventInput{}, domain.Invalid("video.requested", "requested is required")
+			}
+		}
+		in.Video = (*p.Video).merge(nil)
+	}
 	if p.AllDay != nil {
 		in.AllDay = *p.AllDay
 	}
@@ -276,7 +302,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		_ = json.NewEncoder(w).Encode(api)
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "internal error"})
+	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "The calendar couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
 }
 
 // pageLimits reads api.page_size and api.max_page_size, so the admin page sets them.
@@ -381,7 +407,8 @@ func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request, p domain.Pr
 	}
 	var status int
 	var enc []byte
-	err = h.Svc.d.Audit.Atomic(r.Context(), func(ctx context.Context) error {
+	ctx, undo := collectUndo(r.Context())
+	err = undo.finish(ctx, h.Svc.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 		var out any
 		var err error
 		if status, out, err = run(ctx); err != nil {
@@ -392,7 +419,7 @@ func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request, p domain.Pr
 		}
 		enc = append(enc, '\n')
 		return store.IdemPut(ctx, scope, IdemRecord{Hash: hash, Status: status, Body: enc})
-	})
+	}))
 	if err != nil {
 		writeErr(w, err)
 		return

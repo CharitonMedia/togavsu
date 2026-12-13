@@ -13,6 +13,7 @@ required = [
     "  supervisor:",
     "  core:",
     "image: postgres:17",
+    "\"-c\", \"max_connections=100\", \"-c\", \"max_prepared_transactions=100\"",
     "image: caddy:2-alpine",
     "/var/run/docker.sock",
     "POSTGRES_PASSWORD_FILE",
@@ -20,6 +21,13 @@ required = [
     "FIELD_KEY_FILE",
     "deploy/core.Dockerfile",
     "togavsu.role: core",
+    "TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules",
+    "networks:\n  modules:\n    internal: true",
+]
+required += [
+    "  category_model:\n    internal: true",
+    "    image: ${TOGAVSU_LAYA_IMAGE:-togavsu-laya:local}\n    user: \"65532:65532\"\n    networks: [category_model]\n",
+    "        aliases: [togavsu-core-modules]\n      category_model: {}\n",
 ]
 missing = [item for item in required if item not in text]
 if missing:
@@ -85,6 +93,91 @@ if "COSIGN_VERIFY_FLAGS: ${COSIGN_VERIFY_FLAGS:---insecure-ignore-tlog=true}" no
 dockerfile = (root / "Dockerfile").read_text()
 if "COPY deploy/release/cosign.pub /usr/share/togavsu/cosign.pub" not in dockerfile:
     problems.append("the supervisor image does not ship deploy/release/cosign.pub")
+
+# Marketplace profile: only under profiles: ["marketplace"], mounts marketsecrets
+# read-only and marketdata at /var/lib/togavsu-marketplace, publishes no port.
+# Only bootstrap and marketplace mount marketsecrets.
+def service_block(text, name):
+    needle = "  %s:" % name
+    if needle not in text:
+        return None
+    lines = []
+    for line in text.split(needle, 1)[1].splitlines()[1:]:
+        if not line.startswith(" ") or (line.startswith("  ") and not line.startswith("   ")):
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+
+mkt = service_block(text, "togavsu-marketplace")
+if mkt is None:
+    problems.append("togavsu-marketplace service is missing")
+else:
+    if 'profiles: ["marketplace"]' not in mkt:
+        problems.append("togavsu-marketplace is not only under the marketplace profile")
+    if "marketsecrets:/marketsecrets:ro" not in mkt:
+        problems.append("togavsu-marketplace does not mount marketsecrets read-only")
+    if "marketdata:/var/lib/togavsu-marketplace" not in mkt:
+        problems.append("togavsu-marketplace does not mount marketdata at /var/lib/togavsu-marketplace")
+    in_ports = False
+    for line in mkt.splitlines():
+        stripped = line.strip().rstrip(":")
+        if stripped == "ports":
+            in_ports = True
+            continue
+        if in_ports:
+            if line.strip().startswith("- "):
+                problems.append("togavsu-marketplace publishes a port: " + line.strip())
+            elif line.startswith("    ") and not line.startswith("     "):
+                in_ports = False
+for name, (env, vols) in svc.items():
+    if any(v.split(":")[0] == "marketsecrets" for v in vols) and name not in ("bootstrap", "togavsu-marketplace"):
+        problems.append(name + " mounts marketsecrets")
+scanner = service_block(text, "togavsu-marketplace-scanner")
+if scanner is None:
+    problems.append("togavsu-marketplace-scanner service is missing")
+else:
+    for required in ('profiles: ["marketplace"]', 'dockerfile: marketplace/scanner.Dockerfile',
+                     'scannersecrets:/scannersecrets:ro', 'scannerdb:/var/lib/clamav',
+                     'scannercache:/var/cache/trivy', 'TOKEN_FILE: /scannersecrets/scanner_token',
+                     'expose:\n      - "8091"'):
+        if required not in scanner:
+            problems.append("scanner missing " + required)
+    if any(line.strip() == "ports:" for line in scanner.splitlines()):
+        problems.append("scanner publishes a port")
+    if any(v.split(":")[0] in ("appsecrets", "adminsecrets", "pgsecrets", "pgdata", "marketdata", "marketsecrets", "backupkey")
+           for v in svc.get("togavsu-marketplace-scanner", ([], []))[1]):
+        problems.append("scanner mounts unrelated secrets or marketplace state")
+for name, (_, vols) in svc.items():
+    if any(v.split(":")[0] == "scannersecrets" for v in vols) and name not in ("bootstrap", "togavsu-marketplace", "togavsu-marketplace-scanner"):
+        problems.append(name + " mounts scannersecrets")
+for name in ("togavsu-marketplace", "togavsu-marketplace-scanner"):
+    if "scannersecrets:/scannersecrets:ro" not in svc.get(name, ([], []))[1]:
+        problems.append(name + " must mount scannersecrets read-only")
+# Scanner joins its own internet-capable network, shared only with marketplace.
+if "networks: [marketplace_scanner]" not in (scanner or ""):
+    problems.append("scanner must join only marketplace_scanner")
+if "networks: [default, marketplace_scanner]" not in (mkt or ""):
+    problems.append("marketplace must join default and marketplace_scanner")
+if "  marketplace_scanner: {}" not in text:
+    problems.append("marketplace_scanner network is missing")
+for name in svc:
+    if name not in ("togavsu-marketplace", "togavsu-marketplace-scanner") and "marketplace_scanner" in (service_block(text, name) or ""):
+        problems.append(name + " shares the scanner network")
+allowed_scanner_volumes = {"scannersecrets:/scannersecrets:ro", "scannerdb:/var/lib/clamav", "scannercache:/var/cache/trivy"}
+if set(svc.get("togavsu-marketplace-scanner", ([], []))[1]) != allowed_scanner_volumes:
+    problems.append("scanner must mount only its token and database/cache volumes")
+boot_vols = svc.get("bootstrap", ([], []))[1]
+if not any(v.split(":")[0] == "marketsecrets" for v in boot_vols):
+    problems.append("bootstrap does not mount marketsecrets")
+if "scannersecrets:/scannersecrets" not in boot_vols:
+    problems.append("bootstrap does not mount scannersecrets")
+
+if "networks: [default, modules]" not in (service_block(text, "postgres") or ""):
+    problems.append("postgres must join default and modules networks")
+core_networks = "    networks:\n      default: {}\n      modules:\n        aliases: [togavsu-core-modules]"
+if core_networks not in (service_block(text, "core") or ""):
+    problems.append("core must join default and modules, with its proxy alias only on modules")
 if problems:
     print("compose.yaml:", "; ".join(problems), file=sys.stderr)
     sys.exit(1)

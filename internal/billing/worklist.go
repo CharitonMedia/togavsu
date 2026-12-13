@@ -5,7 +5,6 @@ import (
 	"sort"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
-	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // FlatRow is one flat-fee matter on the Billing / Generate worklist.
@@ -256,30 +255,6 @@ func (s *Service) mattersByNumber() []domain.Matter {
 	return out
 }
 
-// picksByNumber returns every matter's pick-list fields in matter-number order, through the
-// practice store's light list when it has one. The id breaks number ties.
-func (s *Service) picksByNumber() []practice.MatterPick {
-	// The memory store keeps this list sorted between matter writes; it is read-only.
-	if src, ok := s.d.Practice.(interface{ MatterPicksByNumber() []practice.MatterPick }); ok {
-		return src.MatterPicksByNumber()
-	}
-	var rows []practice.MatterPick
-	if src, ok := s.d.Practice.(interface{ MatterPicks() []practice.MatterPick }); ok {
-		rows = src.MatterPicks()
-	} else {
-		for _, m := range s.d.Practice.Matters() {
-			rows = append(rows, practice.MatterPick{ID: m.ID, Number: m.Number, Name: m.Name, Status: m.Status})
-		}
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].Number != rows[j].Number {
-			return rows[i].Number < rows[j].Number
-		}
-		return rows[i].ID < rows[j].ID
-	})
-	return rows
-}
-
 // ApplyFlatFee moves the confirmed flat fee from the client's trust funds to operating at the
 // earning milestone. Only an attorney or admin can post it, as with any trust withdrawal. The
 // fee is billed on a flat-fee invoice, or on the invoice that already bills it with expenses or
@@ -290,7 +265,7 @@ func (s *Service) ApplyFlatFee(ctx context.Context, p domain.Principal, matter, 
 		return TrustPosted{}, Invoice{}, err
 	}
 	if account.IsZero() {
-		return TrustPosted{}, Invoice{}, domain.Invalid("trust_account_id", "is required")
+		return TrustPosted{}, Invoice{}, domain.Invalid("trust_account_id", "Pick a trust account.")
 	}
 	if err := s.allow(ctx, p, domain.ResTrust, domain.ActionTrustWithdraw, matter); err != nil {
 		return TrustPosted{}, Invoice{}, err
@@ -306,7 +281,7 @@ func (s *Service) ApplyFlatFee(ctx context.Context, p domain.Principal, matter, 
 			return err
 		}
 		if !flatBilled(m) {
-			return domain.Conflict("matter does not bill a flat fee")
+			return domain.Conflict("This matter doesn't bill a flat fee.")
 		}
 		if err := s.syncFlatFee(t, m); err != nil {
 			return err
@@ -316,33 +291,38 @@ func (s *Service) ApplyFlatFee(ctx context.Context, p domain.Principal, matter, 
 			return err
 		}
 		if row.Status != FlatReady {
-			return domain.Conflict("flat fee is not ready to apply: " + StatusLabel(row.Status))
+			return domain.Conflict("The flat fee isn't ready to apply. Its status is " + StatusLabel(row.Status) + ".")
 		}
 		if positive(int64(row.AppliedCents)) {
-			return domain.Conflict("part of the flat fee was applied from the trust page; apply the rest there")
+			return domain.Conflict("Part of this flat fee was applied from the matter's trust page. Apply the rest there.")
 		}
 		if amount != m.FlatFeeCents {
-			return domain.Invalid("amount_cents", "confirm the matter's flat fee "+money(m.FlatFeeCents))
+			return domain.Invalid("amount_cents", "The amount must match the matter's flat fee, "+money(m.FlatFeeCents)+".")
 		}
 		if !s.isClient(m.ID, client) {
-			return domain.Invalid("client_id", "must be a client on the matter")
+			return domain.Invalid("client_id", "Pick a client on this matter.")
 		}
 		have, err := s.held(t.ctx, m.ID, client, account)
 		if err != nil {
 			return err
 		}
 		if have < amount {
-			return domain.Conflict("the selected trust account holds " + money(have) + " for this client; the fee is " + money(amount))
+			return domain.Conflict("This client has only " + money(have) + " in that trust account, less than the " + money(amount) + " fee.")
 		}
 		inv, billed, err := s.flatFeeInvoice(t.ctx, m.ID)
 		if err != nil {
 			return err
 		}
+		if billed {
+			if inv, err = s.lockedInvoice(t, inv.ID); err != nil {
+				return err
+			}
+		}
 		if billed && !inv.Open() {
-			return domain.Conflict("the flat fee is on draft invoice " + inv.Number + "; approve and send it, then apply trust")
+			return domain.Conflict("The flat fee is on draft invoice " + inv.Number + ". Approve and send that invoice, then apply the fee.")
 		}
 		if billed && inv.BalanceDueCents < amount {
-			return domain.Conflict("flat-fee invoice " + inv.Number + " owes less than the fee; apply trust from the invoice")
+			return domain.Conflict("Invoice " + inv.Number + " owes less than the flat fee. Apply trust from the invoice instead.")
 		}
 		if !billed {
 			if inv, err = s.flatInvoice(t, m); err != nil {
@@ -378,6 +358,10 @@ func (s *Service) ApplyFlatFee(ctx context.Context, p domain.Principal, matter, 
 // is not exactly what billing read plus this amount, or it exceeds the matter's flat fee,
 // the write fails and rolls back with the trust entry, and nothing leaves trust twice.
 func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, amount domain.Cents, desc string) (Payment, TrustPosted, error) {
+	// The invoice is locked before trust is, as in every billing write that posts to trust.
+	if err := s.lockInvoice(t, inv.ID); err != nil {
+		return Payment{}, TrustPosted{}, err
+	}
 	meta, err := s.meta(t.p)
 	if err != nil {
 		return Payment{}, TrustPosted{}, err
@@ -395,7 +379,7 @@ func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, a
 		return Payment{}, TrustPosted{}, err
 	}
 	if want > m.FlatFeeCents {
-		return Payment{}, TrustPosted{}, domain.Conflict("the flat fee was applied on the trust page meanwhile; review the invoice and try again")
+		return Payment{}, TrustPosted{}, domain.Conflict("Someone applied this flat fee on the trust page while you were working. Check the invoice before you try again.")
 	}
 	posted, err := s.d.Trust.ApplyFlatFee(t.ctx, t.p, FlatFeeApplication{MatterID: m.ID, ClientID: client, AccountID: account, AmountCents: amount})
 	if err != nil {
@@ -410,7 +394,7 @@ func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, a
 		// transaction (TrustLink on the shared pool, as wired); an unjoined trust has already
 		// committed it, and the next sync credits it. Upgrade trigger: trust's ApplyFlatFee
 		// caps the amount at fee minus collected under its own lock.
-		return Payment{}, TrustPosted{}, domain.Conflict("the flat fee was applied on the trust page meanwhile; review the invoice and try again")
+		return Payment{}, TrustPosted{}, domain.Conflict("Someone applied this flat fee on the trust page while you were working. Check the invoice before you try again.")
 	}
 	return s.transferred(t, meta, inv, client, account, amount, desc, true, posted)
 }

@@ -1,0 +1,313 @@
+{
+  "lane": "I",
+  "branch": "mkt-int",
+  "base": "a6a7fa58c524f79c4eb531e1f874a3f9384b4c4f",
+  "tested_implementation_head": "5c9e47ae98f930a925e506c532b6abb3daf4140f",
+  "result": "All integration failures fixed. Full build and focused/race/static checks passed. The whole Go suite fails only two existing supervisor tests whose OS prerequisites are absent in this container.",
+  "seams": [
+    {
+      "seam": "Verified authors and asynchronous publication",
+      "files": [
+        "internal/marketplace/ac015_pg_test.go",
+        "internal/core/extensions_pg_test.go",
+        "internal/core/extensions_marketplace_catalog_pg_test.go",
+        "internal/core/marketplace_helpers_test.go",
+        "internal/modules/signing_pg_test.go",
+        "pkg/modulekit/publish.go",
+        "pkg/modulekit/publish_test.go",
+        "cmd/togavsu-module/main.go",
+        "cmd/togavsu-module/main_test.go"
+      ],
+      "change": "Replaced raw tar/minimal manifests with core-compatible gzip/block YAML and explicit network declarations. Fixtures verify email through the outbox and verification route, use local scanners, expect 202, and scan before asserting public visibility or installs. Module-kit accepts the real pending response and the CLI says pending scan.",
+      "tests": [
+        "TestPGFlagAndPullAlertInstalledFirms",
+        "TestPGVersionFlagAndSchedule",
+        "TestPGHTTPRoutes",
+        "TestComposeMarketplaceHTTPTrust",
+        "TestCachedMarketplaceKeysSurviveUnsetAddress",
+        "TestPGCurrentVersionFlagStaysOnThatVersion",
+        "TestExtensionsMarketplaceCatalog",
+        "TestExtensionsMarketplaceAlerts",
+        "TestPGInstallFromMarketplace",
+        "TestPublishEndToEnd",
+        "TestPublishExistingAuthorNewKey",
+        "TestPublishSubmitsSignedFiles"
+      ]
+    },
+    {
+      "seam": "Core report request and marketplace answers",
+      "files": [
+        "internal/core/modules_admin.go",
+        "internal/core/modules_safety_pg_test.go",
+        "internal/marketplace/client.go"
+      ],
+      "change": "The real marketplace handler verifies module_id, installed version, reason and source firm. The core UI recognizes status under_review. A duplicate report preserves 429 rate_limited. Core installs preserve 410 under_review rather than relabeling a temporary report hold as yanked. Admin-only access and CSRF checks remain.",
+      "tests": [
+        "TestModulesNetworkAndReportAdminUI",
+        "TestPGModuleReportRoute",
+        "TestReportClientAnswersAndRefusals"
+      ]
+    },
+    {
+      "seam": "Malware ban alerts and firm warnings",
+      "files": [
+        "internal/marketplace/safety_pg_test.go",
+        "internal/core/modules_safety_pg_test.go",
+        "api/contract/build.py"
+      ],
+      "change": "Confirmed that a real report rescan bans the author, revokes keys, emits malware for the affected listing and pull for the other listing, and reaches the core through /v1/alerts. Confirmed the exact warning on the admin page and in mail, the existing firm-decision sentences, de-duplication, and no automatic disable. Added malware and actual alert metadata fields to the marketplace schema.",
+      "tests": [
+        "TestPGMarketplaceMalwareBanReachesInstalledFirms",
+        "TestPGMalwareAlertDelivery",
+        "TestModulesNetworkAndReportAdminUI",
+        "ContractTest.test_marketplace_flag_and_pull"
+      ]
+    },
+    {
+      "seam": "Shared core upload and network validation",
+      "files": [
+        "marketplace/safety_test.go"
+      ],
+      "change": "Confirmed the real modulekit.CheckPackage upload gate refuses an absent network key with field network and the required message. Added positive nonempty-network coverage and invalid host, missing reason and duplicate-entry refusals. Kept unknown-file rejection.",
+      "tests": [
+        "TestUploadInstallChecksAndNetworkRequired"
+      ]
+    },
+    {
+      "seam": "Marketplace scan worker and real scanner service",
+      "files": [
+        "marketplace/scanner_integration_test.go"
+      ],
+      "change": "Ran the worker against scanner.Service with a fake Runner only at the tool boundary. Checked exact package bytes and image@digest, clean/package malware/image malware/partial malware plus error, vulnerability severity and version fields, secret fields, unavailable image, digest mismatch, exposed ports, retry on engine error, full image-block decoding, and scratch cleanup.",
+      "tests": [
+        "TestScanWorkerAgainstScannerService"
+      ]
+    },
+    {
+      "seam": "Scanner token deployment wiring",
+      "files": [
+        "marketplace/scanner_integration_test.go"
+      ],
+      "change": "Confirmed deploy config, marketplace defaults and scanner defaults use /marketsecrets/scanner_token. The real-handler tests authenticate with the same token file; missing-token scans remain pending. Bootstrap already creates and preserves the file, with dedicated existing bootstrap assertions; that privileged script could not run here.",
+      "tests": [
+        "TestScannerDeploymentConfig",
+        "TestScanWorkerAgainstScannerService",
+        "scripts/ci/test-bootstrap.sh (blocked: sudo missing)"
+      ]
+    },
+    {
+      "seam": "Core settings checker and separate executables",
+      "files": [
+        "internal/settings/check.go",
+        "internal/settings/check_test.go"
+      ],
+      "change": "Scoped the core settings check to exclude the exact top-level marketplace service tree, like the separate supervisor. Added cases proving internal/marketplace, nested core/marketplace, similarly named directories and direct ScanSource calls still detect environment reads.",
+      "tests": [
+        "TestModuleClean",
+        "TestModuleSupervisorBoundary"
+      ]
+    },
+    {
+      "seam": "Legacy scanner Docker build architecture",
+      "files": [
+        "marketplace/scanner.Dockerfile",
+        "marketplace/scanner/dockerfile_test.go"
+      ],
+      "change": "Both tool-install RUN blocks default an unset or empty TARGETARCH to amd64 while preserving BuildKit-provided amd64/arm64 values and refusing unsupported architectures. The offline test executes the actual selection shell and checks tool architectures and checksum shapes.",
+      "tests": [
+        "TestDockerfileArchitectureSelection"
+      ]
+    },
+    {
+      "seam": "Published API contract",
+      "files": [
+        "api/contract/build.py",
+        "api/contract/routes.py",
+        "api/contract/schemas.py",
+        "api/openapi/marketplace/openapi.json",
+        "api/openapi/v1/openapi.json",
+        "api/tests/test_contract.py",
+        "api/tests/test_stage1.py",
+        "docs/api/runtime-fixtures.json",
+        "docs/api/scenario-manifest.json",
+        "docs/api/stage1-inventory.json"
+      ],
+      "change": "Added the real report JSON and 202/429 answers, malware alert kind, and 410 under_review package/install behavior. Regenerated published documents and stage-1 source/hash inventories, keeping historical baseline hashes.",
+      "tests": [
+        "ContractTest.test_marketplace_flag_and_pull",
+        "sh api/check.sh",
+        "TestContractRoutesFailClosed",
+        "TestBearerScopesMCPAndSettings",
+        "TestFirstRunGate"
+      ]
+    }
+  ],
+  "housekeeping": {
+    "files": [
+      "PONYTAIL-DEBT.md",
+      "marketplace/SAFETY-VALIDATION.md",
+      "docs/build/reports/marketplace-safety-core.json"
+    ],
+    "changes": [
+      "Removed the resolved marketplace login-lockout/IP-limit debt and adjusted numbering and debt count to 69.",
+      "Deleted lane M temporary validation notes.",
+      "Kept lane C report and added its integration line naming lanes M and S on branch mkt-int."
+    ]
+  },
+  "checks": [
+    {
+      "command": "go vet ./...; go build ./...",
+      "result": "passed"
+    },
+    {
+      "command": "go test ./...",
+      "result": "Initial whole-suite run completed. Found old publication fixtures and settings-check scope failures, all subsequently fixed; also exposed missing Node, writable Caddy directories, OS user and sshd prerequisites."
+    },
+    {
+      "command": "go test -timeout 0 ./...",
+      "result": "Completed: core passed in 590.330s; every tested package except internal/supervisor passed. Only TestStalledSSHHandshakeRestartsWriters (No user exists for uid 1000) and TestOpenSSHNamespaceFirstUseAndStoreDelete (real sshd is required) failed. No integration failure remains.",
+      "note": "Uses the existing CI no-time-limit setting. Node 22.16.0 and Caddy were supplied on PATH, with writable XDG directories. Product source and publication fixes match the final implementation. The later expanded malware UI assertions were separately run under the race detector.",
+      "passing_packages": 41,
+      "failure_count": 2
+    },
+    {
+      "command": "go test -race -count=1 -timeout 0 ./marketplace/... ./internal/marketplace ./internal/settings ./pkg/modulekit ./cmd/togavsu-module",
+      "database": "B",
+      "result": "passed"
+    },
+    {
+      "command": "go test -race -timeout 0 ./internal/core -run '^(TestModulesNetworkAndReportAdminUI|TestExtensionsMarketplaceCatalog|TestExtensionsMarketplaceAlerts)$'",
+      "database": "B",
+      "result": "passed"
+    },
+    {
+      "command": "go test -race -timeout 0 ./internal/core -run '^TestModulesNetworkAndReportAdminUI$'",
+      "database": "B",
+      "result": "passed after adding the final malware UI assertions"
+    },
+    {
+      "command": "go test ./internal/core ./internal/modules -run '^(TestExtensionsMarketplaceCatalog|TestExtensionsMarketplaceAlerts|TestPGInstallFromMarketplace)$'",
+      "result": "passed"
+    },
+    {
+      "command": "sh api/check.sh",
+      "result": "passed: 159 tests, both OpenAPI validators, broken-reference rejection, generation and clean generated-file diff"
+    },
+    {
+      "command": "go test -count=1 -timeout 0 -v -run '^(TestContractRoutesFailClosed|TestBearerScopesMCPAndSettings|TestFirstRunGate)$' ./internal/core",
+      "database": "B",
+      "result": "passed: 483 of 483 runtime contract operations mounted"
+    },
+    {
+      "command": "python3 scripts/ci/check-compose.py; bash scripts/ci/test-render-compose.sh",
+      "result": "passed source/static checks and public/candidate full-file rendering comparisons; Docker render validation skipped because Docker is unavailable"
+    },
+    {
+      "command": "python3 scripts/check_setup.py; sh scripts/ci/pending-gate.sh",
+      "result": "passed"
+    },
+    {
+      "command": "python3 -m unittest discover -s tests -p test_catalog.py",
+      "result": "passed: 11 tests"
+    },
+    {
+      "command": "python3 -m unittest tests.test_catalog tests.test_inventory tests.test_install_guide tests.test_matrix_files tests.test_full_acceptance",
+      "result": "passed: 38 tests"
+    },
+    {
+      "command": "python3 -m unittest discover -s scripts -p 'test_*.py'",
+      "result": "passed: 240 tests"
+    },
+    {
+      "command": "actionlint .github/workflows/*.yml; bash scripts/ci/test-release-workflows.sh",
+      "result": "passed with the workflow-pinned, SHA256-verified actionlint 1.7.7"
+    },
+    {
+      "command": "bash scripts/ci/test-package-skill.sh; bash scripts/ci/test-sign-release.sh; sh scripts/ci/test-core-image-gate.sh",
+      "result": "passed offline cases, real module CLI signing/verification and deterministic package bytes"
+    },
+    {
+      "command": "bash scripts/ci/test-release-attach.sh",
+      "result": "clean skip: Docker unavailable"
+    },
+    {
+      "command": "python3 scripts/check_caddy.py",
+      "result": "passed: 23 adaptations plus actual IP TLS and query/Referer log-redaction checks"
+    },
+    {
+      "command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c ./internal/supervisor; arm64 supervisor command build",
+      "result": "passed compilation; qemu is unavailable so the binary was not executed"
+    },
+    {
+      "command": "go vet -tags demo ./...; go build -tags demo ./...",
+      "result": "passed"
+    },
+    {
+      "command": "gofmt on changed Go files; git diff --check; bash -n on all scripts/deploy shell files",
+      "result": "passed: 18 changed Go files and 40 shell scripts"
+    },
+    {
+      "command": "python3 scripts/release/check_debt.py",
+      "result": "passed: 112 markers and 69 ledger entries"
+    },
+    {
+      "command": "python3 -m unittest discover -s tests -p 'test_*.py'",
+      "result": "Blocked at corpus/evidence setup by missing DejaVu Sans or Liberation Sans: 50 tests recorded and two setup errors. Existing tests retained."
+    },
+    {
+      "command": "sh scripts/ci/test-bootstrap.sh",
+      "result": "blocked: sudo is absent. Existing token creation/persistence/permission assertions retained."
+    }
+  ],
+  "postgres": {
+    "both_variables_set": true,
+    "whole_suite": "ran",
+    "marketplace": "ran",
+    "core_and_modules_touched_fixtures": "ran",
+    "race_marketplace_database": "B"
+  },
+  "open": [
+    "Rerun the two existing supervisor SSH tests on a host with a valid UID 1000 OS user and real sshd/sftp prerequisites. Tests were not skipped or weakened.",
+    "Run bootstrap permission tests on a host with sudo/root.",
+    "Run the full Python raster/corpus/evidence suite with its required fonts.",
+    "Run live Docker/Compose, scanner image builds on legacy amd64 and BuildKit multi-arch, and real scanner engine tests on a suitably provisioned Docker host."
+  ],
+  "simplification": {
+    "review": "Reused the existing outbox/verification routes, modulekit archives/checker, scan ticks, report/error paths, core alert delivery and exact-directory settings boundary. Production changes are limited to the incompatible interfaces. Added no Go dependencies or deliberate shortcut markers.",
+    "added_lines_excluding_this_report": 1451,
+    "removed_lines_excluding_this_report": 552,
+    "net_lines_excluding_this_report": 899,
+    "changed_files_excluding_this_report": 32,
+    "debt_entries_before": 70,
+    "debt_entries_after": 69
+  },
+  "boundaries": {
+    "new_go_dependencies": false,
+    "new_time_limits": false,
+    "existing_tests_weakened_skipped_or_deleted": false,
+    "env_files_changed": false,
+    "private_keys_committed": false,
+    "pushed": false,
+    "remotes_changed": false
+  },
+  "startup_context": {
+    "shared_rules_contract_and_lane_notes": "read",
+    "session_rules_and_CLAUDE": "read through Render-1 read-only tools",
+    "wiki": "reviewed the five latest dated session articles through the Desk wiki",
+    "codebase_memory_index": "checked before source reads; no local index exists",
+    "external_session_archive": "not written because lane rules restrict writes to this worktree",
+    "ready_reported": false
+  },
+  "implementation_commits": [
+    "439a577 Integrate verified publication and pending scan responses",
+    "ab7c0fd Preserve marketplace review answers and test safety seams end to end",
+    "9bd1ab0 Default scanner architecture for legacy amd64 builds",
+    "42e70bd Update core publication fixtures and scope settings checks to core",
+    "5c9e47a Verify marketplace malware warnings on the core admin page"
+  ],
+  "validation_limits": [
+    "The final full-suite snapshot contains all production fixes and updated publication fixtures (implementation commit 42e70bd). The only subsequent code difference is expanded malware UI test assertions in 5c9e47a, which passed separately under the race detector.",
+    "The full core suite passed with local Node 22.16.0 on PATH and writable Caddy XDG directories. These were temporary test prerequisites and are not repository changes.",
+    "SMTP, Stripe, registries and scanner engines were faked at their external boundary; no live credentials or production systems were used."
+  ]
+}

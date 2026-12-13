@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -42,6 +43,13 @@ func openCoreDB(t *testing.T) *sql.DB {
 
 func openPostgres(t *testing.T, searchPath string) *sql.DB {
 	t.Helper()
+	return openPostgresKey(t, t.Name(), searchPath)
+}
+
+// openPostgresKey is openPostgres for a fresh database named from key, so one test can
+// hold several.
+func openPostgresKey(t *testing.T, key, searchPath string) *sql.DB {
+	t.Helper()
 	admin, err := OpenPostgres(testAdminDSN, "")
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +58,7 @@ func openPostgres(t *testing.T, searchPath string) *sql.DB {
 	if err := admin.PingContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	name := dbName(t)
+	name := dbNameKey(key)
 	if _, err := admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +95,11 @@ func openPostgresNamed(t *testing.T, name, searchPath string) *sql.DB {
 
 func dbName(t *testing.T) string {
 	t.Helper()
-	sum := sha256.Sum256([]byte(t.Name()))
+	return dbNameKey(t.Name())
+}
+
+func dbNameKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
 	return "t" + hex.EncodeToString(sum[:8])
 }
 
@@ -97,6 +109,7 @@ func applyEmbedded(t *testing.T, db *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ms = append(ms, eventModuleMigration(t)...)
 	if err := Apply(context.Background(), db, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
 		t.Fatal(err)
 	}
@@ -107,13 +120,27 @@ func actor() domain.Principal {
 }
 
 // laterRangeTables are tables outside PRD section 5. Each lives in its task's migration range.
-var laterRangeTables = map[string]bool{"practice_records": true}
+var laterRangeTables = map[string]bool{"practice_records": true, "core_file_share_links": true, "trust_ledger_details": true,
+	"bank_statement_imports": true, "bank_statement_lines": true, "bank_csv_mappings": true, "trust_matches": true,
+	"bank_import_uploads": true, "trust_reconciliation_signoffs": true,
+	"invoice_autopay": true, "invoice_autopay_charges": true, "invoice_autopay_module_calls": true,
+	"invoice_autopay_module_events": true, "invoice_autopay_sync": true, "invoice_autopay_deposits": true,
+	"invoice_autopay_grant_payments": true, "invoice_autopay_transaction_payments": true}
 
 func TestSchemaContract(t *testing.T) {
 	sqlText, err := SchemaSQL()
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, m := range eventModuleMigration(t) {
+		sqlText += "\n" + m.SQL
+	}
+	// Matter intake ships in the late core range, beyond installed batch2 heads.
+	intake, err := os.ReadFile("../core/migrations/1801_matter_intake.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlText += "\n" + string(intake)
 	for _, re := range []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\bjsonb\b`),
 		regexp.MustCompile(`(?i)\bpg_trgm\b`),
@@ -137,6 +164,13 @@ func TestSchemaContract(t *testing.T) {
 	bodies := map[string]string{}
 	for _, m := range regexp.MustCompile(`(?is)create table\s+([a-z_]+)\s*\((.*?)\);`).FindAllStringSubmatch(sqlText, -1) {
 		bodies[m[1]] = m[2]
+	}
+	// Expand-only migrations add columns without changing original CREATE TABLE checksums.
+	for _, m := range regexp.MustCompile(`(?im)^ALTER TABLE\s+(?:core\.)?([a-z_]+)\s+ADD COLUMN\s+([a-z_]+)\s+([^;]+);`).FindAllStringSubmatch(sqlText, -1) {
+		if _, ok := bodies[m[1]]; !ok {
+			t.Fatalf("column added to unknown table %s", m[1])
+		}
+		bodies[m[1]] += "\n  " + m[2] + " " + m[3]
 	}
 	seen := map[string]bool{}
 	for _, rec := range domain.RecordTypes() {
@@ -232,6 +266,56 @@ func TestMigrationRunner(t *testing.T) {
 	}
 	dup := []Migration{{Version: 4, SQL: "SELECT 1"}, {Version: 4, SQL: "SELECT 1"}}
 	if err := Apply(ctx, db, ApplySpec{Owner: CoreOwner, Dialect: "postgres", Migrations: dup}); !errors.Is(err, ErrVersion) {
+		t.Fatal(err)
+	}
+}
+
+func TestMovedMigrationIsNotRunTwice(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	saved := movedMigrations
+	movedMigrations = []movedMigration{{owner: "mod_moved", from: 3, to: 30}, {owner: "mod_moved", from: 4, to: 40}}
+	t.Cleanup(func() { movedMigrations = saved })
+	table := "CREATE TABLE moved_once (id TEXT);\n"
+	old := []Migration{
+		{Version: 3, Name: "0003_moved_once", SQL: table},
+		{Version: 4, Name: "0004_edited", SQL: "SELECT 1;\n"},
+	}
+	renumbered := 0
+	count := func() { renumbered++ }
+	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: old, Renumbered: count}); err != nil {
+		t.Fatal(err)
+	}
+	if renumbered != 0 {
+		t.Fatal("a fresh install was reported as renumbered")
+	}
+	// The renumbered copy would fail if it ran again; the edited one must still run.
+	moved := []Migration{
+		{Version: 30, Name: "0030_moved_once", SQL: table},
+		{Version: 40, Name: "0040_edited", SQL: "CREATE TABLE moved_edited (id TEXT);\n"},
+	}
+	// Undoing the applied versions doesn't put the old number back, so the caller
+	// is told the ledger was renumbered.
+	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: moved, Renumbered: count}); err != nil {
+		t.Fatal(err)
+	}
+	if renumbered != 1 {
+		t.Fatalf("renumbered reported %d times", renumbered)
+	}
+	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: moved, Renumbered: count}); err != nil {
+		t.Fatal(err)
+	}
+	if renumbered != 1 {
+		t.Fatal("a run with nothing left to move was reported as renumbered")
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE owner = 'mod_moved' AND version IN (30, 40)`).Scan(&n); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE owner = 'mod_moved' AND version = 3`).Scan(&n); err != nil || n != 0 {
+		t.Fatal("the carried migration kept its old number", n, err)
+	}
+	if _, err := db.ExecContext(ctx, `SELECT id FROM moved_edited`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -402,7 +486,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -413,11 +497,199 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 2 {
+	if len(want) != 0 || len(ms) != 20 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
 		t.Fatal("unallocated version accepted")
+	}
+}
+
+// The autopay block (2360-2371) ships in internal/db/migrations, so a program or package
+// test that applies db.Embedded() alone, with no billing tables, gets every autopay table,
+// the attention codes 2363 and 2370 add, the one-autopay-per-source-payment index 2366 adds,
+// the event's deposit column 2367 adds, the grant payment table and one-charge-per-payment
+// index 2368 adds, the charge's autopay_changed column 2369 adds, and the
+// one-payment-per-processor-transaction table 2371 adds.
+func TestAutopayMigrationsApplyFromEmbeddedAlone(t *testing.T) {
+	ctx := context.Background()
+	pool := openCoreDB(t)
+	var billing sql.NullString
+	if err := pool.QueryRowContext(ctx, `SELECT to_regclass('core.billing_records')::text`).Scan(&billing); err != nil || billing.Valid {
+		t.Fatalf("billing_records exists without billing's migrations: %v %v", billing, err)
+	}
+	for _, table := range []string{"invoice_autopay", "invoice_autopay_charges", "invoice_autopay_module_calls",
+		"invoice_autopay_module_events", "invoice_autopay_sync", "invoice_autopay_deposits", "invoice_autopay_grant_payments", "invoice_autopay_transaction_payments"} {
+		var got sql.NullString
+		if err := pool.QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "core."+table).Scan(&got); err != nil || !got.Valid {
+			t.Fatalf("core.%s missing after db.Embedded(): %v", table, err)
+		}
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO invoice_autopay (id, matter_id, contact_id, client_user_id, source_charge_id, cap_cents, authorization_text, authorized_at, status, created_at, updated_at)
+		VALUES ('ap', 'm', 'c', 'u', 'src', 100, 'I authorize', now(), 'active', now(), now())`); err != nil {
+		t.Fatal(err)
+	}
+	// 2366: a source payment gives one autopay, stopped or not; rows with none are not limited.
+	const sourced = `INSERT INTO invoice_autopay (id, matter_id, contact_id, client_user_id, source_charge_id, source_payment_id, cap_cents, authorization_text, authorized_at, status, created_at, updated_at)
+		VALUES ($1, 'm', 'c', 'u', 'src', $2, 100, 'I authorize', now(), 'stopped', now(), now())`
+	for _, row := range [][2]string{{"ap-none", ""}, {"ap-paid", "pay"}} {
+		if _, err := pool.ExecContext(ctx, sourced, row[0], row[1]); err != nil {
+			t.Fatal(row, err)
+		}
+	}
+	if _, err := pool.ExecContext(ctx, sourced, "ap-again", "pay"); err == nil || !strings.Contains(err.Error(), "invoice_autopay_source_payment") {
+		t.Fatalf("a second autopay for one source payment: %v", err)
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, scheduled_for, status, attention, created_at, updated_at)
+		VALUES ('ch', 'ap', 'inv', 'm', 'sch', 100, '2026-12-11', 'failed', 'transaction_conflict', now(), now())`); err != nil {
+		t.Fatal(err)
+	}
+	// 2370: a LawPay charge reported paid without a positive amount is flagged amount_unknown.
+	if _, err := pool.ExecContext(ctx, `INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, scheduled_for, status, attention, created_at, updated_at)
+		VALUES ('ch-amount', 'ap', 'inv-amount', 'm', 'sch-amount', 100, '2026-12-11', 'scheduled', 'amount_unknown', now(), now())`); err != nil {
+		t.Fatal(err)
+	}
+	// 2367: a set-aside event names the deposit it recorded; one that recorded none keeps it empty.
+	if _, err := pool.ExecContext(ctx, `INSERT INTO invoice_autopay_module_events (module_id, event_id, event, charge_id, set_aside, received_at, deposit_transaction_id)
+		VALUES ('mod', 'ev', 'plan.occurrence_paid', 'ch', true, now(), 'tx')`); err != nil {
+		t.Fatal(err)
+	}
+	// 2368: a payment is the deposit of at most one charge; charges with none are not limited.
+	const paidCharge = `INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, scheduled_for, status, payment_id, created_at, updated_at)
+		VALUES ($1, 'ap', $1, 'm', $1, 100, '2026-12-11', 'paid', $2, now(), now())`
+	for _, row := range [][2]string{{"ch-none", ""}, {"ch-none-2", ""}, {"ch-paid", "pay"}} {
+		if _, err := pool.ExecContext(ctx, paidCharge, row[0], row[1]); err != nil {
+			t.Fatal(row, err)
+		}
+	}
+	if _, err := pool.ExecContext(ctx, paidCharge, "ch-again", "pay"); err == nil || !strings.Contains(err.Error(), "invoice_autopay_charges_payment") {
+		t.Fatalf("a second charge with one payment: %v", err)
+	}
+	// 2368: an initialization binds one payment, and a payment one initialization.
+	const bound = `INSERT INTO invoice_autopay_grant_payments (initialization_id, payment_id, created_at) VALUES ($1, $2, now())`
+	if _, err := pool.ExecContext(ctx, bound, "init", "pay"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(ctx, bound, "init", "pay-2"); err == nil || !strings.Contains(err.Error(), "invoice_autopay_grant_payments_pkey") {
+		t.Fatalf("a second payment for one initialization: %v", err)
+	}
+	if _, err := pool.ExecContext(ctx, bound, "init-2", "pay"); err == nil || !strings.Contains(err.Error(), "invoice_autopay_grant_payments_payment") {
+		t.Fatalf("a second initialization for one payment: %v", err)
+	}
+	// 2371: a processor transaction is one payment; the same transaction id from another
+	// processor is another transaction.
+	const claimed = `INSERT INTO invoice_autopay_transaction_payments (processor, transaction_id, payment_id, created_at) VALUES ($1, $2, $3, now())`
+	for _, row := range [][3]string{{"mod", "tx", "pay"}, {"mod-2", "tx", "pay-2"}} {
+		if _, err := pool.ExecContext(ctx, claimed, row[0], row[1], row[2]); err != nil {
+			t.Fatal(row, err)
+		}
+	}
+	if _, err := pool.ExecContext(ctx, claimed, "mod", "tx", "pay-3"); err == nil || !strings.Contains(err.Error(), "invoice_autopay_transaction_payments_pkey") {
+		t.Fatalf("a second payment for one processor transaction: %v", err)
+	}
+	// 2369: a charge recorded after its autopay changed is marked; every other keeps false.
+	var changed bool
+	if err := pool.QueryRowContext(ctx, `SELECT autopay_changed FROM invoice_autopay_charges WHERE id = 'ch'`).Scan(&changed); err != nil || changed {
+		t.Fatal(changed, err)
+	}
+	var version int64
+	if err := pool.QueryRowContext(ctx, `INSERT INTO invoice_autopay_sync (invoice_id, created_at, updated_at) VALUES ('inv', now(), now()) RETURNING version`).Scan(&version); err != nil || version < 1 {
+		t.Fatal(version, err)
+	}
+	var n int
+	if err := pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM invoice_autopay_deposits`).Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+}
+
+// TestAutopayTransactionBackfill: a database upgraded from before the processor
+// transaction claims (2371) holds payments, autopay deposits and paid autopay charges with
+// no claim rows. 2371 fills a claim for each transaction they recorded, trusting a deposit
+// first, then a paid charge, then a payment (completed before any other, then the oldest),
+// gives none to a payment with no source or reference.
+func TestAutopayTransactionBackfill(t *testing.T) {
+	ctx := context.Background()
+	plain := openPostgres(t, "")
+	ms, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms = append(ms, eventModuleMigration(t)...)
+	sort.Slice(ms, func(i, j int) bool { return ms[i].Version < ms[j].Version })
+	var before []Migration
+	for _, m := range ms {
+		if m.Version < 2371 {
+			before = append(before, m)
+		}
+	}
+	if err := Apply(ctx, plain, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: before}); err != nil {
+		t.Fatal(err)
+	}
+	pool := openPostgresNamed(t, dbName(t), "core")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	exec(`INSERT INTO practice_areas (id, created_at, updated_at, created_by, name, matter_types, stages, active) VALUES ('pa', 1, 1, 'sys', 'General', '[]', '[]', 1)`)
+	exec(`INSERT INTO contacts (id, created_at, updated_at, created_by, kind, given_name, middle_name, family_name, prefix, suffix, full_name, preferred_name,
+		also_known_as, date_of_birth, date_of_death, ssn_ein_ciphertext, entity_type, formation_state, formation_date, archived, source)
+		VALUES ('c', 1, 1, 'sys', 'person', 'Pat', '', 'Payer', '', '', 'Pat Payer', '', '', '', '', '', '', '', '', 0, 'ui')`)
+	exec(`INSERT INTO users (id, created_at, updated_at, created_by, name, email, roles, active, default_hourly_rate_cents, bar_number, bar_state)
+		VALUES ('u', 1, 1, 'sys', 'Attorney', 'attorney@example.test', '[]', 1, 0, '', '')`)
+	exec(`INSERT INTO matters (id, created_at, updated_at, created_by, number, name, practice_area_id, status, stage, case_number, court, client_position,
+		opened_on, closed_on, close_reason, statute_of_limitations, billing_type, flat_fee_cents, matter_rate_cents, responsible_attorney_id)
+		VALUES ('m', 1, 1, 'sys', '1', 'Matter', 'pa', 'open', '', '', '', '', '', '', '', '', 'hourly', 0, 0, 'u')`)
+	pay := func(id, source, ref, status string) {
+		t.Helper()
+		exec(`INSERT INTO payments (id, created_at, updated_at, created_by, contact_id, matter_id, amount_cents, destination, method, reference_number, status, source)
+			VALUES ($1, 1, 1, 'sys', 'c', 'm', 400, 'trust', 'other', $2, $3, $4)`, id, ref, status, source)
+	}
+	// A plan's installment and a grant's payment, each its transaction's one payment.
+	pay("pay-plan", "mod", "tx-plan", "completed")
+	pay("pay-grant", "mod-2", "tx-grant", "pending")
+	// Two payments with one transaction: the completed one holds it, though it is newer.
+	pay("pay-a-failed", "mod", "tx-dup", "failed")
+	pay("pay-b-completed", "mod", "tx-dup", "completed")
+	// An autopay deposit holds its transaction over an older payment with the same reference.
+	pay("pay-0-stray", "mod", "tx-dep", "completed")
+	pay("pay-dep", "mod", "tx-dep", "completed")
+	exec(`INSERT INTO invoice_autopay_deposits (processor, transaction_id, matter_id, payment_id, created_at) VALUES ('mod', 'tx-dep', 'm', 'pay-dep', now())`)
+	// A paid LawPay charge holds its transaction over an older payment with the same reference.
+	pay("pay-0-other", "lawpay", "tx-charge", "completed")
+	pay("pay-charge", "lawpay", "tx-charge", "completed")
+	exec(`INSERT INTO invoice_autopay (id, matter_id, contact_id, client_user_id, source_charge_id, cap_cents, authorization_text, authorized_at, status, created_at, updated_at)
+		VALUES ('ap', 'm', 'c', 'u', 'src', 100, 'I authorize', now(), 'active', now(), now())`)
+	exec(`INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, scheduled_for, status, lawpay_transaction_id, payment_id, created_at, updated_at)
+		VALUES ('ch', 'ap', 'inv', 'm', 'sch', 400, '2026-12-11', 'paid', 'tx-charge', 'pay-charge', now(), now())`)
+	// No source or no reference: no transaction.
+	pay("pay-manual", "", "1042", "completed")
+	pay("pay-noref", "mod", "", "completed")
+
+	if err := Apply(ctx, plain, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.QueryContext(ctx, `SELECT processor, transaction_id, payment_id FROM invoice_autopay_transaction_payments ORDER BY processor, transaction_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var processor, tx, payment string
+		if err := rows.Scan(&processor, &tx, &payment); err != nil {
+			t.Fatal(err)
+		}
+		got[processor+"/"+tx] = payment
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"mod/tx-plan": "pay-plan", "mod-2/tx-grant": "pay-grant", "mod/tx-dup": "pay-b-completed",
+		"mod/tx-dep": "pay-dep", "lawpay/tx-charge": "pay-charge"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("claims after 2371:\n got %v\nwant %v", got, want)
 	}
 }
 
@@ -740,5 +1012,142 @@ func TestApplyCount(t *testing.T) {
 	n, err = ApplyCount(ctx, db, ApplySpec{Owner: CoreOwner, Dialect: "postgres", Migrations: more})
 	if err == nil || n != 1 {
 		t.Fatalf("partial run applied %d, %v; want 1 and the count_missing error", n, err)
+	}
+}
+
+func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
+	pool := openDB(t)
+	ctx := context.Background()
+	ms, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms = append(ms, eventModuleMigration(t)...)
+	sort.Slice(ms, func(i, j int) bool { return ms[i].Version < ms[j].Version })
+	var versions []int
+	for _, m := range ms {
+		versions = append(versions, m.Version)
+	}
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371}) {
+		t.Fatalf("unexpected migration versions: %v", versions)
+	}
+	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.events (id,created_at,updated_at,created_by,actor_kind,actor_id,action,record_type,record_id,summary,client_visible) VALUES ('historic',1,1,'person','staff','person','synthetic.created','matter','record','Existing actor',0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
+		t.Fatal(err)
+	}
+	var actor, module, summary string
+	if err := pool.QueryRowContext(ctx, `SELECT actor_id,module_id,summary FROM core.events WHERE id='historic'`).Scan(&actor, &module, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if actor != "person" || module != "" || summary != "Existing actor" {
+		t.Fatalf("historical event rewritten: %s %s %s", actor, module, summary)
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.events (id,created_at,updated_at,created_by,actor_kind,actor_id,module_id,action,record_type,record_id,summary,client_visible) VALUES ('delegated',2,2,'person','staff','person','synthetic-module','synthetic.created','matter','record','Delegated actor',0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRowContext(ctx, `SELECT actor_id,module_id FROM core.events WHERE id='delegated'`).Scan(&actor, &module); err != nil || actor != "person" || module != "synthetic-module" {
+		t.Fatalf("new attribution: %s %s %v", actor, module, err)
+	}
+}
+
+// Late core updates are applied after domain migrations in composed installs.
+func eventModuleMigration(t *testing.T) []Migration {
+	t.Helper()
+	const name = "1550_event_module.sql"
+	raw, err := os.ReadFile("../core/migrations/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrations, err := LoadFS(fstest.MapFS{name: {Data: raw}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task, ok := TaskForVersion(migrations[0].Version); !ok || task != "core-update-2d" {
+		t.Fatalf("attribution migration allocation: %s", task)
+	}
+	return migrations
+}
+
+func TestPostgresSettingsCaseExamplesAudit(t *testing.T) {
+	ctx := context.Background()
+	db := openCoreDB(t)
+	if err := ApplyReference(ctx, db, "postgres"); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := settings.New(SettingsStore{DB: db, Dialect: "postgres"}, failAudit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A failure inserting the second durable audit row must roll back both
+	// values and the first audit row, before any external notification.
+	if _, err := db.ExecContext(ctx, `ALTER TABLE audit_log ADD CONSTRAINT refuse_derived_audit CHECK (entity_id <> 'practice.case_number_patterns')`); err != nil {
+		t.Fatal(err)
+	}
+	examples := `["2026-CV-1"]`
+	if _, err := reg.Set(ctx, "practice.case_number_examples", examples, actor()); err == nil {
+		t.Fatal("expected transactional audit failure")
+	}
+	for _, def := range settings.Definitions() {
+		if def.Key == "practice.case_number_examples" || def.Key == "practice.case_number_patterns" {
+			if got, err := reg.Get(ctx, def.Key); err != nil || got != def.Default {
+				t.Fatalf("failed pair changed %s: %q %v", def.Key, got, err)
+			}
+		}
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE entity_id IN ('practice.case_number_examples', 'practice.case_number_patterns')`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("failed pair left audit rows: %d %v", count, err)
+	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE audit_log DROP CONSTRAINT refuse_derived_audit`); err != nil {
+		t.Fatal(err)
+	}
+	// The external auditor fails, but both durable audit rows and values commit.
+	if _, err := reg.Set(ctx, "practice.case_number_examples", examples, actor()); err != nil {
+		t.Fatalf("committed save reported as failed: %v", err)
+	}
+	for _, key := range []string{"practice.case_number_examples", "practice.case_number_patterns"} {
+		value, err := reg.Get(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var audited string
+		if err := db.QueryRowContext(ctx, `SELECT new_value FROM audit_log WHERE entity = 'setting' AND entity_id = $1`, key).Scan(&audited); err != nil || audited != value {
+			t.Fatalf("%s durable audit: %q value: %q error: %v", key, audited, value, err)
+		}
+	}
+}
+
+func TestContactProvenanceMigrationAllocationAndUpgrade(t *testing.T) {
+	for _, version := range []int{2150, 2199} {
+		if task, ok := TaskForVersion(version); !ok || task != "intake-portal-invite" {
+			t.Fatalf("allocation %d %s", version, task)
+		}
+	}
+	ctx := context.Background()
+	pool := openDB(t)
+	migrations, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: migrations[:2]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.contacts (id,created_at,updated_at,created_by,kind,given_name,middle_name,family_name,prefix,suffix,full_name,preferred_name,also_known_as,date_of_birth,date_of_death,ssn_ein_ciphertext,entity_type,formation_state,formation_date,archived,source) VALUES ('historic',1,1,'system','person','','','','','','Historic','','','','','','','','',0,'')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: migrations}); err != nil {
+		t.Fatal(err)
+	}
+	var module, workflow string
+	if err := pool.QueryRowContext(ctx, `SELECT created_module_id,created_workflow_id FROM core.contacts WHERE id='historic'`).Scan(&module, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	if module != "" || workflow != "" {
+		t.Fatal("historic contact was attributed to a workflow")
 	}
 }

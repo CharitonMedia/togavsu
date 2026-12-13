@@ -18,10 +18,15 @@ func decodeYAML(src []byte, out any) error {
 	if err != nil {
 		return err
 	}
+	if _, ok := out.(*Manifest); ok {
+		if err := checkNetworkShape(raw); err != nil {
+			return err
+		}
+	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("%w: %v", ErrYAML, err)
+		return fmt.Errorf("%w: %w", ErrYAML, err)
 	}
 	return nil
 }

@@ -7,7 +7,7 @@
   "test_required_features_have_an_mcp_tool": {"go_owner": "api", "tasks": ["api"], "acceptance": ["AC-002"], "prd": ["7"]},
   "test_mcp_parity_rules": {"go_owner": "api", "tasks": ["api"], "acceptance": ["AC-002"], "prd": ["7"]},
   "test_public_and_authenticated_security": {"go_owner": "api", "tasks": ["api"], "acceptance": ["AC-002"], "prd": ["7"]},
-  "test_mcp_public_bootstrap_tools_need_no_credential": {"go_owner": "api", "tasks": ["api"], "acceptance": ["AC-002"], "prd": ["7"]},
+  "test_mcp_needs_a_credential_as_core_does": {"go_owner": "api", "tasks": ["api"], "acceptance": ["AC-002"], "prd": ["7"]},
   "test_mcp_dispatch_reuses_the_operation_policy": {"go_owner": "multiple", "tasks": ["files", "billing", "modules", "identity"], "acceptance": ["AC-008", "AC-012", "AC-036", "AC-039"], "prd": ["7", "9"]},
   "test_writes_accept_idempotency_keys": {"go_owner": "api", "tasks": ["api"], "acceptance": ["AC-002"], "prd": ["7"]},
   "test_list_operations_use_cursor_pages": {"go_owner": "api", "tasks": ["api"], "acceptance": ["AC-002"], "prd": ["7"]},

@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -16,11 +17,15 @@ const (
 	backupMagic       = "TOGAVBK1"
 	backupVersion     = byte(1)
 	backupChunkSize   = 1 << 20
-	kdfIterations     = 200_000
 	minKDFIterations  = 10_000
 	maxKDFIterations  = 5_000_000
 	backupHeaderBytes = 8 + 1 + 4 + 16 + 4
 )
+
+// kdfIterations is the PBKDF2 work new archives and field keys record. It is a
+// variable only so tests that time other work can lower it to minKDFIterations;
+// Decrypt reads the count from each archive and refuses one below the minimum.
+var kdfIterations = 200_000
 
 // Encrypt writes an AES-256-GCM archive. The passphrase is stretched with
 // PBKDF2-HMAC-SHA256. Chunks stay under backupChunkSize so a database dump
@@ -45,7 +50,7 @@ func Encrypt(dst io.Writer, src io.Reader, passphrase string) error {
 	header = append(header, backupMagic...)
 	header = append(header, backupVersion)
 	var iter [4]byte
-	binary.BigEndian.PutUint32(iter[:], kdfIterations)
+	binary.BigEndian.PutUint32(iter[:], uint32(kdfIterations))
 	header = append(header, iter[:]...)
 	header = append(header, salt...)
 	header = append(header, prefix...)
@@ -201,4 +206,67 @@ func sha256Hex(r io.Reader) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+const fieldKeyKDF = "pbkdf2-sha256"
+
+func fieldKeyAD(id string) []byte {
+	return []byte("togavsu-backup/field-key/v1:" + id)
+}
+
+// sealFieldKey seals the firm's field key for the archive id with its own salt,
+// so the key never sits in the plaintext workspace an archive is built in.
+func sealFieldKey(passphrase, id string, key []byte) (*ManifestFieldKey, error) {
+	if passphrase == "" {
+		return nil, ErrPassphraseRequired
+	}
+	if len(key) != 32 {
+		return nil, errors.New("field key must be 32 bytes")
+	}
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	aead, err := newAEAD(passphrase, salt, kdfIterations)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return &ManifestFieldKey{
+		KDF:        fieldKeyKDF,
+		Iterations: kdfIterations,
+		Salt:       base64.StdEncoding.EncodeToString(salt),
+		Sealed:     base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, key, fieldKeyAD(id))),
+	}, nil
+}
+
+// openFieldKey reverses sealFieldKey. Anything that does not open to 32 bytes
+// with this passphrase and id is ErrArchive.
+func openFieldKey(passphrase, id string, m *ManifestFieldKey) ([]byte, error) {
+	if m.KDF != fieldKeyKDF || m.Iterations < minKDFIterations || m.Iterations > maxKDFIterations {
+		return nil, ErrArchive
+	}
+	salt, err := base64.StdEncoding.DecodeString(m.Salt)
+	if err != nil || len(salt) < 16 {
+		return nil, ErrArchive
+	}
+	raw, err := base64.StdEncoding.DecodeString(m.Sealed)
+	if err != nil {
+		return nil, ErrArchive
+	}
+	aead, err := newAEAD(passphrase, salt, m.Iterations)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) < aead.NonceSize()+aead.Overhead() {
+		return nil, ErrArchive
+	}
+	key, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], fieldKeyAD(id))
+	if err != nil || len(key) != 32 {
+		return nil, ErrArchive
+	}
+	return key, nil
 }

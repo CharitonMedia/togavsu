@@ -1,0 +1,7 @@
+{{define "result.html"}}{{with .Data}}
+<section class="card result">
+  <h2>{{.Heading}}</h2>
+  {{range .Lines}}<p>{{.}}</p>{{end}}
+  <ul class="links">{{range .Links}}<li><a href="{{.Href}}">{{.Label}}</a></li>{{end}}</ul>
+</section>
+{{end}}{{end}}

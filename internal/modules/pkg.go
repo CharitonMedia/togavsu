@@ -42,6 +42,13 @@ type limitFacts struct {
 	FileMode            int64 `json:"file_mode"`
 	AESKeyBytes         int   `json:"aes_key_bytes"`
 	IdemKeyChars        int   `json:"idempotency_key_max_chars"`
+	// WaitCheckMillis is how often the core looks for a module statement that waits on
+	// the core's transaction for the same change (Schemas.watched).
+	WaitCheckMillis int64 `json:"wait_check_millis"`
+	// CarryWaitCheckMillis is how often a starting core looks again for a bring-back that
+	// is still writing (WaitCarryOver).
+	CarryWaitCheckMillis int64 `json:"carry_wait_check_millis"`
+	BusyRetryMillis      int64 `json:"supervisor_busy_retry_millis"`
 }
 
 var limits = sync.OnceValue(func() limitFacts {
@@ -63,7 +70,7 @@ type Package struct {
 // Signer is the key a verified package was signed with.
 type Signer struct {
 	KeyID  string
-	Source string // "local" or "marketplace": where the key is published
+	Source string // "local", "marketplace" or "builtin": where the key is trusted
 	Name   string
 }
 

@@ -14,7 +14,7 @@ Patrick approved splitting the core release on 2026-11-13 (control PR #50):
 - [acceptance-evidence.json](acceptance-evidence.json): each of the 52 PRD 12 criteria, the executable checks that prove it, and any gap no check proves yet. Two release gates sit beside them.
 - [INSTALL.md](INSTALL.md): the firm's install and operations guide (Docker Desktop install, first-run, updates, backups, restore, removal).
 - [simplification-audit.md](simplification-audit.md): the whole-repository simplification review before the release tag.
-- [license/](license/): the LICENSE and LICENSE-SUMMARY.md drafts from PRD 3, for the integration lead to place at the repository root.
+- [LICENSE](../../LICENSE): the license for Togavsu. [License summary](../../LICENSE-SUMMARY.md) explains its terms.
 - The report is [docs/build/reports/release.json](../build/reports/release.json).
 
 ## How acceptance is decided
@@ -48,9 +48,10 @@ A few criteria have a part no runner can check, such as AC-041's "opens in Word 
 - `record`: a note under docs/release/evidence/ with the command, its integer exit code and its output, for the passing run and the failure paths;
 - `artifact`: the file the manual check ran on, committed beside the note, and its `sha256`;
 - `tested_revision`: the full commit SHA the artifact came from;
-- `watch`: the paths whose change makes the evidence stale.
+- `watch`: the paths whose change makes the evidence stale;
+- optionally `reproduced_by`: one of the criterion's own checks that makes the artifact again at HEAD and fails unless it is the same file the manual check ran on.
 
-The runner refuses an entry missing any of these. It passes the criterion only while the evidence holds at HEAD: the record and artifact are tracked at HEAD under docs/release/evidence/, the artifact as committed has that SHA-256, `tested_revision` is an ancestor of HEAD, and `git diff` shows no change under `watch` since then. Otherwise the criterion is pending with the reason, and the manual check must be repeated. AC-041's record is [evidence/AC-041-word.md](evidence/AC-041-word.md), run with `scripts/release/word-check.ps1`.
+The runner refuses an entry missing any of the first five, or one whose `reproduced_by` is not among the criterion's checks. It passes the criterion only while the evidence holds at HEAD: the record and artifact are tracked at HEAD under docs/release/evidence/, the artifact as committed has that SHA-256, `tested_revision` is an ancestor of HEAD, and `git diff` shows no change under `watch` since then, or, when something under `watch` did change, the `reproduced_by` check passed in the same run. Then HEAD makes the file the manual check ran on, so its verdict still holds, and the results note which watched files changed. Otherwise the criterion is pending with the reason, and the manual check must be repeated. AC-041's record is [evidence/AC-041-word.md](evidence/AC-041-word.md), run with `scripts/release/word-check.ps1`; its reproduction check is `word-evidence` (`scripts/ci/test-word-evidence.sh`).
 
 ## Release gates
 
@@ -59,7 +60,7 @@ The gates are decided only by the full run (release-final and main). The first t
 
 | Gate | Check | Passes when |
 | --- | --- | --- |
-| signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, `cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true` accepts `ghcr.io/charitonmedia/togavsu-core:<tag>` and `togavsu-supervisor:<tag>`, and the supervisor image ships that same key at `/usr/share/togavsu/cosign.pub`. |
+| signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, all 18 release images (core, supervisor, the Laya category model `togavsu-laya` and the 15 modules) and 15 signed module packages verify against the committed keys and `modules.json`, the supervisor ships that same cosign key at `/usr/share/togavsu/cosign.pub`, the core release's `togavsu-setup-skill.zip` contains `togavsu-setup/SKILL.md`, and its `togavsu-install-<tag>.zip` holds `togavsu/compose.yaml`, every `./deploy` file that compose.yaml mounts and both release public keys. |
 | docker-desktop | `scripts/release/desktop-install.sh` | It runs on Docker Desktop (Windows or macOS) and a clean install of the tested revision passes the first-run checks. It refuses any other engine. |
 | product-suites | the Core, API contract, QA harness, Supervisor, Backup integration, UI QC and Compose first-run scripts | Every product CI suite passes at the tested revision, not only the checks a criterion names. |
 
@@ -72,19 +73,137 @@ Patrick decided on 2026-11-12:
 - The release private key is kept off GitHub, on the integration lead's machine. No repository secret holds it, ever, and no workflow signs.
 - The release public key is committed at [deploy/release/cosign.pub](../../deploy/release/cosign.pub). The supervisor image copies it to `/usr/share/togavsu/cosign.pub`, and compose.yaml points `COSIGN_KEY` there, so no install creates or edits a key file.
 - Release signatures are not written to the public transparency log. compose.yaml therefore defaults `COSIGN_VERIFY_FLAGS` to `--insecure-ignore-tlog=true`. The supervisor still runs `cosign verify --key` against the release key before every update; nothing skips the signature check (`TestUpdate*` in internal/supervisor, `tests/update/load.sh`).
-- The release workflow, [.github/workflows/release.yml](../../.github/workflows/release.yml) (control PR #61), passes actionlint 1.7.7. On a `v*` tag, or a manual run with `operation=publish`, it builds `deploy/core.Dockerfile` and `Dockerfile` at the tag, pushes `ghcr.io/charitonmedia/togavsu-core:<tag>` and `togavsu-supervisor:<tag>`, and records both digests in the job summary and in a `digests.json` asset on a draft release for the tag. It never signs and holds no private key.
+- The release workflow, [.github/workflows/release.yml](../../.github/workflows/release.yml) (control PR #61), passes actionlint 1.7.7. On a `v*` tag, or a manual run with `operation=publish`, it builds `deploy/core.Dockerfile`, `Dockerfile` and `deploy/laya` (Doc Tender's Laya category model, for the processor) at the tag, pushes `ghcr.io/charitonmedia/togavsu-core:<tag>`, `togavsu-supervisor:<tag>` and `togavsu-laya:<tag>`, and records all three digests in the job summary and in a `digests.json` asset on a draft release for the tag. Before any image is pushed, [scripts/release/fetch-laya-model.sh](../../scripts/release/fetch-laya-model.sh) downloads the Laya model files from the `laya-model-v4` draft release into `deploy/laya/model/`, checks each against `deploy/release/laya-model.sha256` and copies those hashes to `deploy/laya/model.sha256` for the Dockerfile's own check; a missing or changed file, or a listed file the image may not ship, stops the release there. The same draft gets the pinned `compose.yaml`, `togavsu-setup-skill.zip` and `togavsu-install-<tag>.zip`, and its notes open with the alpha notice, say which key signs the images (the release key) and which signs the module packages (the module key), and name the install zip. It never signs and holds no private key.
 - Its second job runs only when dispatched by hand with `operation=attach-signature`. It takes one image digest plus a base64 signature and a base64 payload made off GitHub. It runs [scripts/release/attach-signature.sh](../../scripts/release/attach-signature.sh), which refuses unless the digest is one of that tag's recorded images, the payload names that digest, and the signature verifies over the payload with `deploy/release/cosign.pub`. Only then does it run `cosign attach signature` with `GITHUB_TOKEN` (`packages: write`) and verify the image. `scripts/ci/test-release-attach.sh` checks every refusal and the good path against a local registry with throwaway keys; `scripts/ci/update-load.sh` runs it.
 
-## Cutting the release
+## Cutting the alpha release
 
-This is release-final's work, not the release candidate's. These steps need the integration lead and credentials no lane has:
+Use the accepted core revision on the signing machine, Render-1. Both private keys
+(the Cosign release key and the one Chariton Media module key) live there, and the
+module key's only other copy is its encrypted backup on the NLF925. Prerequisites: Bash, Python 3,
+`jq`, `tar`, `gh`, cosign v2.4.1, Docker and `togavsu-module` on PATH (build with
+`go build -o /path/on/PATH/togavsu-module ./cmd/togavsu-module`). Private keys stay off GitHub.
 
-1. Land the release workflow and the Product CI tag run through a reviewed control PR (done: control PR #61).
-2. Tag the revision on which `sh scripts/ci/full-acceptance.sh` exits 0, except for the two gates below, and push the tag. The workflow publishes both images and `digests.json`. The tag push also starts Product CI on the tag; its Full acceptance run fails there by design, because nothing is signed yet, so it is not release evidence and not a regression.
-3. Off GitHub, for each recorded digest: `cosign generate ghcr.io/charitonmedia/<image>@<digest> > payload.json`, then `cosign sign-blob --key <release key> --tlog-upload=false payload.json`. Dispatch the workflow with `operation=attach-signature`, the tag, the digest, the base64 signature and `base64 -w0 payload.json`.
-4. Run `sh scripts/release/verify-release.sh` at the tag; it passes only when both images verify and the supervisor image ships the committed key. Then re-run Product CI's Full acceptance job on the tag; this run, after the signatures are attached, is the signed-release gate's CI evidence.
-5. Run `sh scripts/release/desktop-install.sh` on a clean Windows machine and a clean Mac with Docker Desktop, and attach the output to the release.
-6. Publish the draft release.
+1. Confirm the `laya-model-v4` draft release on CharitonMedia/togavsu holds the Laya model
+   files and that `deploy/release/laya-model.sha256` at the tag lists their hashes. The
+   hashes file is `sha256sum` output with paths relative to the model folder, one
+   `<sha256>  ./<path>` line per file: `./model.safetensors`, `./rl_agent_config.json`,
+   `./checkpoint_meta.json`, `./encoder/config.json`, `./tokenizer/tokenizer.json`,
+   `./tokenizer/tokenizer_config.json` and, if it ships, `./question.json`; no other file
+   is accepted. Each release asset is named for its path with `/` written as `__`
+   (`./encoder/config.json` is the asset `encoder__config.json`).
+   Tag and push core as `v<semver>` (candidate: `v1.0.0-alpha.1.rc.1`). Tag each module
+   as `v<manifest version>` or `v<manifest version>-rc.N`. Write a tags file containing
+   one `<id> <tag>` line per ID in `deploy/release/modules.txt`, using the tagged versions.
+2. Wait for all 16 repositories' `release.yml` publish runs. Each draft release must
+   have `digests.json` (core's records `togavsu-core`, `togavsu-supervisor` and
+   `togavsu-laya`); core also has pinned `compose.yaml`, `togavsu-setup-skill.zip`
+   and `togavsu-install-<tag>.zip`.
+   Core, migrate and supervisor images in the release compose use
+   `ghcr.io/charitonmedia/togavsu-<image>:<tag>@sha256:<digest>`; the tag stays visible
+   while the digest pins the image. Use a new tag for a rebuild.
+   The publish job runs `bash scripts/release/package-skill.sh <tag> <out.zip>` from
+   the repository root. It uses `git archive` on `skills/togavsu-setup` at that tag
+   with the `togavsu-setup/` ZIP prefix, and fails if `SKILL.md` is missing there.
+   It then runs `bash scripts/release/package-install.sh <tag> <release compose.yaml> <out.zip>`,
+   which zips the release compose.yaml with every `./deploy` file it mounts, read from the
+   tag, plus both release public keys, under the `togavsu/` prefix. That zip is what
+   [INSTALL.md](INSTALL.md) step 1 downloads.
+3. Sign, attach, package, upload and verify from the signing machine:
+
+   ```bash
+   core_tag=v1.0.0-alpha.1.rc.1
+   bash scripts/release/sign-release.sh "$core_tag" /path/to/module-tags.txt
+   ```
+
+   It signs all 18 image digests (the three core release images and the 15 modules)
+   and watches every attach-signature run. Reruns skip verified images and
+   byte-identical assets; different existing package or index bytes are refused.
+   Each module release receives `<id>.signed.json` (for example,
+   `documents.signed.json`). Core's `modules.json` records that filename as `package`
+   and its `https://github.com/CharitonMedia/togavsu-<id>/releases/download/<tag>/<id>.signed.json`
+   download URL as `package_url`, alongside the version, image digest and package hash.
+4. Advance the candidate update index, then watch the dispatched run:
+
+   ```bash
+   gh workflow run release.yml --repo CharitonMedia/togavsu --ref "$core_tag" \
+     -f operation=publish-index -f "tag=$core_tag" -f channel=candidate
+   gh run watch <run-id> --repo CharitonMedia/togavsu --exit-status
+   ```
+
+   For public alpha, repeat tag/publish/sign with its final core tag and use
+   `channel=public`. An older index version is refused unless its digest is unchanged.
+5. Run `TOGAVSU_RELEASE_TAG="$core_tag" bash scripts/release/verify-release.sh`:
+   all 18 images, 15 package signatures/hashes (each package attached to the core release and its module release) and packaged image digests must verify,
+   the supervisor must ship the committed cosign key, and the core release must hold
+   `togavsu-setup-skill.zip` with `togavsu-setup/SKILL.md` and `togavsu-install-<tag>.zip`
+   with `togavsu/compose.yaml`, every `./deploy` file it mounts and both release keys
+   (checked with Python's `zipfile`, without `unzip`). Rerun full acceptance on the
+   tag, collect clean Windows/Mac Docker Desktop evidence, then publish the drafts.
+6. For v1.0.0-alpha.1, publish only on Patrick's yes (REL-13). Mark the core release
+   as a prerelease and keep the notes the publish job wrote: they open with
+   [alpha-notice.md](alpha-notice.md), Patrick's Dec 5, 2026 early alpha notice, say the
+   images and packages are signed, and tell installers to download
+   `togavsu-install-<tag>.zip`. Keep every asset above: signatures, digests, the 15
+   `<id>.signed.json` packages, `modules.json`, the pinned `compose.yaml`,
+   `togavsu-setup-skill.zip` and `togavsu-install-<tag>.zip`:
+
+   ```bash
+   gh release edit v1.0.0-alpha.1 --repo CharitonMedia/togavsu --prerelease --draft=false
+   ```
+
+   If the notes must change, edit them in place and keep the alpha notice and the
+   install zip instruction.
+
+Defaults: `RELEASE_KEY=~/.local/share/togavsu-release/cosign.key`,
+`MODULE_KEY=~/.local/share/togavsu-release/module.seed`, `TOGAVSU_MODULE_BIN=togavsu-module`,
+`GH=gh`, `ORG=CharitonMedia`, `REGISTRY=ghcr.io/charitonmedia`. Use `COSIGN_PASSWORD` or
+cosign's prompt; passwords are never saved. Optional `WORKDIR` must be a new temporary
+directory and is removed on exit. Verification defaults to `deploy/release/cosign.pub`
+and `deploy/release/module-key.pub`; local tests can override `RELEASE_PUBLIC_KEY`,
+`MODULE_PUBLIC_KEY`, `COSIGN_BIN`, `DOCKER` and `COSIGN_REGISTRY_FLAGS`. The verifier also
+supports `TOGAVSU_RELEASE_REGISTRY` and defaults to the exact HEAD tag.
+
+Offline tests: `sh scripts/ci/test-sign-release.sh` and
+`sh scripts/ci/test-release-workflows.sh` (synthetic in-repo sources in
+`scripts/ci/testdata/release-modules`; set `MODULES_DIR` to override; the signing test also
+covers the Laya model fetch with synthetic model files) and `sh scripts/ci/test-package-skill.sh` (a temporary
+Git repository with a synthetic skill tree). Bash release entry points and release
+tests re-exec Bash when invoked through `sh`. On a Docker machine:
+`LAYA_MODEL_DIR=/path/to/laya-model MODULES_DIR=/path/to/module-repositories bash scripts/release/local-dry-run.sh`
+(or pass the module directory as its sole argument). `LAYA_MODEL_DIR` holds the Laya model
+files laid out as `deploy/release/laya-model.sha256` lists them; the dry run serves them as
+local `laya-model-v4` assets and fetches and checks them the way the release workflow does.
+It builds all 18 images, signs/verifies and reruns
+using a temporary loopback registry, throwaway keys and local release directories;
+GitHub release calls are replaced with local file operations. Containers use the
+`zz-alpha-dry` prefix; the registry and temporary directory are removed on exit. Without
+Docker it prints a skip. Image builds still need their normal source/base-image dependencies.
+If `skills/togavsu-setup` exists in the worktree, the dry run packages it from HEAD.
+Otherwise only the dry run sets `TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK=1` and prints an explicit
+skip. Verification requires the skill by default; that flag is refused without
+`LOCAL_RELEASES_DIR` and must never be set for a published release.
+
+The Release checks workflow runs these tests plus compose rendering, setup skill packaging,
+and real Docker signature attachment on pull requests and pushes to batch2 and main.
+
+### Built-in module key administration
+
+The Chariton Media module key is trusted on fresh installs and upgrades by default.
+Admin > Modules > Trusted signing keys offers Remove, then Restore while removed.
+Removal persists across restarts and upgrades. Both changes are audited; the built-in
+name and public key cannot be edited. A same-key local row remains independently
+trusted and removable, as do keys the admin adds.
+
+API clients can list/get `/api/v1/trusted-signing-keys` to find the built-in row
+(`built_in: true`, `removed` reflects its state), DELETE its id to remove trust, and
+restore it with `POST /api/v1/trusted-signing-keys/{key_id}/restore`
+(`restoreTrustedKey`, 200 with the restored row). POSTing the fixed `name` and
+`public_key_pem` to the collection also restores it. Remove writes the
+`signing_key.removed` core event and restore writes `signing_key.restored`; adding,
+editing and removing local keys write `signing_key.added`, `.updated` and `.removed`.
+PATCH of the built-in row is forbidden. Marketplace-published keys and local keys remain
+independent sources of trust.
 
 ## Proposed CI change
 

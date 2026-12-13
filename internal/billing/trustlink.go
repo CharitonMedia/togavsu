@@ -75,7 +75,8 @@ func (l *TrustLink) Post(ctx context.Context, p domain.Principal, in TrustPostin
 	}
 	joined := l.joined(ctx)
 	res, err := l.Svc.Post(ctx, p, trust.PostInput{TrustAccountID: in.AccountID, ClientID: in.ClientID, MatterID: in.MatterID,
-		EntryType: in.EntryType, AmountCents: int64(in.AmountCents), Method: in.Method, Description: desc}, "")
+		EntryType: in.EntryType, AmountCents: int64(in.AmountCents), Method: in.Method, Description: desc, CheckNumber: in.CheckNumber,
+		SetAside: in.SetAside}, "")
 	if err != nil {
 		return TrustPosted{}, err
 	}
@@ -117,6 +118,29 @@ func (l *TrustLink) RequestReplenishment(ctx context.Context, p domain.Principal
 	ev := trust.PostResult{Events: []trust.Event{{Name: "trust.replenishment_requested", RecordID: r.ID, MatterID: r.MatterID}}}
 	return TrustPosted{EntryID: r.ID, Result: r, Pending: joined, Effects: ev}, nil
 }
+
+// Replenishment returns one replenishment request (CORE-23).
+func (l *TrustLink) Replenishment(ctx context.Context, p domain.Principal, id domain.ID) (TrustReplenishment, error) {
+	r, err := l.Svc.Replenishment(ctx, p, id)
+	if err != nil {
+		return TrustReplenishment{}, err
+	}
+	return TrustReplenishment{ID: r.ID, MatterID: r.MatterID, ClientID: r.ClientID, Status: r.Status}, nil
+}
+
+// SatisfyReplenishment marks an active request satisfied (CORE-23).
+func (l *TrustLink) SatisfyReplenishment(ctx context.Context, p domain.Principal, id domain.ID) (TrustPosted, error) {
+	joined := l.joined(ctx)
+	r, err := l.Svc.SatisfyReplenishment(ctx, p, id)
+	if err != nil {
+		return TrustPosted{}, err
+	}
+	ev := trust.PostResult{Events: []trust.Event{{Name: "trust.replenishment_satisfied", RecordID: r.ID, MatterID: r.MatterID}}}
+	return TrustPosted{EntryID: r.ID, Result: r, Pending: joined, Effects: ev}, nil
+}
+
+// Lock takes trust's write lock in billing's transaction.
+func (l *TrustLink) Lock(ctx context.Context) error { return l.Svc.Lock(ctx) }
 
 // Reversal finds the ledger entry that reverses entry on the matter, reading the matter's
 // ledger as the system.
@@ -199,5 +223,41 @@ func (l *TrustLink) Committed(ctx context.Context, posted ...TrustPosted) {
 	}
 	if len(results) > 0 {
 		l.Svc.Committed(ctx, results...)
+	}
+}
+
+// TrustAccount is one trust account for the Apply flat fee picker.
+type TrustAccount struct {
+	ID       domain.ID
+	Name     string
+	LastFour string
+}
+
+// TrustAccounts lists the firm's active trust accounts. TrustLink has it; a Trust seam
+// without it leaves the worklist on the account that holds the client's funds.
+type TrustAccounts interface {
+	Accounts(ctx context.Context, p domain.Principal) ([]TrustAccount, error)
+}
+
+var _ TrustAccounts = (*TrustLink)(nil)
+
+// Accounts lists the active trust accounts p may read, every page of them.
+func (l *TrustLink) Accounts(ctx context.Context, p domain.Principal) ([]TrustAccount, error) {
+	active := true
+	var out []TrustAccount
+	var limit int // no limit asks for the firm's page size setting
+	cursor := ""
+	for {
+		page, err := l.Svc.Accounts(ctx, p, &active, cursor, limit)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range page.Items {
+			out = append(out, TrustAccount{ID: a.ID, Name: a.Name, LastFour: a.LastFour})
+		}
+		if page.NextCursor == "" || page.NextCursor == cursor {
+			return out, nil
+		}
+		cursor = page.NextCursor
 	}
 }

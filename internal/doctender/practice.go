@@ -9,9 +9,19 @@ import (
 
 // PracticeMatters reads matters, their primary client and parties from the practice
 // store, for naming tokens and matter matching. It does no access checks: Doc Tender
-// reads files through the files service, which applies walls and roles.
+// reads files through the files service, which applies walls and roles. Svc, when set,
+// lists the matters a reviewer can pick, walls checked by practice.
 type PracticeMatters struct {
 	Store practice.Store
+	Svc   *practice.Service
+}
+
+// MatterLists implements MatterLister.
+func (m PracticeMatters) MatterLists(ctx context.Context, p domain.Principal) (practice.MatterLists, error) {
+	if m.Svc == nil {
+		return practice.MatterLists{}, domain.NotFound("matter list")
+	}
+	return m.Svc.PickerMatters(ctx, p)
 }
 
 // Matter implements Matters.

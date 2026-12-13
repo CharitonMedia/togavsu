@@ -35,14 +35,16 @@ func userPrincipal(u domain.User) (domain.Principal, bool) {
 // due date until the due date passes, and only while the deadline is open. When
 // several offsets are already due (a deadline entered late), one reminder goes out
 // for the nearest offset and the earlier offsets are marked sent.
-// An event reminder fires from firm-local midnight calendar.event_reminder_days
-// before the event's date until the event ends. Rescheduling re-arms it.
+// An event reminder fires from firm-local midnight N days before the event's date
+// until the event ends, for each attendee's own lead times from My settings, or
+// calendar.event_reminder_days when they set none. Several due at once send one, for
+// the nearest. Rescheduling re-arms it.
 //
 // ponytail: ceiling: called by the core job runner; there is no Postgres job queue
-// row per reminder yet, and the user's own lead time from My settings and the
-// notification preferences grid are not consulted (firm defaults only, in-app plus
-// email). Upgrade path: enqueue per-reminder jobs and read notification_preferences.
-// Trigger: the notifications task ships notification_preferences and the job queue.
+// row per reminder yet, and the notification preferences grid is not consulted
+// (in-app plus email). Upgrade path: enqueue per-reminder jobs and read
+// notification_preferences. Trigger: the notifications task ships
+// notification_preferences and the job queue.
 func (s *Service) RunReminders(ctx context.Context) (ReminderRun, error) {
 	var run ReminderRun
 	var errs []error
@@ -96,7 +98,7 @@ func (s *Service) RunReminders(ctx context.Context) (ReminderRun, error) {
 		}
 	}
 
-	lead, err := s.settingInt(ctx, settingEventOffset)
+	firmLead, err := s.settingInt(ctx, settingEventOffset)
 	if err != nil {
 		errs = append(errs, err)
 		return run, errors.Join(errs...)
@@ -113,11 +115,23 @@ func (s *Service) RunReminders(ctx context.Context) (ReminderRun, error) {
 		if !now.Before(over) {
 			continue
 		}
-		fireAt := dayStart(addDays(localDate(e.Start(), loc), -lead), loc)
-		if now.Before(fireAt) {
-			continue
-		}
 		for _, user := range e.Attendees {
+			leads, err := s.eventLeads(ctx, user, firmLead)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("reminder for event %s: user %s: %w", e.ID, user, err))
+				continue
+			}
+			var lead int
+			due := false
+			for _, l := range leads {
+				fireAt := dayStart(addDays(localDate(e.Start(), loc), -l), loc)
+				if !now.Before(fireAt) && (!due || l < lead) {
+					lead, due = l, true
+				}
+			}
+			if !due {
+				continue
+			}
 			key := fmt.Sprintf("event:%s:%d:%d:%s", e.ID, e.StartsAt, lead, user)
 			when := e.Start().In(loc).Format("Monday, January 2, 2006 at 3:04 PM MST")
 			if e.AllDay {
@@ -130,6 +144,18 @@ func (s *Service) RunReminders(ctx context.Context) (ReminderRun, error) {
 		}
 	}
 	return run, errors.Join(errs...)
+}
+
+// eventLeads is user's own event reminder lead times, or the firm's one lead time.
+func (s *Service) eventLeads(ctx context.Context, user domain.ID, firm int) ([]int, error) {
+	if s.d.Leads == nil {
+		return []int{firm}, nil
+	}
+	days, ok, err := s.d.Leads.EventReminderDays(ctx, user)
+	if err != nil || !ok {
+		return []int{firm}, err
+	}
+	return days, nil
 }
 
 func deadlineKey(d Deadline, off int) string {

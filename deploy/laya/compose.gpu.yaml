@@ -1,0 +1,26 @@
+# Runs the category model, and its retraining, on an NVIDIA graphics card. Needs the
+# NVIDIA Container Toolkit on Linux, or Docker Desktop with WSL 2 GPU support on
+# Windows. Use it beside the main file:
+#   docker compose -f compose.yaml -f deploy/laya/compose.gpu.yaml up -d --build laya
+services:
+  laya:
+    build:
+      args:
+        TORCH_INDEX: https://download.pytorch.org/whl/cu124
+    environment:
+      LAYA_DEVICE: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+  laya-train:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

@@ -6,7 +6,10 @@ A criterion passes only when it has at least one check, every one of its checks 
 and it lists no gap. A criterion with operator evidence (a manual check no runner can make,
 recorded in the repository) passes only while that evidence still holds at HEAD: its record
 and artifact exist, the artifact has the recorded SHA-256, the recorded revision is an
-ancestor of HEAD, and nothing under its watched paths has changed since that revision. A go test check passes only when each test its -run pattern names
+ancestor of HEAD, and nothing under its watched paths has changed since that revision, or, when
+the entry names a reproduction check (reproduced_by), that check passed in this run: it shows the
+tested revision makes the same artifact the manual check ran on, so the manual verdict still holds
+for it. A go test check passes only when each test its -run pattern names
 printed "--- PASS" and none was skipped, so a pattern that matches nothing never passes.
 The full run passes only when all 52 criteria pass and every release gate's check passed.
 The exit code is 0 only then; anything not executed or not proven is pending, never pass.
@@ -57,7 +60,11 @@ def load():
             if ch not in ev["checks"]:
                 problems.append(cid + " names unknown check " + ch)
         if "operator_evidence" in c:
-            problems += [cid + " operator_evidence: " + p for p in operator_shape(c["operator_evidence"])]
+            oe = c["operator_evidence"]
+            problems += [cid + " operator_evidence: " + p for p in operator_shape(oe)]
+            rb = oe.get("reproduced_by") if isinstance(oe, dict) else None
+            if rb is not None and rb not in c.get("checks", []):
+                problems.append(cid + " operator_evidence: reproduced_by must be one of its own checks")
     for gid, g in ev["release_gates"].items():
         if not g.get("checks"):
             problems.append("gate " + gid + " has no check")
@@ -68,6 +75,7 @@ def load():
 
 
 OPERATOR_KEYS = ("record", "artifact", "sha256", "tested_revision", "watch")
+OPERATOR_OPTIONAL = ("reproduced_by",)
 EVIDENCE_DIR = "docs/release/evidence/"
 
 
@@ -76,7 +84,9 @@ def operator_shape(oe):
     if not isinstance(oe, dict):
         return ["must be an object"]
     out = ["missing " + k for k in OPERATOR_KEYS if k not in oe]
-    out += ["unknown key " + k for k in oe if k not in OPERATOR_KEYS]
+    out += ["unknown key " + k for k in oe if k not in OPERATOR_KEYS + OPERATOR_OPTIONAL]
+    if "reproduced_by" in oe and (not isinstance(oe["reproduced_by"], str) or not oe["reproduced_by"]):
+        out.append("reproduced_by must name a check")
     if not re.fullmatch(r"[0-9a-f]{64}", str(oe.get("sha256", ""))):
         out.append("sha256 must be 64 lowercase hex digits")
     if not re.fullmatch(r"[0-9a-f]{40}", str(oe.get("tested_revision", ""))):
@@ -91,8 +101,11 @@ def operator_shape(oe):
     return out
 
 
-def operator_reasons(oe):
-    """Why operator evidence does not hold at HEAD; empty when it does. Anything unproven is a reason."""
+def operator_reasons(oe, results=None, notes=None):
+    """Why operator evidence does not hold at HEAD; empty when it does. Anything unproven is a reason.
+
+    A change under the watched paths makes the evidence stale unless the entry's reproduction
+    check (reproduced_by) passed in this run, showing HEAD still makes the artifact that was checked."""
     why = []
     for k in ("record", "artifact"):
         # Only what HEAD records counts: an untracked or ignored local file proves nothing.
@@ -114,6 +127,15 @@ def operator_reasons(oe):
         why.append("could not compare the watched paths with " + rev)
     elif changed.stdout.strip():
         files = changed.stdout.split()
+        rb = oe.get("reproduced_by")
+        r = (results or {}).get(rb) if rb else None
+        if r is not None and r.get("status") == "pass":
+            if notes is not None:
+                notes.append(", ".join(files[:5]) + (" and more" if len(files) > 5 else "") + " changed since "
+                             + rev[:12] + "; the manual verdict holds because " + rb + " reproduced the artifact")
+            return why
+        if rb:
+            why.append("reproduction check " + rb + " did not pass (" + (r["status"] if r else "not run") + ")")
         why.append("operator evidence is stale: " + ", ".join(files[:5]) + (" and more" if len(files) > 5 else "")
                    + " changed since " + rev[:12] + "; repeat the manual check and update the record")
     return why
@@ -243,9 +265,12 @@ def main():
             elif r["status"] != "pass":
                 why.append(ch + " " + r["status"])
         why += ["gap: " + g for g in c.get("gaps", [])]
+        notes = []
         if "operator_evidence" in c:
-            why += operator_reasons(c["operator_evidence"])
+            why += operator_reasons(c["operator_evidence"], results, notes)
         decided[cid] = {"status": "pass" if not why else "pending", "checks": c["checks"], "reasons": why}
+        if notes:
+            decided[cid]["notes"] = notes
         (passed if not why else pending).append(cid)
     gates = {}
     for g in want_gates:

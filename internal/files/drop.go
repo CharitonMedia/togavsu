@@ -260,8 +260,8 @@ func (s *Service) removeTaken(ctx context.Context, backend domain.ID, p string, 
 	if merr != nil || !first {
 		return
 	}
-	detail := fmt.Sprintf("the drop folder took %s as file %s but could not remove it from the share: %v. "+
-		"It will not be taken again; delete it from the drop folder by hand or give Togavsu delete rights there.", p, take.FileID, err)
+	detail := fmt.Sprintf("The drop folder took %s in as file %s but could not remove it from the share: %v. "+
+		"Togavsu won't take it in again. Delete it from the drop folder yourself, or give Togavsu permission to delete files there.", p, take.FileID, err)
 	emailed := false
 	if s.mail != nil {
 		emailed = s.mail.MailAdmins(ctx, "Togavsu storage alert: a dropped file could not be removed", detail) == nil

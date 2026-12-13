@@ -22,7 +22,9 @@ func TestAC008InvoiceLifecycle(t *testing.T) {
 	// 3 increments of 6 min at the attorney's 250.00/h = 75.00; 7 at 333.33/h = 233.33 (233.331).
 	t1 := f.logTime(f.attorney, m.ID, "2026-06-01", 3, nil)
 	t2 := f.logTime(f.staff, m.ID, "2026-06-03", 7, cents(333_33))
+	restore := markupOn(f.svc)       // this firm marks up expenses
 	ex := f.expense(m.ID, 10_01, 15) // 11.5115 rounds to 11.51
+	restore()
 	if t1.RateCents != 250_00 || t1.IncrementMinutes != 6 {
 		t.Fatalf("default rate or increment: %+v", t1)
 	}
@@ -66,6 +68,9 @@ func TestAC008InvoiceLifecycle(t *testing.T) {
 	if msg.To[0] != "cora@example.test" || len(msg.Attachments) != 1 || !bytes.HasPrefix(msg.Attachments[0].Data, []byte("%PDF-")) ||
 		!bytes.Contains(msg.Attachments[0].Data, []byte(inv.Number)) {
 		t.Fatalf("mail: %+v", msg.To)
+	}
+	if want := "invoice " + inv.Number + " for $" + sent.TotalCents.String(); !strings.HasSuffix(msg.Subject, want) {
+		t.Fatalf("subject %q, want suffix %q", msg.Subject, want)
 	}
 
 	// Partial payment, then the rest: paid. Overpayment is refused.
@@ -176,7 +181,7 @@ func TestSendFailuresWriteNothing(t *testing.T) {
 	}
 	before = f.snapshot()
 	f.svc.d.Mail = nil
-	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.attorney, id, "email")), domain.CodeConflict)
+	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.attorney, id, "email")), domain.CodeMailNotConfigured)
 	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.attorney, id, "fax")), domain.CodeValidation)
 	if f.snapshot() != before {
 		t.Fatal("a failed send wrote rows")
@@ -328,7 +333,8 @@ func TestAC004AccountantReadOnly(t *testing.T) {
 func mustErr2[A, B any](_ A, _ B, err error) error { return err }
 func mustErr3[A, B any](_ A, _ B, err error) error { return err }
 
-// Matter walls hide billing everywhere: lists, gets, reports, worklist and drafting.
+// Matter walls hide billing everywhere: lists, gets, reports, worklist and drafting. No wall
+// keeps out a signed-in admin.
 func TestWallHidesBilling(t *testing.T) {
 	f := newFx(t)
 	open, _ := f.matter("Open matter", "hourly", 0, 0)
@@ -342,7 +348,7 @@ func TestWallHidesBilling(t *testing.T) {
 	if err := f.ps.SetWall(f.ctx, f.admin, secret.ID, []domain.ID{f.attorney.UserID}); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []domain.Principal{f.staff, f.admin, f.accountant} {
+	for _, p := range []domain.Principal{f.staff, f.accountant} {
 		rows, err := f.svc.TimeEntries(f.ctx, p, TimeFilter{})
 		if err != nil {
 			t.Fatal(err)
@@ -373,13 +379,31 @@ func TestWallHidesBilling(t *testing.T) {
 		wantCode(t, mustErr(f.svc.UnbilledReport(f.ctx, p, ReportFilter{MatterID: secret.ID})), domain.CodeNotFound)
 	}
 	wantCode(t, mustErr(f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{MatterIDs: []domain.ID{open.ID, secret.ID}})), domain.CodeNotFound)
-	ranged, err := f.svc.DraftInvoices(f.ctx, f.admin, DraftRequest{FromDate: "2026-01-01", ToDate: "2026-12-31"})
+	ranged, err := f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{FromDate: "2026-01-01", ToDate: "2026-12-31"})
 	if err != nil || len(ranged) != 1 || ranged[0].MatterID != open.ID {
 		t.Fatalf("range draft: %v %+v", err, ranged)
 	}
 	wantCode(t, mustErr(f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{ContactID: client, MatterID: secret.ID, AmountCents: 1, Destination: DestOperating, Method: "cash"})), domain.CodeNotFound)
 	if _, err := f.svc.Invoice(f.ctx, f.attorney, invs[0].ID); err != nil {
 		t.Fatal("the attorney on the wall lost access")
+	}
+	// The admin, not on the wall, still sees the walled matter's billing.
+	if _, err := f.svc.TimeEntry(f.ctx, f.admin, hidden.ID); err != nil {
+		t.Fatalf("admin off the wall lost the time entry: %v", err)
+	}
+	if _, err := f.svc.Invoice(f.ctx, f.admin, invs[0].ID); err != nil {
+		t.Fatalf("admin off the wall lost the invoice: %v", err)
+	}
+	if _, err := f.svc.UnbilledReport(f.ctx, f.admin, ReportFilter{MatterID: secret.ID}); err != nil {
+		t.Fatalf("admin off the wall lost the report: %v", err)
+	}
+	seen := false
+	rows, _ := f.svc.TimeEntries(f.ctx, f.admin, TimeFilter{})
+	for _, r := range rows {
+		seen = seen || r.MatterID == secret.ID
+	}
+	if !seen {
+		t.Fatal("admin off the wall lost the time list row")
 	}
 }
 
@@ -724,6 +748,24 @@ func TestInvoiceNumberFormat(t *testing.T) {
 	}
 	if n, _ := f.svc.nextNumber(f.ctx, "2027-01-02"); n != "INV-2027-0001" {
 		t.Fatal(n)
+	}
+}
+
+// TestNextNumberSkipsImportedTaken: default invoice_number_start=0 must not reuse an
+// imported historical number, and importing alone must not advance the sequence (IMP-01).
+func TestNextNumberSkipsImportedTaken(t *testing.T) {
+	f := newFx(t)
+	f.st.Put(f.ctx, kindInvoice, string(f.id()), Invoice{Invoice: domain.Invoice{Number: "INV-2026-0007"}, Imported: true})
+	n, err := f.svc.nextNumber(f.ctx, "2026-06-15")
+	if err != nil || n != "INV-2026-0001" {
+		t.Fatalf("import alone must leave sequence at 0001, got %s (%v)", n, err)
+	}
+	for _, num := range []string{"INV-2026-0001", "INV-2026-0002", "INV-2026-0003", "INV-2026-0004", "INV-2026-0005", "INV-2026-0006"} {
+		f.st.Put(f.ctx, kindInvoice, string(f.id()), Invoice{Invoice: domain.Invoice{Number: num}})
+	}
+	n, err = f.svc.nextNumber(f.ctx, "2026-06-15")
+	if err != nil || n != "INV-2026-0008" {
+		t.Fatalf("must skip taken imported 0007, got %s (%v)", n, err)
 	}
 }
 

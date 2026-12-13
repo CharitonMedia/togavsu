@@ -2,6 +2,7 @@ package modules
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -98,29 +99,38 @@ const aiWriterRole = "togavsu_ai_log_writer"
 // installAILog makes the AI call log append-only for the role that writes module calls:
 // insert and select, no update, delete or truncate (docs/architecture/contracts.md).
 func (s *Service) installAILog(ctx context.Context) error {
+	return installAILogRole(ctx, s.d.DB, aiWriterRole)
+}
+
+// installAILogRole is installAILog with the writer role named, so a test can race it
+// against a role no other database on the server shares.
+func installAILogRole(ctx context.Context, sqlDB *sql.DB, role string) error {
 	// A sealed log (db.SealLedgers) is owned by db.LedgerOwner, which already gave the
 	// writer role SELECT and INSERT; the application role only joins the writer.
-	owns, err := db.OwnsTable(ctx, s.d.DB, "ai_call_log")
+	owns, err := db.OwnsTable(ctx, sqlDB, "ai_call_log")
 	if err != nil {
 		return err
 	}
 	stmts := []string{
 		`DO $body$ BEGIN
-		  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + aiWriterRole + `') THEN
-		    CREATE ROLE ` + aiWriterRole + ` NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
+		  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + role + `') THEN
+		    CREATE ROLE ` + role + ` NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
 		  END IF;
+		-- The role is shared by every database on the server, so a second start or test
+		-- package can create it between the check and the CREATE; it exists either way.
+		EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 		END $body$`,
-		`GRANT ` + aiWriterRole + ` TO CURRENT_USER`,
+		`GRANT ` + role + ` TO CURRENT_USER`,
 	}
 	if owns {
 		stmts = append(stmts,
-			`GRANT USAGE ON SCHEMA core TO `+aiWriterRole,
-			`GRANT SELECT, INSERT ON TABLE core.ai_call_log TO `+aiWriterRole,
-			`REVOKE UPDATE, DELETE, TRUNCATE, TRIGGER ON TABLE core.ai_call_log FROM `+aiWriterRole,
+			`GRANT USAGE ON SCHEMA core TO `+role,
+			`GRANT SELECT, INSERT ON TABLE core.ai_call_log TO `+role,
+			`REVOKE UPDATE, DELETE, TRUNCATE, TRIGGER ON TABLE core.ai_call_log FROM `+role,
 			`REVOKE UPDATE, DELETE, TRUNCATE ON TABLE core.ai_call_log FROM PUBLIC`)
 	}
 	for _, st := range stmts {
-		if _, err := s.d.DB.ExecContext(ctx, st); err != nil {
+		if _, err := sqlDB.ExecContext(ctx, st); err != nil {
 			return err
 		}
 	}
@@ -181,6 +191,7 @@ func (s *Service) CallAI(ctx context.Context, p domain.Principal, scopes []strin
 	default:
 		return AICall{}, domain.Forbidden("AI calls are for staff and modules")
 	}
+	moduleOwn := p.ModuleID != "" && p.UserID.IsZero()
 	var matter domain.ID
 	if in.MatterID != nil && !in.MatterID.IsZero() {
 		matter = *in.MatterID
@@ -190,6 +201,14 @@ func (s *Service) CallAI(ctx context.Context, p domain.Principal, scopes []strin
 		}
 		if !dec.Allow {
 			return AICall{}, domain.NotFound("matter")
+		}
+	} else if moduleOwn && s.mailMatchingCheck != nil {
+		cred := TaskAuth(ctx)
+		if cred == "" {
+			return AICall{}, domain.Forbidden("a mail matching grant is required")
+		}
+		if err := s.mailMatchingCheck(ctx, p, cred); err != nil {
+			return AICall{}, err
 		}
 	}
 	prompt, system, err := aiPrompt(in.Input)

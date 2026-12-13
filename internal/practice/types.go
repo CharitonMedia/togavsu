@@ -10,10 +10,11 @@ const (
 	KindPerson       = "person"
 	KindOrganization = "organization"
 
-	StatusProspect = "prospect"
-	StatusOpen     = "open"
-	StatusOnHold   = "on_hold"
-	StatusClosed   = "closed"
+	StatusProspect     = "prospect"
+	StatusOpen         = "open"
+	StatusOnHold       = "on_hold"
+	StatusClosed       = "closed"
+	StatusConflictNoGo = "conflict_no_go"
 
 	BillingFlat        = "flat"
 	BillingHourly      = "hourly"
@@ -40,6 +41,7 @@ const (
 
 	WarnUnpaidInvoice = "unpaid_invoice"
 	WarnNonzeroTrust  = "nonzero_trust"
+	WarnActivePlan    = "active_payment_plan"
 
 	MarkerProBono   = "Pro bono"
 	MarkerZeroFee   = "Zero fee"
@@ -194,6 +196,10 @@ type ContactInput struct {
 
 // MatterInput creates or edits the editable matter fields.
 type MatterInput struct {
+	IntakeDOB             **string
+	OpposingParty         **string
+	SituationBrief        **string
+	IntakeFlags           []string
 	Name                  string
 	PracticeAreaID        domain.ID
 	Status                string
@@ -263,6 +269,7 @@ type ConflictInput struct {
 
 // Hit is one scored conflict match.
 type Hit struct {
+	NoGo              *NoGoResult `json:"no_go,omitempty"`
 	ID                domain.ID
 	MatchedRecordType string
 	MatchedID         domain.ID
@@ -279,6 +286,7 @@ type ConflictRun struct {
 	MatterID  domain.ID
 	CreatedAt time.Time
 	CreatedBy domain.ID
+	Names     []string
 	Hits      []Hit
 }
 
@@ -302,6 +310,8 @@ type HistoryRow struct {
 
 // TimelineEntry is one case-timeline row.
 type TimelineEntry struct {
+	ModuleID      string
+	CreatedBy     domain.ID
 	ID            domain.ID
 	At            time.Time
 	ActorKind     string
@@ -372,9 +382,10 @@ type AgingRow struct {
 
 // PartyLine is a party shown with the contact's name.
 type PartyLine struct {
-	Role    string
-	Name    string
-	Primary bool
+	ContactID domain.ID
+	Role      string
+	Name      string
+	Primary   bool
 }
 
 // Glance is the matter At a Glance card.

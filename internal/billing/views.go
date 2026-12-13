@@ -78,15 +78,18 @@ func expenseView(e Expense) expenseJSON {
 
 type timerJSON struct {
 	metaJSON
-	MatterID           domain.ID `json:"matter_id"`
-	UserID             domain.ID `json:"user_id"`
-	StartedAt          string    `json:"started_at"`
-	AccumulatedSeconds int64     `json:"accumulated_seconds"`
-	Status             string    `json:"status"`
+	MatterID           *domain.ID `json:"matter_id"`
+	UserID             domain.ID  `json:"user_id"`
+	StartedAt          string     `json:"started_at"`
+	AccumulatedSeconds int64      `json:"accumulated_seconds"`
+	Status             string     `json:"status"`
+	Description        string     `json:"description"`
+	ActivityTypeID     *domain.ID `json:"activity_type_id"`
 }
 
 func timerView(t Timer) timerJSON {
-	return timerJSON{metaOf(t.Meta), t.MatterID, t.UserID, ts(t.StartedAt), t.AccumulatedSeconds, t.Status()}
+	return timerJSON{metaOf(t.Meta), idOrNil(t.MatterID), t.UserID, ts(t.StartedAt), t.AccumulatedSeconds, t.Status(),
+		t.Description, idOrNil(domain.ID(t.ActivityType))}
 }
 
 type stoppedJSON struct {
@@ -118,73 +121,92 @@ func linesView(lines []Line) []lineJSON {
 
 type invoiceJSON struct {
 	metaJSON
-	MatterID         domain.ID  `json:"matter_id"`
-	Number           string     `json:"number"`
-	IssuedOn         string     `json:"issued_on"`
-	Status           string     `json:"status"`
-	Lines            []lineJSON `json:"lines"`
-	SubtotalCents    int64      `json:"subtotal_cents"`
-	AdjustmentCents  int64      `json:"adjustment_cents"`
-	AdjustmentReason string     `json:"adjustment_reason"`
-	InterestCents    int64      `json:"interest_cents"`
-	TotalCents       int64      `json:"total_cents"`
-	AmountPaidCents  int64      `json:"amount_paid_cents"`
-	BalanceDueCents  int64      `json:"balance_due_cents"`
-	WriteOffCents    int64      `json:"write_off_cents"`
-	WriteOffReason   string     `json:"write_off_reason"`
-	VoidReason       string     `json:"void_reason"`
-	DisputeStatus    string     `json:"dispute_status"`
-	DisputeNotes     string     `json:"dispute_notes"`
-	SentAt           *string    `json:"sent_at"`
-	PaidAt           *string    `json:"paid_at"`
-	ClientMessage    string     `json:"client_message"`
-	InternalNotes    string     `json:"internal_notes"`
+	MatterID                  domain.ID  `json:"matter_id"`
+	Number                    string     `json:"number"`
+	IssuedOn                  string     `json:"issued_on"`
+	Status                    string     `json:"status"`
+	Lines                     []lineJSON `json:"lines"`
+	SubtotalCents             int64      `json:"subtotal_cents"`
+	AdjustmentCents           int64      `json:"adjustment_cents"`
+	AdjustmentReason          string     `json:"adjustment_reason"`
+	InterestCents             int64      `json:"interest_cents"`
+	TotalCents                int64      `json:"total_cents"`
+	AmountPaidCents           int64      `json:"amount_paid_cents"`
+	BalanceDueCents           int64      `json:"balance_due_cents"`
+	WriteOffCents             int64      `json:"write_off_cents"`
+	WriteOffReason            string     `json:"write_off_reason"`
+	VoidReason                string     `json:"void_reason"`
+	DisputeStatus             string     `json:"dispute_status"`
+	DisputeNotes              string     `json:"dispute_notes"`
+	SentAt                    *string    `json:"sent_at"`
+	PaidAt                    *string    `json:"paid_at"`
+	ClientMessage             string     `json:"client_message"`
+	InternalNotes             string     `json:"internal_notes"`
+	Imported                  bool       `json:"imported,omitempty"`
+	ImportSource              string     `json:"import_source,omitempty"`
+	ExternalRef               string     `json:"external_ref,omitempty"`
+	DocumentOfRecordFileID    *domain.ID `json:"document_of_record_file_id,omitempty"`
+	DocumentOfRecordVersionID *domain.ID `json:"document_of_record_version_id,omitempty"`
 }
 
 // invoiceClientJSON is the client allowlist (InvoiceClient). Nothing else reaches a client.
 type invoiceClientJSON struct {
-	ID              domain.ID  `json:"id"`
-	MatterID        domain.ID  `json:"matter_id"`
-	Number          string     `json:"number"`
-	IssuedOn        string     `json:"issued_on"`
-	Status          string     `json:"status"`
-	Lines           []lineJSON `json:"lines"`
-	SubtotalCents   int64      `json:"subtotal_cents"`
-	AdjustmentCents int64      `json:"adjustment_cents"`
-	InterestCents   int64      `json:"interest_cents"`
-	TotalCents      int64      `json:"total_cents"`
-	AmountPaidCents int64      `json:"amount_paid_cents"`
-	BalanceDueCents int64      `json:"balance_due_cents"`
-	SentAt          *string    `json:"sent_at"`
-	PaidAt          *string    `json:"paid_at"`
-	ClientMessage   string     `json:"client_message"`
+	ID                        domain.ID  `json:"id"`
+	MatterID                  domain.ID  `json:"matter_id"`
+	Number                    string     `json:"number"`
+	IssuedOn                  string     `json:"issued_on"`
+	Status                    string     `json:"status"`
+	Lines                     []lineJSON `json:"lines"`
+	SubtotalCents             int64      `json:"subtotal_cents"`
+	AdjustmentCents           int64      `json:"adjustment_cents"`
+	InterestCents             int64      `json:"interest_cents"`
+	TotalCents                int64      `json:"total_cents"`
+	AmountPaidCents           int64      `json:"amount_paid_cents"`
+	BalanceDueCents           int64      `json:"balance_due_cents"`
+	SentAt                    *string    `json:"sent_at"`
+	PaidAt                    *string    `json:"paid_at"`
+	ClientMessage             string     `json:"client_message"`
+	Imported                  bool       `json:"imported,omitempty"`
+	DocumentOfRecordFileID    *domain.ID `json:"document_of_record_file_id,omitempty"`
+	DocumentOfRecordVersionID *domain.ID `json:"document_of_record_version_id,omitempty"`
 }
 
 func invoiceView(i Invoice, client bool) any {
+	dor := idOrNil(i.DocumentOfRecordFileID)
 	if client {
 		return invoiceClientJSON{i.ID, i.MatterID, i.Number, i.IssuedOn, i.Status, linesView(i.Lines), int64(i.SubtotalCents),
 			int64(i.AdjustmentCents), int64(i.InterestCents), int64(i.TotalCents), int64(i.AmountPaidCents),
-			int64(i.BalanceDueCents), microOrNil(i.SentAt), microOrNil(i.PaidAt), i.ClientMessage}
+			int64(i.BalanceDueCents), microOrNil(i.SentAt), microOrNil(i.PaidAt), i.ClientMessage, i.Imported, dor, idOrNil(i.DocumentOfRecordVersionID)}
 	}
 	return invoiceJSON{metaOf(i.Meta), i.MatterID, i.Number, i.IssuedOn, i.Status, linesView(i.Lines), int64(i.SubtotalCents),
 		int64(i.AdjustmentCents), i.AdjustmentReason, int64(i.InterestCents), int64(i.TotalCents), int64(i.AmountPaidCents),
 		int64(i.BalanceDueCents), int64(i.WriteOffCents), i.WriteOffReason, i.VoidReason, i.DisputeStatus, i.DisputeNotes,
-		microOrNil(i.SentAt), microOrNil(i.PaidAt), i.ClientMessage, i.InternalNotes}
+		microOrNil(i.SentAt), microOrNil(i.PaidAt), i.ClientMessage, i.InternalNotes, i.Imported, i.ImportSource, i.ExternalRef, dor, idOrNil(i.DocumentOfRecordVersionID)}
 }
 
 type paymentJSON struct {
+	FeeType   string `json:"fee_type,omitempty"`
+	IsProBono bool   `json:"is_pro_bono,omitempty"`
 	metaJSON
-	ContactID       domain.ID  `json:"contact_id"`
-	MatterID        domain.ID  `json:"matter_id"`
-	AmountCents     int64      `json:"amount_cents"`
-	Destination     string     `json:"destination"`
-	Method          string     `json:"method"`
-	ReferenceNumber string     `json:"reference_number"`
-	Status          string     `json:"status"`
-	InvoiceID       *domain.ID `json:"invoice_id"`
-	TrustAccountID  *domain.ID `json:"trust_account_id"`
-	TrustEntryID    *domain.ID `json:"trust_entry_id"`
-	Source          string     `json:"source"`
+	ContactID              domain.ID  `json:"contact_id"`
+	MatterID               *domain.ID `json:"matter_id"`
+	AmountCents            int64      `json:"amount_cents"`
+	Destination            string     `json:"destination"`
+	Method                 string     `json:"method"`
+	ReferenceNumber        string     `json:"reference_number"`
+	Status                 string     `json:"status"`
+	InvoiceID              *domain.ID `json:"invoice_id"`
+	TrustAccountID         *domain.ID `json:"trust_account_id"`
+	TrustEntryID           *domain.ID `json:"trust_entry_id"`
+	Source                 string     `json:"source"`
+	RefundedCents          int64      `json:"refunded_cents"`
+	RefundState            string     `json:"refund_state"`
+	ReplenishmentRequestID *domain.ID `json:"replenishment_request_id"`
+	Imported               bool       `json:"imported,omitempty"`
+	// A payment plan's charge names its plan and, when it paid operating, how it was applied.
+	PlanID           *domain.ID        `json:"payment_plan_id,omitempty"`
+	PlanApplications []PlanApplication `json:"plan_applications,omitempty"`
+	UnappliedCents   int64             `json:"unapplied_cents,omitempty"`
 }
 
 func paymentView(p Payment) paymentJSON {
@@ -192,8 +214,14 @@ func paymentView(p Payment) paymentJSON {
 	if p.Destination != DestTrust {
 		acct = ""
 	}
-	return paymentJSON{metaOf(p.Meta), p.ContactID, p.MatterID, int64(p.AmountCents), p.Destination, p.Method, p.ReferenceNumber,
-		p.Status, idOrNil(p.InvoiceID), idOrNil(acct), idOrNil(p.TrustEntryID), p.Source}
+	state := p.RefundState
+	if state == "" {
+		state = RefundNone
+	}
+	return paymentJSON{p.FeeType, p.IsProBono, metaOf(p.Meta), p.ContactID, idOrNil(p.MatterID), int64(p.AmountCents), p.Destination, p.Method, p.ReferenceNumber,
+		p.Status, idOrNil(p.InvoiceID), idOrNil(acct), idOrNil(p.TrustEntryID), p.Source,
+		int64(p.RefundedCents), state, idOrNil(p.ReplenishmentRequestID), p.Imported,
+		idOrNil(p.PlanID), p.PlanApplications, int64(p.UnappliedCents)}
 }
 
 type feeItemJSON struct {
@@ -217,6 +245,20 @@ type typeJSON struct {
 
 func typeView(t NamedType) typeJSON { return typeJSON{metaOf(t.Meta), t.Name, t.Active} }
 
+// expenseTypeJSON adds the type's own markup percent; null means the firm default.
+type expenseTypeJSON struct {
+	typeJSON
+	MarkupPercent *int `json:"markup_percent"`
+}
+
+// typeViewOf is the view for activity types, or for expense types when expense is true.
+func typeViewOf(expense bool) func(NamedType) any {
+	if expense {
+		return func(t NamedType) any { return expenseTypeJSON{typeView(t), t.MarkupPercent} }
+	}
+	return func(t NamedType) any { return typeView(t) }
+}
+
 type auditJSON struct {
 	ID         domain.ID  `json:"id"`
 	At         string     `json:"at"`
@@ -235,8 +277,11 @@ type auditJSON struct {
 
 func auditView(a domain.AuditEntry) auditJSON {
 	kind := "update"
-	if a.Field == "create" {
+	switch a.Field {
+	case "create":
 		kind = "create"
+	case "delete":
+		kind = "delete"
 	}
 	actorKind := "staff"
 	switch a.Source {
@@ -290,19 +335,21 @@ func worklistView(w Worklist) map[string]any {
 
 type feeAgreementJSON struct {
 	metaJSON
-	MatterID     domain.ID  `json:"matter_id"`
-	FeeType      string     `json:"fee_type"`
-	AmountCents  *int64     `json:"amount_cents"`
-	Services     string     `json:"services_description"`
-	Status       string     `json:"status"`
-	SignedOn     *string    `json:"signed_on"`
-	VoidReason   string     `json:"void_reason"`
-	SignedFileID *domain.ID `json:"signed_file_id"`
+	MatterID          domain.ID  `json:"matter_id"`
+	FeeType           string     `json:"fee_type"`
+	AmountCents       *int64     `json:"amount_cents"`
+	Services          string     `json:"services_description"`
+	Status            string     `json:"status"`
+	SignedOn          *string    `json:"signed_on"`
+	VoidReason        string     `json:"void_reason"`
+	SignedFileID      *domain.ID `json:"signed_file_id"`
+	SignatureModuleID string     `json:"signature_module_id,omitempty"`
 }
 
 func feeAgreementView(f FeeAgreement) feeAgreementJSON {
 	out := feeAgreementJSON{metaJSON: metaOf(f.Meta), MatterID: f.MatterID, FeeType: f.FeeType, Services: f.Services,
-		Status: f.Status, VoidReason: f.VoidReason, SignedFileID: idOrNil(f.SignedFileID)}
+		Status: f.Status, VoidReason: f.VoidReason, SignedFileID: idOrNil(f.SignedFileID),
+		SignatureModuleID: f.SignatureModuleID}
 	if f.AmountCents != nil {
 		v := int64(*f.AmountCents)
 		out.AmountCents = &v

@@ -9,27 +9,48 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
+// nullableIntake distinguishes an omitted field from an explicit JSON null.
+type nullableIntake struct {
+	value   *string
+	present bool
+}
+
+func (n *nullableIntake) UnmarshalJSON(raw []byte) error {
+	n.present = true
+	return json.Unmarshal(raw, &n.value)
+}
+func (n nullableIntake) patch() **string {
+	if !n.present {
+		return nil
+	}
+	return &n.value
+}
+
 type matterWrite struct {
-	Name                  *string     `json:"name"`
-	PracticeAreaID        *domain.ID  `json:"practice_area_id"`
-	Status                *string     `json:"status"`
-	Stage                 *string     `json:"stage"`
-	CaseNumber            *string     `json:"case_number"`
-	Court                 *string     `json:"court"`
-	CountyID              *domain.ID  `json:"county_id"`
-	ClientPosition        *string     `json:"client_position"`
-	OpenedOn              *string     `json:"opened_on"`
-	StatuteOfLimitations  *string     `json:"statute_of_limitations_on"`
-	BillingType           *string     `json:"billing_type"`
-	FlatFeeCents          *int64      `json:"flat_fee_cents"`
-	MatterRateCents       *int64      `json:"matter_rate_cents"`
-	ResponsibleAttorneyID *domain.ID  `json:"responsible_attorney_user_id"`
-	AssignedStaffUserIDs  []domain.ID `json:"assigned_staff_user_ids"`
-	ReferralSourceID      *domain.ID  `json:"referral_source_id"`
+	IntakeDOB             nullableIntake `json:"intake_dob"`
+	OpposingParty         nullableIntake `json:"opposing_party"`
+	SituationBrief        nullableIntake `json:"situation_brief"`
+	IntakeFlags           []string       `json:"intake_flags"`
+	Name                  *string        `json:"name"`
+	PracticeAreaID        *domain.ID     `json:"practice_area_id"`
+	Status                *string        `json:"status"`
+	Stage                 *string        `json:"stage"`
+	CaseNumber            *string        `json:"case_number"`
+	Court                 *string        `json:"court"`
+	CountyID              *domain.ID     `json:"county_id"`
+	ClientPosition        *string        `json:"client_position"`
+	OpenedOn              *string        `json:"opened_on"`
+	StatuteOfLimitations  *string        `json:"statute_of_limitations_on"`
+	BillingType           *string        `json:"billing_type"`
+	FlatFeeCents          *int64         `json:"flat_fee_cents"`
+	MatterRateCents       *int64         `json:"matter_rate_cents"`
+	ResponsibleAttorneyID *domain.ID     `json:"responsible_attorney_user_id"`
+	AssignedStaffUserIDs  []domain.ID    `json:"assigned_staff_user_ids"`
+	ReferralSourceID      *domain.ID     `json:"referral_source_id"`
 }
 
 func (w matterWrite) input() MatterInput {
-	in := MatterInput{}
+	in := MatterInput{IntakeDOB: w.IntakeDOB.patch(), OpposingParty: w.OpposingParty.patch(), SituationBrief: w.SituationBrief.patch(), IntakeFlags: w.IntakeFlags}
 	if w.Name != nil {
 		in.Name = *w.Name
 	}
@@ -85,6 +106,7 @@ func (w matterWrite) input() MatterInput {
 
 func (w matterWrite) patch() MatterPatch {
 	patch := MatterPatch{
+		IntakeDOB: w.IntakeDOB.patch(), OpposingParty: w.OpposingParty.patch(), SituationBrief: w.SituationBrief.patch(), IntakeFlags: w.IntakeFlags,
 		Name: w.Name, PracticeAreaID: w.PracticeAreaID, Status: w.Status, Stage: w.Stage,
 		CaseNumber: w.CaseNumber, Court: w.Court, CountyID: w.CountyID, ClientPosition: w.ClientPosition,
 		OpenedOn: w.OpenedOn, StatuteOfLimitations: w.StatuteOfLimitations, BillingType: w.BillingType,
@@ -110,6 +132,7 @@ func (w matterWrite) patch() MatterPatch {
 
 type contactWrite struct {
 	Kind             *string  `json:"kind"`
+	Prefix           *string  `json:"prefix"`
 	GivenName        *string  `json:"given_name"`
 	MiddleName       *string  `json:"middle_name"`
 	FamilyName       *string  `json:"family_name"`
@@ -173,12 +196,15 @@ func (w contactWrite) input() ContactInput {
 	if w.Source != nil {
 		in.Source = *w.Source
 	}
+	if w.Prefix != nil {
+		in.Prefix = *w.Prefix
+	}
 	return in
 }
 
 func (w contactWrite) patch() ContactPatch {
 	patch := ContactPatch{
-		Kind: w.Kind, GivenName: w.GivenName, MiddleName: w.MiddleName, FamilyName: w.FamilyName,
+		Kind: w.Kind, Prefix: w.Prefix, GivenName: w.GivenName, MiddleName: w.MiddleName, FamilyName: w.FamilyName,
 		Suffix: w.Suffix, FullName: w.OrganizationName, PreferredName: w.PreferredName,
 		DateOfBirth: w.DateOfBirth, DateOfDeath: w.DateOfDeath, SSNEIN: w.Identifier,
 		EntityType: w.EntityType, FormationState: w.FormationState, FormationDate: w.FormationDate, Source: w.Source,
@@ -348,7 +374,7 @@ func contactDoc(row domain.Contact, fields []ShownField) map[string]any {
 	}
 	return map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
-		"kind": row.Kind, "given_name": row.GivenName, "middle_name": row.MiddleName, "family_name": row.FamilyName,
+		"kind": row.Kind, "prefix": row.Prefix, "given_name": row.GivenName, "middle_name": row.MiddleName, "family_name": row.FamilyName,
 		"suffix": row.Suffix, "organization_name": org, "full_name": row.FullName, "preferred_name": row.PreferredName,
 		"also_known_as": splitAKA(row.AlsoKnownAs), "date_of_birth": row.DateOfBirth, "date_of_death": row.DateOfDeath,
 		"identifier": identifier, "entity_type": row.EntityType, "formation_state": row.FormationState,
@@ -484,6 +510,13 @@ func fieldDoc(row FieldDef) map[string]any {
 	}
 }
 
+func areaReadDoc(p domain.Principal, row domain.PracticeArea, publicStep bool) map[string]any {
+	if p.ModuleID != "" && (p.UserID.IsZero() || publicStep) {
+		return map[string]any{"id": row.ID, "name": row.Name, "active": row.Active}
+	}
+	return areaDoc(row)
+}
+
 func areaDoc(row domain.PracticeArea) map[string]any {
 	var stages []string
 	_ = json.Unmarshal([]byte(row.Stages), &stages)
@@ -514,21 +547,25 @@ func checkDoc(run ConflictRun) map[string]any {
 		if hit.Reason != "" {
 			reason = hit.Reason
 		}
-		hits = append(hits, map[string]any{
+		doc := map[string]any{
 			"id": hit.ID, "matched_record_type": hit.MatchedRecordType, "matched_id": hit.MatchedID,
 			"score": hit.Score, "name": hit.Name, "decision": decision, "reason": reason,
-		})
+		}
+		if hit.NoGo != nil {
+			doc["no_go"] = hit.NoGo
+		}
+		hits = append(hits, doc)
 	}
 	return map[string]any{
 		"id": run.ID, "created_at": when(run.CreatedAt), "created_by": run.CreatedBy,
-		"updated_at": when(run.CreatedAt), "matter_id": run.MatterID, "hits": hits,
+		"updated_at": when(run.CreatedAt), "matter_id": run.MatterID, "hits": hits, "names": append([]string{}, run.Names...),
 	}
 }
 
 func eventDoc(row TimelineEntry) map[string]any {
 	return map[string]any{
-		"id": row.ID, "created_at": when(row.At), "created_by": row.ActorID, "actor_kind": row.ActorKind,
-		"actor_id": idOrNil(row.ActorID), "action": row.Action, "record_type": row.RecordType,
+		"id": row.ID, "created_at": when(row.At), "created_by": row.CreatedBy, "actor_kind": row.ActorKind,
+		"actor_id": idOrNil(row.ActorID), "actor_name": row.ActorName, "module_id": row.ModuleID, "action": row.Action, "record_type": row.RecordType,
 		"record_id": row.RecordID, "matter_id": idOrNil(row.MatterID), "summary": row.Summary,
 		"client_visible": row.ClientVisible,
 	}

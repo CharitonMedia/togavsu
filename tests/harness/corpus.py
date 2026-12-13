@@ -567,18 +567,6 @@ def build_files() -> tuple[dict, dict[str, bytes]]:
         note="Truncated before the trailer. It must stay listed and go to the review queue.",
     )
     add(
-        "exceptions/low-confidence.json",
-        json.dumps({
-            "origin": "synthetic",
-            "score_thousandths": 890,
-            "threshold_thousandths": 900,
-            "field": "what-it-is",
-        }).encode(),
-        acceptance_evidence=True,
-        product_ready=True,
-        kind="low_confidence",
-    )
-    add(
         "audio/tone.wav",
         _wav(),
         acceptance_evidence=True,

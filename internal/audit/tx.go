@@ -17,6 +17,9 @@ type txKey struct{}
 type txValue struct {
 	pool *sql.DB
 	tx   *sql.Tx
+	// done holds what OnFinish registered, run once the transaction has committed or
+	// rolled back.
+	done *[]func(context.Context)
 }
 
 // WithTx runs fn in one transaction on pool. Audit appends and the store writes they
@@ -26,21 +29,52 @@ type txValue struct {
 // Conn(ctx, pool) joins it, so every write fn makes commits or rolls back together.
 // A call inside another WithTx on the same pool joins the outer transaction.
 func WithTx(ctx context.Context, pool *sql.DB, fn func(ctx context.Context) error) error {
+	return withTx(ctx, pool, func() (*sql.Tx, error) { return pool.BeginTx(ctx, nil) }, fn)
+}
+
+// WithConnTx is WithTx on conn, a connection the caller took from pool and holds,
+// such as one that keeps a session lock across several transactions. Stores that
+// read their connection with Conn(ctx, pool) join it the same way.
+func WithConnTx(ctx context.Context, pool *sql.DB, conn *sql.Conn, fn func(ctx context.Context) error) error {
+	return withTx(ctx, pool, func() (*sql.Tx, error) { return conn.BeginTx(ctx, nil) }, fn)
+}
+
+func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn func(ctx context.Context) error) error {
 	if Tx(ctx, pool) != nil {
 		return fn(ctx)
 	}
-	tx, err := pool.BeginTx(ctx, nil)
+	tx, err := begin()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if err := fn(context.WithValue(ctx, txKey{}, txValue{pool: pool, tx: tx})); err != nil {
+	var done []func(context.Context)
+	defer func() {
+		_ = tx.Rollback()
+		for _, f := range done {
+			f(context.WithoutCancel(ctx))
+		}
+	}()
+	if err := fn(context.WithValue(ctx, txKey{}, txValue{pool: pool, tx: tx, done: &done})); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// OnFinish registers f to run once the WithTx transaction tx has committed or rolled
+// back, whichever happened, after WithTx has finished with it. It reports false, and
+// registers nothing, when ctx holds no WithTx transaction or holds another one than tx.
+// A change that spans another session's prepared transaction uses it to commit or roll
+// back that part as the core's transaction did.
+func OnFinish(ctx context.Context, tx *sql.Tx, f func(context.Context)) bool {
+	v, ok := ctx.Value(txKey{}).(txValue)
+	if !ok || v.tx == nil || v.tx != tx || v.done == nil {
+		return false
+	}
+	*v.done = append(*v.done, f)
+	return true
 }
 
 // Tx returns the transaction WithTx opened on pool, or nil outside one.
@@ -58,4 +92,11 @@ func Conn(ctx context.Context, pool *sql.DB) Querier {
 		return tx
 	}
 	return pool
+}
+
+// Detach returns ctx without the transaction WithTx opened, so the writes made with it
+// commit on their own: a record of a call to an outside service that must stay even when
+// the caller's transaction rolls back.
+func Detach(ctx context.Context) context.Context {
+	return context.WithValue(ctx, txKey{}, txValue{})
 }

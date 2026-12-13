@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -84,6 +87,42 @@ func (s *Service) invoice(ctx context.Context, id domain.ID) (Invoice, error) {
 	return row, nil
 }
 
+// invoiceLockSkipped turns lockInvoice off, so a test can show what an application does
+// when a payment on another core commits between its read and its write. Tests set it with
+// SkipInvoiceLockForTest.
+var invoiceLockSkipped atomic.Bool
+
+// SkipInvoiceLockForTest turns the invoice row lock off (true) or back on (false).
+func SkipInvoiceLockForTest(skip bool) { invoiceLockSkipped.Store(skip) }
+
+// lockInvoice locks invoice id's row in t, in Postgres, until t ends. Every billing write
+// that reads an invoice to change it takes it before that read: a payment, a reversal or a
+// credit (applyToInvoice), a trust application (applyTrust, transfer, applyFlatFee), and
+// the invoice's own edits (writable and the rest). Service.mu orders those writes within
+// one core process; this lock orders them across every core process on the database, so a
+// write never sizes or saves a balance another core changed after its read. A missing row
+// locks nothing; the read that follows reports it.
+func (s *Service) lockInvoice(t *txn, id domain.ID) error {
+	pg, ok := s.d.Store.(*Postgres)
+	if !ok || invoiceLockSkipped.Load() {
+		return nil
+	}
+	var locked string
+	err := audit.Conn(t.ctx, pg.pool).QueryRowContext(t.ctx, `SELECT id FROM billing_records WHERE kind=$1 AND id=$2 FOR UPDATE`, kindInvoice, string(id)).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
+// lockedInvoice is invoice read in t after lockInvoice, for a write that changes it.
+func (s *Service) lockedInvoice(t *txn, id domain.ID) (Invoice, error) {
+	if err := s.lockInvoice(t, id); err != nil {
+		return Invoice{}, err
+	}
+	return s.invoice(t.ctx, id)
+}
+
 // sharedWithClient is true once the invoice has gone to the client.
 func sharedWithClient(inv Invoice) bool {
 	return inv.Status == StatusSent || inv.Status == StatusViewed || inv.Status == StatusPaid
@@ -133,7 +172,7 @@ func (s *Service) Invoice(ctx context.Context, p domain.Principal, id domain.ID)
 func (s *Service) markViewed(ctx context.Context, p domain.Principal, id domain.ID) (Invoice, error) {
 	var out Invoice
 	err := s.write(ctx, p, func(t *txn) error {
-		inv, err := s.invoice(t.ctx, id)
+		inv, err := s.lockedInvoice(t, id)
 		if err != nil {
 			return err
 		}
@@ -205,19 +244,19 @@ func recompute(inv *Invoice) error {
 	}
 	sub, err := sum(lines...)
 	if err != nil {
-		return domain.Invalid("lines", "amounts do not fit")
+		return domain.Invalid("lines", "The invoice amounts are too large to add up.")
 	}
 	total, err := sum(sub, inv.AdjustmentCents, inv.InterestCents)
 	if err != nil {
-		return domain.Invalid("lines", "amounts do not fit")
+		return domain.Invalid("lines", "The invoice amounts are too large to add up.")
 	}
 	owed, err := sum(inv.AmountPaidCents, inv.WriteOffCents)
 	if err != nil {
-		return domain.Invalid("lines", "amounts do not fit")
+		return domain.Invalid("lines", "The invoice amounts are too large to add up.")
 	}
 	balance, err := total.Sub(owed)
 	if err != nil {
-		return domain.Invalid("lines", "amounts do not fit")
+		return domain.Invalid("lines", "The invoice amounts are too large to add up.")
 	}
 	inv.SubtotalCents, inv.TotalCents, inv.BalanceDueCents = sub, total, balance
 	return nil
@@ -246,6 +285,10 @@ func (s *Service) settle(inv *Invoice) {
 var nRun = regexp.MustCompile(`N{2,}`)
 
 // nextNumber renders the firm invoice number format for the issue year with the next sequence.
+// Opening imports never advance the high-water mark: only non-imported invoices and
+// billing.invoice_number_start set the floor. The candidate is then walked past any number
+// already taken (imported included) so a default start of 0 cannot reuse an imported
+// historical number (CORE-37 / IMP-01).
 func (s *Service) nextNumber(ctx context.Context, issuedOn string) (string, error) {
 	format := strings.TrimSpace(s.setting(ctx, "billing.invoice_number_format"))
 	if format == "" {
@@ -269,8 +312,13 @@ func (s *Service) nextNumber(ctx context.Context, issuedOn string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	taken := map[string]bool{}
 	var high int
 	for _, r := range rows {
+		taken[r.Number] = true
+		if r.Imported {
+			continue
+		}
 		if !strings.HasPrefix(r.Number, prefix) || !strings.HasSuffix(r.Number, suffix) || len(r.Number) < len(prefix)+len(suffix) {
 			continue
 		}
@@ -278,7 +326,15 @@ func (s *Service) nextNumber(ctx context.Context, issuedOn string) (string, erro
 			high = n
 		}
 	}
-	return fmt.Sprintf("%s%0*d%s", prefix, width, high+1, suffix), nil
+	if start := s.settingInt(ctx, "billing.invoice_number_start"); positive(int64(start)) && high < start-1 {
+		high = start - 1
+	}
+	for n := high + 1; ; n++ {
+		candidate := fmt.Sprintf("%s%0*d%s", prefix, width, n, suffix)
+		if !taken[candidate] {
+			return candidate, nil
+		}
+	}
 }
 
 func hours(minutes int64) string { return string(appendHours(nil, minutes)) }
@@ -307,20 +363,34 @@ func (s *Service) timeLine(ctx context.Context, e TimeEntry) (Line, error) {
 	if err != nil {
 		return Line{}, err
 	}
-	desc := fmt.Sprintf("%s %s: %s (%s h at %s/h)", e.WorkedOn, s.userName(ctx, e.UserID), e.Description, hours(e.Minutes()), money(e.RateCents))
-	return Line{Kind: LineTime, SourceID: e.ID, Description: desc, AmountCents: amount}, nil
+	by := s.userName(ctx, e.UserID)
+	return Line{Kind: LineTime, SourceID: e.ID, Description: timeText(e.WorkedOn, by, e.Description, e.Minutes(), e.RateCents),
+		AmountCents: amount, On: e.WorkedOn, By: by, Minutes: e.Minutes(), RateCents: e.RateCents}, nil
 }
 
-func expenseLine(e Expense) (Line, error) {
+// timeText is a time line's description: date, person, the work, then hours and rate.
+func timeText(on, by, work string, minutes int64, rate domain.Cents) string {
+	return on + " " + by + ": " + work + timeSuffix(minutes, rate)
+}
+
+// timeSuffix is the hours-and-rate tail of a time line's description.
+func timeSuffix(minutes int64, rate domain.Cents) string {
+	return " (" + hours(minutes) + " h at " + money(rate) + "/h)"
+}
+
+// expenseLine bills an expense at its cost plus its stored markup. The line shows only the
+// billed amount unless showMarkup (billing.expense_markup_show_on_invoice) adds the cost and
+// percent of a marked-up expense.
+func expenseLine(e Expense, showMarkup bool) (Line, error) {
 	amount, err := expenseAmount(e.AmountCents, e.MarkupPercent)
 	if err != nil {
 		return Line{}, err
 	}
 	desc := e.IncurredOn + " " + e.Description
-	if !isZero(int64(e.MarkupPercent)) {
-		desc += fmt.Sprintf(" (%s plus %d%%)", money(e.AmountCents), e.MarkupPercent)
+	if showMarkup && !isZero(int64(e.MarkupPercent)) {
+		desc += fmt.Sprintf(" (%s plus %d%%)", dollars(e.AmountCents), e.MarkupPercent)
 	}
-	return Line{Kind: LineExpense, SourceID: e.ID, Description: desc, AmountCents: amount}, nil
+	return Line{Kind: LineExpense, SourceID: e.ID, Description: desc, AmountCents: amount, On: e.IncurredOn}, nil
 }
 
 // flatFeeBilled reports a non-void invoice on the matter that already bills the flat fee.
@@ -390,11 +460,12 @@ func (s *Service) pending(ctx context.Context, m domain.Matter, from, to string)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	shown := s.markupShown(ctx)
 	for _, e := range rows {
 		if !f.match(e) || !e.Billable {
 			continue
 		}
-		line, err := expenseLine(e)
+		line, err := expenseLine(e, shown)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -417,7 +488,7 @@ func (s *Service) DraftInvoices(ctx context.Context, p domain.Principal, req Dra
 			return nil, err
 		}
 		if req.FromDate > req.ToDate {
-			return nil, domain.Invalid("from_date", "must be on or before to_date")
+			return nil, domain.Invalid("from_date", "The From date must be on or before the To date.")
 		}
 	}
 	if !exactlyOne(!req.MatterID.IsZero(), len(req.MatterIDs) > 0, byRange) {
@@ -477,7 +548,7 @@ func (s *Service) DraftInvoices(ctx context.Context, p domain.Principal, req Dra
 			}
 			if !ok {
 				if named {
-					return domain.Conflict("matter " + m.Number + " has nothing unbilled")
+					return domain.Conflict("Matter " + m.Number + " has nothing unbilled.")
 				}
 				continue
 			}
@@ -541,7 +612,7 @@ func (s *Service) draftOne(t *txn, m domain.Matter, from, to string) (Invoice, b
 
 // writable loads an invoice for a write the caller must be allowed on its matter.
 func (s *Service) writable(t *txn, id domain.ID, act domain.Action) (Invoice, error) {
-	inv, err := s.invoice(t.ctx, id)
+	inv, err := s.lockedInvoice(t, id)
 	if err != nil {
 		return Invoice{}, err
 	}
@@ -561,7 +632,7 @@ func (s *Service) EditDraft(ctx context.Context, p domain.Principal, id domain.I
 			return err
 		}
 		if before.Status != StatusDraft {
-			return domain.Conflict("only a draft invoice can be edited")
+			return domain.Conflict("Only a draft invoice can be edited.")
 		}
 		after := before
 		after.Lines = nil
@@ -585,7 +656,7 @@ func (s *Service) EditDraft(ctx context.Context, p domain.Principal, id domain.I
 			}
 			if !line.SourceID.IsZero() {
 				if used[line.SourceID] {
-					return domain.Invalid(fmt.Sprintf("lines/%d/source_id", i), "a source is billed once")
+					return domain.Invalid(fmt.Sprintf("lines/%d/source_id", i), "That time entry or expense is already on this invoice.")
 				}
 				used[line.SourceID] = true
 			}
@@ -598,7 +669,7 @@ func (s *Service) EditDraft(ctx context.Context, p domain.Principal, id domain.I
 			after.AdjustmentReason = strings.TrimSpace(*in.AdjustmentReason)
 		}
 		if !isZero(int64(after.AdjustmentCents)) && after.AdjustmentReason == "" {
-			return domain.Invalid("adjustment_reason", "an adjustment needs a reason")
+			return domain.Invalid("adjustment_reason", "An adjustment needs a reason.")
 		}
 		if in.ClientMessage != nil {
 			after.ClientMessage = *in.ClientMessage
@@ -645,10 +716,10 @@ func (s *Service) draftLine(t *txn, inv Invoice, li LineInput, held map[domain.I
 				return Line{}, domain.Invalid(field+"/source_id", "unknown time entry")
 			}
 			if !e.Reviewed() {
-				return Line{}, domain.Conflict("time entry is a timer draft; review it with a description before billing it")
+				return Line{}, domain.Conflict("That time entry is a timer draft. Save it with a description under Review timer entry before you bill it.")
 			}
 			if !e.Billable {
-				return Line{}, domain.Invalid(field+"/source_id", "time entry is not billable; mark it billable first")
+				return Line{}, domain.Invalid(field+"/source_id", "That time entry isn't billable. Tick Billable on it first.")
 			}
 			if computed, err = s.timeLine(t.ctx, e); err != nil {
 				return Line{}, err
@@ -660,9 +731,9 @@ func (s *Service) draftLine(t *txn, inv Invoice, li LineInput, held map[domain.I
 				return Line{}, domain.Invalid(field+"/source_id", "unknown expense")
 			}
 			if !e.Billable {
-				return Line{}, domain.Invalid(field+"/source_id", "expense is not billable; mark it billable first")
+				return Line{}, domain.Invalid(field+"/source_id", "That expense isn't billable. Tick Billable on it first.")
 			}
-			if computed, err = expenseLine(e); err != nil {
+			if computed, err = expenseLine(e, s.markupShown(t.ctx)); err != nil {
 				return Line{}, err
 			}
 			matter, billedOn = e.MatterID, e.InvoiceID
@@ -671,12 +742,13 @@ func (s *Service) draftLine(t *txn, inv Invoice, li LineInput, held map[domain.I
 			return Line{}, domain.Invalid(field+"/source_id", "source is on another matter")
 		}
 		if !billedOn.IsZero() && (billedOn != inv.ID || !held[li.SourceID]) {
-			return Line{}, domain.Conflict("source is already billed on another invoice")
+			return Line{}, domain.Conflict("That time entry or expense is already on another invoice.")
 		}
 		if line.Description == "" {
 			line.Description = computed.Description
 		}
 		line.AmountCents = computed.AmountCents
+		line.On, line.By, line.Minutes, line.RateCents = computed.On, computed.By, computed.Minutes, computed.RateCents
 	case LineFlatFee:
 		if !li.FeeItemID.IsZero() {
 			item, err := s.feeItem(t.ctx, li.FeeItemID)
@@ -688,7 +760,7 @@ func (s *Service) draftLine(t *txn, inv Invoice, li LineInput, held map[domain.I
 				onInvoice = onInvoice || l.FeeItemID == item.ID
 			}
 			if !item.Active && !onInvoice {
-				return Line{}, domain.Invalid(field+"/fee_item_id", "fee item is not active")
+				return Line{}, domain.Invalid(field+"/fee_item_id", "That fee item isn't active.")
 			}
 			if line.Description == "" {
 				line.Description = item.Name
@@ -697,16 +769,16 @@ func (s *Service) draftLine(t *txn, inv Invoice, li LineInput, held map[domain.I
 		}
 	case LineAdjustment:
 	default:
-		return Line{}, domain.Invalid(field+"/kind", "must be time, expense, flat_fee or adjustment")
+		return Line{}, domain.Invalid(field+"/kind", "must be time, expense, flat_fee, or adjustment")
 	}
 	if li.AmountCents != nil {
 		line.AmountCents = *li.AmountCents
 	}
 	if line.Description == "" {
-		return Line{}, domain.Invalid(field+"/description", "is required")
+		return Line{}, domain.Invalid(field+"/description", "Each line needs a description.")
 	}
 	if line.Kind != LineAdjustment && negative(int64(line.AmountCents)) {
-		return Line{}, domain.Invalid(field+"/amount_cents", "only an adjustment line may be negative")
+		return Line{}, domain.Invalid(field+"/amount_cents", "Only an adjustment line can be negative.")
 	}
 	return line, nil
 }
@@ -781,13 +853,13 @@ func (s *Service) ApproveInvoice(ctx context.Context, p domain.Principal, id dom
 			return err
 		}
 		if inv.Status != StatusDraft {
-			return domain.Conflict("only a draft invoice can be approved")
+			return domain.Conflict("Only a draft invoice can be approved.")
 		}
 		if len(inv.Lines) == 0 {
-			return domain.Conflict("an invoice needs at least one line")
+			return domain.Conflict("An invoice needs at least one line.")
 		}
 		if negative(int64(inv.TotalCents)) {
-			return domain.Conflict("an invoice total cannot be negative")
+			return domain.Conflict("The invoice total can't be negative.")
 		}
 		now := s.now()
 		inv.ApprovedAt, inv.ApprovedBy = &now, actor(p)
@@ -853,23 +925,36 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 		switch inv.Status {
 		case StatusDraft:
 			if !inv.Approved() {
-				return domain.Conflict("an attorney or admin must approve the draft before it is sent")
+				return domain.Conflict("An attorney or admin has to approve the draft before it's sent.")
 			}
 		case StatusSent, StatusViewed:
-			if deliver != "email" {
-				return domain.Conflict("invoice is already sent")
+			if deliver != "email" && !inv.AutopayDeliveryPending {
+				return domain.Conflict("This invoice is already sent.")
 			}
 		default:
-			return domain.Conflict("a " + inv.Status + " invoice cannot be sent")
+			return domain.Conflict("A " + inv.Status + " invoice can't be sent.")
 		}
 		before = inv
 		if deliver == "email" {
 			if s.d.Mail == nil {
-				return domain.Conflict("system mail is not configured")
+				return domain.MailNotConfigured()
+			}
+			// Core's mail router can exist before either SMTP or a mail module is set
+			// up. Check readiness before writing delivery fields or a sent event.
+			if mail, ok := s.d.Mail.(interface{ Configured(context.Context) error }); ok {
+				if err := mail.Configured(t.ctx); err != nil {
+					var api *domain.APIError
+					// A saved blank Mail encryption setting keeps its message, which names
+					// the setting to pick.
+					if errors.As(err, &api) && api.Code == domain.CodeConflict && api.Field != "mail.smtp_security" {
+						return domain.MailNotConfigured()
+					}
+					return err
+				}
 			}
 			to := s.clientEmails(t.ctx, inv.MatterID)
 			if len(to) == 0 {
-				return domain.Invalid("deliver", "the matter's client has no email address")
+				return domain.Invalid("deliver", "The matter's client has no email address. Add one to the client's contact, or use Mark sent (download).")
 			}
 			sending := inv
 			if sending.Status == StatusDraft {
@@ -881,8 +966,8 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 			}
 			firm := s.setting(t.ctx, "firm.name")
 			msg = &Message{
-				To: to, Subject: strings.TrimSpace(firm + " invoice " + inv.Number),
-				Text:        invoiceMailText(inv, firm),
+				To: to, Subject: invoiceMailSubject(inv, firm),
+				Text:        invoiceMailText(inv, firm, s.portalLink(t.ctx, inv.ID)),
 				Attachments: []Attachment{{Name: "invoice-" + inv.Number + ".pdf", ContentType: "application/pdf", Data: pdf}},
 			}
 			inv.SentTo = to
@@ -890,7 +975,12 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 		if inv.Status == StatusDraft {
 			inv.Status = StatusSent
 			inv.SentAt = s.now().UnixMicro()
+			inv.AutopayDeliveryPending = deliver == "email"
 			s.settle(&inv)
+		}
+		if deliver == "file" {
+			inv.AutopayDeliveryPending = false
+			t.autopaySent = inv.ID
 		}
 		if err := t.putInvoice(inv); err != nil {
 			return err
@@ -909,11 +999,21 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 	}
 	if msg != nil {
 		if mailErr := s.d.Mail.Send(ctx, *msg); mailErr != nil {
+			// A mail module can decline delivery after the preflight, leaving an
+			// unset SMTP fallback. Keep this translation specific to invoice sends.
+			if errors.Is(mailErr, ErrMailNotConfigured) {
+				mailErr = domain.MailNotConfigured()
+			}
 			mailErr = fmt.Errorf("billing: system mail: %w", mailErr)
 			if err := s.undoSend(ctx, p, before, out, mailErr); err != nil {
 				return Invoice{}, errors.Join(mailErr, err)
 			}
 			return Invoice{}, mailErr
+		}
+		// Mail acceptance, not the earlier invoice.sent event, authorizes the first
+		// autopay schedule. The delivery marker and queued work commit together.
+		if err := s.confirmInvoiceDelivery(context.WithoutCancel(ctx), p, &out); err != nil {
+			return Invoice{}, err
 		}
 	}
 	// The sent PDF goes to the file store: the attachment's own bytes for an email send.
@@ -933,22 +1033,57 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 	return out, nil
 }
 
+// confirmInvoiceDelivery makes an accepted email eligible for autopay. A crash before
+// this commit leaves the first email pending and no debit scheduled; staff can resend
+// or explicitly mark it sent. A newer send generation must confirm its own delivery.
+// Only the first confirmed delivery queues autopay: resending an invoice whose delivery
+// was already confirmed, perhaps before the client enrolled, schedules nothing.
+func (s *Service) confirmInvoiceDelivery(ctx context.Context, p domain.Principal, sent *Invoice) error {
+	return s.write(ctx, p, func(t *txn) error {
+		cur, err := s.lockedInvoice(t, sent.ID)
+		if err != nil {
+			return err
+		}
+		if cur.SentAt != sent.SentAt || cur.Status == StatusDraft {
+			return nil
+		}
+		first := cur.AutopayDeliveryPending
+		if first {
+			cur.AutopayDeliveryPending = false
+			if err := t.putInvoice(cur); err != nil {
+				return err
+			}
+			t.audit("invoice", cur.ID, "autopay_delivery_pending", "true", "false", "system mail accepted")
+		}
+		*sent, err = s.invoice(t.ctx, cur.ID)
+		if err != nil {
+			return err
+		}
+		if first && sent.Open() {
+			t.autopaySent = sent.ID
+			t.mirror[sent.ID] = *sent
+		}
+		return nil
+	})
+}
+
 // undoSend restores the delivery fields a send changed after its mail failed and appends a
 // compensating invoice.send_undone event; the invoice.sent event is never removed. When another
 // write changed the invoice in the meantime it only records the failure.
 func (s *Service) undoSend(ctx context.Context, p domain.Principal, before, sent Invoice, cause error) error {
 	return s.write(context.WithoutCancel(ctx), p, func(t *txn) error {
-		cur, err := s.invoice(t.ctx, sent.ID)
+		cur, err := s.lockedInvoice(t, sent.ID)
 		if err != nil {
 			return err
 		}
 		reason := "system mail failed: " + cause.Error()
-		if !cur.UpdatedAt.Equal(sent.UpdatedAt) {
+		if !cur.UpdatedAt.Equal(sent.UpdatedAt) || cur.AutopayDeliveryPending != sent.AutopayDeliveryPending {
 			t.audit("invoice", cur.ID, "deliver", "email", "failed", reason+"; the invoice changed since, so the send stands")
 			return nil
 		}
 		after := cur
 		after.Status, after.SentAt, after.SentTo, after.PaidAt = before.Status, before.SentAt, before.SentTo, before.PaidAt
+		after.AutopayDeliveryPending = before.AutopayDeliveryPending
 		if err := t.putInvoice(after); err != nil {
 			return err
 		}
@@ -959,16 +1094,33 @@ func (s *Service) undoSend(ctx context.Context, p domain.Principal, before, sent
 	})
 }
 
-func invoiceMailText(inv Invoice, firm string) string {
+// invoiceMailSubject names the firm, the invoice number and its total.
+func invoiceMailSubject(inv Invoice, firm string) string {
+	return strings.TrimSpace(firm+" invoice "+inv.Number) + " for $" + money(inv.TotalCents)
+}
+
+func invoiceMailText(inv Invoice, firm, link string) string {
 	var b strings.Builder
 	if inv.ClientMessage != "" {
 		b.WriteString(inv.ClientMessage + "\n\n")
 	}
-	fmt.Fprintf(&b, "Invoice %s dated %s is attached.\nAmount due: %s, due by %s.\n", inv.Number, inv.IssuedOn, money(inv.BalanceDueCents), inv.DueOn)
+	fmt.Fprintf(&b, "Invoice %s, dated %s, is attached.\nThe balance due is $%s, payable by %s.\n", inv.Number, inv.IssuedOn, money(inv.BalanceDueCents), inv.DueOn)
+	if link != "" {
+		// CORE-42: the same address GET /api/v1/portal/links returns for this invoice.
+		fmt.Fprintf(&b, "\nYou can see this invoice in your client portal after you sign in:\n%s\n", link)
+	}
 	if firm != "" {
 		b.WriteString("\n" + firm + "\n")
 	}
 	return b.String()
+}
+
+// portalLink is the invoice's client portal address, or "" when the core has none.
+func (s *Service) portalLink(ctx context.Context, id domain.ID) string {
+	if s.PortalLink == nil {
+		return ""
+	}
+	return s.PortalLink(ctx, id)
 }
 
 // UpdateInvoice patches the message, notes, dispute and issue date.
@@ -980,7 +1132,7 @@ func (s *Service) UpdateInvoice(ctx context.Context, p domain.Principal, id doma
 			return err
 		}
 		if before.Status == StatusVoid {
-			return domain.Conflict("a void invoice cannot change")
+			return domain.Conflict("A void invoice can't change.")
 		}
 		after := before
 		if in.ClientMessage != nil {
@@ -993,7 +1145,7 @@ func (s *Service) UpdateInvoice(ctx context.Context, p domain.Principal, id doma
 			switch *in.DisputeStatus {
 			case "", "none", "disputed", "resolved":
 			default:
-				return domain.Invalid("dispute_status", "must be none, disputed or resolved")
+				return domain.Invalid("dispute_status", "must be none, disputed, or resolved")
 			}
 			after.DisputeStatus = *in.DisputeStatus
 		}
@@ -1024,7 +1176,7 @@ func (s *Service) UpdateInvoice(ctx context.Context, p domain.Principal, id doma
 func (s *Service) VoidInvoice(ctx context.Context, p domain.Principal, id domain.ID, reason string) (Invoice, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return Invoice{}, domain.Invalid("reason", "is required")
+		return Invoice{}, domain.Invalid("reason", "Type a reason.")
 	}
 	var out Invoice
 	err := s.write(ctx, p, func(t *txn) error {
@@ -1033,7 +1185,7 @@ func (s *Service) VoidInvoice(ctx context.Context, p domain.Principal, id domain
 			return err
 		}
 		if inv.Status == StatusVoid {
-			return domain.Conflict("invoice is already void")
+			return domain.Conflict("This invoice is already void.")
 		}
 		pays, err := listOf[Payment](t.ctx, s.d.Store, kindPayment)
 		if err != nil {
@@ -1041,7 +1193,7 @@ func (s *Service) VoidInvoice(ctx context.Context, p domain.Principal, id domain
 		}
 		for _, pay := range pays {
 			if pay.InvoiceID == id && (pay.Status == PayCompleted || pay.Status == PayPending) {
-				return domain.Conflict("reverse the payments on this invoice before voiding it")
+				return domain.Conflict("Reverse the payments on this invoice before you void it.")
 			}
 		}
 		before := inv
@@ -1071,7 +1223,7 @@ func (s *Service) VoidInvoice(ctx context.Context, p domain.Principal, id domain
 func (s *Service) WriteOff(ctx context.Context, p domain.Principal, id domain.ID, amount domain.Cents, reason string) (Invoice, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return Invoice{}, domain.Invalid("reason", "is required")
+		return Invoice{}, domain.Invalid("reason", "Type a reason.")
 	}
 	if err := amountField("amount_cents", amount); err != nil {
 		return Invoice{}, err
@@ -1083,14 +1235,14 @@ func (s *Service) WriteOff(ctx context.Context, p domain.Principal, id domain.ID
 			return err
 		}
 		if !inv.Open() {
-			return domain.Conflict("only a sent invoice with a balance can be written off")
+			return domain.Conflict("Only a sent invoice with a balance due can be written off.")
 		}
 		if amount > inv.BalanceDueCents {
-			return domain.Invalid("amount_cents", "is more than the balance due "+money(inv.BalanceDueCents))
+			return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
 		}
 		before := inv
 		if inv.WriteOffCents, err = sum(inv.WriteOffCents, amount); err != nil {
-			return domain.Invalid("amount_cents", "does not fit")
+			return domain.Invalid("amount_cents", "The amount is too large.")
 		}
 		inv.WriteOffs = append(inv.WriteOffs, WriteOff{On: s.today(t.ctx), AmountCents: amount, Reason: reason, By: actor(t.p)})
 		if inv.WriteOffReason != "" {
@@ -1118,7 +1270,7 @@ func (s *Service) WriteOff(ctx context.Context, p domain.Principal, id domain.ID
 // rerun on the same day changes nothing.
 func (s *Service) ApplyLateInterest(ctx context.Context, p domain.Principal, id domain.ID) (Invoice, error) {
 	if s.setting(ctx, "billing.late_interest_enabled") != "true" {
-		return Invoice{}, domain.Conflict("late interest is off")
+		return Invoice{}, domain.Conflict("Late interest is turned off for this firm. An admin can turn on Charge late interest under Administrative > Time and billing.")
 	}
 	pct := s.settingInt(ctx, "billing.late_interest_annual_percent")
 	var out Invoice
@@ -1128,11 +1280,11 @@ func (s *Service) ApplyLateInterest(ctx context.Context, p domain.Principal, id 
 			return err
 		}
 		if !inv.Open() {
-			return domain.Conflict("only a sent invoice with a balance accrues interest")
+			return domain.Conflict("Only a sent invoice with a balance due can take late interest.")
 		}
 		late := daysBetween(addDays(inv.DueOn, s.settingInt(t.ctx, "billing.grace_period_days")), s.today(t.ctx))
 		if !positive(int64(late)) {
-			return domain.Conflict("invoice is not past its grace period")
+			return domain.Conflict("This invoice isn't past its grace period yet.")
 		}
 		base, err := sum(inv.SubtotalCents, inv.AdjustmentCents, -inv.AmountPaidCents, -inv.WriteOffCents)
 		if err != nil {
@@ -1203,7 +1355,7 @@ func (s *Service) keepPDF(ctx context.Context, p domain.Principal, inv Invoice, 
 		return inv
 	}
 	err = s.write(ctx, p, func(t *txn) error {
-		row, err := s.invoice(t.ctx, cur.ID)
+		row, err := s.lockedInvoice(t, cur.ID)
 		if err != nil {
 			return err
 		}

@@ -18,13 +18,15 @@ import (
 // Exception kinds (the API contract's enum).
 var exceptionKinds = map[string]string{
 	"low_confidence":     "Low confidence",
-	"check_disagreement": "Check models disagree",
+	"check_disagreement": "Check model disagrees",
 	"unmatched_matter":   "Matter not matched",
-	"extraction_failed":  "Extraction failed",
+	"extraction_failed":  "Couldn't read the file",
 	"password_protected": "Password-protected",
 	"damaged":            "Damaged file",
 	"unsupported_format": "Unsupported format",
 	"provider_down":      "AI provider down",
+	"label_failed":       "Labeling failed",
+	"category_failed":    "Category not decided",
 }
 
 // Exception is one review-queue item (DocTenderException).
@@ -112,8 +114,8 @@ func (s *Service) exceptionsWhere(ctx context.Context, where string, args ...any
 	return out, rows.Err()
 }
 
-// openException adds a review-queue item unless the same one is already open. The
-// admin mail goes out bundled (FlushExceptionMail) and reviewers get a notification.
+// openException adds a review-queue item unless the same one is already open. Reviewers
+// get an in-app notification; the file goes on the next daily notice (dailyNotice).
 func (s *Service) openException(ctx context.Context, j *Job, kind, detail string, best map[string]any) error {
 	if _, ok := exceptionKinds[kind]; !ok {
 		return fmt.Errorf("doctender: unknown exception kind %q", kind)
@@ -177,61 +179,18 @@ WHERE file_id = ? AND kind = ? AND status = 'open'`, us(s.now()), "auto: "+why, 
 	return err
 }
 
-// FlushExceptionMail mails new exceptions to the review recipients: the first at once,
-// then at most one bundled email every doctender.exception_email_interval.
+// FlushExceptionMail sends the daily needs-attention notice when it is due
+// (dailyNotice). Open items are no longer mailed one by one or in 15-minute bundles:
+// each raises its in-app notification when it opens, and the day's email lists them
+// all. The worker calls this after each job and on every pass.
 func (s *Service) FlushExceptionMail(ctx context.Context) error {
-	if s.d.Mail == nil {
-		return nil
-	}
-	interval, err := s.duration(ctx, "doctender.exception_email_interval")
-	if err != nil {
-		return err
-	}
-	var last int64
-	err = s.row(ctx, `SELECT sent_at FROM doc_tender_mail WHERE kind = 'exceptions'`).Scan(&last)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if last != int64(zero) && s.now().Sub(fromUS(last)) < interval {
-		return nil
-	}
-	fresh, err := s.exceptionsWhere(ctx, `emailed_at = 0 AND status = 'open' ORDER BY opened_at`)
-	if err != nil || len(fresh) == 0 {
-		return err
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Doc Tender put %d item(s) in the review queue. Each file stays listed, viewable and downloadable with its flag.\n\n", len(fresh))
-	for _, e := range fresh {
-		if what := s.restrictedItem(ctx, e); what != "" {
-			fmt.Fprintf(&b, "- %s: %s (open it in the review queue)\n", what, e.Label())
-			continue
-		}
-		name := string(e.FileID)
-		if f, err := s.d.Files.Get(ctx, s.d.System, e.FileID); err == nil {
-			name = f.Name
-		}
-		fmt.Fprintf(&b, "- %s: %s (%s)\n", name, e.Label(), e.Detail)
-	}
-	b.WriteString("\nOpen the review queue: /doc-tender/review\n")
-	subject := fmt.Sprintf("Doc Tender: %d item(s) to review", len(fresh))
-	if err := s.mailReviewers(ctx, subject, b.String()); err != nil {
-		return err
-	}
-	now := us(s.now())
-	return s.tx(ctx, func(ctx context.Context) error {
-		for _, e := range fresh {
-			if _, err := s.exec(ctx, `UPDATE doc_tender_exceptions SET emailed_at = ? WHERE id = ?`, now, e.ID); err != nil {
-				return err
-			}
-		}
-		_, err := s.exec(ctx, `INSERT INTO doc_tender_mail (kind, sent_at, sent_on) VALUES ('exceptions', ?, '')
-ON CONFLICT (kind) DO UPDATE SET sent_at = excluded.sent_at`, now)
-		return err
-	})
+	return s.dailyNotice(ctx)
 }
 
-// mailReviewers sends to doctender.review_recipients: "admins" and/or addresses.
-func (s *Service) mailReviewers(ctx context.Context, subject, body string) error {
+// mailReviewers sends to doctender.review_recipients: "admins" and/or addresses. The
+// admins get adminBody, which may describe an item on a walled matter, because no wall
+// keeps an admin out (domain.PassesWalls); every other address gets body.
+func (s *Service) mailReviewers(ctx context.Context, subject, adminBody, body string) error {
 	raw, err := s.setting(ctx, "doctender.review_recipients")
 	if err != nil {
 		return err
@@ -239,7 +198,7 @@ func (s *Service) mailReviewers(ctx context.Context, subject, body string) error
 	var errs []error
 	for _, to := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' || r == ' ' }) {
 		if strings.EqualFold(to, "admins") {
-			errs = append(errs, s.d.Mail.MailAdmins(ctx, subject, body))
+			errs = append(errs, s.d.Mail.MailAdmins(ctx, subject, adminBody))
 			continue
 		}
 		errs = append(errs, s.d.Mail.Send(ctx, to, subject, body))
@@ -251,17 +210,18 @@ func (s *Service) mailReviewers(ctx context.Context, subject, body string) error
 // Mail goes to lists that can't be checked per reader (doctender.review_recipients can
 // name any address), so an item on a walled matter, the file's own or the suggested
 // one, or on an attorney-only file is mailed by kind only. A file that can't be read
-// counts as walled.
-func (s *Service) restrictedItem(ctx context.Context, e Exception) string {
+// counts as walled. forAdmins is the copy that goes to the admins only: no wall keeps
+// an admin out, so a walled matter does not restrict it; attorney-only still does.
+func (s *Service) restrictedItem(ctx context.Context, e Exception, forAdmins bool) string {
 	const walled = "a file on a walled matter"
 	f, err := s.d.Files.Get(ctx, s.d.System, e.FileID)
 	if err != nil {
 		return walled
 	}
-	if f.MatterID != nil && s.matterWalled(ctx, *f.MatterID) {
+	if !forAdmins && f.MatterID != nil && s.matterWalled(ctx, *f.MatterID) {
 		return walled
 	}
-	if m, _ := e.BestAnswer["matter_id"].(string); s.matterWalled(ctx, domain.ID(m)) {
+	if m, _ := e.BestAnswer["matter_id"].(string); !forAdmins && s.matterWalled(ctx, domain.ID(m)) {
 		return walled
 	}
 	if f.AttorneyOnly {
@@ -446,7 +406,7 @@ func (s *Service) ResolveException(ctx context.Context, p domain.Principal, id d
 		}
 	case "correct":
 		if in.Name == "" && in.CategoryID == nil && in.MatterID == nil && in.Grouping == "" {
-			return Exception{}, domain.Invalid("action", "a correction names a name, category, matter or grouping")
+			return Exception{}, domain.Invalid("action", "a correction needs a name, category, matter, or grouping")
 		}
 		if in.MatterID != nil {
 			if err := s.setMatter(ctx, p, f, *in.MatterID); err != nil {
@@ -475,7 +435,7 @@ func (s *Service) ResolveException(ctx context.Context, p domain.Principal, id d
 		}
 	case "assign_matter":
 		if in.MatterID == nil {
-			return Exception{}, domain.Invalid("matter_id", "assign_matter needs a matter")
+			return Exception{}, domain.Invalid("matter_id", "Assign matter needs a matter id")
 		}
 		if err := s.setMatter(ctx, p, f, *in.MatterID); err != nil {
 			return Exception{}, err
@@ -501,7 +461,7 @@ func (s *Service) ResolveException(ctx context.Context, p domain.Principal, id d
 			requeue = true
 		}
 	default:
-		return Exception{}, domain.Invalid("action", "action is accept, correct, assign_matter, retry or keep")
+		return Exception{}, domain.Invalid("action", "action is accept, correct, assign_matter, retry, or keep")
 	}
 	resolution := in.Action
 	if in.Note != "" {
@@ -656,6 +616,9 @@ type Flag struct {
 	Kind   string `json:"kind"`
 	Label  string `json:"label"`
 	Detail string `json:"detail"`
+	// Open is true while the item is open: the file needs attention. A kept item is
+	// still shown but no longer counts.
+	Open bool `json:"-"`
 }
 
 // FileStatus is a file's Doc Tender state for the Files tab: its flags, and Not
@@ -673,6 +636,10 @@ func (s *Service) Status(ctx context.Context, p domain.Principal, fileID domain.
 		return FileStatus{}, err
 	}
 	out := FileStatus{Flags: []Flag{}}
+	if f.Library {
+		out.Status, out.Label = StatusLibrary, "Not processed (library)"
+		return out, nil
+	}
 	jobs, err := s.jobsWhere(ctx, `file_id = ? AND kind = 'file' ORDER BY created_at DESC, id DESC`, f.ID)
 	if err != nil {
 		return out, err
@@ -683,10 +650,12 @@ func (s *Service) Status(ctx context.Context, p domain.Principal, fileID domain.
 	switch out.Status {
 	case StatusMatterClosed:
 		out.Label = "Not processed (matter closed)"
+	case StatusLibrary:
+		out.Label = "Not processed (library)"
 	case StatusPublished:
 		out.Label = "Processed"
 	case StatusException:
-		out.Label = "Needs review"
+		out.Label = "Needs attention"
 	case StatusHeldAISetup:
 		out.Label = "Waiting for AI setup"
 	case StatusHeldProvider:
@@ -704,7 +673,7 @@ func (s *Service) Status(ctx context.Context, p domain.Principal, fileID domain.
 		if _, ok := s.forReader(ctx, p, e, f); !ok {
 			continue
 		}
-		out.Flags = append(out.Flags, Flag{Kind: e.Kind, Label: e.Label(), Detail: e.Detail})
+		out.Flags = append(out.Flags, Flag{Kind: e.Kind, Label: e.Label(), Detail: e.Detail, Open: e.Status == "open"})
 	}
 	return out, nil
 }

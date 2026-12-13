@@ -140,10 +140,10 @@ func (s *Service) AddPhone(ctx context.Context, p domain.Principal, contact doma
 	}
 	e164, err := domain.ParseE164(phone)
 	if err != nil {
-		return domain.ContactPhone{}, domain.Invalid("phone", "phone must be E.164")
+		return domain.ContactPhone{}, domain.Invalid("phone", "enter the phone number with its country code and no spaces or dashes, like +16605550100")
 	}
 	if !validDate(from) {
-		return domain.ContactPhone{}, domain.Invalid("effective_from", "use YYYY-MM-DD")
+		return domain.ContactPhone{}, domain.Invalid("effective_from", "enter the start date as YYYY-MM-DD, like 2026-03-14")
 	}
 	meta, err := s.meta(p)
 	if err != nil {
@@ -183,16 +183,16 @@ func (s *Service) ChangePhone(ctx context.Context, p domain.Principal, id domain
 	}
 	e164, err := domain.ParseE164(phone)
 	if err != nil {
-		return domain.ContactPhone{}, domain.Invalid("phone", "phone must be E.164")
+		return domain.ContactPhone{}, domain.Invalid("phone", "enter the phone number with its country code and no spaces or dashes, like +16605550100")
 	}
 	if e164 == prev.PhoneE164 {
 		return prev, nil
 	}
 	if from == "" {
-		from = s.clock().Format("2006-01-02")
+		from = s.today(ctx)
 	}
 	if !validDate(from) {
-		return domain.ContactPhone{}, domain.Invalid("effective_from", "use YYYY-MM-DD")
+		return domain.ContactPhone{}, domain.Invalid("effective_from", "enter the start date as YYYY-MM-DD, like 2026-03-14")
 	}
 	oldTo := prev.EffectiveTo
 	wasPrimary := prev.Primary
@@ -262,6 +262,11 @@ func (s *Service) AddEmail(ctx context.Context, p domain.Principal, contact doma
 	if err != nil {
 		return domain.ContactEmail{}, err
 	}
+	if primary {
+		if err := s.clearPrimaryEmail(ctx, p, contact); err != nil {
+			return domain.ContactEmail{}, err
+		}
+	}
 	row := domain.ContactEmail{Meta: meta, ContactID: contact, Label: label, Primary: primary, Email: email, EffectiveFrom: from}
 	if err := s.db.InsertEmail(ctx, row); err != nil {
 		return domain.ContactEmail{}, err
@@ -289,6 +294,11 @@ func (s *Service) AddAddress(ctx context.Context, p domain.Principal, row domain
 	if err != nil {
 		return domain.ContactAddress{}, err
 	}
+	if row.Primary {
+		if err := s.clearPrimaryAddress(ctx, p, row.ContactID); err != nil {
+			return domain.ContactAddress{}, err
+		}
+	}
 	row.Meta = meta
 	if err := s.db.InsertAddress(ctx, row); err != nil {
 		return domain.ContactAddress{}, err
@@ -314,7 +324,7 @@ func (s *Service) AddContactTag(ctx context.Context, p domain.Principal, contact
 	}
 	tag = strings.TrimSpace(tag)
 	if tag == "" {
-		return domain.ContactTag{}, domain.Invalid("tag", "tag is required")
+		return domain.ContactTag{}, domain.Invalid("tag", "enter a tag")
 	}
 	meta, err := s.meta(p)
 	if err != nil {
@@ -339,10 +349,14 @@ func (s *Service) buildContact(ctx context.Context, p domain.Principal, prev dom
 		kind = prev.Kind
 	}
 	if kind != KindPerson && kind != KindOrganization {
-		return domain.Contact{}, domain.Invalid("kind", "kind must be person or organization")
+		return domain.Contact{}, domain.Invalid("kind", "choose person or organization")
 	}
-	if !validDate(in.DateOfBirth) || !validDate(in.DateOfDeath) || !validDate(in.FormationDate) {
-		return domain.Contact{}, domain.Invalid("date", "use YYYY-MM-DD")
+	for _, d := range []struct{ value, name string }{
+		{in.DateOfBirth, "date of birth"}, {in.DateOfDeath, "date of death"}, {in.FormationDate, "formation date"},
+	} {
+		if !validDate(d.value) {
+			return domain.Contact{}, domain.Invalid("date", "enter the "+d.name+" as YYYY-MM-DD, like 2026-03-14")
+		}
 	}
 	full := strings.TrimSpace(in.FullName)
 	if kind == KindPerson && full == "" {
@@ -350,7 +364,10 @@ func (s *Service) buildContact(ctx context.Context, p domain.Principal, prev dom
 		full = strings.Join(strings.Fields(full), " ")
 	}
 	if full == "" {
-		return domain.Contact{}, domain.Invalid("name", "name is required")
+		if kind == KindOrganization {
+			return domain.Contact{}, domain.Invalid("name", "enter the organization's name")
+		}
+		return domain.Contact{}, domain.Invalid("name", "enter the person's name")
 	}
 	ssn := prev.SSNEINCiphertext
 	if in.SSNEIN != "" {
@@ -371,7 +388,12 @@ func (s *Service) buildContact(ctx context.Context, p domain.Principal, prev dom
 			return domain.Contact{}, err
 		}
 	}
+	module, workflow := prev.CreatedModuleID, prev.CreatedWorkflowID
+	if create && p.UserID.IsZero() && p.ModuleID != "" && p.PublicWorkflowID != "" {
+		module, workflow = p.ModuleID, p.PublicWorkflowID
+	}
 	return domain.Contact{
+		CreatedModuleID: module, CreatedWorkflowID: workflow,
 		Meta: meta, Kind: kind, GivenName: in.GivenName, MiddleName: in.MiddleName, FamilyName: in.FamilyName,
 		Prefix: in.Prefix, Suffix: in.Suffix, FullName: full, PreferredName: in.PreferredName, AlsoKnownAs: in.AlsoKnownAs,
 		DateOfBirth: in.DateOfBirth, DateOfDeath: in.DateOfDeath, SSNEINCiphertext: ssn, EntityType: in.EntityType,
@@ -381,14 +403,14 @@ func (s *Service) buildContact(ctx context.Context, p domain.Principal, prev dom
 
 func (s *Service) sealSSN(plain string) (string, error) {
 	if len(s.key) != 32 {
-		return "", domain.Invalid("ssn_ein", "identifier must already be encrypted")
+		return "", domain.Invalid("ssn_ein", "the SSN or EIN couldn't be stored; check it and enter it again")
 	}
 	sealed, err := sealIdentifier(s.key, plain)
 	if err != nil {
-		return "", domain.Invalid("ssn_ein", "identifier must already be encrypted")
+		return "", domain.Invalid("ssn_ein", "the SSN or EIN couldn't be stored; check it and enter it again")
 	}
 	if !strings.HasPrefix(plain, sealPrefix) && strings.Contains(sealed, plain) {
-		return "", domain.Invalid("ssn_ein", "identifier must already be encrypted")
+		return "", domain.Invalid("ssn_ein", "the SSN or EIN couldn't be stored; check it and enter it again")
 	}
 	return sealed, nil
 }

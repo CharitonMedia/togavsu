@@ -24,6 +24,8 @@ var pendingOperations = map[string]string{
 	"getDocTenderResult":     "doc-tender task",
 	"getDocTenderStatus":     "doc-tender task",
 	"reprocessDocTenderFile": "doc-tender task",
+	"rerunDocTenderFile":     "doc-tender task",
+	"getFileShareLink":       "served by the core, internal/core/file_share.go (CORE-44)",
 }
 
 func filesFamily(path string) bool {

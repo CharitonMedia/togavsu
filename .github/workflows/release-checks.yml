@@ -1,0 +1,71 @@
+name: Release checks
+on:
+  pull_request:
+    branches: [batch2, main]
+  push:
+    branches: [batch2, main]
+permissions:
+  contents: read
+# Same-repo pushes and pull requests run on the LawLab runners; pull requests from forks stay on GitHub's runners.
+concurrency:
+  # A newer push to the same pull request replaces this run. Only a first attempt joins the
+  # pull request's group, so a retry of an older run can't cancel the current head's checks.
+  # Retries, and pushes to main, batch2 and tags, get a group per run and attempt, so none waits on or cancels another.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
+jobs:
+  release-checks:
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
+        with:
+          persist-credentials: false
+      - name: Keep this job's temp files in the runner's temp folder
+        if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.27.4"
+      - name: Install pinned release test tools
+        env:
+          ACTIONLINT_VERSION: 1.7.7
+          ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
+          COSIGN_VERSION: v2.4.1
+          COSIGN_SHA256: 8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-bin"
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP/release-bin" actionlint
+          curl -fsSL -o "$RUNNER_TEMP/release-bin/cosign" "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  $RUNNER_TEMP/release-bin/cosign" | sha256sum -c -
+          chmod 755 "$RUNNER_TEMP/release-bin/cosign"
+          echo "$RUNNER_TEMP/release-bin" >> "$GITHUB_PATH"
+      - name: Build module CLI
+        run: go build -o "$RUNNER_TEMP/release-bin/togavsu-module" ./cmd/togavsu-module
+      - name: Validate every workflow
+        run: actionlint .github/workflows/*.yml
+      - name: Test release workflows
+        run: sh scripts/ci/test-release-workflows.sh
+      - name: Test release compose
+        run: sh scripts/ci/test-render-compose.sh
+      - name: Test setup skill packaging
+        run: sh scripts/ci/test-package-skill.sh
+      - name: Test install zip packaging
+        run: sh scripts/ci/test-package-install.sh
+      - name: Test release signing
+        run: sh scripts/ci/test-sign-release.sh
+      - name: Test signature attachment with Docker
+        run: |
+          set -euo pipefail
+          docker info >/dev/null
+          sh scripts/ci/test-release-attach.sh
+      - name: Clean up this job's leftovers
+        if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
+        continue-on-error: true
+        run: bash scripts/ci/job-cleanup.sh

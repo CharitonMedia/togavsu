@@ -69,7 +69,7 @@ func TestPGEditorAPIOverHTTP(t *testing.T) {
 	path := "/api/v1/files/" + string(f.ID)
 
 	res, b := call(t, srv, "staff", "GET", "/api/v1/editor", nil)
-	if res.StatusCode != 200 || !strings.Contains(string(b), `"commit":"770a8fab12392485c0c2789fb254da7d9296df4d"`) || !strings.Contains(string(b), `"read_only":true`) {
+	if res.StatusCode != 200 || !strings.Contains(string(b), `"commit":"3b0d76e06eb780ea6c1b70fe42f8a818380a6f94"`) || !strings.Contains(string(b), `"read_only":true`) {
 		t.Fatalf("GET /api/v1/editor = %d %s", res.StatusCode, b)
 	}
 	res, b = call(t, srv, "staff", "GET", "/api/v1/editor/commands", nil)
@@ -159,7 +159,7 @@ func TestPGEditPageOpensSavesAndShowsTheLock(t *testing.T) {
 	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-src 'self'") || strings.Contains(csp, "unsafe-inline") {
 		t.Fatalf("edit page CSP = %q", csp)
 	}
-	if !strings.Contains(html, "770a8fab12392485c0c2789fb254da7d9296df4d") || !strings.Contains(html, "/matters/"+string(e.matter)+"/pleadings/new") {
+	if !strings.Contains(html, "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94") || !strings.Contains(html, "/matters/"+string(e.matter)+"/pleadings/new") {
 		t.Fatal("the edit page lacks the commit or New Pleading")
 	}
 	// The page sends the current version in, and saves what the editor hands back.
@@ -226,6 +226,44 @@ func TestPGNewPleadingFormMakesAFileAndOpensIt(t *testing.T) {
 		res, b := call(t, srv, user, "GET", path+"/pleadings/new", nil)
 		if want := map[string]int{"outsider": 404, "staff": 404, "client": 403}[user]; res.StatusCode != want || strings.Contains(string(b), `name="title"`) {
 			t.Fatalf("%s pleading form for %s = %d, want %d", user, path, res.StatusCode, want)
+		}
+	}
+}
+
+// createPleading is the same New Pleading as the form, over the API: 201 with the new
+// file, in the matter, the form's messages, and the same refusals.
+func TestPGCreatePleadingOverTheAPI(t *testing.T) {
+	e := newEnv(t)
+	srv, _ := e.server(nil)
+	path := "/api/v1/matters/" + string(e.matter) + "/pleadings"
+	res, b := call(t, srv, "staff", "POST", path, strings.NewReader(`{"type":"motion","title":"Motion to Withdraw"}`), "Content-Type", "application/json")
+	var f struct {
+		ID               domain.ID `json:"id"`
+		MatterID         domain.ID `json:"matter_id"`
+		Name             string    `json:"name"`
+		CurrentVersionID domain.ID `json:"current_version_id"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil || res.StatusCode != 201 || f.MatterID != e.matter || f.Name != "Motion to Withdraw.docx" || f.CurrentVersionID.IsZero() {
+		t.Fatalf("createPleading = %d %s", res.StatusCode, b)
+	}
+	if res, _ := call(t, srv, "staff", "GET", "/files/"+string(f.ID)+"/edit", nil); res.StatusCode != 200 {
+		t.Fatalf("edit page of the new pleading = %d", res.StatusCode)
+	}
+	if res, b := call(t, srv, "staff", "GET", "/files/"+string(f.ID)+"/edit/document", nil); res.StatusCode != 200 || CheckDOCX(b) != nil {
+		t.Fatalf("the new pleading does not open in the editor: %d", res.StatusCode)
+	}
+	for _, c := range []struct {
+		user, path, body string
+		code             int
+		want             string
+	}{
+		{"staff", path, `{"type":"motion","title":""}`, 400, "title is required"},
+		{"outsider", "/api/v1/matters/" + string(e.walled) + "/pleadings", `{"type":"motion","title":"Motion"}`, 404, "not_found"},
+		{"client", path, `{"type":"motion","title":"Motion"}`, 403, "client users get no editor"},
+		{"accountant", path, `{"type":"motion","title":"Motion"}`, 403, "forbidden"},
+	} {
+		if res, b := call(t, srv, c.user, "POST", c.path, strings.NewReader(c.body), "Content-Type", "application/json"); res.StatusCode != c.code || !strings.Contains(string(b), c.want) {
+			t.Errorf("%s createPleading on %s = %d %s, want %d", c.user, c.path, res.StatusCode, b, c.code)
 		}
 	}
 }

@@ -89,6 +89,55 @@ type MeSettingsPatch struct {
 	Mode                 *string `json:"mode"`
 	TextSize             *string `json:"text_size"`
 	IdleTimeoutSeconds   *int    `json:"idle_timeout_seconds"`
+	// EventFollowFirm and DeadlineFollowFirm drop the person's own list so the
+	// firm's setting applies again. My settings sets them; the API doesn't.
+	EventFollowFirm    bool `json:"-"`
+	DeadlineFollowFirm bool `json:"-"`
+}
+
+// ReminderSource says which reminder lists a person sets themselves. A list they
+// don't set follows the firm's setting as it changes.
+type ReminderSource struct {
+	FirmEventDays    []int
+	FirmDeadlineDays []int
+	OwnEvent         bool
+	OwnDeadline      bool
+}
+
+// Reminders is p's ReminderSource.
+func (s *Service) Reminders(ctx context.Context, p domain.Principal) (ReminderSource, error) {
+	if p.UserID.IsZero() {
+		return ReminderSource{}, domain.Unauthenticated("sign in is required")
+	}
+	prefs, _, err := s.d.Store.Prefs(ctx, p.UserID)
+	if err != nil {
+		return ReminderSource{}, err
+	}
+	out := ReminderSource{
+		FirmEventDays:    parseDays(s.setting(ctx, "calendar.event_reminder_days")),
+		FirmDeadlineDays: parseDays(s.setting(ctx, "calendar.deadline_reminder_days")),
+	}
+	if m := prefs.Settings; m != nil {
+		out.OwnEvent = m.EventReminderDays != nil
+		out.OwnDeadline = m.DeadlineReminderDays != nil
+	}
+	return out, nil
+}
+
+// sameDays reports whether a and b hold the same days, in any order.
+func sameDays(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	x, y := append([]int{}, a...), append([]int{}, b...)
+	sort.Ints(x)
+	sort.Ints(y)
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func validDays(field string, days []int) error {
@@ -131,11 +180,17 @@ func (s *Service) patchMySettings(ctx context.Context, p domain.Principal, in Me
 		}
 		m.EventReminderDays = append([]int{}, *in.EventReminderDays...)
 	}
+	if in.EventFollowFirm {
+		m.EventReminderDays = nil
+	}
 	if in.DeadlineReminderDays != nil {
 		if err := validDays("deadline_reminder_offsets_days", *in.DeadlineReminderDays); err != nil {
 			return err
 		}
 		m.DeadlineReminderDays = append([]int{}, *in.DeadlineReminderDays...)
+	}
+	if in.DeadlineFollowFirm {
+		m.DeadlineReminderDays = nil
 	}
 	if in.TimeZone != nil {
 		z := strings.TrimSpace(*in.TimeZone)
@@ -151,7 +206,7 @@ func (s *Service) patchMySettings(ctx context.Context, p domain.Principal, in Me
 		case "light", "dark", "device", "firm":
 			m.Mode = *in.Mode
 		default:
-			return domain.Invalid("mode", "mode is light, dark, device or firm")
+			return domain.Invalid("mode", "mode is light, dark, device, or firm")
 		}
 	}
 	if in.TextSize != nil {
@@ -159,7 +214,7 @@ func (s *Service) patchMySettings(ctx context.Context, p domain.Principal, in Me
 		case "sm", "md", "lg", "firm":
 			m.TextSize = *in.TextSize
 		default:
-			return domain.Invalid("text_size", "text size is sm, md, lg or firm")
+			return domain.Invalid("text_size", "text size is sm, md, lg, or firm")
 		}
 	}
 	if in.IdleTimeoutSeconds != nil {
@@ -181,7 +236,7 @@ func (s *Service) patchMySettings(ctx context.Context, p domain.Principal, in Me
 // NotificationKinds are the core kinds in the grid, in display order.
 var NotificationKinds = []struct{ Kind, Label string }{
 	{"trust_flag", "Trust flags"}, {"deadline_reminder", "Deadline reminders"}, {"replenishment", "Replenishment requests"},
-	{"matter_assignment", "Matter assignment"}, {"update_failure", "Update failures"}, {"module_alert", "Module alerts"},
+	{"matter_assignment", "Matter assignment"}, {"update_failure", "Update failures"}, {"module_alert", "Module alerts"}, {"module_egress_denied", "Blocked module connections"},
 }
 
 type firmChannels struct {
@@ -208,7 +263,8 @@ func (s *Service) firmChannels(ctx context.Context) firmChannels {
 }
 
 // NotificationPrefs is p's grid: the firm defaults with p's choices on top. A locked
-// email (the trust below-zero email) stays on whatever p stored.
+// email (the trust below-zero email) stays on whatever p stored. Enabled modules' kinds
+// follow under each module's name (CORE-03).
 func (s *Service) NotificationPrefs(ctx context.Context, p domain.Principal) ([]NotificationPref, error) {
 	if err := staff(p); err != nil {
 		return nil, err
@@ -233,7 +289,27 @@ func (s *Service) NotificationPrefs(ctx context.Context, p domain.Principal) ([]
 		}
 		out = append(out, row)
 	}
+	for _, g := range s.moduleNotifyGroups(ctx) {
+		for _, k := range g.Kinds {
+			row := NotificationPref{Group: g.ModuleName, Kind: k.Kind, Label: k.Label, InApp: k.DefaultInApp, Email: k.DefaultEmail}
+			if m, ok := byKind[k.Kind]; ok {
+				row.InApp, row.Email = m.InApp, m.Email
+			}
+			out = append(out, row)
+		}
+	}
 	return out, nil
+}
+
+func (s *Service) moduleNotifyGroups(ctx context.Context) []ModuleNotifyGroup {
+	if s.d.ModuleNotifyKinds == nil {
+		return nil
+	}
+	g, err := s.d.ModuleNotifyKinds(ctx)
+	if err != nil {
+		return nil
+	}
+	return g
 }
 
 // PutNotificationPrefs saves p's grid. Turning off a required email is refused.
@@ -245,6 +321,11 @@ func (s *Service) PutNotificationPrefs(ctx context.Context, p domain.Principal, 
 	known := map[string]bool{}
 	for _, k := range NotificationKinds {
 		known[k.Kind] = true
+	}
+	for _, g := range s.moduleNotifyGroups(ctx) {
+		for _, k := range g.Kinds {
+			known[k.Kind] = true
+		}
 	}
 	seen := map[string]bool{}
 	var store []NotificationPref
@@ -440,12 +521,12 @@ func (s *Service) SetAppearance(ctx context.Context, p domain.Principal, a Appea
 	switch a.TextSize {
 	case "", "sm", "md", "lg":
 	default:
-		return Appearance{}, domain.Invalid("text_size", "text size is sm, md or lg")
+		return Appearance{}, domain.Invalid("text_size", "text size is sm, md, or lg")
 	}
 	switch a.Mode {
 	case "", "light", "dark", "device":
 	default:
-		return Appearance{}, domain.Invalid("mode", "mode is light, dark or device")
+		return Appearance{}, domain.Invalid("mode", "mode is light, dark, or device")
 	}
 	colors, _ := json.Marshal(c)
 	want := map[string]string{
@@ -575,7 +656,7 @@ func (s *Service) mailProblem(ctx context.Context, r ProblemReport) error {
 			who = u.Name + " <" + u.Email + ">"
 		}
 	}
-	body := "A problem was reported in Togavsu.\n\nFrom: " + who + "\nPage: " + r.Page + "\nAt: " + r.CreatedAt.Format(time.RFC3339) + "\n\n" + r.Message + "\n"
+	body := "A staff member reported a problem in Togavsu. Admins can also find it on Administrative > System.\n\nFrom: " + who + "\nPage: " + r.Page + "\nAt: " + r.CreatedAt.Format(time.RFC3339) + "\n\n" + r.Message + "\n"
 	var firstErr error
 	for _, addr := range to {
 		// ponytail: ceiling: a failed send is not retried; the report stays on the

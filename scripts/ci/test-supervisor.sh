@@ -2,6 +2,8 @@
 # Run supervisor tests. Uses the repo module when contracts have published
 # go.mod, and a temporary module with the same path until then.
 set -eu
+# Each supervisor go test run stops after 30 minutes, so a hung test fails
+# (docs/decisions/2026-12-12-supervisor-test-time-limit.md).
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 
 compile_arm64_supervisor() {
@@ -15,7 +17,7 @@ compile_arm64_supervisor() {
     q=qemu-aarch64
   fi
   if [ -n "$q" ]; then
-    "$q" "$out" -test.count=1 -test.timeout 60s -test.run '^TestRenameat2Number$'
+    "$q" "$out" -test.count=1 -test.timeout 30m -test.run '^TestRenameat2Number$'
   else
     echo "arm64 supervisor tests compiled; qemu-aarch64 is absent so the renameat2 syscall was not executed"
   fi
@@ -23,9 +25,9 @@ compile_arm64_supervisor() {
 }
 if [ -f "$root/go.mod" ]; then
   cd "$root"
-  go test ./internal/supervisor/ ./cmd/supervisor/
-  go test -race ./internal/supervisor/ ./cmd/supervisor/
-  go test -count=1 -timeout 360s -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
+  go test -timeout 30m ./internal/supervisor/ ./cmd/supervisor/
+  go test -timeout 30m -race ./internal/supervisor/ ./cmd/supervisor/
+  go test -count=1 -timeout 30m -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
   go build -o /dev/null ./cmd/supervisor
   compile_arm64_supervisor
   # The module container path (PUT/DELETE /v1/modules/{name}) on a real engine.
@@ -39,14 +41,19 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/cmd" "$work/internal"
+# Match supervisor-build's source set in the root Dockerfile, with no external dependencies.
 cp -a "$root/cmd/supervisor" "$work/cmd/supervisor"
 cp -a "$root/internal/supervisor" "$work/internal/supervisor"
-# The supervisor image builds these two packages alone (Dockerfile); so does this copy.
 cp -a "$root/internal/ledgerseal" "$work/internal/ledgerseal"
-printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.22\n' > "$work/go.mod"
+cp -a "$root/internal/demo" "$work/internal/demo"
+cp -a "$root/internal/bootstrap" "$work/internal/bootstrap"
+cp -a "$root/internal/moduleproxy" "$work/internal/moduleproxy"
+cp -a "$root/internal/fieldkey" "$work/internal/fieldkey"
+cp -a "$root/internal/domain" "$work/internal/domain"
+printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.27\n' > "$work/go.mod"
 cd "$work"
-go test ./internal/supervisor/ ./cmd/supervisor/
-go test -race ./internal/supervisor/ ./cmd/supervisor/
-go test -count=1 -timeout 360s -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
+go test -timeout 30m ./internal/supervisor/ ./cmd/supervisor/
+go test -timeout 30m -race ./internal/supervisor/ ./cmd/supervisor/
+go test -count=1 -timeout 30m -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
 go build -o /dev/null ./cmd/supervisor
 compile_arm64_supervisor

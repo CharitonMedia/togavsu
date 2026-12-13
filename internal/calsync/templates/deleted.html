@@ -1,0 +1,12 @@
+{{define "deleted.html"}}{{template "subnav" .}}{{$csrf := .CSRF}}
+<h2>Deleted in outside calendars</h2>
+<p>These events were deleted in Google Calendar or Outlook, so Togavsu deleted them too. Restore one to put it back here and in the linked calendars.</p>
+{{with .Data}}<div class="table-wrap"><table>
+  <thead><tr><th>Event</th><th>When</th><th>What happened</th><th>Deleted</th><th></th></tr></thead>
+  <tbody>{{range .}}<tr>
+    <td>{{.Title}} <span class="muted">{{kindLabel .Kind}}</span></td><td>{{.When}}</td><td>{{.Summary}}</td><td>{{.DeletedAt}}</td>
+    <td><form method="post" action="/calendar/connected/deleted/{{.ID}}/restore"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit">Restore</button></form></td>
+  </tr>{{end}}</tbody>
+</table></div>{{else}}<p class="muted">Nothing was deleted outside Togavsu.</p>{{end}}
+<p><a href="/calendar/connected">Back to Connected calendars</a></p>
+{{end}}

@@ -364,6 +364,11 @@ def write_stage1_documents() -> None:
         "artifacts": _file_hashes(),
         "intentional_generated_deltas": [
             {
+                "id": "lawlab-second-round-search-mail",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "Search documents invoice and staff file targets and the Files service access checks. Invoice email returns 409 mail_not_configured with setup guidance while leaving the invoice unchanged. The MCP catalog and coverage do not inline these descriptions or error codes.",
+            },
+            {
                 "id": "merge-matter-both-walls",
                 "files": ["api/openapi/v1/openapi.json"],
                 "change": "mergeMatter's description now says both matters must be visible. The MCP catalog and coverage do not inline that description.",
@@ -427,6 +432,76 @@ def write_stage1_documents() -> None:
                 "id": "doc-tender-status-reprocess-model-choices",
                 "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
                 "change": "The core's Doc Tender routes join the contract so tokens and /mcp reach them: getDocTenderStatus (GET /api/v1/files/{file_id}/doc-tender-status, staff, doc_tender:read), reprocessDocTenderFile (POST /api/v1/files/{file_id}/doc-tender-reprocess, admin or attorney, doc_tender:write, 202 with the queued DocTenderJob, emits doc_tender.retry_scheduled) and getDocTenderModelChoices (GET /api/v1/doc-tender/model-choices, admin, doc_tender:read). The two file routes carry the file wall. The settings catalog adds ai.model_prices (json, AI tab, default {}), the price table AI call costs read.",
+            },
+            {
+                "id": "ai-call-log-filters",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "listAiCalls (GET /api/v1/ai/calls) gains the task, provider and module_id query filters the AI tab's call log uses, and its description says the log is newest first and omits calls on matters behind a wall the admin is not on. The MCP catalog still describes query as one object, and coverage does not list parameters, so their bytes stay the same.",
+            },
+            {
+                "id": "core-update-2a-service-principal",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
+                "change": "CORE-30 widens delegated_viewer_or_service_principal on list/get matter, conflict check, create note/event and related ops, and publishes modules.service_call_limit.* settings (default 120). CORE-36 documents getConflictCheck, scope_denied naming, and Accepts().core_items on the module API surface.",
+            },
+            {
+                "id": "module-secret-create-if-absent",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json"],
+                "change": "putModuleSecret accepts If-None-Match: * for create-if-absent (409 conflict when the name exists) so forms EnsureKey / HTTPSecretStore cannot race-overwrite a sealed AES key (CORE-33).",
+            },
+            {
+                "id": "core-update-2c-price-invoice-import",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
+                "change": "CORE-35 adds Module.price / price_display. CORE-37 extends bulkInvoice with preview (200), invoice.imported, Invoice/InvoiceClient imported fields, InvoiceWrite source/external_ref/document_of_record_file_id/due_on, and Payment.imported.",
+            },
+            {
+                "id": "settings-plain-labels",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "Setting gains required label (plain admin name). listSettings description lists key, label, type, tab, value, default, configured, locked, help, and optional allowed. The MCP catalog still describes query as one object, and coverage does not list schema fields, so their bytes stay the same.",
+            },
+            {
+                "id": "settings-case-number-examples",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "The settings catalog publishes practice.case_number_examples for plain case-number formats while preserving the raw practice.case_number_patterns setting.",
+            },
+            {
+                "id": "settings-password-optional",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "The settings catalog and SettingKey enum publish security.password_optional, default false, for Sign In Without a Password.",
+            },
+            {
+                "id": "expense-markup-option",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "Expense markup is the firm's option (decision 2026-12-08). The settings catalog renames billing.default_expense_markup_percent to the runtime key billing.expense_markup_percent (maximum 1000) and adds billing.expense_markup_enabled and billing.expense_markup_show_on_invoice, both default false. ExpenseType and ExpenseTypeWrite gain a nullable markup_percent; ExpenseWrite.markup_percent describes the refusal while markup is off.",
+            },
+            {
+                "id": "doc-tender-summaries",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
+                "change": "getDocTenderSummaries (GET /api/v1/doc-tender/summaries, staff, doc_tender:read) returns the newest Doc Tender summary of up to api.max_page_size files (default 200) named by file_id, leaving out files the caller cannot read and files with no summary. The file wall applies.",
+            },
+            {
+                "id": "doc-tender-rerun",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
+                "change": "rerunDocTenderFile (POST /api/v1/files/{file_id}/doc-tender-rerun, admin or attorney, doc_tender:write, 202 with the queued DocTenderJob, emits doc_tender.retry_scheduled) re-runs naming and category on the file's current version, keeping its reads; a closed matter is refused and the file wall applies.",
+            },
+            {
+                "id": "core-update-3-events-and-portal-links",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
+                "change": "CORE-41 and CORE-42. getPortalLink (GET /api/v1/portal/links, staff or a module, invoices:read, kind invoice, plan or payment_method) returns the client portal address the invoice email carries, after the caller's read of the record. x-togavsu-event-scopes adds invoices.sent and invoices.due_soon (invoices:read), calendar.event_created, calendar.event_updated and calendar.event_deleted (calendar:read) and the payments.* plan and autopay events (payments:read), and WebhookEvent gains invoice_id, plan_id, occurrence_id, autopay_id, payment_id and amount_cents.",
+            },
+            {
+                "id": "portal-link-signature-kind",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "CORE-42 kind signature. getPortalLink takes kind signature with a signature request id and returns /portal/signatures/{id} on the firm's host, after the caller's read of that request through lawpay-docuseal's signature_requests view, so walls apply; 409 when lawpay-docuseal is off. The page needs the portal sign-in, checks that the client is a signer on the request and only then opens the module's sign tab.",
+            },
+            {
+                "id": "settings-and-manifest-match-core",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/marketplace/openapi.json", "api/openapi/v1/mcp-tools.json"],
+                "change": "Setting keys outside updates, backups, and logs match internal/settings/definitions.go, and ModuleManifest and its parts use the field names internal/modules/manifest.go reads. Descriptions drop the notes that named the old keys.",
+            },
+            {
+                "id": "trust-check-details",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "Batch 3 PRD 7.3 (TRC-01): TrustEntryWrite gains optional check_number and effective_on (date, default today in the firm's time zone). A withdrawal or refund paid by check needs check_number; a check_number on an entry not paid by check is refused. TrustEntry and its reversal shape gain optional check_number and effective_on, absent on entries made before the details table. PaymentRefundWrite.reference_number describes its use as the refund check's number.",
             },
         ],
         "intentional_corrections": [

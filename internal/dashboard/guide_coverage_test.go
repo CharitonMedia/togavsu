@@ -8,12 +8,13 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // notScreen names the template files that are not screens: an area's partials (its
 // sub-navigation and shared blocks) and its error page. Every other template under
 // web/templates/<area> is a screen drawn inside the shell.
-var notScreen = map[string]bool{"partials.html": true, "error.html": true}
+var notScreen = map[string]bool{"partials.html": true, "error.html": true, "admin_panels.html": true}
 
 // TestEveryScreenAndAdminTabHasAGuideTopic is the AC-032 CI check. It runs in the Core
 // tests job (scripts/ci/test-core.sh runs every Go package), so a new screen template
@@ -105,5 +106,31 @@ func TestHelpIconTopicForEachScreenPath(t *testing.T) {
 		if !ok || got.ID != want {
 			t.Errorf("? on %s opens %q, want %q", path, got.ID, want)
 		}
+	}
+}
+
+// The Time, billing, and trust chapter names every panel on the Migration import tab.
+func TestBillingAdminTopicNamesMigrationPanels(t *testing.T) {
+	g, err := help.LoadGuide()
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic, ok := g.Topic("billing-admin")
+	if !ok {
+		t.Fatal("no billing-admin topic")
+	}
+	text := help.PlainText(topic.Markdown)
+	n := 0
+	for _, p := range pagelayout.AdminLayout().Panels {
+		if p.Tab != pagelayout.AdminTabMigration {
+			continue
+		}
+		n++
+		if !strings.Contains(text, p.Title) {
+			t.Errorf("billing-admin topic does not name the %s panel", p.Title)
+		}
+	}
+	if n == 0 {
+		t.Fatal("no Migration import panels found")
 	}
 }

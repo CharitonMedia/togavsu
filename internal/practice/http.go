@@ -2,6 +2,7 @@ package practice
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -9,10 +10,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // Handler serves practice HTML and the practice JSON API.
@@ -26,10 +30,21 @@ type Handler struct {
 	// Panels adds the matter screen's module items (PRD 9.4, 9.9): enabled modules' matter
 	// tabs as framed pages and their extension rows for this matter, read as the viewer.
 	// The core sets it when it wires the module runtime; nil shows none.
-	Panels func(r *http.Request, p domain.Principal, matter domain.ID) ([]ModulePanel, error)
+	PhoneItems func(*http.Request, domain.Principal, domain.ID) ([]PhoneRow, error)
+	Panels     func(r *http.Request, p domain.Principal, matter domain.ID) ([]ModulePanel, error)
 	// Relink moves module rows onto a merge's survivor inside the merge's transaction
 	// (PRD 9.9). The core sets it to the module runtime's Schemas.Relink; nil moves none.
 	Relink Relinker
+	// Layouts keeps each user's arrangement and named setups of the matter page
+	// (internal/pagelayout). The core sets it to the dashboard; nil draws the page's
+	// declared arrangement with no setup controls.
+	Layouts pagelayout.Layouts
+	// Extras reads the matter's time, invoices, trust activity and calendar events as
+	// the viewer, for the matter page. nil shows none of those panels.
+	Extras func(r *http.Request, p domain.Principal, m domain.Matter) (MatterExtras, error)
+	// Staff lists the firm users a matter can name as lead attorney or paralegal, for
+	// the Details card's pickers. nil offers only the matter's current people.
+	Staff func(ctx context.Context) ([]StaffChoice, error)
 }
 
 // ModulePanel is one module's items on the matter screen.
@@ -43,12 +58,16 @@ type ModulePanel struct {
 
 // ModuleItem is a matter-screen panel or action a module declares (manifest
 // matter_items). Kind is "panel" (shown inline in a sandboxed frame) or "action" (a
-// button that opens the framed page); Path is the core page that frames it.
+// button that opens the framed page). For panels, Path is the module /m/ frame URL and
+// ContextTokenURL is the session refresh route the matter page's module-bridge.js uses
+// (CORE-09; staff sandbox without allow-same-origin). For actions, Path is the core
+// page that frames the module.
 type ModuleItem struct {
-	ID    string
-	Kind  string
-	Title string
-	Path  string
+	ID              string
+	Kind            string
+	Title           string
+	Path            string
+	ContextTokenURL string
 }
 
 // ModuleTab is a matter tab a module serves; Path is the core page that frames it.
@@ -85,7 +104,7 @@ func NewHandler(svc *Service, root string, principal func(*http.Request) (domain
 
 // NewHandlerFS parses templates and static files from fsys, such as the embedded web tree.
 func NewHandlerFS(svc *Service, fsys fs.FS, principal func(*http.Request) (domain.Principal, error)) (*Handler, error) {
-	set, err := template.ParseFS(fsys, "*.html")
+	set, err := template.New("practice").Funcs(templateFuncs).ParseFS(fsys, "*.html")
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +130,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /practice/matters/{matter_id}/markers/remove", h.markerRemovePost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/custom-fields", h.customPost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}", h.editMatterPost)
+	mux.HandleFunc("POST /practice/matters/{matter_id}/field", h.matterFieldPost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/parties", h.partyPost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/notes", h.matterNotePost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/conflict-checks", h.checkPost)
@@ -119,6 +139,18 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /practice/contacts/{contact_id}", h.editContactPost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/archive", h.archiveContactPost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/custom-fields", h.contactCustomPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/unarchive", h.unarchiveContactPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/identifier", h.contactIdentifierPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones", h.contactPhonePost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones/{phone_id}", h.contactPhonePost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones/{phone_id}/remove", h.contactPhoneRemovePost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails", h.contactEmailPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails/{email_id}", h.contactEmailPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails/{email_id}/remove", h.contactEmailRemovePost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses", h.contactAddressPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses/{address_id}", h.contactAddressPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses/{address_id}/remove", h.contactAddressRemovePost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/matters", h.contactMatterPost)
 	mux.HandleFunc("GET /practice/search", h.searchPage)
 	mux.HandleFunc("GET /practice/notes", h.notesPage)
 	mux.HandleFunc("GET /practice/contacts", h.contactsPage)
@@ -127,6 +159,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /practice/activity", h.activityPage)
 
 	mux.HandleFunc("GET /api/v1/matters", h.mattersJSON)
+	mux.HandleFunc("GET /api/v1/matters/lookup", h.matterLookupJSON)
 	mux.HandleFunc("GET /api/v1/matters/{matter_id}", h.matterJSON)
 	mux.HandleFunc("GET /api/v1/matters/{matter_id}/history", h.historyJSON)
 	mux.HandleFunc("GET /api/v1/contacts/{contact_id}/history", h.contactHistoryJSON)
@@ -156,43 +189,68 @@ func (h *Handler) staticCSS(w http.ResponseWriter, r *http.Request) {
 }
 
 type page struct {
-	Title         string
-	CSRF          string
-	Query         string
-	Scope         string
-	Notice        string
-	Matters       []MatterView
-	MattersNext   string
-	Matter        MatterView
-	History       []HistoryRow
-	Timeline      []TimelineEntry
-	Warnings      []Warning
-	Search        SearchResult
-	Notes         []domain.Note
-	NoteNext      string
-	NoteMatter    string
-	NoteAuthor    string
-	NoteTag       string
-	NoteFrom      string
-	NoteTo        string
-	Contacts      []domain.Contact
-	Contact       domain.Contact
-	Activity      []ActivityGroup
-	Feed          ActivityView
-	Needs         []domain.Matter
-	CanReopen     bool
-	MarkerChoices []string
-	Areas         []domain.PracticeArea
-	MatterNotes   []domain.Note
-	Checks        []ConflictRun
-	ContactFields []ShownField
-	AttorneyName  string
-	PartyRoles    []string
-	Panels        []ModulePanel
+	Title       string
+	CSRF        string
+	Query       string
+	Scope       string
+	Notice      string
+	Matters     []MatterView
+	MattersNext string
+	Matter      MatterView
+	History     []HistoryRow
+	Timeline    []TimelineEntry
+	Warnings    []Warning
+	Search      SearchResult
+	Notes       []domain.Note
+	NoteNext    string
+	NoteMatter  string
+	// NoteMatters is the notes filter's matter picker. NoteMatterPick is false when
+	// matters can't be listed, and the filter takes a typed matter id instead.
+	NoteMatters    MatterList
+	NoteMatterPick bool
+	NoteAuthor     string
+	NoteAuthors    []StaffChoice // author picker; empty falls back to a user id field
+	NoteTag        string
+	NoteFrom       string
+	NoteTo         string
+	Contacts       []domain.Contact
+	Contact        domain.Contact
+	PhoneRows      []PhoneRow
+	Activity       []ActivityGroup
+	Feed           ActivityView
+	Needs          []domain.Matter
+	CanFiles       bool
+	CanReopen      bool
+	MarkerChoices  []string
+	Areas          []domain.PracticeArea
+	MatterNotes    []domain.Note
+	Checks         []ConflictRun
+	ContactFields  []ShownField
+	AttorneyName   string
+	PartyRoles     []string
+	Panels         []ModulePanel
+	Screen         *MatterScreen
+	ContactScreen  ContactScreen
+	// Error is a refusal to show under the title; Status, when set, is the HTTP status.
+	Error  string
+	Status int
 }
 
 // render draws the named practice screen inside the app shell.
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, data page) {
+	h.renderWithScripts(w, r, name, data, nil)
+}
+
+// renderMatter draws the matter screen; withBridge loads module-bridge.js for CORE-09 panels.
+func (h *Handler) renderMatter(w http.ResponseWriter, r *http.Request, data page, withBridge bool) {
+	var scripts []string
+	if withBridge {
+		scripts = []string{"/ui/static/module-bridge.js"}
+	}
+	h.renderWithScripts(w, r, "matter.html", data, scripts)
+}
+
+func (h *Handler) renderWithScripts(w http.ResponseWriter, r *http.Request, name string, data page, scripts []string) {
 	if h.Templates == nil {
 		http.Error(w, "templates are not loaded", http.StatusInternalServerError)
 		return
@@ -202,7 +260,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	frame.Write(w, r, frame.Page{Title: data.Title, Area: "practice", Body: template.HTML(buf.String()), Notice: data.Notice})
+	frame.Write(w, r, frame.Page{Title: data.Title, Area: "practice", Body: template.HTML(buf.String()), Notice: data.Notice, Error: data.Error, Status: data.Status, Scripts: scripts, WorkInFrame: len(scripts) > 0})
 }
 
 func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
@@ -260,73 +318,6 @@ func (h *Handler) newMatterPage(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "matter_new.html", page{Title: "New matter", CSRF: h.csrf(w, r), Areas: areas})
 }
 
-// newContactPage is the create form the Contacts list's New button and the shell's New
-// menu open.
-func (h *Handler) newContactPage(w http.ResponseWriter, r *http.Request) {
-	if _, err := h.principal(r); err != nil {
-		writeErr(w, err)
-		return
-	}
-	h.render(w, r, "contact_new.html", page{Title: "New person", CSRF: h.csrf(w, r)})
-}
-
-func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("matter_id"))
-	view, err := h.Svc.GetMatter(r.Context(), p, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	history, err := h.Svc.History(r.Context(), p, "matter", id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	timeline, err := h.Svc.Timeline(r.Context(), p, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	_, reopenErr := h.Svc.gate(r.Context(), p, domain.ResourceRef{
-		Resource: domain.ResMatter, Action: domain.ActionConflictDecide, MatterID: id,
-	})
-	notes, _, err := h.Svc.ListNotes(r.Context(), p, NoteFilter{MatterID: id})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	checks, err := h.Svc.ConflictChecks(r.Context(), p, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	attorney := ""
-	if user, err := h.Svc.db.User(r.Context(), view.Matter.ResponsibleAttorneyID); err == nil {
-		attorney = user.Name
-	}
-	var panels []ModulePanel
-	if h.Panels != nil {
-		if panels, err = h.Panels(r, p, id); err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
-	h.render(w, r, "matter.html", page{
-		Title: view.Matter.Number + " " + view.Matter.Name, CSRF: h.csrf(w, r),
-		Matter: view, History: history, Timeline: timeline, MatterNotes: notes, Checks: checks,
-		CanReopen:     reopenErr == nil && view.Matter.Status == StatusClosed,
-		MarkerChoices: h.Svc.markerChoices(r.Context()),
-		PartyRoles:    h.Svc.listSetting(r.Context(), "practice.party_roles", domain.DefaultPartyRoles()),
-		AttorneyName:  attorney,
-		Panels:        panels,
-	})
-}
-
 func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {
 	p, err := h.principal(r)
 	if err != nil {
@@ -354,7 +345,7 @@ func (h *Handler) reopenPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "form is invalid"))
+		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -376,7 +367,7 @@ func (h *Handler) markerPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "form is invalid"))
+		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -398,7 +389,7 @@ func (h *Handler) markerRemovePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "form is invalid"))
+		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -420,7 +411,7 @@ func (h *Handler) closePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "form is invalid"))
+		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -445,7 +436,7 @@ func (h *Handler) customPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "form is invalid"))
+		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -506,11 +497,34 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "notes.html", page{
+	data := page{
 		Title: "Notes", CSRF: h.csrf(w, r), Notes: notes, Query: q.Get("q"), NoteNext: next,
-		NoteMatter: q.Get("matter"), NoteAuthor: q.Get("author"), NoteTag: q.Get("tag"),
+		NoteMatter: q.Get("matter"), NoteAuthor: q.Get("author"), NoteAuthors: h.noteAuthors(r.Context(), q.Get("author")), NoteTag: q.Get("tag"),
 		NoteFrom: q.Get("from"), NoteTo: q.Get("to"),
-	})
+	}
+	if lists, err := h.Svc.PickerMatters(r.Context(), p); err == nil {
+		data.NoteMatters, data.NoteMatterPick = lists.Readable, true
+	}
+	h.render(w, r, "notes.html", data)
+}
+
+// noteAuthors is the Author filter's list. The staff list holds active users only, so a
+// filter on anyone else is added by name (or id), to stay selected on the next submit.
+func (h *Handler) noteAuthors(ctx context.Context, current string) []StaffChoice {
+	list := h.staffChoices(ctx)
+	if len(list) == 0 || current == "" {
+		return list
+	}
+	for _, c := range list {
+		if string(c.ID) == current {
+			return list
+		}
+	}
+	name := h.userName(ctx, domain.ID(current))
+	if name == "" {
+		name = current
+	}
+	return append(list[:len(list):len(list)], StaffChoice{ID: domain.ID(current), Name: name})
 }
 
 func (h *Handler) contactsPage(w http.ResponseWriter, r *http.Request) {
@@ -527,31 +541,6 @@ func (h *Handler) contactsPage(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "contacts.html", page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows})
 }
 
-func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("contact_id"))
-	row, err := h.Svc.GetContact(r.Context(), p, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	history, err := h.Svc.History(r.Context(), p, "contact", id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	fields, err := h.Svc.CustomFields(r.Context(), p, RecordContact, id, domain.ID(""))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	h.render(w, r, "contact.html", page{Title: row.FullName, CSRF: h.csrf(w, r), Contact: row, History: history, ContactFields: fields})
-}
-
 func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
 	p, err := h.principal(r)
 	if err != nil {
@@ -566,7 +555,21 @@ func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "activity.html", page{Title: "Activities", CSRF: h.csrf(w, r), Feed: feed, Activity: feed.Groups})
+	loc := h.firmZone(r.Context())
+	for _, g := range feed.Groups {
+		for i := range g.Rows {
+			g.Rows[i].At = g.Rows[i].At.In(loc)
+		}
+	}
+	h.render(w, r, "activity.html", page{Title: "Activities Feed", CSRF: h.csrf(w, r), Feed: feed, Activity: feed.Groups})
+}
+
+// firmZone is the firm's time zone for times a page shows. Unreadable is UTC.
+func (h *Handler) firmZone(ctx context.Context) *time.Location {
+	if loc, err := domain.LoadZone(h.Svc.setting(ctx, "firm.time_zone", "UTC")); err == nil {
+		return loc
+	}
+	return time.UTC
 }
 
 func (h *Handler) needsCasePage(w http.ResponseWriter, r *http.Request) {
@@ -595,6 +598,10 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("format") == "csv" {
+		if ClientOnly(p) {
+			writeErr(w, domain.Forbidden("csv export is not available to clients"))
+			return
+		}
 		csv, err := h.Svc.exportMattersCSV(r.Context(), p, keep)
 		if err != nil {
 			writeErr(w, err)
@@ -620,7 +627,32 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": matterItems(rows), "page": pageInfo(limit, from+len(rows), more)})
+	writeJSON(w, http.StatusOK, map[string]any{"data": h.matterItemsFor(r.Context(), p, rows), "page": pageInfo(limit, from+len(rows), more)})
+}
+
+// matterLookupJSON is GET /api/v1/matters/lookup: the matters the caller can read whose
+// number, name or client's name holds q, or whose number or id is q (those come first),
+// for the matter pickers' search box and for agents. pickable=true leaves out the matters the pickers' pickable list leaves out.
+// The practice service checks the gate, walls and roles.
+func (h *Handler) matterLookupJSON(w http.ResponseWriter, r *http.Request) {
+	p, err := h.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	pickable := false
+	if raw := r.URL.Query().Get("pickable"); raw != "" {
+		if pickable, err = strconv.ParseBool(raw); err != nil {
+			writeErr(w, domain.Invalid("pickable", "must be true or false"))
+			return
+		}
+	}
+	found, err := h.Svc.LookupMatters(r.Context(), p, r.URL.Query().Get("q"), pickable)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, found)
 }
 
 func (h *Handler) matterJSON(w http.ResponseWriter, r *http.Request) {
@@ -634,7 +666,7 @@ func (h *Handler) matterJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, matterItem(view))
+	writeJSON(w, http.StatusOK, h.matterItemFor(r.Context(), p, view))
 }
 
 func (h *Handler) historyJSON(w http.ResponseWriter, r *http.Request) {
@@ -911,6 +943,45 @@ func matterItems(rows []MatterView) []map[string]any {
 	return out
 }
 
+func (h *Handler) matterItemsFor(ctx context.Context, p domain.Principal, rows []MatterView) []map[string]any {
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, h.matterItemFor(ctx, p, row))
+	}
+	return out
+}
+
+func (h *Handler) matterItemFor(ctx context.Context, p domain.Principal, view MatterView) map[string]any {
+	if ClientOnly(p) {
+		return h.matterClientItem(ctx, view)
+	}
+	return matterItem(view)
+}
+
+// matterClientItem is the MatterClient allowlist (CORE-11).
+func (h *Handler) matterClientItem(ctx context.Context, view MatterView) map[string]any {
+	row := view.Matter
+	areaName := ""
+	if area, err := h.Svc.db.Area(ctx, row.PracticeAreaID); err == nil {
+		areaName = area.Name
+	}
+	attorneyName := ""
+	if !row.ResponsibleAttorneyID.IsZero() {
+		if u, err := h.Svc.db.User(ctx, row.ResponsibleAttorneyID); err == nil {
+			attorneyName = u.Name
+		}
+	}
+	var closed any
+	if row.ClosedOn != "" {
+		closed = row.ClosedOn
+	}
+	return map[string]any{
+		"id": row.ID, "number": row.Number, "name": row.Name, "status": row.Status,
+		"practice_area_name": areaName, "opened_on": row.OpenedOn, "closed_on": closed,
+		"responsible_attorney_name": attorneyName,
+	}
+}
+
 func matterItem(view MatterView) map[string]any {
 	fields := make([]map[string]string, 0, len(view.CustomFields))
 	for _, field := range view.CustomFields {
@@ -938,6 +1009,8 @@ func matterItem(view MatterView) map[string]any {
 	return map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
 		"number": row.Number, "name": row.Name, "practice_area_id": row.PracticeAreaID, "status": row.Status,
+		"intake_dob": row.IntakeDOB, "opposing_party": row.OpposingParty, "situation_brief": row.SituationBrief,
+		"intake_flags": append([]string{}, row.IntakeFlags...), "intake_conflicts_result": row.IntakeConflictsResult,
 		"stage": row.Stage, "case_number": row.CaseNumber, "court": row.Court, "county_id": idOrNil(row.CountyID),
 		"client_position": row.ClientPosition, "opened_on": row.OpenedOn, "closed_on": row.ClosedOn,
 		"close_reason": row.CloseReason, "statute_of_limitations_on": row.StatuteOfLimitations,
@@ -1090,7 +1163,7 @@ func (h *Handler) requireWriteCSRF(r *http.Request) error {
 	c, err := r.Cookie(csrfCookie)
 	token := r.Header.Get("X-CSRF-Token")
 	if err != nil || c.Value == "" || token == "" || token != c.Value {
-		return domain.Forbidden("csrf")
+		return domain.Forbidden("the security token is missing or out of date; reload the page and try again. A call that sends cookies must also send the X-CSRF-Token header")
 	}
 	return nil
 }
@@ -1098,7 +1171,7 @@ func (h *Handler) requireWriteCSRF(r *http.Request) error {
 func (h *Handler) checkCSRF(r *http.Request) error {
 	c, err := r.Cookie(csrfCookie)
 	if err != nil || c.Value == "" || c.Value != r.FormValue("csrf") {
-		return domain.Forbidden("csrf")
+		return domain.Forbidden("this form is out of date; reload the page and try again")
 	}
 	return nil
 }

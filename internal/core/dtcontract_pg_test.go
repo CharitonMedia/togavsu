@@ -145,10 +145,12 @@ func TestDocumentsDocTenderTokensAndMCP(t *testing.T) {
 		if len(list) == 0 {
 			t.Fatalf("model choices by token: %s", choices.body)
 		}
+		local := false
 		for _, c := range list {
-			if strings.HasPrefix(c.(string), "local") {
-				t.Fatalf("model choices offer %s for %s", c, task)
-			}
+			local = local || strings.HasPrefix(c.(string), "local")
+		}
+		if !local {
+			t.Fatalf("model choices leave the local endpoint out for %s: %s", task, choices.body)
 		}
 	}
 	if r := attyRead.do("GET", "/api/v1/doc-tender/model-choices", nil); r.code != http.StatusForbidden {

@@ -1,6 +1,8 @@
 {{template "head" "Operator"}}
 <h1>Flag and pull</h1>
-<p>Flagging shows a warning on the listing and alerts every firm that runs the module; installs stay possible. Pulling takes the module out of search and stops installs from the marketplace; firms keep what they have. Nothing is switched off remotely.</p>
+<p>A flag puts a warning on the listing and sends an alert to every firm that runs the module. Firms can still install it. Pull a module to take it out of search and stop installs from the marketplace; firms that already have it keep it. Nothing here switches a module off at a firm.</p>
+<p>A single malware hit pulls only that listing. It stays pulled until the scanner rechecks it with a newer database. A clean recheck lifts that pull. If you pulled the listing or the author is banned, the listing stays pulled. If the recheck confirms the malware, the author is banned and every firm with that version installed gets an alert.</p>
+<p>Unban lets the author sign in again; their keys stay revoked. Every listing pulled by a verified-malware ban stays pulled permanently, including the author's other listings and pending hits that later clear. Restore refuses all of them, even after an unban. Listings the author makes after the unban aren't affected. Only a verified malware hit bans an author; this page has no ban button.</p>
 {{if .Done}}<p class="done" role="status">Saved: {{.Done}}.</p>{{end}}
 <form method="post" action="/operator/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form>
 {{range .Listings}}
@@ -10,7 +12,7 @@
 <form method="post" action="/operator/listings/{{.ID}}/flag" class="op-form">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <label for="note-{{.ID}}">Flag note</label><input id="note-{{.ID}}" name="note" required maxlength="500">
-<label for="ver-{{.ID}}">Version (leave empty to flag the module)</label>
+<label for="ver-{{.ID}}">Version (Whole module puts the flag on the listing itself)</label>
 <select id="ver-{{.ID}}" name="version"><option value="">Whole module</option>{{range .VersionHistory}}<option value="{{.Version}}">{{.Version}}</option>{{end}}</select>
 <button type="submit">Flag</button>
 </form>
@@ -25,4 +27,15 @@
 {{else}}
 <p>No listings yet.</p>
 {{end}}
+<h2>Malware checks</h2>
+{{range .Malware}}<section><h3>{{.ID}}</h3>{{if .MalwarePending}}<p>Pulled. Waiting for the automatic recheck.</p>{{end}}{{range .MalwareHits}}<p>Version {{.Version}}. Image <code>{{.ImageDigest}}</code>. ClamAV database {{.Database}}. {{if .Verified}}Verified malware. This listing can't be restored.{{else if .Cleared}}The recheck cleared this version.{{else}}Waiting for a recheck with a newer database.{{end}}</p>{{end}}</section>{{else}}<p>No malware hits.</p>{{end}}
+<h2>Hidden and pulled listings</h2>
+<p>Restore lifts a pull you made yourself. A listing hidden after a report stays hidden until its automatic rescan clears it.</p>
+{{range .Hidden}}{{if .Pulled}}<form method="post" action="/operator/listings/{{.ID}}/restore"><input type="hidden" name="csrf" value="{{$.CSRF}}"><span>{{.ID}}</span> <button>Restore listing</button></form>{{else}}<p>{{.ID}}: Hidden while an automatic rescan runs after a report</p>{{end}}{{else}}<p>No hidden or pulled listings.</p>{{end}}
+<h2>Banned authors</h2>
+{{range .Banned}}<form method="post" action="/operator/authors/{{.ID}}/unban"><input type="hidden" name="csrf" value="{{$.CSRF}}"><span>{{.Name}} ({{.Email}})</span> <button>Unban author</button></form>{{else}}<p>No banned authors.</p>{{end}}
+<h2>Reports</h2>
+{{range .Reports}}<section><h3>{{.ModuleID}} {{.Version}}</h3><p>{{.Reason}}</p><p>Contact: {{.ContactEmail}}. Source: {{.Source}}. IP: {{.IP}}. Closed: {{.Closed}}.</p></section>{{else}}<p>No reports.</p>{{end}}
+<h2>Unsent mail</h2>
+{{range .Outbox}}<section><h3>{{.Subject}}</h3><p>To: {{.To}}. Attempts: {{.Attempts}}.</p><pre>{{.Body}}</pre>{{if .LastError}}<p>{{.LastError}}</p>{{end}}</section>{{else}}<p>No unsent mail.</p>{{end}}
 {{template "foot"}}

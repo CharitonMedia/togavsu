@@ -4,6 +4,7 @@ import datetime as dt
 import io
 import json
 import os
+import runpy
 import stat
 import subprocess
 import sys
@@ -246,6 +247,37 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(merge[0][2]["sha"], HEAD)
         self.assertEqual(self.record["completed"]["merge_sha"], NEW)
 
+    def test_base_branch_plan_reads_merges_and_verifies_only_its_branch(self):
+        remote = self.remote
+        original = remote.gh
+
+        def on_batch2(path, method="GET", payload=None, binary=False):
+            if "heads/main" in path or "branches/main/" in path:
+                raise AssertionError("main touched by a batch2 plan: " + path)
+            return original(path.replace("heads/batch2", "heads/main").replace("branches/batch2/", "branches/main/"),
+                            method, payload, binary)
+        remote.gh = on_batch2
+        remote.pr["base"]["ref"] = "batch2"
+        self.controller = Controller(remote, {"tasks": [SPEC], "max_repairs": 3, "max_implementation_agents": 4,
+                                              "base_branch": "batch2"}, self.temp.name)
+        self.controller.tasks["one"] = self.record
+        self.assertTrue(self.process())
+        self.assertEqual(self.record["completed"]["merge_sha"], NEW)
+        self.assertTrue(any(c[1] == "branches/main/protection" for c in remote.calls))
+
+    def test_pr_on_main_is_refused_by_a_base_branch_plan(self):
+        self.controller = Controller(self.remote, {"tasks": [SPEC], "max_repairs": 3, "max_implementation_agents": 4,
+                                                   "base_branch": "batch2"}, self.temp.name)
+        self.controller.tasks["one"] = self.record
+        self.assertFalse(self.process())
+        self.assertEqual(self.record["halted"], "Unexpected PR repository or target branch")
+        self.assertFalse(any(c[1].endswith("/merge") for c in self.remote.calls))
+
+    def test_invalid_base_branch_is_refused(self):
+        for bad in ["", "-x", "a/b", "x" * 60, 7]:
+            with self.assertRaises(ValueError):
+                Controller(self.remote, {"tasks": [SPEC], "base_branch": bad}, self.temp.name)
+
     def test_admin_enforcement_off_halts_until_an_operator_adopts_it(self):
         self.remote.protection["enforce_admins"] = {"enabled": False}
         self.assertFalse(self.process())
@@ -370,7 +402,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_adopt_protection_cli_requires_an_operator(self):
         plan_path = Path(self.temp.name) / "plan.json"
-        plan_path.write_text(json.dumps({"tasks": [SPEC]}))
+        plan_path.write_text(json.dumps({"tasks": [SPEC], "alert_email": "lead@example.com"}))
         argv = ["build_controller.py", "--plan", str(plan_path), "--state", str(Path(self.temp.name) / "state"),
                 "--adopt-protection"]
         with patch.object(sys, "argv", argv), self.assertRaises(SystemExit):
@@ -1316,7 +1348,8 @@ class ControllerTests(unittest.TestCase):
         self.record["intent"] = intent
         self.controller.save()
         plan = Path(self.temp.name) / "plan.json"
-        plan.write_text(json.dumps(self.controller.plan))
+        plan.write_text(json.dumps(dict(self.controller.plan, worker_backend="cursor-cloud",
+            alert_email="lead@example.com")))  # A Cloud Agents record.
         base = ["build_controller.py", "--plan", str(plan), "--state", self.temp.name, "--reconcile-intent", "one", "R3"]
         with patch("sys.argv", base), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
             build_controller.main()
@@ -2231,6 +2264,16 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(self.record["halted"])
         self.assertNotIn("completed", self.record)
 
+    def test_worker_cannot_change_build_or_setup_instructions(self):
+        for name in ("AGENTS.md", "docs/build/AGENTS.md"):
+            with self.subTest(name=name):
+                self.setUp()
+                self.remote.changed_files = lambda n, name=name: [{"filename": name}]
+                self.process()
+                self.assertTrue(self.record["halted"])
+                self.assertNotIn("completed", self.record)
+                self.assertFalse(any(c[1].endswith("/merge") for c in self.remote.calls))
+
     def test_worker_cannot_change_module_scope_files(self):
         for name in ("togavsu-initial-modules-prd.md", "docs/modules/CORE-CHANGES.md", "docs/modules/quickbooks/SPEC.md"):
             with self.subTest(name):
@@ -2281,6 +2324,17 @@ class ControllerTests(unittest.TestCase):
         self.remote.changed_files = lambda n: [{"filename": "other.py", "previous_filename": "scripts/build_controller.py"}]
         self.process()
         self.assertTrue(self.record["halted"])
+
+    def test_cursor_files_block_merge(self):
+        for filename in (".cursor/rules/togavsu.mdc", ".cursor/other.mdc"):
+            for field in ("filename", "previous_filename"):
+                with self.subTest(filename=filename, field=field):
+                    self.setUp()
+                    self.remote.changed_files = lambda n: [{"filename": "other.mdc", field: filename}]
+                    self.process()
+                    self.assertIn("protected control-plane file", self.record["halted"])
+                    self.assertNotIn("completed", self.record)
+                    self.assertFalse(any(c[1].endswith("/merge") for c in self.remote.calls))
 
     def test_missing_required_ci_is_sent_back_after_grace(self):
         spec = dict(SPEC, required_checks=["Core tests"])
@@ -2664,9 +2718,43 @@ class StallAlertTests(unittest.TestCase):
     def test_no_alert_email_configured_sends_nothing(self):
         self.plan.pop("alert_email")
         self.record["halted"] = "PR is already assigned to another task"
-        self.tick(0)
+        with patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": ""}):
+            self.tick(0)
         self.assertFalse(self.mailer.sent)
         self.assertNotIn("alerts_sent", self.controller.state)
+
+    def test_alert_uses_environment_when_plan_address_is_empty_or_missing(self):
+        self.record["halted"] = "PR is already assigned to another task"
+        for plan_address in ("", None):
+            with self.subTest(plan_address=plan_address):
+                if plan_address is None:
+                    self.plan.pop("alert_email", None)
+                else:
+                    self.plan["alert_email"] = plan_address
+                self.controller.state.pop("alerts_sent", None)
+                self.mailer.sent.clear()
+                with patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": "build@example.com"}):
+                    self.tick(0)
+                self.assertEqual(len(self.mailer.sent), 1)
+                self.assertEqual(self.mailer.sent[0][0], "build@example.com")
+
+    def test_plan_alert_address_takes_precedence_over_environment(self):
+        self.record["halted"] = "PR is already assigned to another task"
+        with patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": "build@example.com"}):
+            self.tick(0)
+        self.assertEqual(len(self.mailer.sent), 1)
+        self.assertEqual(self.mailer.sent[0][0], "lead@example.com")
+
+    def test_stage_report_uses_environment_when_plan_address_is_empty(self):
+        self.plan["alert_email"] = ""
+        self.plan["tasks"] = [dict(SPEC, stage_report=True)]
+        self.record["completed"] = {"pr": 7, "merge_sha": BASE, "head": HEAD, "report": "pr"}
+        self.remote.pr["body"] = "## Stage report\nThe stage is complete."
+        with patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": "build@example.com"}):
+            self.controller.stage_reports()
+        self.assertEqual(len(self.mailer.sent), 1)
+        self.assertEqual(self.mailer.sent[0][0], "build@example.com")
+        self.assertIn("stage_report_sent", self.record)
 
     def test_dry_run_sends_no_alert(self):
         self.record["halted"] = "PR is already assigned to another task"
@@ -2674,11 +2762,129 @@ class StallAlertTests(unittest.TestCase):
         self.tick(0)
         self.assertFalse(self.mailer.sent)
 
-    def test_pinned_plan_alerts_and_stops_on_second_repeat(self):
-        plan = json.loads((Path(__file__).resolve().parents[1] / "docs/build/controller-plan.json").read_text())
-        self.assertTrue(plan["alert_email"])
-        self.assertEqual(plan["max_repairs"], 1)
-        self.assertGreaterEqual(plan["active_run_timeout_seconds"], 300 * 60)
+    def test_pinned_plans_alert_from_environment_and_stop_on_second_repeat(self):
+        for name in ("controller-plan.json", "batch2-plan.json"):
+            with self.subTest(plan=name):
+                plan = json.loads((Path(__file__).resolve().parents[1] / "docs/build" / name).read_text())
+                self.assertEqual(plan["alert_email"], "")
+                with patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": "build@example.com"}):
+                    self.assertEqual(build_controller.alert_email(plan), "build@example.com")
+                self.assertEqual(plan["max_repairs"], 1)
+                self.assertGreaterEqual(plan["active_run_timeout_seconds"], 300 * 60)
+
+
+class ControllerEnvironmentTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.plan = self.root / "plan.json"
+        self.state = self.root / "state"
+        self.remote = FakeRemote()
+        self.mailer = FakeMailer()
+
+    def run_controller(self, plan_address="", env_address="", dry=False):
+        self.plan.write_text(json.dumps({"tasks": [SPEC], "max_repairs": 1,
+            "max_implementation_agents": 4, "alert_email": plan_address}))
+        args = ["build_controller.py", "--plan", str(self.plan), "--state", str(self.state)]
+        if dry:
+            args.append("--dry-run")
+        with patch.object(sys, "argv", args), patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": env_address}), \
+                patch("build_controller.select_remote", return_value=self.remote) as select, \
+                patch("build_controller.Mailer", return_value=self.mailer), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            build_controller.main()
+        select.assert_called_once()
+        return output.getvalue()
+
+    def test_real_run_without_alert_address_stops_before_any_state_change(self):
+        for existing in (False, True):
+            with self.subTest(existing_state=existing):
+                self.state = self.root / ("existing-state" if existing else "fresh-state")
+                if existing:
+                    self.state.mkdir()
+                    (self.state / "controller.json").write_text('{"tasks": {}, "events": [], "tick": 17}')
+                    (self.state / "controller.lock").write_text("existing lock")
+                before = {p.name: p.read_bytes() for p in self.state.iterdir()} if existing else None
+                self.plan.write_text(json.dumps({"tasks": [SPEC], "alert_email": ""}))
+                args = ["build_controller.py", "--plan", str(self.plan), "--state", str(self.state)]
+                with patch.object(sys, "argv", args), patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": ""}), \
+                        patch("build_controller.select_remote") as select, \
+                        patch("build_controller.Controller") as controller, \
+                        self.assertRaisesRegex(SystemExit, "alert_email.*TOGAVSU_ALERT_EMAIL"):
+                    build_controller.main()
+                select.assert_not_called()
+                controller.assert_not_called()
+                if existing:
+                    self.assertEqual({p.name: p.read_bytes() for p in self.state.iterdir()}, before)
+                else:
+                    self.assertFalse(self.state.exists())
+
+    def test_real_run_with_plan_alert_address_alone_dispatches(self):
+        self.run_controller(plan_address="lead@example.com")
+        self.assertEqual(len([c for c in self.remote.calls if c[:2] == ("POST", "/agents")]), 1)
+        self.assertEqual(json.loads((self.state / "controller.json").read_text())["tick"], 1)
+
+    def test_real_run_with_env_alert_address_alone_dispatches(self):
+        self.run_controller(env_address="build@example.com")
+        self.assertEqual(len([c for c in self.remote.calls if c[:2] == ("POST", "/agents")]), 1)
+        self.assertEqual(json.loads((self.state / "controller.json").read_text())["tick"], 1)
+
+    def test_dry_run_without_alert_address_works(self):
+        output = self.run_controller(dry=True)
+        self.assertIn("WOULD launch one", output)
+        self.assertFalse([c for c in self.remote.calls if c[0] in {"POST", "PATCH", "PUT", "DELETE"}])
+        self.assertFalse((self.state / "controller.json").exists())
+        self.assertFalse(self.mailer.sent)
+
+    def test_entrypoint_reads_selected_env_file_and_preserves_process_values(self):
+        entrypoint = Path(__file__).resolve().parents[1] / "deploy/controller/run_controller.py"
+        run_entrypoint = runpy.run_path
+        home = Path("/controller-home")
+        contents = 'CURSOR_API_KEY="file-key"\nexport TOGAVSU_ALERT_EMAIL="file@example.com"\nUNRELATED=unused\n'
+        cases = (
+            ({}, home / ".env", "file-key", "file@example.com"),
+            ({"TOGAVSU_CONTROLLER_ENV": "/controller-config"}, Path("/controller-config"), "file-key", "file@example.com"),
+            ({"CURSOR_API_KEY": "process-key"}, home / ".env", "process-key", "file@example.com"),
+            ({"TOGAVSU_ALERT_EMAIL": "process@example.com"}, home / ".env", "file-key", "process@example.com"),
+        )
+        for environment, env_path, key, address in cases:
+            with self.subTest(environment=environment), patch.dict(os.environ, environment, clear=True), \
+                    patch.object(sys, "argv", [str(entrypoint)]), patch("pathlib.Path.home", return_value=home), \
+                    patch("pathlib.Path.exists", lambda path: path == env_path), \
+                    patch("pathlib.Path.read_text", return_value=contents) as read_env, \
+                    patch("runpy.run_path") as launch:
+                run_entrypoint(str(entrypoint), run_name="__main__")
+                self.assertEqual(os.environ["CURSOR_API_KEY"], key)
+                self.assertEqual(os.environ["TOGAVSU_ALERT_EMAIL"], address)
+                self.assertNotIn("UNRELATED", os.environ)
+                read_env.assert_called_once_with()
+                launch.assert_called_once_with(str(entrypoint.with_name("build_controller.py")), run_name="__main__")
+
+    def test_test_alert_uses_environment_and_refuses_a_missing_address(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plan = root / "plan.json"
+            plan.write_text(json.dumps({"tasks": [], "alert_email": ""}))
+            args = ["build_controller.py", "--plan", str(plan), "--state", str(root / "state"), "--test-alert"]
+            mailer = FakeMailer()
+            with patch.object(sys, "argv", args), patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": "build@example.com"}), \
+                    patch("build_controller.select_remote", return_value=FakeRemote()), \
+                    patch("build_controller.Mailer", return_value=mailer):
+                build_controller.main()
+                self.assertEqual(len(mailer.sent), 1)
+                self.assertEqual(mailer.sent[0][0], "build@example.com")
+                mailer.sent.clear()
+                with patch.object(sys, "argv", args + ["--dry-run"]), patch("sys.stdout", new_callable=io.StringIO) as output:
+                    build_controller.main()
+                    self.assertIn("WOULD email a test alert to build@example.com", output.getvalue())
+                self.assertFalse(mailer.sent)
+                for flags in ([], ["--dry-run"]):
+                    with self.subTest(flags=flags), patch.object(sys, "argv", args + flags), \
+                            patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": ""}), \
+                            self.assertRaisesRegex(SystemExit, "alert_email.*TOGAVSU_ALERT_EMAIL"):
+                        build_controller.main()
+                self.assertFalse(mailer.sent)
 
 
 class ReviewDataTests(unittest.TestCase):
@@ -2848,6 +3054,22 @@ class ReviewDataTests(unittest.TestCase):
         selected=remote.checks(HEAD)["Core tests"]
         self.assertEqual(selected["id"],1)
         self.assertEqual(selected["conclusion"],"failure")
+
+    def test_release_check_requires_its_own_workflow_and_native_outcome(self):
+        remote = Remote()
+        native = check("Release checks")
+        job = {"id": 456, "run_id": 123,
+               "check_run_url": "https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1",
+               "head_sha": HEAD, "name": "Release checks", "status": "completed", "conclusion": "failure"}
+        run = {"path": ".github/workflows/release-checks.yml", "head_sha": HEAD,
+               "status": "completed", "conclusion": "failure"}
+        remote.gh = lambda path: job if path == "actions/jobs/456" else run
+        self.assertEqual(remote.native_check(native)["conclusion"], "failure")
+        job["conclusion"] = run["conclusion"] = "success"
+        self.assertEqual(remote.native_check(native)["conclusion"], "success")
+        run["path"] = ".github/workflows/product-ci.yml"
+        self.assertIsNone(remote.native_check(native))
+
     def test_null_review_or_context_is_rejected(self):
         r = FakeRemote()
         for report, context in [(None,r.context),(r.report,None)]:
@@ -2888,8 +3110,8 @@ LANE_AGENT = "bc-12345678-1234-4234-8234-123456789abc"
 class FakeLaneRemote(build_controller.ActionsRemote):
     """ActionsRemote with GitHub replaced by memory and the push target replaced by a local bare repo."""
 
-    def __init__(self, state_dir, repo_dir, bare, dry=False):
-        super().__init__(state_dir, repo_dir, dry)
+    def __init__(self, state_dir, repo_dir, bare, dry=False, **backend):
+        super().__init__(state_dir, repo_dir, dry, **backend)
         self.push_url = str(bare)
         self.bare = bare
         self.calls, self.runs, self.artifacts, self.pulls = [], [], {}, []
@@ -3047,6 +3269,17 @@ class LaneBackendTests(unittest.TestCase):
         self.assertEqual(self.git(self.control, "for-each-ref", "refs/lane-import/"), "")
         self.assertEqual(list(self.state.glob(".lane-*")), [])
 
+    def test_base_branch_lane_opens_its_pr_against_that_branch(self):
+        self.remote.base = "batch2"
+        run_id = self.launch()["run"]["id"]
+        head, bundle = self.lane_commit(self.base, "first")
+        self.finish(run_id, self.base, head, bundle)
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        created = [c for c in self.remote.calls if c[:2] == ("POST", "pulls")]
+        self.assertEqual(created[0][2]["base"], "batch2")
+        dispatch = [c for c in self.remote.calls if c[1].endswith("/dispatches")]
+        self.assertEqual(dispatch[0][2]["ref"], "main")
+
     def test_followup_starts_from_branch_head_and_carries_assignment(self):
         run_id = self.launch("Original assignment text")["run"]["id"]
         head, bundle = self.lane_commit(self.base, "first")
@@ -3142,6 +3375,81 @@ class LaneBackendTests(unittest.TestCase):
         with self.assertRaises(AgentNotFound):
             self.remote.agent(legacy)
 
+    def test_cursor_backend_launches_new_agents_on_cursor_and_finishes_existing_lanes(self):
+        self.launch()  # A lane launched before the switch back to Cursor.
+        cursor_agent = "bc-c1cb681b-2606-42d3-b619-5750b5561c4a"
+        seen = []
+        def cursor(remote, method, path, body=None):
+            seen.append((method, path))
+            if method == "POST":
+                return {"agent": {"id": body["agentId"]}, "run": {"id": "run-cursor"}}
+            if path == "/agents/" + cursor_agent:
+                return {"id": cursor_agent, "status": "ACTIVE", "latestRunId": "run-cursor"}
+            return {"id": "run-cursor", "agentId": cursor_agent, "status": "RUNNING", "git": {}}
+        self.remote.new_on_cursor = True  # No CURSOR_API_KEY: only new_on_cursor can route these to Cursor.
+        self.assertNotIn("CURSOR_API_KEY", os.environ)
+        dispatches = len([c for c in self.remote.calls if c[1].endswith("/dispatches")])
+        with patch.object(Remote, "cursor", cursor):
+            self.remote.cursor("POST", "/agents", {"agentId": cursor_agent, "name": "Togavsu two",
+                "prompt": {"text": "Implement Togavsu assignment two."},
+                "repos": [{"url": "https://github.com/CharitonMedia/togavsu", "startingRef": self.base}]})
+            self.assertEqual(self.remote.agent({"agent_id": cursor_agent})["status"], "RUNNING")
+            self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")  # Still the lane workflow.
+        self.assertEqual(seen, [("POST", "/agents"), ("GET", "/agents/" + cursor_agent),
+                                ("GET", "/agents/" + cursor_agent + "/runs/run-cursor")])
+        self.assertNotIn(cursor_agent, self.remote.load())
+        self.assertEqual(len([c for c in self.remote.calls if c[1].endswith("/dispatches")]), dispatches)
+
+    def test_plan_backend_selects_the_remote(self):
+        select = build_controller.select_remote
+        actions = select({"worker_backend": "claude-actions"}, self.state)
+        self.assertIsInstance(actions, build_controller.ActionsRemote)
+        self.assertFalse(actions.new_on_cursor)
+        self.assertEqual((actions.worker, actions.model), ("claude", None))
+        for plan, model in (({"worker_backend": "cursor", "cursor_model": "gpt-5.3-codex"}, "gpt-5.3-codex"), ({}, "auto")):
+            with self.subTest(plan=plan):
+                cli = select(plan, self.state)  # Cursor's CLI in a lane, with or without a lane registry.
+                self.assertIsInstance(cli, build_controller.ActionsRemote)
+                self.assertFalse(cli.new_on_cursor)
+                self.assertEqual((cli.worker, cli.model), ("cursor", model))
+        for plan in ({"worker_backend": "cursor", "cursor_model": "auto; rm -rf /"}, {"worker_backend": "cursor", "cursor_model": ""},
+                     {"worker_backend": "codex"}):
+            with self.subTest(plan=plan), self.assertRaises(ValueError):
+                select(plan, self.state)
+        for plan in ({"worker_backend": "cursor-cloud"},):
+            with self.subTest(plan=plan):
+                self.assertIs(type(select(plan, self.state)), Remote)  # No lanes ever ran: plain Cursor.
+                (self.state / "lane-agents.json").write_text("{}")
+                mixed = select(plan, self.state)
+                self.assertIsInstance(mixed, build_controller.ActionsRemote)
+                self.assertTrue(mixed.new_on_cursor)  # Lanes finish on Actions; new work goes to Cursor.
+                (self.state / "lane-agents.json").unlink()
+
+    def dispatched_inputs(self):
+        return [c[2]["inputs"] for c in self.remote.calls if c[1].endswith("/dispatches")]
+
+    def test_cursor_lane_dispatches_the_cursor_worker_and_keeps_it(self):
+        self.remote = FakeLaneRemote(self.state, self.control, self.bare, worker="cursor", model="auto")
+        self.launch()
+        self.assertEqual(self.remote.load()[LANE_AGENT]["worker"], "cursor")
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        # A later controller on another model still sends the model the lane started with.
+        later = FakeLaneRemote(self.state, self.control, self.bare, worker="cursor", model="gpt-5.3-codex")
+        later.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix again"}})
+        sent = self.dispatched_inputs() + [c[2]["inputs"] for c in later.calls if c[1].endswith("/dispatches")]
+        self.assertEqual([(i["worker"], i["model"]) for i in sent], [("cursor", "auto")] * 3)
+
+    def test_claude_lanes_keep_running_claude_after_the_switch(self):
+        self.launch()  # A claude-actions lane, as release-final was before the switch.
+        registry = json.loads((self.state / "lane-agents.json").read_text())
+        del registry[LANE_AGENT]["worker"]  # Lanes created before the field existed.
+        (self.state / "lane-agents.json").write_text(json.dumps(registry))
+        cursor = FakeLaneRemote(self.state, self.control, self.bare, worker="cursor", model="auto")
+        cursor.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        sent = self.dispatched_inputs() + [c[2]["inputs"] for c in cursor.calls if c[1].endswith("/dispatches")]
+        self.assertEqual(len(sent), 2)
+        self.assertTrue(all("worker" not in i and "model" not in i for i in sent))  # The workflow defaults to claude.
+
     def test_lane_cannot_publish_control_or_unsafe_workflow_changes(self):
         safe = "name: Product CI\non: [push]\npermissions:\n  contents: read\njobs: {}\n"
         cases = {
@@ -3149,6 +3457,8 @@ class LaneBackendTests(unittest.TestCase):
             "review gate": {".github/workflows/codex-checkpoint.yml": safe},
             "controller": {"scripts/build_controller.py": "pass\n"},
             "installer": {"deploy/controller/run_controller.py": "pass\n"},
+            "Cursor rules": {".cursor/rules/togavsu.mdc": "agent rules\n"},
+            "other Cursor file": {".cursor/other.mdc": "agent rules\n"},
             "symlink": {"internal/one/link": None},
             "owned read-only workflow": {".github/workflows/product-ci.yml": safe},
             "escaped write scope": {".github/workflows/product-ci.yml": safe.replace("read", '"wr\\x69te"')},
@@ -3158,6 +3468,22 @@ class LaneBackendTests(unittest.TestCase):
             "non-ASCII control file": {"deploy/controller/\u00e9.py": "pass\n"},
             "modules PRD": {"togavsu-initial-modules-prd.md": "scope\n"},
             "module core changes": {"docs/modules/CORE-CHANGES.md": "scope\n"},
+            "batch 2 core changes": {"docs/modules/CORE-CHANGES-2.md": "scope\n"},
+            "batch2 plan": {"docs/build/batch2-plan.json": "{}\n"},
+            "batch 2 acceptance index": {"docs/build/acceptance-batch2.json": "[]\n"},
+            "LawPay acceptance index": {"docs/build/acceptance-lawpay.json": "[]\n"},
+            "LawPay decision record": {"docs/decisions/2026-12-03-lawpay-in-core.md": "scope\n"},
+            "release acceptance index": {"docs/build/acceptance-release.json": "[]\n"},
+            "release decision record": {"docs/decisions/2026-12-04-alpha-release-pipeline.md": "scope\n"},
+            "marketplace safety decision record": {"docs/decisions/2026-12-06-marketplace-safety.md": "scope\n"},
+            "batch 3 PRD": {"togavsu-features-batch3-prd.md": "scope\n"},
+            "batch 3 acceptance index": {"docs/build/acceptance-batch3.json": "[]\n"},
+            "module review gate": {".github/workflows/module-checkpoint.yml": safe},
+            "module review policy": {"docs/build/prompts/module-review.md": "scope\n"},
+            "batch 3 module assignments": {"docs/build/module-tasks-batch3.json": "{}\n"},
+            "file record decision record": {"docs/decisions/2026-12-09-filed-text-records.md": "scope\n"},
+            "file record acceptance index": {"docs/build/acceptance-records.json": "[]\n"},
+            "update rollback decision record": {"docs/decisions/2026-12-11-failed-update-after-start.md": "scope\n"},
             "module spec": {"docs/modules/email/SPEC.md": "scope\n"},
         }
         for label, files in cases.items():
@@ -3195,6 +3521,24 @@ class LaneBackendTests(unittest.TestCase):
         (self.state / "lane-agents.json").write_text(json.dumps(registry))
         self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
 
+    def test_operator_rehomes_a_stopped_cursor_record_onto_a_cursor_cli_lane(self):
+        plan = {"worker_backend": "cursor", "max_implementation_agents": 4, "tasks": [
+            {"id": "one", "depends_on": [], "owned_paths": ["internal/one/"]}]}
+        cursor_agent = "bc-c1cb681b-2606-42d3-b619-5750b5561c4a"
+        stopped = {"agent_id": cursor_agent, "agent_status": "ERROR", "submitted": True, "halted": "Delivery outcome uncertain"}
+        (self.state / "controller.json").write_text(json.dumps({"tasks": {"one": stopped}, "events": [], "tick": 0}))
+        remote = FakeLaneRemote(self.state, self.control, self.bare, worker="cursor", model="auto")
+        controller = Controller(remote, plan, self.state)
+        controller.rehome("one", "integration lead")
+        saved = json.loads((self.state / "controller.json").read_text())
+        self.assertNotIn("one", saved["tasks"])
+        self.assertIn("Cursor CLI lane", saved["events"][-1]["message"])
+        cloud = Controller(build_controller.ActionsRemote(self.state, self.control, new_on_cursor=True),
+                           dict(plan, worker_backend="cursor-cloud"), self.state)
+        cloud.tasks["one"] = dict(stopped)
+        with self.assertRaises(ValueError):
+            cloud.rehome("one", "integration lead")  # Cloud Agents mode has no lane to rehome onto.
+
     def test_operator_rehomes_a_stopped_cursor_record(self):
         plan = {"worker_backend": "claude-actions", "max_implementation_agents": 4, "tasks": [
             {"id": "one", "depends_on": [], "owned_paths": ["internal/one/"]}]}
@@ -3223,11 +3567,16 @@ class LanePackageScanTests(unittest.TestCase):
 
     # A piece of a real repository secret still withholds the whole result.
     TOKEN = "sk-ant-oat01-" + "Q" * 48
+    CURSOR = "crsr" + "_" + "ab12" * 16
 
     def setUp(self):
         text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
         step = text[text.index("- name: Package result"):]
-        start = step.index("python3 - <<'PY'\n") + len("python3 - <<'PY'\n")
+        # The scanner runs isolated, and holds only the credential of the worker that ran.
+        self.assertIn("python3 -I - <<'PY'\n", step)
+        self.assertIn("SECRET_OAUTH: ${{ inputs.worker != 'cursor' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}", step)
+        self.assertIn("SECRET_CURSOR: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}", step)
+        start = step.index("python3 -I - <<'PY'\n") + len("python3 -I - <<'PY'\n")
         lines = []
         for line in step[start:].splitlines():
             if line.strip() == "PY":
@@ -3263,7 +3612,7 @@ class LanePackageScanTests(unittest.TestCase):
     def package(self):
         env = dict(os.environ, RUNNER_TEMP=str(self.runner), LANE_BASE=self.base, LANE_AGENT=LANE_AGENT,
                    LANE_RUN="run-1", LANE_TASK="one", LANE_BRANCH="claude/togavsu-one-12345678",
-                   CLAUDE_OUTCOME="success", SECRET_OAUTH=self.TOKEN, SECRET_GITHUB="")
+                   CLAUDE_OUTCOME="success", SECRET_OAUTH=self.TOKEN, SECRET_CURSOR=self.CURSOR, SECRET_GITHUB="")
         return subprocess.run([sys.executable, "-I", "-c", self.script], cwd=self.repo, env=env, capture_output=True, text=True)
 
     def test_token_added_then_removed_is_withheld(self):
@@ -3274,6 +3623,20 @@ class LanePackageScanTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("credential", result.stderr)
         self.assertFalse((self.runner / "lane-pack" / "lane.bundle").exists())
+
+    def test_cursor_key_in_history_is_withheld(self):
+        self.commit("debug.txt", "env dump " + self.CURSOR + "\n")
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("credential", result.stderr)
+        self.assertFalse((self.runner / "lane-pack" / "lane.bundle").exists())
+
+    def test_cursor_shaped_fixture_line_is_stripped(self):
+        self.commit("fixture.txt", "keep\nfake crsr" + "_" + "0" * 40 + "\n")
+        result = self.package()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads((self.runner / "lane-pack" / "lane-result.json").read_text())
+        self.assertEqual(data["credential_lines_removed"], {"fixture.txt": 1})
 
     def test_clean_history_is_bundled(self):
         self.commit("work.txt", "done\n")

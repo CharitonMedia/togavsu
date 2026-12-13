@@ -1,0 +1,5 @@
+Transaction Date,Posting Date,Payee,Debit,Credit,Check #,Ref No.
+2026-11-02,2026-11-03,Avery Sample retainer,,"1,500.00",,TX1
+2026-11-09,2026-11-10,Check 1001,250.00,,1001,TX2
+2026-11-14,2026-11-15,Wire fee,15.00,,,TX3
+2026-11-14,2026-11-15,Wire fee,15.00,,,TX4

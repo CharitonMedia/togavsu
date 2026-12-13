@@ -11,7 +11,9 @@
 <link rel="stylesheet" href="/ui/static/app.css">
 <link rel="stylesheet" href="/ui/appearance.css">
 <script src="/ui/static/thirdparty/htmx-2.0.11.min.js" defer></script>
-<script src="/ui/static/app.js" defer></script>{{range .Scripts}}
+<script src="/ui/static/app.js" defer></script>
+<script src="/ui/static/restore-notice.js" defer></script>
+<script src="/ui/static/matter-pick.js" defer></script>{{range .Scripts}}
 <script src="{{.}}" defer></script>{{end}}
 </head>
 <body class="shell{{if .Nav.SidebarCollapsed}} sidebar-collapsed{{end}}" data-idle-seconds="{{if .WorkInFrame}}0{{else}}{{.IdleSeconds}}{{end}}">
@@ -60,17 +62,17 @@
     </select>
     <div id="search-results" class="search-results" role="listbox" aria-label="Search results"></div>
   </form>
-  {{if .CanTime}}<details class="menu timers"><summary class="icon-btn" aria-label="Timers" hx-get="/ui/timers" hx-target="#timer-panel" hx-trigger="click once">{{template "icon" "timer"}}<span class="label">Timers</span></summary>
-    <div class="panel" id="timer-panel"><a href="/timers">Open timers</a></div></details>{{end}}
+  {{if .CanTime}}<a class="icon-btn timers" href="/billing/timers" data-popout="/billing/ui/timers" aria-label="Timers">{{template "icon" "timer"}}<span class="label">Timers</span></a>{{end}}
   <details class="menu bell"><summary class="icon-btn" aria-label="Notifications, {{.Unread}} unread" hx-get="/ui/notifications" hx-target="#notify-panel" hx-trigger="click once">{{template "icon" "bell"}}{{if .Unread}}<span class="count" data-unread="{{.Unread}}">{{.Unread}}</span>{{end}}</summary>
     <div class="panel" id="notify-panel"><a href="/notifications">Open notifications</a></div></details>
   <a class="icon-btn" href="/help" aria-label="Help">{{template "icon" "help"}}<span class="label">Help</span></a>
-  <details class="menu quick"><summary class="icon-btn" aria-label="Quick create">{{template "icon" "plus"}}<span class="label">New</span></summary>
+  {{if or .CanNewMatter .CanNewPerson .CanTime .ModuleQuickCreates}}<details class="menu quick"><summary class="icon-btn" aria-label="Quick create">{{template "icon" "plus"}}<span class="label">New</span></summary>
     <div class="panel"><ul class="menu-list">
-      <li><a href="/practice/matters/new">New matter</a></li>
-      <li><a href="/practice/contacts/new">New person</a></li>
-      {{if .CanTime}}<li><a href="/billing/time?new=1#new-time">Log time</a></li>{{end}}
-    </ul></div></details>
+      {{range .ModuleQuickCreates}}<li><a href="{{.Path}}">{{.Title}}</a></li>{{end}}
+ {{if .CanNewMatter}}<li><a href="/practice/matters/new">New matter</a></li>{{end}}
+      {{if .CanNewPerson}}<li><a href="/practice/contacts/new">New person</a></li>{{end}}
+      {{if .CanTime}}<li><a href="/billing/time/log" data-popout="/billing/ui/log-time">Log time</a></li>{{end}}
+    </ul></div></details>{{end}}
   <details class="menu user"><summary class="chip" aria-label="Account menu for {{.UserName}}">{{if .Picture}}<img class="avatar" src="{{.Picture}}" alt="" width="32" height="32">{{else}}{{.Initials}}{{end}}</summary>
     <div class="panel"><ul class="menu-list">
       <li><a href="/me/profile">My profile</a></li>
@@ -79,6 +81,9 @@
     </ul></div></details>
 </header>
 <main id="main" class="page{{if .Area}} area-{{.Area}}{{end}}">
+<div class="alpha-notice" id="alpha-notice" role="note" hidden><p>Early alpha: expect bugs and breaking changes. Back up before every update.</p><button type="button" class="alpha-close" aria-label="Close the early alpha notice">&times;</button></div>
+<div class="restore-notice" id="restore-notice" role="status" aria-live="polite" hidden></div>
+{{if .Banners}}{{.Banners}}{{end}}
 <div class="titlebar"><h1>{{.Title}}</h1>{{if .HelpPath}}<a class="help-q" href="{{.HelpPath}}" aria-label="Help for this page" title="Help for this page">?</a>{{end}}</div>
 {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
@@ -92,10 +97,12 @@
 
 {{define "shell-bottom"}}
 </main>
+<div class="popout-scrim" id="popout-scrim" hidden></div>
+<aside class="popout" id="popout" role="dialog" aria-modal="true" aria-labelledby="popout-title" hidden><div id="popout-body"></div></aside>
 <nav class="tabbar" aria-label="Phone tabs">
   <a href="/">{{template "icon" "home"}}<span>Home</span></a>
   <a href="/search?scope=matters">{{template "icon" "briefcase"}}<span>Matters</span></a>
-  <a href="/calendar">{{template "icon" "calendar"}}<span>Calendar</span></a>
+  {{if .CanCalendar}}<a href="/calendar">{{template "icon" "calendar"}}<span>Calendar</span></a>{{end}}
   <a href="/billing/time">{{template "icon" "clock"}}<span>Time</span></a>
 </nav>
 </body>

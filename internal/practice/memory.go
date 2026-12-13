@@ -905,6 +905,21 @@ func (m *Memory) InsertReview(ctx context.Context, row domain.ConflictReview) er
 	return nil
 }
 
+// EarliestConflictReview is the PMS audit timestamp source, independent of when
+// checks ran. Durable inherits this read over its loaded review records.
+func (m *Memory) EarliestConflictReview(matter domain.ID) (time.Time, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var first time.Time
+	found := false
+	for _, row := range m.reviews {
+		if row.MatterID == matter && (!found || row.CreatedAt.Before(first)) {
+			first, found = row.CreatedAt, true
+		}
+	}
+	return first, found
+}
+
 func (m *Memory) PutInvoice(ctx context.Context, row domain.Invoice) error {
 	if err := ready(ctx); err != nil {
 		return err
@@ -1078,6 +1093,20 @@ func (m *Memory) PutValue(ctx context.Context, row FieldValue) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.values[valueKey(row.DefinitionID, row.RecordID)] = row
+	return nil
+}
+
+func (m *Memory) DeleteValues(ctx context.Context, record domain.ID) error {
+	if err := ready(ctx); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, row := range m.values {
+		if row.RecordID == record {
+			delete(m.values, k)
+		}
+	}
 	return nil
 }
 
@@ -1270,6 +1299,7 @@ func (m *Memory) AppendRun(ctx context.Context, row ConflictRun) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	row.Hits = append([]Hit(nil), row.Hits...)
+	row.Names = append([]string(nil), row.Names...)
 	m.runs = append(m.runs, row)
 	return nil
 }
@@ -1284,6 +1314,7 @@ func (m *Memory) Runs(matter domain.ID) []ConflictRun {
 		}
 		copyRun := row
 		copyRun.Hits = append([]Hit(nil), row.Hits...)
+		copyRun.Names = append([]string(nil), row.Names...)
 		out = append(out, copyRun)
 	}
 	return out

@@ -68,7 +68,7 @@ func WriteErr(w http.ResponseWriter, err error) {
 		if errors.Is(err, context.Canceled) {
 			return
 		}
-		api = &domain.APIError{Code: "internal", Message: "internal error"}
+		api = &domain.APIError{Code: "internal", Message: "The help guide couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."}
 	}
 	code := api.HTTPStatus()
 	if api.Code == "layout_limit" {

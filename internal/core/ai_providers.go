@@ -23,13 +23,15 @@ type aiProvider struct {
 	Router  string // doctender provider id
 	KeyKey  string // secret setting holding the key
 	BaseKey string // setting holding the base URL; empty when the public endpoint is fixed
+	// KeyOptional marks an endpoint that may run with no key, such as a local model server.
+	KeyOptional bool
 }
 
 var aiProviders = []aiProvider{
 	{ID: "anthropic", Router: doctender.ProviderAnthropic, KeyKey: "ai.anthropic_api_key"},
 	{ID: "openai", Router: doctender.ProviderOpenAI, KeyKey: "ai.openai_api_key"},
 	{ID: "openai_compatible", Router: doctender.ProviderCompatible, KeyKey: "ai.compatible_api_key", BaseKey: "ai.compatible_base_url"},
-	{ID: "local", Router: doctender.ProviderLocal, KeyKey: "ai.local_api_key", BaseKey: "ai.local_base_url"},
+	{ID: "local", Router: doctender.ProviderLocal, KeyKey: "ai.local_api_key", BaseKey: "ai.local_base_url", KeyOptional: true},
 }
 
 func aiProviderOf(id string) (aiProvider, error) {
@@ -66,7 +68,7 @@ func (a *App) aiProviderJSON(ctx context.Context, pr aiProvider) (map[string]any
 		if base != "" {
 			out["base_url"] = base
 		}
-		out["configured"] = base != "" && (key != "" || pr.ID == "local")
+		out["configured"] = base != "" && (key != "" || pr.KeyOptional)
 	}
 	return out, nil
 }
@@ -122,7 +124,7 @@ func (a *App) putAIProviderKeyJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		APIKey  string  `json:"api_key"`
+		APIKey  *string `json:"api_key"`
 		BaseURL *string `json:"base_url"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
@@ -131,10 +133,18 @@ func (a *App) putAIProviderKeyJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("body", "request body must be {\"api_key\": ..., \"base_url\": ...}"))
 		return
 	}
-	key := strings.TrimSpace(body.APIKey)
+	// A provider whose key is optional takes base_url alone, which leaves a stored key as
+	// it is, or an empty api_key, which clears it. Hosted providers always need a key.
+	key := ""
+	if body.APIKey != nil {
+		key = strings.TrimSpace(*body.APIKey)
+	}
 	switch {
-	case key == "" || strings.ContainsAny(key, " \r\n\t"):
+	case !pr.KeyOptional && key == "", strings.ContainsAny(key, " \r\n\t"):
 		writeErr(w, domain.Invalid("api_key", "api_key is required and has no spaces"))
+		return
+	case body.APIKey == nil && body.BaseURL == nil:
+		writeErr(w, domain.Invalid("api_key", "send api_key, base_url or both"))
 		return
 	case body.BaseURL != nil && pr.BaseKey == "":
 		writeErr(w, domain.Invalid("base_url", pr.ID+" uses its public endpoint; base_url is not accepted"))
@@ -153,10 +163,14 @@ func (a *App) putAIProviderKeyJSON(w http.ResponseWriter, r *http.Request) {
 				return idemResult{}, settingErr(err)
 			}
 		}
-		if _, err := a.Settings.Set(context.WithoutCancel(ctx), pr.KeyKey, key, p); err != nil {
-			return idemResult{}, settingErr(err)
+		changed, summary := pr.BaseKey, "Set the "+pr.ID+" AI provider endpoint"
+		if body.APIKey != nil {
+			if _, err := a.Settings.Set(context.WithoutCancel(ctx), pr.KeyKey, key, p); err != nil {
+				return idemResult{}, settingErr(err)
+			}
+			changed, summary = pr.KeyKey, "Set the "+pr.ID+" AI provider key"
 		}
-		if err := a.publish(ctx, p, "setting.updated", "setting", domain.ID(pr.KeyKey), "Set the "+pr.ID+" AI provider key"); err != nil {
+		if err := a.publish(ctx, p, "setting.updated", "setting", domain.ID(changed), summary); err != nil {
 			return idemResult{}, err
 		}
 		out, err := a.aiProviderJSON(ctx, pr)

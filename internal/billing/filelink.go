@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
@@ -26,15 +27,125 @@ func NewFileLink(svc *files.Service) (*FileLink, error) {
 }
 
 var (
-	_ Receipts     = (*FileLink)(nil)
-	_ InvoiceFiles = (*FileLink)(nil)
-	_ SignedCopies = (*FileLink)(nil)
+	_ Receipts              = (*FileLink)(nil)
+	_ InvoiceFiles          = (*FileLink)(nil)
+	_ DocumentOfRecordFiles = (*FileLink)(nil)
+	_ SignedCopies          = (*FileLink)(nil)
+	_ MatterFiles           = (*FileLink)(nil)
 )
+
+// CheckDocumentOfRecord implements DocumentOfRecordFiles.
+func (l *FileLink) CheckDocumentOfRecord(ctx context.Context, p domain.Principal, matter, fileID domain.ID) (domain.ID, error) {
+	if fileID.IsZero() {
+		return "", domain.Invalid("document_of_record_file_id", "is required")
+	}
+	f, err := l.Svc.Get(ctx, p, fileID)
+	if err != nil {
+		return "", domain.Invalid("document_of_record_file_id", "file is missing or not readable")
+	}
+	if f.TrashedAt != nil {
+		return "", domain.Invalid("document_of_record_file_id", "file is trashed")
+	}
+	if f.MatterID == nil || *f.MatterID != matter {
+		return "", domain.Invalid("document_of_record_file_id", "file is not on the invoice's matter")
+	}
+	if f.AttorneyOnly {
+		return "", domain.Invalid("document_of_record_file_id", "an attorney-only file cannot be a document of record")
+	}
+	if f.CurrentVersionID == nil || f.CurrentVersionID.IsZero() {
+		return "", domain.NotFound("file version")
+	}
+	return *f.CurrentVersionID, nil
+}
+
+// ShareDocumentOfRecord implements DocumentOfRecordFiles.
+func (l *FileLink) ShareDocumentOfRecord(ctx context.Context, p domain.Principal, fileID domain.ID) error {
+	f, err := l.Svc.Get(ctx, p, fileID)
+	if err != nil {
+		return domain.Invalid("document_of_record_file_id", "file is missing or not readable")
+	}
+	if f.SharedWithClient {
+		return nil
+	}
+	yes := true
+	_, err = l.Svc.UpdateMetadata(ctx, p, fileID, files.Metadata{SharedWithClient: &yes})
+	if err != nil {
+		return domain.Invalid("document_of_record_file_id", "could not share the file with the client")
+	}
+	return nil
+}
+
+// DocumentDownloadPath implements DocumentOfRecordFiles.
+func (l *FileLink) DocumentDownloadPath(ctx context.Context, p domain.Principal, fileID, versionID domain.ID) (string, error) {
+	if versionID.IsZero() {
+		return "", domain.NotFound("document of record version")
+	}
+	if _, err := l.Svc.Version(ctx, p, fileID, versionID); err != nil {
+		return "", err
+	}
+	return "/api/v1/files/" + string(fileID) + "/versions/" + string(versionID) + "/download", nil
+}
+
+// ReadDocumentBytes implements DocumentOfRecordFiles using the immutable pinned version.
+func (l *FileLink) ReadDocumentBytes(ctx context.Context, p domain.Principal, fileID, versionID domain.ID, confirm bool) ([]byte, string, error) {
+	if versionID.IsZero() {
+		return nil, "", domain.NotFound("document of record version")
+	}
+	d, err := l.Svc.OpenVersion(ctx, p, fileID, versionID, confirm)
+	if err != nil {
+		return nil, "", err
+	}
+	defer d.Close()
+	raw, err := io.ReadAll(d.Body)
+	return raw, d.MediaType, err
+}
+
+// ResolveMatterFileName implements DocumentOfRecordFiles.
+func (l *FileLink) ResolveMatterFileName(ctx context.Context, p domain.Principal, matter domain.ID, name string) (domain.ID, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", domain.Invalid("document_file_name", "is required")
+	}
+	rows, _, err := l.Svc.List(ctx, p, files.ListQuery{MatterID: matter})
+	if err != nil {
+		return "", err
+	}
+	var match domain.ID
+	for _, f := range rows {
+		if f.TrashedAt != nil {
+			continue
+		}
+		if f.Name != name {
+			continue
+		}
+		if !match.IsZero() {
+			return "", domain.Invalid("document_file_name", "file name "+name+" matches more than one file on the matter")
+		}
+		match = f.ID
+	}
+	if match.IsZero() {
+		return "", domain.Invalid("document_file_name", "no file named "+name+" on the matter")
+	}
+	return match, nil
+}
 
 // CheckMatterFile implements SignedCopies: fileID is an untrashed file on matter that p
 // may read. Anything else answers not found.
 func (l *FileLink) CheckMatterFile(ctx context.Context, p domain.Principal, matter, fileID domain.ID) error {
 	f, err := l.Svc.Get(ctx, p, fileID)
+	if err != nil {
+		return err
+	}
+	if f.TrashedAt != nil || f.MatterID == nil || *f.MatterID != matter {
+		return domain.NotFound("file")
+	}
+	return nil
+}
+
+// MatterFileExists implements MatterFiles: fileID is an untrashed file on matter, with no
+// caller ACL (CORE-25 signature service call).
+func (l *FileLink) MatterFileExists(ctx context.Context, matter, fileID domain.ID) error {
+	f, err := l.Svc.Peek(ctx, fileID)
 	if err != nil {
 		return err
 	}
@@ -140,4 +251,49 @@ func (l *FileLink) stillInvoicePDF(ctx context.Context, fileID, matter domain.ID
 	}
 	return f.MatterID != nil && *f.MatterID == matter &&
 		f.FinancialClass != nil && *f.FinancialClass == string(domain.FileInvoicePDF), nil
+}
+
+// maxLogoBytes bounds the firm logo file the invoice PDF reads.
+const maxLogoBytes = 8 << 20
+
+// Logo implements Deps.Logo: the current version of the firm logo file named by
+// firm.logo_file_id. Every invoice reader, a client included, sees the firm's logo, so it is
+// read as the system for rendering and is not logged as a download. It must be a firm library
+// file that is not attorney-only; any other file prints no logo.
+func (l *FileLink) Logo(ctx context.Context, fileID domain.ID) ([]byte, error) {
+	sys := domain.SystemPrincipal()
+	f, err := l.Svc.Get(ctx, sys, fileID)
+	if err != nil {
+		return nil, err
+	}
+	if f.TrashedAt != nil || f.CurrentVersionID == nil || f.CurrentVersionID.IsZero() {
+		return nil, domain.NotFound("logo file")
+	}
+	// The system read passes every wall, so only a firm library file may be the logo:
+	// never a matter or contact file, and never an attorney-only one.
+	if !f.Library || f.MatterID != nil || f.ContactID != nil || f.AttorneyOnly {
+		return nil, domain.NotFound("logo file")
+	}
+	// A version the virus scanner quarantined never prints: the processing read skips the
+	// quarantine gate, and a client's PDF would carry the flagged bytes.
+	v, err := l.Svc.Version(ctx, sys, fileID, *f.CurrentVersionID)
+	if err != nil {
+		return nil, err
+	}
+	if v.Quarantined {
+		return nil, domain.NotFound("logo file")
+	}
+	d, err := l.Svc.OpenForProcessing(ctx, sys, fileID, *f.CurrentVersionID)
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	b, err := io.ReadAll(io.LimitReader(d.Body, maxLogoBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxLogoBytes {
+		return nil, errors.New("billing: logo file is too large")
+	}
+	return b, nil
 }

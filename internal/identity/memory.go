@@ -59,7 +59,10 @@ func (s userStore) Insert(_ context.Context, row domain.User) error {
 	return nil
 }
 
-func (s userStore) Update(_ context.Context, row domain.User) error {
+func (s userStore) Update(ctx context.Context, row domain.User) error {
+	if err := guardDemoSample(ctx, s, row); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.users[row.ID]; !ok {

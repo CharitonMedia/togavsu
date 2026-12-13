@@ -128,8 +128,8 @@ func TestAC011UpcomingDeadlinesClickThrough(t *testing.T) {
 			t.Fatalf("%s for staff: %d", path, status)
 		}
 	}
-	// The admin, not on the wall, is excluded too; the attorney on the wall sees it.
-	if status, _ := get(t, srv.URL, f.admin, "/calendar/deadlines/"+string(hidden.ID)); status != http.StatusNotFound {
+	// No wall keeps out a signed-in admin; the attorney on the wall sees it too.
+	if status, _ := get(t, srv.URL, f.admin, "/calendar/deadlines/"+string(hidden.ID)); status != http.StatusOK {
 		t.Fatalf("admin off the wall: %d", status)
 	}
 	if status, _ := get(t, srv.URL, f.attorney, "/calendar/deadlines/"+string(hidden.ID)); status != http.StatusOK {

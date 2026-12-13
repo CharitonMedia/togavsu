@@ -231,12 +231,28 @@ func (a *App) deactivateUserJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// CORE-28: device grants lapse when the user is deactivated. Surface revoke errors
+	// so the admin can retry; RevokeDevicesForUser is idempotent for that retry.
+	if err := a.revokeDevicesAfterDeactivate(r.Context(), p, id); err != nil {
+		writeErr(w, err)
+		return
+	}
 	row, err := acc.User(r.Context(), p, id)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, userRowJSON(row))
+}
+
+func (a *App) revokeDevicesAfterDeactivate(ctx context.Context, p domain.Principal, userID domain.ID) error {
+	if a.revokeDevicesForUser != nil {
+		return a.revokeDevicesForUser(ctx, p, userID)
+	}
+	if a.ext != nil && a.ext.Modules != nil {
+		return a.ext.Modules.RevokeDevicesForUser(ctx, p, userID)
+	}
+	return nil
 }
 
 func (a *App) updateMeJSON(w http.ResponseWriter, r *http.Request) {
@@ -341,7 +357,7 @@ type factorBody struct {
 }
 
 func (b factorBody) factor() (identity.Factor, error) {
-	errFactor := domain.Invalid("factor", "give exactly one of current_password, totp_code, recovery_code or reauthentication_token")
+	errFactor := domain.Invalid("factor", "give exactly one of current_password, totp_code, recovery_code, or reauthentication_token")
 	var proof string
 	for _, v := range []string{b.Password, b.TOTP, b.Recovery, b.Reauth} {
 		if v == "" {
@@ -539,8 +555,8 @@ func (m resetMailer) SendPasswordReset(email, token string) error {
 		Subject: "Reset your Togavsu password",
 		Text: "Someone asked to reset the password for this Togavsu account.\n\n" +
 			"Reset token: " + token + "\n\n" +
-			"Send it with your new password to POST /api/v1/auth/password-resets/confirm. " +
-			"The token works once and expires soon. If you did not ask for this, ignore this message.",
+			"To set a new password, send the token and the new password to POST /api/v1/auth/password-resets/confirm. " +
+			"The token works once and expires after 15 minutes, or the lockout length an admin set. If you didn't ask for this, ignore this message; your password stays the same.",
 	})
 	if err != nil {
 		// Logged without the token or the address. Returning the error would answer a

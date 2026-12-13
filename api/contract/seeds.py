@@ -2,7 +2,7 @@
 
 DOC_CATEGORIES = [
     {"key": "court_filing", "tier": "high", "folder_name": "Pleadings", "description": "Pleading, motion, petition, order, judgment, exhibit, or a party's notice of hearing."},
-    {"key": "court_notice", "tier": "high", "folder_name": "Pleadings", "description": "Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link."},
+    {"key": "court_notice", "tier": "high", "folder_name": "Pleadings", "description": "Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link."},
     {"key": "discovery", "tier": "high", "folder_name": "Discovery", "description": "Interrogatories, requests for production or admission, responses, depositions."},
     {"key": "correspondence", "tier": "standard", "folder_name": "Correspondence", "description": "Letter or email to or from the client, counsel, or a third party, including plea offers."},
     {"key": "agency_notice", "tier": "high", "folder_name": "Correspondence", "description": "Letter from a government agency, such as child support, IRS, DOR, Children's Division, or MSPD."},
@@ -46,4 +46,4 @@ NAMING_TOKENS = [
     "category",
 ]
 
-LAWCRAFT_COMMIT = "770a8fab12392485c0c2789fb254da7d9296df4d"
+LAWCRAFT_COMMIT = "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94"

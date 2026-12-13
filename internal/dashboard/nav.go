@@ -99,7 +99,7 @@ func validSection(s string) bool {
 // AddModuleNav registers an enabled module's sidebar entries. count answers each entry's
 // badge for the viewer; nil means the entries carry no count.
 func (s *Service) AddModuleNav(module string, es []ModuleNavEntry, count func(ctx context.Context, p domain.Principal, entryID string) (int, bool, error)) error {
-	if !moduleSlug.MatchString(module) {
+	if !domain.ValidModuleID(module) {
 		return domain.Invalid("module_id", "module id must be a slug")
 	}
 	var out []NavEntry
@@ -107,7 +107,7 @@ func (s *Service) AddModuleNav(module string, es []ModuleNavEntry, count func(ct
 		if e.ID == "" || strings.TrimSpace(e.Label) == "" || !strings.HasPrefix(e.Path, "/") || strings.HasPrefix(e.Path, "//") {
 			return domain.Invalid("nav", "a module sidebar entry needs an id, a label and a path on this site")
 		}
-		if !validSection(e.Section) || e.Section == SectionTop {
+		if !validSection(e.Section) {
 			return domain.Invalid("nav.section", "unknown sidebar section "+e.Section)
 		}
 		if e.Tone != "" && e.Tone != "normal" && e.Tone != "warning" {
@@ -161,6 +161,10 @@ func roleReads(p domain.Principal, res domain.Resource) bool {
 		return true
 	}
 	return domain.Decide(p, domain.AccessInput{Resource: res, Action: domain.ActionRead}).Allow
+}
+
+func roleWrites(p domain.Principal, res domain.Resource) bool {
+	return domain.Decide(p, domain.AccessInput{Resource: res, Action: domain.ActionWrite}).Allow
 }
 
 func (s *Service) entryVisible(p domain.Principal, e NavEntry) bool {

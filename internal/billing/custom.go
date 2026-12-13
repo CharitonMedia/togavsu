@@ -9,12 +9,16 @@ import (
 )
 
 // CustomFields is where time entry and expense custom field values live: the practice
-// service's custom fields (PRD 8.14), which hold the definitions of every record type.
+// service's custom fields, which hold the definitions of every record type.
 // Billing authorizes the record first; *practice.Service satisfies it.
 type CustomFields interface {
 	SetRecordCustom(ctx context.Context, p domain.Principal, t practice.CustomTarget, values []practice.CustomInput) error
 	CheckCustom(ctx context.Context, p domain.Principal, t practice.CustomTarget, values []practice.CustomInput) error
 	ShownCustom(ctx context.Context, recordType string, recordID, area domain.ID) []map[string]any
+	ClearRecordCustom(ctx context.Context, p domain.Principal, t practice.CustomTarget) error
+	// RestoreCustom undoes ClearRecordCustom's in-memory delete when billing's transaction,
+	// which the clear joined, rolls back.
+	RestoreCustom(ctx context.Context)
 }
 
 // CustomTarget authorizes a custom field write on time entry or expense id for p (the

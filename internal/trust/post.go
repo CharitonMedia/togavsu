@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -16,6 +17,10 @@ type posting struct {
 	in     PostInput
 	signed domain.Cents
 	matter domain.Matter
+	// check and effective are the cleaned details. A blank effective date becomes the
+	// entry's day in the firm's time zone when it posts. in keeps what the caller sent,
+	// so an Idempotency-Key replay on a later day still matches.
+	check, effective string
 }
 
 // Post appends one deposit, withdrawal, transfer to operating, refund or adjustment.
@@ -127,7 +132,7 @@ func (s *Service) checkBulk(ctx context.Context, n int) error {
 // deposit can leave a negative balance: it still posts and flags.
 func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.ID, in ReverseInput, key string) (PostResult, error) {
 	if trimmed(in.Reason) == "" {
-		return PostResult{}, domain.Invalid("reason", "a reason for the reversal is required")
+		return PostResult{}, domain.Invalid("reason", "Type a reason for the reversal.")
 	}
 	orig, err := s.entry(ctx, id)
 	if err != nil {
@@ -148,14 +153,14 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 		var err error
 		res, _, err = idem(ctx, s, who, "trust.reverse:"+string(id), key, in, func() (PostResult, error) {
 			if orig.ReversesEntryID != nil {
-				return PostResult{}, domain.Conflict("a reversal cannot be reversed; post a new entry instead")
+				return PostResult{}, domain.Conflict("A reversal can't be reversed. Post a new entry instead.")
 			}
 			var reversed bool
 			if err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM trust_ledger WHERE reverses_id = $1)`, string(id)).Scan(&reversed); err != nil {
 				return PostResult{}, err
 			}
 			if reversed {
-				return PostResult{}, domain.Conflict("this entry is already reversed")
+				return PostResult{}, domain.Conflict("This entry is already reversed.")
 			}
 			back := -orig.Signed
 			e, err := s.newEntry(who, orig.TrustAccountID, orig.ClientID, orig.MatterID, orig.StoredType, back, orig.Method, trimmed(in.Reason))
@@ -163,6 +168,8 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 				return PostResult{}, err
 			}
 			e.ReversesEntryID = &orig.ID
+			// A reversal undoes the same check, so it carries the original's number.
+			e.CheckNumber = orig.CheckNumber
 			e.EntryType, e.Direction, e.AmountCents = TypeReversal, direction(int64(back)), int64(back)
 			e.AdjustmentDirection = ""
 			return s.commitEntry(ctx, who, e, matter)
@@ -190,10 +197,10 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 		return p, domain.Invalid("reverses_entry_id", "reverses_entry_id must be null; post a reversal through /api/v1/trust-ledger/{trust_entry_id}/reversals")
 	}
 	if !methods[in.Method] {
-		return p, domain.Invalid("method", "method must be cash, check, card, ach, internal_transfer or other")
+		return p, domain.Invalid("method", "method must be cash, check, card, ach, internal_transfer, or other")
 	}
 	if trimmed(in.Description) == "" {
-		return p, domain.Invalid("description", "a description is required")
+		return p, domain.Invalid("description", "Type a description.")
 	}
 	amount := domain.Cents(in.AmountCents)
 	action := domain.ActionTrustWithdraw
@@ -205,7 +212,7 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 		p.signed = -amount
 	case TypeAdjustment:
 		if in.AmountCents == int64(0) {
-			return p, domain.Invalid("amount_cents", "an adjustment amount cannot be zero")
+			return p, domain.Invalid("amount_cents", "An adjustment amount can't be zero.")
 		}
 		if want := direction(in.AmountCents); in.AdjustmentDirection != want {
 			return p, domain.Invalid("adjustment_direction", "credit needs a positive amount and debit a negative amount")
@@ -221,7 +228,7 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 			return p, domain.Invalid("adjustment_direction", "only an adjustment takes a direction")
 		}
 		if !positive(in.AmountCents) {
-			return p, domain.Invalid("amount_cents", "the amount must be greater than zero; the entry type sets the direction")
+			return p, domain.Invalid("amount_cents", "Enter an amount greater than zero. The entry type decides whether money goes in or out.")
 		}
 	}
 	if err := s.allow(ctx, who, domain.ResTrust, action, in.MatterID); err != nil {
@@ -232,15 +239,50 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 		return p, notFound(err, "matter")
 	}
 	p.matter = matter
-	if !s.isClient(in.MatterID, in.ClientID) {
+	if !s.isClient(in.MatterID, in.ClientID) && !(in.SetAside && in.EntryType == TypeDeposit && s.isParty(in.MatterID, in.ClientID)) {
 		return p, domain.Invalid("client_id", "the client must be a client party on the matter")
 	}
+	// After the access check, so a caller without the right or outside the wall gets
+	// forbidden or not_found, not a hint about the entry.
+	if p.check, p.effective, err = checkDetails(in); err != nil {
+		return p, err
+	}
 	return p, nil
+}
+
+// checkDetails validates the check number and effective date (TRC-01, PRD batch 3
+// section 7.3). A withdrawal or refund paid by check needs its check number; any other
+// entry paid by check may carry one; an entry not paid by check can't.
+func checkDetails(in PostInput) (check, effective string, err error) {
+	check = trimmed(in.CheckNumber)
+	switch {
+	case check != "" && in.Method != "check":
+		return "", "", domain.Invalid("check_number", "A check number goes only on an entry paid by check. Pick check as the method or clear the check number.")
+	case check == "" && in.Method == "check" && (in.EntryType == TypeWithdrawal || in.EntryType == TypeRefund):
+		return "", "", domain.Invalid("check_number", "Type the check number. A withdrawal or refund paid by check needs one.")
+	}
+	effective = trimmed(in.EffectiveOn)
+	if effective != "" {
+		if _, err := time.Parse(time.DateOnly, effective); err != nil {
+			return "", "", domain.Invalid("effective_on", "Enter the date on the check or deposit slip as YYYY-MM-DD, such as 2026-12-09.")
+		}
+	}
+	return check, effective, nil
 }
 
 func (s *Service) isClient(matter, client domain.ID) bool {
 	for _, party := range s.practice.Parties(matter, client) {
 		if party.MatterID == matter && party.ContactID == client && party.Role == "client" {
+			return true
+		}
+	}
+	return false
+}
+
+// isParty reports whether client is a party on matter in any role.
+func (s *Service) isParty(matter, client domain.ID) bool {
+	for _, party := range s.practice.Parties(matter, client) {
+		if party.MatterID == matter && party.ContactID == client {
 			return true
 		}
 	}
@@ -271,6 +313,7 @@ func (s *Service) post(ctx context.Context, who domain.Principal, p posting) (Po
 	if err != nil {
 		return PostResult{}, err
 	}
+	e.CheckNumber, e.EffectiveOn = p.check, p.effective
 	return s.commitEntry(ctx, who, e, p.matter)
 }
 
@@ -283,7 +326,10 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 		return PostResult{}, err
 	}
 	if !acct.Active {
-		return PostResult{}, domain.Invalid("trust_account_id", "the trust account is inactive")
+		return PostResult{}, domain.Invalid("trust_account_id", "This trust account is inactive. Pick an active one.")
+	}
+	if e.EffectiveOn == "" {
+		e.EffectiveOn = dateIn(e.CreatedAt, s.zone(ctx))
 	}
 	if err := s.insertEntry(ctx, e); err != nil {
 		return PostResult{}, err
@@ -313,22 +359,27 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 		return PostResult{}, err
 	}
 	res := PostResult{Entry: e, Balances: shown, Flags: []Flag{}, cached: []domain.TrustBalance{cached}}
-	res.Events = append(res.Events, Event{Name: "trust.entry_posted", RecordID: e.ID, MatterID: e.MatterID, Data: map[string]string{
-		"trust_account_id": string(e.TrustAccountID), "client_id": string(e.ClientID), "entry_type": e.EntryType, "amount_cents": e.Signed.String(),
-	}})
+	res.Events = append(res.Events, stampActor(who, Event{
+		Name: "trust.entry_posted", RecordID: e.ID, MatterID: e.MatterID,
+		Summary: entryPostedSummary(e, matter),
+		Data: map[string]string{
+			"trust_account_id": string(e.TrustAccountID), "client_id": string(e.ClientID),
+			"entry_type": e.EntryType, "amount_cents": e.Signed.String(),
+		},
+	}))
 	if isDebit(e.Signed) {
-		flags, events, err := s.raise(ctx, who, e, bal, matter, rd.ok)
+		flags, events, err := s.raise(ctx, who, e, bal, matter, rd.ok, raiseCause{})
 		if err != nil {
 			return PostResult{}, err
 		}
 		res.Flags = flags
-		res.Events = append(res.Events, events...)
+		res.Events = append(res.Events, stampActors(who, events)...)
 	}
 	events, err := s.evergreenCheck(ctx, who, e, matter)
 	if err != nil {
 		return PostResult{}, err
 	}
-	res.Events = append(res.Events, events...)
+	res.Events = append(res.Events, stampActors(who, events)...)
 	return res, nil
 }
 
@@ -397,7 +448,11 @@ func (s *Service) syncBalances(ctx context.Context, rows []domain.TrustBalance) 
 // read: the caller through callerSees, each email address through addrSees, and the
 // commit event through unwalled. A walled matter's amount never shows through a client or
 // account total.
-func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal snapshot, matter domain.Matter, callerSees func(context.Context, domain.ID) (bool, error)) ([]Flag, []Event, error) {
+//
+// cause says why: a posting, or a balance rebuild after records were brought back from a
+// backup (RebuildBalances), where e is the newest entry on the owner and a scope that
+// already has an open flag gets no second one.
+func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal snapshot, matter domain.Matter, callerSees func(context.Context, domain.ID) (bool, error), cause raiseCause) ([]Flag, []Event, error) {
 	type raised struct {
 		flag  Flag
 		parts scopeParts // nil for a matter flag
@@ -411,10 +466,10 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 			return err
 		}
 		now := s.now()
-		reason := fmt.Sprintf("%s balance %s after %s", scope, domain.Cents(cents), e.EntryType)
+		reason := fmt.Sprintf("%s balance %s after %s", scope, domain.Cents(cents), cause.after(e))
 		if parts != nil {
 			// The audit row and the stored reason must not carry a walled-inclusive total.
-			reason = fmt.Sprintf("%s balance below zero after %s", scope, e.EntryType)
+			reason = fmt.Sprintf("%s balance below zero after %s", scope, cause.after(e))
 		}
 		f := Flag{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: actorID(who), TrustEntryID: e.ID, Scope: scope, BalanceCents: cents, Status: "open",
 			entryMatter: e.MatterID, entryClient: e.ClientID, entryAccount: e.TrustAccountID, reason: reason}
@@ -445,17 +500,17 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 		}})
 		return nil
 	}
-	if negative(bal.MatterCents) {
+	if negative(bal.MatterCents) && !cause.open[ScopeMatter] {
 		if err := add(ScopeMatter, bal.MatterCents, nil); err != nil {
 			return nil, nil, err
 		}
 	}
-	if negative(bal.ClientCents) {
+	if negative(bal.ClientCents) && !cause.open[ScopeClient] {
 		if err := add(ScopeClient, bal.ClientCents, bal.client); err != nil {
 			return nil, nil, err
 		}
 	}
-	if negative(bal.AccountCents) {
+	if negative(bal.AccountCents) && !cause.open[ScopeAccount] {
 		if err := add(ScopeAccount, bal.AccountCents, bal.account); err != nil {
 			return nil, nil, err
 		}
@@ -496,8 +551,12 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 				lines = append(lines, fmt.Sprintf("- %s balance: %s", r.flag.Scope, domain.Cents(cents)))
 			}
 			subject = title
-			text = fmt.Sprintf("A trust %s of %s on matter %s %s took a balance below zero. The entry posted; it was not blocked.\n\n%s\n\nReview and resolve the flag with a note: %s\n",
+			text = fmt.Sprintf("A trust %s of %s on matter %s %s took a balance below zero. The entry was not blocked.\n\n%s\n\nAn attorney or admin clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
 				e.EntryType, absCents(e.Signed), matter.Number, matter.Name, strings.Join(lines, "\n"), link)
+			if cause.restored {
+				text = fmt.Sprintf("Trust records brought back from a backup left a balance below zero on matter %s %s. Nothing was blocked; the flag points to the matter's newest entry.\n\n%s\n\nAn attorney or admin clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
+					matter.Number, matter.Name, strings.Join(lines, "\n"), link)
+			}
 		}
 		if err := s.queueMail(ctx, who, MailKindTrustFlag, flags[0].ID, t.addr, subject, text); err != nil {
 			return nil, nil, err
@@ -506,11 +565,28 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 	return flags, events, nil
 }
 
-// The below-zero email cannot be turned off, but a recipient outside the matter's wall
-// gets this notice with no matter number, name, amount, balance or flag link.
+// raiseCause is why raise runs. The zero value is a posting: every scope below zero gets
+// a flag and the text names the entry type. restored is a balance rebuild after records
+// were brought back from a backup: the text says so, and a scope marked in open already
+// has an open flag, so it gets no second one.
+type raiseCause struct {
+	restored bool
+	open     map[string]bool
+}
+
+// after is what the flag reason says took the balance below zero.
+func (c raiseCause) after(e Entry) string {
+	if c.restored {
+		return "records were brought back from a backup"
+	}
+	return e.EntryType
+}
+
+// The below-zero email cannot be turned off, but a recipient the matter's wall keeps out
+// (never an admin: domain.PassesWalls) gets this notice with no matter number, name, amount, balance or flag link.
 const (
 	walledFlagSubject = "Trust below zero on a walled matter"
-	walledFlagBody    = "A trust entry took a balance below zero on a matter that is walled from you. The entry posted; it was not blocked.\n\nA user on the matter's wall must review and resolve the flag with a note.\n"
+	walledFlagBody    = "A trust entry took a balance below zero on a matter you're walled off from. The entry was not blocked.\n\nAn admin, or an attorney on the matter's wall, has to clear the flag with a note.\n"
 )
 
 func absCents(c domain.Cents) domain.Cents {

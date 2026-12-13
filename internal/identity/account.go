@@ -24,7 +24,7 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (Enrollment, error) 
 		return Enrollment{}, domain.Invalid("firm_name", "firm name, admin name, and email are required")
 	}
 	if len([]rune(in.Password)) < minPassword() || len(in.BackupPassphrase) < minPassword() {
-		return Enrollment{}, domain.Invalid("password", "password is too short")
+		return Enrollment{}, domain.Invalid("password", "the password and the backup passphrase each need at least 12 characters")
 	}
 	if _, err := domain.LoadZone(in.TimeZone); err != nil {
 		return Enrollment{}, domain.Invalid("time_zone", "time zone is not recognized")
@@ -339,38 +339,75 @@ func (s *Service) ChangePassword(ctx context.Context, caller Caller, current, ne
 	if err := caller.RequireScopes("profile:write"); err != nil {
 		return err
 	}
-	if caller.Principal.UserID.IsZero() {
-		return domain.Unauthenticated("sign in is required")
-	}
-	user, err := s.users.Get(ctx, caller.Principal.UserID)
+	user, roles, previous, ok, err := s.currentPassword(ctx, caller, current)
 	if err != nil {
-		return domain.Unauthenticated("sign in is required")
-	}
-	roles, err := rolesOf(user)
-	if err != nil {
-		return err
-	}
-	ok := false
-	var previous string
-	cred, err := s.passwords.GetByUser(ctx, user.ID)
-	if err == nil {
-		previous = cred.Argon2Hash
-		ok = VerifyPassword(current, cred.Argon2Hash)
-	} else if !errors.Is(err, repository.ErrNotFound) {
 		return err
 	}
 	return s.withUser(ctx, user.ID, func() error {
-		if err := s.rejectIfLocked(ctx, user); err != nil {
+		if err := s.passwordGate(ctx, user, roles, ok); err != nil {
 			return err
-		}
-		if !ok {
-			return s.recordFailure(ctx, user, roles)
 		}
 		if err := s.setPassword(ctx, user, caller.Principal.Roles, next, previous); err != nil {
 			return err
 		}
+		if user.MustChangePassword {
+			user.MustChangePassword = false
+			user.UpdatedAt = s.now().UTC()
+			if err := s.users.Update(ctx, user); err != nil {
+				return err
+			}
+		}
 		return s.revokeOtherSessions(ctx, user.ID, caller.Principal.SessionID, caller.Principal)
 	})
+}
+
+// CheckPassword proves the caller's current password the same way ChangePassword does:
+// a locked account is refused and a wrong password counts toward lockout.
+func (s *Service) CheckPassword(ctx context.Context, caller Caller, current string) error {
+	if err := caller.RequireScopes("profile:write"); err != nil {
+		return err
+	}
+	user, roles, _, ok, err := s.currentPassword(ctx, caller, current)
+	if err != nil {
+		return err
+	}
+	return s.withUser(ctx, user.ID, func() error { return s.passwordGate(ctx, user, roles, ok) })
+}
+
+// currentPassword loads the caller and checks the password against the stored hash,
+// which it returns for the audit row.
+func (s *Service) currentPassword(ctx context.Context, caller Caller, current string) (domain.User, []domain.Role, string, bool, error) {
+	if caller.Principal.UserID.IsZero() {
+		return domain.User{}, nil, "", false, domain.Unauthenticated("sign in is required")
+	}
+	user, err := s.users.Get(ctx, caller.Principal.UserID)
+	if err != nil {
+		return domain.User{}, nil, "", false, domain.Unauthenticated("sign in is required")
+	}
+	roles, err := rolesOf(user)
+	if err != nil {
+		return domain.User{}, nil, "", false, err
+	}
+	cred, err := s.passwords.GetByUser(ctx, user.ID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return user, roles, "", false, nil
+	}
+	if err != nil {
+		return domain.User{}, nil, "", false, err
+	}
+	return user, roles, cred.Argon2Hash, VerifyPassword(current, cred.Argon2Hash), nil
+}
+
+// passwordGate refuses a locked account and records a wrong password. Call it inside
+// withUser.
+func (s *Service) passwordGate(ctx context.Context, user domain.User, roles []domain.Role, ok bool) error {
+	if err := s.rejectIfLocked(ctx, user); err != nil {
+		return err
+	}
+	if !ok {
+		return s.recordFailure(ctx, user, roles)
+	}
+	return nil
 }
 
 func (s *Service) setPassword(ctx context.Context, user domain.User, roles []domain.Role, next, previous string) error {
@@ -475,7 +512,7 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email string) error 
 // The reset token is claimed before the password changes, so one token changes it once.
 func (s *Service) ConfirmPasswordReset(ctx context.Context, token, next string) error {
 	if len([]rune(next)) < minPassword() {
-		return domain.Invalid("password", "password is too short")
+		return domain.Invalid("password", "the password needs at least 12 characters")
 	}
 	_, sess, user, err := s.loadChallenge(ctx, token, purposePassword)
 	if err != nil {
@@ -500,13 +537,38 @@ func (s *Service) ConfirmPasswordReset(ctx context.Context, token, next string) 
 		if err := s.setPassword(ctx, user, roles, next, previous); err != nil {
 			return err
 		}
+		if user.MustChangePassword {
+			user.MustChangePassword = false
+			user.UpdatedAt = s.now().UTC()
+			if err := s.users.Update(ctx, user); err != nil {
+				return err
+			}
+		}
 		return s.revokeOtherSessions(ctx, user.ID, "", who)
 	})
+}
+
+// TOTPConfirmed reports whether the user has a confirmed authenticator secret.
+func (s *Service) TOTPConfirmed(ctx context.Context, userID domain.ID) (bool, error) {
+	if userID.IsZero() {
+		return false, nil
+	}
+	row, err := s.totp.GetByUser(ctx, userID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return row.Confirmed, nil
 }
 
 // ResetTOTP starts a replacement secret. The current secret stays active.
 func (s *Service) ResetTOTP(ctx context.Context, caller Caller, factor Factor) (Enrollment, error) {
 	if err := caller.RequireScopes("profile:write"); err != nil {
+		return Enrollment{}, err
+	}
+	if err := guardDemoTwoFactor(ctx, s.users, caller.Principal.UserID); err != nil {
 		return Enrollment{}, err
 	}
 	if err := s.checkFactor(ctx, caller, factor, "resetTotp"); err != nil {
@@ -551,6 +613,9 @@ func (s *Service) ResetTOTP(ctx context.Context, caller Caller, factor Factor) (
 // as with the optional default), it also issues recovery codes, returned once.
 func (s *Service) ConfirmReset(ctx context.Context, caller Caller, enrollmentToken, code string) ([]string, error) {
 	if err := caller.RequireScopes("profile:write"); err != nil {
+		return nil, err
+	}
+	if err := guardDemoTwoFactor(ctx, s.users, caller.Principal.UserID); err != nil {
 		return nil, err
 	}
 	body, sess, user, err := s.loadChallenge(ctx, enrollmentToken, purposeReset)
@@ -704,7 +769,7 @@ func (s *Service) checkFactor(ctx context.Context, caller Caller, factor Factor,
 		n++
 	}
 	if !singleFactor(n) {
-		return domain.Unauthenticated("a current factor is required")
+		return domain.Unauthenticated("give exactly one of these: your current password, a two-factor code, a recovery code, or a reauthentication token")
 	}
 	user, err := s.users.Get(ctx, caller.Principal.UserID)
 	if err != nil {

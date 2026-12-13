@@ -16,5 +16,7 @@
   "retry_after_failure_minutes": 15,
   "due_poll_seconds": 60,
   "widget_rows": 5,
-  "check_on_open_seconds": 30
+  "check_on_open_seconds": 30,
+  "max_egress_hosts": 5,
+  "max_egress_host_length": 253
 }

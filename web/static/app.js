@@ -101,6 +101,9 @@
     var reset = function () {
       clearTimeout(timer);
       timer = setTimeout(function () {
+        // The restore box holds this page so nothing typed is lost; signing out would
+        // leave it. The server's idle limit still ends the session.
+        if (document.documentElement.hasAttribute("data-restore-hold")) { reset(); return; }
         var f = document.createElement("form");
         f.method = "post"; f.action = "/logout";
         var i = document.createElement("input");
@@ -113,4 +116,265 @@
     });
     reset();
   }
+
+  // Early alpha notice: shown until this browser closes it.
+  var alpha = document.getElementById("alpha-notice");
+  if (alpha) {
+    var alphaKey = "togavsu.alphaNoticeClosed";
+    var alphaClosed = false;
+    try { alphaClosed = window.localStorage.getItem(alphaKey) === "1"; } catch (e) { alphaClosed = false; }
+    if (!alphaClosed) alpha.removeAttribute("hidden");
+    var alphaClose = alpha.querySelector(".alpha-close");
+    if (alphaClose) alphaClose.addEventListener("click", function () {
+      alpha.setAttribute("hidden", "");
+      try { window.localStorage.setItem(alphaKey, "1"); } catch (e) { /* closes for this page only */ }
+    });
+  }
+  // Popouts (Timers, Log time): a link with data-popout opens that fragment in the
+  // slide-in panel; its href is the full page for a browser without scripts.
+  var pop = document.getElementById("popout");
+  var popScrim = document.getElementById("popout-scrim");
+  var popBody = document.getElementById("popout-body");
+  var popFrom = null;
+  function popoutOpen() { return pop && !pop.hidden; }
+  function openPopout(url, from) {
+    if (!pop || !popBody || !window.htmx) return false;
+    popFrom = from || null;
+    document.querySelectorAll("details.menu[open]").forEach(function (d) { d.open = false; });
+    pop.hidden = false;
+    if (popScrim) popScrim.hidden = false;
+    document.body.classList.add("popout-open");
+    window.htmx.ajax("GET", url, { target: "#popout-body", swap: "innerHTML" }).then(function () {
+      var first = popBody.querySelector("select:not([disabled]), input:not([type=hidden]), textarea, button");
+      if (first) first.focus();
+    });
+    return true;
+  }
+  function closePopout() {
+    if (!pop) return;
+    pop.hidden = true;
+    if (popScrim) popScrim.hidden = true;
+    document.body.classList.remove("popout-open");
+    if (popBody) popBody.innerHTML = "";
+    if (popFrom && popFrom.focus) popFrom.focus();
+  }
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest) return;
+    var opener = e.target.closest("[data-popout]");
+    if (opener && !e.ctrlKey && !e.metaKey && !e.shiftKey && openPopout(opener.getAttribute("data-popout"), opener)) {
+      e.preventDefault();
+      return;
+    }
+    if (e.target.closest("[data-popout-close]") && popoutOpen()) { e.preventDefault(); closePopout(); }
+  });
+  if (popScrim) popScrim.addEventListener("click", closePopout);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && popoutOpen()) closePopout(); });
+  function said(e) {
+    var v = e.detail && (e.detail.value || e.detail);
+    var main = document.querySelector("main .titlebar");
+    if (typeof v !== "string" || !main) return;
+    var p = document.createElement("p");
+    p.className = "notice"; p.setAttribute("role", "status"); p.textContent = v;
+    main.insertAdjacentElement("afterend", p);
+  }
+  // A saved entry changes the Time entries table, so that page reloads.
+  document.addEventListener("time-logged", function (e) {
+    closePopout();
+    if (window.location.pathname === "/billing/time") { window.location.reload(); return; }
+    said(e);
+  });
+  document.addEventListener("time-saved", function (e) {
+    if (window.location.pathname === "/billing/time") { window.location.reload(); return; }
+    said(e);
+  });
+
+  // Running timer clocks count up between server reads.
+  function clockText(s) {
+    var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return h + ":" + (m < 10 ? "0" : "") + m + ":" + (x < 10 ? "0" : "") + x;
+  }
+  setInterval(function () {
+    document.querySelectorAll("[data-clock][data-running]").forEach(function (c) {
+      if (!c.clockStart) { c.clockStart = Date.now(); c.clockBase = parseInt(c.getAttribute("data-seconds") || "0", 10); }
+      c.textContent = clockText(c.clockBase + Math.floor((Date.now() - c.clockStart) / 1000));
+    });
+  }, 1000);
+
+  // A plain form with data-confirm asks first (htmx forms use hx-confirm).
+  document.addEventListener("submit", function (e) {
+    var f = e.target;
+    if (f && f.getAttribute && f.getAttribute("data-confirm") && !f.hasAttribute("hx-post") && !window.confirm(f.getAttribute("data-confirm"))) e.preventDefault();
+  });
 })();
+
+// File summaries: every link to a file shows its Doc Tender summary in a small dark
+// panel. Hover on a computer, keyboard focus, or press and hold on a phone (the hold
+// shows the summary without opening the file). A link carries the summary in
+// data-summary, or names its file in data-file-id (or links to /files/<id> or
+// /api/v1/files/<id>/...) and the summary is read in one batch from
+// GET /api/v1/doc-tender/summaries, which applies walls, roles and attorney-only as the
+// viewer. A file with no summary yet gets no panel.
+(function () {
+  "use strict";
+  var ID = /^\/(?:api\/v1\/)?files\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[\/?#]|$)/i;
+  var HOLD_MS = 500, MOVE_PX = 10, BATCH = 50;
+  var known = {};   // file id -> summary ("" for none)
+  var asked = {};   // file id -> true once requested
+  var tip = null, owner = null, hideTimer = null;
+  var hold = null;  // {link, timer, x, y, fired}
+
+  function fileId(a) {
+    if (a.hasAttribute("data-file-id")) return a.getAttribute("data-file-id");
+    var m = ID.exec(a.getAttribute("href") || "");
+    return m ? m[1].toLowerCase() : "";
+  }
+  function summaryOf(a) {
+    if (a.hasAttribute("data-summary")) return a.getAttribute("data-summary");
+    var id = fileId(a);
+    return id ? (known[id] || "") : "";
+  }
+  function linkFrom(el) {
+    var a = el && el.closest ? el.closest("a[href]") : null;
+    if (!a || (tip && tip.contains(a))) return null;
+    return summaryOf(a) ? a : null;
+  }
+
+  function mark(a) {
+    if (summaryOf(a)) a.classList.add("has-summary");
+  }
+  function scan(root) {
+    var want = [];
+    (root || document).querySelectorAll("a[href]").forEach(function (a) {
+      if (a.hasAttribute("data-summary")) { mark(a); return; }
+      var id = fileId(a);
+      if (!id) return;
+      if (id in known) { mark(a); return; }
+      if (!asked[id]) { asked[id] = true; want.push(id); }
+    });
+    for (var i = 0; i < want.length; i += BATCH) fetchBatch(want.slice(i, i + BATCH));
+  }
+  function fetchBatch(ids) {
+    fetch("/api/v1/doc-tender/summaries?file_id=" + ids.map(encodeURIComponent).join(","), { credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : { data: [] }; })
+      .then(function (body) {
+        ids.forEach(function (id) { known[id] = ""; });
+        (body.data || []).forEach(function (row) { known[String(row.file_id).toLowerCase()] = row.summary || ""; });
+        document.querySelectorAll("a[href]").forEach(function (a) { if (ids.indexOf(fileId(a)) >= 0) mark(a); });
+      })
+      .catch(function () { ids.forEach(function (id) { known[id] = ""; }); });
+  }
+
+  function ensureTip() {
+    if (tip) return tip;
+    tip = document.createElement("div");
+    tip.id = "file-summary-tip";
+    tip.className = "summary-tip";
+    tip.setAttribute("role", "tooltip");
+    tip.hidden = true;
+    tip.addEventListener("mouseenter", function () { clearTimeout(hideTimer); });
+    tip.addEventListener("mouseleave", function () { hideSoon(); });
+    document.body.appendChild(tip);
+    return tip;
+  }
+  function describe(a, on) {
+    var ids = (a.getAttribute("aria-describedby") || "").split(/\s+/).filter(function (t) { return t && t !== "file-summary-tip"; });
+    if (on) ids.push("file-summary-tip");
+    if (ids.length) a.setAttribute("aria-describedby", ids.join(" ")); else a.removeAttribute("aria-describedby");
+  }
+  function place(a) {
+    var r = a.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+    var w = tip.offsetWidth, h = tip.offsetHeight, gap = 4;
+    var left = Math.max(8, Math.min(r.left, vw - w - 8));
+    var top = r.bottom + gap;
+    if (top + h > vh - 8 && r.top - gap - h >= 8) top = r.top - gap - h;
+    tip.style.left = left + "px";
+    tip.style.top = top + "px";
+  }
+  function show(a) {
+    var text = summaryOf(a);
+    if (!text) return;
+    clearTimeout(hideTimer);
+    ensureTip();
+    if (owner && owner !== a) describe(owner, false);
+    owner = a;
+    tip.textContent = text;
+    tip.hidden = false;
+    describe(a, true);
+    place(a);
+  }
+  function hide() {
+    clearTimeout(hideTimer);
+    if (!tip || tip.hidden) return;
+    tip.hidden = true;
+    if (owner) describe(owner, false);
+    owner = null;
+  }
+  function hideSoon() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(hide, 150);
+  }
+
+  // Computer: hover and keyboard focus.
+  document.addEventListener("mouseover", function (e) {
+    if (hold) return;
+    var a = linkFrom(e.target);
+    if (a) show(a);
+  });
+  document.addEventListener("mouseout", function (e) {
+    var a = linkFrom(e.target);
+    if (a && a === owner && !a.contains(e.relatedTarget) && !(tip && tip.contains(e.relatedTarget))) hideSoon();
+  });
+  document.addEventListener("focusin", function (e) {
+    var a = linkFrom(e.target);
+    if (a) show(a); else if (owner && !(tip && tip.contains(e.target))) hide();
+  });
+  document.addEventListener("focusout", function (e) {
+    if (owner && e.target === owner) hideSoon();
+  });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") hide(); });
+  window.addEventListener("scroll", function () { if (owner && !hold) hide(); }, true);
+
+  // Phone: press and hold shows the summary; the link does not open. A short tap opens
+  // the file as usual; a tap anywhere else closes the panel.
+  document.addEventListener("touchstart", function (e) {
+    if (e.touches.length !== 1) return;
+    var a = linkFrom(e.target);
+    if (!a) { if (owner && !(tip && tip.contains(e.target))) hide(); return; }
+    var t = e.touches[0];
+    hold = { link: a, x: t.clientX, y: t.clientY, fired: false, timer: setTimeout(function () {
+      if (!hold) return;
+      hold.fired = true;
+      show(a);
+    }, HOLD_MS) };
+  }, { passive: true });
+  document.addEventListener("touchmove", function (e) {
+    if (!hold || hold.fired) return;
+    var t = e.touches[0];
+    if (Math.abs(t.clientX - hold.x) > MOVE_PX || Math.abs(t.clientY - hold.y) > MOVE_PX) { clearTimeout(hold.timer); hold = null; }
+  }, { passive: true });
+  document.addEventListener("touchend", function (e) {
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    if (hold.fired) {
+      e.preventDefault(); // the hold read the summary; it does not open the file
+      var link = hold.link;
+      link.setAttribute("data-held", "1");
+      setTimeout(function () { link.removeAttribute("data-held"); }, 600);
+    }
+    hold = null;
+  });
+  document.addEventListener("touchcancel", function () { if (hold) { clearTimeout(hold.timer); hold = null; } });
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest ? e.target.closest("a[data-held]") : null;
+    if (a) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  document.addEventListener("contextmenu", function (e) {
+    if (hold && hold.fired) e.preventDefault();
+  });
+
+  scan(document);
+  // Search results and other htmx content arrive after the page loads.
+  document.addEventListener("htmx:afterSettle", function (e) { scan(e.target && e.target.querySelectorAll ? e.target : document); });
+  window.TogavsuSummaries = { scan: scan, show: show, hide: hide };
+})();
+

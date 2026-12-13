@@ -225,7 +225,7 @@ func FirstRun(t *testing.T, base string) *Client {
 	t.Helper()
 	admin := NewClient(t, base)
 	enroll := admin.Must(http.StatusCreated, "POST", "/api/v1/setup", map[string]string{
-		"firm_name": "Synthetic Firm LLP", "time_zone": "America/Chicago", "admin_name": AdminName,
+		"setup_code": SetupCode(t), "firm_name": "Synthetic Firm LLP", "time_zone": "America/Chicago", "admin_name": AdminName,
 		"admin_email": AdminEmail, "password": AdminPassword, "backup_passphrase": "synthetic-backup-passphrase",
 	})
 	token, secret := Str(t, enroll.JSON, "enrollment_token"), Str(t, enroll.JSON, "secret")

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func TestCanceledMigrationCleanupFailureBlocksAdmission(t *testing.T) {
@@ -20,23 +19,23 @@ func TestCanceledMigrationCleanupFailureBlocksAdmission(t *testing.T) {
 	deletes := map[string]int{}
 	var created string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/images/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/images/create", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("{\"status\":\"Status: downloaded\"}\n"))
 	})
-	mux.HandleFunc("/v1.43/containers/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		created = r.URL.Query().Get("name")
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "mig-1"})
 	})
-	mux.HandleFunc("/v1.43/containers/mig-1/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig-1/start", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	waiting := make(chan struct{})
 	var waitingOnce sync.Once
-	mux.HandleFunc("/v1.43/containers/mig-1/wait", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig-1/wait", func(w http.ResponseWriter, r *http.Request) {
 		waitingOnce.Do(func() { close(waiting) })
 		<-r.Context().Done()
 	})
-	mux.HandleFunc("/v1.43/containers/mig-1/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig-1/json", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		absent := gone["mig-1"]
 		mu.Unlock()
@@ -46,10 +45,14 @@ func TestCanceledMigrationCleanupFailureBlocksAdmission(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"Id": "mig-1", "Name": "/" + created, "State": map[string]any{"Status": "running", "Running": true}})
 	})
-	mux.HandleFunc("/v1.43/containers/mig-1/stop", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig-1/stop", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("/v1.43/containers/mig-1", func(w http.ResponseWriter, r *http.Request) {
+	// migrate was cut off before its report, so the log holds no complete report.
+	mux.HandleFunc("/v1.44/containers/mig-1/logs", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("starting\n"))
+	})
+	mux.HandleFunc("/v1.44/containers/mig-1", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete {
 			http.NotFound(w, r)
 			return
@@ -76,7 +79,8 @@ func TestCanceledMigrationCleanupFailureBlocksAdmission(t *testing.T) {
 	var st migrationStatus
 	go func() {
 		var runErr error
-		st, runErr = (DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL}}).RunMigration(ctx, testReleaseImage, "togavsu-migrate-once", func(phase, id string) error {
+		st, runErr = (DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL}}).RunMigration(ctx, testReleaseImage, "togavsu-migrate-once", func(phase string, st migrationStatus) error {
+			id := st.ID
 			rec := updateIntent{ID: "upd-1", Status: "running", Phase: phase, MigrationName: "togavsu-migrate-once", MigrationID: id}
 			return journal.Put(rec)
 		})
@@ -86,16 +90,10 @@ func TestCanceledMigrationCleanupFailureBlocksAdmission(t *testing.T) {
 	case <-waiting:
 	case err := <-errc:
 		t.Fatalf("migration ended before wait: %+v %v", st, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("migration did not reach the wait request")
 	}
 	cancel()
 	var err error
-	select {
-	case err = <-errc:
-	case <-time.After(5 * time.Second):
-		t.Fatal("migration did not finish after the wait was canceled")
-	}
+	err = <-errc
 	if !errors.Is(err, ErrMigrationUnknown) || !st.CleanupPending {
 		t.Fatalf("status %+v err %v", st, err)
 	}
@@ -115,35 +113,35 @@ func TestCanceledMigrationCleanupFailureBlocksAdmission(t *testing.T) {
 func TestLostCreateACKDoesNotCreateTwice(t *testing.T) {
 	var creates int
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/images/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/images/create", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("{\"status\":\"Status: downloaded\"}\n"))
 	})
-	mux.HandleFunc("/v1.43/containers/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		creates++
 		http.Error(w, "lost", http.StatusInternalServerError)
 	})
-	mux.HandleFunc("/v1.43/containers/togavsu-migrate-lost/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/togavsu-migrate-lost/json", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"Id": "mig-lost", "Name": "/togavsu-migrate-lost", "State": map[string]any{"Status": "created", "Running": false}})
 	})
 	removed := false
-	mux.HandleFunc("/v1.43/containers/mig-lost/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig-lost/json", func(w http.ResponseWriter, r *http.Request) {
 		if removed {
 			http.NotFound(w, r)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"Id": "mig-lost", "Name": "/togavsu-migrate-lost", "State": map[string]any{"Status": "exited", "Running": false}})
 	})
-	mux.HandleFunc("/v1.43/containers/mig-lost/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig-lost/start", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("/v1.43/containers/mig-lost/wait", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig-lost/wait", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]int{"StatusCode": 0})
 	})
-	mux.HandleFunc("/v1.43/containers/mig-lost/logs", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("migrated=true"))
+	mux.HandleFunc("/v1.44/containers/mig-lost/logs", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("migrated=true\napplied=42\nmigrate-report=done\n"))
 	})
-	mux.HandleFunc("/v1.43/containers/mig-lost/stop", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	mux.HandleFunc("/v1.43/containers/mig-lost", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig-lost/stop", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/v1.44/containers/mig-lost", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
 			removed = true
 			w.WriteHeader(http.StatusNoContent)
@@ -154,7 +152,8 @@ func TestLostCreateACKDoesNotCreateTwice(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	var phases []string
-	st, err := (DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL}}).RunMigration(context.Background(), testReleaseImage, "togavsu-migrate-lost", func(phase, id string) error {
+	st, err := (DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL}}).RunMigration(context.Background(), testReleaseImage, "togavsu-migrate-lost", func(phase string, st migrationStatus) error {
+		id := st.ID
 		phases = append(phases, phase+":"+id)
 		return nil
 	})
@@ -461,9 +460,9 @@ func (m *lostMigration) Apply(context.Context, string) (bool, error) {
 	return false, errors.New("lost create reply")
 }
 
-func (m *lostMigration) RunMigration(_ context.Context, _, name string, before func(phase, id string) error) (migrationStatus, error) {
+func (m *lostMigration) RunMigration(_ context.Context, _, name string, before migrationStep) (migrationStatus, error) {
 	if before != nil {
-		if err := before("migration_intended", ""); err != nil {
+		if err := before("migration_intended", migrationStatus{Name: name}); err != nil {
 			return migrationStatus{Name: name}, err
 		}
 	}

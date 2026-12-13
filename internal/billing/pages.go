@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"html"
 	"html/template"
 	"mime"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -108,27 +108,48 @@ type page struct {
 	Staff       bool
 	Time        []TimeEntry
 	Timers      []Timer
-	Matters     []domain.Matter
-	// MatterOptions is Matters as <option> elements, built once per page so a form with
-	// several matter pickers does not range over every matter in each (AC-017).
-	MatterOptions template.HTML
-	MatterNames   map[domain.ID]string
-	Activities    []NamedType
-	Report        Report
-	Reports       []string
-	ReportTitles  map[string]string
-	Entry         TimeEntry
-	Cost          Expense
-	Receipts      []ReceiptFile
-	ReceiptsOn    bool
-	Expenses      []Expense
-	ExpenseTypes  []NamedType
-	TypeNames     map[string]string
-	Markup        int
-	DraftLines    []draftLineRow
-	FeeItems      []FeeItem
-	Unbilled      []unbilledSource
-	InterestOn    bool
+	// Matters feeds the matter pickers: Readable for filters, Pickable for forms that
+	// create. Lists that couldn't be read stay empty, and each picker is a matter id box.
+	Matters practice.MatterLists
+	// screenLayout is the arranged panels (layouts.go).
+	screenLayout
+	MatterNames  map[domain.ID]string
+	Activities   []NamedType
+	Report       Report
+	ReportFilter ReportFilter
+	ReportCSV    string
+	Reports      []string
+	ReportTitles map[string]string
+	Entry        TimeEntry
+	Cost         Expense
+	Receipts     []ReceiptFile
+	ReceiptsOn   bool
+	Expenses     []Expense
+	ExpenseTypes []NamedType
+	TypeNames    map[string]string
+	DraftLines   []draftLineRow
+	FeeItems     []FeeItem
+	Unbilled     []unbilledSource
+	InterestOn   bool
+	// Autopay is the invoice's scheduled autopay charge ("Autopay on {date}", PRD 5.7).
+	Autopay *AutopayCharge
+	// MarkupOn is billing.expense_markup_enabled. MarkupColumn shows the expense list's
+	// markup column: markup is on, or a listed expense keeps a stored markup.
+	MarkupOn     bool
+	MarkupColumn bool
+	// MarkupTypes is every expense type, for an admin to set each type's own markup.
+	MarkupTypes []NamedType
+	// TypeLists are the activity and expense type lists on the admin types screen, and
+	// CanTypes shows the links to it.
+	TypeLists []typeList
+	CanTypes  bool
+	// TrustAccounts are the firm's active trust accounts, for Apply flat fee's picker.
+	TrustAccounts []TrustAccount
+	// The time screens (timescreens.go): the entries table, the timers popout and the
+	// Log time popout.
+	TimeView   timeScreen
+	TimerPanel timersPanel
+	Log        logForm
 }
 
 var reportNames = []string{"unbilled-time", "time-by-user", "ar-aging", "payments-received", "write-offs"}
@@ -150,23 +171,16 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 			}
 			pg := h.basePage(w, r, p)
 			name, err := fn(w, r, p, pg)
+			if err == nil {
+				err = h.arrange(r, p, pg, name)
+			}
 			if err != nil {
 				writeErr(w, err)
 				return
 			}
-			if pg.MatterOptions == "" && len(pg.Matters) > 0 {
-				var sel domain.ID
-				switch {
-				case pg.Entry.ID != "":
-					sel = pg.Entry.MatterID
-				case pg.Cost.ID != "":
-					sel = pg.Cost.MatterID
-				}
-				pg.MatterOptions = matterOptions(pg.Matters, sel)
-			}
 			var buf bytes.Buffer
 			if err := h.Templates.ExecuteTemplate(&buf, name, pg); err != nil {
-				http.Error(w, "template error", http.StatusInternalServerError)
+				http.Error(w, "This page didn't load because of a server error. Reload it; if it still fails, tell your admin.", http.StatusInternalServerError)
 				return
 			}
 			frame.Write(w, r, frame.Page{Title: pg.Title, Area: "billing", Body: template.HTML(buf.String()), Notice: pg.Notice, Error: pg.Error})
@@ -174,17 +188,23 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	}
 	post := func(pattern string, fn func(*http.Request, domain.Principal) (string, string, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			fail := func(err error) { formFail(w, err) }
+			defer func() {
+				if r.MultipartForm != nil {
+					_ = r.MultipartForm.RemoveAll()
+				}
+			}()
 			p, err := h.principal(r)
 			if err != nil {
-				writeErr(w, err)
+				fail(err)
 				return
 			}
 			if err := h.parseForm(w, r); err != nil {
-				writeErr(w, err)
+				fail(err)
 				return
 			}
 			if err := checkCSRF(r); err != nil {
-				writeErr(w, err)
+				fail(err)
 				return
 			}
 			back, notice, err := fn(r, p)
@@ -208,12 +228,12 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	screen("GET /billing", h.worklistPage)
 	screen("GET /billing/invoices", h.invoicesPage)
 	screen("GET /billing/invoices/{invoice_id}", h.invoicePage)
-	screen("GET /billing/time", h.timePage)
 	screen("GET /billing/time/{time_entry_id}", h.timeEntryPage)
 	screen("GET /billing/expenses", h.expensesPage)
 	screen("GET /billing/expenses/{expense_id}", h.expensePage)
 	screen("GET /billing/payments", h.paymentsPage)
 	screen("GET /billing/reports/{report}", h.reportPage)
+	screen("GET /billing/types", h.typesPage)
 	mux.HandleFunc("GET /billing/invoices/{invoice_id}/pdf", func(w http.ResponseWriter, r *http.Request) {
 		p, err := h.principal(r)
 		if err != nil {
@@ -231,7 +251,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return "/billing", "", err
 		}
-		return "/billing", "Flat fee applied on " + inv.Number + ". Collected.", nil
+		return "/billing", "Flat fee moved from trust to operating for invoice " + inv.Number + ". It now shows Collected.", nil
 	})
 	post("POST /billing/generate", func(r *http.Request, p domain.Principal) (string, string, error) {
 		var ids []domain.ID
@@ -242,7 +262,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 			ids = []domain.ID{domain.ID(one)}
 		}
 		if len(ids) == 0 {
-			return "/billing", "", domain.Invalid("matter_id", "select at least one matter")
+			return "/billing", "", domain.Invalid("matter_id", "Tick at least one matter.")
 		}
 		invs, err := h.Svc.DraftInvoices(r.Context(), p, DraftRequest{MatterIDs: ids})
 		if err != nil {
@@ -255,60 +275,33 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	})
 	post("POST /billing/invoices/{invoice_id}/{action}", h.invoiceAction)
 	h.recordRoutes(post)
-	post("POST /billing/time", func(r *http.Request, p domain.Principal) (string, string, error) {
-		matter, act := domain.ID(r.FormValue("matter_id")), domain.ID(r.FormValue("activity_type_id"))
-		date, desc := r.FormValue("worked_on"), r.FormValue("description")
-		minutes, err := strconv.Atoi(r.FormValue("minutes"))
-		if err != nil || !positive(int64(minutes)) {
-			return "/billing/time", "", domain.Invalid("minutes", "enter the minutes worked")
-		}
-		inc := incrementsFor(int64(minutes)*60, h.Svc.incrementMinutes(r.Context()))
-		billable := r.FormValue("billable") != ""
-		_, err = h.Svc.CreateTime(r.Context(), p, TimeInput{MatterID: &matter, WorkedOn: &date, Increments: &inc, Description: &desc, ActivityTypeID: &act, Billable: &billable})
-		return "/billing/time", "Time logged.", err
-	})
-	post("POST /billing/time/{time_entry_id}/review", func(r *http.Request, p domain.Principal) (string, string, error) {
-		desc, act := r.FormValue("description"), domain.ID(r.FormValue("activity_type_id"))
-		if strings.TrimSpace(desc) == "" {
-			return "/billing/time", "", domain.Invalid("description", "describe the work before saving the timer entry")
-		}
-		_, err := h.Svc.UpdateTime(r.Context(), p, domain.ID(r.PathValue("time_entry_id")), TimeInput{Description: &desc, ActivityTypeID: &act})
-		return "/billing/time", "Time entry saved.", err
-	})
-	post("POST /billing/timers", func(r *http.Request, p domain.Principal) (string, string, error) {
-		_, _, err := h.Svc.StartTimer(r.Context(), p, domain.ID(r.FormValue("matter_id")))
-		return "/billing/time", "Timer running.", err
-	})
-	post("POST /billing/timers/{timer_id}/{action}", func(r *http.Request, p domain.Principal) (string, string, error) {
-		id := domain.ID(r.PathValue("timer_id"))
-		var err error
-		switch r.PathValue("action") {
-		case "pause":
-			_, err = h.Svc.PauseTimer(r.Context(), p, id)
-		case "resume":
-			_, err = h.Svc.ResumeTimer(r.Context(), p, id)
-		case "stop":
-			_, _, err = h.Svc.StopTimer(r.Context(), p, id)
-			return "/billing/time", "Timer stopped. Review the draft time entry.", err
-		default:
-			return "/billing/time", "", domain.NotFound("action")
-		}
-		return "/billing/time", "Timer updated.", err
-	})
+	h.typeRoutes(post)
+	h.timeRoutes(mux, screen, post)
+}
+
+// formFail answers a refused browser form. These are browser forms; keep refusals readable
+// while preserving their status. The shell may need the same rejected principal, so use Bare.
+func formFail(w http.ResponseWriter, err error) {
+	var api *domain.APIError
+	if !asAPI(err, &api) {
+		writeErr(w, err)
+		return
+	}
+	message := api.Message
+	if api.Code == "csrf_required" || api.Message == "csrf" {
+		message = "Togavsu couldn't verify this form. Reload the page and submit it again."
+	}
+	frame.Bare(w, frame.Page{Title: "Form not submitted", Area: "billing", Status: api.HTTPStatus(), Error: message})
 }
 
 func asAPI(err error, out **domain.APIError) bool {
-	api, ok := err.(*domain.APIError)
-	if ok {
-		*out = api
-	}
-	return ok
+	return errors.As(err, out)
 }
 
 func formCents(r *http.Request, field string) (domain.Cents, error) {
 	c, err := domain.ParseCents(strings.ReplaceAll(r.FormValue(field), ",", ""))
 	if err != nil {
-		return 0, domain.Invalid(field, "enter an amount such as 1500.00")
+		return 0, domain.Invalid(field, "Enter an amount such as 1500.00.")
 	}
 	return c, nil
 }
@@ -341,22 +334,27 @@ func csrf(w http.ResponseWriter, r *http.Request) string {
 
 // parseForm reads a screen form. A multipart form (the expense receipt upload) is capped at
 // files.max_upload_bytes plus a little for the other fields; parts past 1 MiB spool to disk.
+// The demo build caps it at demo.MaxUploadBytes whatever the setting says.
 func (h *Handler) parseForm(w http.ResponseWriter, r *http.Request) error {
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt == "multipart/form-data" {
-		if max := int64(h.Svc.settingInt(r.Context(), "files.max_upload_bytes")); positive(max) {
+		max := int64(h.Svc.settingInt(r.Context(), "files.max_upload_bytes"))
+		if demo.Enabled && (!positive(max) || max > demo.MaxUploadBytes) {
+			max = demo.MaxUploadBytes
+		}
+		if positive(max) {
 			r.Body = http.MaxBytesReader(w, r.Body, max+multipartSlack)
 		}
 		if err := r.ParseMultipartForm(multipartSlack); err != nil {
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
-				return domain.Invalid("receipt", "the file is larger than the upload limit")
+				return domain.Invalid("receipt", "The file is larger than the upload limit. Pick a smaller file.")
 			}
-			return domain.Invalid("form", "unreadable")
+			return domain.Invalid("form", "Togavsu couldn't read the form. Reload the page and try again.")
 		}
 		return nil
 	}
 	if err := r.ParseForm(); err != nil {
-		return domain.Invalid("form", "unreadable")
+		return domain.Invalid("form", "Togavsu couldn't read the form. Reload the page and try again.")
 	}
 	return nil
 }
@@ -389,6 +387,11 @@ func (h *Handler) worklistPage(_ http.ResponseWriter, r *http.Request, p domain.
 		return "", err
 	}
 	pg.Title, pg.Worklist = "Billing / Generate", wl
+	if ta, ok := h.Svc.d.Trust.(TrustAccounts); ok && pg.CanTrust {
+		if pg.TrustAccounts, err = ta.Accounts(r.Context(), p); err != nil {
+			return "", err
+		}
+	}
 	return "worklist.html", nil
 }
 
@@ -438,53 +441,13 @@ func (h *Handler) invoicePage(_ http.ResponseWriter, r *http.Request, p domain.P
 		}
 	}
 	pg.InterestOn = h.Svc.setting(ctx, "billing.late_interest_enabled") == "true"
+	if pg.Autopay, err = h.Svc.InvoiceAutopayCharge(ctx, p, inv.ID); err != nil {
+		return "", err
+	}
 	return "invoice.html", nil
 }
 
-func (h *Handler) timePage(_ http.ResponseWriter, r *http.Request, p domain.Principal, pg *page) (string, error) {
-	ctx := r.Context()
-	n := h.Svc.settingInt(ctx, "api.page_size")
-	rows, err := h.Svc.TimeEntries(ctx, p, TimeFilter{MatterID: domain.ID(q(r, "matter_id")), Newest: true, Max: n})
-	if err != nil {
-		return "", err
-	}
-	pg.Title, pg.Time = "Time Entries", rows
-	if timers, err := h.Svc.Timers(ctx, p); err == nil {
-		pg.Timers = timers
-	}
-	if acts, err := h.Svc.Types(ctx, p, false, boolPtr(true)); err == nil {
-		pg.Activities = acts
-	}
-	pg.Matters = h.writableMatters(ctx, p, domain.ResTime)
-	for _, e := range rows {
-		h.names(r, pg, e.MatterID)
-	}
-	for _, t := range pg.Timers {
-		h.names(r, pg, t.MatterID)
-	}
-	return "time.html", nil
-}
-
 func boolPtr(b bool) *bool { return &b }
-
-// matterOptions writes one <option> per matter, number and name as the label, selecting
-// the matter selected.
-func matterOptions(list []domain.Matter, selected domain.ID) template.HTML {
-	var b strings.Builder
-	b.Grow(len(list) * 96)
-	for _, m := range list {
-		b.WriteString(`<option value="`)
-		b.WriteString(html.EscapeString(string(m.ID)))
-		if m.ID == selected {
-			b.WriteString(`" selected>`)
-		} else {
-			b.WriteString(`">`)
-		}
-		b.WriteString(html.EscapeString(m.Number + " " + m.Name))
-		b.WriteString(`</option>`)
-	}
-	return template.HTML(b.String())
-}
 
 func (h *Handler) paymentsPage(_ http.ResponseWriter, r *http.Request, p domain.Principal, pg *page) (string, error) {
 	pays, err := h.Svc.Payments(r.Context(), p, PaymentFilter{})
@@ -500,7 +463,10 @@ func (h *Handler) paymentsPage(_ http.ResponseWriter, r *http.Request, p domain.
 }
 
 func (h *Handler) reportPage(_ http.ResponseWriter, r *http.Request, p domain.Principal, pg *page) (string, error) {
-	f := ReportFilter{FromDate: q(r, "from_date"), ToDate: q(r, "to_date"), AsOf: q(r, "as_of")}
+	f := reportFilterOf(r)
+	if r.PathValue("report") == "ar-aging" && f.AsOf == "" {
+		f.AsOf = h.Svc.today(r.Context())
+	}
 	var rep Report
 	var err error
 	switch r.PathValue("report") {
@@ -536,6 +502,15 @@ func (h *Handler) reportPage(_ http.ResponseWriter, r *http.Request, p domain.Pr
 		}
 	}
 	pg.Title, pg.Report = reportTitles[rep.Report], rep
+	pg.ReportFilter = f
+	query := url.Values{"format": {"csv"}}
+	for k, v := range map[string]string{"from_date": f.FromDate, "to_date": f.ToDate, "as_of": f.AsOf,
+		"matter_id": string(f.MatterID), "user_id": string(f.UserID)} {
+		if v != "" {
+			query.Set(k, v)
+		}
+	}
+	pg.ReportCSV = "/api/v1/reports/" + rep.Report + "?" + query.Encode()
 	return "report.html", nil
 }
 
@@ -546,7 +521,7 @@ func (h *Handler) invoiceAction(r *http.Request, p domain.Principal) (string, st
 	switch r.PathValue("action") {
 	case "approve":
 		_, err := h.Svc.ApproveInvoice(ctx, p, id)
-		return back, "Approved.", err
+		return back, "Invoice approved. Send it by email or mark it sent.", err
 	case "send":
 		inv, err := h.Svc.SendInvoice(ctx, p, id, r.FormValue("deliver"))
 		if err == nil && r.FormValue("deliver") == "email" {
@@ -573,7 +548,7 @@ func (h *Handler) invoiceAction(r *http.Request, p domain.Principal) (string, st
 		}
 		client, acct, _ := strings.Cut(r.FormValue("funds"), "|")
 		_, _, err = h.Svc.ApplyTrust(ctx, p, id, domain.ID(client), domain.ID(acct), amount)
-		return back, "Trust applied.", err
+		return back, "Trust funds applied to this invoice.", err
 	case "payment":
 		amount, err := formCents(r, "amount")
 		if err != nil {
@@ -598,14 +573,14 @@ func (h *Handler) invoiceAction(r *http.Request, p domain.Principal) (string, st
 		msg, notes := r.FormValue("client_message"), r.FormValue("internal_notes")
 		dispute, disputeNotes := r.FormValue("dispute_status"), r.FormValue("dispute_notes")
 		_, err := h.Svc.UpdateInvoice(ctx, p, id, InvoicePatch{ClientMessage: &msg, InternalNotes: &notes, DisputeStatus: &dispute, DisputeNotes: &disputeNotes})
-		return back, "Saved.", err
+		return back, "Messages, notes, and dispute status saved.", err
 	case "draft":
 		in, err := draftEdit(r)
 		if err != nil {
 			return back, "", err
 		}
 		_, err = h.Svc.EditDraft(ctx, p, id, in)
-		return back, "Draft saved. It needs approval again.", err
+		return back, "Draft saved. Approve it before you send it.", err
 	}
 	return back, "", domain.NotFound("action")
 }

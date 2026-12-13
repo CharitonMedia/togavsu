@@ -111,9 +111,10 @@ func TestPGBulkFilePublishesAllOrNothing(t *testing.T) {
 
 	files := e.count(`SELECT COUNT(*) FROM files`)
 	objects := e.count(`SELECT COUNT(*) FROM file_object_locations`)
-	events := e.count(`SELECT COUNT(*) FROM events`)
 	u3 := e.stage(e.outsider, UploadRequest{FileName: "a.txt", MatterID: e.open}, "first")
 	u4 := e.stage(e.outsider, UploadRequest{FileName: "b.txt", MatterID: e.open}, "second")
+	// Counted after staging, which writes file_upload.created.
+	events := e.count(`SELECT COUNT(*) FROM events`)
 	// Objects on the local disk: a rejected batch drops the bytes it already stored.
 	stored := func() int {
 		t.Helper()
@@ -167,6 +168,7 @@ func TestPGBulkFilePublishesAllOrNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	events = e.count(`SELECT COUNT(*) FROM events`) // the new upload wrote file_upload.created
 	if _, err := e.svc.PublishBatch(ctx, e.outsider, []BulkItem{{UploadID: u3}, {UploadID: open.ID}}); !isCode(err, codeBatchRejected) {
 		t.Fatalf("unfinished upload = %v", err)
 	}

@@ -15,6 +15,9 @@
     "archiveContact",
     "archiveMatter",
     "archiveNote",
+    "attachOperatingIntakePayment",
+    "authorizePaymentPlan",
+    "bringBackCarryover",
     "bulkCalendarEvent",
     "bulkConflictRecord",
     "bulkContact",
@@ -38,8 +41,13 @@
     "bulkTrustEntry",
     "bulkTrustReconciliation",
     "bulkTrustReplenishment",
+    "callModuleContract",
+    "cancelPaymentPlan",
+    "cancelScheduledRestore",
     "cancelTrustReplenishment",
     "changePassword",
+    "chargeOperatingFee",
+    "chargePortalPay",
     "checkAiProvider",
     "closeMatter",
     "completeFileUpload",
@@ -86,12 +94,17 @@
     "createMatterMarker",
     "createMatterParty",
     "createModuleContextToken",
+    "createModuleContractLink",
+    "createModuleDeviceGrant",
     "createModuleHelpPage",
     "createModuleMarker",
     "createNote",
     "createNotification",
     "createPartyRole",
     "createPayment",
+    "createPaymentPlan",
+    "createPaymentRefund",
+    "createPleading",
     "createPracticeArea",
     "createProblemReport",
     "createReferralSource",
@@ -106,36 +119,56 @@
     "createTrustReplenishment",
     "createTrustedKey",
     "createUser",
+    "deactivateClientAccess",
     "deactivateUser",
     "decideConflictHit",
     "decideModulePermissions",
+    "deleteActivityType",
     "deleteBackup",
     "deleteBackupDestination",
+    "deleteCalendarAccount",
     "deleteCalendarEvent",
+    "deleteCalendarLink",
+    "deleteCarryover",
+    "deleteExpenseType",
     "deleteFolder",
     "deleteHelpItem",
     "deleteHelpSection",
     "deleteHomeLayout",
     "deleteMatterMarker",
+    "deleteModuleContractLink",
     "deleteModuleHelpPage",
+    "deleteModuleSecret",
     "deleteNotification",
     "deleteSession",
+    "deleteTimeEntry",
+    "deleteTimer",
     "deleteTrustedKey",
     "disableModule",
     "downloadBackup",
     "downloadFileRendition",
+    "downloadFileShareLink",
     "downloadFileVersion",
     "downloadIcal",
     "enableModule",
+    "exchangeModuleDeviceGrant",
     "getActivityType",
     "getApiToken",
     "getAppearance",
     "getBackup",
     "getBackupDestination",
     "getBillingWorklist",
+    "getBooksContact",
+    "getBooksMatter",
+    "getBooksProfile",
     "getCalendarEvent",
+    "getCarryover",
+    "getCarryoverJob",
+    "getClientAccess",
+    "getClientNavContext",
     "getConflictCheck",
     "getConflictRecord",
+    "getConsultFees",
     "getContact",
     "getContactAddress",
     "getContactEmail",
@@ -153,13 +186,16 @@
     "getDocTenderNaming",
     "getDocTenderResult",
     "getDocTenderStatus",
+    "getDocTenderSummaries",
     "getEditor",
     "getExpense",
     "getExpenseType",
     "getFeeAgreement",
     "getFeeItem",
     "getFile",
+    "getFileShareLink",
     "getFileUpload",
+    "getFirmProfile",
     "getFolder",
     "getHealth",
     "getHealthz",
@@ -172,6 +208,8 @@
     "getHomeLayout",
     "getIcalFeed",
     "getInvoice",
+    "getInvoiceAutopay",
+    "getInvoicePayability",
     "getInvoicePdf",
     "getLlmsTxt",
     "getLlmsTxtV1",
@@ -180,24 +218,37 @@
     "getMatter",
     "getMatterMarker",
     "getMatterParty",
+    "getMatterPayability",
     "getMatterWall",
     "getMe",
+    "getMeContact",
     "getMeSettings",
+    "getMeTrust",
+    "getMeTrustLedger",
     "getModule",
     "getModuleAlert",
+    "getModuleSecret",
     "getModuleSettings",
     "getNavContext",
     "getNote",
     "getNotification",
     "getNotificationPreferences",
     "getOpenAPI",
+    "getOperatingIntakePayment",
     "getPartyRole",
     "getPayment",
+    "getPaymentHostedFields",
+    "getPaymentPlan",
+    "getPortalLink",
     "getPracticeArea",
     "getProblemReport",
+    "getReconciliationReport",
+    "getReconciliationSignoff",
     "getReferralSource",
     "getRestore",
+    "getRestoreNotice",
     "getRoleLayout",
+    "getScheduledRestore",
     "getSeatCount",
     "getSetting",
     "getSetup",
@@ -210,10 +261,13 @@
     "getTrustBalances",
     "getTrustEntry",
     "getTrustFlag",
+    "getTrustMatch",
     "getTrustReconciliation",
     "getTrustReplenishment",
     "getTrustedKey",
     "getUser",
+    "get_reconciliation_worksheet",
+    "grantClientAccess",
     "historyContact",
     "historyExpense",
     "historyFeeAgreement",
@@ -221,9 +275,14 @@
     "historyInvoice",
     "historyMatter",
     "historyTimeEntry",
+    "import_bank_statement",
+    "initPortalPay",
     "initiateProcessorPayment",
     "installModule",
     "issueFilePublicationGrant",
+    "issueMailFilingGrant",
+    "leaveOutCarryover",
+    "linkExternalEvent",
     "listActivityType",
     "listAiCalls",
     "listAiProviders",
@@ -231,18 +290,25 @@
     "listAuditLog",
     "listBackup",
     "listBackupDestination",
+    "listBankStatements",
+    "listCalendarAccounts",
     "listCalendarEvent",
+    "listCalendarLinks",
+    "listCarryover",
+    "listConflictAuditRecords",
     "listConflictChecks",
     "listConflictRecord",
     "listContact",
     "listContactAddress",
     "listContactEmail",
     "listContactPhone",
+    "listContactPhoneItems",
     "listContactTag",
     "listCounty",
     "listCourtProfile",
     "listCustomFieldDefinition",
     "listDeadline",
+    "listDeletedCalendarEvents",
     "listDocCategory",
     "listDocTenderException",
     "listDocTenderJobs",
@@ -264,6 +330,7 @@
     "listHomeLayout",
     "listIcalFeed",
     "listInvoice",
+    "listLayoutPages",
     "listLayoutResetOptions",
     "listMarkerDefinition",
     "listMarketplaceListings",
@@ -272,13 +339,21 @@
     "listMatterParty",
     "listMatterTimeline",
     "listMattersMissingCaseNumber",
+    "listMeAppointments",
     "listModuleAlert",
+    "listModuleBanners",
+    "listModuleContractLinks",
+    "listModuleContractProviders",
+    "listModuleDeviceGrants",
     "listModuleHelpPages",
     "listModules",
     "listNote",
     "listNotification",
     "listPartyRole",
     "listPayment",
+    "listPaymentPlanOccurrences",
+    "listPaymentPlans",
+    "listPaymentRefunds",
     "listPracticeArea",
     "listProblemReport",
     "listReferralSource",
@@ -292,28 +367,44 @@
     "listTrustAccount",
     "listTrustEntry",
     "listTrustFlag",
+    "listTrustMatchSuggestions",
     "listTrustReconciliation",
     "listTrustReplenishment",
     "listTrustedKey",
+    "listUnmatchedTrustEntries",
     "listUpdates",
     "listUser",
+    "listUserDirectory",
     "listWebhookDeliveries",
     "listWidgets",
+    "list_bank_lines",
+    "list_invoice_autopay",
+    "logPaymentClientError",
     "login",
     "logout",
+    "lookupContactPhone",
+    "lookupMatters",
     "markAllNotificationsRead",
     "markFileStatus",
+    "markInvoiceAutopayChargeChecked",
     "markNotificationRead",
+    "markPaymentPlanChecked",
+    "matchMail",
+    "match_trust_entries",
     "mergeContact",
     "mergeMatter",
     "moveFile",
     "pauseTimer",
+    "postInboundWebhook",
     "postMcp",
     "postTrustEntry",
     "previewAvailableDates",
+    "previewBankStatement",
     "previewMatterClose",
+    "previewPaymentPlan",
     "publishFile",
     "purgeFile",
+    "pushModuleContractEvent",
     "putAiProviderKey",
     "putAppearance",
     "putContactCustomFields",
@@ -324,21 +415,29 @@
     "putFileChunk",
     "putMatterCustomFields",
     "putMatterWall",
+    "putModuleBannerOrder",
+    "putModuleSecret",
     "putModuleSettings",
     "putNotificationPreferences",
+    "putOwnModuleSettings",
     "putRoleLayout",
     "putSidebarState",
     "putSmtpPassword",
     "putTimeEntryCustomFields",
     "quarantineFileVersion",
+    "reactivateClientAccess",
+    "receiveLawPayWebhook",
     "regenerateRecoveryCodes",
     "releaseEditLock",
     "renameFile",
     "renewEditLock",
     "reopenMatter",
+    "reopenTrustReconciliation",
     "replaceModuleHelpPages",
     "reportArAging",
     "reportDocTenderSpend",
+    "reportModule",
+    "reportOperatingIntakeWriteFailure",
     "reportPaymentsReceived",
     "reportReconciliations",
     "reportTimeByUser",
@@ -351,12 +450,17 @@
     "requestEmailChange",
     "requestInvoiceReplenishment",
     "requestPasswordReset",
+    "rerunDocTenderFile",
+    "resetClientAccessPassword",
     "resetSetting",
+    "resetTimer",
     "resetTotp",
     "resolveDocTenderException",
     "resolveTrustFlag",
+    "restoreCalendarEvent",
     "restoreFile",
     "restoreFileVersion",
+    "restoreTrustedKey",
     "resumeTimer",
     "retireCustomFieldDefinition",
     "retryDocTenderJob",
@@ -365,21 +469,32 @@
     "reviewUnassignedFile",
     "revokeApiToken",
     "revokeIcalFeed",
+    "revokeModuleDeviceGrant",
     "revokeModuleMarker",
     "runConflictCheck",
     "runEditor",
     "satisfyTrustReplenishment",
+    "saveCalendarAccount",
+    "saveCalendarLink",
+    "saveTimer",
     "search",
     "sendInvoice",
+    "sendModuleMail",
     "setDefaultLayout",
+    "sign_reconciliation",
     "startTotpEnrollment",
     "startUpdate",
     "stopTimer",
+    "stop_invoice_autopay",
+    "syncCalendarLink",
+    "takePaymentPlanInstallment",
     "testBackupDestination",
+    "testCalendarLink",
     "testMail",
     "testStorageBackend",
     "trashFile",
     "uninstallModule",
+    "unmatchTrustEntries",
     "updateActivityType",
     "updateBackupDestination",
     "updateCalendarEvent",
@@ -410,17 +525,22 @@
     "updateMatterMarker",
     "updateMatterParty",
     "updateMe",
+    "updateMeContact",
     "updateMeSettings",
     "updateModule",
     "updateModuleMarker",
     "updateNote",
     "updatePartyRole",
+    "updatePaymentPlan",
+    "updatePaymentPlanMethod",
+    "updatePaymentRefundStatus",
     "updatePaymentStatus",
     "updatePracticeArea",
     "updateReferralSource",
     "updateSetting",
     "updateStorageBackend",
     "updateTimeEntry",
+    "updateTimer",
     "updateTrustAccount",
     "updateTrustedKey",
     "updateUser",
@@ -440,12 +560,13 @@
     "widgetTrustAlerts",
     "widgetUnbilled",
     "widgetUpcomingDeadlines",
+    "withdrawPaymentPlan",
     "writeOffInvoice"
   ],
   "spec_operation_guard": "A new operation id must be added here before the stage check passes. This records the mapped operation set. It does not execute those operations.",
   "entries": [
     {
-      "id": "ContractTest.test_mcp_public_bootstrap_tools_need_no_credential",
+      "id": "ContractTest.test_mcp_needs_a_credential_as_core_does",
       "go_owner": "api",
       "acceptance": [
         "AC-002"
@@ -453,13 +574,17 @@
       "prd": [
         "7"
       ],
-      "source": "api/tests/test_contract.py:436-579",
+      "source": "api/tests/test_contract.py:443-639",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 35,
-      "loop_count": 1,
+      "assertion_call_sites": 53,
+      "loop_count": 5,
       "literal_rows": [],
       "assertion_statements": [
+        "self.assertEqual(cookie_read[\"result\"], \"allowed\")",
+        "self.assertEqual(mcp_tool_dispatch(self.spec, {**anonymous, \"method\": \"notifications/initialized\"})[\"result\"], \"allowed\")",
+        "self.assertEqual(login[\"result\"], \"allowed\")",
+        "self.assertTrue(login[\"public\"])",
         "self.assertEqual(protected[\"result\"], \"unauthenticated\")",
         "self.assertFalse(protected[\"effects\"])",
         "self.assertEqual(opened[\"result\"], \"allowed\")",
@@ -475,6 +600,7 @@
         "self.assertFalse(off_wall[\"effects\"])",
         "self.assertEqual(off_wall_context[\"result\"], \"not_found\")",
         "self.assertFalse(off_wall_context[\"effects\"])",
+        "self.assertEqual(admin_off_wall[\"result\"], \"allowed\")",
         "self.assertEqual(module_denied[\"result\"], \"forbidden\")",
         "self.assertFalse(module_denied[\"effects\"])",
         "self.assertEqual(wrong[\"result\"], \"unauthenticated\")",
@@ -485,16 +611,29 @@
         "self.assertFalse(spoofed[\"effects\"])",
         "self.assertEqual(planted[\"result\"], \"forbidden\")",
         "self.assertFalse(planted[\"effects\"])",
-        "self.assertEqual(listed[\"result\"], \"allowed\")",
+        "self.assertEqual(listed[\"result\"], \"unauthenticated\")",
         "self.assertFalse(listed[\"effects\"])",
         "self.assertEqual(grant[\"x-togavsu-access\"][\"authorization_category\"], \"service_principal_issuance\")",
         "self.assertEqual(grant[\"x-togavsu-access\"][\"module_delegation\"], \"service_principal\")",
         "self.assertEqual(mcp_tool_dispatch(self.spec, {\"tool\": \"issueFilePublicationGrant\", \"arguments\": {}})[\"result\"], \"unauthenticated\")",
         "self.assertEqual(payment[\"x-togavsu-access\"][\"module_delegation\"], \"delegated_viewer_or_noninteractive\")",
         "self.assertEqual(mcp_tool_dispatch(self.spec, {\"tool\": \"createPayment\", \"arguments\": {}})[\"result\"], \"unauthenticated\")",
-        "self.assertEqual(decision[\"result\"], \"allowed\", tool)",
-        "self.assertTrue(decision[\"effects\"], tool)",
-        "self.assertTrue(decision[\"public\"], tool)"
+        "self.assertEqual(decision[\"result\"], \"unauthenticated\", tool)",
+        "self.assertFalse(decision[\"effects\"], tool)",
+        "self.assertEqual(refused[\"result\"], \"unauthenticated\", method)",
+        "self.assertFalse(refused[\"effects\"], method)",
+        "self.assertEqual(forged[\"result\"], \"unauthenticated\", method)",
+        "self.assertEqual(no_csrf[\"result\"], \"csrf_required\", method)",
+        "self.assertFalse(no_csrf[\"effects\"], method)",
+        "self.assertEqual(signed_in[\"result\"], \"allowed\", method)",
+        "self.assertFalse(signed_in[\"effects\"], method)",
+        "self.assertEqual(lower_scheme[\"result\"], \"unauthenticated\", method)",
+        "self.assertEqual(stated_ok[\"result\"], \"allowed\", method)",
+        "self.assertEqual(exact[\"result\"], \"allowed\", method)",
+        "self.assertEqual(read[\"result\"], \"csrf_required\", tool)",
+        "self.assertFalse(read[\"effects\"], tool)",
+        "self.assertEqual(lowercase[\"result\"], \"unauthenticated\", (method, header))",
+        "self.assertEqual(stated[\"result\"], \"unauthenticated\", (method, header))"
       ],
       "runtime_status": "runtime_pending",
       "complete": false,
@@ -511,7 +650,7 @@
       "prd": [
         "7"
       ],
-      "source": "api/tests/test_contract.py:958-1021",
+      "source": "api/tests/test_contract.py:1018-1081",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 38,
@@ -521,7 +660,7 @@
         "self.assertEqual(rows[\"api.page_size\"][\"default\"], 50)",
         "self.assertEqual(rows[\"api.page_size\"][\"minimum\"], 1)",
         "self.assertEqual(rows[\"api.page_size\"][\"maximum\"], 10000)",
-        "self.assertEqual(rows[\"api.page_size\"][\"tab\"], \"agents_and_api\")",
+        "self.assertEqual(rows[\"api.page_size\"][\"tab\"], \"agents_api\")",
         "self.assertEqual(rows[\"api.max_page_size\"][\"default\"], 200)",
         "self.assertEqual(rows[\"api.max_page_size\"][\"maximum\"], 10000)",
         "self.assertEqual(rows[\"activity.page_size\"][\"maximum\"], 500)",
@@ -572,14 +711,14 @@
       "prd": [
         "7"
       ],
-      "source": "api/tests/test_contract.py:4358-4473",
+      "source": "api/tests/test_contract.py:4466-4593",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 40,
+      "assertion_call_sites": 51,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 4367,
+          "line": 4475,
           "literal_rows": 6,
           "rows": [
             [
@@ -662,12 +801,23 @@
         "self.assertEqual(event_read_scopes(\"not.a.real.event\"), [])",
         "self.assertEqual(event_read_scopes(\"custom_field.updated\", None), [])",
         "self.assertEqual(event_read_scopes(\"custom_field.updated\", \"time_entry\"), [\"time:read\"])",
-        "self.assertEqual(signature, \"sha256=e9464e954a1b5f9acf9da3a55d8f0a31d00090a745fa83e3591fe7d2afcbae88\")",
+        "self.assertEqual(signature, \"t=1800000000,v1=a4c62ca1c0c64efe8564cb0f7413c1d5cb952cd733635121d4cd6a6a8990c4e8\")",
+        "self.assertTrue(webhook_signature_matches(secret, payload, legacy))",
+        "self.assertTrue(webhook_signature_matches(secret, payload, legacy, timestamp=1800000000))",
+        "self.assertFalse(webhook_signature_matches(secret, payload, legacy, now=1800000301, timestamp=1800000000))",
+        "self.assertFalse(webhook_signature_matches(secret, payload + b\" \", legacy))",
+        "self.assertFalse(webhook_signature_matches(secret, payload, signature, timestamp=1800000001))",
+        "self.assertFalse(webhook_signature_matches(secret, payload, signature.replace(\"1800000000\", \"1800000301\"), now=1800000301))",
+        "self.assertTrue(webhook_signature_matches(secret, payload, signature, timestamp=1800000000))",
         "self.assertTrue(webhook_signature_matches(secret, payload, signature))",
-        "self.assertFalse(webhook_signature_matches(secret, payload + b\" \", signature))",
-        "self.assertFalse(webhook_signature_matches(b\"other-secret\", payload, signature))",
+        "self.assertFalse(webhook_signature_matches(secret, payload, signature, now=1800000301, timestamp=1800000000))",
+        "self.assertFalse(webhook_signature_matches(secret, payload, signature, now=1799999699, timestamp=1800000000))",
+        "self.assertFalse(webhook_signature_matches(b\"\", payload, signature, timestamp=1800000000))",
+        "self.assertEqual(webhook_signature(b\"\", payload), \"\")",
+        "self.assertFalse(webhook_signature_matches(secret, payload + b\" \", signature, timestamp=1800000000))",
+        "self.assertFalse(webhook_signature_matches(b\"other-secret\", payload, signature, timestamp=1800000000))",
         "self.assertNotEqual(plain, signature)",
-        "self.assertFalse(webhook_signature_matches(secret, payload, plain))",
+        "self.assertFalse(webhook_signature_matches(secret, payload, plain, timestamp=1800000000))",
         "self.assertIn(\"HMAC-SHA256\", self.spec[\"components\"][\"schemas\"][\"WebhookEvent\"][\"description\"])",
         "self.assertIn(\"keyed\", self.spec[\"webhooks\"][\"moduleEvent\"][\"post\"][\"description\"])",
         "self.assertEqual(published[event_type], scopes, event_type)",
@@ -700,7 +850,7 @@
         "7",
         "9.3"
       ],
-      "source": "api/tests/test_contract.py:7162-7206",
+      "source": "api/tests/test_contract.py:7350-7394",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 4,
@@ -727,14 +877,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:2188-2293",
+      "source": "api/tests/test_contract.py:2272-2377",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 48,
       "loop_count": 5,
       "literal_rows": [
         {
-          "line": 2265,
+          "line": 2349,
           "literal_rows": 4,
           "rows": [
             [
@@ -783,7 +933,7 @@
           "is_scenario": false
         },
         {
-          "line": 2276,
+          "line": 2360,
           "literal_rows": 4,
           "rows": [
             [
@@ -835,7 +985,7 @@
       "assertion_statements": [
         "self.assertEqual(operation[\"x-togavsu-mcp\"][\"parity\"], \"required\")",
         "self.assertEqual(operation[\"x-togavsu-mcp\"][\"tool\"], \"bulkInvoice\")",
-        "self.assertEqual(operation[\"x-togavsu-events\"], [\"invoice.created\"])",
+        "self.assertEqual(operation[\"x-togavsu-events\"], [\"invoice.created\", \"invoice.imported\"])",
         "self.assertEqual(operation[\"x-togavsu-access\"][\"reconciliation\"], \"exact_cents\")",
         "self.assertEqual(operation[\"x-togavsu-access\"][\"batch_authorization\"], \"all_or_nothing\")",
         "self.assertEqual(len(store[\"invoices\"]), 1)",
@@ -897,7 +1047,7 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:2385-2497",
+      "source": "api/tests/test_contract.py:2470-2582",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 20,
@@ -940,14 +1090,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:2796-2954",
+      "source": "api/tests/test_contract.py:2902-3062",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 34,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 2859,
+          "line": 2967,
           "literal_rows": 3,
           "rows": [
             [
@@ -1038,14 +1188,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:3443-3755",
+      "source": "api/tests/test_contract.py:3551-3863",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 109,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 3507,
+          "line": 3615,
           "literal_rows": 4,
           "rows": [
             [
@@ -1128,7 +1278,7 @@
           "is_scenario": false
         },
         {
-          "line": 3601,
+          "line": 3709,
           "literal_rows": 14,
           "rows": [
             [
@@ -1532,14 +1682,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:3757-3925",
+      "source": "api/tests/test_contract.py:3865-4033",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 33,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 3819,
+          "line": 3927,
           "literal_rows": 3,
           "rows": [
             [
@@ -1585,7 +1735,7 @@
           "is_scenario": false
         },
         {
-          "line": 3853,
+          "line": 3961,
           "literal_rows": 6,
           "rows": [
             [
@@ -1748,14 +1898,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:4104-4152",
+      "source": "api/tests/test_contract.py:4212-4260",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 21,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 4130,
+          "line": 4238,
           "literal_rows": 9,
           "rows": [
             [
@@ -1924,14 +2074,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:5611-5688",
+      "source": "api/tests/test_contract.py:5748-5825",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 25,
+      "assertion_call_sites": 24,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 5674,
+          "line": 5811,
           "literal_rows": 9,
           "rows": [
             [
@@ -2118,8 +2268,7 @@
         "self.assertEqual(ranged[\"reason\"], \"date_range\")",
         "self.assertEqual(ranged[\"drafted\"], [matter_a, matter_c])",
         "self.assertNotIn(matter_b, str(ranged))",
-        "self.assertEqual(admin[\"drafted\"], [matter_a, matter_c])",
-        "self.assertNotIn(matter_b, str(admin))",
+        "self.assertEqual(admin[\"drafted\"], [matter_a, matter_b, matter_c])",
         "self.assertEqual(outside[\"result\"], \"allowed\")",
         "self.assertEqual(outside[\"drafted\"], [])",
         "self.assertEqual(named[\"drafted\"], [matter_a])",
@@ -2149,7 +2298,7 @@
       "prd": [
         "8.21"
       ],
-      "source": "api/tests/test_contract.py:1994-2019",
+      "source": "api/tests/test_contract.py:2078-2103",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 16,
@@ -2188,14 +2337,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:2689-2764",
+      "source": "api/tests/test_contract.py:2795-2870",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 20,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 2732,
+          "line": 2838,
           "literal_rows": 4,
           "rows": [
             [
@@ -2244,7 +2393,7 @@
           "is_scenario": false
         },
         {
-          "line": 2745,
+          "line": 2851,
           "literal_rows": 14,
           "rows": [
             [
@@ -2584,14 +2733,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:2766-2794",
+      "source": "api/tests/test_contract.py:2872-2900",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 11,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 2778,
+          "line": 2884,
           "literal_rows": 6,
           "rows": [
             [
@@ -2725,7 +2874,7 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:4186-4223",
+      "source": "api/tests/test_contract.py:4294-4331",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 11,
@@ -2733,7 +2882,7 @@
       "literal_rows": [],
       "assertion_statements": [
         "self.assertGreaterEqual(len(publishers), 6)",
-        "self.assertEqual( found, { \"bulk\": \"bulkFile\", \"import\": \"bulkFile\", \"conversion\": \"convertFile\", \"upload\": \"publishFile\", \"new_version\": \"addFileVersion\", \"copy\": \"restoreFileVersion\", \"editor\": \"runEditor\", }, )",
+        "self.assertEqual( found, { \"bulk\": \"bulkFile\", \"import\": \"bulkFile\", \"conversion\": \"convertFile\", \"upload\": \"publishFile\", \"new_version\": \"addFileVersion\", \"copy\": \"restoreFileVersion\", \"editor\": \"runEditor\", \"pleading\": \"createPleading\", }, )",
         "self.assertIn(\"file.version_created\", operation[\"x-togavsu-events\"], operation[\"operationId\"])",
         "self.assertEqual(publication[\"emit_after\"], \"commit\", operation[\"operationId\"])",
         "self.assertEqual(publication[\"on_failure\"], \"no_event_no_grant\", operation[\"operationId\"])",
@@ -2759,7 +2908,7 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:5690-5739",
+      "source": "api/tests/test_contract.py:5827-5876",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 17,
@@ -2799,14 +2948,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:6119-6284",
+      "source": "api/tests/test_contract.py:6263-6428",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 77,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 6217,
+          "line": 6361,
           "literal_rows": 6,
           "rows": [
             [
@@ -2963,14 +3112,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:7807-7967",
+      "source": "api/tests/test_contract.py:8011-8171",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 64,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 7893,
+          "line": 8097,
           "literal_rows": 3,
           "rows": [
             [
@@ -3123,14 +3272,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:9817-9955",
+      "source": "api/tests/test_contract.py:10101-10239",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 19,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 9936,
+          "line": 10220,
           "literal_rows": 6,
           "rows": [
             [
@@ -3217,7 +3366,7 @@
           "is_scenario": false
         },
         {
-          "line": 9914,
+          "line": 10198,
           "literal_rows": 12,
           "rows": [
             [
@@ -3420,7 +3569,7 @@
       "prd": [
         "6"
       ],
-      "source": "api/tests/test_contract.py:1277-1325",
+      "source": "api/tests/test_contract.py:1357-1405",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 31,
@@ -3472,7 +3621,7 @@
       "prd": [
         "6"
       ],
-      "source": "api/tests/test_contract.py:3116-3221",
+      "source": "api/tests/test_contract.py:3224-3329",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 33,
@@ -3528,15 +3677,15 @@
       "prd": [
         "6"
       ],
-      "source": "api/tests/test_contract.py:5495-5609",
+      "source": "api/tests/test_contract.py:5633-5746",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 26,
       "loop_count": 5,
       "literal_rows": [
         {
-          "line": 5550,
-          "literal_rows": 11,
+          "line": 5688,
+          "literal_rows": 10,
           "rows": [
             [
               {
@@ -3637,24 +3786,14 @@
                 "kind": "constant",
                 "value": "files:write"
               }
-            ],
-            [
-              {
-                "kind": "constant",
-                "value": "file_upload.staged"
-              },
-              {
-                "kind": "constant",
-                "value": "files:write"
-              }
             ]
           ],
-          "text": "for event_type, scope in ( (\"notification.created\", \"notifications:read\"), (\"notification.read\", \"notifications:read\"), (\"notification.deleted\", \"notifications:read\"), (\"api_token.created\", \"tokens:read\"), (\"api_token.revoked\", \"tokens:read\"), (\"session.created\", \"sessions:read\"), (\"session.ended\", \"sessions:read\"), (\"ical_feed.created\", \"calendar:read\"), (\"ical_feed.revoked\", \"calendar:read\"), (\"file_upload.created\", \"files:write\"), (\"file_upload.staged\", \"files:write\"), ): sample = event_for(event_type, self_id, asserted=other_id) own = webhook_envelope(subscriber(event_type, self_id, \"staff\", [scope]), sample) self.assertIsNotNone(own, event_type) self.assertEqual(own[\"record_id\"], secret, event_type) self.assertEqual(own[\"summary\"], summary, event_type) self.assertNotIn(\"predelete\", own, event_type) for label, module in ( (\"other\", subscriber(event_type, other_id, \"staff\", [scope])), (\"admin\", subscriber(event_type, other_id, \"admin\", [scope])), (\"revoked\", {**subscriber(event_type, self_id, \"admin\", [scope]), \"principal_revoked\": True}), ): if label == \"admin\" and owners[event_type][\"admin_bypass\"]: delivered = webhook_envelope(module, sample) self.assertEqual(delivered[\"record_id\"], secret, event_type) continue denied = webhook_envelope(module, sample) self.assertIsNone(denied, (event_type, label)) self.assertNotIn(secret, str(denied), (event_type, label)) self.assertNotIn(summary, str(denied), (event_type, label)) missing = dict(sample) missing.pop(\"context\", None) missing.pop(\"predelete\", None) missing[\"recipient_user_id\"] = self_id missing[\"owner_user_id\"] = self_id denied_missing = webhook_envelope(subscriber(event_type, self_id, \"admin\", [scope]), missing) self.assertIsNone(denied_missing, event_type) self.assertNotIn(secret, str(denied_missing), event_type) self.assertNotIn(summary, str(denied_missing), event_type)",
+          "text": "for event_type, scope in ( (\"notification.created\", \"notifications:read\"), (\"notification.read\", \"notifications:read\"), (\"notification.deleted\", \"notifications:read\"), (\"api_token.created\", \"tokens:read\"), (\"api_token.revoked\", \"tokens:read\"), (\"session.created\", \"sessions:read\"), (\"session.ended\", \"sessions:read\"), (\"ical_feed.created\", \"calendar:read\"), (\"ical_feed.revoked\", \"calendar:read\"), (\"file_upload.created\", \"files:write\"), ): sample = event_for(event_type, self_id, asserted=other_id) own = webhook_envelope(subscriber(event_type, self_id, \"staff\", [scope]), sample) self.assertIsNotNone(own, event_type) self.assertEqual(own[\"record_id\"], secret, event_type) self.assertEqual(own[\"summary\"], summary, event_type) self.assertNotIn(\"predelete\", own, event_type) for label, module in ( (\"other\", subscriber(event_type, other_id, \"staff\", [scope])), (\"admin\", subscriber(event_type, other_id, \"admin\", [scope])), (\"revoked\", {**subscriber(event_type, self_id, \"admin\", [scope]), \"principal_revoked\": True}), ): if label == \"admin\" and owners[event_type][\"admin_bypass\"]: delivered = webhook_envelope(module, sample) self.assertEqual(delivered[\"record_id\"], secret, event_type) continue denied = webhook_envelope(module, sample) self.assertIsNone(denied, (event_type, label)) self.assertNotIn(secret, str(denied), (event_type, label)) self.assertNotIn(summary, str(denied), (event_type, label)) missing = dict(sample) missing.pop(\"context\", None) missing.pop(\"predelete\", None) missing[\"recipient_user_id\"] = self_id missing[\"owner_user_id\"] = self_id denied_missing = webhook_envelope(subscriber(event_type, self_id, \"admin\", [scope]), missing) self.assertIsNone(denied_missing, event_type) self.assertNotIn(secret, str(denied_missing), event_type) self.assertNotIn(summary, str(denied_missing), event_type)",
           "complete": false,
           "is_scenario": false
         },
         {
-          "line": 5569,
+          "line": 5706,
           "literal_rows": 3,
           "rows": [
             [
@@ -3738,7 +3877,7 @@
       "prd": [
         "6"
       ],
-      "source": "api/tests/test_contract.py:8400-8492",
+      "source": "api/tests/test_contract.py:8606-8698",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 47,
@@ -3808,14 +3947,14 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:7101-7160",
+      "source": "api/tests/test_contract.py:7259-7348",
       "source_line_basis": "current_worktree",
-      "kind": "simulator_behavior",
-      "assertion_call_sites": 21,
-      "loop_count": 1,
+      "kind": "both",
+      "assertion_call_sites": 31,
+      "loop_count": 2,
       "literal_rows": [
         {
-          "line": 7139,
+          "line": 7327,
           "literal_rows": 5,
           "rows": [
             [
@@ -3917,6 +4056,15 @@
         }
       ],
       "assertion_statements": [
+        "self.assertTrue(list(validator.iter_errors({\"module_id\": \"matter-clock\", \"kind\": \"unknown\", \"note\": \"\"})))",
+        "self.assertIn(\"202\", report[\"responses\"])",
+        "self.assertIn(\"429\", report[\"responses\"])",
+        "self.assertIn(\"rate_limited\", core[\"x-togavsu-error-codes\"])",
+        "self.assertIn(\"429\", core[\"responses\"])",
+        "self.assertIn(\"under_review\", install[\"x-togavsu-error-codes\"])",
+        "self.assertIn(\"410\", install[\"responses\"])",
+        "self.assertEqual(package[\"x-togavsu-verification\"][\"hidden_after_report\"], \"under_review\")",
+        "self.assertIn(\"410\", package[\"responses\"])",
         "self.assertIn(\"/v1/operator/listings/{listing_id}/flag\", paths)",
         "self.assertIn(\"/v1/operator/listings/{listing_id}/pull\", paths)",
         "self.assertIn(\"/v1/alerts\", paths)",
@@ -3936,6 +4084,7 @@
         "self.assertEqual( marketplace_package({\"trusted_key_ids\": [\"key-1\"], \"listings\": {\"matter-clock\": {\"versions\": [bad_key]}}}, {\"listing_id\": \"matter-clock\", \"version\": \"0.1.0\"})[\"result\"], \"untrusted_key\", )",
         "self.assertEqual(pulled[\"result\"], \"yanked\")",
         "self.assertIsNone(pulled[\"package\"])",
+        "self.assertFalse(answer.is_valid(invalid), invalid)",
         "self.assertEqual(marketplace_package(catalog, patch)[\"result\"], expected, label)",
         "self.assertIsNone(marketplace_package(catalog, patch)[\"package\"], label)"
       ],
@@ -3955,30 +4104,242 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:1419-1992",
+      "source": "api/tests/test_contract.py:1499-2076",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 135,
-      "loop_count": 11,
+      "assertion_call_sites": 139,
+      "loop_count": 17,
       "literal_rows": [
         {
-          "line": 1724,
-          "literal_rows": 6,
+          "line": 1719,
+          "literal_rows": 10,
           "rows": [
             [
               {
                 "kind": "constant",
-                "value": "blank-help"
+                "value": "not-a-home-tab"
               },
               {
                 "kind": "dict",
                 "keys": [
                   null,
-                  "help"
+                  "path"
                 ],
                 "values_omitted": true
               }
             ],
+            [
+              {
+                "kind": "constant",
+                "value": "absolute-url"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "scheme"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "protocol-relative"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "traversal"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "relative"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "bad-escape"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "blank-title"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "title"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "bad-id"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "id"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-shape"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "id",
+                  "label",
+                  "target",
+                  "roles",
+                  "scopes"
+                ],
+                "values_omitted": true
+              }
+            ]
+          ],
+          "text": "for label, entry in ( (\"not-a-home-tab\", {**link, \"path\": \"/history\"}), (\"absolute-url\", {**link, \"path\": \"https://evil.example/page\"}), (\"scheme\", {**link, \"path\": \"javascript:alert(1)\"}), (\"protocol-relative\", {**link, \"path\": \"//evil.example/page\"}), (\"traversal\", {**link, \"path\": \"/../other-module/secret\"}), (\"relative\", {**link, \"path\": \"hours\"}), (\"bad-escape\", {**link, \"path\": \"/a%zz\"}), (\"blank-title\", {**link, \"title\": \" \"}), (\"bad-id\", {**link, \"id\": \"Targets\"}), (\"old-shape\", {\"id\": \"targets\", \"label\": \"Targets\", \"target\": \"hours\", \"roles\": [\"staff\"], \"scopes\": [\"matters:read\"]}), ): refused = sidebar_entries(\"matter-clock\", [entry], staff_caller, tabs) self.assertEqual(refused, {\"result\": \"validation_failed\", \"pages\": []}, label)",
+          "complete": false,
+          "is_scenario": false
+        },
+        {
+          "line": 1748,
+          "literal_rows": 5,
+          "rows": [
+            [
+              {
+                "kind": "constant",
+                "value": "unknown-record"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "views"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "no-columns"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "views"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "bad-name"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "extends"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-extensions-key"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "extensions"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-migrations-key"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "migrations"
+                ],
+                "values_omitted": true
+              }
+            ]
+          ],
+          "text": "for label, data in ( (\"unknown-record\", {\"views\": [{**view, \"record\": \"not_a_record\"}]}), (\"no-columns\", {\"views\": [{**view, \"columns\": []}]}), (\"bad-name\", {\"extends\": [{**core_manifest[\"data\"][\"extends\"][0], \"name\": \"MatterTargets\"}]}), (\"old-extensions-key\", {\"extensions\": []}), (\"old-migrations-key\", {\"migrations\": []}), ): with self.assertRaises(Exception, msg=label): validator.validate({**core_manifest, \"data\": data})",
+          "complete": false,
+          "is_scenario": false
+        },
+        {
+          "line": 1765,
+          "literal_rows": 14,
+          "rows": [
             [
               {
                 "kind": "constant",
@@ -4010,7 +4371,7 @@
             [
               {
                 "kind": "constant",
-                "value": "profile-placement"
+                "value": "old-placement"
               },
               {
                 "kind": "dict",
@@ -4024,7 +4385,21 @@
             [
               {
                 "kind": "constant",
-                "value": "raw-core-url"
+                "value": "old-tab-target"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "tabs"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "no-widget-target"
               },
               {
                 "kind": "dict",
@@ -4038,7 +4413,7 @@
             [
               {
                 "kind": "constant",
-                "value": "other-module-widget"
+                "value": "old-widget-size"
               },
               {
                 "kind": "dict",
@@ -4048,26 +4423,370 @@
                 ],
                 "values_omitted": true
               }
-            ]
-          ],
-          "text": "for label, broken_manifest in ( (\"blank-help\", {**manifest, \"help\": {}}), (\"blank-tab\", {**manifest, \"tabs\": [{}]}), (\"admin-placement\", {**manifest, \"tabs\": [{**manifest[\"tabs\"][0], \"placement\": \"admin\"}]}), (\"profile-placement\", {**manifest, \"tabs\": [{**manifest[\"tabs\"][0], \"placement\": \"profile\"}]}), (\"raw-core-url\", {**manifest, \"widgets\": [{**manifest[\"widgets\"][1], \"target\": {**manifest[\"widgets\"][1][\"target\"], \"route\": \"https://evil.example/deadlines\"}}]}), (\"other-module-widget\", {**manifest, \"widgets\": [{**manifest[\"widgets\"][0], \"target\": {**manifest[\"widgets\"][0][\"target\"], \"path\": \"/m/other-module/page\"}}]}), ): with self.assertRaises(Exception, msg=label): validator.validate(broken_manifest)",
-          "complete": false,
-          "is_scenario": false
-        },
-        {
-          "line": 1845,
-          "literal_rows": 4,
-          "rows": [
+            ],
             [
               {
                 "kind": "constant",
-                "value": "bad-type"
+                "value": "old-help-markdown"
               },
               {
                 "kind": "dict",
                 "keys": [
                   null,
-                  "field_type"
+                  "help"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "bare-permission"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "permissions"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-image"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "image"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "no-container"
+              },
+              {
+                "kind": "DictComp"
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "no-author"
+              },
+              {
+                "kind": "DictComp"
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-event-key"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "event_subscriptions"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-settings-key"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "settings_schema"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-matter-screen"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "matter_screen"
+                ],
+                "values_omitted": true
+              }
+            ]
+          ],
+          "text": "for label, broken_manifest in ( (\"blank-tab\", {**core_manifest, \"tabs\": [{}]}), (\"admin-placement\", {**core_manifest, \"tabs\": [{**tab, \"placement\": \"admin\"}]}), (\"old-placement\", {**core_manifest, \"tabs\": [{**tab, \"placement\": \"home-screen\"}]}), (\"old-tab-target\", {**core_manifest, \"tabs\": [{**tab, \"target\": \"hours\"}]}), (\"no-widget-target\", {**core_manifest, \"widgets\": [{key: value for key, value in widget.items() if key != \"target\"}]}), (\"old-widget-size\", {**core_manifest, \"widgets\": [{**widget, \"default_size\": {\"w\": 3, \"h\": 2}}]}), (\"old-help-markdown\", {**core_manifest, \"help\": {\"pages\": [{\"id\": \"hours-guide\", \"title\": \"Hours\", \"markdown\": \"x\"}]}}), (\"bare-permission\", {**core_manifest, \"permissions\": [\"matters:read\"]}), (\"old-image\", {**core_manifest, \"image\": {\"reference\": \"x\", \"digest\": \"sha256:\" + (\"ab\" * 32)}}), (\"no-container\", {key: value for key, value in core_manifest.items() if key != \"container\"}), (\"no-author\", {key: value for key, value in core_manifest.items() if key != \"author\"}), (\"old-event-key\", {**core_manifest, \"event_subscriptions\": [\"matter.created\"]}), (\"old-settings-key\", {**core_manifest, \"settings_schema\": {}}), (\"old-matter-screen\", {**core_manifest, \"matter_screen\": {\"panels\": [], \"actions\": []}}), ): with self.assertRaises(Exception, msg=label): validator.validate(broken_manifest)",
+          "complete": false,
+          "is_scenario": false
+        },
+        {
+          "line": 1804,
+          "literal_rows": 9,
+          "rows": [
+            [
+              {
+                "kind": "constant",
+                "value": "absolute-url"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "page"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "protocol-relative"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "page"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "scheme"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "page"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "traversal"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "page"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "undeclared-tab"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "tab"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "tab-and-page"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "tab",
+                  "page"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "neither"
+              },
+              {
+                "kind": "dict",
+                "keys": [],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "bad-param"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "tab",
+                  "params"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-shape"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "kind",
+                  "path",
+                  "scopes",
+                  "roles"
+                ],
+                "values_omitted": true
+              }
+            ]
+          ],
+          "text": "for label, hostile in ( (\"absolute-url\", {\"page\": \"https://evil.example/page\"}), (\"protocol-relative\", {\"page\": \"//evil.example/page\"}), (\"scheme\", {\"page\": \"javascript:alert(1)\"}), (\"traversal\", {\"page\": \"/../api/v1/matters\"}), (\"undeclared-tab\", {\"tab\": \"other\"}), (\"tab-and-page\", {\"tab\": \"hours-home\", \"page\": \"/deadlines\"}), (\"neither\", {}), (\"bad-param\", {\"tab\": \"hours-home\", \"params\": [\"Month\"]}), (\"old-shape\", {\"kind\": \"module\", \"path\": \"hours\", \"scopes\": [\"matters:read\"], \"roles\": [\"staff\"]}), ): broken = copy.deepcopy(core_manifest) broken[\"widgets\"][0][\"target\"] = hostile refused_target = open_widget_target(broken, \"hours\", staff) self.assertEqual(refused_target[\"result\"], \"validation_failed\", label) self.assertIsNone(refused_target[\"path\"], label)",
+          "complete": false,
+          "is_scenario": false
+        },
+        {
+          "line": 1879,
+          "literal_rows": 8,
+          "rows": [
+            [
+              {
+                "kind": "constant",
+                "value": "absolute-url"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "protocol-relative"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "traversal"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "relative"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "bad-escape"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "control-character"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "path"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-placement"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "placement"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-target"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "path",
+                  "target"
+                ],
+                "values_omitted": true
+              }
+            ]
+          ],
+          "text": "for label, edit in ( (\"absolute-url\", {\"path\": \"https://evil.example/tab\"}), (\"protocol-relative\", {\"path\": \"//evil.example/tab\"}), (\"traversal\", {\"path\": \"/../other-module/tab\"}), (\"relative\", {\"path\": \"hours\"}), (\"bad-escape\", {\"path\": \"/a%zz\"}), (\"control-character\", {\"path\": \"/a\\nb\"}), (\"old-placement\", {\"placement\": \"home-screen\"}), (\"old-target\", {\"path\": None, \"target\": \"hours\"}), ): wrong_target = copy.deepcopy(core_manifest) wrong_target[\"tabs\"][1].update(edit) self.assertEqual(manifest_contributions(wrong_target)[\"result\"], \"validation_failed\", label)",
+          "complete": false,
+          "is_scenario": false
+        },
+        {
+          "line": 1915,
+          "literal_rows": 4,
+          "rows": [
+            [
+              {
+                "kind": "constant",
+                "value": "foreign-key"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "key"
                 ],
                 "values_omitted": true
               }
@@ -4080,45 +4799,100 @@
               {
                 "kind": "dict",
                 "keys": [
-                  null,
+                  "record"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "blank-label"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "label"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-record-type"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  "record",
                   "record_type"
-                ],
-                "values_omitted": true
-              }
-            ],
-            [
-              {
-                "kind": "constant",
-                "value": "pick-without-options"
-              },
-              {
-                "kind": "dict",
-                "keys": [
-                  "record_type",
-                  "key",
-                  "label",
-                  "field_type",
-                  "sort_order"
-                ],
-                "values_omitted": true
-              }
-            ],
-            [
-              {
-                "kind": "constant",
-                "value": "options-on-text"
-              },
-              {
-                "kind": "dict",
-                "keys": [
-                  null,
-                  "options"
                 ],
                 "values_omitted": true
               }
             ]
           ],
-          "text": "for label, broken_field in ( (\"bad-type\", {**manifest[\"data\"][\"custom_fields\"][0], \"field_type\": \"blob\"}), (\"bad-record\", {**manifest[\"data\"][\"custom_fields\"][0], \"record_type\": \"invoice\"}), (\"pick-without-options\", {\"record_type\": \"matter\", \"key\": \"matter-clock.stage\", \"label\": \"Stage\", \"field_type\": \"pick_list\", \"sort_order\": 1}), (\"options-on-text\", {**manifest[\"data\"][\"custom_fields\"][0], \"options\": [\"a\"]}), ): bad_fields = copy.deepcopy(manifest) bad_fields[\"data\"][\"custom_fields\"] = [broken_field] with self.assertRaises(Exception, msg=label): validator.validate(bad_fields)",
+          "text": "for label, edit in ( (\"foreign-key\", {\"key\": \"other-module.goal_hours\"}), (\"bad-record\", {\"record\": \"not_a_record\"}), (\"blank-label\", {\"label\": \" \"}), (\"old-record-type\", {\"record\": None, \"record_type\": \"matter\"}), ): broken = copy.deepcopy(core_manifest) broken[\"data\"][\"custom_fields\"][0].update(edit) self.assertEqual(manifest_custom_fields(broken)[\"result\"], \"validation_failed\", label)",
+          "complete": false,
+          "is_scenario": false
+        },
+        {
+          "line": 1928,
+          "literal_rows": 4,
+          "rows": [
+            [
+              {
+                "kind": "constant",
+                "value": "bad-record"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "record"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "no-label"
+              },
+              {
+                "kind": "DictComp"
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "dotted-key"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "key"
+                ],
+                "values_omitted": true
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "old-field-type"
+              },
+              {
+                "kind": "dict",
+                "keys": [
+                  null,
+                  "field_type"
+                ],
+                "values_omitted": true
+              }
+            ]
+          ],
+          "text": "for label, broken_field in ( (\"bad-record\", {**field, \"record\": \"not_a_record\"}), (\"no-label\", {key: value for key, value in field.items() if key != \"label\"}), (\"dotted-key\", {**field, \"key\": \"matter-clock.goal_hours\"}), (\"old-field-type\", {**field, \"field_type\": \"number\"}), ): with self.assertRaises(Exception, msg=label): validator.validate({**core_manifest, \"data\": {\"custom_fields\": [broken_field]}})",
           "complete": false,
           "is_scenario": false
         }
@@ -4128,60 +4902,60 @@
         "self.assertEqual(module_parameter[\"schema\"][\"pattern\"], MODULE_ID_PATTERN)",
         "self.assertEqual(normalize_module_target(\"matter-clock\", \"hours\"), \"/m/matter-clock/hours\")",
         "self.assertTrue(module_id_slug(\"ab-c\"))",
-        "self.assertIn(\"allowed_sizes\", widget[\"required\"])",
-        "self.assertEqual(opened[\"result\"], \"allowed\")",
-        "self.assertEqual([page[\"path\"] for page in opened[\"pages\"]], [\"/m/matter-clock/targets\", \"/m/matter-clock/reports\"])",
-        "self.assertEqual(len({page[\"path\"] for page in opened[\"pages\"]}), 2)",
-        "self.assertEqual(hidden[\"pages\"], [])",
-        "self.assertEqual(duplicate[\"result\"], \"validation_failed\")",
-        "self.assertEqual([page[\"path\"] for page in panels[\"pages\"]], [\"/m/matter-clock/targets\", \"/m/matter-clock/history\"])",
-        "self.assertEqual([page[\"path\"] for page in actions[\"pages\"]], [\"/m/matter-clock/edit-target\", \"/m/matter-clock/close-target\"])",
-        "self.assertEqual(module_ui_targets(\"matter-clock\", manifest[\"matter_screen\"][\"panels\"], {\"role\": \"staff\", \"scopes\": []})[\"pages\"], [])",
-        "self.assertEqual(module_ui_targets(\"matter-clock\", [{\"id\": \"bad\", \"target\": \"https://evil.example\", \"roles\": [\"staff\"], \"scopes\": [\"matters:read\"]}], {\"role\": \"staff\", \"scopes\": [\"matters:read\"]})[\"result\"], \"validation_failed\")",
+        "self.assertIn(\"path\", widget[\"required\"])",
+        "self.assertEqual(opened, {\"result\": \"allowed\", \"pages\": [{\"id\": \"targets\", \"path\": \"/m/matter-clock/hours\"}]})",
+        "self.assertEqual(again[\"pages\"], [{\"id\": \"targets\", \"path\": \"/m/matter-clock/hours\"}])",
+        "self.assertEqual(repeated[\"pages\"], [ {\"id\": \"targets\", \"path\": \"/m/matter-clock/hours\"}, {\"id\": \"targets\", \"path\": \"/m/matter-clock/reports\"}, {\"id\": \"archive\", \"path\": \"/m/matter-clock/archive\"}, ])",
+        "self.assertEqual([page[\"id\"] for page in bare[\"pages\"]], [\"hours-home\", \"reports\", \"archive\"])",
+        "self.assertEqual(hidden, {\"result\": \"allowed\", \"pages\": []})",
+        "self.assertEqual([page[\"path\"] for page in items[\"pages\"]], [\"/m/matter-clock/targets\", \"/m/matter-clock/edit-target\"])",
+        "self.assertEqual(module_ui_targets(\"matter-clock\", core_manifest[\"matter_items\"], {\"role\": \"client\"})[\"pages\"], [])",
+        "self.assertEqual(module_ui_targets(\"matter-clock\", [{**core_manifest[\"matter_items\"][0], \"kind\": \"tab\"}], staff_caller)[\"result\"], \"validation_failed\")",
+        "self.assertEqual(module_ui_targets(\"matter-clock\", [{**core_manifest[\"matter_items\"][0], \"path\": \"https://evil.example\"}], staff_caller)[\"result\"], \"validation_failed\")",
+        "self.assertEqual(module_ui_targets(\"matter-clock\", core_manifest[\"quick_create\"], staff_caller)[\"pages\"], [{\"id\": \"set-target\", \"path\": \"/m/matter-clock/target\"}])",
         "self.assertEqual(install[\"x-togavsu-mcp\"][\"parity\"], \"required\")",
         "self.assertIn(\"ModuleManifest\", install[\"description\"])",
         "self.assertEqual( include_views_decision(matter, {\"role\": \"staff\", \"approved_scopes\": [\"matters:read\", \"views:matter-clock.targets:read\"], \"include\": [\"matter-clock.targets\"]}), \"allowed\", )",
-        "self.assertEqual(core_page[\"result\"], \"allowed\")",
-        "self.assertEqual(core_page[\"route\"], \"deadlines\")",
-        "self.assertEqual(core_page[\"operation\"], \"listDeadline\")",
-        "self.assertEqual(core_page[\"filters\"][\"from_date\"], \"2026-11-01\")",
-        "self.assertIsNone(core_page[\"path\"])",
+        "self.assertEqual(own_page[\"result\"], \"allowed\")",
         "self.assertEqual(own_page[\"path\"], \"/m/matter-clock/hours\")",
+        "self.assertEqual(own_page[\"filters\"], {\"month\": \"current\"})",
+        "self.assertEqual(open_widget_target(core_manifest, \"hours\", {\"role\": \"attorney\", \"scopes\": [\"matters:read\"]})[\"result\"], \"forbidden\")",
+        "self.assertEqual(open_widget_target(core_manifest, \"deadlines\", {\"role\": \"client\", \"scopes\": [\"deadlines:read\"]})[\"result\"], \"forbidden\")",
+        "self.assertEqual((core_page[\"result\"], core_page[\"route\"], core_page[\"operation\"], core_page[\"path\"]), (\"allowed\", \"deadlines\", \"listDeadline\", \"/deadlines\"))",
+        "self.assertEqual(walled[\"result\"], \"not_found\")",
         "self.assertEqual(unauthorized[\"result\"], \"forbidden\")",
         "self.assertIsNone(unauthorized[\"route\"])",
-        "self.assertEqual(walled[\"result\"], \"not_found\")",
+        "self.assertEqual(open_widget_target(filtered, \"deadlines\", staff)[\"operation\"], None)",
+        "self.assertEqual(open_widget_target(core_manifest, \"missing\", staff)[\"result\"], \"validation_failed\")",
         "self.assertEqual(guides[\"result\"], \"allowed\")",
         "self.assertEqual(guides[\"namespace\"], \"matter-clock\")",
         "self.assertEqual(guides[\"heading\"], \"Matter Clock\")",
-        "self.assertEqual([page[\"id\"] for page in guides[\"pages\"]], [\"hours-guide\", \"matter-guide\"])",
-        "self.assertEqual([tab[\"path\"] for tab in guides[\"tabs\"]], [\"/m/matter-clock/hours\", \"/m/matter-clock/history\"])",
+        "self.assertEqual([page[\"id\"] for page in guides[\"pages\"]], [\"hours-guide\"])",
+        "self.assertEqual(guides[\"pages\"][0][\"covers\"], [\"matter-clock.hours\", \"/modules/matter-clock/hours\"])",
+        "self.assertEqual([tab[\"path\"] for tab in guides[\"tabs\"]], [\"/m/matter-clock/hours\", \"/m/matter-clock/history\", \"/m/matter-clock/portal\"])",
+        "self.assertEqual([tab[\"placement\"] for tab in guides[\"tabs\"]], [\"home\", \"matter\", \"client\"])",
+        "self.assertIn(\"hours widget\", guides[\"pages\"][0][\"markdown\"])",
         "self.assertIn(\"matter tab\", rendered)",
         "self.assertNotIn(\"<script\", rendered.lower())",
         "self.assertNotIn(\"onmouseover\", rendered.lower())",
         "self.assertIn(\">x</a>\", rendered_markdown('<a href=\"https://example.com/help\" onclick=\"alert(1)\">x</a>'))",
         "self.assertIn('href=\"https://example.com/help\"', rendered_markdown('<a href=\"https://example.com/help\" onclick=\"alert(1)\">x</a>'))",
-        "self.assertEqual(manifest_contributions(manifest, {\"role\": \"client\"})[\"result\"], \"not_found\")",
-        "self.assertEqual(manifest_contributions(manifest, {\"role\": \"client\"})[\"pages\"], [])",
-        "self.assertEqual(manifest_contributions(dangling)[\"result\"], \"validation_failed\")",
-        "self.assertEqual(manifest_contributions(wrong_target)[\"result\"], \"validation_failed\")",
+        "self.assertEqual(manifest_contributions(core_manifest, {\"role\": \"client\"})[\"result\"], \"not_found\")",
+        "self.assertEqual(manifest_contributions(core_manifest, {\"role\": \"client\"})[\"pages\"], [])",
+        "self.assertEqual(manifest_contributions(old_help)[\"result\"], \"validation_failed\")",
         "self.assertEqual(omitted_ui[\"result\"], \"allowed\")",
         "self.assertEqual(omitted_ui[\"pages\"], [])",
-        "self.assertEqual(panel[\"result\"], \"allowed\")",
-        "self.assertEqual(panel[\"path\"], \"/m/matter-clock/softphone\")",
-        "self.assertEqual(sidebar_panel(\"matter-clock\", manifest[\"sidebar_panel\"], {\"role\": \"client\", \"scopes\": [\"matters:read\"]})[\"result\"], \"forbidden\")",
-        "self.assertEqual(sidebar_panel(\"matter-clock\", {**manifest[\"sidebar_panel\"], \"target\": \"https://evil.example\"}, {\"role\": \"staff\", \"scopes\": [\"matters:read\"]})[\"result\"], \"validation_failed\")",
-        "self.assertEqual(sidebar_panel(\"matter-clock\", [manifest[\"sidebar_panel\"], {**manifest[\"sidebar_panel\"], \"id\": \"second\"}])[\"result\"], \"validation_failed\")",
+        "self.assertEqual(sidebar_panel(\"matter-clock\", None), {\"result\": \"allowed\", \"path\": None})",
+        "self.assertEqual(sidebar_panel(\"matter-clock\", softphone, {\"role\": \"staff\"})[\"result\"], \"validation_failed\")",
         "self.assertEqual(fields[\"result\"], \"allowed\")",
         "self.assertEqual(fields[\"module_id\"], \"matter-clock\")",
-        "self.assertEqual([field[\"key\"] for field in fields[\"fields\"]], [\"matter-clock.goal_hours\", \"matter-clock.stage\"])",
-        "self.assertEqual(fields[\"fields\"][1][\"options\"], [\"intake\", \"active\"])",
+        "self.assertEqual([field[\"key\"] for field in fields[\"fields\"]], [\"matter-clock.goal_hours\"])",
+        "self.assertEqual((fields[\"fields\"][0][\"record\"], fields[\"fields\"][0][\"type\"]), (\"matter\", \"number\"))",
         "self.assertEqual(manifest_custom_fields(bare)[\"fields\"], [])",
         "self.assertEqual(manifest_custom_fields({**bare, \"data\": {}})[\"fields\"], [])",
         "self.assertEqual(forged[\"result\"], \"validation_failed\")",
         "self.assertEqual(forged[\"fields\"], [])",
-        "self.assertEqual(manifest_custom_fields(foreign_key)[\"result\"], \"validation_failed\")",
         "self.assertEqual(manifest_custom_fields(duplicate_key)[\"result\"], \"validation_failed\")",
-        "self.assertEqual(manifest_custom_fields(bad_pick)[\"result\"], \"validation_failed\")",
         "self.assertEqual(optional[\"result\"], \"installed\")",
         "self.assertEqual(optional[\"token_scopes\"], [\"matters:read\"])",
         "self.assertFalse(next(row for row in optional[\"permissions\"] if row[\"scope\"] == \"files:write\")[\"approved\"])",
@@ -4202,9 +4976,10 @@
         "self.assertNotIn(\"files:write\", revoked[\"token_scopes\"])",
         "self.assertNotIn(\"trust:read\", revoked[\"token_scopes\"])",
         "self.assertEqual(decide_module_permissions(manifest, [{\"scope\": \"matters:read\", \"decision\": \"approve\"}], signature_verified=False)[\"result\"], \"unsigned_module\")",
-        "self.assertEqual(decide_module_permissions({**manifest, \"permissions\": [\"matters:read\", \"matters:read\"]}, [], signature_verified=True)[\"result\"], \"validation_failed\")",
-        "self.assertEqual( decide_module_permissions( {**manifest, \"permissions\": [\"matters:read\", {\"scope\": \"matters:read\", \"required\": False}]}, [], signature_verified=True, )[\"result\"], \"validation_failed\", )",
-        "self.assertEqual(decide_module_permissions({**manifest, \"permissions\": [\"settings:write\"]}, [], signature_verified=True)[\"result\"], \"validation_failed\")",
+        "self.assertEqual(decide_module_permissions({**manifest, \"permissions\": [{\"scope\": \"matters:read\"}, {\"scope\": \"matters:read\"}]}, [], signature_verified=True)[\"result\"], \"validation_failed\")",
+        "self.assertEqual( decide_module_permissions( {**manifest, \"permissions\": [{\"scope\": \"matters:read\"}, {\"scope\": \"matters:read\", \"required\": False}]}, [], signature_verified=True, )[\"result\"], \"validation_failed\", )",
+        "self.assertEqual(decide_module_permissions({**manifest, \"permissions\": [{\"scope\": \"settings:write\"}]}, [], signature_verified=True)[\"result\"], \"validation_failed\")",
+        "self.assertEqual(decide_module_permissions({**manifest, \"permissions\": [\"matters:read\"]}, [], signature_verified=True)[\"result\"], \"validation_failed\")",
         "self.assertEqual(unchanged[\"outcome\"], \"installed\")",
         "self.assertEqual(unchanged[\"version\"], \"0.2.0\")",
         "self.assertEqual(unchanged[\"token_scopes\"], [\"matters:read\", \"files:write\"])",
@@ -4220,7 +4995,7 @@
         "self.assertEqual( include_views_decision(matter, {\"role\": \"staff\", \"approved_scopes\": granted[\"token_scopes\"], \"current_approved_scopes\": granted[\"token_scopes\"], \"include\": [\"matter-clock.targets\"]}), \"allowed\", )",
         "self.assertEqual( include_views_decision(matter, {\"role\": \"staff\", \"approved_scopes\": [\"matters:read\", view_scope], \"current_approved_scopes\": [\"matters:read\"], \"include\": [\"matter-clock.targets\"]}), \"forbidden\", )",
         "self.assertEqual( include_views_decision(matter, {\"role\": \"staff\", \"approved_scopes\": granted[\"token_scopes\"], \"include\": [\"other.secret\"]}), \"forbidden\", )",
-        "self.assertEqual( include_views_decision(matter, {\"role\": \"client\", \"approved_scopes\": granted[\"token_scopes\"], \"include\": [\"matter-clock.targets\"]}), \"forbidden\", )",
+        "self.assertEqual( include_views_decision(matter, {\"role\": \"client\", \"approved_scopes\": granted[\"token_scopes\"], \"include\": [\"matter-clock.targets\"]}), \"allowed\", )",
         "self.assertEqual( include_views_decision( matter, {\"role\": \"staff\", \"approved_scopes\": granted[\"token_scopes\"], \"include\": [\"matter-clock.targets\"], \"matter_walled\": True, \"on_wall\": False}, ), \"not_found\", )",
         "self.assertEqual(held[\"outcome\"], \"awaiting_approval\")",
         "self.assertEqual(held[\"version\"], \"0.1.0\")",
@@ -4233,19 +5008,15 @@
         "self.assertEqual(contributed[\"tabs\"], [], hostile_id)",
         "self.assertNotIn(\"/m/victim\", str(contributed), hostile_id)",
         "self.assertNotIn(\"/m/foo\", str(contributed), hostile_id)",
-        "self.assertEqual( sidebar_entries(hostile_id, manifest[\"sidebar\"], {\"role\": \"staff\", \"scopes\": [\"matters:read\"]})[\"result\"], \"validation_failed\", hostile_id, )",
+        "self.assertEqual( sidebar_entries(hostile_id, core_manifest[\"sidebar\"], {\"role\": \"staff\"}, core_manifest[\"tabs\"])[\"result\"], \"validation_failed\", hostile_id, )",
         "self.assertEqual( manifest_custom_fields(hostile_manifest)[\"result\"], \"validation_failed\", hostile_id, )",
         "self.assertEqual(module_help_registration(_operation(self.spec, \"createModuleHelpPage\"), help_call), \"forbidden\", hostile_id)",
         "self.assertEqual(bound[\"result\"], \"validation_failed\", hostile_id)",
         "self.assertIsNone(bound[\"token\"], hostile_id)",
         "self.assertIn(field, self.spec[\"components\"][\"schemas\"][\"ModuleManifest\"][\"properties\"])",
-        "self.assertEqual(refused[\"result\"], \"validation_failed\", hostile)",
-        "self.assertEqual(refused[\"pages\"], [], hostile)",
-        "with self.assertRaises(Exception):",
-        "with self.assertRaises(Exception):",
-        "with self.assertRaises(Exception):",
-        "self.assertEqual(refused_target[\"result\"], \"validation_failed\", hostile)",
-        "self.assertIsNone(refused_target[\"path\"], hostile)",
+        "self.assertEqual(refused, {\"result\": \"validation_failed\", \"pages\": []}, label)",
+        "self.assertEqual(refused_target[\"result\"], \"validation_failed\", label)",
+        "self.assertIsNone(refused_target[\"path\"], label)",
         "self.assertEqual(operation[\"x-togavsu-access\"][\"roles\"], page[\"roles\"], route)",
         "self.assertEqual(operation[\"x-togavsu-access\"][\"scopes\"], page[\"scopes\"], route)",
         "self.assertNotIn(\"<script\", lowered, hostile)",
@@ -4253,9 +5024,16 @@
         "self.assertNotIn(\"onerror\", lowered, hostile)",
         "self.assertNotIn(\"javascript:\", lowered, hostile)",
         "self.assertNotIn(\"data:\", lowered, hostile)",
+        "self.assertEqual(manifest_contributions(bare)[\"result\"], \"validation_failed\", cover)",
+        "self.assertEqual(manifest_contributions(prefixed, {\"role\": \"staff\"})[\"pages\"][0][\"covers\"], [cover], cover)",
+        "self.assertEqual(opened[\"result\"], \"allowed\", path)",
+        "self.assertEqual(opened[\"tabs\"][0][\"path\"], \"/m/matter-clock\" + path, path)",
+        "self.assertEqual(manifest_contributions(wrong_target)[\"result\"], \"validation_failed\", label)",
         "with self.assertRaises(Exception):",
-        "self.assertEqual( decide_module_permissions({**manifest, \"permissions\": [\"matters:read\", bad_scope]}, [], signature_verified=True, published_views=published)[\"result\"], \"validation_failed\", bad_scope, )",
+        "self.assertEqual(manifest_custom_fields(broken)[\"result\"], \"validation_failed\", label)",
+        "self.assertEqual( decide_module_permissions({**manifest, \"permissions\": [{\"scope\": \"matters:read\"}, {\"scope\": bad_scope}]}, [], signature_verified=True, published_views=published)[\"result\"], \"validation_failed\", bad_scope, )",
         "with self.assertRaises(Exception, msg=hostile_id):",
+        "with self.assertRaises(Exception, msg=label):",
         "with self.assertRaises(Exception, msg=label):",
         "self.assertIn(\"x\", safe, hostile)",
         "with self.assertRaises(Exception, msg=label):"
@@ -4275,7 +5053,7 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:2077-2108",
+      "source": "api/tests/test_contract.py:2161-2192",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 15,
@@ -4313,11 +5091,11 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:2559-2645",
+      "source": "api/tests/test_contract.py:2647-2744",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 23,
-      "loop_count": 2,
+      "assertion_call_sites": 27,
+      "loop_count": 3,
       "literal_rows": [],
       "assertion_statements": [
         "self.assertIn(\"cost_micro_usd\", call[\"properties\"])",
@@ -4329,20 +5107,24 @@
         "self.assertEqual(operation[\"x-togavsu-access\"][\"authorize_before\"], \"external_effect\")",
         "self.assertEqual(firmwide[\"result\"], \"allowed\")",
         "self.assertTrue(firmwide[\"provider_invoked\"])",
-        "self.assertEqual(copied[\"result\"], \"not_found\")",
-        "self.assertEqual(copied[\"effects\"][\"byte_copy\"], False)",
-        "self.assertFalse(copied[\"mutated\"])",
-        "self.assertEqual(deleted[\"result\"], \"not_found\")",
-        "self.assertFalse(deleted[\"effects\"][\"byte_delete\"])",
+        "self.assertEqual(copied[\"result\"], \"allowed\")",
+        "self.assertTrue(copied[\"effects\"][\"byte_copy\"])",
+        "self.assertTrue(copied[\"mutated\"])",
+        "self.assertEqual(deleted[\"result\"], \"allowed\")",
+        "self.assertTrue(deleted[\"effects\"][\"byte_delete\"])",
+        "self.assertEqual(staff_move[\"result\"], \"forbidden\")",
+        "self.assertFalse(staff_move[\"effects\"][\"byte_copy\"])",
         "self.assertEqual(missing, [])",
         "self.assertEqual(allowed[\"result\"], \"allowed\", channel)",
         "self.assertTrue(allowed[\"provider_invoked\"], channel)",
         "self.assertTrue(allowed[\"log_written\"], channel)",
-        "self.assertEqual(denied[\"result\"], \"not_found\", channel)",
-        "self.assertFalse(denied[\"provider_invoked\"], channel)",
-        "self.assertFalse(denied[\"log_written\"], channel)",
-        "self.assertFalse(denied[\"mutated\"], channel)",
-        "with self.assertRaises(Exception):"
+        "self.assertEqual(admin[\"result\"], \"allowed\", channel)",
+        "self.assertTrue(admin[\"provider_invoked\"], channel)",
+        "with self.assertRaises(Exception):",
+        "self.assertEqual(denied[\"result\"], \"not_found\", (channel, role))",
+        "self.assertFalse(denied[\"provider_invoked\"], (channel, role))",
+        "self.assertFalse(denied[\"log_written\"], (channel, role))",
+        "self.assertFalse(denied[\"mutated\"], (channel, role))"
       ],
       "runtime_status": "runtime_pending",
       "complete": false,
@@ -4360,11 +5142,11 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:2647-2687",
+      "source": "api/tests/test_contract.py:2746-2793",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 13,
-      "loop_count": 5,
+      "assertion_call_sites": 14,
+      "loop_count": 6,
       "literal_rows": [],
       "assertion_statements": [
         "self.assertFalse(policy[\"scope_bypasses_wall\"])",
@@ -4375,8 +5157,9 @@
         "self.assertFalse(policy[\"noninteractive\"][\"grants_admin\"])",
         "self.assertFalse(policy[\"noninteractive\"][\"firmwide_bypass\"])",
         "self.assertTrue(policy[\"noninteractive\"][\"attorney_only_redaction\"])",
+        "self.assertEqual( _operation(self.spec, operation_id)[\"x-togavsu-access\"][\"module_delegation\"], \"delegated_viewer_or_service_principal\", operation_id, )",
         "self.assertEqual( _operation(self.spec, operation_id)[\"x-togavsu-access\"][\"module_delegation\"], \"delegated_viewer\", operation_id, )",
-        "self.assertEqual( _operation(self.spec, operation_id)[\"x-togavsu-access\"][\"module_delegation\"], \"delegated_viewer_or_noninteractive\", operation_id, )",
+        "self.assertEqual( _operation(self.spec, operation_id)[\"x-togavsu-access\"][\"module_delegation\"], want, operation_id, )",
         "self.assertEqual(_background_result(case), case[\"result\"], case)",
         "self.assertNotEqual( _operation(self.spec, operation_id)[\"x-togavsu-access\"].get(\"module_delegation\"), \"delegated_viewer\", operation_id, )",
         "self.assertEqual(_delegation_result(case), case[\"result\"], case)"
@@ -4396,14 +5179,14 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:4285-4356",
+      "source": "api/tests/test_contract.py:4393-4464",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 22,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 4308,
+          "line": 4416,
           "literal_rows": 5,
           "rows": [
             [
@@ -4513,7 +5296,7 @@
           "is_scenario": false
         },
         {
-          "line": 4340,
+          "line": 4448,
           "literal_rows": 3,
           "rows": [
             [
@@ -4642,15 +5425,15 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:4475-4683",
+      "source": "api/tests/test_contract.py:4595-4803",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 49,
-      "loop_count": 2,
+      "assertion_call_sites": 51,
+      "loop_count": 3,
       "literal_rows": [
         {
-          "line": 4476,
-          "literal_rows": 39,
+          "line": 4596,
+          "literal_rows": 40,
           "rows": [
             [
               {
@@ -4966,6 +5749,23 @@
               {
                 "kind": "constant",
                 "value": "Payment"
+              },
+              {
+                "kind": "constant",
+                "value": "payments:read"
+              },
+              {
+                "kind": "Tuple"
+              }
+            ],
+            [
+              {
+                "kind": "constant",
+                "value": "payment_refund"
+              },
+              {
+                "kind": "constant",
+                "value": "PaymentRefund"
               },
               {
                 "kind": "constant",
@@ -5316,7 +6116,7 @@
               }
             ]
           ],
-          "text": "expected = ( (\"user\", \"User\", \"users:read\", (\"listUser\", \"getUser\")), (\"contact\", \"Contact\", \"contacts:read\", (\"listContact\", \"getContact\")), (\"contact_address\", \"ContactAddress\", \"contacts:read\", (\"listContactAddress\", \"getContactAddress\")), (\"contact_email\", \"ContactEmail\", \"contacts:read\", (\"listContactEmail\", \"getContactEmail\")), (\"contact_phone\", \"ContactPhone\", \"contacts:read\", (\"listContactPhone\", \"getContactPhone\")), (\"contact_tag\", \"ContactTag\", \"contacts:read\", (\"listContactTag\", \"getContactTag\")), (\"matter\", \"Matter\", \"matters:read\", (\"listMatter\", \"getMatter\")), (\"matter_party\", \"MatterParty\", \"matters:read\", (\"listMatterParty\", \"getMatterParty\")), (\"matter_marker\", \"MatterMarker\", \"matters:read\", (\"listMatterMarker\", \"getMatterMarker\")), (\"practice_area\", \"PracticeArea\", \"settings:read\", (\"listPracticeArea\", \"getPracticeArea\")), (\"county\", \"County\", \"settings:read\", (\"listCounty\", \"getCounty\")), (\"referral_source\", \"ReferralSource\", \"settings:read\", (\"listReferralSource\", \"getReferralSource\")), (\"note\", \"Note\", \"notes:read\", (\"listNote\", \"getNote\")), (\"fee_agreement\", \"FeeAgreement\", \"matters:read\", (\"listFeeAgreement\", \"getFeeAgreement\")), (\"time_entry\", \"TimeEntry\", \"time:read\", (\"listTimeEntry\", \"getTimeEntry\")), (\"timer\", \"Timer\", \"time:read\", (\"listTimer\", \"getTimer\")), (\"expense\", \"Expense\", \"expenses:read\", (\"listExpense\", \"getExpense\")), (\"invoice\", \"Invoice\", \"invoices:read\", (\"listInvoice\", \"getInvoice\")), (\"payment\", \"Payment\", \"payments:read\", (\"listPayment\", \"getPayment\")), (\"calendar_event\", \"CalendarEvent\", \"calendar:read\", (\"listCalendarEvent\", \"getCalendarEvent\")), (\"deadline\", \"Deadline\", \"deadlines:read\", (\"listDeadline\", \"getDeadline\")), (\"file\", \"File\", \"files:read\", (\"listFile\", \"getFile\")), (\"folder\", \"Folder\", \"files:read\", (\"listFolder\", \"getFolder\")), (\"file_version\", \"FileVersion\", \"files:read\", (\"listFileVersions\",)), (\"file_rendition\", \"FileRendition\", \"files:read\", (\"listFileRenditions\",)), (\"file_link\", \"FileLink\", \"files:read\", (\"listFileLinks\",)), (\"court_profile\", \"CourtProfile\", \"files:read\", (\"listCourtProfile\", \"getCourtProfile\")), (\"doc_category\", \"DocCategory\", \"doc_tender:read\", (\"listDocCategory\", \"getDocCategory\")), (\"doc_tender_job\", \"DocTenderJob\", \"doc_tender:read\", (\"listDocTenderJobs\", \"getDocTenderJob\")), (\"doc_tender_result\", \"DocTenderResult\", \"doc_tender:read\", (\"getDocTenderResult\",)), (\"doc_tender_exception\", \"DocTenderException\", \"doc_tender:read\", (\"listDocTenderException\", \"getDocTenderException\")), (\"conflict_record\", \"ConflictRecord\", \"conflicts:read\", (\"listConflictRecord\", \"getConflictRecord\")), (\"conflict_check\", \"ConflictCheck\", \"conflicts:read\", (\"listConflictChecks\", \"getConflictCheck\")), (\"conflict_review\", \"ConflictHit\", \"conflicts:read\", (\"listConflictChecks\", \"getConflictCheck\")), (\"trust_account\", \"TrustAccount\", \"trust:read\", (\"listTrustAccount\", \"getTrustAccount\")), (\"trust_entry\", \"TrustEntry\", \"trust:read\", (\"listTrustEntry\", \"getTrustEntry\")), (\"trust_flag\", \"TrustFlag\", \"trust:read\", (\"listTrustFlag\", \"getTrustFlag\")), (\"trust_replenishment_request\", \"TrustReplenishment\", \"trust:read\", (\"listTrustReplenishment\", \"getTrustReplenishment\")), (\"trust_reconciliation\", \"TrustReconciliation\", \"trust:read\", (\"listTrustReconciliation\", \"getTrustReconciliation\")), )",
+          "text": "expected = ( (\"user\", \"User\", \"users:read\", (\"listUser\", \"getUser\")), (\"contact\", \"Contact\", \"contacts:read\", (\"listContact\", \"getContact\")), (\"contact_address\", \"ContactAddress\", \"contacts:read\", (\"listContactAddress\", \"getContactAddress\")), (\"contact_email\", \"ContactEmail\", \"contacts:read\", (\"listContactEmail\", \"getContactEmail\")), (\"contact_phone\", \"ContactPhone\", \"contacts:read\", (\"listContactPhone\", \"getContactPhone\")), (\"contact_tag\", \"ContactTag\", \"contacts:read\", (\"listContactTag\", \"getContactTag\")), (\"matter\", \"Matter\", \"matters:read\", (\"listMatter\", \"getMatter\")), (\"matter_party\", \"MatterParty\", \"matters:read\", (\"listMatterParty\", \"getMatterParty\")), (\"matter_marker\", \"MatterMarker\", \"matters:read\", (\"listMatterMarker\", \"getMatterMarker\")), (\"practice_area\", \"PracticeArea\", \"settings:read\", (\"listPracticeArea\", \"getPracticeArea\")), (\"county\", \"County\", \"settings:read\", (\"listCounty\", \"getCounty\")), (\"referral_source\", \"ReferralSource\", \"settings:read\", (\"listReferralSource\", \"getReferralSource\")), (\"note\", \"Note\", \"notes:read\", (\"listNote\", \"getNote\")), (\"fee_agreement\", \"FeeAgreement\", \"matters:read\", (\"listFeeAgreement\", \"getFeeAgreement\")), (\"time_entry\", \"TimeEntry\", \"time:read\", (\"listTimeEntry\", \"getTimeEntry\")), (\"timer\", \"Timer\", \"time:read\", (\"listTimer\", \"getTimer\")), (\"expense\", \"Expense\", \"expenses:read\", (\"listExpense\", \"getExpense\")), (\"invoice\", \"Invoice\", \"invoices:read\", (\"listInvoice\", \"getInvoice\")), (\"payment\", \"Payment\", \"payments:read\", (\"listPayment\", \"getPayment\")), (\"payment_refund\", \"PaymentRefund\", \"payments:read\", (\"listPaymentRefunds\",)), (\"calendar_event\", \"CalendarEvent\", \"calendar:read\", (\"listCalendarEvent\", \"getCalendarEvent\")), (\"deadline\", \"Deadline\", \"deadlines:read\", (\"listDeadline\", \"getDeadline\")), (\"file\", \"File\", \"files:read\", (\"listFile\", \"getFile\")), (\"folder\", \"Folder\", \"files:read\", (\"listFolder\", \"getFolder\")), (\"file_version\", \"FileVersion\", \"files:read\", (\"listFileVersions\",)), (\"file_rendition\", \"FileRendition\", \"files:read\", (\"listFileRenditions\",)), (\"file_link\", \"FileLink\", \"files:read\", (\"listFileLinks\",)), (\"court_profile\", \"CourtProfile\", \"files:read\", (\"listCourtProfile\", \"getCourtProfile\")), (\"doc_category\", \"DocCategory\", \"doc_tender:read\", (\"listDocCategory\", \"getDocCategory\")), (\"doc_tender_job\", \"DocTenderJob\", \"doc_tender:read\", (\"listDocTenderJobs\", \"getDocTenderJob\")), (\"doc_tender_result\", \"DocTenderResult\", \"doc_tender:read\", (\"getDocTenderResult\",)), (\"doc_tender_exception\", \"DocTenderException\", \"doc_tender:read\", (\"listDocTenderException\", \"getDocTenderException\")), (\"conflict_record\", \"ConflictRecord\", \"conflicts:read\", (\"listConflictRecord\", \"getConflictRecord\")), (\"conflict_check\", \"ConflictCheck\", \"conflicts:read\", (\"listConflictChecks\", \"getConflictCheck\")), (\"conflict_review\", \"ConflictHit\", \"conflicts:read\", (\"listConflictChecks\", \"getConflictCheck\")), (\"trust_account\", \"TrustAccount\", \"trust:read\", (\"listTrustAccount\", \"getTrustAccount\")), (\"trust_entry\", \"TrustEntry\", \"trust:read\", (\"listTrustEntry\", \"getTrustEntry\")), (\"trust_flag\", \"TrustFlag\", \"trust:read\", (\"listTrustFlag\", \"getTrustFlag\")), (\"trust_replenishment_request\", \"TrustReplenishment\", \"trust:read\", (\"listTrustReplenishment\", \"getTrustReplenishment\")), (\"trust_reconciliation\", \"TrustReconciliation\", \"trust:read\", (\"listTrustReconciliation\", \"getTrustReconciliation\")), )",
           "complete": false,
           "is_scenario": false
         }
@@ -5324,8 +6124,9 @@
       "assertion_statements": [
         "self.assertEqual(CORE_EXTENSION_TARGETS, expected)",
         "self.assertEqual(EXTENSIBLE_RECORDS, {schema: scope for _key, schema, scope, _reads in expected})",
-        "self.assertEqual(extension_enum, [row[0] for row in expected])",
-        "self.assertEqual(view_enum, [row[0] for row in expected])",
+        "self.assertEqual(extension_enum, MODULE_DATA_RECORDS)",
+        "self.assertEqual(view_enum, MODULE_DATA_RECORDS)",
+        "self.assertLessEqual(set(MODULE_DATA_RECORDS), {row[0] for row in expected})",
         "self.assertEqual(covered, {row[1] for row in expected})",
         "self.assertEqual(include_views_decision(users, {\"role\": \"admin\", \"approved_scopes\": approved, \"include\": [\"clock.targets\"]}), \"allowed\")",
         "self.assertEqual(include_views_decision(users, {\"role\": \"staff\", \"approved_scopes\": approved, \"include\": [\"clock.targets\"]}), \"forbidden\")",
@@ -5365,12 +6166,13 @@
         "self.assertNotIn(\"roles\", arguments, operation_id)",
         "self.assertEqual(include_views_decision(operation, positive), \"allowed\", operation_id)",
         "self.assertEqual( include_views_decision(operation, {**positive, \"approved_scopes\": [scope], \"include\": [\"not-a-view\"]}), \"validation_failed\", operation_id, )",
+        "self.assertEqual(admin_off_wall, \"allowed\", operation_id)",
         "self.assertEqual(include_views_decision(operation, extension), \"allowed\", operation_id)",
         "self.assertEqual(include_views_decision(operation, {**extension, \"caller_module_id\": \"other-module\"}), \"forbidden\", operation_id)",
         "self.assertEqual(include_views_decision(operation, published), \"allowed\", operation_id)",
         "self.assertEqual( include_views_decision(operation, {**published, \"approved_scopes\": [scope], \"token_scopes\": [scope]}), \"forbidden\", operation_id, )",
-        "self.assertEqual(hidden, \"not_found\", operation_id)",
-        "self.assertEqual(hidden, \"allowed\", operation_id)"
+        "self.assertEqual(hidden, \"not_found\", (operation_id, role))",
+        "self.assertEqual(hidden, \"allowed\", (operation_id, role))"
       ],
       "runtime_status": "runtime_pending",
       "complete": false,
@@ -5388,14 +6190,14 @@
         "5",
         "9"
       ],
-      "source": "api/tests/test_contract.py:4770-4899",
+      "source": "api/tests/test_contract.py:4890-5024",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 11,
+      "assertion_call_sites": 12,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 4891,
+          "line": 5016,
           "literal_rows": 3,
           "rows": [
             [
@@ -5442,7 +6244,8 @@
         "self.assertEqual(shared[\"result\"], \"allowed\", label)",
         "self.assertEqual(on_wall[\"result\"], \"allowed\", label)",
         "self.assertEqual(call(operation_id, inside, granted, granted, view, **trusted(walled=True))[\"result\"], \"allowed\", label)",
-        "self.assertEqual(call(operation_id, \"attorney\", granted, granted, view, **context)[\"result\"], \"allowed\", label)"
+        "self.assertEqual(call(operation_id, \"attorney\", granted, granted, view, **context)[\"result\"], \"allowed\", label)",
+        "self.assertEqual(still[\"result\"], \"allowed\", label)"
       ],
       "runtime_status": "runtime_pending",
       "complete": false,
@@ -5460,7 +6263,7 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:5052-5254",
+      "source": "api/tests/test_contract.py:5177-5379",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 39,
@@ -5522,14 +6325,14 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:6334-6495",
+      "source": "api/tests/test_contract.py:6478-6639",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 75,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 6412,
+          "line": 6556,
           "literal_rows": 6,
           "rows": [
             [
@@ -5723,14 +6526,14 @@
         "7",
         "9"
       ],
-      "source": "api/tests/test_contract.py:581-947",
+      "source": "api/tests/test_contract.py:641-1007",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 78,
       "loop_count": 4,
       "literal_rows": [
         {
-          "line": 717,
+          "line": 777,
           "literal_rows": 5,
           "rows": [
             [
@@ -5789,7 +6592,7 @@
           "is_scenario": false
         },
         {
-          "line": 807,
+          "line": 867,
           "literal_rows": 4,
           "rows": [
             [
@@ -5935,7 +6738,7 @@
         "8",
         "9"
       ],
-      "source": "api/tests/test_contract.py:2956-3056",
+      "source": "api/tests/test_contract.py:3064-3164",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 30,
@@ -5990,7 +6793,7 @@
         "8.3",
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:3058-3114",
+      "source": "api/tests/test_contract.py:3166-3222",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 11,
@@ -6026,7 +6829,7 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:4007-4102",
+      "source": "api/tests/test_contract.py:4115-4210",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 23,
@@ -6073,14 +6876,14 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:4154-4184",
+      "source": "api/tests/test_contract.py:4262-4292",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 6,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 4163,
+          "line": 4271,
           "literal_rows": 18,
           "rows": [
             [
@@ -6473,14 +7276,14 @@
         "8.19",
         "8.21"
       ],
-      "source": "api/tests/test_contract.py:4901-4978",
+      "source": "api/tests/test_contract.py:5026-5103",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 8,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 4934,
+          "line": 5059,
           "literal_rows": 4,
           "rows": [
             [
@@ -6599,14 +7402,14 @@
         "7",
         "9"
       ],
-      "source": "api/tests/test_contract.py:5256-5493",
+      "source": "api/tests/test_contract.py:5381-5631",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 31,
-      "loop_count": 4,
+      "assertion_call_sites": 32,
+      "loop_count": 5,
       "literal_rows": [
         {
-          "line": 5442,
+          "line": 5580,
           "literal_rows": 2,
           "rows": [
             [
@@ -6644,7 +7447,7 @@
         }
       ],
       "assertion_statements": [
-        "self.assertEqual( families, { \"batch\": {\"bulkCustomFieldValue\", \"bulkEvent\", \"bulkInvoice\"}, \"module_principal\": { \"createModuleHelpPage\", \"replaceModuleHelpPages\", \"deleteModuleHelpPage\", \"createModuleMarker\", \"updateModuleMarker\", \"revokeModuleMarker\", }, \"issuance\": {\"createApiToken\"}, \"trust_debit\": {\"applyTrustToInvoice\", \"applyFlatFee\"}, }, )",
+        "self.assertEqual( families, { \"batch\": {\"bulkCustomFieldValue\", \"bulkEvent\", \"bulkInvoice\"}, \"module_principal\": { \"createModuleHelpPage\", \"replaceModuleHelpPages\", \"deleteModuleHelpPage\", \"createModuleMarker\", \"updateModuleMarker\", \"revokeModuleMarker\", \"putModuleSecret\", \"getModuleSecret\", \"deleteModuleSecret\", \"exchangeModuleDeviceGrant\", }, \"issuance\": {\"createApiToken\"}, \"trust_debit\": {\"applyTrustToInvoice\", \"applyFlatFee\"}, }, )",
         "self.assertEqual(admitted[\"result\"], \"allowed\")",
         "self.assertTrue(admitted[\"effects\"])",
         "self.assertEqual(unscoped[\"result\"], \"scope_denied\")",
@@ -6659,8 +7462,6 @@
         "self.assertTrue(hinted[\"below_zero\"])",
         "self.assertEqual(hinted[\"balances\"], {\"matter_cents\": -500, \"client_cents\": 3500, \"account_cents\": 2500})",
         "self.assertEqual([event[\"type\"] for event in hinted[\"events\"]], [\"trust.entry_posted\", \"trust.flag_raised\"])",
-        "self.assertEqual(mixed[\"result\"], \"not_found\", operation_id)",
-        "self.assertFalse(mixed[\"effects\"], operation_id)",
         "self.assertEqual(empty[\"result\"], \"scope_denied\", operation_id)",
         "self.assertFalse(empty[\"effects\"], operation_id)",
         "self.assertEqual(revoked[\"result\"], \"forbidden\", operation_id)",
@@ -6674,7 +7475,10 @@
         "self.assertEqual(bare[\"result\"], \"scope_denied\", operation_id)",
         "self.assertFalse(bare[\"effects\"], operation_id)",
         "self.assertEqual(off_wall[\"result\"], \"not_found\", operation_id)",
-        "self.assertFalse(off_wall[\"effects\"], operation_id)"
+        "self.assertFalse(off_wall[\"effects\"], operation_id)",
+        "self.assertNotEqual(mixed[\"result\"], \"not_found\", operation_id)",
+        "self.assertEqual(mixed[\"result\"], \"not_found\", (operation_id, role))",
+        "self.assertFalse(mixed[\"effects\"], (operation_id, role))"
       ],
       "runtime_status": "runtime_pending",
       "complete": false,
@@ -6693,14 +7497,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:5788-5855",
+      "source": "api/tests/test_contract.py:5925-5991",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 18,
+      "assertion_call_sites": 17,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 5834,
+          "line": 5970,
           "literal_rows": 6,
           "rows": [
             [
@@ -6797,12 +7601,11 @@
       ],
       "assertion_statements": [
         "self.assertEqual(owners[\"file_upload.created\"][\"owner_form\"], \"tagged\")",
-        "self.assertEqual(owners[\"file_upload.staged\"][\"owner_form\"], \"tagged\")",
+        "self.assertNotIn(\"file_upload.staged\", owners)",
         "self.assertEqual(upload[\"x-togavsu-access\"][\"scopes\"], [\"files:write\"])",
         "self.assertEqual(event_read_scopes(\"file_upload.created\"), [\"files:write\"])",
-        "self.assertEqual(event_read_scopes(\"file_upload.staged\"), [\"files:write\"])",
         "self.assertEqual(next(tool[\"scopes\"] for tool in render_mcp(self.spec)[\"tools\"] if tool[\"name\"] == \"getFileUpload\"), [\"files:write\"])",
-        "self.assertEqual(write_gets, [\"getFileUpload\", \"listStorageBackend\", \"getStorageBackend\"])",
+        "self.assertEqual(write_gets, [\"getFileUpload\", \"listStorageBackend\", \"getStorageBackend\", \"getModuleSecret\"])",
         "self.assertEqual(delivered[\"record_id\"], secret)",
         "self.assertNotIn(\"owner_user_id\", delivered)",
         "self.assertEqual(read_only_page[\"rows\"], [])",
@@ -6835,14 +7638,14 @@
         "7",
         "9"
       ],
-      "source": "api/tests/test_contract.py:7208-7551",
+      "source": "api/tests/test_contract.py:7396-7755",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 23,
       "loop_count": 4,
       "literal_rows": [
         {
-          "line": 7321,
+          "line": 7509,
           "literal_rows": 15,
           "rows": [
             [
@@ -7021,7 +7824,7 @@
         "self.assertEqual(module_upload, _module_upload_document(upload_id, grant, \"receiving\"))",
         "self.assertEqual(separated[\"result\"], \"allowed\")",
         "self.assertEqual(separated[\"balances\"], {\"matter_cents\": -500, \"client_cents\": 3500, \"account_cents\": 2500})",
-        "self.assertEqual( set(principal_ids), {\"createModuleHelpPage\", \"replaceModuleHelpPages\", \"deleteModuleHelpPage\", \"createModuleMarker\", \"updateModuleMarker\", \"revokeModuleMarker\"}, )",
+        "self.assertEqual( set(principal_ids), { \"createModuleHelpPage\", \"replaceModuleHelpPages\", \"deleteModuleHelpPage\", \"createModuleMarker\", \"updateModuleMarker\", \"revokeModuleMarker\", \"putModuleSecret\", \"getModuleSecret\", \"deleteModuleSecret\", \"exchangeModuleDeviceGrant\", }, )",
         "self.assertEqual( present, { \"malware_scan\", \"payment_processor\", \"background_file\", \"module_principal\", \"trust_debit\", \"entry_type_scopes\", \"payment_effect\", \"payment_reversal\", \"external_effects\", \"include\", \"quarantine\", \"batch_wall\", \"issuance\", \"upload_owner\", \"session_or_bearer\", }, )",
         "self.assertTrue(present <= {case[\"family\"] for case in cases})",
         "self.assertEqual(decision[\"result\"], case[\"result\"], case[\"name\"])",
@@ -7047,14 +7850,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:7969-8158",
+      "source": "api/tests/test_contract.py:8173-8362",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 61,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 8074,
+          "line": 8278,
           "literal_rows": 2,
           "rows": [
             [
@@ -7172,14 +7975,14 @@
         "7",
         "9"
       ],
-      "source": "api/tests/test_contract.py:8160-8398",
+      "source": "api/tests/test_contract.py:8364-8604",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 41,
+      "assertion_call_sites": 42,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 8223,
+          "line": 8427,
           "literal_rows": 6,
           "rows": [
             [
@@ -7273,7 +8076,7 @@
           "is_scenario": false
         },
         {
-          "line": 8291,
+          "line": 8495,
           "literal_rows": 8,
           "rows": [
             [
@@ -7472,6 +8275,7 @@
         "self.assertEqual(mismatched[\"result\"], \"csrf_required\")",
         "self.assertEqual(created_contact[\"result\"], \"allowed\")",
         "self.assertTrue(created_contact[\"effects\"])",
+        "self.assertEqual(quiet(cookie_call(\"listMatter\", {}))[\"result\"], \"csrf_required\")",
         "self.assertEqual(listed[\"result\"], \"allowed\")",
         "self.assertEqual(bearer_contact[\"result\"], \"allowed\")",
         "self.assertTrue(bearer_contact[\"effects\"])",
@@ -7509,14 +8313,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:8494-8706",
+      "source": "api/tests/test_contract.py:8700-8919",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 43,
+      "assertion_call_sites": 44,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 8626,
+          "line": 8839,
           "literal_rows": 6,
           "rows": [
             [
@@ -7610,6 +8414,7 @@
         "self.assertEqual(flagged[\"result\"], \"csrf_required\")",
         "self.assertEqual(mismatched[\"result\"], \"csrf_required\")",
         "self.assertEqual(missing_verifier[\"result\"], \"csrf_required\")",
+        "self.assertEqual(listed[\"result\"], \"csrf_required\")",
         "self.assertEqual(listed[\"result\"], \"allowed\")",
         "self.assertEqual(bearer_contact[\"result\"], \"allowed\")",
         "self.assertEqual(argument_route[\"result\"], \"csrf_required\")",
@@ -7663,14 +8468,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:8708-8871",
+      "source": "api/tests/test_contract.py:8921-9155",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 45,
+      "assertion_call_sites": 57,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 8743,
+          "line": 8968,
           "literal_rows": 6,
           "rows": [
             [
@@ -7756,7 +8561,7 @@
           "is_scenario": false
         },
         {
-          "line": 8793,
+          "line": 9018,
           "literal_rows": 5,
           "rows": [
             [
@@ -7850,6 +8655,18 @@
         "self.assertEqual(omitted_key[\"result\"], \"not_found\")",
         "self.assertEqual(bad_ids[\"result\"], \"validation_failed\")",
         "self.assertFalse(bad_ids[\"effects\"])",
+        "self.assertEqual(entries_ok[\"result\"], \"allowed\")",
+        "self.assertTrue(entries_ok[\"effects\"])",
+        "self.assertEqual(entries_rendition[\"result\"], \"allowed\")",
+        "self.assertEqual(hidden_entry[\"result\"], \"not_found\")",
+        "self.assertEqual(bad_entry_path[\"result\"], \"validation_failed\")",
+        "self.assertFalse(bad_entry_path[\"effects\"])",
+        "self.assertEqual(dup_entry_path[\"result\"], \"validation_failed\")",
+        "self.assertFalse(dup_entry_path[\"effects\"])",
+        "self.assertEqual(files_and_entries[\"result\"], \"validation_failed\")",
+        "self.assertFalse(files_and_entries[\"effects\"])",
+        "self.assertEqual(quarantined_entry[\"result\"], \"quarantine_confirmation_required\")",
+        "with self.assertRaises(Exception):",
         "self.assertFalse(decision[\"effects\"])",
         "self.assertEqual(decision.get(\"events\") or [], [])",
         "self.assertIsNone(decision.get(\"routed\"))",
@@ -7875,14 +8692,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:8873-9052",
+      "source": "api/tests/test_contract.py:9157-9336",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 36,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 8910,
+          "line": 9194,
           "literal_rows": 6,
           "rows": [
             [
@@ -8055,14 +8872,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:9054-9178",
+      "source": "api/tests/test_contract.py:9338-9462",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 21,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 9082,
+          "line": 9366,
           "literal_rows": 5,
           "rows": [
             [
@@ -8198,14 +9015,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:9180-9482",
+      "source": "api/tests/test_contract.py:9464-9766",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 61,
       "loop_count": 5,
       "literal_rows": [
         {
-          "line": 9237,
+          "line": 9521,
           "literal_rows": 6,
           "rows": [
             [
@@ -8313,7 +9130,7 @@
           "is_scenario": false
         },
         {
-          "line": 9324,
+          "line": 9608,
           "literal_rows": 3,
           "rows": [
             [
@@ -8371,7 +9188,7 @@
           "is_scenario": false
         },
         {
-          "line": 9383,
+          "line": 9667,
           "literal_rows": 2,
           "rows": [
             [
@@ -8400,7 +9217,7 @@
           "is_scenario": false
         },
         {
-          "line": 9465,
+          "line": 9749,
           "literal_rows": 5,
           "rows": [
             [
@@ -8572,14 +9389,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:9484-9815",
+      "source": "api/tests/test_contract.py:9768-10099",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 47,
       "loop_count": 4,
       "literal_rows": [
         {
-          "line": 9531,
+          "line": 9815,
           "literal_rows": 5,
           "rows": [
             [
@@ -8670,7 +9487,7 @@
           "is_scenario": false
         },
         {
-          "line": 9649,
+          "line": 9933,
           "literal_rows": 3,
           "rows": [
             [
@@ -8719,7 +9536,7 @@
           "is_scenario": false
         },
         {
-          "line": 9706,
+          "line": 9990,
           "literal_rows": 8,
           "rows": [
             [
@@ -8833,7 +9650,7 @@
           "is_scenario": false
         },
         {
-          "line": 9728,
+          "line": 10012,
           "literal_rows": 2,
           "rows": [
             [
@@ -8947,11 +9764,11 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:1161-1275",
+      "source": "api/tests/test_contract.py:1229-1355",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 42,
-      "loop_count": 2,
+      "assertion_call_sites": 47,
+      "loop_count": 4,
       "literal_rows": [],
       "assertion_statements": [
         "self.assertTrue(put_wall[\"x-togavsu-access\"][\"matter_wall\"])",
@@ -8959,29 +9776,29 @@
         "self.assertEqual(put_wall[\"x-togavsu-access\"][\"access_inherits\"], \"matter\")",
         "self.assertEqual(get_wall[\"x-togavsu-access\"][\"access_inherits\"], \"matter\")",
         "self.assertEqual(put_wall[\"x-togavsu-access\"][\"authorize_before\"], \"any_mutation\")",
-        "self.assertFalse(put_wall[\"x-togavsu-access\"][\"admin_bypasses_wall\"])",
-        "self.assertEqual(denied[\"result\"], \"not_found\")",
-        "self.assertFalse(denied[\"mutated\"])",
-        "self.assertIsNone(denied[\"event\"])",
-        "self.assertEqual(denied[\"wall\"], current)",
-        "self.assertEqual(delegated[\"result\"], \"not_found\")",
-        "self.assertFalse(delegated[\"mutated\"])",
-        "self.assertIsNone(delegated[\"event\"])",
-        "self.assertEqual(kept[\"result\"], \"allowed\")",
-        "self.assertTrue(kept[\"mutated\"])",
-        "self.assertEqual(kept[\"event\"], \"matter.wall_changed\")",
+        "self.assertTrue(put_wall[\"x-togavsu-access\"][\"admin_bypasses_wall\"])",
+        "self.assertEqual(replaced[\"result\"], \"allowed\")",
+        "self.assertTrue(replaced[\"mutated\"])",
+        "self.assertEqual(replaced[\"event\"], \"matter.wall_changed\")",
+        "self.assertEqual(delegated[\"result\"], \"allowed\")",
+        "self.assertTrue(delegated[\"mutated\"])",
+        "self.assertEqual(nobody[\"result\"], \"forbidden\")",
+        "self.assertFalse(nobody[\"mutated\"])",
         "self.assertEqual(opened[\"result\"], \"allowed\")",
         "self.assertTrue(opened[\"mutated\"])",
         "self.assertTrue(nav[\"x-togavsu-access\"][\"matter_wall\"])",
-        "self.assertFalse(nav[\"x-togavsu-access\"][\"admin_bypasses_wall\"])",
+        "self.assertTrue(nav[\"x-togavsu-access\"][\"admin_bypasses_wall\"])",
         "self.assertEqual(nav[\"x-togavsu-access\"][\"badge_counts\"][\"filter_before\"], \"count\")",
-        "self.assertEqual(off_wall_admin[\"badges\"], {\"active_matters\": 2, \"draft_invoices\": 1})",
+        "self.assertEqual(off_wall_admin[\"badges\"], {\"active_matters\": 5, \"draft_invoices\": 5})",
+        "self.assertEqual(off_wall_staff[\"badges\"], {\"active_matters\": 2, \"draft_invoices\": 1})",
         "self.assertEqual(on_wall_admin[\"badges\"], {\"active_matters\": 5, \"draft_invoices\": 5})",
         "self.assertEqual(staff[\"badges\"], {\"active_matters\": 5})",
         "self.assertEqual(nav[\"x-togavsu-access\"][\"badge_counts\"][\"membership\"], \"per_matter_id\")",
         "self.assertEqual(mixed_badges[\"badges\"], {\"active_matters\": 5, \"draft_invoices\": 1})",
         "self.assertNotEqual(mixed_badges[\"badges\"].get(\"draft_invoices\"), 5)",
         "self.assertEqual(lone_flag[\"badges\"], {\"active_matters\": 2, \"draft_invoices\": 1})",
+        "self.assertEqual([row[\"id\"] for row in inherited_history_rows(history, admin, rows)[\"rows\"]], [\"a\", \"b\", \"firm\"])",
+        "self.assertEqual([row[\"id\"] for row in matter_page(admin, rows, 10)[\"data\"]], [\"a\", \"b\", \"firm\"])",
         "self.assertEqual([row[\"id\"] for row in kept[\"rows\"]], [\"a\", \"firm\"])",
         "self.assertNotIn(\"denied matter\", str(kept))",
         "self.assertEqual([row[\"id\"] for row in page[\"data\"]], [\"a\"])",
@@ -8994,8 +9811,13 @@
         "self.assertIsNone(matter_page(revoked, rows, 10)[\"next_cursor\"])",
         "self.assertTrue(access[\"matter_wall\"], operation_id)",
         "self.assertEqual(access[\"access_inherits\"], inherits, operation_id)",
+        "self.assertEqual(denied[\"result\"], \"forbidden\", role)",
+        "self.assertFalse(denied[\"mutated\"], role)",
+        "self.assertIsNone(denied[\"event\"], role)",
+        "self.assertEqual(denied[\"wall\"], current, role)",
         "self.assertTrue(access[\"matter_wall\"], operation_id)",
-        "self.assertFalse(access.get(\"admin_bypasses_wall\", False), operation_id)"
+        "self.assertIsNot(access.get(\"admin_bypasses_wall\"), False, operation_id)",
+        "self.assertIsNot(candidate[\"x-togavsu-access\"].get(\"admin_bypasses_wall\"), False, candidate[\"operationId\"])"
       ],
       "runtime_status": "runtime_pending",
       "complete": false,
@@ -9012,14 +9834,14 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:3927-4005",
+      "source": "api/tests/test_contract.py:4035-4113",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 11,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 3963,
+          "line": 4071,
           "literal_rows": 7,
           "rows": [
             [
@@ -9144,7 +9966,7 @@
           "is_scenario": false
         },
         {
-          "line": 3996,
+          "line": 4104,
           "literal_rows": 4,
           "rows": [
             [
@@ -9221,7 +10043,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:5741-5786",
+      "source": "api/tests/test_contract.py:5878-5923",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 24,
@@ -9268,10 +10090,10 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:5966-6117",
+      "source": "api/tests/test_contract.py:6108-6261",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 14,
+      "assertion_call_sites": 15,
       "loop_count": 5,
       "literal_rows": [],
       "assertion_statements": [
@@ -9280,15 +10102,16 @@
         "self.assertNotIn(\"secret reason\", str(redacted[\"rows\"]))",
         "self.assertEqual(narrowed[\"rows\"], [])",
         "self.assertTrue(operation[\"x-togavsu-access\"][\"matter_wall\"], operation[\"operationId\"])",
-        "self.assertFalse(operation[\"x-togavsu-access\"][\"admin_bypasses_wall\"], operation[\"operationId\"])",
-        "self.assertFalse(rule[\"admin_bypasses_wall\"], operation[\"operationId\"])",
+        "self.assertTrue(operation[\"x-togavsu-access\"][\"admin_bypasses_wall\"], operation[\"operationId\"])",
+        "self.assertTrue(rule[\"admin_bypasses_wall\"], operation[\"operationId\"])",
         "self.assertEqual(rule[\"scopes_from\"], \"underlying_record\", operation[\"operationId\"])",
         "self.assertEqual(rule[\"attorney_only_values\"], \"redacted\", operation[\"operationId\"])",
         "self.assertEqual(rule[\"membership\"], \"per_matter_id\", operation[\"operationId\"])",
         "self.assertIn(operation_id, covered, operation_id)",
         "self.assertEqual(page[\"result\"], \"allowed\", operation_id)",
-        "self.assertEqual([row[\"id\"] for row in page[\"rows\"]], [visible[\"id\"]], operation_id)",
-        "self.assertNotIn(hidden[\"entity_id\"], str(page[\"rows\"]), operation_id)"
+        "self.assertEqual([row[\"id\"] for row in page[\"rows\"]], [hidden[\"id\"], visible[\"id\"]], operation_id)",
+        "self.assertEqual([row[\"id\"] for row in staff_page[\"rows\"]], [visible[\"id\"]], operation_id)",
+        "self.assertNotIn(hidden[\"entity_id\"], str(staff_page[\"rows\"]), operation_id)"
       ],
       "runtime_status": "runtime_pending",
       "complete": false,
@@ -9305,7 +10128,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:7007-7099",
+      "source": "api/tests/test_contract.py:7151-7257",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 32,
@@ -9313,7 +10136,7 @@
       "literal_rows": [],
       "assertion_statements": [
         "self.assertEqual(uncovered, [])",
-        "self.assertEqual(exempt, [\"putFileChunk\"])",
+        "self.assertEqual( exempt, [ \"saveCalendarAccount\", \"deleteCalendarAccount\", \"saveCalendarLink\", \"deleteCalendarLink\", \"syncCalendarLink\", \"testCalendarLink\", \"putFileChunk\", \"completeFileUpload\", \"cancelScheduledRestore\", \"deleteCarryover\", \"bringBackCarryover\", \"leaveOutCarryover\", \"exchangeModuleDeviceGrant\", \"putModuleSecret\", \"deleteModuleSecret\", \"callModuleContract\", \"pushModuleContractEvent\", \"putModuleBannerOrder\", \"initPortalPay\", \"logPaymentClientError\", \"chargeOperatingFee\", \"reportOperatingIntakeWriteFailure\", \"receiveLawPayWebhook\", ], )",
         "self.assertEqual(_operation(self.spec, \"cancelTrustReplenishment\")[\"x-togavsu-events\"], [\"trust.replenishment_cancelled\"])",
         "self.assertEqual(_operation(self.spec, \"satisfyTrustReplenishment\")[\"x-togavsu-events\"], [\"trust.replenishment_satisfied\"])",
         "self.assertEqual(_operation(self.spec, \"bulkCustomFieldValue\")[\"x-togavsu-events\"], [\"custom_field.updated\"])",
@@ -9360,7 +10183,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:7553-7616",
+      "source": "api/tests/test_contract.py:7757-7820",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 34,
@@ -9417,7 +10240,7 @@
       "prd": [
         "8.12"
       ],
-      "source": "api/tests/test_contract.py:7618-7696",
+      "source": "api/tests/test_contract.py:7822-7900",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 42,
@@ -9482,7 +10305,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:7760-7805",
+      "source": "api/tests/test_contract.py:7964-8009",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 14,
@@ -9520,7 +10343,7 @@
       "prd": [
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:1141-1159",
+      "source": "api/tests/test_contract.py:1209-1227",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 7,
@@ -9551,14 +10374,14 @@
       "prd": [
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:3276-3441",
+      "source": "api/tests/test_contract.py:3384-3549",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 40,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 3298,
+          "line": 3406,
           "literal_rows": 7,
           "rows": [
             [
@@ -9739,7 +10562,7 @@
           "is_scenario": false
         },
         {
-          "line": 3422,
+          "line": 3530,
           "literal_rows": 12,
           "rows": [
             [
@@ -10103,10 +10926,10 @@
       "prd": [
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:5857-5964",
+      "source": "api/tests/test_contract.py:5993-6106",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 18,
+      "assertion_call_sites": 19,
       "loop_count": 1,
       "literal_rows": [],
       "assertion_statements": [
@@ -10119,6 +10942,7 @@
         "self.assertEqual(rows[\"total\"], 1)",
         "self.assertNotIn(other, str(rows[\"rows\"]))",
         "self.assertEqual(trust_flag_rows({**caller, \"token_scopes\": [\"trust:withdraw\"]}, [flag], accounts)[\"result\"], \"scope_denied\")",
+        "self.assertEqual([row[\"id\"] for row in admin_flags[\"rows\"]], [client_flag[\"id\"]])",
         "self.assertEqual([row[\"id\"] for row in visible_flags[\"rows\"]], [client_flag[\"id\"]])",
         "self.assertEqual(visible_flags[\"rows\"][0][\"trust_entry_id\"], hidden_entry)",
         "self.assertEqual(unknown[\"rows\"], [])",
@@ -10145,14 +10969,14 @@
       "prd": [
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:6286-6332",
+      "source": "api/tests/test_contract.py:6430-6476",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 14,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 6315,
+          "line": 6459,
           "literal_rows": 6,
           "rows": [
             [
@@ -10295,14 +11119,14 @@
       "prd": [
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:6497-7005",
+      "source": "api/tests/test_contract.py:6641-7149",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 107,
       "loop_count": 6,
       "literal_rows": [
         {
-          "line": 6598,
+          "line": 6742,
           "literal_rows": 3,
           "rows": [
             [
@@ -10476,7 +11300,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:4980-5050",
+      "source": "api/tests/test_contract.py:5105-5175",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 20,
@@ -10493,7 +11317,7 @@
         "self.assertEqual([row[\"id\"] for row in off_wall[\"data\"]], [\"own-firm\"])",
         "self.assertEqual(off_wall[\"unread_count\"], 1)",
         "self.assertNotIn(\"Smith matter\", str(off_wall))",
-        "self.assertEqual([row[\"id\"] for row in admin_off[\"data\"]], [\"own-firm\"])",
+        "self.assertEqual([row[\"id\"] for row in admin_off[\"data\"]], [\"own-walled\", \"own-firm\"])",
         "self.assertEqual([row[\"id\"] for row in on_wall[\"data\"]], [\"own-walled\", \"own-firm\"])",
         "self.assertEqual( notification_recipient_decision( _operation(self.spec, \"markNotificationRead\"), {\"role\": \"staff\", \"owner\": \"self\", \"caller_user_id\": caller, \"recipient_user_id\": caller, \"matter_walled\": True, \"on_wall\": False}, ), \"not_found\", )",
         "self.assertEqual(access[\"owner\"], \"self\", operation_id)",
@@ -10515,10 +11339,10 @@
     "api": {
       "go_owner": "api",
       "methods": 4,
-      "assertion_call_sites": 117,
+      "assertion_call_sites": 146,
       "literal_rows": 6,
       "method_names": [
-        "test_mcp_public_bootstrap_tools_need_no_credential",
+        "test_mcp_needs_a_credential_as_core_does",
         "test_list_operations_use_cursor_pages",
         "test_every_emitted_event_uses_its_resource_read_scope",
         "test_custom_acceptance_cannot_skip_operation_scopes"
@@ -10529,7 +11353,7 @@
     "billing": {
       "go_owner": "billing",
       "methods": 7,
-      "assertion_call_sites": 290,
+      "assertion_call_sites": 289,
       "literal_rows": 56,
       "method_names": [
         "test_bulk_invoice_reconciles_or_writes_nothing",
@@ -10575,7 +11399,7 @@
       "go_owner": "identity",
       "methods": 4,
       "assertion_call_sites": 137,
-      "literal_rows": 14,
+      "literal_rows": 13,
       "method_names": [
         "test_first_admin_enrolls_totp_before_a_session",
         "test_api_token_reads_are_self_or_admin",
@@ -10588,7 +11412,7 @@
     "marketplace": {
       "go_owner": "marketplace",
       "methods": 1,
-      "assertion_call_sites": 21,
+      "assertion_call_sites": 31,
       "literal_rows": 5,
       "method_names": [
         "test_marketplace_flag_and_pull"
@@ -10599,8 +11423,8 @@
     "modules": {
       "go_owner": "modules",
       "methods": 9,
-      "assertion_call_sites": 382,
-      "literal_rows": 66,
+      "assertion_call_sites": 394,
+      "literal_rows": 111,
       "method_names": [
         "test_complete_module_manifest_validates",
         "test_module_help_token_is_not_an_admin",
@@ -10618,7 +11442,7 @@
     "multiple": {
       "go_owner": "multiple",
       "methods": 17,
-      "assertion_call_sites": 583,
+      "assertion_call_sites": 597,
       "literal_rows": 132,
       "method_names": [
         "test_mcp_dispatch_reuses_the_operation_policy",
@@ -10645,7 +11469,7 @@
     "practice": {
       "go_owner": "practice",
       "methods": 8,
-      "assertion_call_sites": 213,
+      "assertion_call_sites": 219,
       "literal_rows": 11,
       "method_names": [
         "test_matter_wall_is_inherited_on_named_flows",
@@ -10663,7 +11487,7 @@
     "trust": {
       "go_owner": "trust",
       "methods": 5,
-      "assertion_call_sites": 186,
+      "assertion_call_sites": 187,
       "literal_rows": 28,
       "method_names": [
         "test_trust_entry_scopes_deny_a_deposit_only_token",

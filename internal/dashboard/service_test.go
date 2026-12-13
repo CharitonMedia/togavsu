@@ -395,7 +395,7 @@ func TestMySettingsAndNotificationPrefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][2]bool{"trust_flag": {true, true}, "deadline_reminder": {true, true}, "replenishment": {true, false}, "matter_assignment": {true, false}, "update_failure": {true, true}, "module_alert": {true, true}}
+	want := map[string][2]bool{"trust_flag": {true, true}, "deadline_reminder": {true, true}, "replenishment": {true, false}, "matter_assignment": {true, false}, "update_failure": {true, true}, "module_alert": {true, true}, "module_egress_denied": {true, true}}
 	for _, p := range prefs {
 		if w := want[p.Kind]; p.InApp != w[0] || p.Email != w[1] {
 			t.Fatalf("default %s: %+v", p.Kind, p)

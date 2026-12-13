@@ -59,16 +59,14 @@ func (s *Store) Import(ctx context.Context, src importSource, passphrase string)
 	if src.Archive == nil || src.Sidecar == nil {
 		return BackupMeta{}, Manifest{}, fmt.Errorf("archive and checksum: %w", ErrBadRequest)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return BackupMeta{}, Manifest{}, err
-	}
-	unlock, err := s.lockScratch()
+	held, err := takeLocks(storeLock(s), scratchLock(s))
 	if err != nil {
 		return BackupMeta{}, Manifest{}, err
 	}
-	defer unlock()
+	defer held.release()
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return BackupMeta{}, Manifest{}, err
+	}
 	if err := s.recoverPlaintext(); err != nil {
 		return BackupMeta{}, Manifest{}, err
 	}

@@ -44,7 +44,7 @@ func (s *Service) EvergreenMinimum(ctx context.Context, who domain.Principal, ma
 // matter. Staff, attorneys and admins may set it; the change is audited.
 func (s *Service) SetEvergreenMinimum(ctx context.Context, who domain.Principal, matter domain.ID, cents int64) error {
 	if negative(cents) {
-		return domain.Invalid("minimum_cents", "the minimum cannot be negative")
+		return domain.Invalid("minimum_cents", "The minimum can't be negative. Use 0 for none.")
 	}
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionTrustDeposit, matter); err != nil {
 		return err
@@ -227,7 +227,7 @@ func (s *Service) CreateReplenishments(ctx context.Context, who domain.Principal
 	if err != nil {
 		return nil, err
 	}
-	s.publish(ctx, joined, events)
+	s.publish(ctx, joined, stampActors(who, events))
 	return out, nil
 }
 
@@ -258,7 +258,7 @@ func (s *Service) closeRepl(ctx context.Context, who domain.Principal, id domain
 			return err
 		}
 		if cur.Status != ReplenishActive {
-			return domain.Conflict("the request is already " + cur.Status)
+			return domain.Conflict("This request is already " + cur.Status + ".")
 		}
 		if err := s.setReplStatus(ctx, who, cur, status); err != nil {
 			return err
@@ -270,11 +270,12 @@ func (s *Service) closeRepl(ctx context.Context, who domain.Principal, id domain
 	if err != nil {
 		return Replenishment{}, err
 	}
-	s.publish(ctx, joined, []Event{{Name: event, RecordID: r.ID, MatterID: r.MatterID}})
+	s.publish(ctx, joined, stampActors(who, []Event{{Name: event, RecordID: r.ID, MatterID: r.MatterID}}))
 	return r, nil
 }
 
 // Replenishment returns one request the caller may see.
+// A client sees only a request naming their linked contact (CORE-12).
 func (s *Service) Replenishment(ctx context.Context, who domain.Principal, id domain.ID) (Replenishment, error) {
 	r, err := s.replenishment(ctx, id)
 	if err != nil {
@@ -283,10 +284,14 @@ func (s *Service) Replenishment(ctx context.Context, who domain.Principal, id do
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, r.MatterID); err != nil {
 		return Replenishment{}, err
 	}
+	if clientOnly(who) {
+		return s.replenishmentForClient(ctx, who, r)
+	}
 	return r, nil
 }
 
 // Replenishments lists requests the caller may see. A walled matter is absent.
+// A client sees only requests naming their linked contact on readable matters (CORE-12).
 func (s *Service) Replenishments(ctx context.Context, who domain.Principal, matter domain.ID, status, cursor string, limit int) (Page[Replenishment], error) {
 	rows, err := s.visibleRepls(ctx, who, matter, status)
 	if err != nil {
@@ -307,8 +312,21 @@ func (s *Service) visibleRepls(ctx context.Context, who domain.Principal, matter
 	if err != nil {
 		return nil, err
 	}
+	var contact domain.ID
+	if clientOnly(who) {
+		contact, err = s.linkedContact(ctx, who)
+		if err != nil {
+			return nil, err
+		}
+		if contact.IsZero() {
+			return nil, nil
+		}
+	}
 	var rows []Replenishment
 	for _, r := range all {
+		if !contact.IsZero() && r.ClientID != contact {
+			continue
+		}
 		if ok, err := rd.ok(ctx, r.MatterID); err != nil {
 			return nil, err
 		} else if ok {

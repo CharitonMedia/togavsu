@@ -16,6 +16,9 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 var funcs = template.FuncMap{
@@ -52,12 +55,29 @@ type view struct {
 	OverdueMore int
 	Remind      []Notice
 	Data        any
+	// Page is the layout page id; Layout is the viewer's arrangement of its panels.
+	Page   string
+	Layout pagelayout.Arrangement
+	// Matters feeds the matter pickers. HasMatters is false when matters can't be
+	// listed, and the forms take a typed matter id instead.
+	Matters    practice.MatterLists
+	HasMatters bool
+}
+
+// matterPicker loads the matters p can see for the page's matter pickers.
+func (h *Handler) matterPicker(r *http.Request, p domain.Principal, v *view) {
+	if list, ok, err := h.Svc.MatterChoices(r.Context(), p); err == nil && ok {
+		v.Matters, v.HasMatters = list, true
+	}
 }
 
 type eventRow struct {
 	ID, Title, Kind, When, Location, MatterID, Notes string
 	AllDay                                           bool
 	Attendees                                        []string
+	// External is an event brought in from an outside calendar; Mine is set when the
+	// viewer may change it (an event from another user's own calendar is only busy).
+	External, Mine bool
 }
 
 type deadlineRow struct {
@@ -75,12 +95,18 @@ type dayCell struct {
 
 type calendarData struct {
 	View, Date, UserID, MatterID, Kind string
-	Heading, Prev, Next, Today         string
-	DayLink, WeekLink, MonthLink       string
-	FirmLink, MineLink                 string
-	Weeks                              [][]dayCell
-	Days                               []dayCell
-	Kinds                              []string
+	// Origin keeps events made in Togavsu or brought in from outside calendars.
+	Origin                       string
+	Heading, Prev, Next, Today   string
+	DayLink, WeekLink, MonthLink string
+	FirmLink, MineLink           string
+	Weeks                        [][]dayCell
+	Days                         []dayCell
+	Kinds                        []string
+	// Attendee picker: colleagues other than the viewer. HasRoster is false when users
+	// cannot be listed, and the form takes user ids.
+	Colleagues []AttorneyChoice
+	HasRoster  bool
 }
 
 func (h *Handler) pageRoutes(m *http.ServeMux) {
@@ -133,7 +159,7 @@ func (h *Handler) formCaller(r *http.Request) (domain.Principal, error) {
 	}
 	c, err := r.Cookie(csrfCookie)
 	if err != nil || c.Value == "" || c.Value != r.FormValue("csrf") {
-		return domain.Principal{}, domain.Forbidden("csrf")
+		return domain.Principal{}, domain.Forbidden("this form is out of date; reload the page and try again")
 	}
 	return p, nil
 }
@@ -143,10 +169,11 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, nam
 	v.CSRF, v.Path = h.csrf(w, r), r.URL.Path
 	var buf bytes.Buffer
 	if err := h.Templates.ExecuteTemplate(&buf, name, v); err != nil {
-		http.Error(w, "template error", http.StatusInternalServerError)
+		http.Error(w, "Togavsu couldn't show this calendar page. Reload it and try again.", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")
+	// Calendar uses the ordinary shell policy, including its base-uri restriction.
+	w.Header().Set("Content-Security-Policy", help.CSP)
 	frame.Write(w, r, frame.Page{Title: v.Title, Area: "calendar", Body: template.HTML(buf.String()), Status: status,
 		Notice: v.Notice, Error: v.Error, Scripts: []string{"/calendar/static/calendar.js"}})
 }
@@ -154,7 +181,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, nam
 func (h *Handler) pageErr(w http.ResponseWriter, r *http.Request, err error) {
 	var api *domain.APIError
 	status := http.StatusInternalServerError
-	msg := "Something went wrong."
+	msg := "The calendar couldn't finish that. Reload the page and try again. If it keeps failing, use Report a problem at the bottom of the sidebar."
 	if errors.As(err, &api) {
 		status, msg = api.HTTPStatus(), api.Message
 		if api.Field != "" {
@@ -216,17 +243,17 @@ func (n *rowNames) user(id domain.ID) string {
 
 func (n *rowNames) event(e Event) eventRow {
 	loc := n.loc
-	when := e.Start().In(loc).Format("Mon Jan 2, 3:04 PM") + " – " + e.End().In(loc).Format("3:04 PM")
+	when := e.Start().In(loc).Format("Mon Jan 2, 3:04 PM") + " to " + e.End().In(loc).Format("3:04 PM")
 	if e.AllDay {
 		days := eventDaysAllDay(e, loc)
 		first, last := days[0], days[len(days)-1]
 		when = "All day " + first.Format("Mon Jan 2")
 		if !last.Equal(first) {
-			when += " – " + last.Format("Mon Jan 2")
+			when += " to " + last.Format("Mon Jan 2")
 		}
 	}
 	row := eventRow{ID: string(e.ID), Title: e.Title, Kind: e.Kind, When: when, Location: e.Location,
-		MatterID: string(e.MatterID), Notes: e.Notes, AllDay: e.AllDay}
+		MatterID: string(e.MatterID), Notes: e.Notes, AllDay: e.AllDay, External: e.IsExternal(), Mine: true}
 	for _, id := range e.Attendees {
 		row.Attendees = append(row.Attendees, n.user(id))
 	}
@@ -257,11 +284,11 @@ func eventDaysAllDay(e Event, loc *time.Location) []time.Time {
 
 func (h *Handler) deadlineRow(r *http.Request, d Deadline) deadlineRow { return h.rows(r).deadline(d) }
 
-func calLink(view, date, user, matter, kind string) string {
+func calLink(view, date, user, matter, kind, origin string) string {
 	q := url.Values{}
 	q.Set("view", view)
 	q.Set("date", date)
-	for k, v := range map[string]string{"user_id": user, "matter_id": matter, "kind": kind} {
+	for k, v := range map[string]string{"user_id": user, "matter_id": matter, "kind": kind, "origin": origin} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -298,15 +325,15 @@ func (h *Handler) calendarPage(w http.ResponseWriter, r *http.Request) {
 		h.pageErr(w, r, err)
 		return
 	}
-	user, matter, kind := domain.ID(q.Get("user_id")), domain.ID(q.Get("matter_id")), q.Get("kind")
-	events, err := h.Svc.ListEvents(ctx, p, EventFilter{From: start, To: end, UserID: user, MatterID: matter, Kind: kind})
+	user, matter, kind, origin := domain.ID(q.Get("user_id")), domain.ID(q.Get("matter_id")), q.Get("kind"), q.Get("origin")
+	events, err := h.Svc.ListEvents(ctx, p, EventFilter{From: start, To: end, UserID: user, MatterID: matter, Kind: kind, Origin: origin})
 	if err != nil {
 		h.pageErr(w, r, err)
 		return
 	}
 	firstDay, lastDay := localDate(start, loc), localDate(end.Add(-time.Nanosecond), loc)
 	var deadlines []Deadline
-	if kind == "" || kind == KindDeadline {
+	if (kind == "" || kind == KindDeadline) && origin != OriginExternal {
 		deadlines, err = h.Svc.ListDeadlines(ctx, p, DeadlineFilter{From: firstDay.Format(dateLayout), To: lastDay.Format(dateLayout), MatterID: matter, ResponsibleUserID: user})
 		if err != nil {
 			h.pageErr(w, r, err)
@@ -349,13 +376,13 @@ func (h *Handler) calendarPage(w http.ResponseWriter, r *http.Request) {
 	}
 	ds := date.Format(dateLayout)
 	data := calendarData{
-		View: mode, Date: ds, UserID: string(user), MatterID: string(matter), Kind: kind,
-		Prev:    calLink(mode, prev.Format(dateLayout), string(user), string(matter), kind),
-		Next:    calLink(mode, next.Format(dateLayout), string(user), string(matter), kind),
-		Today:   calLink(mode, today.Format(dateLayout), string(user), string(matter), kind),
-		DayLink: calLink("day", ds, string(user), string(matter), kind), WeekLink: calLink("week", ds, string(user), string(matter), kind),
-		MonthLink: calLink("month", ds, string(user), string(matter), kind),
-		FirmLink:  calLink(mode, ds, "", string(matter), kind), MineLink: calLink(mode, ds, string(p.UserID), string(matter), kind),
+		View: mode, Date: ds, UserID: string(user), MatterID: string(matter), Kind: kind, Origin: origin,
+		Prev:    calLink(mode, prev.Format(dateLayout), string(user), string(matter), kind, origin),
+		Next:    calLink(mode, next.Format(dateLayout), string(user), string(matter), kind, origin),
+		Today:   calLink(mode, today.Format(dateLayout), string(user), string(matter), kind, origin),
+		DayLink: calLink("day", ds, string(user), string(matter), kind, origin), WeekLink: calLink("week", ds, string(user), string(matter), kind, origin),
+		MonthLink: calLink("month", ds, string(user), string(matter), kind, origin),
+		FirmLink:  calLink(mode, ds, "", string(matter), kind, origin), MineLink: calLink(mode, ds, string(p.UserID), string(matter), kind, origin),
 		Kinds: []string{KindCourtDate, KindClientMeeting, KindDeadline, KindBlock, KindOther},
 	}
 	switch mode {
@@ -377,8 +404,21 @@ func (h *Handler) calendarPage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		data.Days = cells
 	}
+	if list, ok, err := h.Svc.Colleagues(ctx, p); err == nil && ok {
+		data.HasRoster = true
+		for _, c := range list {
+			if c.ID != p.UserID {
+				data.Colleagues = append(data.Colleagues, c)
+			}
+		}
+	}
 	v := view{Title: "Calendar", Data: data}
 	h.chrome(r, p, &v)
+	h.matterPicker(r, p, &v)
+	if err := h.arrange(r, p, &v, PageCalendar); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "calendar.html", v)
 }
 
@@ -426,7 +466,11 @@ func (h *Handler) createEventPost(w http.ResponseWriter, r *http.Request) {
 		h.pageErr(w, r, err)
 		return
 	}
-	att := splitIDs(r.FormValue("attendee_user_ids"))
+	// The picker posts one value per attendee; the older field posts ids with commas.
+	var att []domain.ID
+	for _, v := range r.Form["attendee_user_ids"] {
+		att = append(att, splitIDs(v)...)
+	}
 	if r.FormValue("attend_me") == "on" {
 		att = append([]domain.ID{p.UserID}, att...)
 	}
@@ -453,8 +497,14 @@ func (h *Handler) eventPage(w http.ResponseWriter, r *http.Request) {
 		h.pageErr(w, r, err)
 		return
 	}
-	v := view{Title: e.Title, Data: h.eventRow(r, e)}
+	row := h.eventRow(r, e)
+	row.Mine = !e.BusyOnly || e.ExternalOwner == p.UserID
+	v := view{Title: e.Title, Data: row}
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageEvent); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "event.html", v)
 }
 
@@ -475,6 +525,9 @@ type deadlinesData struct {
 	From, To, Status, MatterID, ResponsibleUserID string
 	IncludeOverdue                                bool
 	Rows                                          []deadlineRow
+	// Responsible picker; HasRoster is false when users cannot be listed.
+	Colleagues []AttorneyChoice
+	HasRoster  bool
 }
 
 // deadlinesPage is where the upcoming deadlines widget opens. It reads the same
@@ -493,12 +546,20 @@ func (h *Handler) deadlinesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data := deadlinesData{From: f.From, To: f.To, Status: f.Status, MatterID: string(f.MatterID),
 		ResponsibleUserID: string(f.ResponsibleUserID), IncludeOverdue: f.IncludeOverdue}
+	if list, ok, err := h.Svc.Colleagues(r.Context(), p); err == nil && ok {
+		data.Colleagues, data.HasRoster = list, true
+	}
 	names := h.rows(r)
 	for _, d := range rows {
 		data.Rows = append(data.Rows, names.deadline(d))
 	}
 	v := view{Title: "Deadlines", Data: data}
 	h.chrome(r, p, &v)
+	h.matterPicker(r, p, &v)
+	if err := h.arrange(r, p, &v, PageDeadlines); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "deadlines.html", v)
 }
 
@@ -543,6 +604,10 @@ func (h *Handler) deadlinePage(w http.ResponseWriter, r *http.Request) {
 	}
 	v := view{Title: d.Title, Data: h.deadlineRow(r, d)}
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageDeadline); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "deadline.html", v)
 }
 
@@ -624,6 +689,10 @@ func (h *Handler) availablePage(w http.ResponseWriter, r *http.Request) {
 	}
 	v := view{Title: "Available dates", Data: data}
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageAvailable); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "available.html", v)
 }
 
@@ -672,6 +741,10 @@ func (h *Handler) availablePost(w http.ResponseWriter, r *http.Request) {
 	h.pickers(r, p, &data)
 	v.Data = data
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageAvailable); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, status, "available.html", v)
 }
 
@@ -741,6 +814,10 @@ func (h *Handler) renderFeeds(w http.ResponseWriter, r *http.Request, newURL str
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageFeeds); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "feeds.html", v)
 }
 

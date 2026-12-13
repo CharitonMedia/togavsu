@@ -34,6 +34,7 @@ type fakeEntry struct {
 	Invoice  domain.ID
 	Flagged  bool
 	FlatFee  bool
+	Check    string
 }
 
 func (f *fakeTrust) entries(ctx context.Context) []fakeEntry {
@@ -89,7 +90,7 @@ func (f *fakeTrust) Post(ctx context.Context, p domain.Principal, in TrustPostin
 	if in.EntryType != "deposit" {
 		signed = -signed
 	}
-	e := fakeEntry{ID: id, Type: in.EntryType, Matter: in.MatterID, Client: in.ClientID, Account: in.AccountID, Signed: signed, Payment: in.PaymentID, Invoice: in.InvoiceID}
+	e := fakeEntry{ID: id, Type: in.EntryType, Matter: in.MatterID, Client: in.ClientID, Account: in.AccountID, Signed: signed, Payment: in.PaymentID, Invoice: in.InvoiceID, Check: in.CheckNumber}
 	e.Flagged = f.balance(ctx, in.MatterID, in.ClientID)+signed < 0
 	if err := f.st.Put(ctx, "fake_trust", string(id), e); err != nil {
 		return TrustPosted{}, err
@@ -152,6 +153,9 @@ func (f *fakeTrust) Reverse(ctx context.Context, p domain.Principal, entry domai
 	return TrustPosted{EntryID: id, Pending: true}, nil
 }
 
+// Lock locks nothing: package tests run billing's writes one at a time.
+func (f *fakeTrust) Lock(ctx context.Context) error { return nil }
+
 func (f *fakeTrust) Reversal(ctx context.Context, matter, entry domain.ID) (domain.ID, error) {
 	for _, e := range f.entries(ctx) {
 		if e.Reverses == entry && e.Matter == matter {
@@ -164,6 +168,26 @@ func (f *fakeTrust) Reversal(ctx context.Context, matter, entry domain.ID) (doma
 func (f *fakeTrust) RequestReplenishment(ctx context.Context, p domain.Principal, in ReplenishmentInput) (TrustPosted, error) {
 	id, _ := domain.NewID()
 	row := map[string]any{"id": id, "matter_id": in.MatterID, "client_id": in.ClientID, "amount_requested_cents": int64(in.AmountCents), "invoice_id": in.InvoiceID, "message": in.Message, "status": "active"}
+	return TrustPosted{EntryID: id, Result: row, Pending: true}, f.st.Put(ctx, "fake_replenish", string(id), row)
+}
+
+func (f *fakeTrust) Replenishment(ctx context.Context, p domain.Principal, id domain.ID) (TrustReplenishment, error) {
+	var row map[string]any
+	if err := f.st.Get(ctx, "fake_replenish", string(id), &row); err != nil {
+		return TrustReplenishment{}, domain.NotFound("trust_replenishment")
+	}
+	return TrustReplenishment{ID: id, MatterID: row["matter_id"].(domain.ID), ClientID: row["client_id"].(domain.ID), Status: row["status"].(string)}, nil
+}
+
+func (f *fakeTrust) SatisfyReplenishment(ctx context.Context, p domain.Principal, id domain.ID) (TrustPosted, error) {
+	var row map[string]any
+	if err := f.st.Get(ctx, "fake_replenish", string(id), &row); err != nil {
+		return TrustPosted{}, domain.NotFound("trust_replenishment")
+	}
+	if row["status"] != "active" {
+		return TrustPosted{}, domain.Conflict("the replenishment request is not active")
+	}
+	row["status"] = "satisfied"
 	return TrustPosted{EntryID: id, Result: row, Pending: true}, f.st.Put(ctx, "fake_replenish", string(id), row)
 }
 

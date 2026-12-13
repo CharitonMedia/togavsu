@@ -8,8 +8,10 @@ import (
 	"mime"
 	"path"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/storage"
@@ -18,12 +20,16 @@ import (
 // NewFile describes a file an in-core producer (upload publish, the editor, Doc
 // Tender, the drop folder, a module through the API) adds with its first version.
 type NewFile struct {
+	// author and status are validated publication metadata; they never change access or the audit caller.
+	author           domain.ID
+	status           string
 	Name             string
 	MatterID         domain.ID
 	ContactID        domain.ID
 	FolderID         domain.ID
 	AttorneyOnly     bool
 	SharedWithClient bool
+	Library          bool
 	MediaType        string
 	// Source is upload, client_upload, editor, email, zoom, drop_folder, importer or a module id.
 	Source string
@@ -39,6 +45,9 @@ type NewFile struct {
 	// unassigned is a module's publish with no matter under its unassigned grant,
 	// which uploadGrant and checkGrant already allowed.
 	unassigned bool
+	// Record keeps the file as a record: its content never changes and it can't be
+	// trashed, purged or moved to another matter. Only creation sets it (REC-01).
+	Record bool
 }
 
 // FileView is the File contract shape after access checks.
@@ -58,13 +67,16 @@ type FileView struct {
 	FinancialClass   *string    `json:"financial_classification"`
 	AttorneyOnly     bool       `json:"attorney_only"`
 	SharedWithClient bool       `json:"shared_with_client"`
+	Library          bool       `json:"library"`
 	Source           string     `json:"source"`
 	ArrivedAs        string     `json:"arrived_as"`
 	LockedFields     []string   `json:"locked_fields"`
 	CurrentVersionID *domain.ID `json:"current_version_id"`
 	TrashedAt        *string    `json:"trashed_at"`
 	TrashedBy        *domain.ID `json:"trashed_by"`
-	Warnings         []string   `json:"warnings"`
+	// Record is true for a file kept as a record (REC-01).
+	Record   bool     `json:"record"`
+	Warnings []string `json:"warnings"`
 	// MarkdownName is the Markdown copy's name: the file's base name with .md.
 	MarkdownName string `json:"markdown_name,omitempty"`
 }
@@ -91,9 +103,9 @@ func view(f fileRow, warnings []string) FileView {
 		ID: f.ID, CreatedAt: domain.FormatUTC(f.CreatedAt), CreatedBy: f.CreatedBy, UpdatedAt: domain.FormatUTC(f.UpdatedAt),
 		Name: f.Name, Extension: f.Extension, MatterID: optID(f.MatterID), ContactID: optID(f.ContactID),
 		FolderID: optID(domain.ID(f.Folder)), CategoryID: optString(f.Category), Status: optString(f.Status),
-		Origin: f.Origin, AttorneyOnly: f.AttorneyOnly, SharedWithClient: f.SharedWithClient, Source: f.Source,
-		ArrivedAs: f.ArrivedName, LockedFields: lockedFields(f), CurrentVersionID: optID(f.CurrentVersionID),
-		TrashedBy: optID(f.TrashedBy), Warnings: warnings, MarkdownName: MarkdownName(f.Name),
+		Origin: f.Origin, AttorneyOnly: f.AttorneyOnly, SharedWithClient: f.SharedWithClient, Library: f.Library,
+		Source: f.Source, ArrivedAs: f.ArrivedName, LockedFields: lockedFields(f), CurrentVersionID: optID(f.CurrentVersionID),
+		TrashedBy: optID(f.TrashedBy), Record: f.Record, Warnings: warnings, MarkdownName: MarkdownName(f.Name),
 	}
 	if f.FinancialClass != "" && f.FinancialClass != string(domain.FileGeneral) {
 		v.FinancialClass = optString(f.FinancialClass)
@@ -134,6 +146,20 @@ func validName(name string) error {
 // maxName is the common file-system name limit in bytes.
 const maxName = 1<<8 - 1
 
+// libraryPlacement refuses a library file that names a matter or contact.
+func libraryPlacement(library bool, matter, contact domain.ID) error {
+	if !library {
+		return nil
+	}
+	if matter != "" {
+		return domain.Invalid("matter_id", "a library file has no matter")
+	}
+	if contact != "" {
+		return domain.Invalid("contact_id", "a library file has no contact")
+	}
+	return nil
+}
+
 func validHow(how string) bool {
 	switch how {
 	case "upload", "editor", "editor_run", "conversion", "grouping", "module":
@@ -166,6 +192,9 @@ func (s *Service) storeBytes(ctx context.Context, key domain.ID, r io.Reader, si
 		return location{}, "", domain.Invalid("size_bytes", "size must be known")
 	}
 	max, err := s.intSetting(ctx, "files.max_upload_bytes")
+	if demo.Enabled && max > demo.MaxUploadBytes {
+		max = demo.MaxUploadBytes
+	}
 	if err != nil {
 		return location{}, "", err
 	}
@@ -240,8 +269,15 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	}
 	switch domain.FileClass(class) {
 	case domain.FileGeneral, domain.FileReceipt, domain.FileInvoicePDF:
+	case domain.FileTrustRecord:
+		if p.Source != domain.SourceSystem {
+			return FileView{}, domain.Invalid("financial_classification", "unknown class")
+		}
 	default:
 		return FileView{}, domain.Invalid("financial_classification", "unknown class")
+	}
+	if err := libraryPlacement(nf.Library, nf.MatterID, nf.ContactID); err != nil {
+		return FileView{}, err
 	}
 	if nf.unassigned {
 		if nf.MatterID != "" || nf.AttorneyOnly {
@@ -254,6 +290,9 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 		return FileView{}, err
 	}
 	by := actor(p, domain.SystemUserID)
+	if nf.author != "" {
+		by = nf.author
+	}
 	fm, err := s.meta(by)
 	if err != nil {
 		return FileView{}, err
@@ -266,16 +305,16 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	if err != nil {
 		return FileView{}, err
 	}
-	status := ""
-	if nf.Origin == "received" {
+	status := nf.status
+	if status == "" && nf.Origin == "received" {
 		status = "received"
 	}
 	f := fileRow{File: domain.File{
 		Meta: fm, Name: nf.Name, Extension: extensionOf(nf.Name), MatterID: nf.MatterID, ContactID: nf.ContactID,
 		Folder: string(nf.FolderID), Status: status, Origin: nf.Origin, AttorneyOnly: nf.AttorneyOnly,
-		SharedWithClient: nf.SharedWithClient, Source: nf.Source, ArrivedName: nf.Name, LockedFields: "[]",
-		CurrentVersionID: vm.ID,
-	}, FinancialClass: class}
+		SharedWithClient: nf.SharedWithClient, Library: nf.Library, Source: nf.Source, ArrivedName: nf.Name,
+		LockedFields: "[]", CurrentVersionID: vm.ID,
+	}, FinancialClass: class, Record: nf.Record}
 	v := domain.FileVersion{
 		Meta: vm, FileID: fm.ID, Number: int(zero) + 1, StorageBackendID: loc.Backend, StorageKey: string(vm.ID), SizeBytes: size,
 		SHA256: sha, MediaType: nf.MediaType, SavedBy: by, SavedAt: us(vm.CreatedAt), How: nf.How, Note: nf.Note,
@@ -336,7 +375,10 @@ func versionNote(v domain.FileVersion) string {
 
 func (s *Service) versionCreated(ctx context.Context, f fileRow, v domain.FileVersion) {
 	if s.onVersion != nil {
-		s.onVersion(context.WithoutCancel(ctx), VersionCreated{FileID: f.ID, VersionID: v.ID, MatterID: f.MatterID, Number: v.Number, How: v.How, Source: f.Source})
+		s.onVersion(context.WithoutCancel(ctx), VersionCreated{
+			FileID: f.ID, VersionID: v.ID, MatterID: f.MatterID, Number: v.Number, How: v.How, Source: f.Source, Library: f.Library,
+			FinancialClass: f.FinancialClass,
+		})
 	}
 }
 
@@ -368,6 +410,9 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 		return VersionView{}, err
 	}
 	if err := s.writable(ctx, p, f); err != nil {
+		return VersionView{}, err
+	}
+	if err := keptAsRecord(f); err != nil {
 		return VersionView{}, err
 	}
 	if f.TrashedAt != zero {
@@ -457,12 +502,26 @@ func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (Fi
 	return view(f, nil), nil
 }
 
+// CheckEventVisibility checks the retained row's current placement for event delivery.
+// Purging removes bytes and ordinary read access, but must not suppress file.purged
+// or earlier events still awaiting enqueue. No file content or metadata is returned.
+func (s *Service) CheckEventVisibility(ctx context.Context, p domain.Principal, id domain.ID) error {
+	f, err := s.loadFile(ctx, id)
+	if err != nil {
+		return err
+	}
+	// Reuse the normal read policy, ignoring only the purge marker on this copy.
+	f.PurgedAt = zero
+	return s.visible(ctx, p, f)
+}
+
 // ListQuery filters a file list. Text matches the name and the newest Markdown copy.
 type ListQuery struct {
 	MatterID  domain.ID
 	ContactID domain.ID
 	FolderID  *domain.ID
 	Trashed   bool
+	Library   *bool
 	Text      string
 	Cursor    domain.ID
 	Limit     int
@@ -476,7 +535,7 @@ func (s *Service) List(ctx context.Context, p domain.Principal, q ListQuery) ([]
 			return nil, "", err
 		}
 	}
-	fq := fileQuery{MatterID: q.MatterID, ContactID: q.ContactID, Trashed: q.Trashed, Text: q.Text, After: q.Cursor}
+	fq := fileQuery{MatterID: q.MatterID, ContactID: q.ContactID, Trashed: q.Trashed, Library: q.Library, Text: q.Text, After: q.Cursor}
 	if q.FolderID != nil {
 		folder := string(*q.FolderID)
 		fq.Folder = &folder
@@ -518,6 +577,132 @@ func (s *Service) Search(ctx context.Context, p domain.Principal, text string, l
 	}
 	out, _, err := s.List(ctx, p, ListQuery{Text: text, Limit: limit})
 	return out, err
+}
+
+// SearchExcerpt is the text of the file's Markdown copy around the first match of
+// query, search.excerpt_chars characters long. It's empty when there's no copy or
+// the copy doesn't hold query. It reads only as far as the excerpt needs, at most
+// searchReadCap bytes, and a bad or missing copy is an error here but never an
+// admin alert: opening or downloading the file is what raises that.
+func (s *Service) SearchExcerpt(ctx context.Context, p domain.Principal, fileID domain.ID, query string) (string, error) {
+	n, err := s.intSetting(ctx, "search.excerpt_chars")
+	if err != nil {
+		return "", err
+	}
+	f, err := s.loadFile(ctx, fileID)
+	if err != nil {
+		return "", err
+	}
+	if err := s.visible(ctx, p, f); err != nil {
+		return "", err
+	}
+	// Only the current version's Markdown copy, and none from a quarantined version,
+	// which every other read holds back until the caller confirms.
+	if f.CurrentVersionID == "" {
+		return "", nil
+	}
+	v, err := s.st.getVersion(ctx, f.CurrentVersionID)
+	if err != nil {
+		return "", err
+	}
+	q, err := s.st.quarantined(ctx, v)
+	if err != nil || q {
+		return "", err
+	}
+	rs, err := s.st.renditionsOf(ctx, f.ID, "")
+	if err != nil {
+		return "", err
+	}
+	for i := len(rs) - 1; i >= 0; i-- {
+		if rs[i].Kind == "markdown" && rs[i].FileVersionID == v.ID {
+			return s.excerptFrom(ctx, renditionObject(rs[i], f.ID), query, int(n))
+		}
+	}
+	return "", nil
+}
+
+// searchReadCap is the most of a Markdown copy search reads for one excerpt.
+const searchReadCap = 256 << 10
+
+// excerptFrom reads o until the excerpt is settled, the copy ends, or the cap.
+// A copy that ends inside the cap is checked against its checksum; a longer one
+// is read only in part, so it isn't. Nothing here alerts the admins.
+func (s *Service) excerptFrom(ctx context.Context, o object, query string, n int) (string, error) {
+	loc, err := s.st.location(ctx, o.ID, o.Home)
+	if err != nil {
+		return "", err
+	}
+	b, err := s.at(ctx, loc)
+	if err != nil {
+		return "", err
+	}
+	v, err := storage.OpenVerified(ctx, b, loc.Key, o.Size, o.SHA)
+	if err != nil {
+		return "", err
+	}
+	defer v.Close()
+	buf := make([]byte, 0, 32<<10)
+	chunk := make([]byte, 32<<10)
+	for len(buf) < searchReadCap {
+		want := min(len(chunk), searchReadCap-len(buf))
+		k, err := v.Read(chunk[:want])
+		buf = append(buf, chunk[:k]...)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if _, settled := excerptOf(string(buf), query, n); settled {
+			break
+		}
+	}
+	text, _ := excerptOf(string(buf), query, n)
+	return text, nil
+}
+
+// excerpt is up to n characters of text centred on the first case-insensitive match
+// of query, with runs of white space as one space. No match gives "".
+func excerpt(text, query string, n int) string {
+	out, _ := excerptOf(text, query, n)
+	return out
+}
+
+// excerptOf is excerpt, and whether more text after this could no longer change it.
+func excerptOf(text, query string, n int) (string, bool) {
+	body := []rune(strings.Join(strings.Fields(text), " "))
+	q := []rune(strings.Join(strings.Fields(query), " "))
+	if len(q) == 0 || n <= 0 {
+		return "", true
+	}
+	at := -1
+	for i := 0; i+len(q) <= len(body) && at < 0; i++ {
+		at = i
+		for j, r := range q {
+			if unicode.ToLower(body[i+j]) != unicode.ToLower(r) {
+				at = -1
+				break
+			}
+		}
+	}
+	if at < 0 {
+		return "", false
+	}
+	start := at - (n-len(q))/2
+	// The window is settled once the text runs a few characters past it, clear of
+	// a word or character cut at the end of what's been read.
+	settled := max(start, 0)+n+4 < len(body)
+	if start+n > len(body) {
+		start = len(body) - n
+	}
+	if start < 0 {
+		start = 0
+	}
+	end := start + n
+	if end > len(body) {
+		end = len(body)
+	}
+	return strings.TrimSpace(string(body[start:end])), settled
 }
 
 // matterVisible hides a walled matter from everyone outside its wall.
@@ -599,6 +784,11 @@ func (s *Service) change(ctx context.Context, p domain.Principal, id domain.ID, 
 		if err := s.event(ctx, p, f, "file.updated", fmt.Sprintf("Changed %s of %s", field, f.Name)); err != nil {
 			return err
 		}
+		if field == "trashed_at" && old == "" && nv != "" {
+			if err := s.event(ctx, p, f, "file.trashed", "Trashed "+f.Name); err != nil {
+				return err
+			}
+		}
 		out = f
 		return nil
 	})
@@ -646,17 +836,105 @@ func (s *Service) MoveToFolder(ctx context.Context, p domain.Principal, id domai
 }
 
 // MarkStatus is Mark draft, final, executed or filed. A model never calls it.
+// A module service can mark its own published files. CORE-25 also permits a
+// signature module to mark its signed fee-agreement copy executed.
 func (s *Service) MarkStatus(ctx context.Context, p domain.Principal, id domain.ID, status string) (FileView, error) {
 	switch status {
 	case "draft", "final", "executed", "filed", "received":
 	default:
-		return FileView{}, domain.Invalid("status", "status is draft, final, executed, filed or received")
+		return FileView{}, domain.Invalid("status", "status is draft, final, executed, filed, or received")
+	}
+	if p.Source == domain.SourceService && p.ModuleID != "" && p.UserID.IsZero() {
+		own, err := s.st.moduleOwnsFile(ctx, p.ModuleID, id)
+		if err != nil {
+			return FileView{}, err
+		}
+		if !own {
+			return s.signatureMarkExecuted(ctx, p, id, status)
+		}
 	}
 	return s.change(ctx, p, id, "status", func(f *fileRow) (string, string, error) {
 		old := f.Status
 		f.Status = status
 		return old, status, nil
 	})
+}
+
+// signatureMarkExecuted is CORE-25: the signature module marks its signed copy executed.
+func (s *Service) signatureMarkExecuted(ctx context.Context, p domain.Principal, id domain.ID, status string) (FileView, error) {
+	if status != "executed" {
+		return FileView{}, &domain.APIError{Code: "scope_denied", Message: "a signature service call may only mark the signed file executed"}
+	}
+	if s.feeSignedFile == nil {
+		return FileView{}, &domain.APIError{Code: "scope_denied", Message: "operation does not allow a module service call"}
+	}
+	ok, err := s.feeSignedFile(ctx, p.ModuleID, id)
+	if err != nil {
+		return FileView{}, err
+	}
+	if !ok {
+		return FileView{}, &domain.APIError{Code: "scope_denied", Message: "operation does not allow a module service call"}
+	}
+	var out fileRow
+	err = s.tx(ctx, func(ctx context.Context) error {
+		f, err := s.lockedFile(ctx, id)
+		if err != nil {
+			return err
+		}
+		if f.PurgedAt != zero {
+			return domain.NotFound("file")
+		}
+		// Service principals sit outside every wall (PRD 4.1), same as signatureUpdate:
+		// refuse before any status write or FileView return. Attorney-only matches
+		// moduleDecision for service tokens.
+		if f.MatterID != "" {
+			wall, err := s.policy.Walls.View(ctx, p, f.MatterID)
+			if err != nil {
+				return err
+			}
+			if wall.Walled {
+				return domain.NotFound("matter")
+			}
+		}
+		if f.AttorneyOnly {
+			return domain.NotFound("file")
+		}
+		old := f.Status
+		if old == status {
+			out = f
+			return nil
+		}
+		f.Status = status
+		f.UpdatedAt = s.now().UTC()
+		if err := s.st.updateFile(ctx, f); err != nil {
+			return err
+		}
+		if err := s.record(ctx, p, "file", f.ID, "status", old, status); err != nil {
+			return err
+		}
+		if err := s.event(ctx, p, f, "file.updated", fmt.Sprintf("Changed status of %s", f.Name)); err != nil {
+			return err
+		}
+		out = f
+		return nil
+	})
+	if err != nil {
+		return FileView{}, err
+	}
+	return view(out, nil), nil
+}
+
+// Peek returns a file with no caller ACL, for cross-service links that already know the
+// caller may name it (CORE-25 signed copy check).
+func (s *Service) Peek(ctx context.Context, id domain.ID) (FileView, error) {
+	f, err := s.loadFile(ctx, id)
+	if err != nil {
+		return FileView{}, err
+	}
+	if f.PurgedAt != zero {
+		return FileView{}, domain.NotFound("file")
+	}
+	return view(f, nil), nil
 }
 
 // Metadata is updateFileMetadata. Nil fields stay as they are.
@@ -701,11 +979,21 @@ func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id dom
 			lock(&next, "category")
 		}
 		if m.MatterID != nil && *m.MatterID != f.MatterID {
+			// A record file with no matter yet can be filed on one; once filed it stays.
+			if f.Record && f.MatterID != "" {
+				return keptAsRecord(f)
+			}
+			if f.Library {
+				return domain.Invalid("matter_id", "a library file has no matter")
+			}
 			next.MatterID = *m.MatterID
 			next.Folder = ""
 			lock(&next, "matter")
 		}
 		if m.ContactID != nil {
+			if f.Library && *m.ContactID != "" {
+				return domain.Invalid("contact_id", "a library file has no contact")
+			}
 			next.ContactID = *m.ContactID
 		}
 		if next.MatterID != f.MatterID || next.ContactID != f.ContactID || next.AttorneyOnly != f.AttorneyOnly {
@@ -740,9 +1028,28 @@ func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id dom
 	return out, err
 }
 
+// RecordRefusal is the sentence every refused change to a record file gets (REC-02).
+const RecordRefusal = "This file is kept as a record and can't be changed or deleted."
+
+// ClientRecordRefusal answers a client portal user who asks to publish a record.
+const ClientRecordRefusal = "Only the firm can keep a file as a record."
+
+// keptAsRecord refuses a change to a record file's content or place: a new or
+// restored version, trash, purge or a move to another matter. Admins are refused too.
+// The database guard in migration 2320 refuses the same changes from any other route.
+func keptAsRecord(f fileRow) error {
+	if f.Record {
+		return domain.Conflict(RecordRefusal)
+	}
+	return nil
+}
+
 // Trash moves a file to the trash, where it stays listed and restorable.
 func (s *Service) Trash(ctx context.Context, p domain.Principal, id domain.ID) (FileView, error) {
 	return s.change(ctx, p, id, "trashed_at", func(f *fileRow) (string, string, error) {
+		if err := keptAsRecord(*f); err != nil {
+			return "", "", err
+		}
 		if f.TrashedAt != zero {
 			return "x", "x", nil
 		}
@@ -777,6 +1084,9 @@ func (s *Service) Purge(ctx context.Context, p domain.Principal, id domain.ID, c
 	if err := s.visible(ctx, p, f); err != nil {
 		return err
 	}
+	if err := keptAsRecord(f); err != nil {
+		return err
+	}
 	if f.TrashedAt == zero {
 		return domain.Conflict("only a file in the trash can be emptied")
 	}
@@ -796,6 +1106,15 @@ func (s *Service) Purge(ctx context.Context, p domain.Principal, id domain.ID, c
 		}
 		if confirmName != f.Name {
 			return domain.Invalid("confirm_name", "type the file's name to empty it from the trash")
+		}
+		if s.PurgeHolders != nil {
+			holders, err := s.PurgeHolders(ctx, f.ID)
+			if err != nil {
+				return err
+			}
+			if len(holders) > 0 {
+				return domain.Conflict("file is retained by modules: " + strings.Join(holders, ", "))
+			}
 		}
 		if objs, err = s.objectsOf(ctx, f.ID); err != nil {
 			return err

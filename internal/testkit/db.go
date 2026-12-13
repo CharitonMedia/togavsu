@@ -84,6 +84,21 @@ func NewDatabase(t *testing.T, prefix, key string) string {
 // AppRolePassword is the synthetic password of AppRole's login.
 const AppRolePassword = "synthetic-core-app-password"
 
+// SharedRoleSQL creates the cluster-wide NOLOGIN role name when it is missing. Roles
+// are shared by every database on the server, so packages testing in parallel on a fresh
+// Postgres can both see the role missing and both create it; the loser gets
+// duplicate_object (42710) or, when the inserts collide in pg_authid, unique_violation
+// (23505). The block catches both and goes on, since the role exists either way. name
+// must be a plain lower-case role name.
+func SharedRoleSQL(name string) string {
+	return `DO $$ BEGIN
+		  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '` + name + `') THEN
+		    CREATE ROLE ` + name + ` NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
+		  END IF;
+		EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
+		END $$`
+}
+
 // AppRole makes dsn's database owned by and reached through a fresh non-superuser login
 // role, set up the way deploy/postgres/core-role.sh sets up togavsu_app (CREATEROLE for
 // module logins, nothing else), so the append-only privileges on audit_log and
@@ -106,11 +121,9 @@ func AppRole(t *testing.T, dsn string) string {
 	for _, stmt := range []string{
 		`DROP ROLE IF EXISTS ` + role,
 		`CREATE ROLE ` + role + ` LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '` + password + `'`,
-		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'togavsu_audit_writer') THEN
-		   CREATE ROLE togavsu_audit_writer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END $$`,
+		SharedRoleSQL("togavsu_audit_writer"),
 		`GRANT togavsu_audit_writer TO ` + role + ` WITH ADMIN OPTION`,
-		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'togavsu_ai_log_writer') THEN
-		   CREATE ROLE togavsu_ai_log_writer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END $$`,
+		SharedRoleSQL("togavsu_ai_log_writer"),
 		`GRANT togavsu_ai_log_writer TO ` + role + ` WITH ADMIN OPTION`,
 		`ALTER DATABASE ` + name + ` OWNER TO ` + role,
 		`CREATE SCHEMA core AUTHORIZATION ` + role,

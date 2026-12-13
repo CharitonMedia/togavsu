@@ -1,0 +1,25 @@
+{
+ "category": {
+  "type": "choice",
+  "instructions": "Which category best describes this legal document?",
+  "criteria": {
+   "court_filing": "pleading, motion, petition, order, judgment, exhibit, or a party's notice of hearing",
+   "court_notice": "clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link",
+   "discovery": "interrogatories, requests for production or admission, responses, depositions",
+   "correspondence": "letter or email to or from client, counsel or third party, incl. plea offers",
+   "agency_notice": "letter from a government agency: child support, IRS, DOR, Children's Division, MSPD",
+   "estate_planning": "the will, trust, power of attorney, directive or beneficiary deed itself",
+   "property_title": "deed, deed of trust, mortgage release, secured note, survey, title",
+   "financial_record": "bank or tax record, pay stub, statement, invoice, income-expense or asset-debt form",
+   "personal_record": "ID, birth, death or dissolution certificate, driving record, completion certificate",
+   "medical_insurance": "medical record or evaluation, health or vision insurance document",
+   "police_criminal": "police report, probable cause statement, citation, bodycam report, restitution",
+   "call_meeting": "recording, transcript or notes of a phone call, voicemail or meeting",
+   "evidence_media": "photo, video, screenshot, text messages or call log, incl. phone message exports",
+   "engagement_intake": "this firm's fee agreement, invoice, intake or consultation notes, MSPD forms",
+   "firm_work_product": "this firm's memo, research, hearing or trial prep, case notes",
+   "reference": "article, statute, template, logo or blank form; not about a client matter",
+   "contracts_agreements": "contract between parties, prenup, articles, bylaws or operating agreement"
+  }
+ }
+}

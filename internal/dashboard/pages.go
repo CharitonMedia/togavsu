@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,9 +15,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/qrcode"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -24,31 +28,40 @@ import (
 // Chrome is what the shell needs on every staff page: the sidebar, the header and the
 // title bar's ? link. Other domains' screens can render inside the same shell with it.
 type Chrome struct {
-	Title       string
-	Path        string
-	Nav         NavContext
-	Theme       Theme
-	UserName    string
-	Initials    string
-	Picture     string
-	RoleLabel   string
-	Unread      int
-	CSRF        string
-	HelpPath    string
-	SearchDelay int
-	MinChars    int
-	Scopes      []struct{ ID, Label string }
-	IdleSeconds int
-	CanTime     bool
-	Notice      string
-	Error       string
-	Active      string
+	ModuleQuickCreates []QuickCreate
+	Title              string
+	Path               string
+	Nav                NavContext
+	Theme              Theme
+	UserName           string
+	Initials           string
+	Picture            string
+	RoleLabel          string
+	Unread             int
+	CSRF               string
+	HelpPath           string
+	SearchDelay        int
+	MinChars           int
+	Scopes             []struct{ ID, Label string }
+	IdleSeconds        int
+	CanTime            bool
+	// CanCalendar, CanNewMatter and CanNewPerson gate the shell's Calendar tab and New
+	// menu links on the role check each linked screen's service makes, so a role never
+	// sees a link that answers 403. The routes still check.
+	CanCalendar  bool
+	CanNewMatter bool
+	CanNewPerson bool
+	Notice       string
+	Error        string
+	Active       string
 	// Area and Scripts come from a framed area screen (frame.Page): main's area-<Area>
 	// class and the deferred scripts its content needs.
 	Area    string
 	Scripts []string
 	// WorkInFrame (frame.Page) turns the client idle sign-out off.
 	WorkInFrame bool
+	// Banners is CORE-34 staff banner slot HTML above the page title; empty when none.
+	Banners template.HTML
 }
 
 type view struct {
@@ -57,19 +70,15 @@ type view struct {
 }
 
 var funcs = template.FuncMap{
-	"url":   func(t Target) string { return t.URL() },
-	"join":  strings.Join,
-	"lower": strings.ToLower,
-	"when": func(t time.Time) string {
-		if t.IsZero() {
-			return ""
-		}
-		return t.UTC().Format("Jan 2, 2006 15:04 UTC")
-	},
-	"md":       func(s string) template.HTML { return template.HTML(help.RenderMarkdown(s)) },
-	"tabLabel": tabLabel,
-	"qr":       qrcode.HTML,
-	"inc":      func(i int) int { return i + 1 },
+	"demoLocked": demo.LockedSetting,
+	"url":        func(t Target) string { return t.URL() },
+	"join":       strings.Join,
+	"lower":      strings.ToLower,
+	"dict":       templateDict,
+	"md":         func(s string) template.HTML { return template.HTML(help.RenderMarkdown(s)) },
+	"tabLabel":   tabLabel,
+	"qr":         qrcode.HTML,
+	"inc":        func(i int) int { return i + 1 },
 	"has": func(list []string, v string) bool {
 		for _, x := range list {
 			if x == v {
@@ -93,6 +102,36 @@ var funcs = template.FuncMap{
 	"dict2": func(e NavEntry, active string) map[string]any {
 		return map[string]any{"E": e, "Active": e.ID == active}
 	},
+}
+
+// whenIn is the "when" template func for loc: t with the zone's abbreviation. Zero is
+// blank.
+func whenIn(loc *time.Location) func(time.Time) string {
+	return func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.In(loc).Format("Jan 2, 2006 15:04 MST")
+	}
+}
+
+// execute runs the named template with "when" in the firm's time zone for r. The zone
+// comes from r alone; each zone has its own clone of the template set.
+func (h *Handler) execute(r *http.Request, w io.Writer, name string, v any) error {
+	loc := time.UTC
+	if h.Svc != nil {
+		loc = h.Svc.firmZone(r.Context())
+	}
+	t, ok := h.zoned.Load(loc.String())
+	if !ok {
+		c, err := h.tpl.Clone()
+		if err != nil {
+			return err
+		}
+		c.Funcs(template.FuncMap{"when": whenIn(loc)})
+		t, _ = h.zoned.LoadOrStore(loc.String(), c)
+	}
+	return t.(*template.Template).ExecuteTemplate(w, name, v)
 }
 
 // activeEntry is the sidebar entry whose path is the longest prefix of path. A screen no
@@ -161,6 +200,14 @@ func (h *Handler) ChromeFor(r *http.Request, p domain.Principal, title string) (
 		Title: title, Path: r.URL.Path, Nav: nav, Theme: h.Svc.ThemeFor(ctx, p), Unread: h.Svc.UnreadCount(ctx, p),
 		SearchDelay: h.Svc.SearchDelayMS(ctx), MinChars: h.Svc.intSetting(ctx, "search.min_chars"),
 		Scopes: Scopes, RoleLabel: roleLabel(p.Roles), CanTime: roleReads(p, domain.ResTime),
+		// calendar.Service.ListEvents reads the calendar; practice.Service.ListAreas (the
+		// New matter form) reads settings or matters; CreateContact writes a contact.
+		CanCalendar:  roleReads(p, domain.ResCalendar),
+		CanNewMatter: roleReads(p, domain.ResSettings) || roleReads(p, domain.ResMatter),
+		CanNewPerson: roleWrites(p, domain.ResContact),
+	}
+	if h.Svc.d.ModuleQuickCreates != nil {
+		c.ModuleQuickCreates = h.Svc.d.ModuleQuickCreates(ctx, p)
 	}
 	c.Active = activeEntry(nav, r.URL.Path)
 	if h.CSRF != nil {
@@ -200,12 +247,17 @@ func (h *Handler) ChromeFor(r *http.Request, p domain.Principal, title string) (
 	c.Notice, c.Error = r.URL.Query().Get("notice"), r.URL.Query().Get("error")
 	c.Notice, _ = truncate(c.Notice, fixed.NoticeMax)
 	c.Error, _ = truncate(c.Error, fixed.NoticeMax)
+	if h.Banners != nil {
+		if html, err := h.Banners(ctx); err == nil {
+			c.Banners = html
+		}
+	}
 	return c, nil
 }
 
-func (h *Handler) render(w http.ResponseWriter, code int, name string, v any) {
+func (h *Handler) render(w http.ResponseWriter, r *http.Request, code int, name string, v any) {
 	var buf bytes.Buffer
-	if err := h.tpl.ExecuteTemplate(&buf, name, v); err != nil {
+	if err := h.execute(r, &buf, name, v); err != nil {
 		http.Error(w, "template error: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -227,6 +279,23 @@ func (h *Handler) render(w http.ResponseWriter, code int, name string, v any) {
 func isCode(err error, code string) bool {
 	var api *domain.APIError
 	return errors.As(err, &api) && api.Code == code
+}
+
+// clientsToPortal sends a signed-in client-only user from / and /home to the
+// portal (or /portal/security when a temporary password must be changed), so
+// the brand link and sign-out Cancel take them home instead of to a 404.
+func (h *Handler) clientsToPortal(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if p, err := h.Principal(r); err == nil && isCode(staff(p), domain.CodeForbidden) {
+			to := "/portal"
+			if p.MustChangePassword {
+				to = "/portal/security"
+			}
+			http.Redirect(w, r, to, http.StatusSeeOther)
+			return
+		}
+		next(w, r)
+	}
 }
 
 // screen wraps a page handler: sign-in redirect, client 404, then the shell.
@@ -266,7 +335,7 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 			help.WriteErr(w, err)
 			return
 		}
-		h.render(w, http.StatusOK, name, view{Chrome: c, Page: page})
+		h.render(w, r, http.StatusOK, name, view{Chrome: c, Page: page})
 	}
 }
 
@@ -275,7 +344,13 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 // caller the shell does not serve (a client, or no session) gets the plain document.
 func (h *Handler) Frame(w http.ResponseWriter, r *http.Request, pg frame.Page) {
 	p, err := h.Principal(r)
-	if err != nil || staff(p) != nil {
+	if err != nil {
+		frame.Bare(w, pg)
+		return
+	}
+	if staff(p) != nil {
+		// A signed-in client: no shell, but the restore countdown still shows.
+		pg.RestoreNotice = true
 		frame.Bare(w, pg)
 		return
 	}
@@ -291,7 +366,7 @@ func (h *Handler) Frame(w http.ResponseWriter, r *http.Request, pg frame.Page) {
 	if pg.Error != "" {
 		c.Error = pg.Error
 	}
-	h.render(w, pg.StatusCode(), "framed", view{Chrome: c, Page: pg.Body})
+	h.render(w, r, pg.StatusCode(), "framed", view{Chrome: c, Page: pg.Body})
 }
 
 func (h *Handler) renderError(w http.ResponseWriter, r *http.Request, p domain.Principal, code int, msg string) {
@@ -301,7 +376,7 @@ func (h *Handler) renderError(w http.ResponseWriter, r *http.Request, p domain.P
 		return
 	}
 	c.Error = msg
-	h.render(w, code, "error.html", view{Chrome: c})
+	h.render(w, r, code, "error.html", view{Chrome: c})
 }
 
 // form wraps a POST: it authenticates (CSRF is checked by Principal), runs fn and
@@ -324,7 +399,7 @@ func (h *Handler) form(fn func(r *http.Request, p domain.Principal) (string, str
 		back, notice, err := fn(r, p)
 		if err != nil {
 			var api *domain.APIError
-			msg := "Something went wrong. Try again."
+			msg := "Togavsu hit an unexpected error. Try again. If it keeps happening, tell an admin. On a wider screen you can also send a report with Report a problem near the bottom of the sidebar; if the sidebar is collapsed, click the menu button first."
 			if errors.As(err, &api) {
 				msg = api.Message
 			}
@@ -355,8 +430,8 @@ func withParam(path, k, v string) string {
 func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /ui/static/{rest...}", h.static)
 	m.HandleFunc("GET /ui/appearance.css", h.appearanceCSS)
-	m.HandleFunc("GET /{$}", h.screen(h.homePage))
-	m.HandleFunc("GET /home", h.screen(h.homePage))
+	m.HandleFunc("GET /{$}", h.clientsToPortal(h.screen(h.homePage)))
+	m.HandleFunc("GET /home", h.clientsToPortal(h.screen(h.homePage)))
 	m.HandleFunc("POST /home/layouts", h.form(h.saveLayoutPost))
 	m.HandleFunc("POST /home/layouts/{layout_id}/apply", h.form(h.applyLayoutPost))
 	m.HandleFunc("POST /home/layouts/{layout_id}/default", h.form(h.defaultLayoutPost))
@@ -364,6 +439,14 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /home/layouts/{layout_id}/overwrite", h.form(h.overwriteLayoutPost))
 	m.HandleFunc("POST /home/layouts/{layout_id}/delete", h.form(h.deleteLayoutPost))
 	m.HandleFunc("POST /home/reset", h.form(h.resetPost))
+	m.HandleFunc("POST /pages/{page}/layouts", h.form(h.saveLayoutPost))
+	m.HandleFunc("POST /pages/{page}/layouts/{layout_id}/apply", h.form(h.applyLayoutPost))
+	m.HandleFunc("POST /pages/{page}/layouts/{layout_id}/default", h.form(h.defaultLayoutPost))
+	m.HandleFunc("POST /pages/{page}/layouts/{layout_id}/rename", h.form(h.renameLayoutPost))
+	m.HandleFunc("POST /pages/{page}/layouts/{layout_id}/overwrite", h.form(h.overwriteLayoutPost))
+	m.HandleFunc("POST /pages/{page}/layouts/{layout_id}/delete", h.form(h.deleteLayoutPost))
+	m.HandleFunc("POST /pages/{page}/reset", h.form(h.resetPost))
+	m.HandleFunc("POST /pages/{page}/panels/{panel}/{op}", h.form(h.panelPost))
 	m.HandleFunc("POST /home/widgets", h.form(h.addWidgetPost))
 	m.HandleFunc("POST /home/widgets/{index}/remove", h.form(h.removeWidgetPost))
 	m.HandleFunc("GET /search", h.screen(h.searchPage))
@@ -388,6 +471,7 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /admin/settings", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin?tab="+url.QueryEscape(r.URL.Query().Get("tab")), http.StatusSeeOther)
 	})
+	m.HandleFunc("POST /admin/settings", h.screen(h.settingsSavePost))
 	m.HandleFunc("POST /admin/settings/{setting_key}", h.form(h.settingPost))
 	m.HandleFunc("POST /admin/settings/{setting_key}/reset", h.form(h.settingResetPost))
 	m.HandleFunc("POST /admin/appearance", h.form(h.appearancePost))
@@ -421,7 +505,7 @@ func (h *Handler) partial(fn func(r *http.Request, p domain.Principal) (string, 
 		if h.CSRF != nil {
 			c.CSRF = h.CSRF(r)
 		}
-		h.render(w, http.StatusOK, name, view{Chrome: c, Page: v})
+		h.render(w, r, http.StatusOK, name, view{Chrome: c, Page: v})
 	}
 }
 
@@ -497,6 +581,7 @@ type widgetView struct {
 }
 
 type homeView struct {
+	Bar      layoutBar
 	Widgets  []widgetView
 	Layouts  []Layout
 	Options  []Layout
@@ -505,6 +590,8 @@ type homeView struct {
 	CanSave  bool
 	Editing  bool
 	ErrorMsg string
+	// Alerts are the banners above the grid (HomeAlerts).
+	Alerts []string
 }
 
 func (h *Handler) loadWidgets(ctx context.Context, p domain.Principal, ws []LayoutWidget) []widgetView {
@@ -545,8 +632,16 @@ func (h *Handler) homePage(w http.ResponseWriter, r *http.Request, p domain.Prin
 	}
 	picker, _ := h.Svc.Widgets(ctx, p)
 	limit := h.Svc.LayoutLimit(ctx)
-	v := homeView{Widgets: h.loadWidgets(ctx, p, ws), Layouts: ls, Options: opts, Picker: picker, Limit: limit,
+	bar, err := h.bar(r, p, HomePage, "/")
+	if err != nil {
+		return "", "", nil, err
+	}
+	v := homeView{Bar: bar, Widgets: h.loadWidgets(ctx, p, ws), Layouts: ls, Options: opts, Picker: picker, Limit: limit,
 		CanSave: len(ls) < limit, Editing: r.URL.Query().Get("edit") == "1", ErrorMsg: r.URL.Query().Get("error")}
+	if h.Svc.d.HomeAlerts != nil {
+		// A banner that can't be read is left off; the home screen still draws.
+		v.Alerts, _ = h.Svc.d.HomeAlerts(ctx, p)
+	}
 	return "home.html", "Home", v, nil
 }
 
@@ -564,88 +659,150 @@ func formWidgets(r *http.Request) ([]LayoutWidget, error) {
 	return ws, nil
 }
 
+// The saved layout forms serve home (/home/...) and every other page (/pages/{page}/...)
+// with the same handlers; a page's forms carry back, the page path to return to.
+
+func noun(page string) string {
+	if page == HomePage {
+		return "layout"
+	}
+	return "setup"
+}
+
 func (h *Handler) saveLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
+	page := pageFromPath(r)
+	back := backFor(r, page)
 	ws, err := formWidgets(r)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
 	if ws == nil {
-		if ws, err = h.Svc.Working(r.Context(), p); err != nil {
-			return "/", "", err
+		if ws, err = h.Svc.WorkingOn(r.Context(), p, page); err != nil {
+			return back, "", err
 		}
 	}
-	l, err := h.Svc.SaveLayout(r.Context(), p, r.FormValue("name"), ws)
+	l, err := h.Svc.SaveLayoutOn(r.Context(), p, page, r.FormValue("name"), ws)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
 	if r.FormValue("default") == "on" {
 		if _, err := h.Svc.SetDefaultLayout(r.Context(), p, l.ID); err != nil {
-			return "/", "", err
+			return back, "", err
 		}
 	}
-	return "/", "Saved layout " + l.Name + ".", nil
+	return back, "Saved " + noun(page) + " " + l.Name + ".", nil
+}
+
+// ownLayout is a saved layout of the form's page, or not_found.
+func (h *Handler) ownLayout(r *http.Request, p domain.Principal, page string) (Layout, error) {
+	l, err := h.Svc.Layout(r.Context(), p, domain.ID(r.PathValue("layout_id")))
+	if err != nil {
+		return Layout{}, err
+	}
+	if l.Page != page {
+		return Layout{}, domain.NotFound("layout")
+	}
+	return l, nil
 }
 
 func (h *Handler) applyLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
-	l, err := h.Svc.ApplyLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")))
+	page := pageFromPath(r)
+	back := backFor(r, page)
+	l, err := h.Svc.ApplyLayoutOn(r.Context(), p, page, domain.ID(r.PathValue("layout_id")))
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
-	return "/", "Restored " + l.Name + ".", nil
+	if page != HomePage && l.ID != RoleOptionID {
+		return back, "Opened " + l.Name + ".", nil
+	}
+	return back, "Restored " + l.Name + ".", nil
 }
 
 func (h *Handler) defaultLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
+	page := pageFromPath(r)
+	back := backFor(r, page)
+	if _, err := h.ownLayout(r, p, page); err != nil {
+		return back, "", err
+	}
 	l, err := h.Svc.SetDefaultLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")))
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
-	return "/", l.Name + " is your default layout.", nil
+	if page != HomePage {
+		// Off home the default setup is the one the page opens with, so choosing it
+		// opens it now as well.
+		if _, err := h.Svc.ApplyLayoutOn(r.Context(), p, page, l.ID); err != nil {
+			return back, "", err
+		}
+		return back, l.Name + " is your default setup and is open now.", nil
+	}
+	return back, l.Name + " is your default " + noun(page) + ".", nil
 }
 
 func (h *Handler) renameLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
+	page := pageFromPath(r)
+	back := backFor(r, page)
+	if _, err := h.ownLayout(r, p, page); err != nil {
+		return back, "", err
+	}
 	name := r.FormValue("name")
 	l, err := h.Svc.UpdateLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")), &name, nil)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
-	return "/", "Renamed to " + l.Name + ".", nil
+	return back, "Renamed to " + l.Name + ".", nil
 }
 
 func (h *Handler) overwriteLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
-	ws, err := h.Svc.Working(r.Context(), p)
+	page := pageFromPath(r)
+	back := backFor(r, page)
+	if _, err := h.ownLayout(r, p, page); err != nil {
+		return back, "", err
+	}
+	ws, err := h.Svc.WorkingOn(r.Context(), p, page)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
 	l, err := h.Svc.UpdateLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")), nil, &ws)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
-	return "/", "Overwrote " + l.Name + " with the current layout.", nil
+	return back, "Overwrote " + l.Name + " with the current " + noun(page) + ".", nil
 }
 
 func (h *Handler) deleteLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
-	if err := h.Svc.DeleteLayout(r.Context(), p, domain.ID(r.PathValue("layout_id"))); err != nil {
-		return "/", "", err
+	page := pageFromPath(r)
+	back := backFor(r, page)
+	if _, err := h.ownLayout(r, p, page); err != nil {
+		return back, "", err
 	}
-	return "/", "Deleted the saved layout.", nil
+	if err := h.Svc.DeleteLayout(r.Context(), p, domain.ID(r.PathValue("layout_id"))); err != nil {
+		return back, "", err
+	}
+	return back, "Deleted the saved " + noun(page) + ".", nil
 }
 
-// resetPost applies the chosen reset option; with no saved layouts it goes straight to
-// the role default.
+// resetPost applies the chosen option (the setup picker posts here too); with no
+// choice it applies the first option, the standard layout when nothing is saved.
 func (h *Handler) resetPost(r *http.Request, p domain.Principal) (string, string, error) {
+	page := pageFromPath(r)
+	back := backFor(r, page)
 	id := domain.ID(r.FormValue("layout_id"))
 	if id.IsZero() {
-		opts, err := h.Svc.ResetOptions(r.Context(), p)
+		opts, err := h.Svc.ResetOptionsOn(r.Context(), p, page)
 		if err != nil {
-			return "/", "", err
+			return back, "", err
 		}
 		id = opts[0].ID
 	}
-	l, err := h.Svc.ApplyLayout(r.Context(), p, id)
+	l, err := h.Svc.ApplyLayoutOn(r.Context(), p, page, id)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
-	return "/", "Restored " + l.Name + ".", nil
+	if page != HomePage {
+		return back, "Opened " + l.Name + ".", nil
+	}
+	return back, "Restored " + l.Name + ".", nil
 }
 
 func (h *Handler) addWidgetPost(r *http.Request, p domain.Principal) (string, string, error) {
@@ -762,11 +919,12 @@ func (h *Handler) timersPage(w http.ResponseWriter, r *http.Request, p domain.Pr
 // --- My settings and profile ---
 
 type meView struct {
-	Settings MeSettings
-	Prefs    []NotificationPref
-	Labels   map[string]string
-	FirmIdle int
-	Error    string
+	Settings  MeSettings
+	Reminders ReminderSource
+	Prefs     []NotificationPref
+	Labels    map[string]string
+	FirmIdle  int
+	Error     string
 }
 
 func (h *Handler) meSettingsPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
@@ -782,7 +940,16 @@ func (h *Handler) meSettingsPage(w http.ResponseWriter, r *http.Request, p domai
 	for _, k := range NotificationKinds {
 		labels[k.Kind] = k.Label
 	}
-	return "me_settings.html", "My settings", meView{Settings: m, Prefs: prefs, Labels: labels, FirmIdle: h.Svc.FirmIdleSeconds(r.Context()) / 60, Error: r.URL.Query().Get("error")}, nil
+	for _, row := range prefs {
+		if row.Label != "" {
+			labels[row.Kind] = row.Label
+		}
+	}
+	rem, err := h.Svc.Reminders(r.Context(), p)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return "me_settings.html", "My settings", meView{Settings: m, Reminders: rem, Prefs: prefs, Labels: labels, FirmIdle: h.Svc.FirmIdleSeconds(r.Context()) / 60, Error: r.URL.Query().Get("error")}, nil
 }
 
 func dayList(s string) (*[]int, error) {
@@ -810,6 +977,19 @@ func (h *Handler) meSettingsPost(r *http.Request, p domain.Principal) (string, s
 	if in.DeadlineReminderDays, err = dayList(r.FormValue("deadline_reminders")); err != nil {
 		return "/me/settings", "", err
 	}
+	// The boxes start at the firm's days for someone who follows the firm. Days
+	// that match the firm's keep (or go back to) following it, so a later firm
+	// change still reaches this person.
+	rem, err := h.Svc.Reminders(r.Context(), p)
+	if err != nil {
+		return "/me/settings", "", err
+	}
+	if sameDays(*in.EventReminderDays, rem.FirmEventDays) {
+		in.EventReminderDays, in.EventFollowFirm = nil, true
+	}
+	if sameDays(*in.DeadlineReminderDays, rem.FirmDeadlineDays) {
+		in.DeadlineReminderDays, in.DeadlineFollowFirm = nil, true
+	}
 	tz, mode, size := r.FormValue("time_zone"), r.FormValue("mode"), r.FormValue("text_size")
 	in.TimeZone, in.Mode, in.TextSize = &tz, &mode, &size
 	if mins := r.FormValue("idle_minutes"); mins != "" {
@@ -827,20 +1007,17 @@ func (h *Handler) meSettingsPost(r *http.Request, p domain.Principal) (string, s
 }
 
 func (h *Handler) notifyPrefsPost(r *http.Request, p domain.Principal) (string, string, error) {
-	var rows []NotificationPref
-	for _, k := range NotificationKinds {
-		rows = append(rows, NotificationPref{Kind: k.Kind, InApp: r.FormValue(k.Kind+".in_app") == "on", Email: r.FormValue(k.Kind+".email") == "on"})
-	}
 	current, err := h.Svc.NotificationPrefs(r.Context(), p)
 	if err != nil {
 		return "/me/settings", "", err
 	}
-	for i := range rows {
-		for _, c := range current {
-			if c.Kind == rows[i].Kind && c.EmailRequired {
-				rows[i].Email = true // a disabled checkbox posts nothing
-			}
+	var rows []NotificationPref
+	for _, c := range current {
+		row := NotificationPref{Kind: c.Kind, InApp: r.FormValue(c.Kind+".in_app") == "on", Email: r.FormValue(c.Kind+".email") == "on"}
+		if c.EmailRequired {
+			row.Email = true // a disabled checkbox posts nothing
 		}
+		rows = append(rows, row)
 	}
 	if _, err := h.Svc.PutNotificationPrefs(r.Context(), p, rows); err != nil {
 		return "/me/settings", "", err
@@ -870,7 +1047,7 @@ func (h *Handler) problemPost(r *http.Request, p domain.Principal) (string, stri
 		return page, "", err
 	}
 	if mailErr != nil {
-		return page, "Thanks. Your report was saved; the email to the admins could not be sent yet.", nil
+		return page, "Your report is saved on Administrative > System, but the email to the admins didn't go out. Tell an admin to look there.", nil
 	}
 	return page, "Thanks. Your report was saved and sent to the firm's admins.", nil
 }
@@ -973,12 +1150,59 @@ func (h *Handler) topicPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 // adminTabs is the PRD 8.7 tab order. Settings tabs match the registry's tab ids.
 var adminTabs = []struct{ ID, Label string }{
 	{settings.TabFirm, "Firm profile"}, {tabUsers, "Users and roles"}, {settings.TabSecurity, "Security"},
-	{settings.TabPractice, "Practice"}, {settings.TabBilling, "Time and billing"}, {settings.TabTrust, "Trust"},
+	{settings.TabPractice, "Practice"}, {settings.TabBilling, "Time and billing"}, {settings.TabPayments, "Payments"}, {settings.TabTrust, "Trust"},
 	{settings.TabCalendar, "Calendar"}, {settings.TabFiles, "Files and storage"}, {settings.TabEditor, "Document editor"},
 	{settings.TabDocTender, "Doc Tender"}, {settings.TabHome, "Home screen"}, {settings.TabSearch, "Lists and search"},
 	{settings.TabMail, "Notifications and mail"}, {settings.TabAppearance, "Appearance"}, {settings.TabAI, "AI and inference"},
 	{"help", "Help"}, {settings.TabModules, "Modules and marketplace"}, {settings.TabUpdates, "Updates"},
-	{settings.TabBackups, "Backups and logs"}, {settings.TabAPI, "Agents and API"}, {"system", "System"},
+	{settings.TabBackups, "Backups and logs"}, {settings.TabAPI, "Agents and API"},
+	{settings.TabMigration, "Migration import"}, {"system", "System"},
+}
+
+// adminTabGroup is one headed group of tabs in the admin page's left-hand list.
+type adminTabGroup struct {
+	Label string
+	Tabs  []struct{ ID, Label string }
+}
+
+// adminGroupOrder places each tab under a sidebar heading. A tab missing here lands in
+// System, so a new tab is never left out of the list.
+var adminGroupOrder = []struct {
+	Label string
+	IDs   []string
+}{
+	{"Firm", []string{settings.TabFirm, tabUsers, settings.TabSecurity}},
+	{"Practice", []string{settings.TabPractice, settings.TabCalendar, settings.TabTrust, settings.TabBilling, settings.TabPayments}},
+	{"Documents", []string{settings.TabFiles, settings.TabEditor, settings.TabDocTender}},
+	{"Look and screens", []string{settings.TabHome, settings.TabAppearance, settings.TabSearch, "help"}},
+	{"System", []string{settings.TabMail, settings.TabAI, settings.TabModules, settings.TabUpdates, settings.TabBackups, settings.TabAPI, settings.TabMigration, "system"}},
+}
+
+// adminTabGroups returns the sidebar groups; every tab in adminTabs appears once.
+func adminTabGroups() []adminTabGroup {
+	byID := map[string]struct{ ID, Label string }{}
+	for _, t := range adminTabs {
+		byID[t.ID] = t
+	}
+	placed := map[string]bool{}
+	out := make([]adminTabGroup, 0, len(adminGroupOrder))
+	for _, g := range adminGroupOrder {
+		grp := adminTabGroup{Label: g.Label}
+		for _, id := range g.IDs {
+			if t, ok := byID[id]; ok && !placed[id] {
+				grp.Tabs = append(grp.Tabs, t)
+				placed[id] = true
+			}
+		}
+		out = append(out, grp)
+	}
+	last := &out[len(out)-1]
+	for _, t := range adminTabs {
+		if !placed[t.ID] {
+			last.Tabs = append(last.Tabs, t)
+		}
+	}
+	return out
 }
 
 // AdminTabIDs lists every admin tab id, for the guide coverage check.
@@ -999,9 +1223,70 @@ func tabLabel(id string) string {
 	return id
 }
 
+type PaymentProcessorChoice struct{ ID, Label string }
+
+// withStoredProcessor keeps the stored processor in the dropdown when it is no
+// longer offered (its module was disabled or lost payments:write). Without it the
+// browser would post the first choice, and saving any other field on the tab would
+// quietly move the firm to that processor.
+func withStoredProcessor(choices []PaymentProcessorChoice, stored string) []PaymentProcessorChoice {
+	if stored == "" {
+		return choices
+	}
+	for _, c := range choices {
+		if c.ID == stored {
+			return choices
+		}
+	}
+	return append([]PaymentProcessorChoice{{ID: stored, Label: stored + " (not enabled)"}}, choices...)
+}
+
 type settingRow struct {
+	ProcessorChoices []PaymentProcessorChoice
 	settings.Entry
-	Changed bool
+	Changed        bool
+	Plain          string
+	DefaultPlain   string
+	ValuePlain     string
+	CustomPatterns bool
+	Amount         string // the number in an amount-and-unit field
+	Unit           string
+	Lines          string
+	Notify         []settings.NotifyRow
+	Colors         []settings.ColorRow
+	NamingSample   string
+	ReadOnlyPlain  bool
+	AdvancedHelp   string
+	Money          string // dollar amount shown after the $ sign
+	Error          string // why the last Save refused this field
+	Shown          string // stored value the form was drawn from; Save writes only what differs from it
+	// OffChoice labels a choice list whose stored value is none of its choices (a blank
+	// saved by a direct database edit). The list shows that label, selected, and posts
+	// the stored value, so a Save of another field on the tab leaves it as it is.
+	OffChoice string
+	// GroupHead heads the first setting of a group inside the tab (CORE-46), with the
+	// page that group's settings work with, if any.
+	GroupHead string
+	GroupLink groupLink
+}
+
+// groupLink is the page a settings group works with.
+type groupLink struct{ Href, Text, Label string }
+
+// groupLinks names the page each settings group works with.
+var groupLinks = map[string]groupLink{
+	settings.GroupConnectedCalendars: {"/calendar/connected", "Accounts and the calendars each person uses are set on their own page.", "Open Connected calendars"},
+}
+
+// headGroups marks the first row of each settings group, so the page heads the group.
+func headGroups(rows []settingRow) {
+	prev := ""
+	for i := range rows {
+		if g := rows[i].Group; g != "" && g != prev {
+			rows[i].GroupHead, rows[i].GroupLink = g, groupLinks[g]
+		}
+		prev = rows[i].Group
+	}
 }
 
 type roleLayoutView struct {
@@ -1012,27 +1297,44 @@ type roleLayoutView struct {
 }
 
 type adminView struct {
-	Tabs       []struct{ ID, Label string }
-	Tab        string
-	Settings   []settingRow
-	Error      string
-	Appearance Appearance
-	Presets    []Preset
-	Fonts      []string
-	Roles      []roleLayoutView
-	Help       []helpSectionView
-	Users      []UserRow
-	Roles5     []domain.Role
-	Tokens     []TokenRow
-	Scopes     []ScopeInfo
-	Issued     *IssuedView
-	Owners     []domain.User
-	Seats      Seats
-	Problems   []ProblemReport
-	Audit      []AuditRow
-	HelpPath   string
-	Modules    any
-	AICalls    any
+	DemoUnavailable  string
+	Tabs             []struct{ ID, Label string }
+	TabGroups        []adminTabGroup
+	Tab              string
+	LawPayWebhookURL string
+	Settings         []settingRow
+	Advanced         []settingRow
+	AdvancedOpen     bool
+	Error            string
+	Appearance       Appearance
+	Presets          []Preset
+	Fonts            []string
+	Roles            []roleLayoutView
+	Help             []helpSectionView
+	Users            []UserRow
+	Roles5           []domain.Role
+	Tokens           []TokenRow
+	Scopes           []ScopeInfo
+	Issued           *IssuedView
+	Owners           []domain.User
+	Seats            Seats
+	Problems         []ProblemReport
+	Audit            []AuditRow
+	HelpPath         string
+	Modules          any
+	AICalls          any
+	// BackupsTab and UpdatesTab are the Backups and Updates tabs' panels (BackupsAdmin).
+	BackupsTab       *BackupsPanel
+	UpdatesTab       *UpdatesPanel
+	MigrationPreview []MigrationPreviewRow
+	MigrationNotice  string
+	// MigrationMatters feeds the Opening invoices matter picker. MigrationHasMatters is
+	// false when matters can't be listed, and the form takes a typed matter id.
+	MigrationMatters    practice.MatterList
+	MigrationHasMatters bool
+	// Layout is the viewer's arrangement of this tab's panels (admin_layout.go).
+	Layout pagelayout.Arrangement
+	csrf   string
 }
 
 func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
@@ -1050,23 +1352,82 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	if !known {
 		tab = adminTabs[0].ID
 	}
-	v := adminView{Tabs: adminTabs, Tab: tab, Error: r.URL.Query().Get("error")}
+	v := adminView{Tabs: adminTabs, TabGroups: adminTabGroups(), Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
+	if demo.Enabled {
+		switch tab {
+		case settings.TabAI, settings.TabUpdates, settings.TabBackups:
+			v.DemoUnavailable = demo.Unavailable
+		case settings.TabModules:
+			v.DemoUnavailable = demo.ModulesBrowseOnly
+		}
+	}
+	if tab == settings.TabPayments {
+		w.Header().Set("Cache-Control", "no-store")
+		token, err := h.Svc.d.Settings.Get(ctx, "lawpay.webhook_token")
+		if err != nil {
+			return "", "", nil, err
+		}
+		if token != "" {
+			scheme := "http"
+			if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+				scheme = "https"
+			}
+			v.LawPayWebhookURL = scheme + "://" + r.Host + "/hooks/lawpay?" + url.Values{"token": {token}}.Encode()
+		}
+	}
 	entries, err := h.Svc.d.Settings.List(ctx)
 	if err != nil {
 		return "", "", nil, err
 	}
+	byKey := map[string]settings.Entry{}
 	for _, e := range entries {
-		if e.Tab == tab {
-			v.Settings = append(v.Settings, settingRow{Entry: e, Changed: e.Overridden && e.Value != e.Default})
-		}
+		byKey[e.Key] = e
 	}
-	switch tab {
-	case settings.TabAppearance:
+	presetColors := map[string]string{}
+	if tab == settings.TabAppearance {
 		v.Appearance = h.Svc.appearance(ctx)
 		v.Presets = Presets
 		for _, f := range Fonts {
 			v.Fonts = append(v.Fonts, f.Name)
 		}
+		pr, ok := presetByID(v.Appearance.Preset)
+		if !ok {
+			pr = Presets[0]
+		}
+		presetColors = map[string]string{
+			"staff_sidebar": pr.Sidebar, "staff_header": pr.Header, "staff_page": pr.Page,
+			"staff_accent": pr.Accent, "client_header": pr.Header,
+		}
+	}
+	for _, e := range entries {
+		if e.Tab != tab {
+			continue
+		}
+		row := buildSettingRow(e, byKey, presetColors)
+		if e.Key == "payments.processor" && h.PaymentProcessors != nil {
+			var err error
+			row.ProcessorChoices, err = h.PaymentProcessors(ctx)
+			if err != nil {
+				return "", "", nil, err
+			}
+			row.ProcessorChoices = withStoredProcessor(row.ProcessorChoices, e.Value)
+		}
+		if settings.AdvancedOnly(e.Definition) || settings.HasAdvancedJSON(e.Definition) {
+			adv := row
+			if settings.HasAdvancedJSON(e.Definition) {
+				adv.ReadOnlyPlain = false
+				adv.AdvancedHelp = advancedHelp(e.Key)
+				v.Settings = append(v.Settings, row) // plain read-only summary in the main table
+			}
+			v.Advanced = append(v.Advanced, adv)
+			continue
+		}
+		v.Settings = append(v.Settings, row)
+	}
+	headGroups(v.Settings)
+	switch tab {
+	case settings.TabAppearance:
+		// appearance fields filled above
 	case settings.TabHome:
 		titles := map[string]string{}
 		for _, d := range h.Svc.d.Catalog.For(domain.Principal{Roles: allStaff}) {
@@ -1085,7 +1446,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			return "", "", nil, err
 		}
 	case settings.TabAI:
-		if h.AICalls != nil {
+		if h.AICalls != nil && !demo.Enabled {
 			if v.AICalls, err = h.AICalls(r, p); err != nil {
 				return "", "", nil, err
 			}
@@ -1094,6 +1455,36 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 		if h.Modules != nil {
 			if v.Modules, err = h.Modules.Panel(r, p); err != nil {
 				return "", "", nil, err
+			}
+		}
+	case settings.TabBackups:
+		if h.Backups != nil && !demo.Enabled {
+			if v.BackupsTab, err = h.Backups.Backups(r, p); err != nil {
+				return "", "", nil, err
+			}
+		}
+	case settings.TabUpdates:
+		if h.Backups != nil && !demo.Enabled {
+			if v.UpdatesTab, err = h.Backups.Updates(r, p); err != nil {
+				return "", "", nil, err
+			}
+		}
+	case settings.TabMigration:
+		if h.Migration != nil {
+			panel, perr := h.Migration.Panel(r, p)
+			if perr != nil {
+				return "", "", nil, perr
+			}
+			if mp, ok := panel.(map[string]any); ok {
+				if notice, _ := mp["notice"].(string); notice != "" {
+					v.MigrationNotice = notice
+				}
+				if rows, ok := mp["preview"].([]MigrationPreviewRow); ok {
+					v.MigrationPreview = rows
+				}
+				if rows, ok := mp["matters"].(practice.MatterList); ok {
+					v.MigrationMatters, v.MigrationHasMatters = rows, true
+				}
 			}
 		}
 	case settings.TabAPI:
@@ -1133,6 +1524,9 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			}
 		}
 	}
+	if err := h.arrangeAdminTab(r, p, &v); err != nil {
+		return "", "", nil, err
+	}
 	return "admin.html", "Administrative · " + tabLabel(tab), v, nil
 }
 
@@ -1146,7 +1540,7 @@ func adminBack(r *http.Request) string {
 	return "/admin"
 }
 
-func settingErr(err error) error {
+func settingErr(key string, err error) error {
 	var api *domain.APIError
 	if errors.As(err, &api) {
 		return err
@@ -1156,10 +1550,8 @@ func settingErr(err error) error {
 		return domain.Forbidden(domain.ReasonRole)
 	case errors.Is(err, settings.ErrUnknown):
 		return domain.NotFound("setting")
-	case errors.Is(err, settings.ErrReadOnly):
-		return domain.Invalid("value", "this setting is read only")
-	case errors.Is(err, settings.ErrInvalid):
-		return domain.Invalid("value", strings.TrimPrefix(err.Error(), "settings: "))
+	case errors.Is(err, settings.ErrReadOnly), errors.Is(err, settings.ErrInvalid):
+		return domain.Invalid("value", settings.UIError(key, err))
 	}
 	return err
 }
@@ -1171,14 +1563,24 @@ func (h *Handler) settingPost(r *http.Request, p domain.Principal) (string, stri
 	}
 	key := r.PathValue("setting_key")
 	value := r.FormValue("value")
-	if r.FormValue("kind") == settings.KindBool && value == "" {
+	if plain := r.FormValue("plain"); plain != "" && plain != settings.PlainRaw && plain != settings.PlainAdvancedOnly {
+		def, ok := definitionOf(key)
+		if !ok {
+			return back, "", settingErr(key, settings.ErrUnknown)
+		}
+		parsed, err := formSettingValue(def, r.Form)
+		if err != nil {
+			return back, "", settingErr(key, err)
+		}
+		value = parsed
+	} else if r.FormValue("kind") == settings.KindBool && value == "" {
 		value = "false"
 	}
 	ch, err := h.Svc.d.Settings.Set(r.Context(), key, value, p)
 	if err != nil {
-		return back, "", settingErr(err)
+		return back, "", settingErr(key, err)
 	}
-	return back, fmt.Sprintf("Saved %s: %s → %s.", key, ch.Old, ch.New), nil
+	return back, savedNotice([]settings.Change{ch}), nil
 }
 
 func (h *Handler) settingResetPost(r *http.Request, p domain.Principal) (string, string, error) {
@@ -1188,9 +1590,9 @@ func (h *Handler) settingResetPost(r *http.Request, p domain.Principal) (string,
 	}
 	key := r.PathValue("setting_key")
 	if _, err := h.Svc.d.Settings.Reset(r.Context(), key, p); err != nil {
-		return back, "", settingErr(err)
+		return back, "", settingErr(key, err)
 	}
-	return back, "Reset " + key + " to its default.", nil
+	return back, "Reset " + settings.MessageLabel(key) + " to its default.", nil
 }
 
 func (h *Handler) appearancePost(r *http.Request, p domain.Principal) (string, string, error) {

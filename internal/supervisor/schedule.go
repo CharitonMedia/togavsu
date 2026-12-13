@@ -3,14 +3,15 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
 )
 
 // Schedule decides when the nightly backup, update check, and monthly
-// test-restore are due. Defaults match the PRD: backup at 01:00, updates
-// from 02:00 to 04:00, test-restore on the 1st, firm zone until the settings
-// registry is reachable.
+// test-restore are due. Times of day are in Location, the firm's time zone
+// from the admin page. Defaults match the PRD: backup at 01:00, updates from
+// 02:00 to 04:00, test-restore on the 1st.
 type Schedule struct {
 	Location       *time.Location
 	BackupAt       time.Duration
@@ -183,6 +184,45 @@ type Scheduler struct {
 	Ops      *Operations
 	Schedule Schedule
 	Paused   bool
+	// Settings, when set, is read at the start of every tick and replaces
+	// Schedule and Paused. It returns usable values even with an error.
+	Settings func(context.Context) (ScheduleSettings, error)
+	// Log, when set, records when the settings read starts or stops failing.
+	Log *slog.Logger
+
+	cur         ScheduleSettings
+	readFailing bool
+}
+
+// Current is the schedule settings the last tick used.
+func (s *Scheduler) Current() ScheduleSettings {
+	cur := s.cur
+	cur.Schedule = s.Schedule
+	cur.Paused = s.Paused
+	return cur
+}
+
+// refresh rereads the admin page settings. A failed read keeps the values
+// Settings returns with it: the last good read, or the environment defaults.
+func (s *Scheduler) refresh(ctx context.Context) {
+	if s.Settings == nil {
+		return
+	}
+	cur, err := s.Settings(ctx)
+	s.cur = cur
+	s.Schedule = cur.Schedule
+	s.Paused = cur.Paused
+	if s.Log == nil {
+		s.readFailing = err != nil
+		return
+	}
+	switch {
+	case err != nil && !s.readFailing:
+		s.Log.Warn("the schedule settings couldn't be read from the database, so the last values read are in use", "err", Scrub(err.Error()))
+	case err == nil && s.readFailing:
+		s.Log.Info("the schedule settings are being read from the database again")
+	}
+	s.readFailing = err != nil
 }
 
 // notAttempted errors mean the work did not start: another operation holds
@@ -204,7 +244,15 @@ func updatesUnconfigured(err error) bool {
 // task failures are recorded and notified, not returned.
 func (s *Scheduler) Tick(ctx context.Context, now time.Time) error {
 	ctx = Scheduled(ctx)
+	s.refresh(ctx)
 	o := s.Ops
+	if o != nil {
+		if err := refusePublicDemo(ctx, o.PublicDemo, true); errors.Is(err, ErrPublicDemo) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
 	if o == nil || o.Ledger == nil {
 		return errors.New("scheduler has no ledger")
 	}
@@ -218,7 +266,7 @@ func (s *Scheduler) Tick(ctx context.Context, now time.Time) error {
 		if _, err := o.CreateBackup(ctx, reasonNightly); err != nil && !notAttempted(err) {
 			s.failed(ctx, now, scheduledBackup, state.BackupFailures, err, true,
 				"Nightly backup failed",
-				"The nightly backup did not complete.")
+				"The nightly backup didn't finish.")
 		}
 	}
 	if due.Update {
@@ -227,7 +275,7 @@ func (s *Scheduler) Tick(ctx context.Context, now time.Time) error {
 		case err != nil && !notAttempted(err):
 			s.failed(ctx, now, scheduledUpdate, state.UpdateFailures, err, !updatesUnconfigured(err),
 				"Scheduled update check failed",
-				"The scheduled update check did not complete. The running version was left in place.")
+				"The scheduled update check didn't finish. The current version is still running.")
 		case err == nil && result.Status == "up_to_date":
 			// The updater writes no event for this result. Without one the
 			// check would rerun on every tick for the rest of the window.
@@ -267,7 +315,7 @@ func (s *Scheduler) failed(ctx context.Context, now time.Time, task string, prio
 	if !notify || attempt != 1 || o.Outbox == nil {
 		return
 	}
-	body := lead + " The supervisor will try again after " + retry.Format("2006-01-02 15:04 MST") +
-		", backing off after each failure. Later attempts today are recorded in the supervisor ledger and do not send more mail. Cause: " + msg
+	body := lead + " Togavsu tries again after " + retry.Format("2006-01-02 15:04 MST") +
+		" and waits longer after each failure. Retries today send no more email. Cause: " + msg
 	_ = o.Outbox.Notify(ctx, subject, body)
 }

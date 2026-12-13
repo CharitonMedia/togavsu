@@ -1,0 +1,55 @@
+{{template "subnav" .}}
+{{$b := .Bank}}
+{{with $b.Result}}
+<section class="card">
+<h2>Statement imported</h2>
+<p>{{$b.AccountLabel}}: {{.Import.FileName}}</p>
+<dl class="facts">
+  <dt>New bank lines</dt><dd>{{.Imported}}</dd>
+  <dt>Already imported, skipped</dt><dd>{{.AlreadyImported}}</dd>
+  {{if .LeftOut}}<dt>Rows with no amount, left out</dt><dd>{{.LeftOut}}</dd>{{end}}
+  <dt>Matched automatically</dt><dd>{{.AutoMatched}}</dd>
+  <dt>Lines with more than one possible entry</dt><dd>{{.NeedsPick}}</dd>
+  <dt>Suggested matches</dt><dd>{{.Suggestions}}</dd>
+  {{if .Import.StatementEndOn}}<dt>Statement end</dt><dd>{{.Import.StatementEndOn}}</dd>{{end}}
+  {{if .Import.StatementBalanceCents}}<dt>Statement balance</dt><dd>{{money (derefc .Import.StatementBalanceCents)}}</dd>{{end}}
+</dl>
+{{if .MappingSaved}}<p class="hint">The CSV columns you picked are saved for this account. Later CSV files use them without asking.</p>{{end}}
+<p><a href="/trust/bank/{{$b.Account.ID}}">Bank lines and matching</a> · <a href="/trust/bank/{{$b.Account.ID}}/worksheet{{if .Import.StatementEndOn}}?end={{.Import.StatementEndOn}}{{end}}">Worksheet</a> · <a href="/trust/bank">Bank statements</a></p>
+</section>
+{{else}}{{with $b.Preview}}
+<section class="card">
+<h2>Import {{$b.FileName}} to {{$b.AccountLabel}}</h2>
+<form method="post" action="/trust/bank/{{$b.Account.ID}}/import" class="grid">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="idempotency_key" value="{{$b.Key}}">
+  <input type="hidden" name="upload_id" value="{{$b.UploadID}}">
+  {{if .Proposal}}{{$p := .Proposal}}
+  <input type="hidden" name="mapping" value="1">
+  <p class="hint wide">This is the first CSV file for this account. Pick which column holds each value. Togavsu saves your choice for this account.</p>
+  <label>Date <select name="date" required><option value=""{{if not $b.Mapping.Date}} selected{{end}}>Pick a column</option>{{range $p.Headers}}<option{{if eq . $b.Mapping.Date}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Date format <select name="date_format" required><option value=""{{if not $b.Mapping.DateFormat}} selected{{end}}>Pick a format</option>{{range .DateFormats}}<option{{if eq . $b.Mapping.DateFormat}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Amount <select name="amount"><option value=""{{if not $b.Mapping.Amount}} selected{{end}}>None, the file has debit and credit columns</option>{{range $p.Headers}}<option{{if eq . $b.Mapping.Amount}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Debit or credit marker <select name="direction"><option value=""{{if not $b.Mapping.Direction}} selected{{end}}>None</option>{{range $p.Headers}}<option{{if eq . $b.Mapping.Direction}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Money out (debit) <select name="debit"><option value=""{{if not $b.Mapping.Debit}} selected{{end}}>None</option>{{range $p.Headers}}<option{{if eq . $b.Mapping.Debit}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Money in (credit) <select name="credit"><option value=""{{if not $b.Mapping.Credit}} selected{{end}}>None</option>{{range $p.Headers}}<option{{if eq . $b.Mapping.Credit}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Description <select name="description"><option value=""{{if not $b.Mapping.Description}} selected{{end}}>None</option>{{range $p.Headers}}<option{{if eq . $b.Mapping.Description}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Check number <select name="check_number"><option value=""{{if not $b.Mapping.CheckNumber}} selected{{end}}>None</option>{{range $p.Headers}}<option{{if eq . $b.Mapping.CheckNumber}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Bank reference <select name="reference"><option value=""{{if not $b.Mapping.Reference}} selected{{end}}>None</option>{{range $p.Headers}}<option{{if eq . $b.Mapping.Reference}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Column separator <input name="delimiter" maxlength="1" value="{{$b.Mapping.Delimiter}}" placeholder=","></label>
+  <label><input type="checkbox" name="no_header"{{if $b.Mapping.NoHeader}} checked{{end}}> The file has no header row</label>
+  <label><input type="checkbox" name="decimal_comma"{{if $b.Mapping.DecimalComma}} checked{{end}}> Amounts use a decimal comma, such as 1.500,00</label>
+  {{if $p.Sample}}<div class="table-wrap wide"><table><caption>First rows of the file</caption>
+  <thead><tr>{{range $p.Headers}}<th>{{.}}</th>{{end}}</tr></thead>
+  <tbody>{{range $p.Sample}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>{{end}}
+  {{else}}
+  <p class="hint wide">The file holds statements for more than one account. Pick the one for this trust account.</p>
+  <fieldset class="wide"><legend>Statement</legend>
+  {{range .Statements}}<label><input type="radio" name="statement" value="{{.Index}}" required{{if .MatchesAccount}} checked{{end}}> {{.Label}}, {{.Lines}} lines{{if .EndOn}}, ending {{.EndOn}}{{end}}</label>{{end}}
+  </fieldset>
+  {{end}}
+  <button type="submit">Import</button>
+</form>
+<p><a href="/trust/bank">Back to bank statements</a></p>
+</section>
+{{end}}{{end}}

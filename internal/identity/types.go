@@ -20,6 +20,8 @@ const (
 	purposeReauth   = "reauth"
 	cookieName      = "togavsu_session"
 	signInField     = "sign_in"
+	// passwordSkippedAction marks a purposeTOTP challenge issued after a skipped password check.
+	passwordSkippedAction = "password_skipped"
 )
 
 // LoginResult is the password or second-factor outcome. SessionToken is set only
@@ -48,6 +50,8 @@ type Enrollment struct {
 
 // Caller is an authenticated session or bearer token.
 type Caller struct {
+	// CSRFToken is derived only from a successfully authenticated browser session.
+	CSRFToken string
 	Principal domain.Principal
 	Scopes    []string
 }
@@ -57,7 +61,11 @@ type Presented struct {
 	SessionToken string
 	Bearer       string
 	CSRF         string
+	FrameModule  string // Set only for the /m/{id}/ cookie write path.
 	Write        bool
+	// Passive marks a read that is not user activity, such as a page polling for
+	// notices: a session must still be live, but its idle time does not slide.
+	Passive bool
 }
 
 // Cookie is the browser session cookie the HTTP layer sets.

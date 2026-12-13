@@ -13,7 +13,7 @@
   <p id="message" class="notice" role="alert" hidden></p>
   {{if eq .Mode "locked"}}
   <p class="notice locked" role="status"><strong>{{.HolderName}}</strong> is editing this file, since {{.HolderSince}}.
-    You can preview or download the current version. The lock frees when they close the editor, or 5 minutes after their editor stops renewing it.</p>
+    You can still download the current version, or preview it if it has a preview. The lock frees when they close the editor, or 5 minutes (the default) after their editor stops checking in.</p>
   {{end}}
   {{if eq .Mode "edit"}}
   <iframe id="frame" title="LawCraft editor" src="{{.FrameURL}}"></iframe>

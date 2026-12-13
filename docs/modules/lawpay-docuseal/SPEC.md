@@ -1,10 +1,18 @@
 # Module spec: lawpay-docuseal
 
-Module id `lawpay-docuseal`. Schema `mod_lawpay_docuseal`. Core PRD section 9.8, item 8. Every decision is made here, so the build runs from this spec with no pauses.
+Module id `lawpay-docuseal`. Schema `mod_lawpay_docuseal`. Core PRD section 9.8, item 8. The current LawPay decision below supersedes the earlier module plan.
 
 **Where this module builds (Nov 14, 2026).** This module builds in its own repository, CharitonMedia/togavsu-lawpay-docuseal (modules PRD section 2), not in the core repository. Read each path below under `modules/lawpay-docuseal/` as the same path at that repository's root, `cmd/lawpay-docuseal/` as its `cmd/`, and `internal/modules/module_lawpay_docuseal_pg_test.go` as that repository's Postgres acceptance suite. The suite runs on `pkg/modulekit/coretest` from the public module kit (modules PRD section 5), whose counterparts of the harness names used below (`newEnv`, `e.rt.handlers`, `e.rt.last`, `approveAll`, `contextFor`, `moduleDB`) are listed in docs/modules/MODULE-KIT.md. Packaging and signing go through `pkg/modulekit`, never `internal/marketplace`. "Lane" below means this module's build in its repository. The repository's go.mod requires the core module for the kit and only dependencies the core's go.mod pins. The spec itself stays here, at docs/modules/lawpay-docuseal/SPEC.md.
 
-## 1. Purpose and scope
+## Current LawPay contract (Dec 3, 2026 owner decision)
+
+By Patrick's Dec 3, 2026 decision, LawPay card payments are in core: [core PRD section 8.23](../../../togavsu-core-prd.md#823-lawpay-card-payments) and [decision record](../../decisions/2026-12-03-lawpay-in-core.md). `lawpay-docuseal` keeps DocuSeal only. Admin > Payments selects built-in LawPay or an enabled payment processor module and holds the settings and defaults in core PRD section 8.7.
+
+The client portal opens the core pay dialog at `/portal/pay`, or calls core `POST /api/v1/portal/pay/init` and `POST /api/v1/portal/pay` with the client's selected matter and any named replenishment request. Direct invoice payment is refused with 422; portal payments are trust deposits, including replenishment requests, through core PRD section 8.23, and leave the invoice balance unchanged until staff apply trust. The intake module charges the consultation fee through the core operating charge and keeps its own conversion. Core owns the Hosted Fields card entry, trust deposit transaction, operating consultation charge and No-Go sequence in section 8.23. The webhook URL token and missed-charge email are the two additions Patrick approved on Dec 3, 2026 at 7:29 PM CT; the remaining LawPay flow stays as the PMS does it.
+
+**The LawPay parts of the old module plan below are superseded and are not to be built.** This covers its LawPay manifest entries, tables, settings, routes, adapters, tests and MOD-PAY criteria. In MOD-PAY-01 to 33, 48 and 52, the LawPay requirements are superseded; the DocuSeal portions of shared criteria 01 and 02 remain. DocuSeal criteria 34 to 47, 49 to 51 and 53 and all other DocuSeal text are unchanged. The old numbered material and ids are retained for cross-references and the separate DocuSeal specification. The generic non-LawPay processor API text in section 7 is unchanged.
+
+## 1. Purpose and scope (historical combined module plan)
 
 The module takes LawPay card and ACH payments into the firm's operating and trust accounts, issues full and partial refunds, and reconciles LawPay's records against the core's. It sends fee agreements for e-signature through DocuSeal and files the signed copy on the matter.
 
@@ -486,6 +494,8 @@ The module-core lane builds these from docs/modules/CORE-CHANGES.md. Each item n
 15. **C15 Client access read (CORE-14).** `client_access:read` and `GET /api/v1/client-access?contact_id=`, used only to check that the signer has active portal access before Send.
 
 ## 8. Behaviors and acceptance criteria
+
+Apply the Dec 3, 2026 supersession above: do not build the LawPay criteria. Keep the DocuSeal criteria unchanged.
 
 Each criterion runs against Postgres and the fake adapters with synthetic records.
 

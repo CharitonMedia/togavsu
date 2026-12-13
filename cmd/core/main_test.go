@@ -67,3 +67,21 @@ func TestServeRefusesSuperuserURL(t *testing.T) {
 		t.Fatalf("stderr %q", errb.String())
 	}
 }
+
+func TestMigrateReport(t *testing.T) {
+	for _, tc := range []struct {
+		applied    []int
+		renumbered bool
+		want       string
+	}{
+		{nil, false, "migrated=false\nmigrate-report=done\n"},
+		{[]int{3000, 3001}, false, "migrated=true\napplied=3000,3001\nmigrate-report=done\n"},
+		{[]int{3000}, true, "migrated=true\napplied=3000\nrenumbered=true\nmigrate-report=done\n"},
+		// Only the ledger changed: the database still differs from before the run.
+		{nil, true, "migrated=true\nrenumbered=true\nmigrate-report=done\n"},
+	} {
+		if got := migrateReport(tc.applied, tc.renumbered); got != tc.want {
+			t.Fatalf("migrateReport(%v, %t) = %q", tc.applied, tc.renumbered, got)
+		}
+	}
+}

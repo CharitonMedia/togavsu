@@ -11,12 +11,14 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/demo"
 )
 
 // Client errors. A caller maps them to API errors; none of them means a module is unsafe.
 var (
 	// ErrNotConfigured: modules.marketplace_address is not an https URL (or http on a
-	// loopback host).
+	// loopback host or the compose service name togavsu-marketplace).
 	ErrNotConfigured = errors.New("marketplace address is not configured")
 	// ErrUnavailable: the marketplace could not be reached or answered with nonsense.
 	ErrUnavailable = errors.New("unavailable")
@@ -27,6 +29,11 @@ var (
 	ErrYanked = errors.New("yanked")
 )
 
+// ComposeMarketplaceHost is the Docker Compose service name for a marketplace that runs
+// beside Togavsu. Plain http to this host is allowed for listings and packages; it does
+// not confer trust of marketplace-published keys (see TrustsMarketplaceKeys).
+const ComposeMarketplaceHost = "togavsu-marketplace"
+
 // Client reads the marketplace's read API. Address is called on every request so a
 // change to modules.marketplace_address applies on the next one, with no restart.
 type Client struct {
@@ -35,7 +42,8 @@ type Client struct {
 }
 
 // BaseURL validates addr. The marketplace is reached over https; plain http is allowed
-// only on a loopback host (a firm testing a local marketplace).
+// on a loopback host (a firm testing a local marketplace) and on the compose service
+// name togavsu-marketplace. Every other host needs https.
 func BaseURL(addr string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(addr))
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -44,8 +52,7 @@ func BaseURL(addr string) (*url.URL, error) {
 	switch u.Scheme {
 	case "https":
 	case "http":
-		ip := net.ParseIP(u.Hostname())
-		if u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		if !httpHostAllowed(u.Hostname()) {
 			return nil, ErrNotConfigured
 		}
 	default:
@@ -55,11 +62,50 @@ func BaseURL(addr string) (*url.URL, error) {
 	return u, nil
 }
 
+// httpHostAllowed reports whether plain http may reach host.
+//
+// ponytail: ceiling: plain http only for loopback and togavsu-marketplace; a name on
+// the firm's Docker network can still be answered by something else, so that name
+// confers reach but not key trust (see TrustsMarketplaceKeys). Upgrade path: require
+// https for every non-loopback marketplace. trigger: any marketplace reached across a
+// network the firm does not control.
+func httpHostAllowed(host string) bool {
+	if host == "localhost" || host == ComposeMarketplaceHost {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// TrustsMarketplaceKeys reports whether marketplace-published signing keys may be
+// fetched and used to verify installs for addr. Only plain http to togavsu-marketplace
+// loses that trust (only trusted local keys verify there). Every other address keeps
+// today's behavior: https and loopback fetch and trust keys, and an empty, placeholder
+// or refused address keeps and trusts the last cached keys.
+//
+// ponytail: ceiling: over http://togavsu-marketplace listings, packages and alerts are
+// unauthenticated and marketplace-published keys are never fetched or trusted (only
+// trusted local keys verify an install). Upgrade path: require https (and key trust)
+// for every non-loopback marketplace. trigger: any marketplace reached across a
+// network the firm does not control.
+func TrustsMarketplaceKeys(addr string) bool {
+	return !IsComposeMarketplaceHTTP(addr)
+}
+
+// IsComposeMarketplaceHTTP reports whether addr is plain http to togavsu-marketplace.
+func IsComposeMarketplaceHTTP(addr string) bool {
+	u, err := BaseURL(addr)
+	return err == nil && u.Scheme == "http" && u.Hostname() == ComposeMarketplaceHost
+}
+
 func (c *Client) do(ctx context.Context, path string, q url.Values, dst any) error {
 	return c.read(ctx, path, q, fixed.MaxResponseBytes, dst)
 }
 
 func (c *Client) read(ctx context.Context, path string, q url.Values, limit int64, dst any) error {
+	if demo.Enabled {
+		return errors.New(demo.Unavailable)
+	}
 	if c == nil || c.Address == nil {
 		return ErrNotConfigured
 	}
@@ -98,6 +144,10 @@ func (c *Client) read(ctx context.Context, path string, q url.Values, limit int6
 	case res.StatusCode == http.StatusNotFound:
 		return ErrNotFound
 	case res.StatusCode == http.StatusGone:
+		var problem Problem
+		if json.Unmarshal(body, &problem) == nil && problem.Code == "under_review" {
+			return &Error{Code: problem.Code, Message: clip(problem.Detail), Status: res.StatusCode}
+		}
 		return ErrYanked
 	default:
 		return fmt.Errorf("%w: marketplace answered %d", ErrUnavailable, res.StatusCode)
@@ -110,6 +160,9 @@ func (c *Client) read(ctx context.Context, path string, q url.Values, limit int6
 
 // Listings searches the marketplace. Pulled listings never come back.
 func (c *Client) Listings(ctx context.Context, query string) ([]Listing, error) {
+	if demo.Enabled {
+		return demoListings(query)
+	}
 	var out struct {
 		Data []Listing `json:"data"`
 	}
@@ -125,8 +178,15 @@ func (c *Client) Listings(ctx context.Context, query string) ([]Listing, error) 
 
 // Listing reads one listing, pulled or not, so a firm can still see why it was pulled.
 func (c *Client) Listing(ctx context.Context, id string) (Listing, error) {
+	if ReservedModuleID(id) {
+		return Listing{}, ErrReservedModuleID
+	}
 	if !ValidModuleID(id) {
 		return Listing{}, ErrNotFound
+	}
+	if demo.Enabled {
+		l, _, err := demoListing(id)
+		return l, err
 	}
 	var out Listing
 	if err := c.do(ctx, "/v1/listings/"+url.PathEscape(id), nil, &out); err != nil {
@@ -140,8 +200,18 @@ func (c *Client) Listing(ctx context.Context, id string) (Listing, error) {
 
 // Package reads one signed version. The caller must verify it before use.
 func (c *Client) Package(ctx context.Context, id, version string) (SignedPackage, error) {
+	if ReservedModuleID(id) {
+		return SignedPackage{}, ErrReservedModuleID
+	}
 	if !ValidModuleID(id) || !ValidVersion(version) {
 		return SignedPackage{}, ErrNotFound
+	}
+	if demo.Enabled {
+		_, sp, err := demoListing(id)
+		if err == nil && sp.Version != version {
+			err = ErrNotFound
+		}
+		return sp, err
 	}
 	var out SignedPackage
 	// The package travels as base64 inside JSON: four bytes per three, plus the manifest.
@@ -158,6 +228,9 @@ func (c *Client) Package(ctx context.Context, id, version string) (SignedPackage
 
 // Alerts lists flags and pulls on the given modules.
 func (c *Client) Alerts(ctx context.Context, moduleIDs []string, since time.Time) ([]Alert, error) {
+	if demo.Enabled {
+		return []Alert{}, nil // the demo catalog flags and pulls nothing
+	}
 	var all []Alert
 	for start := 0; start < len(moduleIDs); start += fixed.MaxQueryModuleIDs {
 		end := start + fixed.MaxQueryModuleIDs
@@ -184,6 +257,9 @@ func (c *Client) Alerts(ctx context.Context, moduleIDs []string, since time.Time
 
 // SigningKeys lists the verified author keys the marketplace publishes.
 func (c *Client) SigningKeys(ctx context.Context) ([]SigningKey, error) {
+	if demo.Enabled {
+		return []SigningKey{}, nil // the demo trusts only keys the core already trusts
+	}
 	var out struct {
 		Data []SigningKey `json:"data"`
 	}

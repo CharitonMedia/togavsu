@@ -2,8 +2,10 @@ package practice
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -52,6 +54,10 @@ func (s *Service) CreateConflict(ctx context.Context, p domain.Principal, in Con
 	if err != nil {
 		return domain.ConflictRecord{}, err
 	}
+	if p.Source == domain.SourceService && p.ModuleID != "" && p.UserID.IsZero() {
+		meta.CreatedBy = domain.ID(p.ModuleID)
+		in.Source = string(domain.SourceService)
+	}
 	row := domain.ConflictRecord{
 		Meta: meta, Name: name, Aliases: in.Aliases, DateOfBirth: in.DateOfBirth, Relationship: in.Relationship,
 		Scope: in.Scope, Reason: strings.TrimSpace(in.Reason), MatterID: in.MatterID, StartsOn: in.StartsOn,
@@ -77,14 +83,31 @@ func (s *Service) CreateConflict(ctx context.Context, p domain.Principal, in Con
 }
 
 // RunConflictCheck scores contacts, parties, and conflict records in the application.
-func (s *Service) RunConflictCheck(ctx context.Context, p domain.Principal, matter domain.ID) (_ ConflictRun, err error) {
+func (s *Service) RunConflictCheck(ctx context.Context, p domain.Principal, matter domain.ID, names ...string) (_ ConflictRun, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	if err := s.gateMatterShared(ctx, p, matter, domain.ActionRead, false); err != nil {
 		return ConflictRun{}, err
 	}
+	maxNames := s.intSetting(ctx, "practice.conflict_additional_names_max", domain.ConflictAdditionalNamesMax)
+	maxChars := s.intSetting(ctx, "practice.conflict_name_max_chars", domain.ConflictNameMaxChars)
+	if len(names) > maxNames {
+		return ConflictRun{}, domain.Invalid("names", fmt.Sprintf("at most %d additional names are allowed", maxNames))
+	}
 	parties := s.db.Parties(matter, domain.ID(""))
 	var probes []nameProbe
+	checkedNames := make([]string, 0, len(names))
+	for _, name := range names {
+		if !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxChars {
+			return ConflictRun{}, domain.Invalid("names", fmt.Sprintf("each additional name must contain at most %d characters", maxChars))
+		}
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return ConflictRun{}, domain.Invalid("names", "each additional name must be nonempty")
+		}
+		checkedNames = append(checkedNames, name)
+		probes = append(probes, nameProbe{name: name})
+	}
 	for _, party := range parties {
 		contact, err := s.db.Contact(ctx, party.ContactID)
 		if err != nil {
@@ -145,7 +168,10 @@ func (s *Service) RunConflictCheck(ctx context.Context, p domain.Principal, matt
 	if err != nil {
 		return ConflictRun{}, err
 	}
-	run := ConflictRun{ID: meta.ID, MatterID: matter, CreatedAt: meta.CreatedAt, CreatedBy: actorID(p)}
+	run := ConflictRun{ID: meta.ID, MatterID: matter, CreatedAt: meta.CreatedAt, CreatedBy: actorID(p), Names: checkedNames}
+	if p.Source == domain.SourceService && p.ModuleID != "" && p.UserID.IsZero() {
+		run.CreatedBy = domain.ID(p.ModuleID)
+	}
 	for _, hit := range best {
 		id, err := s.id()
 		if err != nil {
@@ -176,8 +202,6 @@ func (s *Service) RunConflictCheck(ctx context.Context, p domain.Principal, matt
 
 // DecideConflictOnCheck records a decision only when the hit belongs to that check.
 func (s *Service) DecideConflictOnCheck(ctx context.Context, p domain.Principal, checkID, hitID domain.ID, decision, reason string) (_ Hit, err error) {
-	ctx, done := s.unit(ctx)
-	defer func() { err = done(err) }()
 	run, _, ok := s.db.FindHit(hitID)
 	if !ok || run.ID != checkID {
 		return Hit{}, domain.NotFound("conflict hit")
@@ -186,7 +210,47 @@ func (s *Service) DecideConflictOnCheck(ctx context.Context, p domain.Principal,
 }
 
 // DecideConflict records an attorney decision. The reason is attorney-only.
-func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (_ Hit, err error) {
+func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (Hit, error) {
+	if decision == DecisionNoGo {
+		if !p.HasRole(domain.RoleAttorney) {
+			return Hit{}, domain.Forbidden("only an attorney may record No-Go")
+		}
+		run, _, ok := s.db.FindHit(hitID)
+		if !ok {
+			return Hit{}, domain.NotFound("conflict hit")
+		}
+		if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionConflictDecide, MatterID: run.MatterID}); err != nil {
+			return Hit{}, err
+		}
+		if s.noGo != nil {
+			if err := s.checkNoGo(ctx, run.MatterID); err != nil {
+				return Hit{}, err
+			}
+		}
+	}
+	hit, err := s.decideConflict(ctx, p, hitID, decision, reason)
+	if err == nil && decision == DecisionNoGo && s.noGo != nil {
+		run, _, ok := s.db.FindHit(hitID)
+		if ok {
+			conflictType := "matter_level"
+			if hit.MatchedRecordType == "conflict_record" {
+				if record, err := s.db.Conflict(ctx, hit.MatchedID); err == nil && record.Scope == "client" {
+					conflictType = "client_level"
+				}
+			}
+			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason)
+			hit.NoGo = &result
+			// Keep the staff-visible outcome even if the destructive sequence rolled back.
+			outcomeCtx, done := s.unit(ctx)
+			if err := done(s.db.SaveHit(outcomeCtx, hit)); err != nil {
+				return hit, err
+			}
+		}
+	}
+	return hit, err
+}
+
+func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (_ Hit, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	switch decision {
@@ -227,7 +291,7 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 	if err := s.record(ctx, p, []change{{
 		MatterID: run.MatterID, Entity: "matter", EntityID: run.MatterID, Field: "conflict_reason",
 		Old: prevReason, New: review.Reason, Reason: decision, Kind: "update", AttorneyOnly: true,
-		Action: "conflict.decided", Summary: "Recorded a conflict decision",
+		Action: "conflict_check.decided", Summary: "Recorded a conflict decision",
 	}}); err != nil {
 		return Hit{}, err
 	}
@@ -284,7 +348,7 @@ func (s *Service) visibleHit(ctx context.Context, p domain.Principal, hit Hit) b
 
 func (s *Service) redactHit(ctx context.Context, p domain.Principal, hit Hit) Hit {
 	d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionRead})
-	if err != nil || d.Redact || !d.Allow {
+	if err != nil || d.Redact || !d.Allow || !p.HasRole(domain.RoleAttorney) {
 		if hit.Reason != "" {
 			hit.Reason = Redacted
 		}
@@ -294,7 +358,7 @@ func (s *Service) redactHit(ctx context.Context, p domain.Principal, hit Hit) Hi
 
 func (s *Service) redactConflict(ctx context.Context, p domain.Principal, row domain.ConflictRecord) domain.ConflictRecord {
 	d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionRead, MatterID: row.MatterID})
-	if err != nil || d.Redact || !d.Allow {
+	if err != nil || d.Redact || !d.Allow || !p.HasRole(domain.RoleAttorney) {
 		if row.Reason != "" {
 			row.Reason = Redacted
 		}

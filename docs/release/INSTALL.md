@@ -1,80 +1,217 @@
-# Installing and running Togavsu
+# Install Togavsu: Docker on Windows or Linux, ports 80 and 443 free
 
-This is the firm's install and operations guide for the Togavsu core (PRD sections 2, 6 and 12). The in-app user guide at /help covers every screen and admin tab; this page covers what happens outside the app: installing with Docker Desktop, first-run setup, updates, backups, restore and removal.
+Pick a computer that stays on overnight. By default, backups start at 1:00 a.m. and updates install between 2:00 and 4:00 a.m., in the firm's time zone from first-run setup. Until setup saves that zone, the times are UTC. An admin can change them under Administrative > Updates and Administrative > Backups and logs.
 
-Status: the tagged, signed release is not published yet. Until it is, the install below builds the images from this repository's source on your computer. See [README.md](README.md) for what is still pending before the release.
+Help for every screen and admin tab is inside the app under Help & Training (`/help`).
+
+Install from a signed release when the [release page](https://github.com/CharitonMedia/togavsu/releases) lists one. A tag with `.rc.` in it, such as `v1.0.0-alpha.1.rc.1`, is a release candidate; its nightly updates come from the candidate list. Don't install one for a firm. If the page lists no other release, build from this repository's source. A source build never updates itself. There's no tested way to update one yet.
 
 ## What you need
 
-- A computer that stays on overnight (updates run in the update window, default 2:00 to 4:00 a.m.; backups run at 1:00 a.m. by default).
-- Docker Desktop on Windows or macOS, or Docker Engine with the Compose plugin on Linux. Give Docker at least 4 CPUs, 8 GB of memory and 40 GB of disk; Doc Tender's readers and the editor build use most of that.
-- Ports 80 and 443 free on the computer. Togavsu answers on one domain through its own reverse proxy (caddy).
-- A domain name for the firm's install, or `localhost` for a single computer. Caddy issues a local certificate; browsers ask you to trust it once.
+- Docker Engine with the Compose plugin on Linux, or Docker Desktop with the WSL 2 backend on Windows. Docker Desktop on macOS works for testing; don't run a firm on it.
+- At least 4 CPUs, 8 GB of memory, and 40 GB of disk set aside for Docker.
+- Ports 80 and 443 free. Togavsu's own web server, Caddy, answers on both.
+- The address staff will type: a domain name, an IPv4 address, or `localhost` for one computer. An IPv6 address won't work as the install address; give the computer a hostname instead.
+
+A public domain gets a real certificate on its own once its DNS points at this computer and ports 80 and 443 reach it from the internet. Certificates, below, covers every other address.
 
 ## Install
 
-1. Get the release. For the signed release: download `compose.yaml` and the `deploy/` folder from the release page for your version. Before the release is published: `git clone https://github.com/CharitonMedia/togavsu` and `cd togavsu`.
+1. Get the files.
+   - From a release: download `togavsu-install-<tag>.zip` from the release page and unzip it. You get a folder named `togavsu` holding `compose.yaml` and the `deploy/` files it needs.
+   - From source: `git clone https://github.com/CharitonMedia/togavsu`, then `cd togavsu`.
 2. Open a terminal in that folder.
-3. Start the stack, naming the domain staff will use (leave it out for `localhost`):
-   - macOS or Linux: `TOGAVSU_DOMAIN=togavsu.firm.example docker compose up -d --wait`
-   - Windows PowerShell: `$env:TOGAVSU_DOMAIN="togavsu.firm.example"; docker compose up -d --wait`
-4. The first start generates the database passwords, the supervisor's token and the field encryption key into Docker volumes. You edit no file and set no environment value other than the domain. A one-time `migrate` step migrates the database and locks the trust ledger and audit log so that the running app can only add to them; the core then seeds its reference rows on its own. Only that step and the supervisor can read the database administrator's password (the `adminsecrets` volume); the running core never can, and it refuses to start on a database whose ledgers are not locked.
-5. Open `https://<your domain>/` (or `https://localhost/`). The browser shows first-run setup.
+3. Skip this step for `localhost`. For any other address, make a file named `.env` in the folder with one line: `TOGAVSU_DOMAIN=togavsu.yourfirm.com`. Docker Compose reads it every time it runs. Togavsu records the address on its first start and won't start under a different one later.
+4. On a release, follow [Check a release's signatures](#check-a-releases-signatures) before the first start. A source build has no signatures to check.
+5. Start the stack, then print the setup link. The same two commands work in PowerShell.
 
-Nothing else is needed. If `docker compose up` stops with an error, run `docker compose ps -a` and `docker compose logs core supervisor` and see Troubleshooting below.
+   ```sh
+   docker compose up -d --wait
+   docker compose exec -T core /usr/local/bin/core setup-link
+   ```
+
+   A source build takes about ten minutes the first time.
+6. Open the setup link. The setup code is already in it.
+
+The first start writes the database passwords, the supervisor's token, and the field encryption key into Docker volumes. A one-time `migrate` step then sets up the database and locks the trust ledger and the audit log. From then on the app can add entries to either one but can't change or delete them. The core refuses to start on a database whose ledgers aren't locked. It never gets the database administrator's password; only the `migrate` step and the supervisor can read that (the `adminsecrets` volume).
+
+Right after the first start, the supervisor may try a backup before setup has stored the backup passphrase. That try fails and queues a "Nightly backup failed" email, which goes out once mail is set up; it's expected.
+
+If `docker compose up` stops with an error, run `docker compose ps -a` and `docker compose logs bootstrap migrate core supervisor`, then check Troubleshooting below. That output includes the setup code; read First-run setup before you share it.
 
 ## First-run setup
 
-First-run setup asks for:
+Anyone holding the setup link can create the first admin. Until setup is done, keep the link private, along with the core's log, which prints the same code.
 
-- the firm name and time zone,
-- the first admin's name, email and password (at least 12 characters),
-- the backup passphrase. Every backup archive is encrypted with it (AES-256), and restore asks for it. Write it down and keep it somewhere other than this computer: without it no backup can be restored.
+To print the link again, run `docker compose exec core /usr/local/bin/core setup-link`. It refuses once setup is finished. The code changes:
 
-Then it shows a two-factor code. Scan it with an authenticator app and enter the six-digit code; two-factor is always required for the admin. Save the recovery codes it shows once.
+- when the core restarts before setup is finished;
+- after five wrong guesses, from anywhere;
+- when you run `docker compose exec core /usr/local/bin/core setup-code`.
 
-After setup, follow Help & Training > Getting started > Admin, which walks through every admin tab. The two settings to do first are Administrative > Notifications and mail (SMTP, so trust flags, reminders, invoices and password resets can be emailed) and Administrative > AI and inference (a provider key, so Doc Tender starts processing files; until then it stores and lists every file and waits).
+If your link stops working, run `setup-link` again. Letter case, spaces, and hyphens in the code don't matter.
 
-## Updates
+Setup asks for:
 
-Togavsu updates itself with no restart and no interruption:
+- the firm name and time zone;
+- the first admin's name, email, and a password of 12 characters or more;
+- the backup passphrase, also 12 characters or more.
 
-- Each night in the update window the supervisor checks the registry for a newer core image, verifies its Cosign signature against the Togavsu release public key that ships in the supervisor image (`/usr/share/togavsu/cosign.pub`, the same file as `deploy/release/cosign.pub` in the repository), backs up the database, runs the migrations, starts the new core, waits for its health check, switches caddy to it and stops the old one. You install no key.
-- Release signatures are made off GitHub by the Togavsu integration lead with a private key that is never stored on GitHub, and they are not written to the public Sigstore transparency log. That is why compose.yaml sets `COSIGN_VERIFY_FLAGS` to `--insecure-ignore-tlog=true`: it skips only the log lookup. The signature itself is always checked against the release key, and an unsigned image, or one signed by any other key, is refused.
-- To check a release yourself: `cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-core:<version>` (and the same for `togavsu-supervisor`).
-- A failed signature check, migration or health check stops the update and keeps the running version. The supervisor does not replay the pre-update backup on its own, so commits made after that snapshot are kept; if a migration failed, restore that backup by hand (Restore, below). Automatic rollback of a failed migration is pending (docs/platform/pending.md, AC-016).
-- The failure notice for the admins is written to the supervisor's mail outbox (`mail-outbox.jsonl` in the supervisor data volume). Sending it through the firm's mail is pending (`PONYTAIL-DEBT.md`).
-- Administrative > Updates sets the window and pauses updates. Starting an update now and the update history are in the API today (`POST` and `GET /api/v1/updates`, admin role or an `updates:admin` token); the dashboard buttons for them are pending. Updates never run outside the window unless an admin starts one.
+**Write the backup passphrase down and keep it somewhere other than this computer.** No backup can be restored without it. Each archive is encrypted with AES-256 using that passphrase. The passphrase also guards the key to the firm's saved passwords and API keys inside each backup, so anyone holding a backup and its passphrase can read them.
 
-The supervisor container itself, caddy and Postgres are updated by pulling the new release's `compose.yaml` and running `docker compose up -d --wait` again. That restarts those containers briefly; the core's data stays in its volumes.
+Setup then offers two-factor sign-in. Skip it, or scan the QR code with an authenticator app and type the six-digit code. If you turn it on, save the recovery codes; you see them once. Two-factor stays optional for every role until an admin requires it under Administrative > Security.
 
-## Backups
+Open Help & Training > Getting started > Admin next. It walks through every admin tab. Do these two first:
 
-- Automatic: a full backup every night (the database with every module schema, and the file bytes from every storage backend with backups on) and one before every update, kept 30 days on the local backup volume by default. Module data volumes are not in the archive yet (pending, docs/platform/pending.md).
-- Administrative > Backups and logs sets the nightly backup time, the local retention, the log retention and the monthly test-restore day.
-- Making a backup now, downloading one as one encrypted file, and adding destinations (a local or network path, S3-compatible storage, or SFTP) that receive a copy of every automatic backup with their own retention are in the API today: `/api/v1/backups` and `/api/v1/backup-destinations`, admin role or a `backups:admin` token, also on `/mcp`. The dashboard screens for them are pending.
-- Every backup is checksummed when written and when copied. Once a month the supervisor test-restores the newest backup into a temporary database and compares record counts. A failure notice goes to the supervisor's mail outbox, as for updates.
-- Keep at least one destination off this computer. A backup only on the computer's own disk does not survive losing the computer.
+- Administrative > Notifications and mail. Until SMTP is set, Togavsu can't email trust flags, reminders, invoices, password resets, or the failure notices described below. Togavsu sends over STARTTLS, usually on port 587, or implicit TLS on port 465. Mail encryption (`mail.smtp_security`) picks by port on its default, auto.
+- Administrative > AI and inference. Doc Tender reads no files until this tab has a key for Anthropic, OpenAI, or an OpenAI-compatible endpoint, or the address of a local model picked as the primary provider. Files still come in and wait.
 
-## Restore
+## Certificates
 
-Restore is the one operation that interrupts users. Tell them before you start: the dashboard warning, upload and destination picker for restore are pending (docs/platform/pending.md, AC-018), so restore runs through the API today, as an admin or with a `backups:admin` token.
+Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate. Browsers warn about a local certificate until you trust it (see Troubleshooting).
 
-1. Pick the backup: `GET /api/v1/backups` lists the ones this installation holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`; the answer carries an `upload_token`.
-2. `POST /api/v1/restores` with either `backup_id` or `upload_token`, and `passphrase`, the backup passphrase.
-3. The supervisor checks the file, takes a safety backup of the current state, restores the database and the file bytes, and brings the core back with no manual step. Until the restored files are back in place, Togavsu shows a page saying it is finishing a restore and takes no work, so nothing done in that time can be lost. `GET /api/v1/restores/{restore_id}` shows its progress.
+To force a mode, add the line `TOGAVSU_TLS=internal` or `TOGAVSU_TLS=public` to `.env`, then run `docker compose up -d --wait`. Remove the line, or set it to `auto`, to go back to picking by address. Public mode can't get a public certificate for a private name.
 
-Module data volumes are not restored yet (pending).
+## A released install updates its core each night
 
-To move Togavsu to a new computer: install it there (Install, steps 1 to 4), complete first-run setup with a throwaway admin, then restore the latest backup from the old computer. The restored firm's users, settings and files replace the throwaway setup.
+Inside the update window, the supervisor:
+
+1. checks Chariton Media's release list for a newer core;
+2. checks the new image's signature against the Togavsu release key. The key ships inside the supervisor image (`/usr/share/togavsu/cosign.pub`, the same file as `deploy/release/cosign.pub` in this repository); you don't install it;
+3. backs up the database;
+4. runs the new version's migrations;
+5. starts the new core and waits for its health check;
+6. points Caddy at the new core and stops the old one.
+
+In a load test, an update with no database change swapped cores with zero failed requests. An update that runs a migration hasn't been tested under load yet. An unsigned image, or one signed by any other key, is refused.
+
+If the signature check, a migration, or the health check fails, the update stops. The old version keeps running. Every admin gets an email about the failure once mail is set up; until then, the notice waits in the supervisor's outbox (`mail-outbox.jsonl` in the `mail_outbox` volume).
+
+A failed update puts the database back by itself when the new core never started. This needs the supervisor from this release or later. The nightly update replaces only the core, so update the supervisor once with the steps under Module network limits on existing installs, below; an older supervisor leaves a failed update's database changes in place. A release's database changes go in one at a time. If one of them fails, or the new core won't start, the supervisor undoes the changes that went in, using each change's down step. It writes down which changes went in as soon as they do, and keeps the container that ran them until that list is written down, so a supervisor that stops partway through an update still knows what to undo when it starts again. If it can't write the list down, it undoes the changes right then. If it stopped before writing the list, or lost Docker's answer while the changes ran, it reads the list from that container's saved log when it starts again. The old core keeps serving the whole time, and anything staff saved during the update stays. If the container that ran the changes can't be removed, the supervisor waits until it's gone, then undoes them, and emails the admin each time. If that delayed undo fails, the supervisor restores the pre-update backup.
+
+Once the new core starts, the supervisor stops undoing. A core that has started can save data in its startup work and background jobs before Caddy sends it a single request. So when an update fails after that point (the new core fails its health check, Caddy won't switch to it, or the supervisor can't confirm where Caddy sends requests), the old core keeps serving, the database changes stay in place, and the admin gets an email naming the backup to restore. Going back is the admin's call, because restoring that backup removes anything saved since. Togavsu never deletes work staff saved.
+
+The supervisor restores the pre-update backup instead when a change has no down step, when the undo fails or Docker shows it never ran, or when it can't tell whether the undo finished or which of the update's changes went in (Postgres can drop its answer to a change that did go in). Before the new core starts, a failed update never stays half done. If the undo finishes and a check right after it reports an error, the changes still count as undone, so the supervisor restores nothing and the email says what the check reported. A restore stops Togavsu while the backup loads, and anything saved after the backup is gone from the live database. The supervisor takes a safety backup just before the restore, so that work is still in Backups. The admin email says which of the two happened. If the supervisor has no pre-update backup to fall back on, the email says the changes are still in place and tells the admin which backup to restore.
+
+Administrative > Updates sets the window and has **Pause automatic updates**. The supervisor reads them before each scheduled update, in the firm's time zone, so a change needs no restart. The same tab has **Update now** and the update history. An update an admin starts runs right away, even outside the window or while updates are paused. Nothing else updates outside the window.
+
+The nightly update replaces only the core. To update the supervisor, Caddy, and Postgres, follow the four steps under Module network limits on existing installs, below. Those containers restart for a moment. The firm's data stays in its volumes.
+
+### Check a release's signatures
+
+Run these in the install folder. Start nothing until all three checks pass.
+
+1. Download the images and list the ones the install will run:
+
+   ```sh
+   docker compose pull
+   docker compose config --images
+   ```
+
+2. Find the lines that start with `ghcr.io/charitonmedia/togavsu-core`, `ghcr.io/charitonmedia/togavsu-supervisor` and `ghcr.io/charitonmedia/togavsu-laya` (Doc Tender's category model). Each one reads `<name>:<tag>@sha256:<digest>`, with a 64-character digest. The core line shows twice, once for `migrate`, and the Laya line twice, once for `laya-train`; each pair is the same. If any line has no `@sha256:`, stop. That `compose.yaml` doesn't pin the signed images.
+3. Check each image by its digest. Put the digest from that image's line in place of `<digest>`:
+
+   ```sh
+   cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-core@sha256:<digest>
+   cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-supervisor@sha256:<digest>
+   cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-laya@sha256:<digest>
+   ```
+
+Don't check by tag (`togavsu-core:<tag>`). A tag can move on the registry; Compose starts the digest written in `compose.yaml`.
+
+`--insecure-ignore-tlog=true` skips only a lookup in Sigstore's public log, which doesn't hold Togavsu's signatures. Cosign still checks each signature against the release key. If cosign isn't installed, step 4 of the setup skill (`skills/togavsu-setup/SKILL.md`) runs it in Docker.
+
+### Module network limits on existing installs
+
+A nightly core update can arrive before you've updated the install's Compose files and supervisor. The core still starts. Existing modules keep the access they have now. Until you finish the steps below, module network limits stay off and every admin sees a notice about it.
+
+To turn the limits on, in this order:
+
+1. Copy the new release's `compose.yaml` and its matching `deploy/` files from the install zip over the old ones. Keep the existing volumes.
+2. Pull and check the new images with [Check a release's signatures](#check-a-releases-signatures) before you start them.
+3. Recreate the supervisor on the new image and module network settings: `docker compose up -d --force-recreate supervisor`
+4. Apply the rest of the new Compose configuration: `docker compose up -d --wait`. This recreates the core on the modules network. Restarting the old core container doesn't add that network.
+
+The core then logs `module_egress=enabled` at startup and clears the admin notice. Later core updates use the new supervisor's module network setup.
+
+## Backups run every night and before every update
+
+A backup holds the database, every module's tables included, the file bytes from every storage backend that has backups turned on, and the data folder of each module that keeps files on disk. Before the copy, each module is asked to finish the work it has started. A module that hasn't answered within 3 minutes is copied as it is, every admin gets one email naming it, and the next backup asks it again. Local copies stay on the backup volume for 30 days by default.
+
+On the 1st of each month, by default, the supervisor restores the newest backup into a temporary database and compares record counts. Each backup gets a checksum when it's written and again when it's copied. A failed backup or test restore is emailed to every admin, the same as a failed update.
+
+Administrative > Backups and logs sets the backup time, the test-restore day, and how long local copies stay. The supervisor reads them before each run, in the firm's time zone, so a change needs no restart. **Log retention** there removes old files from the supervisor's log folder. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs to that folder, so they're kept as long as the setting says. If the save fails or takes more than 10 seconds, no file is kept and the removal goes ahead. Logs of containers still running stay in Docker, under the server's own logging settings.
+
+The same tab has **Back up now**, a **Download** link on each backup, and **Backup destinations**. A destination gets a copy of every automatic backup and keeps its own retention. It can be a local or network path, S3-compatible storage, or SFTP.
+
+**Keep at least one copy off this computer.** A dead disk takes every backup stored on it.
+
+Each backup carries the field encryption key, sealed with the backup passphrase. That key locks the firm's saved secrets, such as the mail server password, AI provider keys, storage backend credentials, module secrets, and two-factor sign-in, so a restore on another computer opens them with no extra step.
+
+## Backup and update jobs through the API
+
+Each of these has a screen under Administrative, and an agent or script can do the same through the API. Make a token under Administrative > Agents and API with the scope listed. Send it in an `Authorization: Bearer <token>` header, to `https://<your address>` plus the path shown. The update and backup calls also work over `/mcp`, downloading and uploading a backup file included. Over `/mcp` the file moves in parts: download with a `Range` header and upload with `Content-Range` (see [docs/api/mcp.md](../api/mcp.md#raw-files)).
+
+An older supervisor sends the whole backup for every part. When that happens, the core saves one copy of the backup and sends each part from that copy, so the server needs free disk space as big as the backup. The core deletes the copy after it sends the last part. Big backups download faster after you update the supervisor with the steps under Module network limits on existing installs.
+
+| Job | Call | Scope |
+|---|---|---|
+| Start an update now | `POST /api/v1/updates` | `updates:admin` |
+| Read the update history | `GET /api/v1/updates` | `updates:admin` |
+| Make a backup now | `POST /api/v1/backups` | `backups:admin` |
+| Download a backup as one encrypted file | `GET /api/v1/backups/{backup_id}/download` | `backups:admin` |
+| Add a backup destination | `POST /api/v1/backup-destinations` | `backups:admin` |
+| Restore a backup | the steps below | `backups:admin` |
+| Call off a restore waiting on its countdown | `DELETE /api/v1/restores/scheduled` | `backups:admin` |
+
+## Restore a backup
+
+A restore stops work for everyone while it runs. Togavsu warns every signed-in user first with a countdown, so they can save what they're working on.
+
+In the dashboard, open Administrative > Backups and logs > **Restore a backup**. Pick a backup on this server or choose a downloaded backup file, set how many minutes to warn signed-in users (0 starts it at once), add a reason they see if you like, enter the backup passphrase, tick the box, and click **Restore**.
+
+Through the API:
+
+1. Find the backup. `GET /api/v1/backups` lists the ones this install holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`. The answer holds an `upload_token`. A large file can go in parts, each with a `Content-Range` header; the restore takes the token once `complete` is `true`.
+2. Set the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase. Add `reason`, up to 300 characters, to tell staff why; they see it with the countdown. The answer is 202 with `status` `scheduled` and `starts_at`, the time the restore starts.
+3. Until then, `GET /api/v1/restores/scheduled` shows the waiting restore and its `seconds_left`. `DELETE /api/v1/restores/scheduled` calls it off, and staff see that it was called off.
+4. At `starts_at`, Togavsu starts the restore as the admin who set it. It's the newest one in `GET /api/v1/restores`; follow it with `GET /api/v1/restores/{restore_id}`.
+
+The countdown lasts `backups.restore_warning_minutes` minutes, 10 by default. Change it with **Restore warning** under Administrative > Backups and logs, or send `warning_minutes` (0 to 240) with one restore. `warning_minutes` 0 skips the countdown and starts the restore at once, for an emergency; the answer is then 201 with the restore's `id`. A wrong passphrase or a bad source is refused before anything is set, so a refused request never starts a countdown. Only one restore can wait at a time. Another one answers `conflict` until the waiting one starts or you call it off.
+
+What staff see:
+
+- A banner on every page with the countdown, the reason, and the date of the backup Togavsu goes back to. In the last minute it tells them to save now.
+- While the restore runs, a box over the page they're on. What they typed stays on the page under it, and nothing on it tries to save until Togavsu is back. Then the box offers **Reload page** and **Close**.
+- Anyone who loads a page while the core is stopped gets a page saying Togavsu isn't answering, which tries again every 10 seconds. API and `/mcp` callers get 503 `unavailable` with `Retry-After: 10`.
+- After it finishes, a notice for 24 hours says when Togavsu was restored and from which backup, or that the restore didn't finish.
+
+The countdown lives only in the running core. If the core restarts during the countdown, for an update or a server restart, the waiting restore is dropped and nothing starts later on its own. The core's log notes it. Set the restore again if you still need it.
+
+**Going back to an older core.** A finished upload is saved as `<token>.uploaded.tgbk` in the `backup-uploads` folder of the `core_data` volume (`/var/lib/togavsu-core/backup-uploads` inside the core). An older core, from before uploads were saved this way, reads only `<token>.tgbk`. If you go back to one, rename each `.uploaded.tgbk` file in that folder to `.tgbk` before you restore it, or the older core won't find the upload.
+
+The supervisor checks the file and takes a safety backup of the current state. Then it restores the database, the file bytes, and each module's data folder, and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work.
+
+The restore's status lists each module's data folder under `module_data`. A module installed after the backup keeps its folder as it is and stays stopped, because the restored database doesn't have it; install it again to use it. A module whose installed version differs from the backup's gets its folder back and stays stopped until you install the backup's version. A module that was disabled and enabled after the backup has new logins, so its line says to reconnect it. If a module's folder can't be put back, the rest of the restore still finishes, the status says which module, and every admin gets an email naming the safety backup that holds the folder from before the restore. Run the restore again once the module is fixed.
+
+Modules whose copies, versions and logins match resume after file import; uncertain modules remain stopped and are listed under `modules_stopped`. Read each reason before starting one. To reconnect an enabled module after correcting the problem, use Reconnect under Administrative > Modules.
+
+Work staff saved after that backup isn't lost. While the restore runs, the supervisor collects every record that differs from the backup and lists it under Administrative > Backups and logs > **Work saved after a restore**, grouped by matter. Bring records back one at a time or all at once, or leave them out. The list stays until you delete it. Through the API it is `GET /api/v1/carryovers`, with `bring-back` and `leave-out` under each list.
+
+To move Togavsu to a new computer, install it there ([Install](#install)), finish first-run setup with a throwaway admin, and restore the latest backup from the old computer. The restored firm's users, settings, and files replace the throwaway setup.
+
+The backup carries the key to the firm's saved secrets (the mail server password, AI provider keys, storage backend credentials, module secrets, and two-factor sign-in), so they keep working on the new computer. A backup made before Togavsu started carrying that key still restores there, but those secrets won't open. The restore's status (`reenter` in `GET /api/v1/restores/{restore_id}`) and the restore notice list each one to enter again under Administrative, and users listed under two-factor sign-in set it up again. Make a fresh backup on the old computer right before you move and none of this comes up.
 
 ## Removing Togavsu
 
-`docker compose down` stops the stack and keeps every volume, so `docker compose up -d --wait` brings the same firm back. `docker compose down -v` deletes the database, the files, the backups on the local backup volume and the generated keys (the `appsecrets`, `adminsecrets` and `backupkey` volumes) for good; download a backup first, and keep the backup passphrase.
+`docker compose down` stops the stack and keeps every volume. `docker compose up -d --wait` brings the same firm back.
+
+**`docker compose down -v` deletes the firm for good.** It removes the database, the files, the backups on the local backup volume, and the generated keys in the `appsecrets`, `adminsecrets`, and `backupkey` volumes. Download a backup first and keep the backup passphrase.
 
 ## Troubleshooting
 
-- The browser warns about the certificate: caddy issues a local certificate for the domain. Trust it once, or put the install behind the firm's own certificate.
-- `docker compose up` says port 80 or 443 is in use: stop the other web server on the computer, or run Togavsu on a computer of its own.
-- The core keeps restarting: `docker compose logs core`. The core never prints passwords, keys or tokens. "refusing to serve: the append-only tables are not sealed" means the `migrate` step has not run or failed: `docker compose logs migrate`, then `docker compose up -d --wait` again.
-- Report a problem from inside Togavsu with the sidebar's Report a problem link; the report goes to the firm's admins.
+- **The browser warns about the certificate.** On a local certificate, copy Caddy's root certificate out with `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt` and trust it on each staff computer. For a public domain, check DNS, inbound ports 80 and 443, and `docker compose logs caddy`. Public mode gets and renews the certificate on its own.
+- **`docker compose up` says port 80 or 443 is in use.** Stop the other web server on the computer, or give Togavsu a computer of its own.
+- **Startup fails with "domain file does not match TOGAVSU_DOMAIN".** It shows in `docker compose logs bootstrap`. You started with a different address than the first time. Put the original address back in `.env`.
+- **The core keeps restarting.** Run `docker compose logs core`. If it says "the append-only tables are not sealed", the `migrate` step didn't run or failed. Read `docker compose logs migrate`, fix what it reports, then run `docker compose up -d --wait` again.
+- **Something inside Togavsu is wrong.** Use Report a problem at the bottom of the sidebar. The report is saved and emailed to the firm's admins.

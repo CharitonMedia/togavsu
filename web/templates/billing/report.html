@@ -1,13 +1,23 @@
 {{template "subnav" .}}
 <nav class="filters" aria-label="Reports">{{range .Reports}}<a href="/billing/reports/{{.}}">{{index $.ReportTitles .}}</a> {{end}}</nav>
-<form method="get" class="inline">
-  {{if eq .Report.Report "ar-aging"}}<label>As of <input type="date" name="as_of"></label>
-  {{else}}<label>From <input type="date" name="from_date"></label> <label>To <input type="date" name="to_date"></label>{{end}}
+{{template "billing-panels" .}}
+
+{{define "bp-report-options"}}<form method="get" class="inline">
+  {{if .ReportFilter.MatterID}}<input type="hidden" name="matter_id" value="{{.ReportFilter.MatterID}}">{{end}}
+  {{if .ReportFilter.UserID}}<input type="hidden" name="user_id" value="{{.ReportFilter.UserID}}">{{end}}
+  {{if eq .Report.Report "ar-aging"}}<label>As of <input type="date" name="as_of" value="{{.ReportFilter.AsOf}}"></label>
+  {{if .ReportFilter.FromDate}}<input type="hidden" name="from_date" value="{{.ReportFilter.FromDate}}">{{end}}
+  {{if .ReportFilter.ToDate}}<input type="hidden" name="to_date" value="{{.ReportFilter.ToDate}}">{{end}}
+  {{else}}<label>From <input type="date" name="from_date" value="{{.ReportFilter.FromDate}}"></label> <label>To <input type="date" name="to_date" value="{{.ReportFilter.ToDate}}"></label>
+  {{if .ReportFilter.AsOf}}<input type="hidden" name="as_of" value="{{.ReportFilter.AsOf}}">{{end}}{{end}}
   <button type="submit">Run</button>
-  <a href="/api/v1/reports/{{.Report.Report}}?format=csv">Export CSV</a>
+  <a href="{{.ReportCSV}}">Export CSV</a>
 </form>
-{{$cols := shown .Report.Columns}}
+{{end}}
+
+{{define "bp-report-rows"}}{{$cols := shown .Report.Columns}}
 <div class="scroll"><table>
 <thead><tr>{{range $cols}}<th{{if isMoney .}} class="num"{{end}}>{{heading .}}</th>{{end}}</tr></thead>
-<tbody>{{range .Report.Rows}}{{$row := .}}<tr>{{range $cols}}{{if isMoney .}}<td class="num">{{centsCell (index $row .)}}</td>{{else}}<td class="nowrap">{{cell (index $row .)}}</td>{{end}}{{end}}</tr>{{else}}<tr><td colspan="{{len $cols}}" class="muted">No rows.</td></tr>{{end}}</tbody>
+<tbody>{{range .Report.Rows}}{{$row := .}}<tr>{{range $cols}}{{if isMoney .}}<td class="num" data-label="{{heading .}}">{{centsCell (index $row .)}}</td>{{else}}<td class="nowrap" data-label="{{heading .}}">{{cell (index $row .)}}</td>{{end}}{{end}}</tr>{{else}}<tr><td colspan="{{len $cols}}" class="muted">No rows.</td></tr>{{end}}</tbody>
 </table></div>
+{{end}}

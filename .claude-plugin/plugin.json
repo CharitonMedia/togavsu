@@ -1,0 +1,13 @@
+{
+  "name": "togavsu-setup",
+  "description": "Installs Togavsu for a law firm with Docker, from the release signature check to a backup it has test-restored.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Chariton Media",
+    "url": "https://github.com/CharitonMedia"
+  },
+  "homepage": "https://github.com/CharitonMedia/togavsu",
+  "repository": "https://github.com/CharitonMedia/togavsu",
+  "license": "SEE LICENSE IN LICENSE",
+  "skills": ["./skills/togavsu-setup"]
+}

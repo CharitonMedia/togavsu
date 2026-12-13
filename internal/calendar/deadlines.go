@@ -35,7 +35,7 @@ func (s *Service) validateDeadline(ctx context.Context, p domain.Principal, in *
 		in.Status = StatusOpen
 	}
 	if !validStatus(in.Status) {
-		return domain.Invalid("status", "status must be open, done or waived")
+		return domain.Invalid("status", "status must be open, done, or waived")
 	}
 	offsets, err := normalizeOffsets(in.Offsets)
 	if err != nil {
@@ -50,7 +50,8 @@ func (s *Service) validateDeadline(ctx context.Context, p domain.Principal, in *
 	return s.checkMatter(ctx, p, in.MatterID)
 }
 
-// CreateDeadline adds a deadline. An empty offset list takes the firm default.
+// CreateDeadline adds a deadline. An empty offset list takes the responsible user's own
+// deadline reminder days from My settings, or the firm default when they set none.
 func (s *Service) CreateDeadline(ctx context.Context, p domain.Principal, in DeadlineInput) (Deadline, error) {
 	if err := s.gate(ctx, p, domain.ActionWrite, ""); err != nil {
 		return Deadline{}, err
@@ -60,7 +61,9 @@ func (s *Service) CreateDeadline(ctx context.Context, p domain.Principal, in Dea
 		if err != nil {
 			return Deadline{}, err
 		}
-		in.Offsets = def
+		if in.Offsets, err = s.deadlineOffsets(ctx, in.ResponsibleUserID, def); err != nil {
+			return Deadline{}, err
+		}
 	}
 	if err := s.validateDeadline(ctx, p, &in, ""); err != nil {
 		return Deadline{}, err
@@ -155,7 +158,7 @@ func (s *Service) UpdateDeadline(ctx context.Context, p domain.Principal, id dom
 	if patch.Status != nil {
 		in.Status = *patch.Status
 		if in.Status == "" {
-			return Deadline{}, domain.Invalid("status", "status must be open, done or waived")
+			return Deadline{}, domain.Invalid("status", "status must be open, done, or waived")
 		}
 	}
 	if patch.Offsets != nil {
@@ -203,7 +206,7 @@ func (s *Service) ListDeadlines(ctx context.Context, p domain.Principal, f Deadl
 		}
 	}
 	if f.Status != "" && !validStatus(f.Status) {
-		return nil, domain.Invalid("status", "status must be open, done or waived")
+		return nil, domain.Invalid("status", "status must be open, done, or waived")
 	}
 	if !f.MatterID.IsZero() && !s.visible(ctx, p, f.MatterID) {
 		return nil, domain.NotFound("matter")

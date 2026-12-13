@@ -2,12 +2,16 @@ package modules_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
@@ -56,9 +60,34 @@ func TestPGTrustedKeyAPILetsPackageInstall(t *testing.T) {
 // A package signed and served the marketplace's way installs from the marketplace, with
 // the signer recorded as a marketplace key (PRD 9.3: keys published through it).
 func TestPGInstallFromMarketplace(t *testing.T) {
+	installFromMarketplace(t, nil)
+}
+
+func installFromMarketplace(t *testing.T, scan http.Handler) (*env, *service.Market, func(string, string, string, any) (int, []byte)) {
+	t.Helper()
 	e := newEnv(t)
 	cfg := service.Defaults()
+	// Synthetic mail and registry fixtures retain the real verification gate.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"example.test", "ghcr.io"}
 	cfg.SecureCookies = false
+	if scan == nil {
+		scan = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) {
+				t.Error("bad scanner request")
+			}
+			io.WriteString(w, `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
+		})
+	}
+	scanner := httptest.NewServer(scan)
+	t.Cleanup(scanner.Close)
+	cfg.ScannerURL = scanner.URL
+	cfg.ScannerTokenFile = filepath.Join(t.TempDir(), "scanner-token")
+	if err := os.WriteFile(cfg.ScannerTokenFile, []byte(strings.Repeat("s", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
 	m, err := service.Open(t.TempDir(), cfg.AuthorSession(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +114,22 @@ func TestPGInstallFromMarketplace(t *testing.T) {
 		return res.StatusCode, b
 	}
 	call("POST", "/v1/authors", "", map[string]any{"name": "Synthetic Author", "email": "author@example.test", "password": "synthetic author password"})
+	var verification string
+	m.SetMailSender(func(_ context.Context, msg service.Message) error {
+		if strings.Contains(msg.Body, "token=") {
+			verification = strings.TrimSpace(strings.SplitN(msg.Body, "token=", 2)[1])
+		}
+		return nil
+	})
+	if err := m.MailTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if verification == "" {
+		t.Fatal("verification email missing")
+	}
+	if code, b := call("GET", "/verify-email?token="+verification, "", nil); code != http.StatusOK {
+		t.Fatalf("verify email: %d %s", code, b)
+	}
 	_, b := call("POST", "/v1/sessions", "", map[string]any{"email": "author@example.test", "password": "synthetic author password"})
 	var tok struct{ Token string }
 	_ = json.Unmarshal(b, &tok)
@@ -99,8 +144,11 @@ func TestPGInstallFromMarketplace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, b := call("POST", "/v1/authors/me/packages", tok.Token, map[string]any{"package_base64": base64.StdEncoding.EncodeToString(pkg), "signature": marketplace.Sign(priv, pkg), "key_id": k.KeyID}); code != http.StatusCreated {
+	if code, b := call("POST", "/v1/authors/me/packages", tok.Token, map[string]any{"package_base64": base64.StdEncoding.EncodeToString(pkg), "signature": marketplace.Sign(priv, pkg), "key_id": k.KeyID}); code != http.StatusAccepted {
 		t.Fatalf("publish the block-YAML sample: %d %s", code, b)
+	}
+	if err := m.ScanTick(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := e.app.Settings.Set(e.ctx, "modules.marketplace_address", market.URL, e.admin); err != nil {
 		t.Fatal(err)
@@ -115,6 +163,7 @@ func TestPGInstallFromMarketplace(t *testing.T) {
 	if r := e.approveAll("matter-clock"); r.code != http.StatusOK {
 		t.Fatalf("approve: %d %s", r.code, r.body)
 	}
+	return e, m, call
 }
 
 // The marketplace reads the module runtime's block-YAML manifest with the same parser.

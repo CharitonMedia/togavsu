@@ -676,8 +676,9 @@ func hitPlaces(hits []InjectionHit) []string {
 
 // mailInjection tells the admins now rather than in the next bundled review mail.
 // It says where the text sits but never quotes it, so a mail reader that summarizes
-// with a model does not read it either. A file on a walled matter or an
-// attorney-only file is named by kind only, as the review mail does. When the mail
+// with a model does not read it either. It goes to the admins only, whom no wall keeps
+// out, so a walled matter's file is named; an attorney-only file is named by kind only,
+// as the review mail does. When the mail
 // fails the item stays unmailed, and the bundled review mail sends it.
 func (s *Service) mailInjection(ctx context.Context, j *Job, w *work, places []string, when string) error {
 	if s.d.Mail == nil {
@@ -689,15 +690,15 @@ func (s *Service) mailInjection(ctx context.Context, j *Job, w *work, places []s
 	}
 	e := items[zero]
 	name := w.file.Name
-	if what := s.restrictedItem(ctx, e); what != "" {
+	if what := s.restrictedItem(ctx, e, true); what != "" {
 		name = what
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Doc Tender held %s %s, because it holds text written to instruct an AI model:\n\n", name, when)
+	fmt.Fprintf(&b, "Doc Tender held %s %s. The file holds text written to give orders to an AI model, in these places:\n\n", name, when)
 	for _, p := range places {
 		fmt.Fprintf(&b, "- %s\n", p)
 	}
-	fmt.Fprintf(&b, "\nNothing in the file was followed. The file is unchanged and kept as evidence (SHA-256 %s); the review item records what was found.\n\nOpen it in the review queue: /doc-tender/review/%s\n", w.version.SHA256, e.ID)
+	fmt.Fprintf(&b, "\nNothing in that text was followed. The file is unchanged and kept as evidence (SHA-256 %s). The text itself is quoted only on the review page.\n\nOpen the review item and choose what to do: /doc-tender/review/%s\n", w.version.SHA256, e.ID)
 	if err := s.d.Mail.MailAdmins(ctx, "Doc Tender held a file: possible prompt injection", b.String()); err != nil {
 		return nil
 	}

@@ -42,7 +42,7 @@ func dataDir(t *testing.T, dsn string) string {
 
 func start(t *testing.T, dsn string) (*App, *httptest.Server) {
 	t.Helper()
-	app, err := Open(context.Background(), Config{DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn)})
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestFirstRunGate(t *testing.T) {
 	if r := anon.must(http.StatusOK, "GET", "/healthz", nil); r.json["status"] != "ok" {
 		t.Fatal(r.body)
 	}
-	bad := anon.do("POST", "/api/v1/setup", map[string]string{"firm_name": "X", "time_zone": "America/Chicago", "admin_name": "A", "admin_email": "a@firm.example", "password": "short", "backup_passphrase": "short"})
+	bad := anon.do("POST", "/api/v1/setup", map[string]string{"setup_code": testkit.SetupCode(t), "firm_name": "X", "time_zone": "America/Chicago", "admin_name": "A", "admin_email": "a@firm.example", "password": "short", "backup_passphrase": "short"})
 	if bad.code != http.StatusBadRequest {
 		t.Fatalf("short password: %d %s", bad.code, bad.body)
 	}
@@ -238,7 +238,7 @@ func enrollUserNoTOTP(t *testing.T, app *App, base string, admin, c *client, nam
 func TestBrowserSetupSkipsTwoFactor(t *testing.T) {
 	_, srv := start(t, testDSN(t))
 	b := newClient(t, srv.URL)
-	r := b.must(http.StatusOK, "POST", "/setup", url.Values{"firm_name": {"Form Firm"}, "time_zone": {"America/Chicago"}, "admin_name": {"Fran Form"},
+	r := b.must(http.StatusOK, "POST", "/setup", url.Values{"setup_code": {testkit.SetupCode(t)}, "firm_name": {"Form Firm"}, "time_zone": {"America/Chicago"}, "admin_name": {"Fran Form"},
 		"admin_email": {"fran@firm.example"}, "password": {adminPassword}, "backup_passphrase": {"synthetic-backup-passphrase"}})
 	if !strings.Contains(r.body, `href="/login">Skip two-factor and sign in</a>`) {
 		t.Fatal("no skip link", r.body)
@@ -250,7 +250,7 @@ func TestBrowserSetupSkipsTwoFactor(t *testing.T) {
 		t.Fatal("sign-in form missing")
 	}
 	ok := b.do("POST", "/login", url.Values{"email": {"fran@firm.example"}, "password": {adminPassword}})
-	if ok.code != http.StatusSeeOther || ok.loc != "/practice/matters" {
+	if ok.code != http.StatusSeeOther || ok.loc != "/home" {
 		t.Fatalf("password-only sign-in: %d %q %s", ok.code, ok.loc, ok.body)
 	}
 	if r := b.do("GET", "/practice/matters", nil); r.code != http.StatusOK {
@@ -262,7 +262,7 @@ func TestBrowserSetupSkipsTwoFactor(t *testing.T) {
 func TestBrowserSetupAndSignIn(t *testing.T) {
 	_, srv := start(t, testDSN(t))
 	b := newClient(t, srv.URL)
-	r := b.must(http.StatusOK, "POST", "/setup", url.Values{"firm_name": {"Form Firm"}, "time_zone": {"America/Chicago"}, "admin_name": {"Fran Form"},
+	r := b.must(http.StatusOK, "POST", "/setup", url.Values{"setup_code": {testkit.SetupCode(t)}, "firm_name": {"Form Firm"}, "time_zone": {"America/Chicago"}, "admin_name": {"Fran Form"},
 		"admin_email": {"fran@firm.example"}, "password": {adminPassword}, "backup_passphrase": {"synthetic-backup-passphrase"}})
 	token := between(r.body, `name="enrollment_token" value="`, `"`)
 	secret := between(r.body, "Enter this key in the app instead: <code>", "</code>")
@@ -287,7 +287,10 @@ func TestBrowserSetupAndSignIn(t *testing.T) {
 	if r := b.do("POST", "/admin/settings/practice.matter_page_size", url.Values{"value": {"30"}}); r.code != http.StatusForbidden {
 		t.Fatalf("settings form without csrf: %d %s", r.code, r.body)
 	}
-	b.must(http.StatusSeeOther, "POST", "/logout", url.Values{"csrf": {csrfFrom(t, b)}})
+	// The shell sends the sign-out by fetch: the redirect comes back as an address.
+	if r := b.do("POST", "/logout", url.Values{"csrf": {csrfFrom(t, b)}}, "Togavsu-Save", "1"); r.code != http.StatusNoContent || r.loc != "" {
+		t.Fatalf("sign-out sent by fetch: %d %q", r.code, r.loc)
+	}
 	if r := b.do("GET", "/practice/matters", nil); r.code != http.StatusSeeOther || r.loc != "/login" {
 		t.Fatalf("signed out browser on a screen: %d %q", r.code, r.loc)
 	}
@@ -304,7 +307,7 @@ func TestBrowserSetupAndSignIn(t *testing.T) {
 	login = b.must(http.StatusOK, "POST", "/login", url.Values{"email": {"fran@firm.example"}, "password": {adminPassword}})
 	totpToken = between(login.body, `name="totp_token" value="`, `"`)
 	ok := b.do("POST", "/login/totp", url.Values{"totp_token": {totpToken}, "code": {totp(t, secret, at.Add(30*time.Second))}})
-	if ok.code != http.StatusSeeOther || ok.loc != "/practice/matters" {
+	if ok.code != http.StatusSeeOther || ok.loc != "/home" {
 		t.Fatalf("totp sign-in: %d %q %s", ok.code, ok.loc, ok.body)
 	}
 	// Since integrate-extensions the admin page (internal/dashboard) owns settings: the
@@ -312,7 +315,7 @@ func TestBrowserSetupAndSignIn(t *testing.T) {
 	if r := b.do("GET", "/admin/settings", nil); r.code != http.StatusSeeOther || !strings.HasPrefix(r.loc, "/admin?tab=") {
 		t.Fatalf("GET /admin/settings: %d %q", r.code, r.loc)
 	}
-	if r := b.must(http.StatusOK, "GET", "/admin?tab=firm", nil); !strings.Contains(r.body, "Reset to default") {
+	if r := b.must(http.StatusOK, "GET", "/admin?tab=firm", nil); !strings.Contains(r.body, `<article id="s-firm.`) {
 		t.Fatal("settings tab did not render")
 	}
 }
@@ -446,14 +449,15 @@ func TestWallsRolesAuditAndRestart(t *testing.T) {
 		t.Fatal(err, ledger, len(rows))
 	}
 
-	// The audit log keeps each row's matter wall: an admin left off the wall gets no
-	// ledger row for the walled matter, its party contact or its note, by API or MCP.
+	// The audit log keeps each row's matter wall, and no wall keeps out a signed-in admin:
+	// an admin left off the wall still gets the walled matter's rows, its party contact's
+	// and its note's, by API and MCP. Staff cannot read the audit log at all.
 	heir := admin.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "Zebulon", "family_name": "Hiddenheir"})
 	heirID := str(t, heir.json, "id")
 	admin.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": walledID, "contact_id": heirID, "role": "client"})
 	admin.must(http.StatusCreated, "POST", "/api/v1/notes", map[string]any{"matter_id": walledID, "title": "Walled memo", "body": "walled-note-body-7e1"})
 	outsider, _ := enrollUser(t, app, srv.URL, admin, "Otto Outside", "otto@firm.example", domain.RoleAdmin)
-	auditHidden := func(c *client, who string) {
+	auditShown := func(c *client, who string) {
 		t.Helper()
 		auditTool := toolName(t, "GET", "/api/v1/audit-log")
 		var bodies []string
@@ -467,18 +471,17 @@ func TestWallsRolesAuditAndRestart(t *testing.T) {
 			}
 			bodies = append(bodies, call.body)
 		}
-		for _, body := range bodies {
-			for _, leak := range []string{walledID, heirID, "Estate of Quist", "Zebulon", "Walled memo", "walled-note-body-7e1"} {
-				if strings.Contains(body, leak) {
-					t.Fatalf("%s outside the wall read %q from the audit log: %s", who, leak, body)
-				}
+		all := strings.Join(bodies, "\n")
+		for _, want := range []string{walledID, heirID, "Estate of Quist", "Zebulon", "Walled memo"} {
+			if !strings.Contains(all, want) {
+				t.Fatalf("%s outside the wall lost %q from the audit log", who, want)
 			}
 		}
 		if !strings.Contains(bodies[0], openID) || !strings.Contains(bodies[0], "Open Estate of Rivera") || !strings.Contains(bodies[6], openID) {
 			t.Fatalf("%s lost readable audit rows: %s", who, bodies[0])
 		}
 	}
-	auditHidden(outsider, "admin")
+	auditShown(outsider, "admin")
 	for _, want := range []string{walledID, heirID, "Walled memo"} {
 		if r := admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil); !strings.Contains(r.body, want) {
 			t.Fatalf("admin on the wall lost audit row %q", want)
@@ -498,7 +501,7 @@ func TestWallsRolesAuditAndRestart(t *testing.T) {
 		t.Fatal("matter lost on restart")
 	}
 	hidden(staff, "staff after restart")
-	auditHidden(outsider, "admin after restart")
+	auditShown(outsider, "admin after restart")
 	_ = staffID
 }
 

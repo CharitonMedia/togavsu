@@ -8,11 +8,10 @@ from harness.oracles import (
     accountant_allowed,
     apply_reprocess,
     can_save_layout,
-    category_publishable,
+    category_decided_by,
     debt_marker_errors,
     default_naming_pattern,
     free_days,
-    low_confidence,
     markdown_copy_name,
     naming_pattern_errors,
     perf_within_budget,
@@ -34,9 +33,12 @@ class OracleTests(unittest.TestCase):
         self.assertFalse(perf_within_budget(300, 299, 50, 20_000, 1_000_000))
         self.assertFalse(perf_within_budget(299, 299, 50, 19_999, 1_000_000))
 
-    def test_confidence_threshold(self):
-        self.assertTrue(low_confidence(899))
-        self.assertFalse(low_confidence(900))
+    def test_category_model_stands_at_the_confidence_setting(self):
+        active = frozenset({"court_filing", "correspondence"})
+        self.assertEqual(category_decided_by(None, "court_filing", 955, active), "category_model")
+        self.assertEqual(category_decided_by(None, "court_filing", 954, active), "categorizing_model")
+        self.assertEqual(category_decided_by(None, "retired_category", 999, active), "categorizing_model")
+        self.assertEqual(category_decided_by(None, "court_filing", 999, active, model_reachable=False), "categorizing_model")
 
     def test_naming_pattern(self):
         self.assertEqual(naming_pattern_errors(default_naming_pattern()), [])
@@ -47,10 +49,10 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(naming_pattern_errors("<clientlast>-<received-date>.<ext>"), [])
         self.assertTrue(naming_pattern_errors("<foobar>.<ext>"))
 
-    def test_high_tier_needs_agreement(self):
-        self.assertTrue(category_publishable("court_filing", "court_filing", "court_filing"))
-        self.assertFalse(category_publishable("court_filing", "court_filing", "correspondence"))
-        self.assertTrue(category_publishable("correspondence", "correspondence", "other"))
+    def test_rules_come_before_the_category_model(self):
+        active = frozenset({"call_meeting", "court_notice", "correspondence"})
+        self.assertEqual(category_decided_by("call_meeting", "correspondence", 999, active), "rule")
+        self.assertEqual(category_decided_by("court_notice", None, 0, active, model_reachable=False), "rule")
 
     def test_wall_hides_unnamed_admin(self):
         self.assertTrue(wall_visible("staff", None))

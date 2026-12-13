@@ -72,6 +72,23 @@ func TestGuideParsesAndRenders(t *testing.T) {
 	}
 }
 
+func TestModuleReconnectGuideNamesTheControls(t *testing.T) {
+	guide, err := LoadGuide()
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic, ok := guide.Topic("admin-module-reconnect")
+	if !ok {
+		t.Fatal("missing module reconnect topic")
+	}
+	body := string(RenderMarkdown(topic.Markdown))
+	for _, control := range []string{"Reconnect", "Disable", "Enable"} {
+		if !strings.Contains(body, "<strong>"+control+"</strong>") {
+			t.Errorf("module reconnect topic does not explain %s", control)
+		}
+	}
+}
+
 func TestMarkdownEscapesEverything(t *testing.T) {
 	out := RenderMarkdown("Hello <script>alert(1)</script> **bold** [x](javascript:alert(1)) [ok](/help)\n\n- a\n- b\n\n1. one")
 	for _, bad := range []string{"<script>", `href="javascript`} {
@@ -271,5 +288,75 @@ func TestMediaItems(t *testing.T) {
 	}
 	if !strings.Contains(CSP, "img-src 'self' data:;") {
 		t.Fatalf("CSP and image sources disagree: %s", CSP)
+	}
+}
+
+// A fenced block is kept line for line and escaped, so a prompt can be copied whole.
+func TestMarkdownFencedBlock(t *testing.T) {
+	got := RenderMarkdown("Paste this:\n\n```\n1. Keep **these** lines.\n<script>x</script>\n```\nAfter.")
+	want := "<p>Paste this:</p>\n<pre><code>1. Keep **these** lines.\n&lt;script&gt;x&lt;/script&gt;</code></pre>\n<p>After.</p>\n"
+	if got != want {
+		t.Fatalf("got %q", got)
+	}
+	// An unclosed fence stays ordinary text instead of swallowing the page.
+	got = RenderMarkdown("Before.\n\n```\n### Heading\nAfter.")
+	if strings.Contains(got, "<pre>") || !strings.Contains(got, "<h4>Heading</h4>") {
+		t.Fatalf("unclosed fence: %q", got)
+	}
+	if p := PlainText("Line one.\n```\nkept **bold**\n```"); p != "Line one.\nkept bold" {
+		t.Fatalf("plain text: %q", p)
+	}
+}
+
+// The guides name the matter's attorney the way the matter screen does, and their
+// screen paths match the screens as they are now.
+func TestGuideTermsAndScreenPaths(t *testing.T) {
+	g, err := LoadGuide()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, topic := range g.Topics() {
+		if strings.Contains(strings.ToLower(topic.Markdown), "responsible attorney") {
+			t.Errorf("topic %s says responsible attorney; the matter screen says Lead attorney", topic.ID)
+		}
+		for _, stale := range []string{"Matter screen > Files", "Matter screen > Close"} {
+			if strings.HasPrefix(topic.Where, stale) && !strings.HasPrefix(topic.Where, "Matter screen > Close matter") {
+				t.Errorf("topic %s still says where: %s", topic.ID, topic.Where)
+			}
+		}
+	}
+	for id, want := range map[string]string{
+		"files-matter": "Matter screen > Documents > Open files", "practice-close": "Matter screen > Close matter",
+		"trust-matter": "Matter screen > Trust > Open trust ledger",
+	} {
+		if topic, _ := g.Topic(id); topic.Where != want {
+			t.Errorf("topic %s where: %q, want %q", id, topic.Where, want)
+		}
+	}
+	topic, ok := g.Topic("billing-admin")
+	if !ok {
+		t.Fatal("no topic for the billing parts of the Administrative page")
+	}
+	text := PlainText(topic.Markdown)
+	for _, must := range []string{"Time and billing", "Payments", "Migration import", "Opening invoices", "CSV upload", "Commit after preview", "Starting invoice number"} {
+		if !strings.Contains(text, must) {
+			t.Errorf("billing-admin topic does not cover %q", must)
+		}
+	}
+}
+
+// TestModuleGuidesUseTheManifestModuleID: guide writes and reads refuse a module id the
+// manifest pattern refuses, such as a 64-character id.
+func TestModuleGuidesUseTheManifestModuleID(t *testing.T) {
+	long := "a" + strings.Repeat("b", 63)
+	admin := domain.Principal{UserID: "admin", Roles: []domain.Role{domain.RoleAdmin}}
+	if err := moduleWriter(admin, long); err == nil {
+		t.Fatal("a 64-character module id passed the guide write check")
+	}
+	if err := moduleReader(admin, long); err == nil {
+		t.Fatal("a 64-character module id passed the guide read check")
+	}
+	if err := moduleWriter(admin, "matter-clock"); err != nil {
+		t.Fatalf("matter-clock: %v", err)
 	}
 }

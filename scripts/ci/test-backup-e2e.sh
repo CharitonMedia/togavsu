@@ -7,10 +7,14 @@
 # supervisor) and an S3-compatible destination (rclone serve s3 on the Compose network;
 # MinIO images are not pullable from this runner). A backup through /api/v1/backups is
 # downloaded to "the admin's computer" (a temp dir) and compared byte for byte with the
-# copies on both destinations. Then the database is dropped and the core volume wiped,
-# first-run is done again with the same backup passphrase, the downloaded archive is
-# uploaded and restored through /api/v1/restores, and the core row counts and the
-# SHA-256 of every file version and rendition must match what was there before.
+# copies on both destinations, and a bot downloads it again in parts over /mcp. Then the
+# database is dropped and the core volume wiped, first-run is done again with the same
+# backup passphrase, the REST download is uploaded whole over REST, the /mcp download is
+# uploaded in parts over /mcp, the supervisor's held copy of that archive (its backup
+# volume outlives the wipe) is deleted so the core cannot restore it by id, and the
+# restore runs from that upload through /mcp; the supervisor must then hold the archive
+# as imported, and the core row counts and the SHA-256 of every file version and
+# rendition must match what was there before.
 #
 # Host ports: caddy on 28080/28443 only (an override resets 80/443). Nothing binds
 # 5432-5440. The project is "bk-e2e-<pid>" and is removed with its volumes at the end.
@@ -106,7 +110,14 @@ wait_health() {
 wait_health
 echo "PASS: stack is up ($project, $base)"
 
-py() { python3 -m tests.e2e.backup_e2e "$@"; }
+py() {
+  case "$1" in
+    setup|resetup)
+      compose exec -T core /usr/local/bin/core setup-code | python3 -m tests.e2e.backup_e2e "$@"
+      ;;
+    *) python3 -m tests.e2e.backup_e2e "$@" ;;
+  esac
+}
 sql() { compose exec -T postgres psql -v ON_ERROR_STOP=1 -U togavsu -d "${2:-togavsu}" -Atc "$1"; }
 counts() {
   sql "SELECT t.table_name || ' ' || (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM core.%I', t.table_name), false, true, '')))[1]::text
@@ -177,6 +188,80 @@ echo "PASS: database dropped and core volume wiped; the core came back empty"
 step=resetup; py resetup "$base" "$state"
 
 step=restore; py restore "$base" "$state" "$archive"
+# The restore's own audit rows (set, called off, set again, started) were written after the
+# backup, so the swap dropped them. The core keeps a copy beside the uploads and puts them
+# back once it serves again. Wait for that, then check each row came back as it was.
+step=restore-audit
+"$docker" run --rm -u 0 -v "${project}_core_data:/d" postgres:17 \
+  sh -c 'cat /d/backup-uploads/.restore-audit.jsonl' > "$work/restore-audit.jsonl"
+restore_rows() {
+  sql "SELECT coalesce(json_agg(json_build_object('id', id, 'created_at', created_at, 'created_by', created_by,
+         'actor_id', actor_id, 'role', role, 'source', source, 'entity_id', entity_id, 'field', field,
+         'entity', entity, 'new_value', new_value) ORDER BY id), '[]') FROM core.audit_log"
+}
+check_restore_audit() {
+  python3 - "$work/restore-audit.jsonl" "$1" "$state" <<'EOF'
+import json, re, sys
+from datetime import datetime, timezone
+
+def micros(text):
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", text)
+    if not m:
+        sys.exit("kept row time does not read: %s" % text)
+    zone = "+00:00" if m.group(3) == "Z" else m.group(3)
+    whole = datetime.fromisoformat(m.group(1) + zone).astimezone(timezone.utc)
+    return int(whole.timestamp()) * 1000000 + int((m.group(2) or "0")[:6].ljust(6, "0"))
+
+sealed = set()
+kept = {}
+for line in open(sys.argv[1]):
+    line = line.strip()
+    if line:
+        row = json.loads(line)
+        if "Sealed" in row:
+            sealed.add(row["ID"])
+            continue
+        kept[row["ID"]] = {"entity": row["Entity"], "created_at": micros(row["CreatedAt"]), "created_by": row["CreatedBy"],
+                           "actor_id": row["ActorID"], "role": row["Role"], "source": row["Source"],
+                           "entity_id": row["EntityID"], "field": row["Field"], "new_value": row["NewValue"]}
+if not kept:
+    sys.exit("the core kept no copy of the restore's audit rows")
+got = {r.pop("id"): r for r in json.load(open(sys.argv[2]))}
+missing = sorted((set(kept) | sealed) - set(got))
+if missing:
+    print("waiting on %d of %d restore audit rows" % (len(missing), len(kept) + len(sealed)))
+    sys.exit(3)
+for rid, want in kept.items():
+    if got[rid] != want:
+        sys.exit("restore audit row %s came back as %s, want %s" % (rid, got[rid], want))
+fields = sorted(r["field"] for r in kept.values())
+print("PASS: the %d restore audit rows the swap dropped came back as they were (%s)" % (len(kept), ", ".join(fields)))
+actor = json.load(open(sys.argv[3]))["countdown_actor"]
+if not any(got[i]["entity"] == "setting" and got[i]["actor_id"] == actor
+           and got[i]["field"] == "backups.restore_warning_minutes" and got[i]["new_value"] == "17"
+           for i in sealed):
+    sys.exit("the setting edit during the countdown lost its audit history")
+print("PASS: the countdown edit survived in the audit log with its original actor")
+print(len(kept) + len(sealed), file=open(sys.argv[2] + ".count", "w"))
+EOF
+}
+i=0
+while :; do
+  restore_rows > "$work/restore-audit-db.json"
+  rc=0
+  check_restore_audit "$work/restore-audit-db.json" || rc=$?
+  [ "$rc" = "0" ] && break
+  if [ "$rc" != "3" ]; then
+    exit 1
+  fi
+  i=$((i + 1))
+  if [ "$i" -gt 150 ]; then
+    echo "the core did not put back the restore's audit rows" >&2
+    exit 1
+  fi
+  sleep 2
+done
+kept=$(cat "$work/restore-audit-db.json.count")
 step=counts-after; counts > "$work/counts-after.txt"
 # The core audits a backup's request before the supervisor dumps (Codex PR #41 finding 4),
 # so the archive holds that one intent row; its outcome row is written after the dump.
@@ -186,9 +271,9 @@ if [ "$intent" != "1" ] || [ "$outcome" != "0" ]; then
   echo "the archive holds $intent backup intent rows and $outcome outcome rows, want 1 and 0" >&2
   exit 1
 fi
-awk '$1 == "audit_log" { $2 += 1 } { print }' "$work/counts-before.txt" > "$work/counts-expected.txt"
+awk -v kept="$kept" '$1 == "audit_log" { $2 += 1 + kept } { print }' "$work/counts-before.txt" > "$work/counts-expected.txt"
 if ! diff -u "$work/counts-expected.txt" "$work/counts-after.txt" >"$work/counts.diff"; then
-  echo "core row counts differ after the restore (before plus the backup's intent row, after):" >&2
+  echo "core row counts differ after the restore (before plus the backup's intent row and the recovered audit rows, after):" >&2
   cat "$work/counts.diff" >&2
   exit 1
 fi

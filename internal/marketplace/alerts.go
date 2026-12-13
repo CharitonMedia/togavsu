@@ -30,7 +30,7 @@ const AlertsLink = "/admin?tab=modules"
 const alertEntity = "module_alerts"
 
 // decision is the firm-control sentence every alert carries (PRD 10.5).
-const decision = "Nothing has been switched off. You decide: keep running it, disable it, update it, remove it, or patch it and run your own signed build."
+const decision = "Nothing has been switched off. You decide whether the firm keeps running the module. You can also patch it yourself and install your own signed build."
 
 // ModuleAlert is one delivered alert.
 type ModuleAlert struct {
@@ -106,7 +106,7 @@ func (s *Service) check(ctx context.Context) (CheckResult, error) {
 	sort.SliceStable(alerts, func(i, j int) bool { return alerts[i].CreatedAt.Before(alerts[j].CreatedAt) })
 	for _, a := range alerts {
 		m, ok := byID[a.ModuleID]
-		if !ok || !applies(a, m) || strings.TrimSpace(a.ID) == "" || (a.Kind != KindFlag && a.Kind != KindPull) {
+		if !ok || !applies(a, m) || strings.TrimSpace(a.ID) == "" || (a.Kind != KindFlag && a.Kind != KindPull && a.Kind != KindMalware && a.Kind != KindRestore) {
 			continue
 		}
 		got, delivered, err := s.deliver(ctx, a, m)
@@ -193,8 +193,11 @@ func clip(s string) string {
 
 func alertText(a ModuleAlert) (title, subject, body string) {
 	what := "flagged"
-	if a.Kind == KindPull {
+	if a.Kind == KindPull || a.Kind == KindMalware {
 		what = "pulled from the marketplace"
+	}
+	if a.Kind == KindRestore {
+		what = "restored to its state before the malware pull"
 	}
 	name := a.ModuleID
 	if a.Version != "" {
@@ -203,13 +206,13 @@ func alertText(a ModuleAlert) (title, subject, body string) {
 	title = "Module " + name + " was " + what
 	subject = "Togavsu module alert: " + name + " was " + what
 	var b strings.Builder
-	fmt.Fprintf(&b, "The Togavsu marketplace reports that the module %s, which this firm runs (version %s), was %s.\n\n", a.ModuleID, a.InstalledVersion, what)
+	fmt.Fprintf(&b, "The Togavsu marketplace says module %s was %s. This firm runs version %s.\n\n", a.ModuleID, what, a.InstalledVersion)
 	b.WriteString(a.Warning + "\n\n")
 	if a.Note != "" {
 		b.WriteString("Operator's note: " + a.Note + "\n\n")
 	}
 	b.WriteString(decision + "\n\n")
-	b.WriteString("Open Admin > Modules and marketplace: " + AlertsLink + "\n")
+	b.WriteString("To disable, update, or remove it, open Administrative > Modules and marketplace: " + AlertsLink + "\n")
 	return title, subject, b.String()
 }
 
@@ -262,6 +265,10 @@ func (s *Service) admins(ctx context.Context) ([]domain.User, error) {
 // notifications.defaults, with the user's own choice on top. Email to the admins is the
 // default; an admin may turn it off for themself.
 func (s *Service) channels(ctx context.Context, user domain.ID) (inApp, email bool, err error) {
+	return s.kindChannels(ctx, user, NotificationKind)
+}
+
+func (s *Service) kindChannels(ctx context.Context, user domain.ID, kind string) (inApp, email bool, err error) {
 	var f struct {
 		Email []string `json:"email"`
 		InApp []string `json:"in_app"`
@@ -269,9 +276,9 @@ func (s *Service) channels(ctx context.Context, user domain.ID) (inApp, email bo
 	if json.Unmarshal([]byte(s.setting(ctx, "notifications.defaults")), &f) != nil {
 		_ = json.Unmarshal([]byte(domain.DefaultNotificationPrefs), &f)
 	}
-	inApp, email = contains(f.InApp, NotificationKind), contains(f.Email, NotificationKind)
+	inApp, email = contains(f.InApp, kind), contains(f.Email, kind)
 	var a, e int
-	err = audit.Conn(ctx, s.d.DB).QueryRowContext(ctx, `SELECT in_app, email FROM notification_preferences WHERE user_id = $1 AND kind = $2`, string(user), NotificationKind).Scan(&a, &e)
+	err = audit.Conn(ctx, s.d.DB).QueryRowContext(ctx, `SELECT in_app, email FROM notification_preferences WHERE user_id = $1 AND kind = $2`, string(user), kind).Scan(&a, &e)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return inApp, email, nil

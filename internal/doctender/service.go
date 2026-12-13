@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 //go:embed migrations/*.sql
@@ -79,6 +81,12 @@ type Matters interface {
 	All(ctx context.Context) ([]MatterInfo, error)
 }
 
+// MatterLister lists the matters p can pick. When Deps.Matters also implements it, the
+// Assign matter form offers a picker by name.
+type MatterLister interface {
+	MatterLists(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
+}
+
 // Deps wires the service.
 type Deps struct {
 	Pool    *sql.DB
@@ -102,6 +110,10 @@ type Deps struct {
 	Media MediaTool
 	// Docs converts Word-family documents (wordcraft-cli).
 	Docs DocConverter
+	// Laya is the client for the category model service (doctender.laya_url). Nil uses
+	// http.DefaultClient; the request is bound to the job's context, with no timeout of
+	// its own.
+	Laya *http.Client
 	// System is Doc Tender's principal: Source system with the user id written to
 	// saved_by and made_by.
 	System domain.Principal
@@ -167,6 +179,22 @@ func (s *Service) matterReadable(ctx context.Context, p domain.Principal, matter
 	}
 	return domain.Decide(p, domain.AccessInput{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matter,
 		Walled: view.Walled, WallAllows: view.Allows, ClientMatter: view.ClientMatter, SharedWithClient: view.ClientMatter}).Allow
+}
+
+// PickableMatters lists the matters p may assign a file to, for the Assign matter picker:
+// every matter p can read, walls checked by practice. Closed matters stay in, since a
+// reviewed document can belong to one. ok is false when Deps.Matters can't list them,
+// and the form takes a typed matter id.
+func (s *Service) PickableMatters(ctx context.Context, p domain.Principal) (practice.MatterList, bool) {
+	lister, ok := s.d.Matters.(MatterLister)
+	if !ok {
+		return practice.MatterList{}, false
+	}
+	lists, err := lister.MatterLists(ctx, p)
+	if err != nil {
+		return practice.MatterList{}, false
+	}
+	return lists.Readable, true
 }
 
 // matterWalled reports whether the matter has a wall at all. Mail to a list (admins,
@@ -260,8 +288,8 @@ func (s *Service) boolSetting(ctx context.Context, key string) (bool, error) {
 	return strconv.ParseBool(raw)
 }
 
-// threshold is doctender.review_confidence: below it an item goes to review, and a
-// check whose agreement score is below it fails.
+// threshold is doctender.review_confidence: the category model's pick is applied only
+// when it is at least this sure; below it the language model decides.
 func (s *Service) threshold(ctx context.Context) (float64, error) {
 	raw, err := s.setting(ctx, "doctender.review_confidence")
 	if err != nil {

@@ -17,9 +17,15 @@ else
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   mkdir -p "$work/internal"
+  # Match supervisor-build's internal packages in the root Dockerfile.
   cp -a "$root/internal/supervisor" "$work/internal/supervisor"
   cp -a "$root/internal/ledgerseal" "$work/internal/ledgerseal"
-  printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.22\n' > "$work/go.mod"
+  cp -a "$root/internal/demo" "$work/internal/demo"
+  cp -a "$root/internal/bootstrap" "$work/internal/bootstrap"
+  cp -a "$root/internal/moduleproxy" "$work/internal/moduleproxy"
+  cp -a "$root/internal/fieldkey" "$work/internal/fieldkey"
+  cp -a "$root/internal/domain" "$work/internal/domain"
+  printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.27\n' > "$work/go.mod"
   cd "$work"
 fi
 log=$(mktemp)
@@ -27,7 +33,8 @@ log=$(mktemp)
 # safety test actually ran; a name filter that omits one is a failure.
 # The build tag also compiles the rest of the package. This list is every
 # Test in the integration files, not the sshd and Compose tests.
-if ! go test -tags=integration -count=1 -timeout 20m -v ./internal/supervisor/ -run '^(TestPostgresRestoreReplacesEvolvedSchema|TestUpdateRollbackKeepsWriteAfterSnapshot|TestPostgres17Swap|TestDelayedRenameCannotCommitAfterRecovery|TestInFlightRenameCannotCommitAfterAFailedRestore|TestCommittedRenameSurvivesLostJournal|TestOwnedTempDatabaseSurvivesOnlyWhenVerified|TestUnverifiedAllocationRestartsWriters|TestRolledBackRecoveryKeepsRecreatedFreshDatabase|TestLostCreateAcknowledgmentRecoversWriters|TestSwapIntentBeforePromoteCannotCommitAfterRecovery|TestReplacedCleanupVerifiesIdentity|TestEarlierCleanupFollowsTheNextRestore|TestWrongClusterAbsenceStaysPending|TestDifferentClusterIsRejected|TestRestoreKeepsCoreRoleOwnership|TestRestoreSealsLedgers)($|/)' >"$log" 2>&1; then
+# 30 minute limit: docs/decisions/2026-12-12-supervisor-test-time-limit.md.
+if ! go test -tags=integration -count=1 -timeout 30m -v ./internal/supervisor/ -run '^(TestPostgresRestoreReplacesEvolvedSchema|TestUpdateRollbackKeepsWriteAfterSnapshot|TestPostgres17Swap|TestDelayedRenameCannotCommitAfterRecovery|TestInFlightRenameCannotCommitAfterAFailedRestore|TestCommittedRenameSurvivesLostJournal|TestOwnedTempDatabaseSurvivesOnlyWhenVerified|TestUnverifiedAllocationRestartsWriters|TestRolledBackRecoveryKeepsRecreatedFreshDatabase|TestLostCreateAcknowledgmentRecoversWriters|TestSwapIntentBeforePromoteCannotCommitAfterRecovery|TestReplacedCleanupVerifiesIdentity|TestEarlierCleanupFollowsTheNextRestore|TestWrongClusterAbsenceStaysPending|TestDifferentClusterIsRejected|TestRestoreKeepsCoreRoleOwnership|TestRestoreSealsLedgers|TestSnapshotDumpReadsFromTheSnapshot|TestBackupRestoreWaitsForModuleRelink|TestCarryAppBackupAfterBringBack|TestCarrySchema|TestCarryReadMatchesDump|TestCarryApply|TestCarryApplyRollsBack|TestCarryNoKeyTable|TestCarryNoKeyCopyRemovedAfterRestore|TestCarryNoKeyDeletesOneCopy|TestCarryNoKeyCopiesChangeBeforeWrite|TestCarryAppendOnly|TestCarryIdentityColumn|TestCarryRoundTrip|TestCarryRestoreAndBringBack|TestCarryApplyReindexesBilling|TestCarryFileVersionTaken|TestCarryLookupReadsLiveParents|TestCarryApplyRunsAsTableOwner|TestCarryDomainChecksRunAsTableOwner|TestCarryAppSessionKeepsModuleCodeFromSuperuser|TestCarryAppSessionWritesSealedLedger|TestCarryCommittedWaitsForWriteSession|TestCarryApplyWritesLedgerAsApp|TestCarryApplyChecksRowsInWrite|TestCarryApplyRefusesPointedDelete|TestCarryNewColumnsLiveRows|TestCarryLoginsCutEndsModuleSessions|TestCarryStagedParentThenChild|TestCarryStagedForeignKeyLockTimesOut|TestCarryStagedModuleFailureRollsBackCore|TestCarryStagedRecoveryCommitsPrepared|TestCarryStagedDecisionSaveFailure|TestCarryStagedRecoveryRollsBackUnprepared|TestCarryStagedLoginStaysCut|TestRestorePreservesUnresolvedPrepared|TestCarryReplayCalendarEventNoSecondCopy|TestCarryReplayLawPayChargeNotRepeated|TestCarryReplayRerunIsConflict|TestCarryReplayUnkeyedFlatFeeBundle|TestCarrySettleCommittingBeforeCoreStart|TestCarrySettlePreparingBeforeCoreStart|TestCarrySettleLingeringWriteBeforeCoreStart|TestCarryRowsModuleLoginOffLeavesOthersRead)($|/)' >"$log" 2>&1; then
   cat "$log" >&2
   rm -f "$log"
   exit 1
@@ -55,7 +62,50 @@ for name in \
   TestWrongClusterAbsenceStaysPending \
   TestDifferentClusterIsRejected \
   TestRestoreKeepsCoreRoleOwnership \
-  TestRestoreSealsLedgers
+  TestRestoreSealsLedgers \
+  TestBackupRestoreWaitsForModuleRelink \
+  TestCarryAppBackupAfterBringBack \
+  TestCarrySchema \
+  TestCarryReadMatchesDump \
+  TestCarryApply \
+  TestCarryApplyRollsBack \
+  TestCarryNoKeyTable \
+  TestCarryNoKeyCopyRemovedAfterRestore \
+  TestCarryNoKeyDeletesOneCopy \
+  TestCarryNoKeyCopiesChangeBeforeWrite \
+  TestCarryAppendOnly \
+  TestCarryIdentityColumn \
+  TestCarryRoundTrip \
+  TestCarryRestoreAndBringBack \
+  TestCarryApplyReindexesBilling \
+  TestCarryFileVersionTaken \
+  TestCarryLookupReadsLiveParents \
+  TestCarryApplyRunsAsTableOwner \
+  TestCarryDomainChecksRunAsTableOwner \
+  TestCarryAppSessionKeepsModuleCodeFromSuperuser \
+  TestCarryAppSessionWritesSealedLedger \
+  TestCarryCommittedWaitsForWriteSession \
+  TestCarryApplyWritesLedgerAsApp \
+  TestCarryApplyChecksRowsInWrite \
+  TestCarryApplyRefusesPointedDelete \
+  TestCarryNewColumnsLiveRows \
+  TestCarryLoginsCutEndsModuleSessions \
+  TestCarryStagedParentThenChild \
+  TestCarryStagedForeignKeyLockTimesOut \
+  TestCarryStagedModuleFailureRollsBackCore \
+  TestCarryStagedRecoveryCommitsPrepared \
+  TestCarryStagedDecisionSaveFailure \
+  TestCarryStagedRecoveryRollsBackUnprepared \
+  TestCarryStagedLoginStaysCut \
+  TestRestorePreservesUnresolvedPrepared \
+  TestCarryReplayCalendarEventNoSecondCopy \
+  TestCarryReplayLawPayChargeNotRepeated \
+  TestCarryReplayRerunIsConflict \
+  TestCarryReplayUnkeyedFlatFeeBundle \
+  TestCarrySettleCommittingBeforeCoreStart \
+  TestCarrySettlePreparingBeforeCoreStart \
+  TestCarrySettleLingeringWriteBeforeCoreStart \
+  TestCarryRowsModuleLoginOffLeavesOthersRead
 do
   if ! grep -q -e "=== RUN   ${name}$" "$log"; then
     echo "backup integration did not run ${name}" >&2

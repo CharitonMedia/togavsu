@@ -20,7 +20,11 @@ import (
 
 func TestDockerStartAndMissingHealth(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("filters"), "togavsu.helper.module=clock") {
+			_, _ = io.WriteString(w, "[]")
+			return
+		}
 		if !strings.Contains(r.URL.Query().Get("filters"), "togavsu.module=clock") {
 			http.Error(w, "filter", 400)
 			return
@@ -30,25 +34,25 @@ func TestDockerStartAndMissingHealth(t *testing.T) {
 			"NetworkSettings": map[string]any{"Networks": map[string]any{"togavsu_default": map[string]any{}}},
 		}})
 	})
-	mux.HandleFunc("/v1.43/containers/mod1/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mod1/start", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("/v1.43/containers/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("name") != "togavsu-core-next" {
 			http.Error(w, "name", 400)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "new"})
 	})
-	mux.HandleFunc("/v1.43/containers/new/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/new/start", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	})
-	mux.HandleFunc("/v1.43/containers/new/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/new/json", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"State": map[string]any{"Status": "running", "Health": map[string]any{"Status": "none"}}})
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default"}
+	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
 	if err := rt.StartModule(context.Background(), "clock"); err != nil {
 		t.Fatal(err)
 	}
@@ -79,25 +83,25 @@ func TestStartCoreReproducesComposeSpec(t *testing.T) {
 	var created map[string]any
 	var pulled string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/images/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/images/create", func(w http.ResponseWriter, r *http.Request) {
 		pulled = r.URL.Query().Get("fromImage")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("{\"status\":\"Status: downloaded\"}\n"))
 	})
-	mux.HandleFunc("/v1.43/containers/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&created); err != nil {
 			t.Fatal(err)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "created"})
 	})
-	mux.HandleFunc("/v1.43/containers/created/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/created/start", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	image := testReleaseImage
 	t.Setenv("TOGAVSU_DOMAIN", "firm.example")
-	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default"}
+	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
 	if err := rt.Pull(context.Background(), image); err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +123,8 @@ func TestStartCoreReproducesComposeSpec(t *testing.T) {
 		"togavsu_backupkey:/backupkey",
 		"65532:65532",
 		"unless-stopped",
+		`"togavsu_modules":{"Aliases":["core","togavsu-core-modules"]}`,
+		`"togavsu_default":{}`,
 		image,
 	} {
 		if !strings.Contains(body, want) {
@@ -183,11 +189,11 @@ func TestPullConsumesStream(t *testing.T) {
 func TestStartIsIdempotentWhenDockerSaysAlreadyRunning(t *testing.T) {
 	var starts int
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/core-1/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/core-1/start", func(w http.ResponseWriter, r *http.Request) {
 		starts++
 		w.WriteHeader(http.StatusNotModified)
 	})
-	mux.HandleFunc("/v1.43/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"Id": "core-1", "Name": "/core",
 			"State": map[string]any{"Status": "running", "Running": true},
@@ -210,7 +216,7 @@ func TestStartIsIdempotentWhenDockerSaysAlreadyRunning(t *testing.T) {
 
 func TestDockerListReadsComposeNetworkAlias(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"Id":"abc","Names":["/togavsu-core-1"],"Image":"togavsu-core:local","Labels":{"togavsu.role":"core"},"State":"running","NetworkSettings":{"Networks":{"togavsu_default":{"Aliases":["core","togavsu-core-1"],"DNSNames":["core"]}}}}]`))
 	})
 	srv := httptest.NewServer(mux)
@@ -226,10 +232,10 @@ func TestDockerListReadsComposeNetworkAlias(t *testing.T) {
 func TestDockerListInspectsWhenListOmitsAliases(t *testing.T) {
 	inspectFails := false
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"Id":"abc","Names":["/upd-load-core-1"],"Image":"upd-core:1.0.0","Labels":{"togavsu.role":"core","togavsu.version":"1.0.0"},"State":"running","NetworkSettings":{"Networks":{"upd-load_default":{"Aliases":null,"DNSNames":null}}}}]`))
 	})
-	mux.HandleFunc("/v1.43/containers/abc/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/abc/json", func(w http.ResponseWriter, r *http.Request) {
 		if inspectFails {
 			http.Error(w, "engine down", http.StatusInternalServerError)
 			return
@@ -253,7 +259,7 @@ func TestStaleHealthDoesNotCountAsServing(t *testing.T) {
 	for _, status := range []string{"exited", "paused", "dead"} {
 		t.Run(status, func(t *testing.T) {
 			mux := http.NewServeMux()
-			mux.HandleFunc("/v1.43/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
+			mux.HandleFunc("/v1.44/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"Id": "core-1", "State": map[string]any{
 						"Status": status, "Running": false,
@@ -270,7 +276,7 @@ func TestStaleHealthDoesNotCountAsServing(t *testing.T) {
 		})
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"Id": "core-1", "State": map[string]any{
 				"Status": "running", "Running": true,
@@ -288,7 +294,7 @@ func TestStaleHealthDoesNotCountAsServing(t *testing.T) {
 func TestListCoresStayOnTheInstallationNetwork(t *testing.T) {
 	var filters string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
 		filters = r.URL.Query().Get("filters")
 		_, _ = w.Write([]byte(`[
 			{"Id":"ours","Names":["/togavsu-core-1"],"Labels":{"togavsu.role":"core"},"State":"running","NetworkSettings":{"Networks":{"firm-a":{"Aliases":["core"],"DNSNames":["core"]}}}},
@@ -317,12 +323,12 @@ func TestListCoresStayOnTheInstallationNetwork(t *testing.T) {
 func TestMigratorPullsBeforeCreate(t *testing.T) {
 	var order []string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/images/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/images/create", func(w http.ResponseWriter, r *http.Request) {
 		order = append(order, "pull")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("{\"status\":\"Status: downloaded\"}\n"))
 	})
-	mux.HandleFunc("/v1.43/containers/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		order = append(order, "create")
 		if len(order) == 0 || order[0] != "pull" {
 			t.Fatal("create ran before pull")
@@ -346,13 +352,13 @@ func TestMigratorPullsBeforeCreate(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "mig"})
 	})
-	mux.HandleFunc("/v1.43/containers/mig/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig/start", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("/v1.43/containers/mig/wait", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig/wait", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]int{"StatusCode": 0})
 	})
-	mux.HandleFunc("/v1.43/containers/mig/logs", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig/logs", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("migrated=false"))
 	})
 	srv := httptest.NewServer(mux)
@@ -441,6 +447,9 @@ func TestStalledMigrationWaitFailsUncertain(t *testing.T) {
 }
 
 func TestTwoComposeProjectsStaySeparate(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("Docker is unavailable; project compose configuration requires Docker")
+	}
 	compose := filepath.Join("..", "..", "compose.yaml")
 	if _, err := os.Stat(compose); err != nil {
 		t.Fatal(err)
@@ -453,6 +462,8 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 		text := string(out)
 		for _, want := range []string{
 			"TOGAVSU_DOCKER_NETWORK: " + project + "_default",
+			"TOGAVSU_MODULE_NETWORK: " + project + "_modules",
+			"name: " + project + "_modules",
 			"TOGAVSU_APPSECRETS_VOLUME: " + project + "_appsecrets",
 			"name: " + project + "_appsecrets",
 			"name: " + project + "_default",
@@ -468,6 +479,8 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 			switch k {
 			case "SUPERVISOR_TOKEN":
 				return "token"
+			case "TOGAVSU_MODULE_NETWORK":
+				return project + "_modules"
 			case "TOGAVSU_DOCKER_NETWORK":
 				return project + "_default"
 			case "TOGAVSU_APPSECRETS_VOLUME":
@@ -481,11 +494,11 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.DockerNetwork != project+"_default" || cfg.AppSecretsVolume != project+"_appsecrets" {
+		if cfg.ModuleNetwork != project+"_modules" || cfg.DockerNetwork != project+"_default" || cfg.AppSecretsVolume != project+"_appsecrets" {
 			t.Fatalf("config %+v", cfg)
 		}
-		if got := CoreBinds(CoreVolumes{AppSecrets: cfg.AppSecretsVolume, Data: cfg.CoreDataVolume}); len(got) != 3 || got[0] != project+"_appsecrets:/appsecrets:ro" ||
-			got[2] != project+"_core_data:/var/lib/togavsu-core" {
+		if got := CoreBinds(CoreVolumes{AppSecrets: cfg.AppSecretsVolume, Data: cfg.CoreDataVolume, MailOutbox: project + "_mail_outbox"}); len(got) != 4 || got[0] != project+"_appsecrets:/appsecrets:ro" ||
+			got[2] != project+"_core_data:/var/lib/togavsu-core" || got[3] != project+"_mail_outbox:"+MailOutboxDir {
 			t.Fatalf("binds %v", got)
 		}
 	}
@@ -534,9 +547,9 @@ func TestMigratorUnconfigured(t *testing.T) {
 // mounts the core's secrets read-only and never the superuser volume; only the update
 // migrator gets the superuser volume, read-only.
 func TestCoreAndMigratorSecretMounts(t *testing.T) {
-	v := CoreVolumes{AppSecrets: "p_appsecrets", AdminSecrets: "p_adminsecrets", BackupKey: "p_backupkey", Data: "p_core_data"}
+	v := CoreVolumes{AppSecrets: "p_appsecrets", AdminSecrets: "p_adminsecrets", BackupKey: "p_backupkey", Data: "p_core_data", MailOutbox: "p_mail_outbox"}
 	core := strings.Join(CoreBinds(v), " ")
-	if core != "p_appsecrets:/appsecrets:ro p_backupkey:/backupkey p_core_data:/var/lib/togavsu-core" {
+	if core != "p_appsecrets:/appsecrets:ro p_backupkey:/backupkey p_core_data:/var/lib/togavsu-core p_mail_outbox:"+MailOutboxDir {
 		t.Fatalf("core binds %s", core)
 	}
 	if strings.Contains(core, "adminsecrets") {
@@ -547,7 +560,7 @@ func TestCoreAndMigratorSecretMounts(t *testing.T) {
 	}
 	var created []map[string]any
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
@@ -561,7 +574,7 @@ func TestCoreAndMigratorSecretMounts(t *testing.T) {
 	if _, err := rt.CreateCore(context.Background(), testReleaseImage, "togavsu-core-next"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (DockerMigrator{Docker: rt}).createOrFind(context.Background(), testReleaseImage, "togavsu-migrate-x"); err != nil {
+	if _, err := (DockerMigrator{Docker: rt}).createOrFind(context.Background(), testReleaseImage, "togavsu-migrate-x", []string{"migrate"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(created) != 2 {
@@ -576,5 +589,39 @@ func TestCoreAndMigratorSecretMounts(t *testing.T) {
 	}
 	if got := binds(created[1]); !strings.Contains(got, "p_adminsecrets:/adminsecrets:ro") {
 		t.Fatalf("migrator binds %s", got)
+	}
+}
+
+// A state-shaped directory in a module-owned volume is not a recovery marker.
+func TestBackupSettlementRejectsUnrecordedState(t *testing.T) {
+	st := ".togavsu-restore-" + strings.Repeat("ab", moduleStateBytes)
+	other := ".togavsu-restore-" + strings.Repeat("cd", moduleStateBytes)
+	for _, scenario := range []string{"none", "wrong-state", "wrong-volume"} {
+		t.Run(scenario, func(t *testing.T) {
+			var rt *DockerRuntime
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/v1.44/containers/json" {
+					t.Errorf("unexpected mutating request: %s %s", r.Method, r.URL.Path)
+					http.Error(w, "unexpected", 500)
+					return
+				}
+				if scenario == "none" || !strings.Contains(r.URL.Query().Get("filters"), "togavsu.helper.module=docs") {
+					_, _ = io.WriteString(w, "[]")
+					return
+				}
+				state, volume := st, rt.ModuleVolumeName("docs")
+				if scenario == "wrong-state" {
+					state = other
+				} else {
+					volume = rt.ModuleVolumeName("other")
+				}
+				_ = json.NewEncoder(w).Encode([]map[string]any{{"Id": "synthetic-marker", "State": "exited", "Labels": map[string]string{"togavsu.role": "module-data-helper", helperVolume: volume, helperRestart: "", helperState: state}}})
+			}))
+			defer srv.Close()
+			rt = &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "synthetic_default", ModuleNetwork: "synthetic_modules"}
+			if err := rt.SettleModuleStates(context.Background(), "docs", []string{st}); err == nil || !strings.Contains(err.Error(), "unverified restore state") {
+				t.Fatalf("unexpected result %v", err)
+			}
+		})
 	}
 }

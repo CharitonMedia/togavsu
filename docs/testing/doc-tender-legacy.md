@@ -11,6 +11,6 @@ PRD section 11 says the Doc Tender corpus is generated, with no client data, and
 | `merged_then_split` | `legacy/merged-then-split/page-01.png` through `page-08.png` | AC-045-P1, AC-045-F1, AC-045-F2, AC-045-F3 | Eight photos. Pages 1-3 paint LETTER and PAGE n OF 3. Pages 4-8 paint LEASE and PAGE n OF 5. Expected groups are those two documents, in that order. `bad-merge.pdf` is one 8-page file. `bad-split-a.pdf` and `bad-split-b.pdf` are 4 and 4. Those wrong outputs are not a pass. |
 | `password_pdf` | `legacy/password.pdf` | AC-048-P1, AC-048-F3 | Trailer points at a Standard encrypt dictionary. Streams are still plaintext. The evidence gate refuses this hash. AC-048-P1 needs a PDF the product library reports as encrypted. |
 
-The same builder also writes the damaged PDF, the low-confidence score fixture (890 thousandths, threshold 900), a 1-second 440 Hz WAV with no speech, a 3-frame uncompressed AVI (red, green, blue), and the four arrival files for AC-043: staff upload, client upload, drop folder, and sample module.
+The same builder also writes the damaged PDF, a 1-second 440 Hz WAV with no speech, a 3-frame uncompressed AVI (red, green, blue), and the four arrival files for AC-043: staff upload, client upload, drop folder, and sample module.
 
 None of these files accept AC-043 through AC-052. Those criteria stay pending until Doc Tender, files, and the editor run against the corpus and record command evidence.

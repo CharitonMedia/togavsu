@@ -1,10 +1,12 @@
 package core
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -18,9 +20,21 @@ type modulesAdmin struct{ x *extensions }
 // adminModule is one installed module on the tab.
 type adminModule struct {
 	modules.View
-	Replaces  string
-	Undecided bool
-	Settings  []modules.SettingValue
+	Replaces   string
+	Undecided  bool
+	Settings   []modules.SettingValue
+	HasNetwork bool
+	HasBanner  bool
+}
+
+// marketListing is one browsable marketplace listing on the tab, with the install /
+// update / installed state for the firm's current modules.
+type marketListing struct {
+	marketplace.Listing
+	// Action is install, update, installed or installed_newer; in the public demo,
+	// browse for a listing a visitor can look at but not install.
+	Action           string
+	InstalledVersion string
 }
 
 // modulesPanel is the tab's data.
@@ -33,8 +47,23 @@ type modulesPanel struct {
 	Check       marketplace.CheckStatus
 	CheckError  string
 	Query       string
-	Listings    []marketplace.Listing
+	Listings    []marketListing
 	BrowseError string
+	// Contracts is CORE-31 admin-approved consumer↔provider links.
+	Contracts []modules.ContractLink
+	// BannerOrder is the current modules.staff_banner_order value for the Modules tab form.
+	BannerOrder []string
+	Banners     []modules.StaffBannerView
+	// Address is modules.marketplace_address as stored.
+	Address string
+	// Unreachable is true when the address is the placeholder, refused or the
+	// marketplace could not be reached; the card shows the settings link instead of
+	// raw errors.
+	Unreachable bool
+	// ComposeHTTP is true when Address is plain http to togavsu-marketplace.
+	ComposeHTTP bool
+	// Demo is true on a demo build, which browses the host's catalog folder.
+	Demo bool
 }
 
 // Panel opens the tab. Opening it runs the marketplace flag and pull check (PRD 10.5);
@@ -61,6 +90,7 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 		return nil, err
 	}
 	v.Candidates = map[string][]string{}
+	installed := map[string]string{}
 	for _, mv := range views {
 		row := adminModule{View: mv}
 		if mv.Replaces != nil {
@@ -70,14 +100,23 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 			}
 		}
 		for _, perm := range mv.Permissions {
+			if perm.Network != nil {
+				row.HasNetwork = true
+			}
 			if perm.Decision == "pending" {
 				row.Undecided = true
 			}
+		}
+		if in, err := m.x.Modules.Installed(ctx, mv.ID); err == nil && in != nil {
+			row.HasBanner = in.Manifest.StaffBanner != nil
 		}
 		if mv.Status == modules.StatusInstalled || mv.Status == modules.StatusDisabled {
 			if row.Settings, err = m.x.Modules.ModuleSettings(ctx, p, nil, false, mv.ID); err != nil {
 				return nil, err
 			}
+		}
+		if mv.Status != modules.StatusRemoved && mv.Status != modules.StatusCancelled {
+			installed[mv.ID] = mv.Version
 		}
 		v.Modules = append(v.Modules, row)
 	}
@@ -87,15 +126,76 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 	if v.Keys, err = m.x.Market.Keys(ctx, p); err != nil {
 		return nil, err
 	}
-	if v.Query = strings.TrimSpace(r.URL.Query().Get("q")); v.Query != "" {
-		if v.Listings, err = m.x.Market.Listings(ctx, p, v.Query); err != nil {
-			if isForbidden(err) {
-				return nil, err
-			}
-			v.BrowseError = err.Error()
+	if v.Contracts, err = m.x.Modules.ListContractLinks(ctx, p); err != nil {
+		return nil, err
+	}
+	if v.Banners, err = m.x.Modules.ListStaffBanners(ctx); err != nil {
+		return nil, err
+	}
+	for _, b := range v.Banners {
+		v.BannerOrder = append(v.BannerOrder, b.ModuleID)
+	}
+	v.Query = strings.TrimSpace(r.URL.Query().Get("q"))
+	v.Address = strings.TrimSpace(m.x.Market.Address(ctx))
+	v.ComposeHTTP = marketplace.IsComposeMarketplaceHTTP(v.Address)
+	if demo.Enabled {
+		// A demo build browses its own catalog folder, not the address.
+		v.Address, v.ComposeHTTP, v.Demo = demoCatalogAddress, false, true
+	} else if _, err := marketplace.BaseURL(v.Address); err != nil {
+		v.Unreachable = true
+		return v, nil
+	}
+	ls, err := m.x.Market.Listings(ctx, p, v.Query)
+	if err != nil {
+		if isForbidden(err) {
+			return nil, err
 		}
+		if marketplaceUnreachable(err) {
+			v.Unreachable = true
+		} else {
+			v.BrowseError = browsePlain(err)
+		}
+		return v, nil
+	}
+	for _, l := range ls {
+		row := marketListing{Listing: l, Action: "install"}
+		if demo.Enabled && !demo.VisitorInstallable(l.ID) {
+			row.Action = "browse"
+		}
+		if ver, ok := installed[l.ID]; ok {
+			row.InstalledVersion = ver
+			switch {
+			case ver == l.Version:
+				row.Action = "installed"
+			case marketplace.NewerVersion(l.Version, ver):
+				row.Action = "update"
+			default:
+				// Installed version is newer than the listed one: never offer a downgrade.
+				row.Action = "installed_newer"
+			}
+		}
+		v.Listings = append(v.Listings, row)
 	}
 	return v, nil
+}
+
+// demoCatalogAddress stands in for the marketplace address on a demo build's tab.
+const demoCatalogAddress = "the public demo's own catalog (no internet)"
+
+func marketplaceUnreachable(err error) bool {
+	var me *marketplace.Error
+	if errors.As(err, &me) {
+		return me.Code == "marketplace_unconfigured" || me.Code == "unavailable"
+	}
+	return errors.Is(err, marketplace.ErrNotConfigured) || errors.Is(err, marketplace.ErrUnavailable)
+}
+
+func browsePlain(err error) string {
+	var me *marketplace.Error
+	if errors.As(err, &me) && me.Message != "" {
+		return me.Message
+	}
+	return "Togavsu couldn't search the marketplace. Try again later."
 }
 
 func isForbidden(err error) bool {
@@ -118,13 +218,18 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 		if err != nil {
 			return "", err
 		}
-		return v.Name + " is installed and waits for your permission decisions.", nil
+		return v.Name + " is installed. Approve or decline its permissions below.", nil
 	case "install-listing":
-		v, err := svc.InstallFromMarketplace(ctx, p, r.FormValue("listing_id"), r.FormValue("version"))
-		if err != nil {
-			return "", err
+		listingID, version := r.FormValue("listing_id"), r.FormValue("version")
+		name := listingID
+		if l, err := m.x.Market.Listing(ctx, p, listingID); err == nil && l.Name != "" {
+			name = l.Name
 		}
-		return v.Name + " is installed and waits for your permission decisions.", nil
+		v, err := svc.InstallFromMarketplace(ctx, p, listingID, version)
+		if err != nil {
+			return "", installPlain(name, err, false)
+		}
+		return v.Name + " is installed. Approve or decline its permissions below.", nil
 	case "permissions":
 		v, err := svc.Get(ctx, p, id)
 		if err != nil {
@@ -141,13 +246,31 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 			return "", err
 		}
 		if v.Status == modules.StatusCancelled {
-			return v.Name + " was not installed: a required permission was declined.", nil
+			return v.Name + " wasn't installed because a required permission was declined.", nil
 		}
 		return v.Name + " permissions saved.", nil
+	case "report":
+		answer, err := svc.Report(ctx, p, id, r.FormValue("reason"))
+		if err != nil {
+			return "", err
+		}
+		if message, ok := answer["message"].(string); ok && strings.TrimSpace(message) != "" {
+			return message, nil
+		}
+		if hidden, _ := answer["hidden"].(bool); hidden {
+			return "Report sent. The listing is hidden while the marketplace rescans it.", nil
+		}
+		if answer["status"] == "received_protected" {
+			return "Report sent. This version passed a recent report rescan, so it stays listed.", nil
+		}
+		return "The marketplace accepted your report.", nil
 	case "enable":
 		v, err := svc.Enable(ctx, p, id)
 		if err != nil {
 			return "", err
+		}
+		if v.LastError != "" {
+			return "", domain.Conflict(v.LastError)
 		}
 		return v.Name + " is enabled.", nil
 	case "disable":
@@ -159,7 +282,11 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 	case "update":
 		var res modules.UpdateResult
 		var err error
+		name := id
 		if ver := strings.TrimSpace(r.FormValue("version")); ver != "" {
+			if l, lerr := m.x.Market.Listing(ctx, p, id); lerr == nil && l.Name != "" {
+				name = l.Name
+			}
 			res, err = svc.UpdateFromMarketplace(ctx, p, id, ver)
 		} else {
 			raw, ferr := packageFile(r)
@@ -169,6 +296,9 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 			res, err = svc.Update(ctx, p, id, raw)
 		}
 		if err != nil {
+			if strings.TrimSpace(r.FormValue("version")) != "" {
+				return "", installPlain(name, err, true)
+			}
 			return "", err
 		}
 		return res.Module.Name + " update: " + strings.ReplaceAll(res.Outcome, "_", " ") + ".", nil
@@ -202,13 +332,85 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 			return "", err
 		}
 		return "Trusted key " + k.Name + " added.", nil
+	case "key-restore":
+		if _, err := m.x.Market.RestoreKey(ctx, p, domain.ID(r.FormValue("key_id"))); err != nil {
+			return "", err
+		}
+		return "Built-in trusted key restored.", nil
 	case "key-delete":
 		if err := m.x.Market.DeleteKey(ctx, p, domain.ID(r.FormValue("key_id"))); err != nil {
 			return "", err
 		}
 		return "Trusted key removed.", nil
+	case "contract-link":
+		link, err := svc.LinkContract(ctx, p, modules.ContractLinkWrite{
+			Contract: r.FormValue("contract"), ConsumerID: r.FormValue("consumer_id"), ProviderID: r.FormValue("provider_id"),
+		})
+		if err != nil {
+			return "", err
+		}
+		return "Linked " + link.Contract + ".", nil
+	case "contract-unlink":
+		if err := svc.UnlinkContract(ctx, p, r.FormValue("link_id")); err != nil {
+			return "", err
+		}
+		return "Contract unlinked.", nil
+	case "banner-order":
+		order := strings.FieldsFunc(r.FormValue("order"), func(r rune) bool { return r == ',' || r == ' ' })
+		if err := svc.SetStaffBannerOrder(ctx, p, order); err != nil {
+			return "", err
+		}
+		return "Banner order saved.", nil
 	}
 	return "", domain.NotFound("action")
+}
+
+// installPlain turns a marketplace or module install/update failure into one plain
+// sentence naming the module, for the tab's alert (never raw error text).
+func installPlain(name string, err error, update bool) error {
+	if name == "" {
+		name = "That module"
+	}
+	done := "installed"
+	generic := name + " could not be installed from the marketplace."
+	if update {
+		done = "updated"
+		generic = name + " could not be updated from the marketplace."
+	}
+	msg := generic
+	var me *marketplace.Error
+	if errors.As(err, &me) {
+		switch me.Code {
+		case "yanked":
+			if update {
+				msg = name + " was pulled from the marketplace and can't be updated from there."
+			} else {
+				msg = name + " was pulled from the marketplace and can't be installed from there."
+			}
+		case "unsigned_module", "tampered_module":
+			msg = name + " failed its signature check and wasn't " + done + "."
+		case "marketplace_unconfigured", "unavailable":
+			msg = name + " could not be " + done + " because the marketplace isn't reachable."
+		}
+		return &domain.APIError{Code: me.Code, Message: msg}
+	}
+	var api *domain.APIError
+	if errors.As(err, &api) {
+		switch api.Code {
+		case modules.CodeUnsigned, modules.CodeTampered:
+			msg = name + " failed its signature check and wasn't " + done + "."
+		case domain.CodeConflict:
+			if !update {
+				msg = name + " is already installed; update it instead."
+			}
+		case modules.CodeMigration:
+			msg = name + " could not be " + done + " because its database migration was refused."
+		case modules.CodeDeclined:
+			msg = name + " could not be " + done + " because a required permission was declined."
+		}
+		return &domain.APIError{Code: api.Code, Message: msg, Field: api.Field}
+	}
+	return &domain.APIError{Code: "unavailable", Message: msg}
 }
 
 // packageFile reads the form's package upload. The route capped the body already.

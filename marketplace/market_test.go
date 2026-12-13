@@ -2,10 +2,12 @@ package marketplace
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -14,26 +16,29 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	shared "github.com/CharitonMedia/togavsu/internal/marketplace"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
 const opToken = "synthetic-operator-token-0123456789abcdef"
 
 type env struct {
-	t   *testing.T
-	dir string
-	m   *Market
-	srv *httptest.Server
-	now time.Time
+	t        *testing.T
+	dir      string
+	m        *Market
+	srv      *httptest.Server
+	now      time.Time
+	autoScan bool
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, dir: t.TempDir(), now: time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC)}
+	e := &env{t: t, dir: t.TempDir(), now: time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC), autoScan: true}
 	e.open()
 	return e
 }
@@ -42,9 +47,29 @@ func (e *env) clock() time.Time { e.now = e.now.Add(time.Second); return e.now }
 
 func (e *env) open() {
 	cfg := Defaults()
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"example.test"}
 	cfg.SecureCookies = false
+	cfg.IPRequestsPerMinute = 10000
+	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer synthetic-scanner-token-0123456789abcdef" {
+			e.t.Error("bad scanner request")
+		}
+		writeJSON(w, 200, map[string]any{"verdict": "clean", "image": map[string]any{"available": true, "digest_matches": true, "exposed_ports": []string{"8080/tcp"}}})
+	}))
+	e.t.Cleanup(scanner.Close)
+	cfg.ScannerURL = scanner.URL
+	cfg.ScannerTokenFile = filepath.Join(e.dir, "scanner-token")
+	if err := os.WriteFile(cfg.ScannerTokenFile, []byte("synthetic-scanner-token-0123456789abcdef"), 0600); err != nil {
+		e.t.Fatal(err)
+	}
 	m, err := Open(e.dir, cfg.AuthorSession(), e.clock)
 	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := m.ApplyConfig(cfg); err != nil {
 		e.t.Fatal(err)
 	}
 	s, err := NewServer(m, cfg, opToken, e.clock)
@@ -74,25 +99,48 @@ func (r resp) json(t *testing.T, dst any) {
 
 func (e *env) do(method, path, token string, body any) resp {
 	e.t.Helper()
+	r, err := e.tryURL(method, e.srv.URL+path, token, body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if e.autoScan && method == "POST" && path == "/v1/authors/me/packages" && r.code == http.StatusAccepted {
+		if err := e.m.ScanTick(context.Background()); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	return r
+}
+
+// tryURL is the HTTP test helper. It refuses any non-local URL before dialing (MKT-07).
+func (e *env) tryURL(method, rawURL, token string, body any) (resp, error) {
+	e.t.Helper()
+	if err := RequireLocalBaseURL(rawURL); err != nil {
+		return resp{}, err
+	}
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, e.srv.URL+path, rd)
+	req, err := http.NewRequest(method, rawURL, rd)
+	if err != nil {
+		return resp{}, err
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	res, err := http.DefaultClient.Do(req)
+	client := *http.DefaultClient
+	client.Transport = localTestTransport{base: client.Transport}
+	res, err := client.Do(req)
 	if err != nil {
-		e.t.Fatal(err)
+		return resp{}, err
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
-	return resp{code: res.StatusCode, body: b, hdr: res.Header}
+	return resp{code: res.StatusCode, body: b, hdr: res.Header}, nil
 }
 
 type author struct {
@@ -101,11 +149,22 @@ type author struct {
 	keyID string
 }
 
-// author registers an account, signs in, and registers and verifies one key.
+// author registers an account, verifies its email, signs in, and registers and verifies one key.
 func (e *env) author(name, email string) author {
 	e.t.Helper()
 	if r := e.do("POST", "/v1/authors", "", map[string]any{"name": name, "email": email, "password": "synthetic author password"}); r.code != http.StatusCreated {
 		e.t.Fatalf("register %d %s", r.code, r.body)
+	}
+	var verification string
+	e.m.read(func(st *State) {
+		for _, msg := range st.Outbox {
+			if msg.To == email {
+				verification = strings.Split(msg.Body, "token=")[1]
+			}
+		}
+	})
+	if r := e.do("GET", "/verify-email?token="+verification, "", nil); r.code != http.StatusOK {
+		e.t.Fatalf("verify email: %d %s", r.code, r.body)
 	}
 	r := e.do("POST", "/v1/sessions", "", map[string]any{"email": email, "password": "synthetic author password"})
 	if r.code != http.StatusCreated {
@@ -131,9 +190,17 @@ func (e *env) author(name, email string) author {
 }
 
 func pkg(t *testing.T, id, version string, perms ...string) []byte {
+	return pkgPrice(t, id, version, "", perms...)
+}
+
+func pkgPrice(t *testing.T, id, version, price string, perms ...string) []byte {
 	t.Helper()
-	man, _ := json.Marshal(map[string]any{"id": id, "name": "Matter Clock", "version": version, "permissions": perms})
-	b, err := shared.BuildPackage(man, map[string][]byte{"migrations/0001_matter_targets.sql": []byte("-- synthetic\n")})
+	man := map[string]any{"id": id, "name": "Matter Clock", "version": version, "permissions": fixturePermissions(perms), "author": "Synthetic provider", "container": map[string]any{"image": "example.test/module", "digest": "sha256:" + strings.Repeat("a", 64), "port": 8080}, "network": []any{}}
+	if price != "" {
+		man["price"] = price
+	}
+	raw := fixtureManifest(man)
+	b, err := modulekit.Archive(map[string][]byte{shared.ManifestName: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +213,19 @@ func (e *env) publish(a author, p []byte, price *string) resp {
 		body["price_note"] = *price
 	}
 	return e.do("POST", "/v1/authors/me/packages", a.token, body)
+}
+
+// signedFile is the kit's signed package file for p (SignFile's fields).
+func (e *env) signedFile(a author, p []byte) map[string]any {
+	man, err := shared.ReadManifest(p)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return map[string]any{
+		"listing_id": man.ID, "version": man.Version, "immutable": false, "manifest": nil,
+		"digest": shared.Digest(p), "package_base64": base64.StdEncoding.EncodeToString(p),
+		"signature": shared.Sign(a.priv, p), "key_id": a.keyID,
+	}
 }
 
 func TestAuthorAccounts(t *testing.T) {
@@ -219,23 +299,59 @@ func TestSigningKeyRegistrationIsVerified(t *testing.T) {
 	}
 }
 
+// A revoked key gets its own error, not the message about another author.
+func TestRevokedSigningKeyHasItsOwnError(t *testing.T) {
+	e := newEnv(t)
+	a := e.author("A", "a@example.test")
+	if err := e.m.commit(func(st *State) error {
+		for i := range st.Keys {
+			if st.Keys[i].KeyID == a.keyID {
+				st.Keys[i].Revoked = true
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pub := a.priv.Public().(ed25519.PublicKey)
+	for _, r := range []resp{
+		e.do("POST", "/v1/authors/me/keys", a.token, map[string]any{"public_key_pem": shared.PublicKeyPEM(pub)}),
+		e.do("POST", "/v1/authors/me/keys/"+a.keyID+"/verify", a.token, map[string]any{"signature": "unused"}),
+	} {
+		expectCode(t, r, http.StatusForbidden, "key_revoked")
+		body := string(r.body)
+		if !strings.Contains(body, "This signing key was revoked. Sign with an active key.") || strings.Contains(body, "another author") {
+			t.Fatalf("revoked key message: %s", body)
+		}
+	}
+}
+
 func TestUploadAndListing(t *testing.T) {
 	e := newEnv(t)
 	a := e.author("Synthetic Author", "author@example.test")
 	price := "$10 per month"
 	r := e.publish(a, pkg(t, "matter-clock", "0.1.0", "matters:read", "time:read"), &price)
-	if r.code != http.StatusCreated {
+	if r.code != http.StatusAccepted {
 		t.Fatalf("publish %d %s", r.code, r.body)
 	}
-	if r := e.publish(a, pkg(t, "matter-clock", "0.2.0", "matters:read", "time:read", "notes:write"), nil); r.code != http.StatusCreated {
+	if r := e.publish(a, pkg(t, "matter-clock", "0.2.0", "matters:read", "time:read", "notes:write"), nil); r.code != http.StatusAccepted {
 		t.Fatalf("publish 0.2.0 %d %s", r.code, r.body)
 	}
 	var l shared.Listing
 	e.do("GET", "/v1/listings/matter-clock", "", nil).json(t, &l)
-	if l.Author != "Synthetic Author" || l.SigningKey != a.keyID || l.SigningKeyPEM == "" || l.Version != "0.2.0" || l.PriceNote != price || l.Notice != shared.Notice {
-		t.Fatalf("listing %+v", l)
+	wantNote := WirePriceNote(price, "Synthetic Author")
+	if l.Author != "Synthetic Author" || l.SigningKey != a.keyID || l.SigningKeyPEM == "" || l.Version != "0.2.0" || l.PriceNote != wantNote || l.Notice != shared.Notice {
+		t.Fatalf("listing %+v want price_note %q", l, wantNote)
 	}
-	if strings.Join(l.Permissions, ",") != "matters:read,time:read,notes:write" || len(l.VersionHistory) != 2 || l.VersionHistory[0].Version != "0.1.0" {
+	// Re-upload 0.1.0's price via a new version that carries the manifest price.
+	if r := e.publish(a, pkgPrice(t, "matter-clock", "0.2.1", price, "matters:read"), nil); r.code != http.StatusAccepted {
+		t.Fatalf("publish 0.2.1 %d %s", r.code, r.body)
+	}
+	e.do("GET", "/v1/listings/matter-clock", "", nil).json(t, &l)
+	if l.PriceNote != wantNote || l.Version != "0.2.1" {
+		t.Fatalf("manifest price: %+v", l)
+	}
+	if strings.Join(l.Permissions, ",") != "matters:read" || len(l.VersionHistory) != 3 || l.VersionHistory[0].Version != "0.1.0" {
 		t.Fatalf("listing permissions/history %+v", l)
 	}
 	// Listed versions never change.
@@ -289,7 +405,7 @@ func TestUploadAndListing(t *testing.T) {
 		t.Fatalf("search by author %+v", found)
 	}
 	page := e.do("GET", "/listings/matter-clock", "", nil)
-	for _, want := range []string{"Synthetic Author", a.keyID, "notes:write", "0.1.0", "0.2.0", "$10 per month", "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk."} {
+	for _, want := range []string{"Synthetic Author", a.keyID, "matters:read", "0.1.0", "0.2.0", "0.2.1", "$10 per month", "An automated malware scan is not a review or a warranty.", "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk."} {
 		if !strings.Contains(string(page.body), want) && !strings.Contains(string(page.body), htmlEscape(want)) {
 			t.Fatalf("listing page lacks %q", want)
 		}
@@ -299,8 +415,76 @@ func TestUploadAndListing(t *testing.T) {
 	}
 }
 
+func TestPublishRefusesReservedModuleID(t *testing.T) {
+	e := newEnv(t)
+	a := e.author("Synthetic Author", "author@example.test")
+	p := pkg(t, "core", "1.0.0", "contracts:provide", "contracts:call")
+	// Both bare uploads and signed-file uploads must explain the reservation.
+	for _, withMetadata := range []bool{false, true} {
+		body := map[string]any{"package_base64": base64.StdEncoding.EncodeToString(p), "signature": shared.Sign(a.priv, p), "key_id": a.keyID}
+		if withMetadata {
+			body["listing_id"] = "core"
+			body["version"] = "1.0.0"
+		}
+		r := e.do("POST", "/v1/authors/me/packages", a.token, body)
+		if r.code != http.StatusBadRequest || !strings.Contains(string(r.body), "reserved") {
+			t.Fatalf("reserved upload (metadata %v): %d %s", withMetadata, r.code, r.body)
+		}
+	}
+	if r := e.do("GET", "/v1/listings/core", "", nil); r.code != http.StatusNotFound {
+		t.Fatalf("reserved module was listed: %d %s", r.code, r.body)
+	}
+}
+
 func htmlEscape(s string) string {
 	return strings.NewReplacer("'", "&#39;", "&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&#34;").Replace(s)
+}
+
+func TestUploadAcceptsKitSignedPackageFile(t *testing.T) {
+	e := newEnv(t)
+	a := e.author("Kit Author", "kit@example.test")
+	p := pkgPrice(t, "kit-mod", "1.0.0", "Free", "matters:read")
+	body := e.signedFile(a, p)
+	r := e.do("POST", "/v1/authors/me/packages", a.token, body)
+	if r.code != http.StatusAccepted {
+		t.Fatalf("kit file upload %d %s", r.code, r.body)
+	}
+	var l shared.Listing
+	e.do("GET", "/v1/listings/kit-mod", "", nil).json(t, &l)
+	if l.PriceNote != WirePriceNote("Free", "Kit Author") || l.Version != "1.0.0" {
+		t.Fatalf("listing from kit file %+v", l)
+	}
+	// A wrong digest is refused.
+	body["digest"] = "sha256:" + strings.Repeat("0", 64)
+	if r := e.do("POST", "/v1/authors/me/packages", a.token, body); r.code != http.StatusBadRequest || !strings.Contains(string(r.body), "digest_mismatch") {
+		t.Fatalf("wrong digest: %d %s", r.code, r.body)
+	}
+	// An unknown field is still refused; the old three-field body still works.
+	bad := e.signedFile(a, pkg(t, "other", "1.0.0"))
+	bad["extra"] = "nope"
+	if r := e.do("POST", "/v1/authors/me/packages", a.token, bad); r.code != http.StatusBadRequest {
+		t.Fatalf("unknown field: %d %s", r.code, r.body)
+	}
+	three := map[string]any{"package_base64": base64.StdEncoding.EncodeToString(pkg(t, "three-field", "1.0.0")),
+		"signature": shared.Sign(a.priv, pkg(t, "three-field", "1.0.0")), "key_id": a.keyID}
+	// Rebuild so signature matches the same bytes.
+	p3 := pkg(t, "three-field", "1.0.0")
+	three = map[string]any{"package_base64": base64.StdEncoding.EncodeToString(p3), "signature": shared.Sign(a.priv, p3), "key_id": a.keyID}
+	if r := e.do("POST", "/v1/authors/me/packages", a.token, three); r.code != http.StatusAccepted {
+		t.Fatalf("three-field body: %d %s", r.code, r.body)
+	}
+	// The manifest price remains authoritative over the legacy price_note fallback.
+	p2 := pkgPrice(t, "priced", "1.0.0", "From manifest", "matters:read")
+	note := "$9 override"
+	body = e.signedFile(a, p2)
+	body["price_note"] = note
+	if r := e.do("POST", "/v1/authors/me/packages", a.token, body); r.code != http.StatusAccepted {
+		t.Fatalf("price override %d %s", r.code, r.body)
+	}
+	e.do("GET", "/v1/listings/priced", "", nil).json(t, &l)
+	if l.PriceNote != WirePriceNote("From manifest", "Kit Author") {
+		t.Fatalf("manifest price overridden: %+v", l)
+	}
 }
 
 func TestFlagAndPull(t *testing.T) {
@@ -445,9 +629,13 @@ func TestOperatorPages(t *testing.T) {
 	a := e.author("Synthetic Author", "author@example.test")
 	e.publish(a, pkg(t, "matter-clock", "0.1.0"), nil)
 	jar, _ := cookiejar.New(nil)
-	c := &http.Client{Jar: jar}
+	c := &http.Client{Jar: jar, Transport: localTestTransport{}}
 	post := func(path string, form url.Values) *http.Response {
-		res, err := c.PostForm(e.srv.URL+path, form)
+		raw := e.srv.URL + path
+		if err := RequireLocalBaseURL(raw); err != nil {
+			t.Fatal(err)
+		}
+		res, err := c.PostForm(raw, form)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -492,7 +680,11 @@ func TestOperatorPages(t *testing.T) {
 		t.Fatal("pull form")
 	}
 	post("/operator/logout", url.Values{"csrf": {m[1]}})
-	res, _ = c.Get(e.srv.URL + "/operator")
+	opURL := e.srv.URL + "/operator"
+	if err := RequireLocalBaseURL(opURL); err != nil {
+		t.Fatal(err)
+	}
+	res, _ = c.Get(opURL)
 	body, _ = io.ReadAll(res.Body)
 	if !strings.Contains(string(body), "Operator sign in") {
 		t.Fatal("still signed in after logout")
@@ -503,7 +695,7 @@ func TestConfig(t *testing.T) {
 	dir := t.TempDir()
 	tokenFile := filepath.Join(dir, "token")
 	cfgFile := filepath.Join(dir, "config.json")
-	os.WriteFile(cfgFile, []byte(`{"data_dir": "`+dir+`", "operator_token_file": "`+tokenFile+`"}`), 0o600)
+	os.WriteFile(cfgFile, []byte(`{"smtp_host":"smtp.example.test","mail_from":"market@example.test","operator_email":"operator@example.test","data_dir": "`+dir+`", "operator_token_file": "`+tokenFile+`"}`), 0o600)
 	cfg, err := LoadConfig(cfgFile)
 	if err != nil {
 		t.Fatal(err)
@@ -608,4 +800,57 @@ func TestUnverifiedKeyClaimDoesNotBlockHolder(t *testing.T) {
 	if keys := e.m.SigningKeys(); len(keys) != 1 || keys[0].Author != "A" {
 		t.Fatalf("after restart: %+v", keys)
 	}
+}
+
+func fixturePermissions(perms []string) []map[string]any {
+	out := []map[string]any{}
+	for _, scope := range perms {
+		out = append(out, map[string]any{"scope": scope, "reason": "Read synthetic test records."})
+	}
+	return out
+}
+
+// fixtureManifest emits the core's supported block YAML, including structured prices.
+func fixtureManifest(man map[string]any) []byte {
+	raw, _ := json.Marshal(man)
+	var normalized any
+	_ = json.Unmarshal(raw, &normalized)
+	var out strings.Builder
+	var emit func(any, int)
+	emit = func(value any, indent int) {
+		pad := strings.Repeat(" ", indent)
+		switch v := value.(type) {
+		case map[string]any:
+			keys := make([]string, 0, len(v))
+			for k := range v {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				fmt.Fprintf(&out, "%s%s:", pad, k)
+				switch child := v[k].(type) {
+				case map[string]any:
+					out.WriteString("\n")
+					emit(child, indent+2)
+				case []any:
+					if len(child) == 0 {
+						out.WriteString(" []\n")
+					} else {
+						out.WriteString("\n")
+						emit(child, indent+2)
+					}
+				default:
+					b, _ := json.Marshal(child)
+					fmt.Fprintf(&out, " %s\n", b)
+				}
+			}
+		case []any:
+			for _, child := range v {
+				out.WriteString(pad + "-\n")
+				emit(child, indent+2)
+			}
+		}
+	}
+	emit(normalized, 0)
+	return []byte(out.String())
 }

@@ -56,6 +56,14 @@ type UsersFunc func(ctx context.Context, id domain.ID) (domain.User, error)
 // Get calls f.
 func (f UsersFunc) Get(ctx context.Context, id domain.ID) (domain.User, error) { return f(ctx, id) }
 
+// Leads reads a user's own event and deadline reminder lead times, in days, from My
+// settings. ok is false when the user hasn't set any; an empty list set by the user
+// means none.
+type Leads interface {
+	EventReminderDays(ctx context.Context, user domain.ID) (days []int, ok bool, err error)
+	DeadlineReminderDays(ctx context.Context, user domain.ID) (days []int, ok bool, err error)
+}
+
 // Mailer sends one system mail. Nil leaves reminders in-app only.
 type Mailer interface {
 	Send(ctx context.Context, to, subject, body string) error
@@ -71,6 +79,12 @@ type Deps struct {
 	Settings *settings.Registry
 	Audit    *audit.Service
 	Mailer   Mailer
+	// Leads gives each user's own event and deadline reminder lead times. Nil uses the
+	// firm's calendar.event_reminder_days and deadline offsets for everyone.
+	Leads Leads
+	// Sync sends event writes to connected outside calendars (calsync). Nil keeps
+	// every write inside Togavsu.
+	Sync Sync
 	// BaseURL prefixes iCal links, such as https://firm.example. Empty gives a path.
 	BaseURL string
 	Now     func() time.Time
@@ -130,19 +144,30 @@ func (s *Service) meta(p domain.Principal) (domain.Meta, error) {
 
 // Zone is the firm time zone. An unset or unreadable zone is UTC.
 func (s *Service) Zone(ctx context.Context) *time.Location {
-	name, err := s.d.Settings.Get(ctx, settingZone)
-	if err != nil {
-		return time.UTC
-	}
-	loc, err := domain.LoadZone(name)
+	loc, err := s.zone(ctx)
 	if err != nil {
 		return time.UTC
 	}
 	return loc
 }
 
+// zone is the firm's time zone, or the error reading or loading it.
+func (s *Service) zone(ctx context.Context) (*time.Location, error) {
+	name, err := s.setting(ctx, settingZone)
+	if err != nil {
+		return nil, err
+	}
+	return domain.LoadZone(name)
+}
+
 // Today is the firm-local calendar date.
 func (s *Service) Today(ctx context.Context) time.Time { return localDate(s.now(), s.Zone(ctx)) }
+
+// TodayStart is the instant today began in the firm's time zone.
+func (s *Service) TodayStart(ctx context.Context) time.Time {
+	loc := s.Zone(ctx)
+	return dayStart(localDate(s.now(), loc), loc)
+}
 
 func (s *Service) setting(ctx context.Context, key string) (string, error) {
 	return s.d.Settings.Get(ctx, key)
@@ -163,6 +188,23 @@ func (s *Service) DefaultDeadlineOffsets(ctx context.Context) ([]int, error) {
 		return nil, err
 	}
 	return parseOffsets(v)
+}
+
+// deadlineOffsets is the reminder days a new deadline gets when the request names
+// none: the responsible user's own days from My settings, or else the firm default
+// (firm, already read).
+func (s *Service) deadlineOffsets(ctx context.Context, user domain.ID, firm []int) ([]int, error) {
+	if s.d.Leads == nil || user.IsZero() {
+		return firm, nil
+	}
+	days, ok, err := s.d.Leads.DeadlineReminderDays(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return firm, nil
+	}
+	return append([]int{}, days...), nil
 }
 
 func parseOffsets(v string) ([]int, error) {
@@ -289,6 +331,12 @@ type change struct{ Field, Old, New string }
 func (s *Service) commit(ctx context.Context, p domain.Principal, write, undo func(context.Context) error, entity string, id, matter domain.ID, action, summary string, changes []change) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	return s.commitLocked(ctx, p, write, undo, entity, id, matter, action, summary, changes)
+}
+
+// commitLocked is commit while the caller holds wmu. Event patches acquire it
+// before their row lock so another local write cannot hold wmu waiting on that row.
+func (s *Service) commitLocked(ctx context.Context, p domain.Principal, write, undo func(context.Context) error, entity string, id, matter domain.ID, action, summary string, changes []change) error {
 	wrote := false
 	err := s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 		if err := write(ctx); err != nil {
@@ -320,7 +368,7 @@ func stale(read, now any, what string) error {
 	if reflect.DeepEqual(read, now) {
 		return nil
 	}
-	return domain.Conflict(what + " changed while this change was being made; reload and try again")
+	return domain.Conflict(what + " changed while you were saving; reload the page and try again")
 }
 
 func (s *Service) auditRows(ctx context.Context, p domain.Principal, entity string, id domain.ID, changes []change) error {
@@ -340,23 +388,14 @@ func (s *Service) activity(ctx context.Context, p domain.Principal, entity strin
 	if err != nil {
 		return err
 	}
+	actor := p.EventActor()
 	return s.d.Store.AppendEvent(ctx, domain.Event{
-		Meta: m, ActorKind: actorKind(p), ActorID: m.CreatedBy, Action: action,
+		Meta: m, ActorKind: actorKind(p), ActorID: actor, ModuleID: p.ModuleID, Action: action,
 		RecordType: entity, RecordID: id, MatterID: matter, Summary: summary,
 	})
 }
 
-func actorKind(p domain.Principal) string {
-	switch p.Source {
-	case domain.SourceSystem:
-		return "system"
-	case domain.SourceModule:
-		return "module"
-	case domain.SourceAPIToken:
-		return "agent"
-	}
-	return "staff"
-}
+func actorKind(p domain.Principal) string { return p.EventActorKind() }
 
 func fmtTime(v int64) string {
 	if !isSet(v) {

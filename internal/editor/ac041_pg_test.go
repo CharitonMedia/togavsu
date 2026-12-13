@@ -367,11 +367,11 @@ func TestPGNewPleadingFollowsTheMatter(t *testing.T) {
 	}
 }
 
-// AC-041, last clause: the Document editor tab shows commit 770a8fa…, read only.
+// AC-041, last clause: the Document editor tab shows commit 3b0d76e…, read only.
 func TestPGDocumentEditorTabShowsThePinnedCommit(t *testing.T) {
 	e := newEnv(t)
 	got, err := e.reg.Get(e.ctx, "editor.lawcraft_commit")
-	if err != nil || got != "770a8fab12392485c0c2789fb254da7d9296df4d" {
+	if err != nil || got != "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94" {
 		t.Fatalf("editor.lawcraft_commit = %q, %v", got, err)
 	}
 	var found bool
