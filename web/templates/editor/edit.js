@@ -70,6 +70,11 @@
       download(name, m.bytes);
       return;
     }
+    if (saving && saveIssue) {
+      overflow = true;
+      show("The first request is still pending. This save was not sent. Keep your draft open.");
+      return;
+    }
     if (saveIssue === "Save unconfirmed" &&
         !confirm("The previous save may have created a version. Check version history first. Save another version?")) return;
     if (saving && queued.length) {
@@ -92,14 +97,16 @@
     // Measure inactivity, not total upload time. A large document may take
     // several minutes even while bytes are moving continuously.
     var deadline, attempt = ++generation;
-    function unconfirmed() {
+    function unconfirmed(pending) {
       if (generation !== attempt) return;
       saveIssue = "Save unconfirmed";
       setState(saveIssue, "dirty");
-      reportSave("Togavsu may have saved a new version. Keep the editor open and check version history before saving again." +
+      if (queued.length) overflow = true;
+      reportSave((pending ? "The save is still pending. Further saves must wait. " : "") +
+        "Togavsu may have saved a new version. Keep the editor open and check version history before saving again." +
         (queued.length ? " Later saves were stopped. Your latest changes remain open." : ""));
       queued.length = 0;
-      saving = false;
+      // Only the terminal XHR event releases the write slot.
     }
     new Promise(function (resolve, reject) {
       var xhr = new XMLHttpRequest();
@@ -108,7 +115,7 @@
         clearTimeout(deadline);
         // Core may still be converting or storing a large document. Keep
         // listening for its answer without cancelling the server operation.
-        deadline = setTimeout(function () { unconfirmed(); }, 60 * 1000);
+        deadline = setTimeout(function () { unconfirmed(true); }, 60 * 1000);
       }
       xhr.open("POST", base + "/edit/save");
       xhr.setRequestHeader("X-CSRF-Token", csrf);
@@ -135,9 +142,9 @@
       }
       if (res.status !== 201 || !body || !Number.isSafeInteger(body.number) || body.number < 1) throw new Error();
       saveIssue = "";
-      reportSave(overflow ? "Your latest changes were not queued. Save them again." : "");
+      reportSave(overflow ? "Your latest changes were not saved. Save them again." : "");
       setState((dirty || overflow) ? "Unsaved changes" : "Saved as version " + body.number, (dirty || overflow) ? "dirty" : "");
-    }).catch(unconfirmed).finally(function () {
+    }).catch(function () { unconfirmed(false); }).finally(function () {
       if (generation !== attempt) return;
       clearTimeout(deadline);
       saving = false;

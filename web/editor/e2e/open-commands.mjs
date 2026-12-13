@@ -115,7 +115,7 @@ for (const body of [false, true]) {
   sandbox.confirm = () => true;
   sandbox.fetch = async (_, {signal}) => {
     attempts++;
-    const stalled = new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error("timeout"))));
+    const stalled = new Promise(resolve => { finish = resolve; });
     return body ? {status: 201, text: () => stalled} : stalled;
   };
   send({type: "wordcraft:save", bytes: new ArrayBuffer(6)});
@@ -123,7 +123,15 @@ for (const body of [false, true]) {
   await new Promise(r => setImmediate(r));
   listeners.deadline();
   await new Promise(r => setImmediate(r));
+  if (body) send({type: "wordcraft:save", bytes: new ArrayBuffer(8)});
+  send({type: "wordcraft:dirty", dirty: false});
   if (attempts !== 1 || elements.state.textContent !== "Save unconfirmed" || elements.frame.hidden) throw Error("Stalled version not protected");
+  finish(body ? '{"number":6}' : new Response('{"number":6}', {status: 201}));
+  await new Promise(r => setImmediate(r));
+  send({type: "wordcraft:dirty", dirty: false});
+  let warned = false;
+  listeners.beforeunload({preventDefault() { warned = true; }});
+  if (!warned || attempts !== 1 || elements.state.textContent !== "Unsaved changes") throw Error("Late response cleared the newer draft");
 }
 // Progress resets the inactivity deadline throughout a long upload.
 sandbox.fetch = () => new Promise(resolve => { finish = resolve; });
