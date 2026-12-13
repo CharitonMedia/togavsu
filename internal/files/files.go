@@ -450,7 +450,7 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 			return err
 		}
 		if opt.ExpectedCurrent != "" && f.CurrentVersionID != opt.ExpectedCurrent {
-			return domain.Conflict("A newer version exists. Check version history before saving again.")
+			return &domain.APIError{Code: domain.CodeConflict, Field: "base_version", Message: "A newer version exists. Keep your draft open and compare it with a freshly opened version."}
 		}
 		prior, err := s.st.listVersions(ctx, fileID)
 		if err != nil {
@@ -498,37 +498,51 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 		committing = true
 		return nil
 	})
-	if err != nil {
-		// A lost commit reply is not proof of rollback. Wait for the file
-		// lock before checking whether this version actually landed.
-		if !committing {
-			s.dropObject(ctx, loc)
-		} else {
-			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), domain.FileObjectCleanupLimit)
-			defer cancel()
-			absent := false
-			verify := s.tx(check, func(check context.Context) error {
-				if _, err := s.st.lockFile(check, fileID); err != nil {
-					return err
-				}
-				_, err := s.st.getVersion(check, vm.ID)
-				absent = errors.Is(err, repository.ErrNotFound)
-				if absent {
-					return nil
-				}
-				return err
-			})
-			if verify == nil && absent {
-				s.dropObject(check, loc)
-			}
-		}
+	if err != nil && !committing {
+		s.dropObject(ctx, loc)
 		return VersionView{}, err
 	}
-	f, err = s.st.getFile(ctx, fileID)
-	if err == nil {
-		s.versionCreated(ctx, f, v)
+	return s.finishVersion(ctx, v, loc, err)
+}
+
+// finishVersion also handles a lost COMMIT reply. Take the file lock before
+// checking the unique version ID, so a pending transaction finishes first.
+// If verification fails, keep the object for reconciliation.
+func (s *Service) finishVersion(ctx context.Context, v domain.FileVersion, loc location, commitErr error) (VersionView, error) {
+	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), domain.FileObjectCleanupLimit)
+	defer cancel()
+	var f fileRow
+	if commitErr != nil {
+		absent := false
+		err := s.tx(after, func(check context.Context) error {
+			var err error
+			f, err = s.st.lockFile(check, v.FileID)
+			if err != nil {
+				return err
+			}
+			_, err = s.st.getVersion(check, v.ID)
+			if errors.Is(err, repository.ErrNotFound) {
+				absent = true
+				return nil
+			}
+			return err
+		})
+		if err != nil {
+			return VersionView{}, commitErr
+		}
+		if absent {
+			s.dropObject(after, loc)
+			return VersionView{}, commitErr
+		}
+	} else {
+		var err error
+		f, err = s.st.getFile(after, v.FileID)
+		if err != nil {
+			return VersionView{}, err
+		}
 	}
-	return s.versionView(ctx, v)
+	s.versionCreated(after, f, v)
+	return s.versionView(after, v)
 }
 
 // Get reads one file the caller may see.

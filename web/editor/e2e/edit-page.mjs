@@ -110,7 +110,7 @@ try {
       await page.keyboard.down("Control");
       await page.keyboard.press("KeyS");
       await page.keyboard.up("Control");
-      await until(async () => await page.$eval("#state", e => e.textContent) === "Not saved", 15000, "stale draft refusal");
+      await until(async () => await page.$eval("#state", e => e.textContent) === "Newer version available", 15000, "stale draft refusal");
     }
   } else {
     await until(async () => /^Saved as version/.test(await page.$eval("#state", (e) => e.textContent)), 30000, "the save");

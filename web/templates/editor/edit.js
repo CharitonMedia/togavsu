@@ -21,7 +21,7 @@
   var saving = false, queued = [], saveIssue = "", overflow = false, generation = 0;
   var RENEW_MS = 60 * 1000;
 
-  var version = "";
+  var version = "", stale = false;
   var saveNotice = "", lockNotice = "", uncertain = false;
   var choice = document.getElementById("queue-choice");
   if (choice) {
@@ -47,7 +47,7 @@
   }
   function show(text) {
     message.textContent = [saveNotice,
-      uncertain && saveIssue !== "Save unconfirmed" ? "An earlier save is unconfirmed. Please check version history before saving again." : "",
+      !stale && uncertain && saveIssue !== "Save unconfirmed" ? "An earlier save is unconfirmed. Please check version history before saving again." : "",
       frame.inert && !saving ? "Choose whether to send or discard the waiting saves." : frame.inert ? "Saving versions in order. Editing resumes when the waiting save starts." : "",
       lockNotice, text].filter(Boolean).join(" ");
     message.hidden = !message.textContent;
@@ -95,6 +95,10 @@
     if (!DOCS.test(name)) {
       // PDF and picture exports are copies, not versions: they download.
       download(name, m.bytes);
+      return;
+    }
+    if (stale) {
+      show("This draft cannot replace the newer version.");
       return;
     }
     if ((saving || queued.length) && saveIssue) {
@@ -170,6 +174,17 @@
       if ((res.status >= 400 && res.status < 500) ||
           (res.status === 503 && (res.getResponseHeader("Togavsu-Unavailable") === "held" ||
            (body && body.code === "restore_in_progress")))) {
+        if (res.status === 409 && body && body.field === "base_version") {
+          stale = true;
+          overflow = true;
+          saveIssue = "Newer version available";
+          setState(saveIssue, "dirty");
+          reportSave("Keep this draft open and copy your changes. Open the current version in a new tab, then compare and merge your changes there. This draft cannot be saved over it." +
+            (queued.length ? " Waiting saves are based on the older version and were stopped." : ""));
+          queued.length = 0;
+          updateQueue();
+          return;
+        }
         saveIssue = "Not saved";
         setState(saveIssue, "dirty");
         reportSave("Togavsu refused this save. " + (body && body.message ? body.message + " " : "") +

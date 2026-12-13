@@ -339,3 +339,37 @@ func TestEditorCanceledRollbackRemovesStoredDraft(t *testing.T) {
 		t.Fatalf("rolled-back draft remained in storage: %v", err)
 	}
 }
+
+func TestEditorLostCommitReplyStillNotifies(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	f := e.create(e.staff, NewFile{Name: "letter.odt", MatterID: e.open, MediaType: "application/vnd.oasis.opendocument.text"}, "old")
+	base := *f.CurrentVersionID
+	// Store a real committed version without a listener, then exercise the
+	// completion path with a lost reply for that exact transaction.
+	e.svc.onVersion = nil
+	saved, err := e.svc.SaveVersion(ctx, e.staff, f.ID, strings.NewReader("new"), 3, SaveOptions{How: "editor", Extension: "docx", ExpectedCurrent: base, MediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := e.svc.st.getVersion(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []VersionCreated
+	e.svc.onVersion = func(_ context.Context, event VersionCreated) { events = append(events, event) }
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	got, err := e.svc.finishVersion(cancelled, v, versionObject(v).Home, errors.New("lost COMMIT reply"))
+	if err != nil || got.ID != saved.ID || len(events) != 1 || events[0].VersionID != saved.ID {
+		t.Fatalf("verified commit: %v, events %v", err, events)
+	}
+	old, err := e.svc.OpenVersion(ctx, e.staff, f.ID, base, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Body.Close()
+	if old.Name != "letter (v1).odt" || old.MediaType != "application/vnd.oasis.opendocument.text" {
+		t.Fatalf("original download: %q %q", old.Name, old.MediaType)
+	}
+}
