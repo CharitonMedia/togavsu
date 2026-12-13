@@ -1,4 +1,8 @@
-# Comprehensive data export and firm data portability
+# Proposal for comprehensive data export and firm data portability
+
+This proposal defines the scope of a future export feature and links to its draft archive contract and source inventory. It is the design deliverable for PR #222. Implementation and acceptance evidence will come through follow-up PRs under the [data migration integration plan](data-migration-integration-plan.md).
+
+Review this proposal for the required data coverage, archive format, access controls and verification plan. The implementation acceptance criteria below apply to the future feature.
 
 ## Objective
 Provide administrator-controlled, vendor-independent export of firm business data as free core functionality, distinct from disaster-recovery backups. No paid module, external service, or additional license is required. A firm must be able to leave Togavsu with usable records and documents.
@@ -53,7 +57,7 @@ Update administrator/user help, API, module SDK, architecture and public feature
 ## Testing
 Synthetic fixtures only. Test all scopes/formats, counts, referential integrity, original files/checksums/versions, archived records, custom fields, monetary precision, allocations, trust records, module coverage and failures. Test unauthorized creation/download, ethical walls, secret exclusion, quarantine and safe archive paths. Exercise large datasets, concurrent requests/source changes, cancellation, insufficient storage, database/storage/module failure, restart, interrupted downloads, retention and cleanup. Regress existing CSV/PDF/ZIP, backup creation/download/restore and module compatibility. Build an independent validator (no Togavsu internals) that opens standard ZIP, parses data, verifies counts/checksums, reconstructs relationships, retrieves documents and identifies incomplete coverage.
 
-## Acceptance criteria
+## Future implementation acceptance criteria
 - [ ] Functional Administration Data Export tab.
 - [ ] Entire firm, individual/multiple matters and selected categories.
 - [ ] Canonical JSON/JSONL and applicable CSV; original files and supported versions.
