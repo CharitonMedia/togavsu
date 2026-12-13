@@ -232,24 +232,6 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	// Merge tools enter the exclusive gate through their REST route. Other
-	// tools can read module data directly and need the shared gate here.
-	var mergeTool bool
-	if req.Method == "tools/call" {
-		var params struct{ Name string }
-		if json.Unmarshal(req.Params, &params) == nil {
-			mergeTool = params.Name == "mergeContact" || params.Name == "mergeMatter"
-		}
-	}
-	if !mergeTool && a.ext != nil && (req.Method == "tools/list" || req.Method == "tools/call") {
-		ctx, release, err := a.ext.Modules.Schemas().EnterRelinkGate(r.Context(), false)
-		if err != nil {
-			toolProblem(w, req.ID, http.StatusServiceUnavailable, domain.CodeMergePending, err.Error())
-			return
-		}
-		defer release()
-		r = r.WithContext(ctx)
-	}
 	switch req.Method {
 	case "initialize":
 		rpcReply(w, req.ID, map[string]any{
@@ -260,6 +242,11 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		rpcReply(w, req.ID, map[string]any{}, nil)
 	case "tools/list":
+		r, release := a.mcpRelinkRead(w, r, req.ID)
+		if r == nil {
+			return
+		}
+		defer release()
 		tools := a.listTools()
 		if seesModuleTools(caller) {
 			tools = a.listModuleTools(r.Context(), req.ID, tools)
@@ -270,6 +257,20 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	default:
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32601, Message: "method not found"})
 	}
+}
+
+// mcpRelinkRead holds the shared gate for discovery and calls that need it.
+// It writes a problem and returns a nil request when the gate refuses entry.
+func (a *App) mcpRelinkRead(w http.ResponseWriter, r *http.Request, id json.RawMessage) (*http.Request, func()) {
+	if a.ext == nil {
+		return r, func() {}
+	}
+	ctx, release, err := a.ext.Modules.Schemas().EnterRelinkGate(r.Context(), false)
+	if err != nil {
+		toolProblem(w, id, http.StatusServiceUnavailable, domain.CodeMergePending, err.Error())
+		return nil, nil
+	}
+	return r.WithContext(ctx), release
 }
 
 // mcpCaller authenticates the /mcp request. A cookie session is a POST and needs its
@@ -379,10 +380,17 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
 		return
 	}
-	if !slices.ContainsFunc(a.tools, func(c tool) bool { return c.Name == named.Name }) && seesModuleTools(caller) {
-		if mt, deploys, ok := a.findModuleTool(r.Context(), named.Name); ok {
-			a.callModuleTool(w, r, req, mt, deploys, named.Arguments)
+	if !slices.ContainsFunc(a.tools, func(c tool) bool { return c.Name == named.Name }) {
+		r, release := a.mcpRelinkRead(w, r, req.ID)
+		if r == nil {
 			return
+		}
+		defer release()
+		if seesModuleTools(caller) {
+			if mt, deploys, ok := a.findModuleTool(r.Context(), named.Name); ok {
+				a.callModuleTool(w, r, req, mt, deploys, named.Arguments)
+				return
+			}
 		}
 	}
 	var params struct {
@@ -468,6 +476,16 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 	if err != nil {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
 		return
+	}
+	// Recovery uses the same allowlist as REST. Merge writes acquire the exclusive
+	// gate inside the REST handler, and other tools enter the shared gate here.
+	if !mergeRecoveryRoute(inner) && !a.relinkWriteRoute(inner) {
+		var release func()
+		inner, release = a.mcpRelinkRead(w, inner, req.ID)
+		if inner == nil {
+			return
+		}
+		defer release()
 	}
 	for _, h := range []string{"Authorization", "Cookie", "X-CSRF-Token", "Idempotency-Key", modules.TaskAuthorizationHeader, modules.ContextHeader, modules.PublicStepHeader} {
 		if v := r.Header.Get(h); v != "" {

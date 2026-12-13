@@ -94,6 +94,52 @@ func TestCarryUnkeyedFlatFeeBundle(t *testing.T) {
 	}
 }
 
+func TestCarryUnkeyedOperatingPaymentBundle(t *testing.T) {
+	const table = "core.billing_records"
+	fixture := func(set *CarrySet, db *fakeCarryDB) {
+		invoice := carryDoc(table, "invoice", "i1", `{"amount_paid_cents":8}`)
+		invoice.Op = CarryChanged
+		invoice.RestoredColumns, invoice.Restored = carryDocCols, []string{"invoice", "i1", `{"amount_paid_cents":0}`}
+		db.schema[table] = CarryLiveTable{Columns: carryDocCols, Key: []string{"kind", "id"}}
+		db.rows[invoice.Key] = invoice.Restored
+		set.Items = append(set.Items, invoice,
+			carryDoc(table, "payment", "p1", `{"invoice_id":"i1","amount_cents":5,"account":"operating"}`),
+			carryDoc(table, "payment", "p2", `{"InvoiceID":"i1","AmountCents":3,"Account":"operating"}`),
+			carryDoc(table, "payment", "other", `{"invoice_id":"i2","amount_cents":2,"account":"operating"}`),
+		)
+	}
+	bundle := []string{"invoice-i1", "payment-p1", "payment-p2"}
+	t.Run("selective", func(t *testing.T) {
+		c, db, _, _ := testCarryoverWith(t, fixture)
+		for _, key := range bundle {
+			_, err := c.BringBack(t.Context(), carryTestSet, []string{key}, nil, false, false, "u1")
+			want := slices.DeleteFunc(slices.Clone(bundle), func(k string) bool { return k == key })
+			if got := carryRefused(t, err); !slices.Equal(got, want) {
+				t.Fatalf("%s needs %v, got %v", key, want, got)
+			}
+		}
+		job := carryJobOf(t, c, bundle, nil, false, false)
+		if job.Status != "completed" || !slices.Equal(carryAppliedKeys(db), bundle) {
+			t.Fatalf("job %+v, written %v", job, carryAppliedKeys(db))
+		}
+	})
+	for _, key := range bundle {
+		t.Run("all_skip_"+key, func(t *testing.T) {
+			c, db, _, _ := testCarryoverWith(t, fixture)
+			job := carryJobOf(t, c, nil, []string{key}, true, false)
+			got := carryAppliedKeys(db)
+			if job.Status != "completed" || !slices.Contains(got, "payment-other") {
+				t.Fatalf("job %+v, written %v", job, got)
+			}
+			for _, item := range bundle {
+				if slices.Contains(got, item) {
+					t.Fatalf("partial bundle restored after skipping %s: %v", key, got)
+				}
+			}
+		})
+	}
+}
+
 func carryIdemItem(key, op, response string) CarryItem {
 	return CarryItem{Key: key, Table: carryIdemTable, RecordID: "u1|" + op + "|" + key, Op: CarryAdded, History: true, Mirror: true,
 		KeyColumns: []string{"actor_id", "operation", "idem_key"}, SavedColumns: carryIdemCols,

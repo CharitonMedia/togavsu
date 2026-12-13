@@ -72,13 +72,7 @@ func (a *App) mergeGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		write := false
-		if r.Method == http.MethodPost {
-			_, pattern := a.domain(r).Handler(r)
-			write = pattern == "POST /api/v1/matters/{matter_id}/merge" ||
-				pattern == "POST /api/v1/contacts/{contact_id}/merge"
-		}
-		ctx, release, err := a.ext.Modules.Schemas().EnterRelinkGate(r.Context(), write)
+		ctx, release, err := a.ext.Modules.Schemas().EnterRelinkGate(r.Context(), a.relinkWriteRoute(r))
 		if err != nil {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Retry-After", "5")
@@ -88,4 +82,13 @@ func (a *App) mergeGate(next http.Handler) http.Handler {
 		defer release()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func (a *App) relinkWriteRoute(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	_, pattern := a.domain(r).Handler(r)
+	return pattern == "POST /api/v1/matters/{matter_id}/merge" ||
+		pattern == "POST /api/v1/contacts/{contact_id}/merge"
 }

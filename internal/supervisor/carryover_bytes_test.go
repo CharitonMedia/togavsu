@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -119,6 +121,12 @@ func carryBytesSetup(t *testing.T, stored map[string][]byte) (*Carryover, *fakeC
 func carryExportStore(t *testing.T, objects map[string][]byte) *Store {
 	t.Helper()
 	store := testStore(t)
+	addCarryExport(t, store, objects)
+	return store
+}
+
+func addCarryExport(t *testing.T, store *Store, objects map[string][]byte) BackupMeta {
+	t.Helper()
 	store.FileBytes = func(_ context.Context, w io.Writer) error {
 		tw := tar.NewWriter(w)
 		var list []exportObject
@@ -143,10 +151,11 @@ func carryExportStore(t *testing.T, objects map[string][]byte) *Store {
 		}
 		return tw.Close()
 	}
-	if _, err := store.Create(t.Context(), reasonNightly); err != nil {
+	meta, err := store.Create(t.Context(), reasonNightly)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return store
+	return meta
 }
 
 // The bytes are where the row says: the list checks their size, the bring-back reads
@@ -271,6 +280,112 @@ func TestCarryBytesNoBackupHoldsThemNothingWritten(t *testing.T) {
 	}
 	if v := carryStatuses(d)["version"]; v.Status != CarryRefused || v.Reason != carryBytesLost {
 		t.Fatalf("%+v", v)
+	}
+
+	list, err := c.Backups.List()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("backup list %v: %v", list, err)
+	}
+	path := filepath.Join(c.Backups.Dir, list[0].ID+".tgbk")
+	if err := os.Rename(path, path+".unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	d, err = c.Detail(t.Context(), carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := carryStatuses(d)["version"]; v.Status != CarryPending || v.Reason != carryBytesBackupRetry {
+		t.Fatalf("a change in archive availability left a cached refusal: %+v", v)
+	}
+	if err := os.Rename(path+".unavailable", path); err != nil {
+		t.Fatal(err)
+	}
+	d, err = c.Detail(t.Context(), carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := carryStatuses(d)["version"]; v.Status != CarryPending || v.Reason != carryBytesRecover {
+		t.Fatalf("the available archive could not be retried: %+v", v)
+	}
+	job = carryJobOf(t, c, []string{"version"}, nil, false, false)
+	if job.Status != "failed" || !strings.Contains(job.Error, "no backup on this computer holds them") {
+		t.Fatalf("retry should find no matching backup: %+v", job)
+	}
+
+	addCarryExport(t, c.Backups, map[string][]byte{"v9": carryBytesContent})
+	job = carryJobOf(t, c, []string{"version"}, nil, false, false)
+	if job.Status != "completed" || !slices.Equal(carryAppliedKeys(db), []string{"loc", "version"}) {
+		t.Fatalf("new backup wasn't searched: %+v, wrote %v", job, carryAppliedKeys(db))
+	}
+}
+
+func TestCarryBytesBackupErrorsAreRetryable(t *testing.T) {
+	for _, tc := range []struct {
+		name, problem   string
+		makeUnavailable func(*testing.T, *Carryover, BackupMeta) func()
+	}{
+		{"list", "list backups", func(t *testing.T, c *Carryover, _ BackupMeta) func() {
+			dir := c.Backups.Dir
+			file := filepath.Join(t.TempDir(), "not-a-directory")
+			if err := os.WriteFile(file, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c.Backups.Dir = file
+			return func() { c.Backups.Dir = dir }
+		}},
+		{"read", "read file export", func(t *testing.T, c *Carryover, meta BackupMeta) func() {
+			path := filepath.Join(c.Backups.Dir, meta.ID+".tgbk")
+			if err := os.Rename(path, path+".unavailable"); err != nil {
+				t.Fatal(err)
+			}
+			return func() {
+				if err := os.Rename(path+".unavailable", path); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+		{"passphrase", "read file export", func(_ *testing.T, c *Carryover, _ BackupMeta) func() {
+			pass := c.Store.Passphrase
+			c.Store.Passphrase = func() (string, error) { return "other-synthetic-passphrase", nil }
+			return func() { c.Store.Passphrase = pass }
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, db, _, _ := carryBytesSetup(t, map[string][]byte{})
+			c.Backups = carryExportStore(t, map[string][]byte{"v1": []byte("older")})
+			backup := addCarryExport(t, c.Backups, map[string][]byte{"v9": carryBytesContent})
+			makeAvailable := tc.makeUnavailable(t, c, backup)
+			job := carryJobOf(t, c, []string{"version"}, nil, false, false)
+			if job.Status != "failed" || !strings.Contains(job.Error, tc.problem) || len(db.applied) != 0 {
+				t.Fatalf("job %+v, wrote %v", job, carryAppliedKeys(db))
+			}
+			d, err := c.Detail(t.Context(), carryTestSet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v := carryStatuses(d)["version"]; v.Status != CarryPending || v.Reason == carryBytesLost {
+				t.Fatalf("backup error prevented retry: %+v", v)
+			}
+			makeAvailable()
+			job = carryJobOf(t, c, []string{"version"}, nil, false, false)
+			if job.Status != "completed" || !slices.Equal(carryAppliedKeys(db), []string{"loc", "version"}) {
+				t.Fatalf("retry %+v, wrote %v", job, carryAppliedKeys(db))
+			}
+		})
+	}
+}
+
+func TestCarryBytesSearchInvalidatedByPassphraseChange(t *testing.T) {
+	c, _, _, _ := carryBytesSetup(t, map[string][]byte{})
+	c.Backups = carryExportStore(t, map[string][]byte{"v1": []byte("older")})
+	job := carryJobOf(t, c, []string{"version"}, nil, false, false)
+	if job.Status != "failed" || !strings.Contains(job.Error, "no backup on this computer holds them") {
+		t.Fatalf("job %+v", job)
+	}
+	c.Store.Passphrase = func() (string, error) { return "other-synthetic-passphrase", nil }
+	job = carryJobOf(t, c, []string{"version"}, nil, false, false)
+	if job.Status != "failed" || !strings.Contains(job.Error, "read file export") {
+		t.Fatalf("the passphrase change did not trigger a fresh search: %+v", job)
 	}
 }
 

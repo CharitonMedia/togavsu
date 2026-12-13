@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,8 @@ import (
 //
 //   - When the list is read, a quick check: the object is there with the right size.
 //     A missing or damaged object is refused when nothing can put it back: no backup on
-//     this computer carries a file export, or an earlier bring-back searched them all.
+//     this computer carries a file export, or an earlier bring-back searched the
+//     same exports with the same passphrase. Unreadable backups can be retried.
 //   - When a bring-back starts, before the cores stop, a full check: the core reads
 //     each object whole through its location's encryption and checks its SHA-256. A
 //     missing or damaged object is looked for in the backups on this computer that carry
@@ -97,6 +99,7 @@ const (
 	carryBytesNoStorage   = "The storage this file's contents are kept on isn't set up on this server since the restore. Bring that storage back first, then this file."
 	carryBytesUnreachable = "Togavsu couldn't reach the storage to check that this file's contents are there, so it won't write this back yet. Open the list again later."
 	carryBytesRecover     = "This file's contents aren't in storage on this server. Bringing it back first looks for them in the backups on this computer and puts them back; if none holds them, nothing is written."
+	carryBytesBackupRetry = "This file's contents aren't in storage on this server, and Togavsu couldn't check the available backups. Try bringing the file back again when the backups are available."
 )
 
 // carryObjectOf is the object a version or rendition item writes, with the location row
@@ -136,7 +139,44 @@ func carryWritesObject(it CarryItem) bool {
 }
 
 // carryLostKey names an object no backup holds, for lostBytes.
-func carryLostKey(o CarryObject) string { return o.ObjectID + "/" + o.SHA256 }
+func carryLostKey(o CarryObject) string {
+	return fmt.Sprintf("%s/%s/%s/%d", o.Kind, o.ObjectID, o.SHA256, o.Size)
+}
+
+type carryExportFile struct {
+	id, checksum string
+	info         os.FileInfo
+}
+
+type carryExportScan struct {
+	passHash [sha256.Size]byte
+	archives []carryExportFile
+}
+
+// exportScan identifies the archive files a negative search result applies to.
+// A missing file can come back even while its backup metadata stays the same.
+func (c *Carryover) exportScan(exports []BackupMeta, pass string) *carryExportScan {
+	scan := &carryExportScan{passHash: sha256.Sum256([]byte(pass))}
+	for _, meta := range exports {
+		path, err := c.Backups.contained(meta.ID, ".tgbk")
+		if err != nil {
+			return nil
+		}
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		scan.archives = append(scan.archives, carryExportFile{meta.ID, meta.SHA256, info})
+	}
+	return scan
+}
+
+func (s *carryExportScan) matches(other *carryExportScan) bool {
+	return s != nil && other != nil && s.passHash == other.passHash && slices.EqualFunc(s.archives, other.archives, func(a, b carryExportFile) bool {
+		return a.id == b.id && a.checksum == b.checksum && os.SameFile(a.info, b.info) &&
+			a.info.Size() == b.info.Size() && a.info.Mode() == b.info.Mode() && a.info.ModTime().Equal(b.info.ModTime())
+	})
+}
 
 // carryBytesCheck runs after evaluate has every status. It asks the core, quickly,
 // whether the bytes of each version or rendition still to come back are in storage. Then
@@ -184,6 +224,8 @@ func (c *Carryover) carryObjectsCheck(ctx context.Context, setID string, evals [
 		c.log().Warn("carry-over: stored file contents not checked", "carryover", setID, "error", Scrub(err.Error()))
 	}
 	exports := -1
+	var backupsErr error
+	var scan *carryExportScan
 	for j, e := range open {
 		state := carryObjectUnreadable
 		if err == nil {
@@ -194,11 +236,29 @@ func (c *Carryover) carryObjectsCheck(ctx context.Context, setID string, evals [
 			continue
 		case carryObjectMissing, carryObjectDamaged:
 			if exports < 0 {
-				exports = len(c.fileExports())
+				list, listErr := c.fileExports()
+				exports, backupsErr = len(list), listErr
+				if backupsErr == nil && exports > 0 {
+					pass, passErr := c.Store.pass()
+					backupsErr = passErr
+					if backupsErr == nil {
+						scan = c.exportScan(list, pass)
+					}
+				}
 			}
-			if _, lost := c.lostBytes.Load(carryLostKey(objs[j])); lost || exports == 0 {
+			key := carryLostKey(objs[j])
+			lost, cached := c.lostBytes.Load(key)
+			if cached && !scan.matches(lost.(*carryExportScan)) {
+				c.lostBytes.CompareAndDelete(key, lost)
+				cached = false
+			}
+			switch {
+			case cached || (backupsErr == nil && exports == 0):
 				e.base, e.status, e.reason = CarryRefused, CarryRefused, carryBytesLost
-			} else if e.reason == "" {
+			case e.reason != "":
+			case backupsErr != nil || scan == nil:
+				e.reason = carryBytesBackupRetry
+			default:
 				e.reason = carryBytesRecover
 			}
 		case carryObjectNoStorage:
@@ -285,7 +345,6 @@ func (c *Carryover) carryBytesReady(ctx context.Context, setID string, items []C
 	if len(left) > 0 {
 		var lost []string
 		for _, o := range left {
-			c.lostBytes.Store(carryLostKey(o), true)
 			lost = append(lost, keys[slices.IndexFunc(objs, func(x CarryObject) bool { return x.ObjectID == o.ObjectID && x.Kind == o.Kind })])
 		}
 		return fmt.Errorf("the contents of %s aren't in storage on this server and no backup on this computer holds them, so written back they couldn't be opened", strings.Join(lost, ", "))
@@ -294,37 +353,41 @@ func (c *Carryover) carryBytesReady(ctx context.Context, setID string, items []C
 }
 
 // fileExports lists the backups on this computer that carry a file export, newest first.
-func (c *Carryover) fileExports() []BackupMeta {
+func (c *Carryover) fileExports() ([]BackupMeta, error) {
 	if c.Backups == nil {
-		return nil
+		return nil, nil
 	}
 	list, err := c.Backups.List()
 	if err != nil {
 		c.log().Warn("carry-over: backups not listed", "error", Scrub(err.Error()))
-		return nil
+		return nil, fmt.Errorf("list backups: %w", err)
 	}
 	list = slices.DeleteFunc(list, func(m BackupMeta) bool { return !m.Files || m.Deleting })
-	slices.SortFunc(list, func(a, b BackupMeta) int { return b.CreatedAt.Compare(a.CreatedAt) })
-	return list
+	slices.SortStableFunc(list, func(a, b BackupMeta) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	return list, nil
 }
 
 // recoverCarryBytes looks for each object in the file exports of the backups on this
 // computer, newest first, and has the core write the first copy whose manifest size and
-// SHA-256 match. It returns the objects no backup holds. A backup that can't be opened
-// is passed over; a core that refuses a copy stops the search.
+// SHA-256 match. A backup read error leaves the search inconclusive for any objects
+// still missing after the other backups are checked. A core refusal stops the search.
 func (c *Carryover) recoverCarryBytes(ctx context.Context, setID string, objs []CarryObject) ([]CarryObject, error) {
 	want := map[string]CarryObject{}
 	for _, o := range objs {
 		want[o.ObjectID] = o
 	}
-	exports := c.fileExports()
+	exports, err := c.fileExports()
+	if err != nil {
+		return nil, err
+	}
 	var pass string
 	if len(exports) > 0 {
-		var err error
 		if pass, err = c.Store.pass(); err != nil {
 			return nil, err
 		}
 	}
+	scan := c.exportScan(exports, pass)
+	var exportErr error
 	for _, meta := range exports {
 		if len(want) == 0 {
 			break
@@ -332,7 +395,7 @@ func (c *Carryover) recoverCarryBytes(ctx context.Context, setID string, objs []
 		var putErr error
 		err := c.Backups.Restore(ctx, meta.ID, pass, func(ctx context.Context, p RestorePayload) error {
 			if p.FileBytes == "" {
-				return nil
+				return fmt.Errorf("%w: the backup has no file export", ErrArchive)
 			}
 			var readErr error
 			putErr, readErr = c.putFromExport(ctx, p.FileBytes, want)
@@ -343,12 +406,21 @@ func (c *Carryover) recoverCarryBytes(ctx context.Context, setID string, objs []
 		}
 		if err != nil {
 			c.log().Warn("carry-over: a backup's file export was not read", "carryover", setID, "backup", meta.ID, "error", Scrub(err.Error()))
+			if exportErr == nil {
+				exportErr = fmt.Errorf("read file export from backup %s: %w", meta.ID, err)
+			}
 		}
+	}
+	if len(want) > 0 && exportErr != nil {
+		return nil, exportErr
 	}
 	var left []CarryObject
 	for _, o := range objs {
 		if _, ok := want[o.ObjectID]; ok {
 			left = append(left, o)
+			if scan != nil && len(exports) > 0 {
+				c.lostBytes.Store(carryLostKey(o), scan)
+			}
 		}
 	}
 	return left, nil
@@ -380,6 +452,11 @@ func (c *Carryover) putFromExport(ctx context.Context, path string, want map[str
 	for len(want) > 0 {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
+			for id, o := range want {
+				if m, ok := listed[id]; ok && m.Size == o.Size && m.SHA256 == o.SHA256 {
+					return nil, fmt.Errorf("%w: the file export is missing a listed object", ErrArchive)
+				}
+			}
 			return nil, nil
 		}
 		if err != nil {

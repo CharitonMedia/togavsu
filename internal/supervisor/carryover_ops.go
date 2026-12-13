@@ -61,7 +61,7 @@ type Carryover struct {
 	restarts atomic.Bool
 	// safetyKeys holds the SHA-256 of each safety backup's field key once read.
 	safetyKeys sync.Map
-	// lostBytes names the objects a bring-back found missing and no backup holds.
+	// lostBytes records which backup exports were searched for a missing object.
 	lostBytes sync.Map
 	// pause waits between tries of a write whose tables were in use; tests replace it.
 	pause func(time.Duration)
@@ -1011,7 +1011,7 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 	// A location row comes back only with the version or rendition it places.
 	carryLocationNeeds(evals, out)
 	carryIdemNeeds(evals, out)
-	carryFlatFeeNeeds(evals, out)
+	carryPaymentNeeds(evals, out)
 	if len(added) == 0 {
 		return out
 	}
@@ -1038,16 +1038,14 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 	return out
 }
 
-// carryFlatFeeNeeds keeps an application and the trust debit it records together,
-// even when the billing write supplied no idempotency key. A billing payment
-// explicitly tied to that debit also needs the changed invoice and its peers:
-// restoring the invoice's aggregate without the associated payment would make
-// the amount paid and the payment history disagree.
-func carryFlatFeeNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
+// carryPaymentNeeds keeps a flat-fee application with the trust debit it records.
+// It also groups payments with their changed invoice so its aggregate agrees with
+// the payment history even when the billing writes supplied no idempotency key.
+func carryPaymentNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 	byEntry := map[string][]*carryEval{}
 	byInvoice := map[string][]*carryEval{}
 	feeEntry := map[string]bool{}
-	feeInvoice := map[string]bool{}
+	bundleInvoice := map[string]bool{}
 	feeMatterEntries := map[string][]string{}
 	syncedMatterPayments := map[string][]*carryEval{}
 	paymentEntry := map[*carryEval]string{}
@@ -1106,6 +1104,9 @@ func carryFlatFeeNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 				}
 			case "invoice":
 				byInvoice[it.RecordID] = append(byInvoice[it.RecordID], e)
+				if it.Op == CarryChanged {
+					bundleInvoice[it.RecordID] = true
+				}
 			}
 		}
 	}
@@ -1123,7 +1124,7 @@ func carryFlatFeeNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 	}
 	for e, entry := range paymentEntry {
 		if feeEntry[entry] && paymentInvoice[e] != "" {
-			feeInvoice[paymentInvoice[e]] = true
+			bundleInvoice[paymentInvoice[e]] = true
 		}
 	}
 	for matter, payments := range syncedMatterPayments {
@@ -1134,11 +1135,11 @@ func carryFlatFeeNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 		group(rows)
 		for _, payment := range payments {
 			if invoice := paymentInvoice[payment]; invoice != "" {
-				feeInvoice[invoice] = true
+				bundleInvoice[invoice] = true
 			}
 		}
 	}
-	for id := range feeInvoice {
+	for id := range bundleInvoice {
 		group(byInvoice[id])
 	}
 }
