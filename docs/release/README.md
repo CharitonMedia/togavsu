@@ -37,7 +37,46 @@ For `release-certification` (`--task release-certification`, a `full_acceptance`
 
 Code PRs run the required product and release checks and receive independent review. The [Release acceptance workflow](../../.github/workflows/release-acceptance.yml) runs on a release tag push or by manual dispatch with `release_tag` set. It checks out that tag, verifies signatures and assets for that same tag, and uploads the acceptance results even when a check fails. Reusing same-revision test results still reruns signature verification. The historical `release-final.json` records the pending result at its named revision.
 
-Collect the regular AC-001 subset as `desktop-install.json` and `desktop-install.exit`. For certification, also run the published installer recorder from the integrated tooling on each Docker Desktop host, with a clean checkout of the release tag and access to the GitHub assets and the images:
+### Capture the four certification phases
+
+LawLab's Linux workflow provides automated evidence. Its Docker Engine leaves AC-001 and the Docker Desktop gate pending. The certification report needs a separate full run on a Docker Desktop host. Passing subset runs and published-installer checks cannot change the full run's exit code or gate results.
+
+On a Windows or macOS Docker Desktop test host, check out the exact release tag with a clean working tree. Use a shell with the tagged suite's prerequisites, including two disposable Postgres 17 databases, the Postgres 17 client, and access to the registry and release assets. Set `TOGAVSU_TEST_DATABASE_URL`, `TOGAVSU_TEST_DATABASE_URL_B`, `TOGAVSU_PG_DUMP` and `TOGAVSU_PSQL` for those databases and tools. The wrapper supplies the core image's WordCraft tools when needed.
+
+From the tagged checkout, run the following in a POSIX shell. Set `TAG` to the checked-out release. The phase directory is outside the checkout, and each phase retains its own logs, results and actual process exit code.
+
+```sh
+TAG=v1.0.0-alpha.1
+PHASE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/togavsu-certification.XXXXXX")
+
+capture_phase() (
+  phase=$1
+  if [ "$#" -eq 2 ]; then
+    export TOGAVSU_ACCEPTANCE_IDS="$2"
+  else
+    unset TOGAVSU_ACCEPTANCE_IDS
+  fi
+  out="$PHASE_DIR/$phase-run"
+  mkdir -p "$out"
+  code=0
+  TOGAVSU_RELEASE_TAG="$TAG" TOGAVSU_ACCEPTANCE_OUT="$out" \
+    sh scripts/ci/full-acceptance.sh || code=$?
+  printf '%s\n' "$code" > "$PHASE_DIR/$phase.exit"
+  cp "$out/results.json" "$PHASE_DIR/$phase.json"
+)
+
+capture_phase full-acceptance
+capture_phase desktop-install AC-001
+capture_phase signed-images-updater-load AC-013,AC-016
+capture_phase backup-restore AC-018,AC-040
+printf 'Certification phase files are in %s\n' "$PHASE_DIR"
+```
+
+If the full run reports a pending criterion or exits nonzero, keep its evidence pending and address the reported cause before rerunning. Use the resulting `full-acceptance.json` and `full-acceptance.exit` from the Desktop host in the certification report.
+
+### Collect the published installer and operator evidence
+
+Run the published installer recorder from the integrated tooling on each Docker Desktop host, with a clean checkout of the release tag and access to the GitHub assets and the images:
 
 ```sh
 python3 scripts/release/record_desktop_install.py /path/to/tag-checkout v1.0.0-alpha.1 /path/to/phase-results
@@ -49,7 +88,7 @@ For AC-032, keep the passing `go-ui` result from the tagged full run. It must co
 
 For AC-034, put the reviewed whole-repository audit in `simplification-audit.json` in the phase directory. Include `release_tag`, `tested_revision`, `whole_repository_review`, `debt_count` and a `phases` list with one entry for each of phases 1 through 7. Each entry gives its integer `phase`, `report` reference, explicit `review` result and integer `debt_count`. The overall count must match the tagged run's passing debt audit. The report writer leaves either criterion pending while its evidence is missing or fails validation.
 
-Run the report writer from the integration checkout with release tags fetched. For a fresh run at an older tag such as `v1.0.0-alpha.1`, the writer can read the tag from a successful signed-release verifier result. It accepts that tag only when it resolves to the revision tested by all four phases.
+Run `python3 scripts/release/write_report.py /path/to/phase-results --task release-certification` from the integration checkout with release tags fetched. For a fresh run at an older tag such as `v1.0.0-alpha.1`, the writer can read the tag from a successful signed-release verifier result. It accepts that tag only when it resolves to the revision tested by all four phases.
 
 The alpha `v1.0.0-alpha.1` was published on 2026-12-10. Its release assets include `desktop-install-windows.txt`, `digests.json`, `modules.json`, 15 signed module manifests and the install ZIP. Asset presence is not verification. Review the Windows record, obtain macOS evidence if absent, and verify the exact published tag and signatures separately. AC-041 operator evidence is already tracked on main. Record all outstanding checks honestly against the specific release revision; do not republish or change a tag to satisfy a code PR.
 
