@@ -11,7 +11,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 
-const [base, fileId, user, shots] = process.argv.slice(2);
+const [base, fileId, user, shots, mode] = process.argv.slice(2);
 const require = createRequire(path.join(process.env.PUPPETEER_CORE, "package.json"));
 const puppeteer = require("puppeteer-core");
 
@@ -60,7 +60,16 @@ try {
   await page.keyboard.down("Control");
   await page.keyboard.press("KeyS");
   await page.keyboard.up("Control");
-  await until(async () => /^Saved as version/.test(await page.$eval("#state", (e) => e.textContent)), 30000, "the save");
+  if (mode === "drop") {
+    await page.waitForFunction(() => document.getElementById("state").textContent === "Save unconfirmed");
+    await page.click("#versions");
+    await page.waitForFunction(() => document.querySelector("#history-list li")?.textContent.startsWith("Version 2 "));
+    await page.click("#hide-history");
+    if (!await frame.evaluate(el => el.isConnected && !el.hidden && !!el.contentWindow)) throw Error("Draft closed");
+    await frame.focus();
+  } else {
+    await until(async () => /^Saved as version/.test(await page.$eval("#state", (e) => e.textContent)), 30000, "the save");
+  }
   out.state = await page.$eval("#state", (e) => e.textContent);
   out.saved = true;
   if (shots) await page.screenshot({ path: path.join(shots, "edit-saved.png") });

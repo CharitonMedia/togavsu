@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -25,6 +26,11 @@ func TestBrowserEditPageE2E(t *testing.T) {
 	if os.Getenv("TOGAVSU_BROWSER_E2E") == "" {
 		t.Skip("TOGAVSU_BROWSER_E2E is not set")
 	}
+	t.Run("confirmed", func(t *testing.T) { runEditBrowser(t, false) })
+	t.Run("lost-response", func(t *testing.T) { runEditBrowser(t, true) })
+}
+
+func runEditBrowser(t *testing.T, drop bool) {
 	distDir := os.Getenv("TOGAVSU_EDITOR_DIST")
 	e := newEnv(t)
 	who := map[string]domain.Principal{"staff": e.staff}
@@ -42,7 +48,29 @@ func TestBrowserEditPageE2E(t *testing.T) {
 	mux.HandleFunc("GET /practice/static/practice.css", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/css")
 	})
-	srv := httptest.NewServer(mux)
+	mux.HandleFunc("GET /api/v1/files/{file_id}/versions", func(w http.ResponseWriter, r *http.Request) {
+		rows, err := e.files.Versions(r.Context(), who[r.Header.Get("X-Test-User")], domain.ID(r.PathValue("file_id")))
+		if err != nil {
+			http.Error(w, "versions unavailable", http.StatusForbidden)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": rows})
+	})
+	var posts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/edit/save") {
+			posts.Add(1)
+			if drop {
+				result := httptest.NewRecorder()
+				mux.ServeHTTP(result, r)
+				if result.Code != http.StatusCreated {
+					t.Errorf("save status %d", result.Code)
+				}
+				panic(http.ErrAbortHandler)
+			}
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 	f := e.create(e.staff, "Browser test.docx", e.matter, e.doc(Command{ID: "text.insert", Parameters: map[string]any{"text": "Synthetic browser document."}}), false)
 
@@ -50,6 +78,9 @@ func TestBrowserEditPageE2E(t *testing.T) {
 	script := filepath.Join(filepath.Dir(here), "..", "..", "web", "editor", "e2e", "edit-page.mjs")
 	shots := os.Getenv("TOGAVSU_E2E_SHOTS")
 	cmd := exec.Command("node", script, srv.URL, string(f.ID), "staff", shots)
+	if drop {
+		cmd.Args = append(cmd.Args, "drop")
+	}
 	cmd.Stderr = os.Stderr
 	raw, runErr := cmd.Output()
 	var out struct {
@@ -89,6 +120,9 @@ func TestBrowserEditPageE2E(t *testing.T) {
 		if !types[want] {
 			t.Errorf("the page never saw %s: %v", want, out.Messages)
 		}
+	}
+	if posts.Load() != 1 {
+		t.Fatalf("editor sent %d saves", posts.Load())
 	}
 	vs := e.versions(f.ID)
 	if len(vs) != 2 || vs[1].How != "editor" || vs[1].SavedBy != e.staff.UserID {

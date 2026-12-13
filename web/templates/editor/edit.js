@@ -18,7 +18,7 @@
   var message = document.getElementById("message");
   var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
   var dirty = false, lost = false, closing = false, runId = 0;
-  var saving = false, queued = [], saveIssue = "";
+  var saving = false, queued = [], saveIssue = "", overflow = false, generation = 0;
   var RENEW_MS = 60 * 1000;
 
   var saveNotice = "", lockNotice = "";
@@ -72,7 +72,13 @@
     }
     if (saveIssue === "Save unconfirmed" &&
         !confirm("The previous save may have created a version. Check version history first. Save another version?")) return;
+    if (saving && queued.length) {
+      overflow = true;
+      show("One save is already waiting. Your latest changes were not queued. Save them again after it finishes.");
+      return;
+    }
     dirty = false;
+    overflow = false;
     queued.push({name: name, bytes: m.bytes});
     if (!saving) saveNext();
   }
@@ -81,16 +87,28 @@
     var m = queued.shift();
     saving = true;
     saveIssue = "";
-    reportSave("");
+    reportSave(overflow ? "Your latest changes were not queued. Save them again when this save finishes." : "");
     setState("Saving…");
     // Measure inactivity, not total upload time. A large document may take
     // several minutes even while bytes are moving continuously.
-    var deadline;
+    var deadline, attempt = ++generation;
+    function unconfirmed() {
+      if (generation !== attempt) return;
+      saveIssue = "Save unconfirmed";
+      setState(saveIssue, "dirty");
+      reportSave("Togavsu may have saved a new version. Keep the editor open and check version history before saving again." +
+        (queued.length ? " Later saves were stopped. Your latest changes remain open." : ""));
+      queued.length = 0;
+      saving = false;
+    }
     new Promise(function (resolve, reject) {
       var xhr = new XMLHttpRequest();
       function progress() {
+        if (generation !== attempt || saveIssue) return;
         clearTimeout(deadline);
-        deadline = setTimeout(function () { xhr.abort(); reject(); }, 60 * 1000);
+        // Core may still be converting or storing a large document. Keep
+        // listening for its answer without cancelling the server operation.
+        deadline = setTimeout(function () { unconfirmed(); }, 60 * 1000);
       }
       xhr.open("POST", base + "/edit/save");
       xhr.setRequestHeader("X-CSRF-Token", csrf);
@@ -102,6 +120,7 @@
       progress();
       xhr.send(m.bytes);
     }).then(function (res) {
+      if (generation !== attempt) return;
       if (res.responseURL !== location.origin + base + "/edit/save") throw new Error();
       var body;
       try { body = JSON.parse(res.responseText); } catch (e) { body = null; }
@@ -115,12 +134,11 @@
         return;
       }
       if (res.status !== 201 || !body || !Number.isSafeInteger(body.number) || body.number < 1) throw new Error();
-      setState(dirty ? "Unsaved changes" : "Saved as version " + body.number, dirty ? "dirty" : "");
-    }).catch(function () {
-      saveIssue = "Save unconfirmed";
-      setState(saveIssue, "dirty");
-      reportSave("Togavsu may have saved a new version. Keep the editor open and check version history before saving again.");
-    }).finally(function () {
+      saveIssue = "";
+      reportSave(overflow ? "Your latest changes were not queued. Save them again." : "");
+      setState((dirty || overflow) ? "Unsaved changes" : "Saved as version " + body.number, (dirty || overflow) ? "dirty" : "");
+    }).catch(unconfirmed).finally(function () {
+      if (generation !== attempt) return;
       clearTimeout(deadline);
       saving = false;
       if (!queued.length) return;
@@ -215,7 +233,7 @@
       case "wordcraft:ready": open(); break;
       case "wordcraft:save": save(m); break;
       case "wordcraft:dirty":
-        dirty = !!m.dirty;
+        dirty = overflow || !!m.dirty;
         if (saving || saveIssue) break;
         setState(dirty ? "Unsaved changes" : "", dirty ? "dirty" : "");
         break;
@@ -231,13 +249,13 @@
     }
   });
   window.addEventListener("beforeunload", function (e) {
-    if (!closing && (dirty || saving || saveIssue)) { e.preventDefault(); e.returnValue = ""; return ""; }
+    if (!closing && (dirty || overflow || saving || saveIssue)) { e.preventDefault(); e.returnValue = ""; return ""; }
   });
   // Closing the tab does not release the lock: it stops renewing and lapses after the
   // Document editor tab's timeout (5 minutes). Close editor releases it at once.
   var close = document.getElementById("close");
   if (close) close.addEventListener("click", function () {
-    if ((dirty || saving || saveIssue) && !confirm("Leave the editor? Changes may be lost. Check version history before saving again.")) return;
+    if ((dirty || overflow || saving || saveIssue) && !confirm("Leave the editor? Changes may be lost. Check version history before saving again.")) return;
     dirty = false;
     release();
     location.href = document.referrer && new URL(document.referrer).origin === location.origin ? document.referrer : "/practice/matters";

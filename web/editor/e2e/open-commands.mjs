@@ -133,6 +133,9 @@ for (let i = 1; i <= 5; i++) {
   listeners.request.upload.onprogress({loaded: i});
   if (listeners.deadline === prior) throw Error("Progress did not extend deadline");
 }
+listeners.request.upload.onload();
+listeners.deadline();
+if (listeners.request.controller.signal.aborted || elements.state.textContent !== "Save unconfirmed") throw Error("Processing was cancelled");
 finish(new Response('{"number":6}', {status: 201}));
 await new Promise(r => setImmediate(r));
 if (elements.state.textContent !== "Saved as version 6") throw Error("Slow upload failed");
@@ -150,3 +153,16 @@ if (!warning.includes("check version history") || !warning.includes("edit lock")
 finish(new Response("{}"));
 await new Promise(r => setImmediate(r));
 if (elements.message.textContent !== warning) throw Error("Stale renewal hid lock loss");
+
+sandbox.confirm = () => true;
+const sent = [];
+sandbox.fetch = async (_, opts) => {
+  sent.push(opts.body.byteLength);
+  if (sent.length === 1) await new Promise(resolve => { finish = resolve; });
+  return new Response('{"number":7}', {status: 201});
+};
+for (let i = 10; i <= 15; i++) send({type: "wordcraft:save", bytes: new ArrayBuffer(i)});
+if (!elements.message.textContent.includes("not queued")) throw Error("Missing queue limit warning");
+finish();
+await new Promise(r => setImmediate(r));
+if (sent.join() !== "10,11" || elements.state.textContent !== "Unsaved changes") throw Error("Unbounded save queue");
