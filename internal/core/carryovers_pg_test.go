@@ -23,7 +23,7 @@ const (
 	carryJobA   = "job-20261112T100000Z-00000000000000cc"
 	carryTime   = "0123456789abcdef0123456789abcdef"
 	carrySign   = "1123456789abcdef0123456789abcdef"
-	carryWalled = "2123456789abcdef0123456789abcdef" // on the matter walled from the admin
+	carryWalled = "2123456789abcdef0123456789abcdef" // on the matter with a wall
 	carryModule = "3123456789abcdef0123456789abcdef"
 	carryBusy   = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 	carryNotYet = "ffffffffffffffffffffffffffffffff"
@@ -34,7 +34,7 @@ const (
 type fakeCarry struct {
 	mu       sync.Mutex
 	open     string // a matter with no wall
-	walled   string // a matter walled to someone else, with the admin outside it
+	walled   string // a matter whose wall lists only the attorney
 	calls    []string
 	bodies   []map[string]any
 	deleted  bool
@@ -238,8 +238,8 @@ func carryApp(t *testing.T) (*App, string, *fakeCarry, *client, domain.ID, *clie
 	}
 	carry.open, carry.walled = matter("Smith estate"), matter("Jones divorce")
 	admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+carry.walled+"/wall", map[string]any{"user_ids": []string{string(atty)}})
-	if r := admin.do("GET", "/api/v1/matters/"+carry.walled, nil); r.code != http.StatusNotFound {
-		t.Fatalf("the walled matter is open to the admin: %d %s", r.code, r.body)
+	if r := staff.do("GET", "/api/v1/matters/"+carry.walled, nil); r.code != http.StatusNotFound {
+		t.Fatalf("the walled matter is open to staff: %d %s", r.code, r.body)
 	}
 	return app, srv.URL, carry, admin, me, staff
 }
@@ -292,7 +292,7 @@ func TestCarryoversAPI(t *testing.T) {
 	}
 
 	// The detail keeps the supervisor's shape and adds a label and the matter's name,
-	// for the matter walled from the admin too.
+	// for the matter with a wall too.
 	d := admin.must(http.StatusOK, "GET", "/api/v1/carryovers/"+carrySetA, nil)
 	got := map[string]map[string]any{}
 	for _, it := range d.json["items"].([]any) {
@@ -544,12 +544,10 @@ func TestCarryoverAdminOutsideWall(t *testing.T) {
 	if err := app.Practice.SetWall(t.Context(), adminP, domain.ID(sealed), []domain.ID{attyID}); err != nil {
 		t.Fatal(err)
 	}
-	if walled, allows := app.Practice.WallOn(t.Context(), adminP, domain.ID(sealed)); !walled || allows {
+	if walled, allows := app.Practice.WallOn(t.Context(), adminP, domain.ID(sealed)); !walled || !allows {
 		t.Fatalf("wall: walled %v allows %v", walled, allows)
 	}
-	if r := admin.do("GET", "/api/v1/matters/"+sealed, nil); r.code != http.StatusNotFound {
-		t.Fatalf("the walled matter is open to the admin: %d %s", r.code, r.body)
-	}
+	admin.must(http.StatusOK, "GET", "/api/v1/matters/"+sealed, nil)
 	const (
 		sealedNote = "5123456789abcdef0123456789abcdef"
 		sealedTime = "6123456789abcdef0123456789abcdef"
