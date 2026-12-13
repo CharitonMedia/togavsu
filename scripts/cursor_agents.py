@@ -90,6 +90,11 @@ def main():
         selected = [t for t in plan["tasks"] if t["wave"] == args.wave]
         if not selected:
             raise RuntimeError("Unknown wave")
+        controller_plan = json.loads((ROOT / "docs/build/controller-plan.json").read_text())
+        held = set(controller_plan.get("held_tasks", []))
+        selected = [task for task in selected if task["id"] not in held]
+        if not selected:
+            raise RuntimeError("All assignments in wave " + args.wave + " are held")
         completed = load(STATE/"completed.json")
         for task in selected:
             dependencies_pass(task,completed)
