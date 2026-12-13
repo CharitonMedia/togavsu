@@ -2157,6 +2157,20 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("completed", self.record)
         self.assertIn("fresh matching", self.record["waiting"])
 
+    def test_title_edit_during_final_refresh_prevents_merge(self):
+        original, gets = self.remote.gh, []
+        def gh(path, **kwargs):
+            value = original(path, **kwargs)
+            if path == "pulls/7":
+                gets.append(path)
+                if len(gets) == 2:
+                    value["title"] = "Changed after initial validation"
+            return value
+        self.remote.gh = gh
+        self.process()
+        self.assertNotIn("completed", self.record)
+        self.assertIn("fresh matching", self.record["waiting"])
+
     def test_task_label_edit_during_final_refresh_prevents_merge(self):
         original, gets = self.remote.gh, []
         def gh(path, **kwargs):
@@ -2376,6 +2390,14 @@ class ControllerTests(unittest.TestCase):
         self.process()
         self.assertIn("90 minutes", self.record["halted"])
         self.assertFalse(self.posts())
+
+    def test_each_title_edit_restarts_the_review_wait(self):
+        self.controller.wait_for_review("one", self.record, dict(self.remote.pr, title="First"), "Title changed")
+        self.record["evidence_wait"]["since"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=80)).isoformat()
+        self.controller.wait_for_review("one", self.record, dict(self.remote.pr, title="Second"), "Title changed")
+        self.assertNotIn("halted", self.record)
+        self.assertLess((dt.datetime.now(dt.timezone.utc)
+                         - dt.datetime.fromisoformat(self.record["evidence_wait"]["since"])).total_seconds(), 60)
 
 
 class FakeMailer:
@@ -2992,7 +3014,7 @@ class ReviewDataTests(unittest.TestCase):
             remote.review(check("Codex checkpoint", conclusion="cancelled"))
         self.assertFalse(any("artifacts" in path or "rerun" in path for path in fetched))
 
-    def test_retry_selects_attempt_two_artifact_over_existing_attempt_one(self):
+    def review_on(self, runner):
         r = FakeRemote()
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w") as archive:
@@ -3002,7 +3024,7 @@ class ReviewDataTests(unittest.TestCase):
         def gh(path, **kwargs):
             fetched.append(path)
             if path == "actions/jobs/456":
-                return {"id":456,"run_id":123,"check_run_url":"https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1","head_sha":HEAD,"name":"Codex checkpoint","status":"completed","conclusion":"success"}
+                return {"id":456,"run_id":123,"check_run_url":"https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1","head_sha":HEAD,"name":"Codex checkpoint","status":"completed","conclusion":"success","runner_name":runner}
             if path == "actions/runs/123":
                 return {"path": ".github/workflows/codex-checkpoint.yml", "head_sha": HEAD, "event": "pull_request", "status": "completed", "conclusion":"success", "run_attempt": 2}
             if path.endswith("/artifacts?per_page=100"):
@@ -3011,9 +3033,17 @@ class ReviewDataTests(unittest.TestCase):
                 return output.getvalue()
             raise AssertionError(path)
         remote.gh = gh
-        report, context = remote.review(check("Codex checkpoint"))
+        return remote.review(check("Codex checkpoint")), fetched
+
+    def test_retry_selects_attempt_two_artifact_over_existing_attempt_one(self):
+        (report, context), fetched = self.review_on("render-1-codex")
         self.assertEqual(report["verdict"], "pass")
         self.assertIn("actions/artifacts/2/zip", fetched)
+
+    def test_review_that_ran_off_the_guarded_runner_is_rejected(self):
+        for runner in ("GitHub Actions 7", None):
+            with self.assertRaises(ValueError):
+                self.review_on(runner)
 
     def test_forged_check_copying_real_url_cannot_hide_newer_genuine_failure(self):
         remote = Remote()
