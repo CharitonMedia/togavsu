@@ -696,6 +696,8 @@ jobs:
 
   full-acceptance:
     name: Full acceptance
+    # Nightly regression is not release acceptance; do not allocate a runner or services.
+    if: github.event_name != 'schedule'
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
       postgres:

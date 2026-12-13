@@ -31,6 +31,8 @@ class ProductCICadence(unittest.TestCase):
     def test_release_scope_and_main_smoke_remain(self):
         self.assertIn('push:*|workflow_dispatch:*|pull_request:claude/togavsu-release-final-*)', self.workflow)
         self.assertIn('run: sh scripts/ci/full-acceptance.sh', self.workflow)
+        job = self.workflow.split('\n  full-acceptance:\n', 1)[1]
+        self.assertIn("    if: github.event_name != 'schedule'\n", job.split('    runs-on:', 1)[0])
         for name in ('setup-checks', 'core-settings', 'qa-bootstrap', 'release-checks'):
             trigger = (ROOT / ('.github/workflows/'+name+'.yml')).read_text().split('on:\n',1)[1].split('\npermissions:',1)[0]
             self.assertRegex(trigger, r'(?m)^  push:\n    branches: \[(?:main, batch2|batch2, main)\]$')
