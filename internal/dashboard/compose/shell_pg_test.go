@@ -45,6 +45,7 @@ var notScreens = map[string]string{
 	"/billing/invoices/{invoice_id}/pdf":                     "PDF download",
 	"/trust/reconciliations/{reconciliation_id}/report":      "PDF and CSV download",
 	"/files/{file_id}/edit/document":                         "the document inside the editor's iframe",
+	"/files/{file_id}/edit/history":                          "JSON version history for the editor",
 	"/files/{file_id}/edit/context":                          "JSON for the editor",
 	"/editor/{rest...}":                                      "the editor's own build, inside its iframe",
 	"/editor-host/{name}":                                    "the editor page's script",

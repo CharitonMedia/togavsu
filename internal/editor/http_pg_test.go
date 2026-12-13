@@ -363,3 +363,25 @@ func TestEditorBuildAtThePinIsServable(t *testing.T) {
 		t.Fatal("the build has no WebAssembly module")
 	}
 }
+
+func TestEditorLegacyTabAcrossUpdate(t *testing.T) {
+	e := newEnv(t)
+	original := e.doc(Command{ID: "text.insert", Parameters: map[string]any{"text": "Original"}})
+	edited := e.doc(Command{ID: "text.insert", Parameters: map[string]any{"text": "Before update"}})
+	f := e.create(e.staff, "Update.docx", e.matter, original, false)
+	if _, err := e.svc.AcquireLock(e.ctx, e.staff, f.ID); err != nil {
+		t.Fatal(err)
+	}
+	path := "/files/" + string(f.ID) + "/edit/"
+	old, _ := e.server(nil)
+	if res, _ := call(t, old, "staff", "GET", path+"document", nil); res.StatusCode != 200 {
+		t.Fatal(res.Status)
+	}
+	old.Close()
+	next, _ := e.server(nil)
+	res, _ := call(t, next, "staff", "POST", path+"save", bytes.NewReader(edited), "X-File-Name", "Update.docx")
+	_, _, current := e.current(f.ID)
+	if res.StatusCode != 201 || !bytes.Equal(current, edited) {
+		t.Fatalf("old tab lost its draft: %d", res.StatusCode)
+	}
+}

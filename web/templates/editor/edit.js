@@ -245,6 +245,13 @@
             var item = document.createElement("li");
             item.textContent = "Version " + v.number + " — " + v.saved_at +
               " (" + v.size_bytes + " bytes, " + v.how + ")";
+            var link = document.createElement("a");
+            link.href = api + "/versions/" + encodeURIComponent(v.id) + "/download";
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.textContent = "Download version " + v.number;
+            item.appendChild(document.createTextNode(" "));
+            item.appendChild(link);
             list.appendChild(item);
           });
           status.textContent = body.data.length ? "Newest first. A pending save may appear later." : "No versions found.";

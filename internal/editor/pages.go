@@ -265,17 +265,29 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("X-File-Name", "the saved file's name is not URL-encoded"))
 		return
 	}
+	id := domain.ID(r.PathValue("file_id"))
+	var base domain.ID
+	if _, present := r.Header["X-Editor-Base"]; present {
+		base, err = domain.ParseID(r.Header.Get("X-Editor-Base"))
+		if err != nil {
+			writeErr(w, domain.Invalid("X-Editor-Base", "The starting version is invalid. Keep your changes open."))
+			return
+		}
+	} else {
+		// A tab opened before the update cannot send a base. Pin the version
+		// before reading its upload and reject intervening changes at append.
+		base, err = h.Svc.legacyBase(r.Context(), p, id)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSaveBytes+1))
 	if err != nil {
 		writeErr(w, domain.Invalid("body", "the document is too large to save"))
 		return
 	}
-	base, err := domain.ParseID(r.Header.Get("X-Editor-Base"))
-	if err != nil {
-		writeErr(w, domain.Invalid("X-Editor-Base", "Reopen the editor to load the current version before saving."))
-		return
-	}
-	v, err := h.Svc.saveFrom(r.Context(), p, domain.ID(r.PathValue("file_id")), base, name, body)
+	v, err := h.Svc.saveFrom(r.Context(), p, id, base, name, body)
 	if err != nil {
 		writeErr(w, err)
 		return

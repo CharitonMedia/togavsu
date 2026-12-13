@@ -77,6 +77,8 @@ try {
     if (!cancelled) throw Error("No leave warning");
     await page.click("#versions");
     await until(async () => await page.$eval("#history-list", el => el.textContent.startsWith("Version 1 ")), 10000, "version 1 in history");
+    const link = await page.$eval("#history-list a", a => [a.pathname, a.target]);
+    if (!link[0].startsWith("/api/v1/files/" + fileId + "/versions/") || !link[0].endsWith("/download") || link[1] !== "_blank") throw Error("Missing version download");
     if (shots) await page.screenshot({ path: path.join(shots, "edit-" + mode + "-history.png") });
     await page.click("#hide-history");
     // Save the still-open draft without retyping. Go reads version 2 back
@@ -95,6 +97,8 @@ try {
     await until(async () => await page.$eval("#state", e => e.textContent) === "Save unconfirmed", 30000, "the unconfirmed warning");
     await page.click("#versions");
     await until(async () => await page.$eval("#history-list", el => el.textContent.startsWith("Version 2 ")), 10000, "version 2 in history");
+    const link = await page.$eval("#history-list a", a => [a.pathname, a.target]);
+    if (!link[0].startsWith("/api/v1/files/" + fileId + "/versions/") || !link[0].endsWith("/download") || link[1] !== "_blank") throw Error("Missing version download");
     if (shots) await page.screenshot({ path: path.join(shots, "edit-" + mode + "-history.png") });
     await page.click("#hide-history");
     if (!await frame.evaluate(el => el.isConnected && !el.hidden && !!el.contentWindow)) throw Error("Draft closed");

@@ -251,6 +251,38 @@ func checkOutput(b []byte, ext string) error {
 // maxSaveBytes bounds one save from the browser editor.
 const maxSaveBytes = 200 << 20
 
+func (s *Service) legacyBase(ctx context.Context, p domain.Principal, id domain.ID) (domain.ID, error) {
+	if err := requireEditor(p); err != nil {
+		return "", err
+	}
+	f, err := s.files.Get(ctx, p, id)
+	if err != nil {
+		return "", err
+	}
+	lock, ok, err := s.readLock(ctx, id, false)
+	if err != nil {
+		return "", err
+	}
+	if err := s.checkHolder(ctx, p, lock, ok); err != nil {
+		return "", err
+	}
+	if f.CurrentVersionID == nil {
+		return "", domain.Conflict("The file has no current version.")
+	}
+	v, err := s.files.Version(ctx, p, id, *f.CurrentVersionID)
+	if err != nil {
+		return "", err
+	}
+	created, err := domain.ParseUTC(v.CreatedAt)
+	if err != nil {
+		return "", err
+	}
+	if created.After(lock.Since) && !(v.SavedBy == p.UserID && v.How == "editor" && v.Note == "Saved in the editor") {
+		return "", domain.Conflict("The file changed after you opened it. Keep this tab open and copy your draft before reopening the file.")
+	}
+	return v.ID, nil
+}
+
 // Save stores what the browser editor handed back (wordcraft:save) as the file's next
 // version (PRD 8.20 Editing). The caller must hold the live edit lock. DOCX is kept as
 // DOCX; any other document format is converted to DOCX and the file's extension becomes
