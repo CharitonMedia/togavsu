@@ -278,3 +278,7 @@ const CarryoverWriteLimit = 2 * time.Minute
 
 // CarryoverWriteLockLimit makes blocked database checks fail before the write deadline.
 const CarryoverWriteLockLimit = 15 * time.Second
+
+// ModuleSnapshotLock is the Postgres advisory lock shared by module decision writers
+// and taken exclusively by the supervisor through backup snapshot export.
+const ModuleSnapshotLock int64 = 6242911242958205267

@@ -93,7 +93,23 @@ for (const pg of plan.pages) {
       const label = `step ${i + 1} (${st.name})`;
       const button = await page.$(st.click);
       if (!button) { problems.push(`${label}: nothing matches ${st.click}`); break; }
-      const [res] = await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0", timeout: 30000 }), button.click()]);
+      // The save guard fetches the POST and its redirect, then replaces the shell
+      // in place. Wait for that exact GET response and the new document contents.
+      const action = await button.evaluate(el => el.form.action);
+      let destination;
+      const answer = page.waitForResponse(r => {
+        const method = r.request().method();
+        if (method === "POST" && r.url() === action) {
+          const location = r.headers()["togavsu-location"];
+          if (r.status() !== 204 || !location) throw new Error(`${label}: expected a save redirect, got ${r.status()}`);
+          destination = new URL(location, action).href;
+        }
+        return method === "GET" && r.url() === destination;
+      }, { timeout: 30000 });
+      const [res] = await Promise.all([answer, button.click()]);
+      await page.waitForFunction(href => window.location.href === href && document.readyState === "complete",
+        { timeout: 30000 }, res.url());
+      await page.waitForNetworkIdle({ timeout: 30000 });
       const landed = new URL(page.url());
       if (!res || res.status() !== 200) problems.push(`${label}: the form landed with status ${res ? res.status() : 0} at ${landed.pathname}${landed.search}`);
       if (landed.searchParams.get("error")) problems.push(`${label}: the form answered an error: ${landed.searchParams.get("error")}`);

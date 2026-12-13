@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -132,6 +133,9 @@ func (s *Schemas) decide(ctx context.Context, module, kind, nonce string, gids [
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := lockModuleDecision(ctx, tx); err != nil {
+		return false, err
+	}
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, twoPhaseKey(module)); err != nil {
 		return false, err
 	}
@@ -146,6 +150,13 @@ func (s *Schemas) decide(ctx context.Context, module, kind, nonce string, gids [
 		return false, err
 	}
 	return true, tx.Commit()
+}
+
+// lockModuleDecision goes before module-specific locks, so a backup can wait for
+// existing decisions while the background resolver continues to finish them.
+func lockModuleDecision(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, domain.ModuleSnapshotLock)
+	return err
 }
 
 // recordDecision inserts the decision row in q's transaction.

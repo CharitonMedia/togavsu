@@ -872,6 +872,9 @@ func (s *Schemas) Relink(ctx context.Context, tx *sql.Tx, coreTable string, from
 	if err := s.TwoPhaseReady(ctx); err != nil {
 		return nil, err
 	}
+	if err := lockModuleDecision(ctx, tx); err != nil {
+		return nil, err
+	}
 	var parts []relinkPart
 	pending := &relinkPending{}
 	if !audit.OnFinish(ctx, tx, func(ctx context.Context) { s.finishRelink(ctx, parts, pending) }) {

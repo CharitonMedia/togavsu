@@ -695,8 +695,17 @@
       // follow one to another site, like a payment provider's card page.
       var moved = (r.headers && r.headers.get && r.headers.get("Togavsu-Location")) || "";
       var signOut = /\/(?:logout|portal\/sign-out)(?:[?#]|$)/.test(action);
-      if (moved && r.headers.get("Togavsu-Answer") === "1") return receiveKeptPage(moved, f, action, r.headers.get("Togavsu-Frame-Answer") === "1");
-      if (moved) return receiveRedirect(moved, action, signOut, null, r.status === 204, f);
+      if (moved) {
+        function followSaveAnswer() {
+          if (r.headers.get("Togavsu-Answer") === "1") return receiveKeptPage(moved, f, action, r.headers.get("Togavsu-Frame-Answer") === "1");
+          return receiveRedirect(moved, action, signOut, null, r.status === 204, f);
+        }
+        // Consume the empty 204 response before loading the next page. Chromium
+        // otherwise cancels the fetch when its unread response is discarded.
+        // Never replay the POST if finishing its response fails.
+        if (r.status === 204) return r.text().then(followSaveAnswer, function () { return destinationFailed(true); });
+        return followSaveAnswer();
+      }
       if (r.redirected) return receiveRedirect(r.url, action, signOut, r);
       // A connection that drops while the answer is read leaves the save's outcome
       // unknown, the same as one that drops before Togavsu answers.

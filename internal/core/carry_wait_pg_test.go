@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -47,6 +49,28 @@ VALUES ('` + string(entry) + `', 1, 1, '` + f.adminID + `', '` + f.account + `',
 	_ = conn.Close()
 	defer func() { _, _ = side.ExecContext(context.Background(), `ROLLBACK PREPARED '`+gid+`'`) }()
 
+	// The real startup path asks the supervisor to confirm ownership of a
+	// matching prepared transaction. Exercise that contract with a synthetic
+	// supervisor rather than relying on an unconfigured production endpoint.
+	seen := make(chan struct{})
+	var once sync.Once
+	inner := (&fakeSupervisor{dests: map[string]map[string]any{}}).handler(t)
+	sup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/carryover-write-status" || r.Method != http.MethodGet {
+			inner.ServeHTTP(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+supSecret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"active":true}`))
+		once.Do(func() { close(seen) })
+	}))
+	defer sup.Close()
+	f.cfg.SupervisorURL, f.cfg.SupervisorSecret = sup.URL, supSecret
+
 	type opened struct {
 		app *App
 		err error
@@ -56,6 +80,16 @@ VALUES ('` + string(entry) + `', 1, 1, '` + f.adminID + `', '` + f.account + `',
 		app, err := Open(ctx, f.cfg)
 		done <- opened{app, err}
 	}()
+	select {
+	case <-seen:
+	case o := <-done:
+		if o.app != nil {
+			_ = o.app.Close()
+		}
+		t.Fatalf("core did not verify the active bring-back: %v", o.err)
+	case <-time.After(45 * time.Second):
+		t.Fatal("core did not ask the supervisor about the active bring-back")
+	}
 	select {
 	case o := <-done:
 		if o.app != nil {

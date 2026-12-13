@@ -336,9 +336,9 @@ type CarryDB interface {
 	// transactions of its sessions (ErrCarryRestartNeeded when it can't) and that
 	// Togavsu can sign in as each module.
 	WriteReady(ctx context.Context, items []CarryItem, forced map[string]carryLive) error
-	// EndPrepared commits the prepared transactions of job's write that commit names and
-	// rolls back every other, once no session of the write is left (ErrCarryWriteOpen
-	// until then).
+	// EndPrepared rolls back the write when commit is empty. Otherwise it commits the
+	// recorded participants and refuses any unexpected ones. It first checks that no
+	// session of the write is left (ErrCarryWriteOpen until then).
 	EndPrepared(ctx context.Context, job string, commit []string) error
 	// EndWrite ends every session of job's write still in the database (named for the
 	// job, or for one of its steps: carryWriteName) and returns once none is left. It is

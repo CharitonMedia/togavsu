@@ -716,8 +716,8 @@ func (p PsqlCarry) WriteReady(ctx context.Context, items []CarryItem, forced map
 // applyStaged writes the job in steps (carryPlanWaves). Each step's sessions run at once;
 // the step is saved as preparing before any starts, as committing once every one has
 // prepared, and committed once the database committed them all. A session that fails
-// rolls back every transaction of its step that prepared, and the write stops: the steps
-// before it stay written (the job's Written), and the error names the step.
+// leaves the step preparing and rolls back its prepared transactions. Once saving
+// committing has been attempted, settlement must follow the durable decision.
 func (p PsqlCarry) applyStaged(ctx context.Context, job string, items []CarryItem, forced map[string]carryLive, sw *carryStagedWrite) error {
 	h := carryHooksOf(ctx)
 	var built [][]carryWaveSession
@@ -780,11 +780,9 @@ func (p PsqlCarry) runWave(ctx context.Context, job string, n int, sessions []ca
 	}
 	w.Phase = CarryPhaseCommitting
 	if err := h.save(w); err != nil {
-		err = fmt.Errorf("carry-over apply: Togavsu couldn't record that the step was ready to commit: %w", err)
-		if rerr := p.endWave(ctx, record, nil); rerr != nil {
-			return errors.Join(err, rerr)
-		}
-		return errors.Join(err, h.save(nil))
+		// The rename may have succeeded before directory sync failed. Keep every
+		// participant prepared until recovery can confirm the decision durably.
+		return fmt.Errorf("carry-over apply: Togavsu couldn't confirm the step's commit decision: %w", err)
 	}
 	if err := p.endWave(ctx, record, gids); err != nil {
 		return fmt.Errorf("carry-over apply: commit the step: %w", err)
@@ -1034,9 +1032,8 @@ func (p PsqlCarry) prepared(ctx context.Context, name string) ([]string, error) 
 	return gids, nil
 }
 
-// finishPrepared commits each prepared transaction of name's write that commit lists
-// and rolls back every other, each by itself. No session of the write may be left: one
-// could still prepare.
+// finishPrepared rolls back the write when commit is empty. For a commit decision,
+// all remaining participants must belong to it. No session may still be preparing.
 func (p PsqlCarry) finishPrepared(ctx context.Context, name string, commit []string) error {
 	gids, err := p.prepared(ctx, name)
 	if err != nil {
@@ -1044,10 +1041,12 @@ func (p PsqlCarry) finishPrepared(ctx context.Context, name string, commit []str
 	}
 	var s strings.Builder
 	for _, gid := range gids {
-		if slices.Contains(commit, gid) {
+		if len(commit) == 0 {
+			s.WriteString("ROLLBACK PREPARED " + carryLiteral(gid) + ";\n")
+		} else if slices.Contains(commit, gid) {
 			s.WriteString("COMMIT PREPARED " + carryLiteral(gid) + ";\n")
 		} else {
-			s.WriteString("ROLLBACK PREPARED " + carryLiteral(gid) + ";\n")
+			return fmt.Errorf("carry-over prepared transaction %q has no recorded commit decision", gid)
 		}
 	}
 	if s.Len() == 0 {
@@ -1060,8 +1059,7 @@ func (p PsqlCarry) finishPrepared(ctx context.Context, name string, commit []str
 }
 
 // endWave waits until no session of the step record is left (each has ended; one that
-// could still prepare is waited for however long it takes), then commits the prepared
-// transactions commit lists and rolls back the rest.
+// could still prepare is waited for however long it takes), then settles that step.
 func (p PsqlCarry) endWave(ctx context.Context, record string, commit []string) error {
 	name := carryWriteName(record)
 	for {
@@ -1081,8 +1079,8 @@ func (p PsqlCarry) endWave(ctx context.Context, record string, commit []string) 
 	return p.finishPrepared(ctx, name, commit)
 }
 
-// EndPrepared settles the prepared transactions job's write left: it commits those
-// commit lists and rolls back every other, once no session of the write is left
+// EndPrepared settles the prepared transactions job's write left according to commit,
+// once no session of the write is left
 // (ErrCarryWriteOpen until then).
 func (p PsqlCarry) EndPrepared(ctx context.Context, job string, commit []string) error {
 	name := carryWriteName(job)

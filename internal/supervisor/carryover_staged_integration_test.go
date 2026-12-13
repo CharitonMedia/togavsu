@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -267,6 +268,83 @@ func TestCarryStagedRecoveryCommitsPrepared(t *testing.T) {
 	}
 	if got := carryQuery(t, admin, "SELECT (SELECT string_agg(id, ',') FROM core.notes) || ':' || (SELECT string_agg(id, ',') FROM mod_w.items)"); got[0] != "n2:f" {
 		t.Fatalf("rows after recovery %v", got)
+	}
+}
+
+func TestCarryStagedDecisionSaveFailure(t *testing.T) {
+	admin, db, _ := carryStagedDB(t, "carry_test_st_decision")
+	for _, tc := range []struct {
+		name    string
+		visible bool
+		want    string
+	}{
+		{"rename lost, interrupted rollback", false, "0:0"},
+		{"rename visible, commit recovered", true, "1:1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			c, _, _, _ := testCarryover(t)
+			c.DB = db
+			items := []CarryItem{carryStagedNote("n"), carryStagedItem("i", "normal", "m1")}
+			job := CarryJob{ID: carryOpenJob, SetID: carryTestSet, Status: "running", Items: []string{items[0].Key, items[1].Key}}
+			save := c.jobSaver(&job)
+			fault := errors.New("injected decision persistence failure")
+			hooked := c.hooked(ctx, &job, func() error {
+				if job.Write == nil || job.Write.Phase != CarryPhaseCommitting {
+					return save()
+				}
+				if tc.visible {
+					if err := save(); err != nil {
+						return err
+					}
+				}
+				return fault
+			})
+			if err := db.Apply(hooked, job.ID, items, nil); !errors.Is(err, fault) {
+				t.Fatalf("apply error: %v", err)
+			}
+			gids := carryPreparedOf(t, admin, job.ID)
+			if len(gids) != 2 {
+				t.Fatalf("decision failure lost participants: %v", gids)
+			}
+			t.Cleanup(func() {
+				for _, gid := range gids {
+					_ = psqlExec(context.Background(), admin.bin(), admin.URL, "ROLLBACK PREPARED "+carryLiteral(gid))
+				}
+			})
+
+			// Live recovery has the committing phase in memory. If it still cannot
+			// persist the decision, it must preserve both prepared participants.
+			dir := c.Store.Dir
+			c.Store.Dir = filepath.Join(dir, "missing")
+			_, err := c.outcome(ctx, &job)
+			c.Store.Dir = dir
+			if err == nil || len(carryPreparedOf(t, admin, job.ID)) != 2 {
+				t.Fatalf("recovery settled an unconfirmed decision: %v", err)
+			}
+			saved, err := c.Job(job.SetID, job.ID)
+			if err != nil || saved.Write == nil {
+				t.Fatalf("missing recovery state: %+v %v", saved, err)
+			}
+			if !tc.visible {
+				if saved.Write.Phase != CarryPhasePreparing {
+					t.Fatalf("lost rename left phase %q", saved.Write.Phase)
+				}
+				// Simulate a restart partway through recovery's rollback.
+				if err := psqlExec(ctx, admin.bin(), admin.URL, "ROLLBACK PREPARED "+carryLiteral(gids[0])); err != nil {
+					t.Fatal(err)
+				}
+			} else if saved.Write.Phase != CarryPhaseCommitting {
+				t.Fatalf("visible rename left phase %q", saved.Write.Phase)
+			}
+			if done, err := c.outcome(ctx, &saved); err != nil || done != tc.visible {
+				t.Fatalf("recovered commit=%t, error=%v", done, err)
+			}
+			carryNoPrepared(t, admin, job.ID)
+			if got := carryQuery(t, admin, "SELECT (SELECT count(*) FROM core.notes) || ':' || (SELECT count(*) FROM mod_w.items)"); len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("rows after recovery: %v, want %s", got, tc.want)
+			}
+		})
 	}
 }
 

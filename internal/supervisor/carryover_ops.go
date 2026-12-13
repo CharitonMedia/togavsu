@@ -1425,8 +1425,22 @@ func carryAllWritten(job CarryJob) bool {
 // the job for the next try.
 func (c *Carryover) settleStep(ctx context.Context, job *CarryJob) error {
 	var commit []string
-	if job.Write != nil && job.Write.Phase == CarryPhaseCommitting {
-		commit = job.Write.Gids
+	if job.Write != nil {
+		switch job.Write.Phase {
+		case CarryPhasePreparing:
+		case CarryPhaseCommitting:
+			if len(job.Write.Gids) == 0 {
+				return errors.New("carry-over: the commit decision has no participants")
+			}
+			// Even a decision read from disk may be the result of a rename
+			// whose directory sync failed. Re-save it before the first commit.
+			if err := c.Store.PutJob(job.SetID, *job); err != nil {
+				return fmt.Errorf("carry-over: persist the step's commit decision before recovery: %w", err)
+			}
+			commit = job.Write.Gids
+		default:
+			return fmt.Errorf("carry-over: unknown step phase %q", job.Write.Phase)
+		}
 	}
 	var err error
 	for try := range carryCommitReads {

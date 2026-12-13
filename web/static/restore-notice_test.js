@@ -595,6 +595,28 @@ test("an ordinary redirect preserves the form if its GET is interrupted", async 
   }
 });
 
+test("a redirect response that cannot finish preserves the form without following or repeating it", async () => {
+  for (const kept of [false, true]) {
+    const headers = { "togavsu-location": "/matters/1?notice=Saved" };
+    if (kept) headers["togavsu-answer"] = "1";
+    const p = load({ respond: (now, url, init) => isPost(init)
+      ? { status: 204, headers, text: "drop" }
+      : { status: 200, body: { state: "none" } } });
+    await p.flush();
+    const f = form(p, { method: "post", action: "/matters/1/notes" });
+    f.fields = [["note", "Keep my text"]];
+    p.doc.dispatch("submit", { target: f });
+    await p.flush();
+    assert.strictEqual(p.requests.filter(r => isPost(r.init)).length, 1);
+    assert.strictEqual(p.requests.filter(r => r.url.includes("notice=Saved")).length, 0);
+    assert.deepStrictEqual(p.doc.written, []);
+    assert.deepStrictEqual(p.pushed, []);
+    assert.deepStrictEqual(p.assigned, []);
+    assert.strictEqual(f.fields[0][1], "Keep my text");
+    assert.match(p.overlay().textContent, /next page could not load/);
+  }
+});
+
 test("an ordinary redirect reads and displays its destination without another GET", async () => {
   const p = load({ respond: (now, url, init) => isPost(init)
     ? { status: 204, headers: { "togavsu-location": "/matters/1?error=Invalid" } }
