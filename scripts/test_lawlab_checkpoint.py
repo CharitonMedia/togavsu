@@ -70,9 +70,17 @@ class LawLabTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0)
             return real_run(command, **kwargs)
 
-        with patch.object(lawlab, "github", side_effect=[run, self.pr]):
+        earlier = {"context": lawlab.status_context(self.current), "state": "success",
+                   "target_url": f"https://github.com/{lawlab.REPO}/actions/runs/32",
+                   "creator": {"login": "github-actions[bot]"}}
+        with patch.object(lawlab, "github", side_effect=[run, self.pr, [earlier]]):
             with patch.object(lawlab.subprocess, "run", side_effect=download):
                 self.assertEqual(lawlab.verify_run("32", self.current), 0)
+        later = dict(earlier, state="failure", target_url=f"https://github.com/{lawlab.REPO}/actions/runs/33")
+        with patch.object(lawlab, "github", side_effect=[run, self.pr, [later, earlier]]):
+            with patch.object(lawlab.subprocess, "run", side_effect=download):
+                with self.assertRaisesRegex(SystemExit, "latest passing verdict"):
+                    lawlab.verify_run("32", self.current)
         for change in (dict(run_attempt=2), dict(triggering_actor={"login": "collaborator"}),
                        dict(path=".github/workflows/other.yml")):
             with patch.object(lawlab, "github", return_value=dict(run, **change)):
@@ -80,6 +88,26 @@ class LawLabTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "fresh owner dispatch"):
                         lawlab.verify_run("32", self.current)
                     process.assert_not_called()
+
+    def test_live_base_must_be_an_ancestor_of_the_head(self):
+        with tempfile.TemporaryDirectory() as temp:
+            git = ["git", "-C", temp, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                   "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={temp}/no-hooks"]
+
+            def run(*args):
+                return subprocess.check_output([*git, *args], text=True).strip()
+
+            run("init", "-q", "-b", "integration")
+            run("commit", "-q", "--allow-empty", "-m", "common base")
+            fork = run("rev-parse", "HEAD")
+            run("commit", "-q", "--allow-empty", "-m", "updated integration base")
+            base = run("rev-parse", "HEAD")
+            run("switch", "-q", "-c", "proposal", fork)
+            run("commit", "-q", "--allow-empty", "-m", "proposal head")
+            with self.assertRaisesRegex(SystemExit, "Update the pull request branch"):
+                lawlab.require_current_base(git, {"base": base, "head": run("rev-parse", "HEAD")})
+            run("merge", "-q", "--no-edit", "integration")
+            lawlab.require_current_base(git, {"base": base, "head": run("rev-parse", "HEAD")})
 
     @unittest.skipUnless(sys.platform != "win32" and shutil.which("bash"), "requires bash")
     def test_runner_rejects_reruns_before_contacting_github(self):

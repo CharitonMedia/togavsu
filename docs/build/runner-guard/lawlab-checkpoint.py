@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from itertools import count
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -82,13 +83,40 @@ def verify_run(run_id, current):
         live = review_context(github(f"/pulls/{current['pr']}"))
         if live != current:
             raise SystemExit("The pull request changed while retrieving review evidence")
-        return validate_evidence(Path(temp), live)
+        verdict = validate_evidence(Path(temp), live)
+        if verdict == 0:
+            require_latest_success(run_id, live)
+        return verdict
 
 
 def status_context(current):
     # The status describes this snapshot only. A base or prose update changes its context.
     digest = hashlib.sha256(json.dumps(current, sort_keys=True).encode("utf-8")).hexdigest()
     return f"LawLab Codex checkpoint/{digest}"
+
+
+def require_latest_success(run_id, current):
+    context = status_context(current)
+    endpoint = f"/commits/{current['head']}/statuses"
+    run_url = f"https://github.com/{REPO}/actions/runs/{run_id}"
+    for page in count(1):
+        statuses = github(f"{endpoint}?per_page=100&page={page}")
+        # GitHub returns commit statuses newest first, including superseded verdicts.
+        newest = next((status for status in statuses if status["context"] == context), None)
+        if newest is not None:
+            if (newest["state"] == "success" and newest["target_url"] == run_url
+                    and newest["creator"]["login"] == "github-actions[bot]"):
+                return
+            break
+        if len(statuses) < 100:
+            break
+    raise SystemExit("The selected run is not the latest passing verdict for this pull request snapshot")
+
+
+def require_current_base(git, current):
+    ancestry = subprocess.run([*git, "merge-base", "--is-ancestor", current["base"], current["head"]])
+    if ancestry.returncode:
+        raise SystemExit("Update the pull request branch from its current integration base before review")
 
 
 def main():
@@ -115,6 +143,7 @@ def main():
         git = ["git", "-C", "candidate"]
         if subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip() != current["head"]:
             raise SystemExit("Candidate checkout does not match the reviewed head")
+        require_current_base(git, current)
         paths = subprocess.check_output([*git, "diff", "-z", "--no-renames", "--name-only", revision])
         restricted = (".github/", ".git/", ".cursor/", "deploy/controller/", "docs/build/")
         for path in paths.decode("utf-8", "surrogateescape").split("\0"):
