@@ -15,7 +15,6 @@ import (
 	"path"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
@@ -76,6 +75,25 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /files/{file_id}/edit", h.editPage)
 	m.HandleFunc("GET /files/{file_id}/edit/document", h.document)
 	m.HandleFunc("POST /files/{file_id}/edit/save", h.save)
+	m.HandleFunc("GET /files/{file_id}/edit/history", op(h, http.StatusOK, func(r *http.Request, p domain.Principal) (map[string]any, error) {
+		ctx := r.Context()
+		rows, err := h.Svc.files.Versions(ctx, p, domain.ID(r.PathValue("file_id")))
+		if err != nil {
+			return nil, err
+		}
+		items := make([]map[string]any, 0, len(rows))
+		for _, v := range rows {
+			at, err := domain.ParseUTC(v.CreatedAt)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, map[string]any{
+				"id": v.ID, "number": v.Number, "size_bytes": v.SizeBytes, "how": v.How,
+				"saved_at": h.Svc.firmTime(ctx, at).Format("Jan 2, 2006 at 15:04:05 MST"),
+			})
+		}
+		return map[string]any{"data": items}, nil
+	}))
 	m.HandleFunc("GET /files/{file_id}/edit/context", op(h, http.StatusOK, func(r *http.Request, p domain.Principal) (EditContext, error) {
 		return h.Svc.Context(r.Context(), p, domain.ID(r.PathValue("file_id")))
 	}))
@@ -90,7 +108,6 @@ type pageData struct {
 	CSRF        string
 	Error       string
 	Notice      string
-	FirmZone    string
 	FileID      domain.ID
 	FileName    string
 	MatterID    domain.ID
@@ -214,7 +231,6 @@ func (h *Handler) editPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data.Mode = "edit"
-	data.FirmZone = h.Svc.firmTime(ctx, time.Time{}).Location().String()
 	data.FrameURL = "/editor/?host=parent&author=" + url.QueryEscape(h.Svc.userName(ctx, p.UserID))
 	h.render(w, r, http.StatusOK, "edit.html", data)
 }
@@ -225,16 +241,17 @@ func (h *Handler) document(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	name, b, err := h.Svc.Document(r.Context(), p, domain.ID(r.PathValue("file_id")))
+	cur, err := h.Svc.editDocument(r.Context(), p, domain.ID(r.PathValue("file_id")))
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("X-File-Name", url.PathEscape(name))
+	w.Header().Set("X-File-Name", url.PathEscape(cur.name()))
+	w.Header().Set("X-Editor-Base", string(cur.Version.ID))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(b)
+	_, _ = w.Write(cur.Bytes)
 }
 
 func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
@@ -253,7 +270,12 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("body", "the document is too large to save"))
 		return
 	}
-	v, err := h.Svc.Save(r.Context(), p, domain.ID(r.PathValue("file_id")), name, body)
+	base, err := domain.ParseID(r.Header.Get("X-Editor-Base"))
+	if err != nil {
+		writeErr(w, domain.Invalid("X-Editor-Base", "Reopen the editor to load the current version before saving."))
+		return
+	}
+	v, err := h.Svc.saveFrom(r.Context(), p, domain.ID(r.PathValue("file_id")), base, name, body)
 	if err != nil {
 		writeErr(w, err)
 		return

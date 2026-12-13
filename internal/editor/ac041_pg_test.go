@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -388,5 +390,54 @@ func TestPGDocumentEditorTabShowsThePinnedCommit(t *testing.T) {
 	}
 	if got, _ := e.reg.Get(e.ctx, "editor.lawcraft_commit"); got != Commit {
 		t.Fatalf("after a refused change the commit is %s", got)
+	}
+}
+
+func TestEditorDelayedSaveCannotSupersedeRetry(t *testing.T) {
+	e := newEnv(t)
+	e.set("firm.time_zone", "Local")
+	old := e.doc(Command{ID: "text.insert", Parameters: map[string]any{"text": "Old draft"}})
+	newer := e.doc(Command{ID: "text.insert", Parameters: map[string]any{"text": "New draft"}})
+	f := e.create(e.staff, "Draft.docx", e.matter, old, false)
+	if _, err := e.svc.AcquireLock(e.ctx, e.staff, f.ID); err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := e.server(nil)
+	path := "/files/" + string(f.ID) + "/edit/"
+	res, _ := call(t, srv, "staff", "GET", path+"document", nil)
+	base := res.Header.Get("X-Editor-Base")
+	if base == "" {
+		t.Fatal("missing starting version")
+	}
+	// Hold the first request inside the handler while the retry commits.
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	req := httptest.NewRequest("POST", path+"save", reader)
+	req.Header.Set("X-Test-User", "staff")
+	req.Header.Set("X-Editor-Base", base)
+	req.Header.Set("X-File-Name", "Draft.docx")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer reader.Close()
+		srv.Config.Handler.ServeHTTP(rec, req)
+	}()
+	if _, err := writer.Write(old); err != nil {
+		t.Fatal(err)
+	}
+	res, _ = call(t, srv, "staff", "POST", path+"save", bytes.NewReader(newer), "X-Editor-Base", base, "X-File-Name", "Draft.docx")
+	writer.Close()
+	<-done
+	if res.StatusCode != http.StatusCreated || rec.Code != http.StatusConflict {
+		t.Fatalf("retry %d, stale save %d", res.StatusCode, rec.Code)
+	}
+	_, _, got := e.current(f.ID)
+	if !bytes.Equal(got, newer) || len(e.versions(f.ID)) != 2 {
+		t.Fatal("delayed draft replaced the retry")
+	}
+	res, body := call(t, srv, "staff", "GET", path+"history", nil)
+	if res.StatusCode != 200 || !bytes.Contains(body, []byte(`"saved_at":"`)) {
+		t.Fatalf("history in server Local zone: %d %s", res.StatusCode, body)
 	}
 }

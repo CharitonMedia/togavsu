@@ -21,6 +21,7 @@
   var saving = false, queued = [], saveIssue = "", overflow = false, generation = 0;
   var RENEW_MS = 60 * 1000;
 
+  var version = "", reviewed = "";
   var saveNotice = "", lockNotice = "", uncertain = false;
   var choice = document.getElementById("queue-choice");
   if (choice) {
@@ -72,6 +73,7 @@
   function open() {
     fetch(base + "/edit/document", { credentials: "same-origin" }).then(function (res) {
       if (!res.ok) return problem(res).then(function (m) { throw new Error(m); });
+      version = res.headers.get("X-Editor-Base");
       var name = decodeURIComponent(res.headers.get("X-File-Name") || root.dataset.fileName);
       return res.arrayBuffer().then(function (buf) {
         post({ type: "wordcraft:open", name: name, bytes: buf }, [buf]);
@@ -123,6 +125,16 @@
 
   function saveNext() {
     var m = queued.shift();
+    if (reviewed && reviewed !== version) {
+      if (!confirm("History shows another version. Save this draft as a new version after it?")) {
+        queued.unshift(m);
+        overflow = true;
+        updateQueue();
+        return;
+      }
+      version = reviewed;
+    }
+    reviewed = "";
     saving = true;
     updateQueue();
     saveIssue = "";
@@ -152,6 +164,7 @@
       }
       xhr.open("POST", base + "/edit/save");
       xhr.setRequestHeader("X-CSRF-Token", csrf);
+      xhr.setRequestHeader("X-Editor-Base", version);
       xhr.setRequestHeader("Content-Type", "application/octet-stream");
       xhr.setRequestHeader("X-File-Name", encodeURIComponent(m.name));
       xhr.upload.onprogress = xhr.upload.onload = xhr.onprogress = progress;
@@ -174,6 +187,8 @@
         return;
       }
       if (res.status !== 201 || !body || !Number.isSafeInteger(body.number) || body.number < 1) throw new Error();
+      version = body.id;
+      reviewed = "";
       uncertain = false;
       saveIssue = "";
       reportSave(overflow ? "Your latest changes were not saved. Save them again." : "");
@@ -218,15 +233,16 @@
       status.textContent = "Looking up saved versions…";
       historyBox.showModal();
       var timer = setTimeout(function () { request.abort(); }, 30000);
-      fetch(api + "/versions", { credentials: "same-origin", cache: "no-store", signal: request.signal })
+      fetch(base + "/edit/history", { credentials: "same-origin", cache: "no-store", signal: request.signal })
         .then(function (res) {
           if (!res.ok || res.redirected) throw new Error();
           return res.json();
         }).then(function (body) {
           if (request !== reading || !historyBox.open) return;
+          reviewed = body.data.length ? body.data[body.data.length - 1].id : "";
           body.data.slice().reverse().forEach(function (v) {
             var item = document.createElement("li");
-            item.textContent = "Version " + v.number + " — " + new Date(v.created_at).toLocaleString(undefined, { timeZone: root.dataset.firmZone || "UTC", timeZoneName: "short" }) +
+            item.textContent = "Version " + v.number + " — " + v.saved_at +
               " (" + v.size_bytes + " bytes, " + v.how + ")";
             list.appendChild(item);
           });

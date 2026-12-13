@@ -256,12 +256,19 @@ const maxSaveBytes = 200 << 20
 // DOCX; any other document format is converted to DOCX and the file's extension becomes
 // .docx (files CONTRACT.md). Exports that are copies (PDF, PNG) are not versions.
 func (s *Service) Save(ctx context.Context, p domain.Principal, fileID domain.ID, name string, data []byte) (files.VersionView, error) {
+	return s.saveFrom(ctx, p, fileID, "", name, data)
+}
+
+func (s *Service) saveFrom(ctx context.Context, p domain.Principal, fileID, base domain.ID, name string, data []byte) (files.VersionView, error) {
 	if err := requireEditor(p); err != nil {
 		return files.VersionView{}, err
 	}
 	f, err := s.files.Get(ctx, p, fileID)
 	if err != nil {
 		return files.VersionView{}, err
+	}
+	if base == "" && f.CurrentVersionID != nil {
+		base = *f.CurrentVersionID
 	}
 	if err := s.holdsLock(ctx, p, fileID); err != nil {
 		return files.VersionView{}, err
@@ -298,8 +305,16 @@ func (s *Service) Save(ctx context.Context, p domain.Principal, fileID domain.ID
 	// lapse to someone else between the check and the write.
 	var v files.VersionView
 	err = s.writeUnderLock(ctx, p, fileID, "", func() error {
+		// A disconnected save may finish converting after a retry. Compare
+		// the version under the same lock that serializes browser writes.
+		latest, err := s.files.Get(ctx, p, fileID)
+		if err != nil {
+			return err
+		}
+		if latest.CurrentVersionID == nil || *latest.CurrentVersionID != base {
+			return domain.Conflict("A newer version exists. Check version history before saving again.")
+		}
 		r, n := reader(data)
-		var err error
 		v, err = s.files.SaveVersion(ctx, p, fileID, r, n, opt)
 		return err
 	})
@@ -312,16 +327,24 @@ func (s *Service) Save(ctx context.Context, p domain.Principal, fileID domain.ID
 // Document is the current version for the editor page to send in (wordcraft:open). Only
 // the holder of the live lock gets it.
 func (s *Service) Document(ctx context.Context, p domain.Principal, fileID domain.ID) (string, []byte, error) {
+	cur, err := s.editDocument(ctx, p, fileID)
+	if err != nil {
+		return "", nil, err
+	}
+	return cur.name(), cur.Bytes, nil
+}
+
+func (s *Service) editDocument(ctx context.Context, p domain.Principal, fileID domain.ID) (current, error) {
 	// Role, wall, attorney-only and write access come first: a lock held by someone
 	// else names them, and only a person who may edit the file may learn that.
 	cur, err := s.loadCurrent(ctx, p, fileID)
 	if err != nil {
-		return "", nil, err
+		return current{}, err
 	}
 	if err := s.holdsLock(ctx, p, fileID); err != nil {
-		return "", nil, err
+		return current{}, err
 	}
-	return cur.name(), cur.Bytes, nil
+	return cur, nil
 }
 
 // Preview adds a PDF preview rendition for a version of a file in a format the editor
