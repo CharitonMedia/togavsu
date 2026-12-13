@@ -158,3 +158,31 @@ func TestCarryReadDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestCarryDiffKeylessNewerColumnsSameCount(t *testing.T) {
+	saved := CarryData{"mod.notes": carryTable("mod.notes", nil, []string{"a", "note"}, "same\tstaff note", "same\tdefault", "same\tstaff note")}
+	saved["mod.notes"].Defaults = CarryDefaults{"note": {known: true, val: "default"}}
+	restored := CarryData{"mod.notes": carryTable("mod.notes", nil, []string{"a"}, "same", "same", "same")}
+	items := CarryDiff(saved, restored)
+	if len(items) != 2 || items[0].Key == items[1].Key {
+		t.Fatalf("lost or duplicated saved work: %+v", items)
+	}
+	for _, it := range items {
+		if it.Op != CarryChanged || !reflect.DeepEqual(it.Fields, []string{"note"}) || it.Saved[1] != "staff note" {
+			t.Fatalf("bad item %+v", it)
+		}
+	}
+	c, _, _, _ := testCarryoverWith(t, func(set *CarrySet, db *fakeCarryDB) {
+		set.Items = append(set.Items, items...)
+		db.schema["mod.notes"] = CarryLiveTable{Columns: []string{"a"}}
+	})
+	d, err := c.Detail(t.Context(), carryTestSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if got := carryStatuses(d)[it.Key]; got.Status != CarryWaiting {
+			t.Fatalf("must wait, got %+v", got)
+		}
+	}
+}

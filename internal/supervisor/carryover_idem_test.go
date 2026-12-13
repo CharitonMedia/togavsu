@@ -478,3 +478,67 @@ func carryEvalsByKey(t *testing.T, c *Carryover) map[string]carryEval {
 	}
 	return out
 }
+
+func TestCarryIdemSkipRequiredTrustReplay(t *testing.T) {
+	t.Run("named", func(t *testing.T) {
+		c, db, _, _ := testCarryoverWith(t, carryIdemFixture)
+		_, err := c.BringBack(t.Context(), carryTestSet, []string{"post"}, []string{"i1"}, false, false, "u1")
+		if got := carryRefused(t, err); !slices.Contains(got, "i1") {
+			t.Fatalf("missing replay not refused: %v", got)
+		}
+		if len(db.applied) != 0 {
+			t.Fatalf("partial write: %+v", db.applied)
+		}
+	})
+	t.Run("all", func(t *testing.T) {
+		c, db, _, _ := testCarryoverWith(t, carryIdemFixture)
+		job := carryJobOf(t, c, nil, []string{"i2"}, true, false)
+		if job.Status != "completed" {
+			t.Fatalf("job %+v", job)
+		}
+		got := carryAppliedKeys(db)
+		for _, key := range []string{"bulk-a", "bulk-b", "i2"} {
+			if slices.Contains(got, key) {
+				t.Fatalf("partial replay bundle: %v", got)
+			}
+		}
+		if !slices.Contains(got, "post") || !slices.Contains(got, "i1") {
+			t.Fatalf("independent write not restored: %v", got)
+		}
+	})
+}
+
+func TestCarryTrustPageFlatFeeBundle(t *testing.T) {
+	cols := []string{"id", "trust_entry_id", "matter_id", "amount_cents"}
+	fixture := func(set *CarrySet, db *fakeCarryDB) {
+		set.Items = append(set.Items,
+			carryIdemLedger("fee-ledger", "fee-ledger"),
+			CarryItem{Key: "fee-application", Table: "core.trust_flat_fee_applications", RecordID: "fa1", MatterID: "m1", Op: CarryAdded, KeyColumns: []string{"id"}, SavedColumns: cols, Saved: []string{"fa1", "fee-ledger", "m1", "5"}},
+			carryDoc("core.billing_records", "payment", "fp1", `{"MatterID":"m1","TrustEntryID":"","InvoiceID":"fi1","matter_fee":true,"trust_synced":true}`),
+			carryDoc("core.billing_records", "invoice", "fi1", `{"MatterID":"m1","AmountPaidCents":5}`),
+			carryIdemLedger("unrelated-ledger", "other"),
+		)
+		db.schema["core.trust_flat_fee_applications"] = CarryLiveTable{Columns: cols, Key: []string{"id"}, AppendOnly: true}
+		db.schema["core.billing_records"] = CarryLiveTable{Columns: carryDocCols, Key: []string{"kind", "id"}}
+	}
+	bundle := []string{"fee-application", "fee-ledger", "invoice-fi1", "payment-fp1"}
+	for _, key := range bundle {
+		t.Run(key, func(t *testing.T) {
+			c, db, _, _ := testCarryoverWith(t, fixture)
+			_, err := c.BringBack(t.Context(), carryTestSet, []string{key}, nil, false, false, "u1")
+			want := slices.DeleteFunc(slices.Clone(bundle), func(k string) bool { return k == key })
+			if got := carryRefused(t, err); !slices.Equal(got, want) {
+				t.Fatalf("needs %v, got %v", want, got)
+			}
+			job := carryJobOf(t, c, nil, []string{key}, true, false)
+			if job.Status != "completed" || !slices.Contains(carryAppliedKeys(db), "unrelated-ledger") {
+				t.Fatalf("job %+v", job)
+			}
+			for _, k := range bundle {
+				if slices.Contains(carryAppliedKeys(db), k) {
+					t.Fatalf("partial flat fee restored: %v", carryAppliedKeys(db))
+				}
+			}
+		})
+	}
+}

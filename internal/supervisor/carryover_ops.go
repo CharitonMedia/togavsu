@@ -428,6 +428,9 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 		case !ok:
 			e.base = CarryWaiting
 			e.reason = "This version has no " + it.Table + " table yet. The record waits for an update that adds it."
+		case it.Op == CarryChanged && len(it.KeyColumns) == 0:
+			e.base = CarryWaiting
+			e.reason = "The saved row has no stable key. Its newer column values are preserved here, but an update that can identify the correct row safely is needed to bring them back."
 		case live.AppendOnly && it.Op != CarryAdded:
 			e.base = CarryRefused
 			e.reason = it.Table + " only takes new rows, so a change or delete there can't be written back."
@@ -1045,6 +1048,8 @@ func carryFlatFeeNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 	byInvoice := map[string][]*carryEval{}
 	feeEntry := map[string]bool{}
 	feeInvoice := map[string]bool{}
+	feeMatterEntries := map[string][]string{}
+	syncedMatterPayments := map[string][]*carryEval{}
 	paymentEntry := map[*carryEval]string{}
 	paymentInvoice := map[*carryEval]string{}
 	for i := range evals {
@@ -1064,6 +1069,9 @@ func carryFlatFeeNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 			id := val("trust_entry_id")
 			if id != "" && id != CarryNull {
 				feeEntry[id] = true
+				if matter := val("matter_id"); matter != "" {
+					feeMatterEntries[matter] = append(feeMatterEntries[matter], id)
+				}
 				byEntry[id] = append(byEntry[id], e)
 			}
 		case "core.billing_records":
@@ -1076,6 +1084,17 @@ func carryFlatFeeNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 				invoice := carryBodyPath(val, "InvoiceID")
 				if invoice == "" {
 					invoice = carryBodyPath(val, "invoice_id")
+				}
+				// Trust-page credits represent an aggregate by matter, not a
+				// particular trust entry. Group the changed applications for the
+				// same matter rather than guessing which debit funded a credit.
+				var flags struct {
+					TrustSynced bool `json:"trust_synced"`
+				}
+				if json.Unmarshal([]byte(val("body")), &flags) == nil && flags.TrustSynced {
+					if matter := carryRowMatter(it.Table, val, it.RecordID); matter != "" {
+						syncedMatterPayments[matter] = append(syncedMatterPayments[matter], e)
+					}
 				}
 				if entry != "" {
 					byEntry[entry] = append(byEntry[entry], e)
@@ -1105,6 +1124,18 @@ func carryFlatFeeNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 	for e, entry := range paymentEntry {
 		if feeEntry[entry] && paymentInvoice[e] != "" {
 			feeInvoice[paymentInvoice[e]] = true
+		}
+	}
+	for matter, payments := range syncedMatterPayments {
+		rows := append([]*carryEval(nil), payments...)
+		for _, entry := range feeMatterEntries[matter] {
+			rows = append(rows, byEntry[entry]...)
+		}
+		group(rows)
+		for _, payment := range payments {
+			if invoice := paymentInvoice[payment]; invoice != "" {
+				feeInvoice[invoice] = true
+			}
 		}
 	}
 	for id := range feeInvoice {

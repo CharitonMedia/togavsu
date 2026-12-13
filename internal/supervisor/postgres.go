@@ -547,33 +547,16 @@ func (p PostgresCatalog) DropVerified(ctx context.Context, opID, fresh, oid stri
 	return dropVerifiedDatabase(ctx, bin, p.AdminURL, opID, fresh, oid)
 }
 
-// clearPrepared rolls back every prepared transaction in the core database, whatever
-// its name and whoever prepared it, before a restore takes its safety backup and again
-// right before the swap renames the database. A prepared transaction keeps its locks,
-// which can hold up pg_dump, and Postgres refuses to rename or drop a database that
-// holds one. The writers are stopped by then, and the restore replaces the database, so
-// the work those transactions hold is replaced too. The names Togavsu gives start with
-// togavsu-2pc. (a module migration's) or togavsu-carry- (a bring-back written in steps),
-// but a module can prepare one under any name, so the name is no guide. list reads the
-// names of the prepared transactions in the core database, and rollback rolls one back.
-// A transaction that ended by itself after the list was read is not an error.
-func clearPrepared(ctx context.Context, list func(context.Context) ([]string, error), rollback func(context.Context, string) error) error {
+// clearPrepared is a read-only gate: the restore coordinator must not decide
+// transactions owned by another protocol. A pending prepared transaction can
+// hold locks or prevent the database swap, so refuse until its owner settles it.
+func clearPrepared(ctx context.Context, list func(context.Context) ([]string, error)) error {
 	gids, err := list(ctx)
 	if err != nil {
 		return fmt.Errorf("read the prepared transactions in the core database: %w", err)
 	}
-	for _, gid := range gids {
-		rerr := rollback(ctx, gid)
-		if rerr == nil {
-			continue
-		}
-		left, lerr := list(ctx)
-		if lerr != nil {
-			return fmt.Errorf("roll back prepared transaction %q: %w", gid, errors.Join(rerr, lerr))
-		}
-		if slices.Contains(left, gid) {
-			return fmt.Errorf("roll back prepared transaction %q: %w", gid, rerr)
-		}
+	if len(gids) != 0 {
+		return fmt.Errorf("unresolved prepared transactions %q: let their owners settle them, then retry the restore", gids)
 	}
 	return nil
 }
@@ -593,11 +576,8 @@ func ClearPreparedCommand(bin, adminURL, databaseURL string) func(context.Contex
 	}
 }
 
-// clearPreparedIn is clearPrepared through psql, connected to the database name as the
-// admin (adminURL): ROLLBACK PREPARED runs only in the database that prepared the
-// transaction. Each name is read hex encoded, so any character in it reads back whole,
-// and each rollback runs by itself, since ROLLBACK PREPARED can't run inside a
-// transaction block.
+// clearPreparedIn checks the target database for unresolved prepared work.
+// Each name is read hex encoded, so arbitrary names remain intact.
 func clearPreparedIn(ctx context.Context, bin, adminURL, name string) error {
 	target, err := withDatabase(adminURL, name)
 	if err != nil {
@@ -633,10 +613,7 @@ func clearPreparedIn(ctx context.Context, bin, adminURL, name string) error {
 		}
 		return gids, nil
 	}
-	rollback := func(ctx context.Context, gid string) error {
-		return psqlExec(ctx, bin, target, "ROLLBACK PREPARED "+carryLiteral(gid))
-	}
-	return clearPrepared(ctx, list, rollback)
+	return clearPrepared(ctx, list)
 }
 
 // swapDatabase renames orig to replaced and fresh to orig in one Postgres
@@ -679,11 +656,10 @@ func swapDatabase(ctx context.Context, bin, adminURL, orig, fresh, suffix string
 	}
 	terminate()
 	// Postgres won't rename a database that holds a prepared transaction, and one can
-	// have been prepared since the restore cleared them before its safety backup. They
-	// are rolled back here, after the sessions that could prepare one are ended, and the
-	// sessions are ended again, since the clear opened one.
+	// have been prepared since the safety backup. Recheck after ending sessions and
+	// refuse unresolved work rather than guessing its outcome.
 	if err := clearPreparedIn(ctx, bin, adminURL, orig); err != nil {
-		return reconcileSwap(ctx, bin, adminURL, opID, orig, fresh, replaced, fmt.Errorf("roll back the prepared transactions in %s before the swap: %w", orig, err))
+		return reconcileSwap(ctx, bin, adminURL, opID, orig, fresh, replaced, fmt.Errorf("check prepared transactions in %s before the swap: %w", orig, err))
 	}
 	terminate()
 	txn, err := swapTransactionSQL(opID, orig, fresh, replaced)

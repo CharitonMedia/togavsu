@@ -881,6 +881,22 @@ func carryDiffWhole(s, r *CarryTable, common []string, sIdx, rIdx map[string]int
 		// an added row is matched on the columns both tables have, so every restored row
 		// of its group counts; a deleted row on every restored column, so only the
 		// restored rows equal to it in full count.
+		// Matching old-schema rows by count alone loses values in columns
+		// introduced since the backup. Preserve each matched non-default row
+		// as waiting work; with no stable key we cannot safely update it.
+		for i := 0; i < min(ns, nr); i++ {
+			row := sg[p].rows[i]
+			var fields []string
+			for j, col := range s.Columns {
+				if _, exists := rIdx[col]; !exists && s.Defaults != nil && !s.Defaults[col].holds(row[j]) {
+					fields = append(fields, col)
+				}
+			}
+			if len(fields) != 0 {
+				it := carryNewItem(s, nil, carryOccurrence(row, i), CarryChanged, row, r.Columns, rg[p].rows[i], fields)
+				items = append(items, it)
+			}
+		}
 		for i := nr; i < ns; i++ {
 			row := sg[p].rows[i]
 			it := carryNewItem(s, nil, carryOccurrence(row, i), CarryAdded, row, nil, nil, nil)

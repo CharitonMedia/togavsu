@@ -10,60 +10,30 @@ import (
 	"testing"
 )
 
-// fakeCorePrepared is the prepared transactions of a core database, for clearPrepared.
-type fakeCorePrepared struct {
-	gids       []string
-	rolledBack []string
-	// failRollback makes the rollback of each named gid fail; gone also takes it off
-	// the list, as if it had ended by itself.
-	failRollback map[string]bool
-	gone         bool
-}
-
-func (f *fakeCorePrepared) list(context.Context) ([]string, error) {
-	return slices.Clone(f.gids), nil
-}
-
-func (f *fakeCorePrepared) rollback(_ context.Context, gid string) error {
-	if f.failRollback[gid] {
-		if f.gone {
-			f.gids = slices.DeleteFunc(f.gids, func(g string) bool { return g == gid })
+// A restore must refuse every unresolved prepared transaction, including
+// unknown names and transactions belonging to another coordinator.
+func TestClearPreparedRefusesUnresolved(t *testing.T) {
+	gids := []string{"togavsu-2pc.mig.n1.core.0001.mod_a", "togavsu-carry-job-1-1", "mod_billing-xa-7"}
+	for _, gid := range gids {
+		err := clearPrepared(t.Context(), func(context.Context) ([]string, error) {
+			return []string{gid}, nil
+		})
+		if err == nil || !strings.Contains(err.Error(), gid) {
+			t.Fatalf("unresolved %s not refused: %v", gid, err)
 		}
-		return errors.New("prepared transaction does not exist")
 	}
-	f.rolledBack = append(f.rolledBack, gid)
-	f.gids = slices.DeleteFunc(f.gids, func(g string) bool { return g == gid })
-	return nil
-}
-
-// Every prepared transaction in the core database is rolled back, whatever its name:
-// Togavsu's, and one a module prepared under a name of its choosing.
-func TestClearPreparedRollsBackEveryTransaction(t *testing.T) {
-	gids := []string{"togavsu-2pc.mig.n1.core.0001.mod_a", "togavsu-2pc.mig.n1.module.0001.mod_a", "togavsu-carry-job-1-1",
-		"mod_billing-xa-7", "togavsu-2pc", "xtogavsu-2pc.mig"}
-	f := &fakeCorePrepared{gids: slices.Clone(gids)}
-	if err := clearPrepared(t.Context(), f.list, f.rollback); err != nil {
+	if err := clearPrepared(t.Context(), func(context.Context) ([]string, error) {
+		return nil, nil
+	}); err != nil {
 		t.Fatal(err)
-	}
-	if len(f.gids) != 0 || !slices.Equal(f.rolledBack, gids) {
-		t.Fatalf("left %v rolled back %v", f.gids, f.rolledBack)
-	}
-	// Nothing prepared is nothing to do.
-	if err := clearPrepared(t.Context(), f.list, f.rollback); err != nil || len(f.rolledBack) != len(gids) {
-		t.Fatalf("%v %v", err, f.rolledBack)
 	}
 }
 
-// A transaction that ended by itself after the list was read is no error; one that is
-// still there after a failed rollback is.
-func TestClearPreparedRollbackFailure(t *testing.T) {
-	gid := "togavsu-carry-job-1-1"
-	f := &fakeCorePrepared{gids: []string{gid}, failRollback: map[string]bool{gid: true}, gone: true}
-	if err := clearPrepared(t.Context(), f.list, f.rollback); err != nil {
-		t.Fatal(err)
-	}
-	f = &fakeCorePrepared{gids: []string{gid}, failRollback: map[string]bool{gid: true}}
-	if err := clearPrepared(t.Context(), f.list, f.rollback); err == nil || !strings.Contains(err.Error(), gid) {
+func TestClearPreparedListFailure(t *testing.T) {
+	stuck := errors.New("catalog unavailable")
+	if err := clearPrepared(t.Context(), func(context.Context) ([]string, error) {
+		return nil, stuck
+	}); !errors.Is(err, stuck) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -116,10 +86,10 @@ func TestRestoreClearsPreparedBeforeSafetyBackup(t *testing.T) {
 	}
 }
 
-// A prepared transaction that can't be rolled back fails the restore with nothing
+// An unresolved prepared transaction fails the restore with nothing
 // changed: no safety backup, nothing applied, and the core runs again.
 func TestRestoreFailsWhenPreparedStays(t *testing.T) {
-	stuck := errors.New(`roll back prepared transaction "mod_billing-xa-7": permission denied`)
+	stuck := errors.New(`unresolved prepared transaction "mod_billing-xa-7"`)
 	ops, order, applied, meta := preparedOps(t, func(context.Context) error { return stuck })
 	rec, err := ops.Restore(t.Context(), meta.ID)
 	if !errors.Is(err, stuck) || rec.Status != "failed" || *applied != 0 {

@@ -9,13 +9,9 @@ import (
 	"testing"
 )
 
-// Prepared transactions are in the core database when a restore runs: a module
-// migration's, one of a bring-back's steps, and one a module's role prepared under a
-// name of its choosing. The restore path rolls every one back before the safety backup,
-// whatever its name or owner. One prepared after that clear is rolled back by the swap,
-// right before the rename, so the swap goes through, and their work is gone with the
-// database it was in.
-func TestRestoreRollsBackTogavsuPrepared(t *testing.T) {
+// Unresolved transactions must survive a refused restore. Once the fixture's
+// owning coordinator settles them, the same restore can safely proceed.
+func TestRestorePreservesUnresolvedPrepared(t *testing.T) {
 	url := os.Getenv("TOGAVSU_TEST_DATABASE_URL")
 	if url == "" {
 		t.Fatal("TOGAVSU_TEST_DATABASE_URL is required")
@@ -93,8 +89,7 @@ INSERT INTO core.module_two_phase VALUES ('n1', 'mod_test', 'mig');`)
 	run(`COMMIT PREPARED '` + mig + `';`)
 	run(`DELETE FROM core.synthetic_items WHERE id=3; DELETE FROM core.module_two_phase;`)
 
-	// Togavsu's prepared transactions, a module's under a name of its choosing, and one
-	// whose name only looks like Togavsu's: every one is rolled back.
+	// Known, unknown and look-alike names must all survive the guard.
 	run(`BEGIN; INSERT INTO core.synthetic_items VALUES (3, 'migration'); PREPARE TRANSACTION '` + mig + `';`)
 	run(`BEGIN; INSERT INTO core.synthetic_items VALUES (4, 'carry'); PREPARE TRANSACTION '` + carry + `';`)
 	run(`BEGIN; INSERT INTO core.synthetic_items VALUES (5, 'look-alike'); PREPARE TRANSACTION '` + lookLike + `';`)
@@ -102,11 +97,19 @@ INSERT INTO core.module_two_phase VALUES ('n1', 'mod_test', 'mig');`)
 	if got := len(prepared()); got != 4 {
 		t.Fatalf("prepared %d, want 4", got)
 	}
+	if err := clear(ctx); err == nil {
+		t.Fatal("restore guard accepted unresolved work")
+	}
+	if got := prepared(); len(got) != 4 {
+		t.Fatalf("guard discarded prepared work: %v", got)
+	}
+	// Explicitly settle the synthetic transactions whose intended outcome the
+	// fixture owns. The restore guard itself never rolls them back.
+	for _, gid := range []string{mig, carry, lookLike, module} {
+		run("ROLLBACK PREPARED " + carryLiteral(gid))
+	}
 	if err := clear(ctx); err != nil {
 		t.Fatal(err)
-	}
-	if got := prepared(); len(got) != 0 {
-		t.Fatalf("still prepared %v", got)
 	}
 	safety, err := store.Create(ctx, reasonSafety)
 	if err != nil {
@@ -116,9 +119,19 @@ INSERT INTO core.module_two_phase VALUES ('n1', 'mod_test', 'mig');`)
 		t.Fatal("no safety backup")
 	}
 
-	// A module prepares one more after the clear. The swap rolls it back right before
-	// the rename, which Postgres would refuse while it is there.
+	// A module prepares one more after the initial guard. The swap must refuse
+	// and preserve it, including across recovery.
 	runMod(`BEGIN; INSERT INTO core.synthetic_items VALUES (7, 'late'); PREPARE TRANSACTION '` + late + `';`)
+	err = store.Restore(ctx, backup.ID, "", func(ctx context.Context, p RestorePayload) error {
+		return RestoreIntoCleanDatabase(ctx, psql, admin, url, p.Dump, p.Manifest.RecordCounts)
+	})
+	if err == nil {
+		t.Fatal("swap accepted unresolved prepared transaction")
+	}
+	if got := prepared(); len(got) != 1 || got[0] != late {
+		t.Fatalf("swap discarded unresolved transaction: %v", got)
+	}
+	runMod("ROLLBACK PREPARED " + carryLiteral(late))
 	err = store.Restore(ctx, backup.ID, "", func(ctx context.Context, p RestorePayload) error {
 		return RestoreIntoCleanDatabase(ctx, psql, admin, url, p.Dump, p.Manifest.RecordCounts)
 	})

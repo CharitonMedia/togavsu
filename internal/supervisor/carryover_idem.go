@@ -516,8 +516,18 @@ func carryIdemRecords(rows []*carryEval) []string {
 // needs the others, so they come back in one job with the record (carryNeeds).
 func carryIdemNeeds(evals []carryEval, need map[*carryEval][]*carryEval) {
 	covers, _ := carryIdemCovers(evals)
-	for _, rows := range covers {
+	for replay, rows := range covers {
 		for _, e := range rows {
+			// Trust writes must not be restored without their replay record,
+			// including when an administrator explicitly skips the hidden row.
+			if carryIdemRow(replay.item) {
+				if !carryHasEval(need[e], replay) {
+					need[e] = append(need[e], replay)
+				}
+				if !carryHasEval(need[replay], e) {
+					need[replay] = append(need[replay], e)
+				}
+			}
 			for _, d := range rows {
 				if d != e && !carryHasEval(need[e], d) {
 					need[e] = append(need[e], d)

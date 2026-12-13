@@ -179,10 +179,10 @@ type Operations struct {
 	// Carryover, when set, lists the work staff saved after the backup each time a
 	// restore commits, before the core starts again (carryOver).
 	Carryover *Carryover
-	// ClearPrepared, when set, rolls back every prepared transaction in the core
-	// database, whatever its name or owner (ClearPreparedCommand). A restore calls it
+	// ClearPrepared, when set, refuses unresolved prepared transactions in the core
+	// database (ClearPreparedCommand). A restore calls it
 	// once the cores have stopped and before it takes the safety backup, and fails with
-	// nothing changed when it fails. The swap clears them again right before it renames
+	// nothing changed when it fails. The swap checks again right before it renames
 	// the database (swapDatabase).
 	ClearPrepared func(ctx context.Context) error
 	jobs          map[string]RestoreRecord
@@ -923,8 +923,8 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 		return o.closeStopped(rec, stopped, err, "")
 	}
 	// A prepared transaction, whoever prepared it, holds locks the safety backup's
-	// pg_dump can wait on, and Postgres won't replace a database that holds one. The
-	// restore replaces that database, so their work is replaced too.
+	// pg_dump can wait on, and Postgres won't replace a database that holds one.
+	// Refuse until the owning protocol settles the prepared transaction.
 	if o.ClearPrepared != nil {
 		if err := o.ClearPrepared(opCtx); err != nil {
 			if o.Outbox != nil {
