@@ -1,14 +1,25 @@
 #!/usr/bin/env python3
 """Record the Docker Desktop acceptance result for the current host and exact release checkout."""
 import argparse
+import hashlib
+import http.client
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
+from urllib.parse import parse_qs, urlsplit
+import uuid
+import zipfile
+
+
+REGISTRY = "ghcr.io/charitonmedia"
+SERVICES = {"core": "togavsu-core", "migrate": "togavsu-core", "supervisor": "togavsu-supervisor",
+            "laya": "togavsu-laya", "laya-train": "togavsu-laya"}
 
 
 def host_platform():
@@ -33,6 +44,90 @@ def require_local_docker():
         raise SystemExit("Use a local Docker Desktop socket to record platform evidence")
 
 
+def published_digests(path, tag):
+    record = json.loads(path.read_text(encoding="utf-8"))
+    images = record["images"]
+    expected = set(SERVICES.values())
+    if record.get("tag") != tag or len(images) != len(expected) or {item["name"] for item in images} != expected:
+        raise ValueError("Published digests do not identify the three images for this release tag")
+    digests = {}
+    for item in images:
+        name, digest = item["name"], item["digest"]
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest) or item.get("ref") != f"{REGISTRY}/{name}@{digest}":
+            raise ValueError(f"Invalid published image digest for {name}")
+        digests[name] = digest
+    return digests
+
+
+def unpack_install(archive, directory):
+    with zipfile.ZipFile(archive) as zipped:
+        paths = set()
+        for name in zipped.namelist():
+            path = PurePosixPath(name)
+            if (not path.parts or path.parts[0] != "togavsu" or ".." in path.parts
+                    or "\\" in name or ":" in name or path.as_posix().casefold() in paths):
+                raise ValueError("Unexpected or duplicate path in the published install ZIP")
+            paths.add(path.as_posix().casefold())
+        zipped.extractall(directory)
+    return directory / "togavsu"
+
+
+def check_setup_page(link):
+    url = urlsplit(link)
+    if (url.scheme != "https" or url.hostname != "localhost" or url.path != "/setup"
+            or not parse_qs(url.query).get("code")):
+        raise ValueError("The published stack did not produce a localhost first-run setup link")
+    connection = http.client.HTTPSConnection("localhost", url.port or 443,
+                                             context=ssl._create_unverified_context(), timeout=10)
+    try:
+        connection.request("GET", f"{url.path}?{url.query}")
+        response = connection.getresponse()
+        if response.status != 200 or b'name="firm_name"' not in response.read(262144):
+            raise ValueError("The published stack did not serve the first-run setup page")
+    finally:
+        connection.close()
+
+
+def verify_and_start(directory, trusted_key, digests, tag):
+    key = directory / "deploy/release/cosign.pub"
+    if key.read_bytes() != trusted_key:
+        raise ValueError("The install ZIP's public key does not match the checked-out release key")
+    docker = os.environ.get("DOCKER", "docker")
+    engine = subprocess.check_output([docker, "info", "--format", "{{.OperatingSystem}}"], text=True)
+    if "Docker Desktop" not in engine:
+        raise ValueError("The published installer must be tested on Docker Desktop")
+
+    # A new project gives the smoke test fresh volumes and confines cleanup to this run.
+    project = "togavsu-certification-" + uuid.uuid4().hex[:12]
+    compose = [docker, "compose", "--project-name", project, "-f", "compose.yaml"]
+    env = dict(os.environ)
+    env.pop("COMPOSE_PROFILES", None)
+    config = json.loads(subprocess.check_output(
+        compose + ["--profile", "*", "config", "--format", "json"], cwd=directory, env=env, text=True,
+    ))
+    services = config["services"]
+    if any("build" in service for service in services.values()) or any(
+        services.get(service, {}).get("image") != f"{REGISTRY}/{name}:{tag}@{digests[name]}"
+        for service, name in SERVICES.items()
+    ):
+        raise ValueError("Published Compose must use the recorded image digests and contain no builds")
+    for name, digest in digests.items():
+        subprocess.run(
+            [os.environ.get("COSIGN_BIN", "cosign"), "verify", "--key", str(key),
+             "--insecure-ignore-tlog=true", f"{REGISTRY}/{name}@{digest}"],
+            check=True, stdout=subprocess.DEVNULL,
+        )
+    try:
+        subprocess.run(compose + ["up", "-d", "--no-build", "--wait"], cwd=directory, env=env, check=True)
+        # The first-run link includes a setup secret, so keep its output out of the evidence.
+        link = subprocess.check_output(
+            compose + ["exec", "-T", "core", "/usr/local/bin/core", "setup-link"], cwd=directory, env=env, text=True,
+        ).strip()
+        check_setup_page(link)
+    finally:
+        subprocess.run(compose + ["down", "--volumes", "--remove-orphans"], cwd=directory, env=env, check=True)
+
+
 def record(checkout, tag, phase_dir):
     host = host_platform()
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?", tag):
@@ -44,23 +139,35 @@ def record(checkout, tag, phase_dir):
     )
     if tagged.returncode or tagged.stdout.strip() != revision:
         raise SystemExit("The release tag must resolve to the checked-out commit")
+    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=checkout, text=True).strip():
+        raise SystemExit("Run from an unedited tagged checkout")
 
     require_local_docker()
     phase_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="togavsu-desktop-") as output:
-        result = subprocess.run(
-            ["sh", "scripts/ci/full-acceptance.sh"], cwd=checkout,
-            env=dict(os.environ, TOGAVSU_ACCEPTANCE_IDS="AC-001", TOGAVSU_ACCEPTANCE_OUT=output,
-                     TOGAVSU_RELEASE_TAG=tag),
-        )
-        result_path = Path(output) / "results.json"
-        evidence = json.loads(result_path.read_text(encoding="utf-8")) if result_path.is_file() else {}
-    evidence.update(desktop_platform=host, release_tag=tag, run_exit_code=result.returncode)
     destination = phase_dir / f"desktop-install-{host}.json"
-    destination.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-    destination.with_suffix(".exit").write_text(f"{result.returncode}\n", encoding="utf-8")
+    evidence = {"desktop_platform": host, "release_tag": tag, "tested_revision": revision,
+                "working_tree_dirty": False, "status": "pending"}
+    archive_name = f"togavsu-install-{tag}.zip"
+    try:
+        with tempfile.TemporaryDirectory(prefix="togavsu-desktop-") as output:
+            directory = Path(output)
+            subprocess.run(
+                [os.environ.get("GH", "gh"), "release", "download", tag, "--repo", "CharitonMedia/togavsu",
+                 "--pattern", archive_name, "--pattern", "digests.json", "--dir", output], check=True,
+            )
+            archive = directory / archive_name
+            digests = published_digests(directory / "digests.json", tag)
+            with archive.open("rb") as data:
+                archive_digest = hashlib.file_digest(data, "sha256").hexdigest()
+            install = unpack_install(archive, directory)
+            trusted_key = (checkout / "deploy/release/cosign.pub").read_bytes()
+            verify_and_start(install, trusted_key, digests, tag)
+        evidence.update(status="pass", install_zip=archive_name, install_zip_sha256=archive_digest,
+                        verified_image_digests=digests)
+    finally:
+        destination.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     print(f"Desktop evidence: {destination}")
-    return result.returncode
+    return 0
 
 
 def main():

@@ -136,7 +136,7 @@
     "debt-audit": {
       "command": "python3 scripts/release/check_debt.py",
       "needs": [],
-      "about": "AC-032: PONYTAIL-DEBT.md exists and every ponytail: marker in the repository names an upgrade trigger."
+      "about": "AC-034: PONYTAIL-DEBT.md exists and every ponytail: marker in the repository names an upgrade trigger."
     },
     "all-operations-mounted": {
       "command": "go test -tags acceptance -count=1 -run '^TestReleaseAllOperationsMounted$' ./internal/core/",
@@ -449,7 +449,7 @@
     },
     "AC-032": {
       "checks": [
-        "debt-audit"
+        "go-ui"
       ],
       "gaps": []
     },
@@ -461,7 +461,7 @@
     },
     "AC-034": {
       "checks": [
-        "go-settings-seed"
+        "debt-audit"
       ],
       "gaps": []
     },

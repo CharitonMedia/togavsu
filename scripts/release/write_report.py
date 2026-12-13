@@ -23,6 +23,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DESKTOP_PLATFORMS = ("windows", "macos")
+INSTALL_IMAGES = {"togavsu-core", "togavsu-supervisor", "togavsu-laya"}
+GUIDE_TESTS = {"TestEveryScreenAndAdminTabHasAGuideTopic", "TestHelpIconTopicForEachScreenPath", "TestUIHelp"}
 
 
 def assignment(task_id="release"):
@@ -79,15 +81,71 @@ def desktop_platform_results(phase_dir, tag, revision):
                 or run.get("desktop_platform") != platform or run.get("working_tree_dirty") is not False):
             results[platform] = {"status": "pending", "reason": "evidence does not match platform, tag and clean revision"}
             continue
-        check = run.get("checks", {}).get("desktop-install", {})
-        if (run.get("mode") != "subset" or run.get("acceptance_ids") != ["AC-001"]
-                or run.get("passed_acceptance_ids") != ["AC-001"] or run.get("pending_acceptance_ids") != []
-                or run.get("status") != "pass" or type(run.get("run_exit_code")) is not int or run["run_exit_code"] != 0
-                or check.get("status") != "pass" or type(check.get("exit_code")) is not int or check["exit_code"] != 0):
-            results[platform] = {"status": "pending", "reason": "clean Docker Desktop install did not pass"}
+        digests = run.get("verified_image_digests", {})
+        archive = run.get("install_zip_sha256", "")
+        if (run.get("status") != "pass" or run.get("install_zip") != f"togavsu-install-{tag}.zip"
+                or not re.fullmatch(r"[0-9a-f]{64}", archive) or set(digests) != INSTALL_IMAGES
+                or any(not re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in digests.values())):
+            results[platform] = {"status": "pending", "reason": "published ZIP and signed digest first run did not pass"}
             continue
-        results[platform] = {"status": "pass", "evidence": filename}
+        results[platform] = {"status": "pass", "evidence": filename, "install_zip_sha256": archive,
+                             "verified_image_digests": digests}
+    windows, macos = (results[platform] for platform in DESKTOP_PLATFORMS)
+    if all(item["status"] == "pass" for item in results.values()) and any(
+        windows[key] != macos[key] for key in ("install_zip_sha256", "verified_image_digests")
+    ):
+        for item in results.values():
+            item.update(status="pending", reason="Windows and macOS tested different published artifacts")
     return results
+
+
+def check_passed(check):
+    return check.get("status") == "pass" and type(check.get("exit_code")) is int and check["exit_code"] == 0
+
+
+def simplification_audit_passed(phase_dir, tag, revision, check):
+    path = os.path.join(phase_dir, "simplification-audit.json")
+    if not tag or not check_passed(check) or not os.path.isfile(path):
+        return False
+    counts = [re.fullmatch(r"ponytail markers: \d+; ledger entries: (\d+)", line) for line in check.get("tail", [])]
+    count = next((int(match[1]) for match in counts if match), None)
+    with open(path, encoding="utf-8") as f:
+        audit = json.load(f)
+    if not isinstance(audit, dict):
+        return False
+    review = audit.get("whole_repository_review")
+    if (audit.get("release_tag") != tag or audit.get("tested_revision") != revision
+            or not isinstance(review, str) or not review.strip()
+            or count is None or type(audit.get("debt_count")) is not int or audit["debt_count"] != count):
+        return False
+    phases = audit.get("phases")
+    if not isinstance(phases, list) or len(phases) != 7:
+        return False
+    for item in phases:
+        if (not isinstance(item, dict) or type(item.get("phase")) is not int
+                or type(item.get("debt_count")) is not int or item["debt_count"] < 0
+                or any(not isinstance(item.get(key), str) or not item[key].strip() for key in ("report", "review"))):
+            return False
+    return {item["phase"] for item in phases} == set(range(1, 8))
+
+
+def require_certification_evidence(report, run, phase_dir):
+    checks = run["checks"]
+    guide = checks.get("go-ui", {})
+    guide_passed = check_passed(guide) and GUIDE_TESTS <= set(re.findall(r"\bTest[A-Za-z0-9_]+\b", guide["command"]))
+    audit_passed = simplification_audit_passed(
+        phase_dir, report["release_tag"], report["tested_revision"], checks.get("debt-audit", {}),
+    )
+    required = (
+        ("AC-032", guide_passed, "tagged guide coverage, help links and tutorial tests did not pass"),
+        ("AC-034", audit_passed, "missing tagged whole-repository audit, phase reports or verified debt count"),
+    )
+    for criterion, proved, reason in required:
+        if not proved and criterion in report["passed_acceptance_ids"]:
+            report["passed_acceptance_ids"].remove(criterion)
+            report["pending_acceptance_ids"].append(criterion)
+            report["pending_reasons"][criterion] = [reason]
+            report["status"] = "pending"
 
 
 def build(task, phase_dir):
@@ -160,6 +218,7 @@ def build(task, phase_dir):
         if missing:
             report["missing_release_gates"] = missing
         if task["id"] == "release-certification":
+            require_certification_evidence(report, main_run, phase_dir)
             report["desktop_platform_evidence"] = desktop_platform_results(
                 phase_dir, report["release_tag"], report["tested_revision"],
             )

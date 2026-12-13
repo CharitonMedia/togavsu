@@ -37,13 +37,17 @@ For `release-certification` (`--task release-certification`, a `full_acceptance`
 
 Code PRs run the required product and release checks and receive independent review. The [Release acceptance workflow](../../.github/workflows/release-acceptance.yml) runs on a release tag push or by manual dispatch with `release_tag` set. It checks out that tag, verifies signatures and assets for that same tag, and uploads the acceptance results even when a check fails. Reusing same-revision test results still reruns signature verification. The historical `release-final.json` records the pending result at its named revision.
 
-For the Desktop phase, run the recorder from the integrated tooling on each test host, with a clean checkout of the release tag:
+Collect the regular AC-001 subset as `desktop-install.json` and `desktop-install.exit`. For certification, also run the published installer recorder from the integrated tooling on each Docker Desktop host, with a clean checkout of the release tag and access to the GitHub assets and the images:
 
 ```sh
 python3 scripts/release/record_desktop_install.py /path/to/tag-checkout v1.0.0-alpha.1 /path/to/phase-results
 ```
 
-Bring both `desktop-install-windows.json` and `desktop-install-macos.json` into the report's phase directory. Use either host's JSON and matching exit file as `desktop-install.json` and `desktop-install.exit` for the Desktop phase. The writer requires both platform records to pass AC-001 at the exact tag and clean revision tested by the other phases. A missing, failed, or mismatched record leaves the Docker Desktop certification gate pending.
+The recorder downloads the published install ZIP and recorded digests, checks the ZIP's Compose pins against those digests, and verifies all three image signatures with the tagged public key. It starts a fresh Compose project with builds disabled, opens the localhost first-run setup page without recording its code, and removes that test project. Keep both `desktop-install-windows.json` and `desktop-install-macos.json` in the phase directory. The tag, tested commit, ZIP checksum and three verified digests must agree. A missing, failed or mismatched record leaves the Docker Desktop certification gate pending.
+
+For AC-032, keep the passing `go-ui` result from the tagged full run. It must cover the screen and admin-tab inventory, help icon links and role tutorials.
+
+For AC-034, put the reviewed whole-repository audit in `simplification-audit.json` in the phase directory. Include `release_tag`, `tested_revision`, `whole_repository_review`, `debt_count` and a `phases` list with one entry for each of phases 1 through 7. Each entry gives its integer `phase`, `report` reference, explicit `review` result and integer `debt_count`. The overall count must match the tagged run's passing debt audit. The report writer leaves either criterion pending while its evidence is missing or fails validation.
 
 Run the report writer from the integration checkout with release tags fetched. For a fresh run at an older tag such as `v1.0.0-alpha.1`, the writer can read the tag from a successful signed-release verifier result. It accepts that tag only when it resolves to the revision tested by all four phases.
 
@@ -69,7 +73,7 @@ The full release-verification run evaluates every gate. The signed-release gate 
 | Gate | Check | Passes when |
 | --- | --- | --- |
 | signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, all 18 release images (core, supervisor, the Laya category model `togavsu-laya` and the 15 modules) and 15 signed module packages verify against the committed keys and `modules.json`, the supervisor ships that same cosign key at `/usr/share/togavsu/cosign.pub`, the core release's `togavsu-setup-skill.zip` contains `togavsu-setup/SKILL.md`, and its `togavsu-install-<tag>.zip` holds `togavsu/compose.yaml`, every `./deploy` file that compose.yaml mounts and both release public keys. |
-| docker-desktop | `scripts/release/desktop-install.sh` | It runs on Docker Desktop (Windows or macOS) and a clean install of the tested revision passes the first-run checks. It refuses any other engine. |
+| docker-desktop | AC-001 subset and `scripts/release/record_desktop_install.py` | The source acceptance check passes. Certification additionally requires the same signed, published install ZIP to reach first-run setup on both Windows and macOS Docker Desktop. |
 | product-suites | the Core, API contract, QA harness, Supervisor, Backup integration, UI QC and Compose first-run scripts | Every product CI suite passes at the tested revision, not only the checks a criterion names. |
 
 The verification workflow uses public keys and read access to published artifacts. The integration lead runs the clean Docker Desktop installs and records the platform evidence for the tagged revision.

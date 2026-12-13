@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -296,26 +297,91 @@ def _load_release_script(name):
 
 
 class DesktopEvidenceRecorder(SyntheticRepo):
-    def test_records_actual_subset_result_with_the_host_and_annotated_tag(self):
+    def test_records_verified_published_zip_without_building_on_the_tagged_host(self):
         recorder = _load_release_script("record_desktop_install")
         checkout = Path(self.repo)
+        public_key = checkout / "deploy/release/cosign.pub"
+        public_key.parent.mkdir(parents=True)
+        public_key.write_text("synthetic public key")
+        subprocess.run(GIT + ["add", "."], cwd=checkout, check=True)
+        subprocess.run(GIT + ["commit", "-qm", "public key"], cwd=checkout, check=True)
         subprocess.run(GIT + ["-c", "tag.gpgsign=false", "tag", "-a", "v1.0.0", "-m", "test"], cwd=checkout, check=True)
         destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        images = sorted(set(recorder.SERVICES.values()))
+        digests = {name: "sha256:" + str(index) * 64 for index, name in enumerate(images)}
+        config = {"services": {service: {"image": f"{recorder.REGISTRY}/{name}:v1.0.0@{digests[name]}"}
+                               for service, name in recorder.SERVICES.items()}}
+        commands = []
+        real_run = subprocess.run
+
+        def run(command, **kwargs):
+            if command[0] == "git":
+                return real_run(command, **kwargs)
+            commands.append(command)
+            output = ""
+            if command[0] == "gh":
+                assets = Path(command[-1])
+                with zipfile.ZipFile(assets / "togavsu-install-v1.0.0.zip", "w") as zipped:
+                    zipped.writestr("togavsu/compose.yaml", "synthetic compose")
+                    zipped.writestr("togavsu/deploy/release/cosign.pub", "synthetic public key")
+                (assets / "digests.json").write_text(json.dumps({"tag": "v1.0.0", "images": [
+                    {"name": name, "digest": digest, "ref": f"{recorder.REGISTRY}/{name}@{digest}"}
+                    for name, digest in digests.items()
+                ]}))
+            elif command[1] == "info":
+                output = "Docker Desktop"
+            elif "config" in command:
+                output = json.dumps(config)
+            elif "setup-link" in command:
+                output = "https://localhost/setup?code=synthetic"
+            return subprocess.CompletedProcess(command, 0, stdout=output)
+
         with (
             patch.object(recorder, "host_platform", return_value="windows"),
-            patch.dict(os.environ, {"TOGAVSU_WORDCRAFT_CLI": "/nonexistent/wordcraft-cli",
-                                    "DOCKER_CONTEXT": "", "DOCKER_HOST": "npipe:////./pipe/docker_engine"}),
+            patch.dict(os.environ, {"DOCKER_CONTEXT": "", "DOCKER_HOST": "npipe:////./pipe/docker_engine",
+                                    "DOCKER": "docker", "GH": "gh", "COSIGN_BIN": "cosign"}),
+            patch.object(recorder.subprocess, "run", side_effect=run),
+            patch.object(recorder, "check_setup_page") as check_setup_page,
         ):
             self.assertEqual(recorder.record(checkout, "v1.0.0", destination), 0)
+            path = destination / "desktop-install-windows.json"
+            result = json.loads(path.read_text())
+            self.assertEqual(result["status"], "pass")
+            self.assertEqual(result["desktop_platform"], "windows")
+            self.assertEqual(result["release_tag"], "v1.0.0")
+            self.assertEqual(result["verified_image_digests"], digests)
+            self.assertNotIn("code=synthetic", path.read_text())
+            start = next(i for i, command in enumerate(commands) if "up" in command)
+            verified = [command[-1] for command in commands[:start] if command[0] == "cosign"]
+            self.assertCountEqual(verified, [f"{recorder.REGISTRY}/{name}@{digest}" for name, digest in digests.items()])
+            self.assertIn("--no-build", commands[start])
+            check_setup_page.assert_called_once_with("https://localhost/setup?code=synthetic")
+
+            commands.clear()
+            config["services"]["core"]["build"] = "."
+            with self.assertRaisesRegex(ValueError, "contain no builds"):
+                recorder.record(checkout, "v1.0.0", destination)
+            self.assertFalse(any("up" in command for command in commands))
+            self.assertEqual(json.loads(path.read_text())["status"], "pending")
+
             subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "untagged"], cwd=checkout, check=True)
             with self.assertRaisesRegex(SystemExit, "tag must resolve"):
                 recorder.record(checkout, "v1.0.0", destination)
-        result = json.loads((destination / "desktop-install-windows.json").read_text())
-        self.assertEqual(result["desktop_platform"], "windows")
-        self.assertEqual(result["release_tag"], "v1.0.0")
-        self.assertEqual(result["passed_acceptance_ids"], ["AC-001"])
-        self.assertEqual(result["run_exit_code"], 0)
-        self.assertEqual((destination / "desktop-install-windows.exit").read_text().strip(), "0")
+
+    def test_first_run_probe_rejects_failed_http_and_nonlocal_links(self):
+        recorder = _load_release_script("record_desktop_install")
+        with patch.object(recorder.http.client, "HTTPSConnection") as client:
+            with self.assertRaisesRegex(ValueError, "localhost"):
+                recorder.check_setup_page("https://example.invalid/setup?code=synthetic")
+            client.assert_not_called()
+            connection = client.return_value
+            connection.getresponse.return_value.status = 503
+            with self.assertRaisesRegex(ValueError, "serve the first-run"):
+                recorder.check_setup_page("https://localhost/setup?code=synthetic")
+            connection.close.assert_called_once()
+            connection.getresponse.return_value.status = 200
+            connection.getresponse.return_value.read.return_value = b'<input name="firm_name">'
+            recorder.check_setup_page("https://localhost/setup?code=synthetic")
 
     def test_remote_docker_endpoint_does_not_count_as_local_platform_evidence(self):
         recorder = _load_release_script("record_desktop_install")
@@ -388,8 +454,9 @@ class ReleaseReport(unittest.TestCase):
 
 
 class FinalReleaseReport(unittest.TestCase):
-    TASK = {"id": "release-certification", "full_acceptance": True, "acceptance_ids": ["AC-001", "AC-013", "AC-018"],
-            "phase_acceptance": {"full-acceptance": ["AC-001", "AC-013", "AC-018"], "desktop-install": ["AC-001"],
+    TASK = {"id": "release-certification", "full_acceptance": True,
+            "acceptance_ids": ["AC-001", "AC-013", "AC-018", "AC-032", "AC-034"],
+            "phase_acceptance": {"full-acceptance": ["AC-001", "AC-013", "AC-018", "AC-032", "AC-034"], "desktop-install": ["AC-001"],
                                  "signed-images-updater-load": ["AC-013"], "backup-restore": ["AC-018"]}}
     REV = "c" * 40
 
@@ -410,6 +477,13 @@ class FinalReleaseReport(unittest.TestCase):
                "release_tag": tag if whole else None,
                "criteria": {i: {"reasons": ["chk fail"] if i in failing else []} for i in ids},
                "checks": {"chk": {"command": "true", "exit_code": 0, "status": "pass"}}}
+        if whole:
+            res["checks"].update({
+                "go-ui": {"command": "go test -run '^(TestEveryScreenAndAdminTabHasAGuideTopic|"
+                          "TestHelpIconTopicForEachScreenPath|TestUIHelp)$'", "exit_code": 0, "status": "pass"},
+                "debt-audit": {"command": "python3 scripts/release/check_debt.py", "exit_code": 0, "status": "pass",
+                               "tail": ["ponytail markers: 3; ledger entries: 2"]},
+            })
         with open(os.path.join(self.dir, phase + ".json"), "w") as f:
             json.dump(res, f)
         with open(os.path.join(self.dir, phase + ".exit"), "w") as f:
@@ -418,20 +492,30 @@ class FinalReleaseReport(unittest.TestCase):
     def write_desktop_evidence(self, platform, **overrides):
         values = {
             "desktop_platform": platform, "release_tag": "v1.0.0", "tested_revision": self.REV,
-            "working_tree_dirty": False, "mode": "subset", "acceptance_ids": ["AC-001"],
-            "passed_acceptance_ids": ["AC-001"], "pending_acceptance_ids": [], "status": "pass",
-            "run_exit_code": 0, "checks": {"desktop-install": {"status": "pass", "exit_code": 0}},
+            "working_tree_dirty": False, "status": "pass",
+            "install_zip": f'togavsu-install-{overrides.get("release_tag", "v1.0.0")}.zip',
+            "install_zip_sha256": "a" * 64,
+            "verified_image_digests": {name: "sha256:" + "b" * 64 for name in
+                                       ("togavsu-core", "togavsu-supervisor", "togavsu-laya")},
         }
         path = os.path.join(self.dir, f"desktop-install-{platform}.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(dict(values, **overrides), f)
         return path
 
+    def write_audit(self, tag="v1.0.0", count=2, phases=range(1, 8)):
+        audit = {"release_tag": tag, "tested_revision": self.REV, "debt_count": count,
+                 "whole_repository_review": "Reviewed the release tree and existing debt.",
+                 "phases": [{"phase": phase, "report": f"phase-{phase}.md", "review": "Reviewed", "debt_count": 2}
+                            for phase in phases]}
+        Path(self.dir, "simplification-audit.json").write_text(json.dumps(audit), encoding="utf-8")
+
     def write_all(self, **over):
         for phase, ids in self.TASK["phase_acceptance"].items():
             self.write_phase(phase, ids, **over.get(phase, {}))
         for platform in ("windows", "macos"):
             self.write_desktop_evidence(platform)
+        self.write_audit()
 
     def test_full_run_and_passing_phases_give_a_passing_final_report(self):
         self.write_all()
@@ -490,7 +574,7 @@ class FinalReleaseReport(unittest.TestCase):
         for mismatch in (
             {"desktop_platform": "windows"}, {"release_tag": "v1.0.1"},
             {"tested_revision": "d" * 40}, {"working_tree_dirty": True},
-            {"run_exit_code": 1}, {"checks": {"desktop-install": {"status": "fail", "exit_code": 1}}},
+            {"status": "pending"}, {"install_zip": None}, {"verified_image_digests": {}},
         ):
             with self.subTest(mismatch=mismatch):
                 self.write_desktop_evidence("macos", **mismatch)
@@ -498,6 +582,34 @@ class FinalReleaseReport(unittest.TestCase):
                 self.assertEqual(report["status"], "pending")
                 self.assertEqual(report["release_gates"]["docker-desktop"], "pending")
                 self.assertEqual(report["desktop_platform_evidence"]["macos"]["status"], "pending")
+
+    def test_different_install_artifacts_do_not_certify_both_platforms(self):
+        self.write_all()
+        self.write_desktop_evidence("macos", install_zip_sha256="f" * 64)
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertEqual(report["release_gates"]["docker-desktop"], "pending")
+
+    def test_unrelated_tagged_checks_do_not_prove_guide_coverage_or_simplification(self):
+        self.write_all()
+        path = Path(self.dir, "full-acceptance.json")
+        run = json.loads(path.read_text())
+        run["checks"]["go-ui"]["command"] = "go test -run '^TestUIHelp$'"
+        run["checks"]["go-settings-seed"] = {"command": "go test ./internal/settings", "status": "pass", "exit_code": 0}
+        run["checks"].pop("debt-audit")
+        path.write_text(json.dumps(run), encoding="utf-8")
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertCountEqual(report["pending_acceptance_ids"], ["AC-032", "AC-034"])
+
+    def test_missing_phase_review_or_mismatched_debt_count_keeps_audit_pending(self):
+        self.write_all()
+        for kwargs in ({"count": 3}, {"phases": range(1, 7)}, {"tag": "v1.0.1"}):
+            with self.subTest(kwargs=kwargs):
+                self.write_audit(**kwargs)
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertEqual(report["status"], "pending")
+                self.assertEqual(report["pending_acceptance_ids"], ["AC-034"])
 
     def test_untagged_full_run_cannot_certify_a_release(self):
         self.write_all(**{"full-acceptance": {"tag": None}})
@@ -521,6 +633,7 @@ class FinalReleaseReport(unittest.TestCase):
             self.write_all()
             for platform in ("windows", "macos"):
                 self.write_desktop_evidence(platform, release_tag=tag)
+            self.write_audit(tag)
             path = os.path.join(self.dir, "full-acceptance.json")
             with open(path) as f:
                 legacy = json.load(f)
