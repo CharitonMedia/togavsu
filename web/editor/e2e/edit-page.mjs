@@ -93,7 +93,7 @@ try {
     await page.keyboard.press("KeyS");
     await page.keyboard.up("Control");
   }
-  if (mode === "drop") {
+  if (mode === "drop" || mode === "conflict") {
     await until(async () => await page.$eval("#state", e => e.textContent) === "Save unconfirmed", 30000, "the unconfirmed warning");
     await page.click("#versions");
     await until(async () => await page.$eval("#history-list", el => el.textContent.startsWith("Version 2 ")), 10000, "version 2 in history");
@@ -104,6 +104,14 @@ try {
     if (!await frame.evaluate(el => el.isConnected && !el.hidden && !!el.contentWindow)) throw Error("Draft closed");
     const draftBox = await frame.boundingBox();
     await page.mouse.click(draftBox.x + draftBox.width / 2, draftBox.y + draftBox.height / 3);
+    if (mode === "conflict") {
+      // Seeing version 2 must not rebase the draft opened from version 1.
+      page.once("dialog", async dialog => dialog.accept());
+      await page.keyboard.down("Control");
+      await page.keyboard.press("KeyS");
+      await page.keyboard.up("Control");
+      await until(async () => await page.$eval("#state", e => e.textContent) === "Not saved", 15000, "stale draft refusal");
+    }
   } else {
     await until(async () => /^Saved as version/.test(await page.$eval("#state", (e) => e.textContent)), 30000, "the save");
   }

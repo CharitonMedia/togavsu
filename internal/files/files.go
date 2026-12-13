@@ -223,8 +223,10 @@ func longerThan(r io.Reader) bool {
 
 // dropObject deletes stored bytes; used to undo a put whose record did not commit.
 func (s *Service) dropObject(ctx context.Context, loc location) {
-	if raw, _, err := s.adapter(ctx, loc.Backend); err == nil {
-		_ = raw.Delete(context.WithoutCancel(ctx), loc.Key)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), domain.FileObjectCleanupLimit)
+	defer cancel()
+	if raw, _, err := s.adapter(cleanup, loc.Backend); err == nil {
+		_ = raw.Delete(cleanup, loc.Key)
 	}
 }
 
@@ -431,6 +433,7 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 		return VersionView{}, err
 	}
 	var v domain.FileVersion
+	var committing bool
 	err = s.tx(ctx, func(ctx context.Context) error {
 		f, err := s.st.lockFile(ctx, fileID)
 		if err != nil {
@@ -488,12 +491,37 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 			return err
 		}
 		if extra != nil {
-			return extra(ctx, v)
+			if err := extra(ctx, v); err != nil {
+				return err
+			}
 		}
+		committing = true
 		return nil
 	})
 	if err != nil {
-		s.dropObject(ctx, loc)
+		// A lost commit reply is not proof of rollback. Wait for the file
+		// lock before checking whether this version actually landed.
+		if !committing {
+			s.dropObject(ctx, loc)
+		} else {
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), domain.FileObjectCleanupLimit)
+			defer cancel()
+			absent := false
+			verify := s.tx(check, func(check context.Context) error {
+				if _, err := s.st.lockFile(check, fileID); err != nil {
+					return err
+				}
+				_, err := s.st.getVersion(check, vm.ID)
+				absent = errors.Is(err, repository.ErrNotFound)
+				if absent {
+					return nil
+				}
+				return err
+			})
+			if verify == nil && absent {
+				s.dropObject(check, loc)
+			}
+		}
 		return VersionView{}, err
 	}
 	f, err = s.st.getFile(ctx, fileID)

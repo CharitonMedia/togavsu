@@ -5,6 +5,12 @@ import (
 	"time"
 )
 
+// FileObjectCleanupLimit bounds backend lookup and deletion after a failed write.
+const FileObjectCleanupLimit = 30 * time.Second
+
+// InitialFileVersion is the only unambiguous base for a legacy editor tab.
+const InitialFileVersion = 1
+
 // Named product defaults. Settings and seed read these so the literal lives in one place.
 const (
 	MatterNumberFormat    = "YYYY-NNNN"

@@ -2,6 +2,7 @@ package files
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/storage"
 )
 
 func versionRows(t *testing.T, e *env) map[string]string {
@@ -308,5 +310,32 @@ func TestEditorAccessCheckedAfterStorage(t *testing.T) {
 	versions, err := e.svc.Versions(ctx, e.attorney, f.ID)
 	if err != nil || len(versions) != 1 || versions[0].ID != base {
 		t.Fatalf("unauthorized append: %v %v", versions, err)
+	}
+}
+
+func TestEditorCanceledRollbackRemovesStoredDraft(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := e.create(e.staff, NewFile{Name: "draft.docx", MatterID: e.open}, "original")
+	var stored domain.FileVersion
+	_, err := e.svc.saveVersion(ctx, e.staff, f.ID, strings.NewReader("draft"), 5, "", SaveOptions{How: "editor"}, func(_ context.Context, v domain.FileVersion) error {
+		stored = v
+		cancel()
+		return ctx.Err()
+	})
+	if !errors.Is(err, context.Canceled) || stored.ID == "" {
+		t.Fatalf("cancellation after storage: %v", err)
+	}
+	raw, _, err := e.svc.adapter(context.Background(), stored.StorageBackendID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := raw.Get(context.Background(), stored.StorageKey, 0, 0)
+	if err == nil {
+		r.Close()
+	}
+	if !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("rolled-back draft remained in storage: %v", err)
 	}
 }

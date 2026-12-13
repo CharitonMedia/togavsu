@@ -31,7 +31,12 @@ func TestBrowserEditPageE2E(t *testing.T) {
 	if !t.Run("confirmed", func(t *testing.T) { runEditBrowser(t, "confirmed") }) {
 		return // Preserve the failing persisted sample for the operator.
 	}
-	t.Run("lost-response", func(t *testing.T) { runEditBrowser(t, "drop") })
+	if !t.Run("lost-response", func(t *testing.T) { runEditBrowser(t, "drop") }) {
+		return
+	}
+	if !t.Run("history-conflict", func(t *testing.T) { runEditBrowser(t, "conflict") }) {
+		return
+	}
 	t.Run("lost-request", func(t *testing.T) { runEditBrowser(t, "before") })
 }
 
@@ -72,7 +77,7 @@ func runEditBrowser(t *testing.T, mode string) {
 				firstAttempt <- doc
 				panic(http.ErrAbortHandler)
 			}
-			if mode == "drop" {
+			if (mode == "drop" || mode == "conflict") && attempt == 1 {
 				result := httptest.NewRecorder()
 				mux.ServeHTTP(result, r)
 				if result.Code != http.StatusCreated {
@@ -134,7 +139,7 @@ func runEditBrowser(t *testing.T, mode string) {
 		}
 	}
 	wantPosts := int32(1)
-	if mode == "before" {
+	if mode == "before" || mode == "conflict" {
 		wantPosts = 2
 	}
 	if posts.Load() != wantPosts {
@@ -182,9 +187,15 @@ func runEditBrowser(t *testing.T, mode string) {
 			t.Fatalf("console: %s", c)
 		}
 	}
-	// The browser asks for /favicon.ico, which the core shell serves; nothing else may fail.
+	// Only the explicit stale retry should produce an HTTP error.
+	if mode == "conflict" {
+		expected := "409 /files/" + string(f.ID) + "/edit/save"
+		if len(out.Missing) != 1 || out.Missing[0] != expected {
+			t.Fatalf("stale retry: %v, want %s", out.Missing, expected)
+		}
+	}
 	for _, m := range out.Missing {
-		if m != "404 /favicon.ico" {
+		if mode != "conflict" && m != "404 /favicon.ico" {
 			t.Fatalf("a request failed: %s (all: %v)\nmessages %v", m, out.Missing, out.Messages)
 		}
 	}

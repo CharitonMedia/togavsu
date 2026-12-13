@@ -21,7 +21,7 @@
   var saving = false, queued = [], saveIssue = "", overflow = false, generation = 0;
   var RENEW_MS = 60 * 1000;
 
-  var version = "", reviewed = "";
+  var version = "";
   var saveNotice = "", lockNotice = "", uncertain = false;
   var choice = document.getElementById("queue-choice");
   if (choice) {
@@ -125,16 +125,6 @@
 
   function saveNext() {
     var m = queued.shift();
-    if (reviewed && reviewed !== version) {
-      if (!confirm("History shows another version. Save this draft as a new version after it?")) {
-        queued.unshift(m);
-        overflow = true;
-        updateQueue();
-        return;
-      }
-      version = reviewed;
-    }
-    reviewed = "";
     saving = true;
     updateQueue();
     saveIssue = "";
@@ -189,7 +179,6 @@
       if (res.status !== 201 || !body || !Number.isSafeInteger(body.number) || body.number < 1 ||
           typeof body.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.id)) throw new Error();
       version = body.id;
-      reviewed = "";
       uncertain = false;
       saveIssue = "";
       reportSave(overflow ? "Your latest changes were not saved. Save them again." : "");
@@ -240,7 +229,6 @@
           return res.json();
         }).then(function (body) {
           if (request !== reading || !historyBox.open) return;
-          reviewed = body.data.length ? body.data[body.data.length - 1].id : "";
           body.data.slice().reverse().forEach(function (v) {
             var item = document.createElement("li");
             item.textContent = "Version " + v.number + " — " + v.saved_at +
@@ -251,7 +239,20 @@
             link.rel = "noopener";
             link.textContent = "Download version " + v.number;
             item.appendChild(document.createTextNode(" "));
-            item.appendChild(link);
+            if (v.quarantined) {
+              item.appendChild(document.createTextNode("Quarantined by the scanner. "));
+              var button = document.createElement("button");
+              button.type = "button";
+              button.textContent = link.textContent;
+              button.addEventListener("click", function () {
+                if (confirm("A scanner quarantined this version. Download it anyway?")) {
+                  window.open(link.href + "?confirm=true", "_blank", "noopener");
+                }
+              });
+              item.appendChild(button);
+            } else {
+              item.appendChild(link);
+            }
             list.appendChild(item);
           });
           status.textContent = body.data.length ? "Newest first. A pending save may appear later." : "No versions found.";

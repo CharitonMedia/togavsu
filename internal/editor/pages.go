@@ -89,7 +89,8 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 			}
 			items = append(items, map[string]any{
 				"id": v.ID, "number": v.Number, "size_bytes": v.SizeBytes, "how": v.How,
-				"saved_at": h.Svc.firmTime(ctx, at).Format("Jan 2, 2006 at 15:04:05 MST"),
+				"quarantined": v.Quarantined,
+				"saved_at":    h.Svc.firmTime(ctx, at).Format("Jan 2, 2006 at 15:04:05 MST"),
 			})
 		}
 		return map[string]any{"data": items}, nil

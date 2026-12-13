@@ -275,7 +275,7 @@ func (s *Service) legacyBase(ctx context.Context, p domain.Principal, id domain.
 	}
 	// Only the first version is unambiguous without the browser's base.
 	// Even another save by this user may belong to a different tab.
-	if v.Number != 1 {
+	if v.Number != domain.InitialFileVersion {
 		return "", domain.Conflict("This older editor cannot verify your starting version. Keep this tab open, copy your changes, then compare them with the current file in a new tab.")
 	}
 	return v.ID, nil
