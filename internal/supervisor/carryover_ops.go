@@ -277,23 +277,23 @@ func (c *Carryover) collectForRestore(ctx context.Context, rec RestoreRecord, sa
 	m := carryMetaOf(set)
 	var parts []string
 	if n := m.Ops[CarryAdded]; n > 0 {
-		parts = append(parts, plural(n, "new record", "new records"))
+		parts = append(parts, countPhrase(n, "new record", "new records"))
 	}
 	if n := m.Ops[CarryChanged]; n > 0 {
-		parts = append(parts, plural(n, "changed record", "changed records"))
+		parts = append(parts, countPhrase(n, "changed record", "changed records"))
 	}
 	if n := m.Ops[CarryDeleted]; n > 0 {
-		parts = append(parts, plural(n, "deleted record", "deleted records"))
+		parts = append(parts, countPhrase(n, "deleted record", "deleted records"))
 	}
 	body := "Togavsu restored backup " + rec.BackupID + ". Staff saved work after that backup, and the restore took it out of the live database: " + strings.Join(parts, ", ") + "."
 	if m.History > 0 {
-		body += " " + plural(m.History, "history entry comes", "history entries come") + " back with them."
+		body += " " + countPhrase(m.History, "history entry comes", "history entries come") + " back with them."
 	}
 	body += " Nothing is lost. Open the Backups tab to bring that work back one record at a time or all at once. It is also in safety backup " + safetyID + "."
 	c.notify("Work saved after the backup is waiting on the Backups tab", body)
 }
 
-func plural(n int, one, many string) string {
+func countPhrase(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one
 	}
@@ -1226,9 +1226,9 @@ func (c *Carryover) run(job CarryJob, items []CarryItem, forced map[string]carry
 	case unconfirmed || (held != nil && job.Status == "completed"):
 		// holdCores told the admin.
 	case job.Status == "failed":
-		c.notify("Bringing back saved work failed", "Togavsu tried to bring back "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
+		c.notify("Bringing back saved work failed", "Togavsu tried to bring back "+countPhrase(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
 	case startErr != nil || markErr != nil || loginErr != nil || held != nil:
-		c.notify("Saved work is back, but needs attention", "Togavsu brought back "+plural(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
+		c.notify("Saved work is back, but needs attention", "Togavsu brought back "+countPhrase(len(items), "record", "records")+" from carry-over "+job.SetID+". "+job.Error)
 	}
 }
 
@@ -1467,7 +1467,7 @@ func (c *Carryover) settleJob(ctx context.Context, job *CarryJob) error {
 	if done {
 		job.Status, job.Applied, job.Error = "completed", len(job.Items), ""
 		subject = "Saved work was brought back"
-		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose result wasn't recorded: " + plural(len(job.Items), "record was", "records were") + " written."
+		body = "Togavsu checked the bring-back from carry-over " + job.SetID + " whose result wasn't recorded: " + countPhrase(len(job.Items), "record was", "records were") + " written."
 	} else if len(job.Written) > 0 {
 		job.Status, job.Applied = "failed", len(job.Written)
 		job.Error = carryPartialMsg(*job) + " Togavsu lost touch with the database during the write."
@@ -1538,7 +1538,7 @@ func (c *Carryover) recheck(ctx context.Context, items []CarryItem, forced map[s
 		}
 	}
 	if changed > 0 {
-		return fmt.Errorf("Staff saved %s while Togavsu was getting ready to bring them back. Open the list again: it shows what changed", plural(changed, "change to one of these records", "changes to these records"))
+		return fmt.Errorf("Staff saved %s while Togavsu was getting ready to bring them back. Open the list again: it shows what changed", countPhrase(changed, "change to one of these records", "changes to these records"))
 	}
 	return nil
 }
@@ -1889,7 +1889,7 @@ func (c *Carryover) recoverJob(ctx context.Context, job CarryJob) error {
 		job.Status = "completed"
 		job.Applied = written
 		subject = "Saved work was brought back"
-		body = "The supervisor restarted during a bring-back from carry-over " + job.SetID + ". Its transaction had finished: " + plural(written, "record was", "records were") + " written."
+		body = "The supervisor restarted during a bring-back from carry-over " + job.SetID + ". Its transaction had finished: " + countPhrase(written, "record was", "records were") + " written."
 	default:
 		job.Status = "interrupted"
 		job.Error = "The supervisor restarted during this bring-back. Nothing was written; bring the records back again."
