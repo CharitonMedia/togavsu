@@ -1,5 +1,5 @@
 -- +goose Up
--- Carry-over lane, range 2330-2339 (internal/db/ranges.go). It sits above every
+-- Carry-over lane, range 2390-2399 (internal/db/ranges.go). It sits above every
 -- migration an install may already have applied, so an upgrade does not refuse it as out
 -- of order, which a version in the trust range 400-499 would be.
 --
