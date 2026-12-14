@@ -5,8 +5,10 @@
 # its log, so the reason shows on the required check itself, not only on the shard.
 # GATE_JOBS: an extended regex for the names of the jobs behind this check.
 set -eu
-echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-if echo "$NEEDS" | jq -e 'length > 0 and all(.[]; .result == "success")' >/dev/null; then
+# Scope is a routing decision. It can be skipped on normal product runs.
+test_jobs=$(printf '%s\n' "$NEEDS" | jq 'del(.scope)')
+printf '%s\n' "$test_jobs" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+if printf '%s\n' "$test_jobs" | jq -e 'length > 0 and all(.[]; .result == "success")' >/dev/null; then
   echo "every job passed"
   exit 0
 fi
