@@ -1,0 +1,41 @@
+name: LawLab runner assignment canary
+on:
+  workflow_dispatch:
+permissions: {}
+
+jobs:
+  assignment:
+    if: github.actor == 'pattalkslaw-del' && github.run_attempt == '1'
+    runs-on:
+      group: togavsu-lawlab-review
+      labels: lawlab-checkpoint-canary
+    outputs:
+      proof: ${{ steps.probe.outputs.proof }}
+    steps:
+      - name: Confirm assignment to the disposable runner
+        id: probe
+        env:
+          RUNNER_NAME: ${{ runner.name }}
+        run: |
+          test "$RUNNER_NAME" = lawlab-checkpoint-canary
+          printf 'proof=%s\n' "$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: assignment
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Publish a synthetic assignment result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROOF: ${{ needs.assignment.outputs.proof }}
+        run: |
+          test "$PROOF" = "$GITHUB_RUN_ID"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state=success \
+            -f context='LawLab runner assignment canary' \
+            -f description='Disposable runner assigned and verified' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --silent
