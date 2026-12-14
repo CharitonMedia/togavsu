@@ -1,6 +1,7 @@
-"""Control-only entrypoint. The cursor-cloud backend needs the existing Cursor key here. The cursor and
-claude-actions backends need none to launch, because lane jobs read the repository's Cursor key or Max
-sign-in secret; the key still loads when present so Cloud Agents launched earlier are observed to the end."""
+"""Control-only entrypoint. The cursor-cloud backend needs the existing Cursor key here. The cursor-tag,
+cursor and claude-actions backends need none to launch: cursor-tag tags Cursor's GitHub app on the lane's pull
+request, and lane jobs read the repository's Cursor key or Max sign-in secret; the key still loads when present so
+Cloud Agents launched earlier are observed to the end."""
 import json
 import os
 from pathlib import Path

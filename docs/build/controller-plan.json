@@ -1,6 +1,10 @@
 {
   "max_implementation_agents": 4,
-  "worker_backend": "cursor",
+  "worker_backend": "cursor-tag",
+  "worker_shares": {
+    "cursor-tag": 3,
+    "claude": 1
+  },
   "cursor_model": "auto",
   "held_tasks": [
     "module-core",

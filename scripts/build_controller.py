@@ -537,6 +537,16 @@ LANE_ARTIFACT_LIMIT = 300_000_000
 LANE_DISPATCH_GRACE = dt.timedelta(minutes=15)  # A dispatched run appears within seconds, even while queued.
 LANE_QUEUED = {"queued", "waiting", "requested", "pending"}
 LANE_OUTCOME = {"success": "FINISHED", "cancelled": "CANCELLED", "timed_out": "EXPIRED"}
+TAG_WORKER = "cursor-tag"  # Cursor's GitHub app, started by an @cursor comment on the lane's pull request.
+WORKERS = LANE_WORKERS + (TAG_WORKER,)
+TAG_BOT = "cursor[bot]"
+TAG_COMMENT_LIMIT = 65_000  # GitHub caps a comment body at 65,536 characters.
+TAG_AGENT_LINK = re.compile(r"https://cursor\.com/agents/(bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
+TAG_WORKING = "Taking a look"  # Cursor's acknowledgement while its agent works.
+TAG_PREFIX = ("@cursor You are the builder for this pull request. Push your commits to this pull request's branch, {branch}, "
+    "without force. Do not open another pull request, do not mark this one ready (the controller does that when you "
+    "finish), do not merge, and do not change anything under .github/, deploy/controller/, .cursor/ or the controller's "
+    "protected files. Your instructions follow.\n\n")
 
 
 class LaneRejected(ValueError):
@@ -560,14 +570,22 @@ class ActionsRemote(Remote):
 
     push_url = "https://github.com/" + REPO + ".git"  # Owner credentials via gh's git credential helper.
 
-    def __init__(self, state_dir, repo_dir, dry=False, new_on_cursor=False, worker="claude", model=None, base="main"):
-        if worker not in LANE_WORKERS:
-            raise ValueError("Unknown lane worker: " + str(worker))
-        if worker == "cursor" and not re.fullmatch(LANE_MODEL_PATTERN, model or ""):
+    def __init__(self, state_dir, repo_dir, dry=False, new_on_cursor=False, worker="claude", model=None, base="main",
+                 shares=None):
+        shares = dict(shares or {worker: 1})
+        for name, weight in shares.items():
+            if name not in WORKERS:
+                raise ValueError("Unknown lane worker: " + str(name))
+            if isinstance(weight, bool) or not isinstance(weight, int) or weight < 1:
+                raise ValueError("Lane worker share must be a whole number of at least 1: " + str(name))
+        if worker not in shares:
+            raise ValueError("The primary lane worker needs a share: " + str(worker))
+        if "cursor" in shares and not re.fullmatch(LANE_MODEL_PATTERN, model or ""):
             raise ValueError("Cursor lanes need a valid cursor_model")
         self.new_on_cursor = new_on_cursor
         self.base = base_branch({"base_branch": base})
-        self.worker, self.model = worker, (model if worker == "cursor" else None)
+        self.worker, self.model = worker, (model if "cursor" in shares else None)
+        self.shares = shares
         self.registry_path = Path(state_dir) / "lane-agents.json"
         self.work_dir = Path(state_dir)
         self.repo_dir = Path(repo_dir)
@@ -617,6 +635,17 @@ class ActionsRemote(Remote):
             return {"run": {"id": self.dispatch(registry, parts[1], prompt)}}
         raise ValueError("Unsupported lane control request: " + method + " " + path)
 
+    def pick(self, registry):
+        # New lanes split across the plan's workers by weight: the worker furthest below its share goes next,
+        # ties to the first listed. Only lanes started under shares count, so older lanes do not skew the split.
+        if len(self.shares) == 1:
+            return next(iter(self.shares))
+        counts = {name: 0 for name in self.shares}
+        for agent in registry.values():
+            if agent.get("shared") and agent.get("worker") in counts:
+                counts[agent["worker"]] += 1
+        return min(self.shares, key=lambda name: (counts[name] / self.shares[name], list(self.shares).index(name)))
+
     def create(self, body):
         agent_id = body["agentId"]
         registry = self.load()
@@ -631,10 +660,14 @@ class ActionsRemote(Remote):
         starting = body["repos"][0]["startingRef"]
         if not re.fullmatch(r"[0-9a-f]{40}", starting):
             raise ValueError("Lane starting revision is malformed")
-        registry[agent_id] = {"task": task, "branch": "claude/togavsu-" + task + "-" + agent_id[3:11],
+        worker = self.pick(registry)
+        prefix = "cursor/togavsu-" if worker == TAG_WORKER else "claude/togavsu-"
+        registry[agent_id] = {"task": task, "branch": prefix + task + "-" + agent_id[3:11],
             "starting_sha": starting, "assignment": body["prompt"]["text"], "created_at": now(), "runs": [],
-            "worker": self.worker}
-        if self.model:
+            "worker": worker}
+        if len(self.shares) > 1:
+            registry[agent_id]["shared"] = True
+        if worker == "cursor":
             registry[agent_id]["model"] = self.model
         run_id = self.dispatch(registry, agent_id, body["prompt"]["text"])
         return {"agent": {"id": agent_id}, "run": {"id": run_id}}
@@ -676,6 +709,8 @@ class ActionsRemote(Remote):
 
     def dispatch(self, registry, agent_id, prompt):
         agent = registry[agent_id]
+        if agent.get("worker") == TAG_WORKER:
+            return self.tag_dispatch(registry, agent_id, prompt)
         packed = base64.b64encode(zlib.compress(prompt.encode(), 9)).decode()
         if len(packed) > LANE_PROMPT_LIMIT:
             raise ValueError("Lane prompt exceeds the workflow dispatch limit; nothing was sent")
@@ -725,6 +760,8 @@ class ActionsRemote(Remote):
         entry = next((r for r in (agent or {}).get("runs", []) if r["id"] == run_id), None)
         if not entry:
             raise self.missing("/agents/" + record["agent_id"] + "/runs/" + run_id, "lane run unknown")
+        if agent.get("worker") == TAG_WORKER:
+            return self.tag_run(registry, agent, entry)
         if entry.get("github_run_id"):
             github = self.gh("actions/runs/" + str(entry["github_run_id"]))
         else:
@@ -829,6 +866,128 @@ class ActionsRemote(Remote):
             if pull.get("body") != body and pull.get("state") == "open":
                 self.gh("pulls/" + str(agent["pr"]), "PATCH", {"body": body})
         return published
+
+
+    # Cursor's GitHub app works on a pull request it is tagged on, as Patrick's linked Cursor account, so these
+    # lanes need no Cursor key and no lane workflow. The controller opens a draft pull request on an empty commit,
+    # tags Cursor with the assignment, and reads Cursor's replies to follow the run. Cursor pushes to the branch
+    # itself, so the bundle checks above cannot screen its commits; the controller's protected-file halt still
+    # stops the assignment before review or merge.
+
+    def tag_open(self, agent):
+        # Idempotent: a branch or pull request left by an earlier, interrupted attempt is reused.
+        if self.branch_head(agent["branch"]) is None:
+            start = self.gh("git/commits/" + agent["starting_sha"])
+            commit = self.gh("git/commits", "POST", {"message": "Start Togavsu " + agent["task"] + " for Cursor\n\n"
+                "Empty commit so the assignment has a pull request to tag Cursor on.",
+                "tree": start["tree"]["sha"], "parents": [agent["starting_sha"]]})
+            self.gh("git/refs", "POST", {"ref": "refs/heads/" + agent["branch"], "sha": commit["sha"]})
+        prs = self.gh("pulls?state=all&head=CharitonMedia:" + urllib.parse.quote(agent["branch"], safe=""))
+        if len(prs) > 1:
+            raise ObservationError("More than one pull request uses lane branch " + agent["branch"])
+        pr = prs[0] if prs else self.gh("pulls", "POST", {"title": "Togavsu " + agent["task"], "head": agent["branch"],
+            "base": self.base, "draft": True, "body": "Togavsu assignment " + agent["task"] + ", built by Cursor. "
+            "The assignment is in the controller's @cursor comment below."})
+        agent["pr"], agent["pr_url"] = pr["number"], pr["html_url"]
+
+    def tag_dispatch(self, registry, agent_id, prompt):
+        agent = registry[agent_id]
+        run_id = "run-" + str(uuid.uuid4())
+        # A follow-up repeats the whole assignment for the lane workflow; on the pull request it is already in the
+        # first tag, so send only the new instruction and keep the comment inside GitHub's limit.
+        lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
+        if split and lead.startswith("Your original assignment follows") and agent["runs"]:
+            prompt = ("Your assignment is in the controller's first @cursor comment on this pull request. "
+                      "The controller's new instruction for it follows.\n\n" + instruction)
+        text = TAG_PREFIX.format(branch=agent["branch"]) + prompt + "\n\n<!-- togavsu-lane-run: " + run_id + " -->"
+        if len(text) > TAG_COMMENT_LIMIT:
+            raise ValueError("Cursor tag exceeds GitHub's comment limit; nothing was sent")
+        # Persist before the non-idempotent POSTs: a lost response leaves a findable run ID and marker.
+        agent["runs"].append({"id": run_id, "dispatched_at": now(), "state": "dispatching"})
+        self.store(registry)
+        try:
+            if not agent.get("pr"):
+                self.tag_open(agent)
+                self.store(registry)
+            agent["runs"][-1]["base"] = self.branch_head(agent["branch"])
+            comment = self.gh("issues/" + str(agent["pr"]) + "/comments", "POST", {"body": text})
+        except RuntimeError as error:
+            if not re.search(r"HTTP 4\d\d", str(error)):
+                raise  # Ambiguous: the comment may exist; run() finds it by its marker or reports it lost.
+            agent["runs"][-1]["state"] = "dispatch_failed"
+            agent["runs"][-1]["error"] = str(error)[-300:]
+            if len(agent["runs"]) == 1 and not agent.get("pr"):
+                registry.pop(agent_id)  # A refused create leaves no agent, like Cursor; the next launch retries.
+            self.store(registry)
+            raise
+        agent["runs"][-1].update(state="dispatched", comment_id=comment["id"])
+        self.store(registry)
+        return run_id
+
+    def tag_comments(self, number):
+        comments, page = [], 1
+        while page <= 20:
+            rows = self.gh("issues/" + str(number) + "/comments?per_page=100&page=" + str(page))
+            comments += rows
+            if len(rows) < 100:
+                return comments
+            page += 1
+        raise ObservationError("Lane pull request has too many comments to follow")
+
+    def tag_run(self, registry, agent, entry):
+        status, updated = "CREATING", None
+        if not agent.get("pr"):
+            prs = self.gh("pulls?state=all&head=CharitonMedia:" + urllib.parse.quote(agent["branch"], safe=""))
+            if len(prs) == 1:
+                agent["pr"], agent["pr_url"] = prs[0]["number"], prs[0]["html_url"]
+                self.store(registry)
+        comments = self.tag_comments(agent["pr"]) if agent.get("pr") else []
+        marker = "<!-- togavsu-lane-run: " + entry["id"] + " -->"
+        if not entry.get("comment_id"):
+            found = [c for c in comments if marker in (c.get("body") or "") and c["user"]["login"] != TAG_BOT]
+            if found:
+                entry["comment_id"] = found[0]["id"]
+                self.store(registry)
+        ours = next((c for c in comments if c["id"] == entry.get("comment_id")), None)
+        later = [r["comment_id"] for r in agent["runs"] if r.get("comment_id", 0) > entry.get("comment_id", 0)]
+        replies = [c for c in comments if c["user"]["login"] == TAG_BOT and ours
+                   and c["id"] > ours["id"] and (not later or c["id"] < min(later))]
+        links = [TAG_AGENT_LINK.search(c.get("body") or "") for c in replies]
+        late = (parse_time(entry["dispatched_at"]) or dt.datetime.now(dt.timezone.utc)) < (
+            dt.datetime.now(dt.timezone.utc) - LANE_DISPATCH_GRACE)
+        if any(link is None for link in links):
+            refusal = next(c for c, link in zip(replies, links) if link is None)
+            if not entry.get("refused") and not self.dry:
+                entry["refused"] = {"reply": (refusal.get("body") or "")[:300], "time": now()}
+                self.store(registry)
+            status = "ERROR"  # Cursor answered without starting an agent, such as an unlinked account.
+        elif replies:
+            if not entry.get("cursor_agent") and not self.dry:
+                entry["cursor_agent"] = links[0].group(1)
+                self.store(registry)
+            latest = replies[-1]
+            updated = latest.get("updated_at")
+            done = TAG_WORKING not in (latest.get("body") or "") and (
+                len(replies) > 1 or latest.get("updated_at") != latest.get("created_at"))
+            status = "FINISHED" if done else "RUNNING"
+        elif entry.get("state") == "dispatch_failed" or entry.get("lost") or (late and not replies):
+            if not entry.get("lost") and not self.dry:
+                entry["lost"] = now()  # Cursor never answered the tag; report it rather than wait forever.
+                self.store(registry)
+            status = "ERROR"
+        if status == "FINISHED" and not entry.get("published") and not self.dry:
+            head = self.branch_head(agent["branch"])
+            pull = self.gh("pulls/" + str(agent["pr"]))
+            if head and head != entry.get("base") and pull.get("draft") and pull.get("state") == "open":
+                self.graphql("mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})"
+                             "{pullRequest{isDraft}}}", {"id": pull["node_id"]})
+            entry["published"] = {"head": head, "time": now()}
+            self.store(registry)
+        branch = {"branch": agent["branch"], "repoUrl": "https://github.com/" + REPO}
+        if agent.get("pr_url"):
+            branch["prUrl"] = agent["pr_url"]
+        return {"status": status, "run_id": entry["id"], "git": {"branches": [branch]},
+                "updated_at": updated, "created_at": entry["dispatched_at"]}
 
 
 def protection_enforces_checkpoints(protection):
@@ -1138,9 +1297,9 @@ class Controller:
     def rehome(self, task, operator):
         # Operator path: retire a stopped Cursor record so the next tick launches the task as a fresh lane.
         record = self.tasks.get(task)
-        if (self.plan.get("worker_backend", "cursor") not in {"claude-actions", "cursor"}
+        if (self.plan.get("worker_backend", "cursor") not in {"claude-actions", "cursor", TAG_WORKER}
                 or not isinstance(self.remote, ActionsRemote) or self.remote.new_on_cursor):
-            raise ValueError("Rehoming needs a lane backend (cursor or claude-actions)")
+            raise ValueError("Rehoming needs a lane backend (cursor, cursor-tag or claude-actions)")
         if not record or record.get("completed"):
             raise ValueError("Task " + str(task) + " has no unfinished record")
         if not isinstance(operator, str) or not operator.strip():
@@ -1159,7 +1318,8 @@ class Controller:
             {"time": now(), "operator": operator, "reason": "rehomed to a " + self.remote.worker + " lane", "record": record})
         del self.tasks[task]
         self.event(task, "Operator " + operator + " retired Cursor agent " + record["agent_id"]
-            + " for a fresh " + ("Cursor CLI" if self.remote.worker == "cursor" else "Claude Code") + " lane launch")
+            + " for a fresh " + {"cursor": "Cursor CLI", TAG_WORKER: "Cursor"}.get(self.remote.worker, "Claude Code")
+            + " lane launch")
         self.save()
 
     def flag_volume(self, record):
@@ -2090,11 +2250,16 @@ def select_remote(plan, state, dry=False):
     # on the Cursor subscription), "claude-actions" (Claude Code in a GitHub lane) or "cursor-cloud" (Cursor
     # Cloud Agents, billed to Cursor's separate prepaid balance). Agents already running keep their own
     # backend until they finish. Every gate after the PR is unchanged.
+    # worker_backend "cursor-tag" starts Cursor's GitHub app by tagging @cursor on the lane's pull request, as
+    # Patrick's linked Cursor account, with no key on the build server. worker_shares (lane backends only) splits
+    # new lanes by weight across "cursor-tag", "cursor" and "claude"; the backend's own worker must have a share.
     backend = plan.get("worker_backend", "cursor")
-    if backend == "cursor":
-        return ActionsRemote(state, state.resolve().parent, dry, worker="cursor", model=plan.get("cursor_model", "auto"), base=base_branch(plan))
-    if backend == "claude-actions":
-        return ActionsRemote(state, state.resolve().parent, dry, base=base_branch(plan))
+    lane = {"cursor": "cursor", "claude-actions": "claude", TAG_WORKER: TAG_WORKER}.get(backend)
+    if lane:
+        return ActionsRemote(state, state.resolve().parent, dry, worker=lane, model=plan.get("cursor_model", "auto"),
+                             base=base_branch(plan), shares=plan.get("worker_shares"))
+    if plan.get("worker_shares"):
+        raise ValueError("worker_shares needs a lane worker_backend (cursor-tag, cursor or claude-actions)")
     if backend != "cursor-cloud":
         raise ValueError("Unknown worker_backend: " + str(backend))
     if (state / "lane-agents.json").exists():

@@ -3592,6 +3592,207 @@ class LaneBackendTests(unittest.TestCase):
                     controller.rehome("one", "integration lead")
 
 
+class FakeTagRemote(build_controller.ActionsRemote):
+    """ActionsRemote whose GitHub is memory: refs, commits, pull requests and issue comments."""
+
+    def __init__(self, state_dir, **backend):
+        backend.setdefault("worker", "cursor-tag")
+        super().__init__(state_dir, state_dir.parent, **backend)
+        self.calls, self.refs, self.pulls, self.comments, self.mutations = [], {}, [], [], []
+        self.comment_error = None
+
+    def bot(self, body, edited=False):
+        stamp = "2026-12-14T00:14:15Z"
+        self.comments.append({"id": 1000 + len(self.comments), "user": {"login": "cursor[bot]"}, "body": body,
+                              "created_at": stamp, "updated_at": "2026-12-14T00:40:00Z" if edited else stamp})
+        return self.comments[-1]
+
+    def gh(self, path, method="GET", payload=None, binary=False):
+        self.calls.append((method, path, payload))
+        if path.startswith("git/ref/heads/"):
+            branch = urllib.parse.unquote(path[len("git/ref/heads/"):])
+            if branch not in self.refs:
+                raise RuntimeError("gh: Not Found (HTTP 404)")
+            return {"object": {"sha": self.refs[branch]}}
+        if path.startswith("git/commits/") and method == "GET":
+            return {"sha": path.rsplit("/", 1)[1], "tree": {"sha": "t" * 40}}
+        if path == "git/commits" and method == "POST":
+            return {"sha": "e" * 40}
+        if path == "git/refs" and method == "POST":
+            self.refs[payload["ref"].removeprefix("refs/heads/")] = payload["sha"]
+            return {}
+        if path.startswith("pulls?state=all"):
+            return list(self.pulls)
+        if path == "pulls" and method == "POST":
+            pr = dict(payload, number=41, html_url="https://github.com/CharitonMedia/togavsu/pull/41", state="open",
+                      node_id="PR_41")
+            self.pulls.append(pr)
+            return pr
+        if path == "pulls/41":
+            return self.pulls[0]
+        if path == "issues/41/comments" and method == "POST":
+            if self.comment_error:
+                raise RuntimeError(self.comment_error)
+            self.comments.append({"id": 1000 + len(self.comments), "user": {"login": "pattalkslaw-del"},
+                                  "body": payload["body"], "created_at": "2026-12-14T00:14:08Z", "updated_at": "2026-12-14T00:14:08Z"})
+            return self.comments[-1]
+        if path.startswith("issues/41/comments?"):
+            return list(self.comments) if "page=1" in path else []
+        raise AssertionError("unexpected gh call " + method + " " + path)
+
+    def graphql(self, query, variables):
+        self.mutations.append(variables)
+        self.pulls[0]["draft"] = False
+        return {}
+
+
+class TagLaneTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name) / ".build-state"
+        self.state.mkdir()
+        self.remote = FakeTagRemote(self.state)
+        self.record = {"agent_id": LANE_AGENT}
+        self.base = "a" * 40
+
+    def launch(self, remote=None, agent=LANE_AGENT, task="one"):
+        return (remote or self.remote).cursor("POST", "/agents", {"agentId": agent, "name": "Togavsu " + task,
+            "prompt": {"text": "Implement Togavsu assignment " + task + "."},
+            "repos": [{"url": "https://github.com/CharitonMedia/togavsu", "startingRef": self.base}]})
+
+    def test_launch_opens_draft_pr_on_empty_commit_and_tags_cursor(self):
+        run_id = self.launch()["run"]["id"]
+        agent = self.remote.load()[LANE_AGENT]
+        self.assertEqual(agent["branch"], "cursor/togavsu-one-12345678")
+        self.assertEqual(self.remote.refs[agent["branch"]], "e" * 40)
+        commit = next(c for c in self.remote.calls if c[:2] == ("POST", "git/commits"))[2]
+        self.assertEqual((commit["parents"], commit["tree"]), ([self.base], "t" * 40))
+        self.assertTrue(self.remote.pulls[0]["draft"])
+        self.assertEqual(self.remote.pulls[0]["base"], "main")
+        tag = self.remote.comments[0]["body"]
+        self.assertTrue(tag.startswith("@cursor "))
+        self.assertIn("Implement Togavsu assignment one.", tag)
+        self.assertIn("<!-- togavsu-lane-run: " + run_id + " -->", tag)
+        self.assertIn("cursor/togavsu-one-12345678", tag)
+        self.assertEqual(agent["runs"][0]["comment_id"], self.remote.comments[0]["id"])
+        self.assertNotIn("/dispatches", " ".join(c[1] for c in self.remote.calls))  # No lane workflow, no key.
+        snapshot = self.remote.agent(self.record)
+        self.assertEqual(snapshot["status"], "CREATING")
+        self.assertEqual(snapshot["git"]["branches"][0]["prUrl"], "https://github.com/CharitonMedia/togavsu/pull/41")
+        build_controller.validate_snapshot(snapshot)
+
+    def test_cursor_reply_drives_status_and_finish_marks_pr_ready(self):
+        self.launch()
+        self.remote.bot("Taking a look!\n\n<a href=\"https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa?x=1\">Open</a>")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][0]["cursor_agent"], "bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
+        self.remote.refs["cursor/togavsu-one-12345678"] = "f" * 40  # Cursor pushed.
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.remote.comments[-1].update(body="Done. Added the feature. https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa",
+                                        updated_at="2026-12-14T00:50:00Z")
+        snapshot = self.remote.agent(self.record)
+        self.assertEqual(snapshot["status"], "FINISHED")
+        build_controller.validate_snapshot(snapshot)
+        self.assertEqual(self.remote.mutations, [{"id": "PR_41"}])
+        self.assertFalse(self.remote.pulls[0]["draft"])
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][0]["published"]["head"], "f" * 40)
+
+    def test_finish_without_new_commits_leaves_draft_for_the_controller(self):
+        self.launch()
+        self.remote.bot("Taking a look! https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
+        self.remote.bot("I could not finish. https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertEqual(self.remote.mutations, [])
+        self.assertTrue(self.remote.pulls[0]["draft"])  # The controller's draft follow-up tags Cursor again.
+
+    def test_reply_without_an_agent_is_an_error(self):
+        self.launch()
+        self.remote.bot("Unable to authenticate your request. Please make sure to connect your GitHub account to Cursor.")
+        self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
+        self.assertIn("Unable to authenticate", self.remote.load()[LANE_AGENT]["runs"][0]["refused"]["reply"])
+
+    def test_unanswered_tag_is_lost_after_the_grace_period(self):
+        self.launch()
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
+        self.assertTrue(self.remote.load()[LANE_AGENT]["runs"][0]["lost"])
+
+    def test_follow_up_tags_only_the_new_instruction_and_ignores_older_replies(self):
+        self.launch()
+        self.remote.bot("Done https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa", edited=True)
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        run_id = self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})["run"]["id"]
+        tag = self.remote.comments[-1]["body"]
+        self.assertIn("Fix the failing test.", tag)
+        self.assertNotIn("Implement Togavsu assignment one.", tag)
+        self.assertEqual(len(self.remote.pulls), 1)  # Same pull request, no second branch.
+        self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
+        self.assertEqual(self.remote.agent(self.record)["run_id"], run_id)
+
+    def test_lost_comment_response_is_found_by_its_marker(self):
+        self.remote.comment_error = "gh: connection reset"
+        with self.assertRaises(RuntimeError):
+            self.launch()
+        self.remote.comment_error = None
+        entry = self.remote.load()[LANE_AGENT]["runs"][0]
+        self.remote.comments.append({"id": 1000, "user": {"login": "pattalkslaw-del"}, "created_at": "2026-12-14T00:14:08Z",
+            "updated_at": "2026-12-14T00:14:08Z", "body": "@cursor x\n\n<!-- togavsu-lane-run: " + entry["id"] + " -->"})
+        self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][0]["comment_id"], 1000)
+
+    def test_refused_first_tag_leaves_the_pr_and_the_retry_reuses_it(self):
+        self.remote.comment_error = "gh: Forbidden (HTTP 403)"
+        with self.assertRaises(RuntimeError):
+            self.launch()
+        self.assertIn(LANE_AGENT, self.remote.load())  # The pull request exists, so the agent stays on record.
+        self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
+        self.remote.comment_error = None
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Resume."}})
+        self.assertEqual(len(self.remote.pulls), 1)
+        self.assertEqual(len([c for c in self.remote.calls if c[:2] == ("POST", "git/refs")]), 1)
+
+    def test_oversized_tag_sends_nothing(self):
+        with self.assertRaises(ValueError):
+            self.remote.cursor("POST", "/agents", {"agentId": LANE_AGENT, "name": "Togavsu one",
+                "prompt": {"text": "x" * 70_000},
+                "repos": [{"url": "https://github.com/CharitonMedia/togavsu", "startingRef": self.base}]})
+        self.assertEqual([c for c in self.remote.calls if c[0] == "POST"], [])
+
+    def test_shares_split_new_lanes_by_weight(self):
+        remote = FakeTagRemote(self.state, shares={"cursor-tag": 3, "claude": 1})
+        remote.dispatch = lambda registry, agent_id, prompt: (remote.store(registry), "run-x")[1]
+        picks = []
+        for number in range(8):
+            agent = "bc-%08d-1234-4234-8234-123456789abc" % number
+            self.launch(remote, agent=agent, task="t" + str(number))
+            picks.append(remote.load()[agent]["worker"])
+        self.assertEqual(picks.count("cursor-tag"), 6)
+        self.assertEqual(picks.count("claude"), 2)
+        self.assertEqual(picks[0], "cursor-tag")
+        self.assertTrue(remote.load()["bc-00000001-1234-4234-8234-123456789abc"]["branch"].startswith(
+            ("cursor/togavsu-", "claude/togavsu-")))
+
+    def test_older_lanes_do_not_count_toward_shares(self):
+        (self.state / "lane-agents.json").write_text(json.dumps({"bc-old": {"worker": "claude", "runs": []}}))
+        remote = FakeTagRemote(self.state, shares={"cursor-tag": 1, "claude": 1})
+        self.assertEqual(remote.pick(remote.load()), "cursor-tag")
+
+    def test_plan_selects_cursor_tag_with_shares(self):
+        select = build_controller.select_remote
+        tag = select({"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 3, "claude": 1}}, self.state)
+        self.assertEqual((tag.worker, tag.shares, tag.model), ("cursor-tag", {"cursor-tag": 3, "claude": 1}, None))
+        self.assertEqual(select({"worker_backend": "cursor-tag"}, self.state).shares, {"cursor-tag": 1})
+        for plan in ({"worker_backend": "cursor-tag", "worker_shares": {"claude": 1}},
+                     {"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 0}},
+                     {"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 1, "codex": 1}},
+                     {"worker_backend": "cursor-cloud", "worker_shares": {"cursor-tag": 1}}):
+            with self.subTest(plan=plan), self.assertRaises(ValueError):
+                select(plan, self.state)
+
+
 class LanePackageScanTests(unittest.TestCase):
     """Runs the Package result step of the protected lane workflow against a local repository."""
 
