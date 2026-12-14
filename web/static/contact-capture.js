@@ -40,8 +40,12 @@
     fields = fields || {};
     main.querySelectorAll("input, select, textarea").forEach(function (el) {
       if (!el.name || el.name === "csrf" || el.name === "idempotency_key" || el.name === "update_idempotency_key") return;
-      if (el.type === "file" || el.type === "password" || el.type === "button" || el.type === "submit" || el.type === "radio" || el.type === "checkbox") return;
-      if (!/^[a-z0-9_-]+$/i.test(el.name) || el.name === "ssn_ein") return;
+      if (el.type === "password" || el.name === "ssn_ein") {
+        el.value = "";
+        return;
+      }
+      if (el.type === "file" || el.type === "button" || el.type === "submit" || el.type === "radio" || el.type === "checkbox") return;
+      if (!/^[a-z0-9_-]+$/i.test(el.name)) return;
       el.value = fields[el.name] || "";
     });
   }
@@ -229,6 +233,12 @@
     return null;
   }
 
+  function pastedText(ev) {
+    var data = ev.clipboardData;
+    if (!data) return "";
+    return data.getData("text/plain") || data.getData("text") || "";
+  }
+
   function onPaste(ev) {
     var file = pastedFile(ev);
     if (file) {
@@ -236,16 +246,16 @@
       sendFile(file);
       return;
     }
-    if (!text) return;
-    setTimeout(function () {
-      if (!text.value.trim()) return;
-      if (fileInput) fileInput.value = "";
-      var filed = field(form, "file_id");
-      if (filed) filed.value = "";
-      var body = captureFields();
-      body.set("text", text.value);
-      send(body);
-    }, 0);
+    var pasted = pastedText(ev);
+    if (!pasted.trim()) return;
+    ev.preventDefault();
+    if (text) text.value = pasted;
+    if (fileInput) fileInput.value = "";
+    var filed = field(form, "file_id");
+    if (filed) filed.value = "";
+    var body = captureFields();
+    body.set("text", pasted);
+    send(body);
   }
 
   if (text) {

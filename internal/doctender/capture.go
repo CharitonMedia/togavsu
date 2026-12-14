@@ -292,8 +292,29 @@ func readCapturePDF(ctx context.Context, data []byte, ocr SecondReader, models M
 	return practice.Dropped{Text: text, Method: "pdf", Injection: injection, AIUsed: aiUsed, Note: note}, nil
 }
 
-// capturePDFCarriers is pdfCarriers. Tests substitute a decode-limit or a hidden carrier.
-var capturePDFCarriers = pdfCarriers
+// capturePDFCarriers screens a capture PDF. Tests substitute a decode-limit or a hidden carrier.
+var capturePDFCarriers = captureBoundedCarriers
+
+// captureBoundedCarriers screens only the pages contact capture will read, and
+// counts decoded bytes across those pages and the document metadata. Passing
+// the decode cap stops the screen instead of retaining every page.
+func captureBoundedCarriers(d *pdfDoc) ([]carrier, error) {
+	if d == nil {
+		return nil, nil
+	}
+	savedPages, savedBudget, savedDecoded := d.pages, d.shareBudget, d.decoded
+	defer func() {
+		d.pages = savedPages
+		d.shareBudget = savedBudget
+		d.decoded = savedDecoded
+	}()
+	if len(d.pages) > capturePages {
+		d.pages = d.pages[:capturePages]
+	}
+	d.shareBudget = true
+	d.decoded = int64(zero)
+	return pdfCarriers(d)
+}
 
 // preparedPageImage re-encodes a page image, or refuses it. A rejection,
 // including a pixel-limit error, does not fall back to the original bytes.
@@ -360,6 +381,12 @@ func readCapturePhoto(ctx context.Context, name, mediaType string, data []byte, 
 	if err != nil || !ready || out.Injection {
 		if strings.TrimSpace(text) == "" {
 			return practice.Dropped{}, domain.Invalid("file", "that image could not be read")
+		}
+		return out, nil
+	}
+	if err := refuseModuleAI(ctx); err != nil {
+		if strings.TrimSpace(text) == "" {
+			return practice.Dropped{}, err
 		}
 		return out, nil
 	}

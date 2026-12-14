@@ -1,6 +1,7 @@
 package core
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -106,6 +107,26 @@ func TestCaptureUploadNameAndToolSchema(t *testing.T) {
 	if name != "upload.vcf" || media != "text/vcard" {
 		t.Fatalf("vcard %s %s", name, media)
 	}
+	name, media = captureUploadName([]byte("II*\x00tiff"))
+	if name != "upload.tiff" || media != "image/tiff" {
+		t.Fatalf("tiff %s %s", name, media)
+	}
+	name, media = captureUploadName([]byte("RIFF....WEBP"))
+	if name != "upload.webp" || media != "image/webp" {
+		t.Fatalf("webp %s %s", name, media)
+	}
+	name, media = captureUploadName(zipNamed(t, "content.xml"))
+	if name != "upload.odt" || !strings.Contains(media, "opendocument") {
+		t.Fatalf("odt %s %s", name, media)
+	}
+	name, media = captureUploadName(zipNamed(t, "word/document.xml"))
+	if name != "upload.docx" || !strings.Contains(media, "wordprocessingml") {
+		t.Fatalf("docx %s %s", name, media)
+	}
+	name, media = captureUploadName([]byte("not a known file"))
+	if name == "upload.txt" || media == "text/plain" {
+		t.Fatalf("unknown became text %s %s", name, media)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/contacts/capture", func(http.ResponseWriter, *http.Request) {})
 	app := &App{mux: mux, tools: []tool{{
@@ -118,7 +139,24 @@ func TestCaptureUploadNameAndToolSchema(t *testing.T) {
 		t.Fatalf("tools %+v", listed)
 	}
 	raw, _ := json.Marshal(listed[0]["inputSchema"])
-	if !strings.Contains(string(raw), "file_base64") {
+	if !strings.Contains(string(raw), "file_base64") || !strings.Contains(string(raw), "file_name") || !strings.Contains(string(raw), "media_type") {
 		t.Fatalf("schema %s", raw)
 	}
+}
+
+func zipNamed(t *testing.T, name string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

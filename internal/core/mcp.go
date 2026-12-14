@@ -1,6 +1,7 @@
 package core
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -353,6 +354,8 @@ func (a *App) listTools() []map[string]any {
 		}
 		if slices.Contains(t.Transfer.Arguments, "file_base64") {
 			properties["file_base64"] = map[string]any{"type": "string", "contentEncoding": "base64"}
+			properties["file_name"] = map[string]any{"type": "string"}
+			properties["media_type"] = map[string]any{"type": "string"}
 		}
 		if len(t.Transfer.Headers) > 0 {
 			headers := map[string]any{}
@@ -414,6 +417,8 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 			Body           json.RawMessage   `json:"body"`
 			BodyBase64     *string           `json:"body_base64"`
 			FileBase64     *string           `json:"file_base64"`
+			FileName       string            `json:"file_name"`
+			MediaType      string            `json:"media_type"`
 		} `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -507,6 +512,12 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 			_ = mw.WriteField("file_id", fields.FileID)
 		}
 		name, media := captureUploadName(raw)
+		if params.Arguments.FileName != "" {
+			name = params.Arguments.FileName
+		}
+		if params.Arguments.MediaType != "" {
+			media = params.Arguments.MediaType
+		}
 		hdr := textproto.MIMEHeader{}
 		hdr.Set("Content-Disposition", `form-data; name="file"; filename="`+name+`"`)
 		hdr.Set("Content-Type", media)
@@ -677,10 +688,35 @@ func captureUploadName(data []byte) (string, string) {
 	case bytes.HasPrefix(data, []byte("\xff\xd8\xff")):
 		return "upload.jpg", "image/jpeg"
 	case bytes.HasPrefix(data, []byte("PK")):
-		return "upload.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+		return zipUploadName(data)
+	case bytes.HasPrefix(data, []byte("GIF8")):
+		return "upload.gif", "image/gif"
+	case bytes.HasPrefix(data, []byte("II*\x00")), bytes.HasPrefix(data, []byte("MM\x00*")):
+		return "upload.tiff", "image/tiff"
+	case bytes.HasPrefix(data, []byte("RIFF")) && bytes.Contains(data, []byte("WEBP")):
+		return "upload.webp", "image/webp"
 	case bytes.Contains(data, []byte("BEGIN:VCARD")):
 		return "upload.vcf", "text/vcard"
 	default:
-		return "upload.txt", "text/plain"
+		return "upload.bin", "application/octet-stream"
 	}
+}
+
+func zipUploadName(data []byte) (string, string) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "upload.bin", "application/octet-stream"
+	}
+	for _, f := range zr.File {
+		switch f.Name {
+		case "word/document.xml":
+			return "upload.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+		case "content.xml":
+			return "upload.odt", "application/vnd.oasis.opendocument.text"
+		}
+		if strings.HasPrefix(f.Name, "xl/") {
+			return "upload.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+		}
+	}
+	return "upload.bin", "application/octet-stream"
 }

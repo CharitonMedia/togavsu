@@ -272,6 +272,52 @@ func TestPreparedPageImageDoesNotKeepARejectedOriginal(t *testing.T) {
 	}
 }
 
+func TestCapturePhotoChecksAIUseBeforeTheModel(t *testing.T) {
+	ocr := &stubOCR{}
+	models := &stubModels{ready: true, text: `{"text":"Jane Public"}`}
+	ctx := domain.WithAIActor(context.Background(), domain.Principal{ModuleID: "sample", Source: domain.SourceService})
+	if _, err := readCaptureBytes(ctx, "card.png", "image/png", tinyPNG(t), ocr, nil, models); models.calls != 0 {
+		t.Fatalf("photo model was called: %v", err)
+	}
+	ctx = domain.WithAIActor(context.Background(), domain.Principal{ModuleID: "sample", Source: domain.SourceService, Scopes: []string{"ai:use"}})
+	got, err := readCaptureBytes(ctx, "card.png", "image/png", tinyPNG(t), ocr, nil, models)
+	if err != nil || models.calls != 1 || !strings.Contains(got.Text, "Jane") {
+		t.Fatalf("allowed %+v err=%v calls=%d", got, err, models.calls)
+	}
+}
+
+func TestCaptureCarrierScanHonorsPageLimitAndBudget(t *testing.T) {
+	pages := make([]pdfDict, capturePages+1)
+	for i := range pages {
+		pages[i] = pdfDict{}
+	}
+	pages[0] = pdfDict{"Annots": pdfArray{pdfDict{"Contents": pdfString("COVER-NOTE")}}}
+	pages[capturePages] = pdfDict{"Annots": pdfArray{pdfDict{"Contents": pdfString("PAST-LIMIT")}}}
+	doc := &pdfDoc{pages: pages, objs: map[int]any{}, trailer: pdfDict{}}
+	got, err := captureBoundedCarriers(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var blob strings.Builder
+	for _, c := range got {
+		blob.WriteString(c.Text)
+	}
+	if !strings.Contains(blob.String(), "COVER-NOTE") || strings.Contains(blob.String(), "PAST-LIMIT") {
+		t.Fatalf("pages %s", blob.String())
+	}
+	prev := decodeCaps
+	decodeCaps = func() (int64, int64) {
+		_, pixels := prev()
+		return 32, pixels
+	}
+	t.Cleanup(func() { decodeCaps = prev })
+	heavy := pdfDict{"Contents": &pdfStream{Raw: bytes.Repeat([]byte("A"), 30)}}
+	over := &pdfDoc{pages: []pdfDict{heavy, heavy}, objs: map[int]any{}, trailer: pdfDict{}}
+	if _, err := captureBoundedCarriers(over); !errors.Is(err, errDecodeLimit) {
+		t.Fatalf("budget %v", err)
+	}
+}
+
 func TestCaptureStructureRequiresAIUseForAModule(t *testing.T) {
 	models := &stubModels{ready: true, text: `{"people":[]}`}
 	src := contactSource{models: models}

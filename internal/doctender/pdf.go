@@ -49,10 +49,12 @@ type pdfStream struct {
 
 // pdfDoc is a parsed PDF.
 type pdfDoc struct {
-	objs    map[int]any
-	trailer pdfDict
-	pages   []pdfDict
-	repair  bool // reading leniently, to rescue a damaged file
+	objs        map[int]any
+	trailer     pdfDict
+	pages       []pdfDict
+	repair      bool // reading leniently, to rescue a damaged file
+	shareBudget bool // capture totals decoded bytes across the pages it screens
+	decoded     int64
 }
 
 var objHeader = regexp.MustCompile(`(\d+)\s+(\d+)\s+obj\b`)
@@ -367,6 +369,14 @@ func (d *pdfDoc) decode(s *pdfStream) ([]byte, error) {
 		default:
 			return nil, fmt.Errorf("unsupported filter %s", f)
 		}
+	}
+	if d.shareBudget {
+		limit, _ := decodeCaps()
+		next := d.decoded + int64(len(data))
+		if next > limit {
+			return nil, fmt.Errorf("%w: decoded PDF passes the capture budget", errDecodeLimit)
+		}
+		d.decoded = next
 	}
 	return data, nil
 }

@@ -720,7 +720,7 @@ func TestContactCaptureScriptReplacesDraftAndAcceptsImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`, "captureSeq", "captureFields()", `seq !== captureSeq`} {
+	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`, "captureSeq", "captureFields()", `seq !== captureSeq`, `getData("text/plain")`, `el.name === "ssn_ein"`, `el.value = ""`} {
 		if !strings.Contains(src, want) {
 			t.Fatalf("script missing %s", want)
 		}
@@ -960,5 +960,37 @@ func TestCaptureModuleNeedsAIUse(t *testing.T) {
 	h.Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "ai:use") || src.structureCalls != 0 {
 		t.Fatalf("ai %d calls=%d %s", res.Code, src.structureCalls, res.Body.String())
+	}
+}
+
+func TestCaptureCompanyPhoneIsNotAPerson(t *testing.T) {
+	got := ParseCapture("Acme Law LLC\n(660) 555-0142\n")
+	if len(got) != 1 || got[0].Kind != KindOrganization || got[0].Organization != "Acme Law LLC" {
+		t.Fatalf("company %+v", got)
+	}
+	if len(got[0].Phones) != 1 {
+		t.Fatalf("company phone %+v", got[0])
+	}
+	mixed := ParseCapture(signatureFixture)
+	for _, c := range mixed {
+		if c.Kind == KindOrganization && (len(c.Phones) != 0 || c.Line1 != "") {
+			t.Fatalf("employer inherited the person's phone or address: %+v", c)
+		}
+	}
+}
+
+func TestCaptureGroundingRejectsPartialEmailAndSplitDigits(t *testing.T) {
+	source := "Jane Public jane.public@acme.example\n6605\n550142"
+	raw := `{"people":[{"kind":"person","given_name":"Jane","family_name":"Public","emails":["jane.public@acme"],"phones":["(660) 555-0142"]}]}`
+	got := GroundCapture(raw, source)
+	if len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if got[0].Email != "" || len(got[0].Phones) != 0 {
+		t.Fatalf("partial email or split digits were kept: %+v", got[0])
+	}
+	kept := GroundCapture(`{"people":[{"kind":"person","given_name":"Jane","family_name":"Public","emails":["jane.public@acme.example"],"phones":["(660) 555-0142"]}]}`, "Jane Public\njane.public@acme.example\n(660) 555-0142")
+	if len(kept) != 1 || kept[0].Email != "jane.public@acme.example" || len(kept[0].Phones) != 1 {
+		t.Fatalf("complete values were dropped: %+v", kept)
 	}
 }

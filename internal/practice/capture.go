@@ -702,14 +702,14 @@ func parseOneBlock(lines []string) (people, orgs []CaptureCandidate) {
 			}
 		}
 	}
-	if c.Organization != "" && c.GivenName == "" && c.FamilyName == "" && c.Email == "" && len(c.Phones) == 0 {
+	if c.Organization != "" && c.GivenName == "" && c.FamilyName == "" {
 		org := c
 		org.Kind = KindOrganization
 		return nil, []CaptureCandidate{org}
 	}
 	var orgList []CaptureCandidate
-	if c.Organization != "" && (c.GivenName != "" || c.FamilyName != "" || c.Email != "") {
-		org := CaptureCandidate{Kind: KindOrganization, Organization: c.Organization, EntityType: c.EntityType, Website: c.Website, Line1: c.Line1, Line2: c.Line2, City: c.City, Region: c.Region, PostalCode: c.PostalCode, Phones: c.Phones}
+	if c.Organization != "" && (c.GivenName != "" || c.FamilyName != "") {
+		org := CaptureCandidate{Kind: KindOrganization, Organization: c.Organization, EntityType: c.EntityType, Website: c.Website}
 		orgList = append(orgList, org)
 	}
 	if c.useful() {
@@ -1107,7 +1107,7 @@ func parseOneCard(body string) (person, org CaptureCandidate, ok bool) {
 		return person, CaptureCandidate{}, person.useful()
 	}
 	if person.Organization != "" {
-		org = CaptureCandidate{Kind: KindOrganization, Organization: person.Organization, EntityType: person.EntityType, Website: person.Website, Line1: person.Line1, Line2: person.Line2, City: person.City, Region: person.Region, PostalCode: person.PostalCode, Phones: person.Phones}
+		org = CaptureCandidate{Kind: KindOrganization, Organization: person.Organization, EntityType: person.EntityType, Website: person.Website}
 	}
 	return person, org, true
 }
@@ -1587,7 +1587,7 @@ func containsEvidence(block, value string) bool {
 		return false
 	}
 	if strings.Contains(value, "@") {
-		return strings.Contains(strings.ToLower(block), strings.ToLower(value))
+		return emailInBlock(block, value)
 	}
 	if len(digitsOnly(value)) >= k7 && phoneInSource(value, block) {
 		return true
@@ -1616,12 +1616,30 @@ func wordIn(source, word string) bool {
 	return re.MatchString(source)
 }
 
+func emailInBlock(block, email string) bool {
+	email = strings.TrimSpace(email)
+	if !validEmail(email) {
+		return false
+	}
+	re := regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9.])` + regexp.QuoteMeta(email) + `(?:[^A-Za-z0-9.]|$)`)
+	return re.MatchString(block)
+}
+
 func phoneInSource(phone, source string) bool {
 	d := digitsOnly(phone)
 	if len(d) < k7 {
 		return false
 	}
-	return strings.Contains(digitsOnly(source), d)
+	var b strings.Builder
+	b.WriteString(`(?:^|[^\d])`)
+	for i, r := range d {
+		if i > k0 {
+			b.WriteString(`[ \t().+\-]*`)
+		}
+		b.WriteRune(r)
+	}
+	b.WriteString(`(?:[^\d]|$)`)
+	return regexp.MustCompile(b.String()).MatchString(source)
 }
 
 func digitsOnly(s string) string {
