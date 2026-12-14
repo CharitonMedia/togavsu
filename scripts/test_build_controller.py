@@ -2360,6 +2360,16 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("completed",self.record)
         self.assertIn("outside main",self.record["halted"])
 
+    def test_tag_lane_behind_main_asks_cursor_to_merge_instead_of_updating_the_branch(self):
+        self.remote.behind = 1
+        self.controller.tag_lane = lambda record: True
+        self.process()
+        self.assertFalse(any(c[1].endswith("/update-branch") for c in self.remote.calls))
+        self.assertEqual(len(self.posts()), 1)
+        self.assertIn("Merge origin/main into your existing PR branch", self.posts()[0][2]["prompt"]["text"])
+        self.process()
+        self.assertEqual(len(self.posts()), 1)  # Asked once per head and target.
+
     def test_accepted_branch_update_without_progress_stops_after_deadline(self):
         self.remote.behind=1
         self.process()
@@ -3973,14 +3983,26 @@ class TagLaneTests(unittest.TestCase):
         self.assertEqual(self.remote.mutations, [])
         self.assertTrue(self.remote.pulls[0]["draft"])  # The controller's draft follow-up tags Cursor again.
 
-    def test_merge_commits_need_no_request_id(self):
+    def test_main_commits_brought_in_by_a_merge_need_no_request_id(self):
         self.launch()
         ack = self.remote.bot("Taking a look!")
         upstream = self.remote.push("Someone's work on main", main=True)  # No request ID: never Cursor's.
-        self.remote.push("Merge main into the branch", merge=upstream)
+        self.remote.push("Merge main into the branch\n\nRequest ID: " + self.rid(), merge=upstream)
         self.remote.push("Add one\n\nRequest ID: " + self.rid())
         self.finish(ack)
         self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+
+    def test_merge_commit_without_the_request_id_is_not_credited(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        upstream = self.remote.push("Someone's work on main", main=True)
+        merge = self.remote.push("Merge main into the branch", merge=upstream)  # A merge can change code too.
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack)
+        self.remote.agent(self.record)
+        self.age_finish()
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertIn(merge, self.remote.comments[-1]["body"])  # Re-requested by the merge's hash.
 
     def test_reply_without_an_ack_or_id_is_kept_and_the_tag_is_held_until_the_operator_acts(self):
         self.launch()
@@ -4319,13 +4341,34 @@ class TagLaneTests(unittest.TestCase):
         self.assertTrue(refused.exception.halt)
         self.assertEqual((len(self.remote.comments), len(self.remote.load()[LANE_AGENT]["runs"])), (comments, 1))
 
-    def test_controller_branch_update_after_publish_keeps_the_run_finished(self):
+    def test_merge_after_publish_stops_the_lane(self):
         self.finished_run()
         upstream = self.remote.push("Someone's work on main", main=True)
         self.remote.push("Merge branch 'main' into the lane branch", merge=upstream)  # GitHub's update-branch merge.
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("after its run was published", str(held.exception))
+
+    def test_main_commits_alone_after_publish_keep_the_run_finished(self):
+        self.finished_run()
+        self.remote.push("Someone's work on main", main=True)
         self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
         self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
         self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
+
+    def test_tag_reads_the_branch_once_for_its_check_and_its_base(self):
+        self.finished_run()
+        reads, original = [], self.remote.branch_head
+        def head(branch):
+            reads.append(branch)
+            if len(reads) == 2:  # A second read would see a push the check never saw.
+                self.remote.push("Late unrequested change")
+            return original(branch)
+        self.remote.branch_head = head
+        before = original(self.remote.load()[LANE_AGENT]["branch"])
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][-1]["base"], before)
 
     def tag_controller(self):
         plan = {"worker_backend": "cursor-tag", "max_implementation_agents": 4, "tasks": [

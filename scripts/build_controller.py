@@ -972,7 +972,10 @@ class ActionsRemote(Remote):
         # first tag, so send only the new instruction and keep the comment inside GitHub's limit.
         published = next((r for r in reversed(agent["runs"]) if r.get("published")), None)
         try:  # Checked before any run is recorded or posted, so a failure here sends nothing.
-            unvalidated = published and self.tag_unvalidated(agent, published)
+            # One read of the branch serves both the check and the next run's base, so a push landing between two
+            # reads can't slip into the base unchecked.
+            head = self.branch_head(agent["branch"]) if agent.get("pr") else None
+            unvalidated = published and self.tag_unvalidated(agent, published, head)
         except ObservationError as error:
             raise DispatchRefused(str(error) + "; nothing was sent", halt=True) from error
         except RuntimeError as error:
@@ -1001,7 +1004,8 @@ class ActionsRemote(Remote):
             if not agent.get("pr"):
                 self.tag_open(agent)
                 self.store(registry)
-            agent["runs"][-1]["base"] = self.branch_head(agent["branch"])
+                head = self.branch_head(agent["branch"])  # The controller's own empty start commit.
+            agent["runs"][-1]["base"] = head
             self.store(registry)  # The base must survive a lost comment response, or an empty finish looks published.
             agent["runs"][-1]["tag_posted"] = True  # From here the tag may exist, even if its response is lost.
             self.store(registry)
@@ -1065,14 +1069,15 @@ class ActionsRemote(Remote):
         return listed
 
     def tag_pushed(self, agent, entry, base, head):
-        # The non-merge commits pushed to the lane branch between BASE and HEAD that are not on the target branch.
-        # A merge of the target (Cursor's conflict fix, or the controller's own branch update) brings in the
-        # target's commits, which were never part of a Cursor run, so only commits the target lacks are checked.
+        # The commits pushed to the lane branch between BASE and HEAD that are not on the target branch. A merge of
+        # the target brings in the target's commits, which were never part of a Cursor run, so those are left out;
+        # the merge commit itself can change code, so it needs the request ID like any other. The controller never
+        # updates a tag lane's branch itself: it asks Cursor to merge, under a request ID.
         if not head or head == base:
             return []
         since = self.tag_compare(agent, entry, base, head, True)
         unmerged = {c["sha"] for c in self.tag_compare(agent, entry, self.base, head, False)}
-        return [c for c in since if c["sha"] in unmerged and len(c.get("parents") or []) < 2]
+        return [c for c in since if c["sha"] in unmerged]
 
     def tag_commits(self, agent, entry, head):
         # Every commit Cursor pushed since this run's tag, sorted by the request IDs it carries.
@@ -1085,9 +1090,9 @@ class ActionsRemote(Remote):
                    for sha in re.findall(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{40}(?![0-9A-Fa-f])", line)}
         return mine, other, [c for c in missing if c["sha"] not in covered]
 
-    def tag_unvalidated(self, agent, entry):
+    def tag_unvalidated(self, agent, entry, head=None):
         # Commits pushed to the lane branch after the run was published, which no request ID check has seen.
-        head = self.branch_head(agent["branch"])
+        head = head or self.branch_head(agent["branch"])
         published = entry["published"].get("head")
         if not published or head == published:
             return []
@@ -1819,6 +1824,12 @@ class Controller:
                     "requirements, tests and debt entries. You may edit shared files solely to reconcile this integration. "
                     "Run complete applicable tests, refresh the ORIGINAL PR body with current revision/results, commit and push. "
                     "Do not force-push, merge the PR, weaken checks or discard another domain's work.", repair=False)
+            elif self.tag_lane(record):
+                # GitHub's branch update makes a merge commit no request ID can be put on, so a tag lane's agent
+                # merges the target itself, under the request ID of the follow-up that asks it to.
+                self.followup(task, record, snapshot, "behind:" + head + ":" + main,
+                    "Merge origin/" + self.base + " into your existing PR branch with a merge commit. Run complete "
+                    "applicable tests, commit and push. Do not force-push, rebase, merge the PR or weaken checks.", repair=False)
             elif record.get("updated_for") != [head, main]:
                 if not self.dry:
                     record["updated_for"] = [head, main]
