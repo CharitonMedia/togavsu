@@ -3868,6 +3868,9 @@ class FakeTagRemote(build_controller.ActionsRemote):
             return self.comments[-1]
         if path.startswith("issues/41/comments?"):
             return list(self.comments) if "page=1" in path else []
+        if path.startswith("issues/comments/") and method == "DELETE":
+            self.comments = [c for c in self.comments if str(c["id"]) != path.rsplit("/", 1)[1]]
+            return {}
         if path.startswith("issues/comments/") and method == "GET":
             found = next((c for c in self.comments if str(c["id"]) == path.rsplit("/", 1)[1]), None)
             if not found:
@@ -4178,6 +4181,19 @@ class TagLaneTests(unittest.TestCase):
         self.assertTrue(refused.exception.halt)
         self.assertIn("no request ID check covered", str(refused.exception))
         self.assertFalse([c for c in self.remote.comments if c["body"].startswith("@cursor")])
+
+    def test_a_fresh_summary_waits_for_a_final_push_before_publishing(self):
+        self.launch()
+        ack = self.seen_ack()
+        self.remote.push("Part one\n\nRequest ID: " + self.rid())
+        fresh = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.finish(ack, at=fresh)  # Summary up between pushes.
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][0])
+        self.remote.push("Part two\n\nRequest ID: " + self.rid())
+        ack["updated_at"] = "2026-12-14T00:50:00Z"  # Fifteen minutes on.
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][0]["published"]["head"], self.remote.refs["cursor/togavsu-one-12345678"])
 
     def test_follow_up_links_the_assignment_tag_it_points_to(self):
         self.finished_run()
@@ -4533,7 +4549,13 @@ class TagLaneTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             controller.rehome("one", "integration lead")  # Merged work is never retired.
         self.remote.pulls[0].update(merged=False)
+        working = self.remote.bot("Taking a look!")
+        with self.assertRaises(ValueError) as live:
+            controller.rehome("one", "integration lead")  # Closing the pull request does not stop Cursor.
+        self.assertIn("still says it is taking a look", str(live.exception))
+        self.remote.comments.remove(working)
         controller.rehome("one", "integration lead")
+        self.assertFalse([c for c in self.remote.comments if c["body"].startswith("@cursor")])  # Its open tag is gone.
         self.assertNotIn("one", controller.tasks)
         lane = self.remote.load()[LANE_AGENT]
         self.assertEqual((lane["retired"]["operator"], lane["retired"]["pr"]), ("integration lead", 41))

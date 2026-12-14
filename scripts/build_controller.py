@@ -1288,6 +1288,10 @@ class ActionsRemote(Remote):
                     entry["published"] = {"head": head, "time": now(), "no_commits": True}
                 else:
                     status = "RUNNING"
+            elif (parse_time(updated) or clock) >= clock - LANE_DISPATCH_GRACE and pull.get("state") == "open":
+                # Cursor can post its summary between pushes, so every credited commit can still be a partial head.
+                # The run settles only once its summary is 15 minutes old; a push after that stops the lane.
+                status = "RUNNING"
             else:
                 if pull.get("draft") and pull.get("state") == "open":
                     self.graphql("mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})"
@@ -1684,10 +1688,25 @@ class Controller:
             raise ValueError("Pull request #" + str(number) + " is not on lane branch " + lane["branch"])
         if pull.get("state") != "closed" or pull.get("merged") or pull.get("merged_at"):
             raise ValueError("Close pull request #" + str(number) + " without merging before retiring its lane")
+        # Closing a pull request does not stop Cursor: retire only when nothing on it can still run or start one.
+        comments = self.remote.tag_comments(number)
+        if any(c["user"]["login"] == TAG_BOT and TAG_WORKING in (c.get("body") or "") for c in comments):
+            raise ValueError("Cursor still says it is taking a look on pull request #" + str(number)
+                             + "; retire the lane once it finishes")
+        open_runs = {r["id"] for r in lane["runs"] if not r.get("published")}
+        marks = [m for rid in open_runs for m in ("<!-- togavsu-lane-run: " + rid + " -->", TAG_REREQUEST_MARK.format(id=rid))]
+        tags = [c for c in comments if c["user"]["login"] == TAG_AUTHOR and any(m in (c.get("body") or "") for m in marks)]
         if self.dry:
-            print("WOULD retire " + task + " lane " + lane["branch"] + " (pull request #" + str(number) + " closed)",
-                  flush=True)
+            print("WOULD retire " + task + " lane " + lane["branch"] + " (pull request #" + str(number) + " closed, "
+                  + str(len(tags)) + " open tag(s) deleted)", flush=True)
             return
+        for tag in tags:  # An open tag deleted can't start a late Cursor run on the retired branch.
+            try:
+                self.remote.gh("issues/comments/" + str(tag["id"]), "DELETE")
+            except RuntimeError as error:
+                if "HTTP 404" not in str(error):
+                    raise ValueError("Could not delete tag " + str(tag["id"]) + " on pull request #" + str(number)
+                                     + "; the lane stays: " + str(error)[-200:]) from error
         lane["retired"] = {"time": now(), "operator": operator, "pr": number}
         self.remote.store(registry)
         self.state.setdefault("retired_records", {}).setdefault(task, []).append(
