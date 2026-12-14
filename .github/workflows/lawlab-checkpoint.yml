@@ -22,6 +22,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      statuses: read
     outputs:
       snapshot: ${{ steps.admit.outputs.snapshot }}
     steps:
@@ -44,6 +45,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      statuses: read
     env:
       PR_NUMBER: ${{ inputs.pr }}
     steps:

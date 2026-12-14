@@ -303,6 +303,15 @@ class LawLabTests(unittest.TestCase):
         self.assertIn("group: togavsu-lawlab-review", integration)
         self.assertIn("lawlab-checkpoint.py admit", integration)
 
+    def test_commit_status_permissions_follow_the_journal_access(self):
+        integration = (ROOT / ".github/workflows/lawlab-checkpoint.yml").read_text(encoding="utf-8")
+        admit, review_and_publish = integration.split("\n  review:\n")
+        review, publish = review_and_publish.split("\n  publish:\n")
+        for job in (admit, review):
+            self.assertIn("\n      statuses: read\n", job)
+            self.assertNotIn("\n      statuses: write\n", job)
+        self.assertIn("\n      statuses: write\n", publish)
+
 
 if __name__ == "__main__":
     unittest.main()
