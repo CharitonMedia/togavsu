@@ -986,11 +986,25 @@ class ActionsRemote(Remote):
                                   + " was published; inspect pull request #" + str(agent.get("pr")) + ", close it, then "
                                   "retire the lane with --rehome", halt=True)
         lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
-        # Only when an earlier tag is on the pull request: a refused or unsent first tag means the retry carries it all.
-        delivered = any(r.get("comment_id") for r in agent["runs"])
-        if split and lead.startswith("Your original assignment follows") and delivered:
-            prompt = ("Your assignment is in the controller's first @cursor comment on this pull request. "
-                      "The controller's new instruction for it follows.\n\n" + instruction)
+        full = not (split and lead.startswith("Your original assignment follows"))
+        if not full:
+            # Only when the tag that carried the whole assignment is still on the pull request: a refused, unsent or
+            # deleted one means this tag carries it all again. Older runs did not mark it, so the first sent counts.
+            carrier = next((r for r in agent["runs"] if r.get("comment_id") and r.get("full")), None) \
+                or next((r for r in agent["runs"] if r.get("comment_id") and "full" not in r), None)
+            assignment = None
+            if carrier:
+                try:  # Checked before any run is recorded or posted, so a failure here sends nothing.
+                    assignment = self.gh("issues/comments/" + str(carrier["comment_id"]))
+                except RuntimeError as error:
+                    if "HTTP 404" not in str(error):
+                        raise DispatchRefused("Could not read the assignment tag on pull request #" + str(agent.get("pr"))
+                                              + ", nothing was sent: " + str(error)[-200:]) from error
+            if assignment and assignment.get("html_url"):
+                prompt = ("Your assignment is in the controller's @cursor comment at " + assignment["html_url"]
+                          + ". The controller's new instruction for it follows.\n\n" + instruction)
+            else:
+                full = True
         text = (TAG_PREFIX.format(id=run_id, branch=agent["branch"]) + prompt + TAG_ID_RULE.format(id=run_id)
                 + "\n\n<!-- togavsu-lane-run: " + run_id + " -->")
         if len(text) > TAG_COMMENT_LIMIT:
@@ -998,7 +1012,7 @@ class ActionsRemote(Remote):
             raise DispatchRefused("Cursor tag exceeds GitHub's comment limit, nothing was sent; shorten the "
                                   "instruction", halt=True)
         # Persist before the non-idempotent POSTs: a lost response leaves a findable run ID and marker.
-        agent["runs"].append({"id": run_id, "dispatched_at": now(), "state": "dispatching"})
+        agent["runs"].append({"id": run_id, "dispatched_at": now(), "state": "dispatching", "full": full})
         self.store(registry)
         try:
             if not agent.get("pr"):
@@ -1163,6 +1177,12 @@ class ActionsRemote(Remote):
         # A finish is Cursor's acknowledgement edited past "Taking a look". Only an acknowledgement the controller
         # saw is this run's: any other edited Cursor comment, such as a Bugbot summary, may be anyone's.
         bare = [c for c in fresh if c["id"] in acks and TAG_WORKING not in body(c) and not ids(c)]
+        if not done and not bare and not acks and not rereq and agent.get("pr") and not self.dry:
+            # Cursor edited its acknowledgement before any tick saw it. An ID-less Cursor reply to this tag counts
+            # as this run's finish only when commits on the branch carry this run's ID, which no other run can push.
+            unseen = [c for c in window if TAG_WORKING not in body(c) and not ids(c)]
+            if unseen and self.tag_commits(agent, entry, self.branch_head(agent["branch"]))[0]:
+                bare = unseen[-1:]
         posted = entry.get("comment_id") or entry.get("tag_posted")
         late = (parse_time(entry["dispatched_at"]) or clock) < clock - LANE_DISPATCH_GRACE
         if done:

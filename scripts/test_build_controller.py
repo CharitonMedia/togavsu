@@ -3868,6 +3868,11 @@ class FakeTagRemote(build_controller.ActionsRemote):
             return self.comments[-1]
         if path.startswith("issues/41/comments?"):
             return list(self.comments) if "page=1" in path else []
+        if path.startswith("issues/comments/") and method == "GET":
+            found = next((c for c in self.comments if str(c["id"]) == path.rsplit("/", 1)[1]), None)
+            if not found:
+                raise RuntimeError("gh: Not Found (HTTP 404)")
+            return dict(found, html_url="https://github.com/CharitonMedia/togavsu/pull/41#issuecomment-" + str(found["id"]))
         raise AssertionError("unexpected gh call " + method + " " + path)
 
     def graphql(self, query, variables):
@@ -3984,6 +3989,14 @@ class TagLaneTests(unittest.TestCase):
         self.remote.agent(self.record)
         self.assertEqual(len(self.remote.comments), comments)  # Could be any Cursor comment: no guess.
         self.assertNotIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
+
+    def test_unseen_finish_without_the_id_is_re_requested_when_commits_carry_the_id(self):
+        self.launch()
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(self.remote.bot("Taking a look!"), "Done.", rid=False)  # Edited before any tick saw it.
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
+        self.assertIn("does not carry this request's ID", self.remote.comments[-1]["body"])
 
     def finished_run(self):
         # The first tag answered, its commit pushed and its summary up: published.
@@ -4122,6 +4135,21 @@ class TagLaneTests(unittest.TestCase):
         self.assertEqual(len(self.remote.pulls), 1)  # Same pull request, no second branch.
         self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
         self.assertEqual(self.remote.agent(self.record)["run_id"], run_id)
+
+    def test_follow_up_links_the_assignment_tag_it_points_to(self):
+        self.finished_run()
+        first = self.remote.comments[0]["id"]
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.assertIn("#issuecomment-" + str(first), self.remote.comments[-1]["body"])
+
+    def test_follow_up_resends_the_assignment_when_its_tag_was_deleted(self):
+        self.finished_run()
+        self.remote.comments.pop(0)  # The tag that carried the assignment is gone.
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        tag = self.remote.comments[-1]["body"]
+        self.assertIn("Implement Togavsu assignment one.", tag)
+        self.assertIn("Fix the failing test.", tag)
+        self.assertTrue(self.remote.load()[LANE_AGENT]["runs"][-1]["full"])
 
     def test_lost_comment_response_is_found_by_its_marker(self):
         self.remote.comment_error = "gh: connection reset"
