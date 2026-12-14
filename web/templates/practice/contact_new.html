@@ -3,10 +3,71 @@
   <a href="/practice/contacts/new"{{if not $org}} aria-current="page"{{end}}>Person</a>
   <a href="/practice/contacts/new?kind=organization"{{if $org}} aria-current="page"{{end}}>Organization</a>
 </nav>
+{{if $s.CanCapture}}
+<section class="card contact-capture" id="contact-capture">
+  <h2>Fill from a signature or card</h2>
+  <p>Paste a signature or email, or drop a business card, screenshot, vCard, PDF, or document. You review every field before anything is saved. Cancel discards it. You can always type the contact instead.</p>
+  {{if $s.Capture}}{{if $s.Capture.Error}}<p class="error" role="alert">{{$s.Capture.Error}}</p>{{end}}{{if $s.Capture.Notice}}<p class="notice" role="status">{{$s.Capture.Notice}}</p>{{end}}{{end}}
+  <form id="contact-capture-form" method="post" action="/practice/contacts/capture" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="kind" value="{{$s.Kind}}">
+    <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
+    <div class="contact-capture-drop" id="contact-capture-drop" tabindex="0">
+      <label for="contact-capture-text">Paste a signature or email</label>
+      <textarea id="contact-capture-text" name="text" autocomplete="off"></textarea>
+      <label for="contact-capture-file">Or choose a file</label>
+      <input id="contact-capture-file" name="file" type="file" accept=".txt,.text,.md,.html,.htm,.vcf,.vcard,.eml,.pdf,.png,.jpg,.jpeg,.gif,.webp,.tif,.tiff,.heic,.doc,.docx,.odt,.rtf,.csv,.xlsx,.xls,text/plain,text/html,text/vcard,message/rfc822,application/pdf,image/*">
+      <label for="contact-capture-file-id">Or a filed document's id</label>
+      <input id="contact-capture-file-id" name="file_id" autocomplete="off">
+    </div>
+    <button type="submit" class="primary">Read and review</button>
+  </form>
+  <div id="contact-capture-result">
+    {{if $s.Capture}}{{if $s.Capture.Candidates}}
+    <p>Nothing is saved until you create or update a contact.</p>
+    <div class="contact-capture-candidates">
+      {{range $i, $c := $s.Capture.Candidates}}
+      <article>
+        <h3>{{$c.Label}}</h3>
+        {{if $c.Snippet}}<p>{{$c.Snippet}}</p>{{end}}
+        {{if $c.Uncertain}}<p>Check these fields. Anything that wasn't in the material was left blank.</p>{{end}}
+        {{range $c.Unmapped}}<p>{{.}}</p>{{end}}
+        {{if eq $i 0}}<p>These values are in the form.</p>{{else}}
+        <form method="post" action="/practice/contacts/capture">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
+          <input type="hidden" name="capture_select" value="1">
+          <input type="hidden" name="selected" value="{{$i}}">
+          <input type="hidden" name="candidates_json" value="{{$s.Capture.Payload}}">
+          <button type="submit">Use {{$c.Label}}</button>
+        </form>
+        {{end}}
+      </article>
+      {{end}}
+    </div>
+    {{range $s.Capture.Duplicates}}
+    <article class="contact-capture-duplicate">
+      <p>This may be <a href="/practice/contacts/{{.ID}}">{{.Name}}</a> ({{.Why}}). That contact was not changed.</p>
+      <form method="post" action="/practice/contacts/{{.ID}}/from-capture">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input type="hidden" name="idempotency_key" value="{{.Key}}">
+        {{range $k, $vals := $f}}{{if and (ne $k "idempotency_key") (ne $k "csrf") (ne $k "matter") (ne $k "role") (ne $k "ssn_ein")}}<input type="hidden" name="{{$k}}" value="{{index $vals 0}}">{{end}}{{end}}
+        <button type="submit">Update {{.Name}}</button>
+      </form>
+    </article>
+    {{end}}
+    {{if $s.Capture.Duplicates}}<p>Creating a contact below saves a new one. It does not change the contacts listed here.</p>{{end}}
+    {{end}}{{end}}
+  </div>
+  <p id="contact-capture-status" role="status" aria-live="polite"></p>
+</section>
+{{end}}
 <div class="contact-form-layout">
 <form class="card contact-form" method="post" action="/practice/contacts">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <input type="hidden" name="kind" value="{{$s.Kind}}">
+  <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
+  <input type="hidden" name="source" value="{{$f.Get "source"}}">
 
   <fieldset id="contact-new-identity">
     <legend><span class="step">1</span> Identity</legend>
@@ -96,6 +157,7 @@
     <p>(660) 555-0100 and 660-555-0100 save as the same number. Start a number outside the US with +, and leave off any extension.</p>
     <p>Gender, marital status, employer, and other details the firm tracks are custom fields. An admin sets which ones show here.</p>
     <p>You can change any of this later on the contact page.</p>
+    <p>Pasting a signature or dropping a file only fills this form. It is not saved until you create or update a contact.</p>
   </section>
   <section class="card">
     <h2>Sensitive fields</h2>

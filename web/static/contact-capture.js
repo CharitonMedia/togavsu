@@ -1,0 +1,223 @@
+// Fills the new contact form from a paste or drop. Nothing is saved here.
+(function () {
+  var form = document.getElementById("contact-capture-form");
+  var main = document.querySelector("form.contact-form");
+  if (!form || !main) return;
+  var drop = document.getElementById("contact-capture-drop");
+  var text = document.getElementById("contact-capture-text");
+  var fileInput = document.getElementById("contact-capture-file");
+  var status = document.getElementById("contact-capture-status");
+  var result = document.getElementById("contact-capture-result");
+  var section = document.getElementById("contact-capture");
+
+  function say(message) {
+    if (status) status.textContent = message || "";
+  }
+
+  function field(root, name) {
+    return root.querySelector('[name="' + name + '"]');
+  }
+
+  function csrf() {
+    var el = field(form, "csrf");
+    return el ? el.value : "";
+  }
+
+  function idem() {
+    var el = field(form, "idempotency_key");
+    return el ? el.value : "";
+  }
+
+  function add(target, name, value) {
+    var input = document.createElement("input");
+    input.type = "hidden";
+    input.name = name;
+    input.value = value == null ? "" : String(value);
+    target.appendChild(input);
+  }
+
+  function fill(fields) {
+    if (!fields) return;
+    Object.keys(fields).forEach(function (name) {
+      if (!/^[a-z0-9_]+$/i.test(name) || name === "ssn_ein") return;
+      var el = field(main, name);
+      if (!el || el.type === "password" || el.type === "file") return;
+      el.value = fields[name];
+    });
+  }
+
+  function postSelect(data, index) {
+    var f = document.createElement("form");
+    f.method = "post";
+    f.action = form.action;
+    add(f, "csrf", csrf());
+    add(f, "idempotency_key", idem());
+    add(f, "capture_select", "1");
+    add(f, "selected", String(index));
+    add(f, "candidates_json", JSON.stringify(data.candidates || []));
+    document.body.appendChild(f);
+    f.submit();
+  }
+
+  function updateContact(dup) {
+    var f = document.createElement("form");
+    f.method = "post";
+    f.action = dup.update_path;
+    add(f, "csrf", csrf());
+    add(f, "idempotency_key", dup.key || "");
+    main.querySelectorAll("input, select, textarea").forEach(function (el) {
+      if (!el.name || el.type === "file" || el.type === "password" || el.name === "csrf" || el.name === "idempotency_key" || el.name === "matter" || el.name === "role") return;
+      add(f, el.name, el.value);
+    });
+    document.body.appendChild(f);
+    f.submit();
+  }
+
+  function render(data) {
+    if (!result) return;
+    result.textContent = "";
+    var note = document.createElement("p");
+    note.textContent = "Nothing is saved until you create or update a contact.";
+    result.appendChild(note);
+    (data.candidates || []).forEach(function (cand, index) {
+      var article = document.createElement("article");
+      var title = document.createElement("h3");
+      title.textContent = cand.label || "Contact";
+      article.appendChild(title);
+      if (cand.snippet) {
+        var snip = document.createElement("p");
+        snip.textContent = cand.snippet;
+        article.appendChild(snip);
+      }
+      if (cand.uncertain) {
+        var check = document.createElement("p");
+        check.textContent = "Check these fields. Anything that wasn't in the material was left blank.";
+        article.appendChild(check);
+      }
+      (cand.unmapped || []).forEach(function (line) {
+        var p = document.createElement("p");
+        p.textContent = line;
+        article.appendChild(p);
+      });
+      if (index === 0) {
+        var here = document.createElement("p");
+        here.textContent = "These values are in the form.";
+        article.appendChild(here);
+      } else {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Use " + (cand.label || "this contact");
+        button.addEventListener("click", function () {
+          var kind = field(main, "kind");
+          if (kind && cand.kind && cand.kind !== kind.value) {
+            postSelect(data, index);
+            return;
+          }
+          fill(cand.fields);
+          say("These values are in the form. Nothing is saved yet.");
+        });
+        article.appendChild(button);
+      }
+      result.appendChild(article);
+    });
+    (data.duplicates || []).forEach(function (dup) {
+      var article = document.createElement("article");
+      var p = document.createElement("p");
+      p.appendChild(document.createTextNode("This may be "));
+      var link = document.createElement("a");
+      link.href = dup.href || "#";
+      link.textContent = dup.name || "a contact";
+      p.appendChild(link);
+      p.appendChild(document.createTextNode(" (" + (dup.why || "a possible match") + "). That contact was not changed."));
+      article.appendChild(p);
+      var button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Update " + (dup.name || "this contact");
+      button.addEventListener("click", function () { updateContact(dup); });
+      article.appendChild(button);
+      result.appendChild(article);
+    });
+    if ((data.duplicates || []).length) {
+      var aside = document.createElement("p");
+      aside.textContent = "Creating a contact below saves a new one. It does not change the contacts listed here.";
+      result.appendChild(aside);
+    }
+  }
+
+  function apply(data) {
+    if (!data || typeof data !== "object") {
+      say("That couldn't be read. Enter the contact by hand.");
+      return;
+    }
+    say(data.notice || data.error || "");
+    var cands = data.candidates || [];
+    if (!cands.length) return;
+    var kind = field(main, "kind");
+    if (kind && cands[0].kind && cands[0].kind !== kind.value) {
+      postSelect(data, 0);
+      return;
+    }
+    fill(cands[0].fields);
+    render(data);
+  }
+
+  function send(body) {
+    if (!window.fetch) {
+      form.submit();
+      return;
+    }
+    say("Reading…");
+    if (section) section.setAttribute("aria-busy", "true");
+    fetch(form.action, {
+      method: "POST",
+      body: body,
+      headers: { Accept: "application/json" },
+      credentials: "same-origin"
+    }).then(function (res) {
+      return res.json().then(function (data) { return data; }, function () { return null; });
+    }).then(function (data) {
+      if (section) section.removeAttribute("aria-busy");
+      apply(data);
+    }).catch(function () {
+      if (section) section.removeAttribute("aria-busy");
+      say("That couldn't be read. Enter the contact by hand.");
+    });
+  }
+
+  form.addEventListener("submit", function (ev) {
+    if (!window.fetch || !window.FormData) return;
+    ev.preventDefault();
+    send(new FormData(form));
+  });
+
+  if (text) {
+    text.addEventListener("paste", function () {
+      setTimeout(function () {
+        if (text.value.trim()) send(new FormData(form));
+      }, 0);
+    });
+  }
+
+  function sendFile(file) {
+    if (!file) return;
+    var body = new FormData(form);
+    body.set("file", file, file.name || "dropped");
+    send(body);
+  }
+
+  if (drop) {
+    drop.addEventListener("dragover", function (ev) { ev.preventDefault(); });
+    drop.addEventListener("drop", function (ev) {
+      ev.preventDefault();
+      var files = ev.dataTransfer && ev.dataTransfer.files;
+      if (files && files[0]) sendFile(files[0]);
+    });
+    drop.addEventListener("keydown", function (ev) {
+      if (ev.target !== drop) return;
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        if (fileInput) fileInput.click();
+      }
+    });
+  }
+})();

@@ -45,6 +45,20 @@ type NewContact struct {
 func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in NewContact) (_ domain.Contact, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
+	// The form's idempotency key covers the contact and its phones, email and address.
+	// CreateContact would claim the same key for the contact row alone, and a second
+	// submit would then add those rows again.
+	key := in.Contact.IdempotencyKey
+	in.Contact.IdempotencyKey = ""
+	var replay domain.Contact
+	hit, hold, err := s.idemBegin(ctx, p, key, "create_contact_form", "", in, &replay)
+	if err != nil {
+		return domain.Contact{}, err
+	}
+	defer hold.abort()
+	if hit {
+		return replay, nil
+	}
 	// Check every part before the contact exists, so a refused value leaves nothing
 	// behind even where the store has no transaction to roll back.
 	var phones []NewPhone
@@ -105,6 +119,9 @@ func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in 
 		if _, err := s.AddParty(ctx, p, in.MatterID, PartyInput{ContactID: row.ID, Role: in.Role}); err != nil {
 			return domain.Contact{}, err
 		}
+	}
+	if err := hold.finish(ctx, row); err != nil {
+		return domain.Contact{}, err
 	}
 	return row, nil
 }

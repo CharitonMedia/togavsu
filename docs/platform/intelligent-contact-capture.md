@@ -26,3 +26,30 @@ Start with internal/practice/contacts.go, contact_page.go, web/templates/practic
 
 ## Measurement and scope
 Compare elapsed time and corrections against manual entry using a synthetic fixture set. Record extraction accuracy per field and duplicate detection outcomes. No automatic contact creation, background inbox scanning for contacts, new CRM, or independent OCR service in this PR.
+
+## Behavior
+
+The new contact form (`/practice/contacts/new`) keeps manual entry. **Read and review** fills that form and does not create a contact. **Cancel** leaves the page without saving. A capture is not a matter file and is not written to the audit log. Create and update use the existing contact, phone, email, and address paths, including their validation and audit entries.
+
+Supported input:
+
+- Pasted text, including an email signature.
+- vCard (`.vcf`).
+- An email file (`.eml`) or a pasted message. The sender and the signature are read. Recipients are not. Links are not opened.
+- Plain text, HTML, and Markdown.
+- PDF. A text layer is used when it has real words. Otherwise the page image is read on the server, then by the firm's configured OCR route if that reading finds nothing. Only the first 20 pages are read.
+- Word (`.docx`, `.odt`, and `.doc` or `.rtf` when the document converter is installed). A `.docx` or `.odt` without the converter is read from the document's own text.
+- Spreadsheets (`.csv`, `.xlsx`, `.xls`), the first 200 rows.
+- Images (a card or a screenshot). They are read on the server first. The firm's photo route is used only when that finds nothing and a provider is configured.
+
+A filed document is read from its Markdown copy, and only when this person can read the file. A walled or missing document is not distinguished in the message. No second copy of the bytes is made.
+
+The contact form stores a name, email, two phones, and an address. A job title, website, or organization is stored only when a contact custom field is labeled Title, Job title, Position, Website, URL, Employer, Organization, Company, or Firm. Otherwise the review names the value and leaves it off the form. An SSN or EIN in the material is ignored. Extra emails and phones are named so they can be added after saving.
+
+People and organizations in one paste are listed. Choosing one fills the form. Unclear values stay blank and editable. Values proposed by the firm's AI are kept only when those words appear in the material.
+
+Duplicates match a contact this person can see on normalized email, phone, or full name. A contact that exists only on a walled matter is omitted for someone outside the wall. Nothing is merged or overwritten until **Update**. Update writes only the non-blank reviewed fields and does not add an email, phone, or address that is already current.
+
+The largest capture is `files.max_upload_bytes` or 20 MB, whichever is smaller. A larger, empty, damaged, or password-protected file is refused and the form stays usable. When no AI provider is configured, or the provider does not answer, direct reading still fills the form. Text that tries to instruct a program is not sent to a model and is not obeyed. Temporary upload files from the request are removed when the request ends. The raw material is not written into the page, the audit log, or an error message.
+
+The synthetic fixture set is in `internal/practice/capture_test.go` (`TestCaptureFixtures`). A signature, vCard, email, and the text of a card, screenshot, and PDF each fill the supported fields. Duplicate detection is covered there and in the HTTP tests.

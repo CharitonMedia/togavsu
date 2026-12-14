@@ -42,6 +42,10 @@ type ContactScreen struct {
 	// Fields are the custom fields the firm defined for contacts, which the new contact
 	// form draws in its identity section. The contact page draws them from the page's ContactFields.
 	Fields []ShownField
+	// CanCapture is true when this person may create contacts, so the paste and drop
+	// tool is on the form. Capture is the review of one read, when there is one.
+	CanCapture bool
+	Capture    *CaptureView
 }
 
 // Listed reports whether value is one of the choices, so a select can keep a stored
@@ -101,12 +105,21 @@ func (h *Handler) newContactPage(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("kind") == KindOrganization {
 		kind = KindOrganization
 	}
-	h.renderNewContact(w, r, p, kind, url.Values{}, "", http.StatusOK)
+	h.renderNewContact(w, r, p, kind, url.Values{}, "", http.StatusOK, nil)
 }
 
-func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p domain.Principal, kind string, form url.Values, msg string, status int) {
+func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p domain.Principal, kind string, form url.Values, msg string, status int, capture *CaptureView) {
 	ctx := r.Context()
-	screen := ContactScreen{Kind: kind, Form: form, CanSetID: h.Svc.CanSetIdentifier(ctx, p)}
+	if form == nil {
+		form = url.Values{}
+	}
+	if form.Get("idempotency_key") == "" {
+		form = copyForm(form)
+		if id, err := domain.NewID(); err == nil {
+			form.Set("idempotency_key", string(id))
+		}
+	}
+	screen := ContactScreen{Kind: kind, Form: form, CanSetID: h.Svc.CanSetIdentifier(ctx, p), CanCapture: h.Svc.CanWriteContact(ctx, p), Capture: capture}
 	choices(&screen)
 	screen.Fields = h.Svc.NewContactFields(ctx, p)
 	for i := range screen.Fields {
@@ -118,7 +131,11 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 	if kind == KindOrganization {
 		title = "New organization"
 	}
-	h.render(w, r, "contact_new.html", page{Title: title, CSRF: h.csrf(w, r), ContactScreen: screen, Error: msg, Status: status})
+	var scripts []string
+	if screen.CanCapture {
+		scripts = []string{"/ui/static/contact-capture.js"}
+	}
+	h.renderFramed(w, r, "contact_new.html", page{Title: title, CSRF: h.csrf(w, r), ContactScreen: screen, Error: msg, Status: status}, scripts, false)
 }
 
 // createContactPost stores the new contact form. A form the service refuses draws again
@@ -133,12 +150,7 @@ func (h *Handler) createContactPost(w http.ResponseWriter, r *http.Request) {
 	if kind == "" {
 		kind = KindPerson
 	}
-	in := NewContact{Contact: contactInput(kind, f), Email: f.Get("email"), Address: addressInput(f)}
-	in.Contact.Custom = customInputs(f, true)
-	primary := f.Get("primary_phone")
-	for _, n := range []string{"1", "2"} {
-		in.Phones = append(in.Phones, NewPhone{Phone: f.Get("phone_" + n), Label: f.Get("phone_" + n + "_label"), Primary: primary == n || primary == "" && n == "1"})
-	}
+	in := postedContact(f)
 	if strings.TrimSpace(f.Get("matter")) != "" {
 		var err error
 		if in.MatterID, err = h.Svc.MatchMatter(r.Context(), p, f.Get("matter")); err != nil {
@@ -167,7 +179,37 @@ func (h *Handler) newContactFailed(w http.ResponseWriter, r *http.Request, p dom
 			keep[k] = v
 		}
 	}
-	h.renderNewContact(w, r, p, kind, keep, msg, http.StatusUnprocessableEntity)
+	h.renderNewContact(w, r, p, kind, keep, msg, http.StatusUnprocessableEntity, nil)
+}
+
+// postedContact reads the new-contact form. A blank idempotency key is ignored.
+// source is kept only for a capture review, so a typed form is not labeled as one.
+func postedContact(f url.Values) NewContact {
+	kind := strings.TrimSpace(f.Get("kind"))
+	if kind == "" {
+		kind = KindPerson
+	}
+	in := NewContact{Contact: contactInput(kind, f), Email: f.Get("email"), Address: addressInput(f)}
+	in.Contact.Custom = customInputs(f, true)
+	if f.Get("source") == "capture" {
+		in.Contact.Source = "capture"
+	}
+	if key := strings.TrimSpace(f.Get("idempotency_key")); key != "" && len(key) <= 200 {
+		in.Contact.IdempotencyKey = key
+	}
+	primary := f.Get("primary_phone")
+	for _, n := range []string{"1", "2"} {
+		in.Phones = append(in.Phones, NewPhone{Phone: f.Get("phone_" + n), Label: f.Get("phone_" + n + "_label"), Primary: primary == n || (primary == "" && n == "1")})
+	}
+	return in
+}
+
+func copyForm(f url.Values) url.Values {
+	out := make(url.Values, len(f))
+	for k, v := range f {
+		out[k] = append([]string(nil), v...)
+	}
+	return out
 }
 
 // validationMessage is the message of a refused value, for a form to show.

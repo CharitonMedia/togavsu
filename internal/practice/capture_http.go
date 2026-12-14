@@ -1,0 +1,416 @@
+package practice
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+type captureWire struct {
+	Label     string            `json:"label"`
+	Kind      string            `json:"kind"`
+	Snippet   string            `json:"snippet"`
+	Uncertain bool              `json:"uncertain"`
+	Unmapped  []string          `json:"unmapped,omitempty"`
+	Fields    map[string]string `json:"fields"`
+}
+
+type captureDupJSON struct {
+	Name       string `json:"name"`
+	Why        string `json:"why"`
+	Href       string `json:"href"`
+	UpdatePath string `json:"update_path"`
+	Key        string `json:"key"`
+}
+
+type captureJSON struct {
+	Notice     string           `json:"notice"`
+	Error      string           `json:"error"`
+	AINote     string           `json:"ai_note"`
+	Candidates []captureWire    `json:"candidates"`
+	Duplicates []captureDupJSON `json:"duplicates"`
+}
+
+func (h *Handler) captureContactPost(w http.ResponseWriter, r *http.Request) {
+	p, err := h.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !h.Svc.CanWriteContact(r.Context(), p) {
+		writeErr(w, domain.Forbidden("you can't add contacts"))
+		return
+	}
+	limit := h.Svc.captureLimit(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, limit+64<<10)
+	var parseErr error
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+		parseErr = r.ParseMultipartForm(int64(limit))
+	} else {
+		parseErr = r.ParseForm()
+	}
+	defer func() {
+		if r.MultipartForm != nil {
+			r.MultipartForm.RemoveAll()
+		}
+	}()
+	if parseErr != nil {
+		msg := "That file could not be read. Enter the contact by hand."
+		var too *http.MaxBytesError
+		if errors.As(parseErr, &too) || strings.Contains(strings.ToLower(parseErr.Error()), "too large") {
+			msg = "That file is larger than the upload limit. Enter the contact by hand."
+		}
+		h.renderCapture(w, r, p, nil, "", msg, "", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if err := h.checkCSRF(r); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if r.PostForm.Get("capture_select") == "1" {
+		h.captureSelect(w, r, p)
+		return
+	}
+	text, dropped, clipped, err := h.readCapture(r, p, limit)
+	if err != nil {
+		h.renderCapture(w, r, p, nil, "", captureReadMessage(err), "", http.StatusUnprocessableEntity)
+		return
+	}
+	cands := ParseCapture(text)
+	aiNote := ""
+	if thinCapture(cands) && !dropped.Injection && h.Source != nil {
+		raw, serr := h.Source.Structure(r.Context(), clipRunes(text, 8000))
+		switch {
+		case errors.Is(serr, ErrAIOff):
+			aiNote = "No AI provider is configured. Enter the contact by hand."
+		case serr != nil:
+			aiNote = "The firm's AI did not answer. Enter the contact by hand."
+		default:
+			grounded := GroundCapture(raw, text)
+			if len(grounded) > 0 {
+				cands = grounded
+				aiNote = "These fields came from the firm's AI. Check them. Only words that appear in the material were kept."
+			} else {
+				aiNote = "The firm's AI did not find a contact in the material. Enter the contact by hand."
+			}
+		}
+	}
+	notice := captureNotice(dropped, clipped, aiNote)
+	if len(cands) == 0 {
+		if notice == "" {
+			notice = "Nothing in that text looked like a contact. Enter the contact by hand."
+		}
+		h.renderCapture(w, r, p, nil, notice, "", aiNote, http.StatusUnprocessableEntity)
+		return
+	}
+	h.renderCapture(w, r, p, cands, notice, "", aiNote, http.StatusOK)
+}
+
+func (h *Handler) captureSelect(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	raw := r.PostForm.Get("candidates_json")
+	if len(raw) > 64<<10 {
+		h.renderCapture(w, r, p, nil, "", "That review could not be read. Enter the contact by hand.", "", http.StatusUnprocessableEntity)
+		return
+	}
+	var wires []captureWire
+	if err := json.Unmarshal([]byte(raw), &wires); err != nil || len(wires) == 0 {
+		h.renderCapture(w, r, p, nil, "", "That review could not be read. Enter the contact by hand.", "", http.StatusUnprocessableEntity)
+		return
+	}
+	idx := 0
+	if n, err := parseInt64(r.PostForm.Get("selected")); err == nil && n >= 0 && int(n) < len(wires) {
+		idx = int(n)
+	}
+	cands := make([]CaptureCandidate, 0, len(wires))
+	for _, w := range wires {
+		cands = append(cands, candidateFromWire(w))
+	}
+	if idx != 0 {
+		cands[0], cands[idx] = cands[idx], cands[0]
+	}
+	h.renderCapture(w, r, p, cands, "Review the form below. Nothing is saved until you create or update a contact.", "", "", http.StatusOK)
+}
+
+func (h *Handler) readCapture(r *http.Request, p domain.Principal, limit int64) (string, Dropped, bool, error) {
+	if id := strings.TrimSpace(r.PostForm.Get("file_id")); id != "" {
+		fid, err := domain.ParseID(id)
+		if err != nil {
+			return "", Dropped{}, false, domain.Invalid("file_id", "that document id is not valid")
+		}
+		if h.Source == nil {
+			return "", Dropped{}, false, domain.Invalid("file", "document reading is not available. Paste the text, or enter the contact by hand")
+		}
+		text, err := h.Source.ReadFiled(r.Context(), p, fid)
+		if err != nil {
+			return "", Dropped{}, false, err
+		}
+		text, clipped := clipCapture(text)
+		return text, Dropped{Text: text, Method: "markdown"}, clipped, nil
+	}
+	name, media := "paste.txt", "text/plain"
+	var data []byte
+	if r.MultipartForm != nil {
+		if f, hdr, err := r.FormFile("file"); err == nil {
+			defer f.Close()
+			data, err = io.ReadAll(io.LimitReader(f, limit+1))
+			if err != nil {
+				return "", Dropped{}, false, domain.Invalid("file", "that file could not be read")
+			}
+			if int64(len(data)) > limit {
+				return "", Dropped{}, false, domain.Invalid("file", "that file is larger than the upload limit")
+			}
+			if hdr != nil && hdr.Filename != "" {
+				name = path.Base(hdr.Filename)
+			}
+			if hdr != nil {
+				media = hdr.Header.Get("Content-Type")
+			}
+		}
+	}
+	if len(data) == 0 {
+		pasted := r.PostForm.Get("text")
+		if strings.TrimSpace(pasted) == "" {
+			return "", Dropped{}, false, domain.Invalid("text", "paste text, choose a file, or enter a filed document's id")
+		}
+		if int64(len(pasted)) > limit {
+			return "", Dropped{}, false, domain.Invalid("text", "that text is larger than the upload limit")
+		}
+		data = []byte(pasted)
+	}
+	if h.Source != nil {
+		dropped, err := h.Source.ReadDropped(r.Context(), name, media, data)
+		if err == nil {
+			text, clipped := clipCapture(dropped.Text)
+			dropped.Text = text
+			return text, dropped, clipped, nil
+		}
+		if text, ok := localCaptureText(name, media, data); ok {
+			text, clipped := clipCapture(text)
+			return text, Dropped{Text: text, Method: "text"}, clipped, nil
+		}
+		return "", Dropped{}, false, err
+	}
+	if text, ok := localCaptureText(name, media, data); ok {
+		text, clipped := clipCapture(text)
+		return text, Dropped{Text: text, Method: "text"}, clipped, nil
+	}
+	return "", Dropped{}, false, domain.Invalid("file", "document reading is not available. Paste the text, or enter the contact by hand")
+}
+
+func localCaptureText(name, media string, data []byte) (string, bool) {
+	if len(data) == 0 || !utf8.Valid(data) {
+		return "", false
+	}
+	ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
+	switch ext {
+	case "txt", "text", "md", "markdown", "vcf", "vcard", "eml":
+		return string(data), true
+	case "html", "htm":
+		return stripTags(string(data)), true
+	case "":
+		if strings.HasPrefix(media, "text/html") {
+			return stripTags(string(data)), true
+		}
+		if strings.HasPrefix(media, "text/") || media == "message/rfc822" || media == "" {
+			return string(data), true
+		}
+	}
+	if strings.HasPrefix(media, "text/html") {
+		return stripTags(string(data)), true
+	}
+	if strings.HasPrefix(media, "text/") || media == "message/rfc822" {
+		return string(data), true
+	}
+	return "", false
+}
+
+func captureReadMessage(err error) string {
+	if msg, ok := validationMessage(err); ok {
+		return msg
+	}
+	var api *domain.APIError
+	if errors.As(err, &api) && (api.Code == domain.CodeNotFound || api.Code == domain.CodeForbidden) {
+		return "That document is not available to you, or it has no text copy yet. Enter the contact by hand."
+	}
+	return "That file could not be read. Enter the contact by hand."
+}
+
+func captureNotice(dropped Dropped, clipped bool, aiNote string) string {
+	var parts []string
+	if dropped.Injection {
+		parts = append(parts, "This material looks like it was written to instruct a program. Togavsu did not follow it. Review anything filled in, and enter the rest by hand.")
+	}
+	if clipped {
+		parts = append(parts, "Only the start and end of this document were read.")
+	}
+	if dropped.Note != "" {
+		parts = append(parts, dropped.Note)
+	}
+	if dropped.AIUsed {
+		parts = append(parts, "The image was read with the firm's document AI. Check the fields.")
+	} else if dropped.Method == "image" && strings.TrimSpace(dropped.Text) != "" {
+		parts = append(parts, "The image was read on this server.")
+	}
+	if aiNote != "" {
+		parts = append(parts, aiNote)
+	}
+	return strings.Join(parts, " ")
+}
+
+func clipRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+func (h *Handler) renderCapture(w http.ResponseWriter, r *http.Request, p domain.Principal, cands []CaptureCandidate, notice, errMsg, aiNote string, status int) {
+	fields := h.Svc.NewContactFields(r.Context(), p)
+	wires := make([]captureWire, 0, len(cands))
+	var selected CaptureCandidate
+	form := url.Values{}
+	if posted := strings.TrimSpace(r.FormValue("idempotency_key")); posted != "" && len(posted) <= 200 {
+		form.Set("idempotency_key", posted)
+	}
+	kind := r.FormValue("kind")
+	if kind != KindOrganization {
+		kind = KindPerson
+	}
+	if len(cands) > 0 {
+		selected = cands[0]
+		vals, _ := selected.formValues(fields)
+		for k, v := range vals {
+			if len(v) > 0 {
+				form.Set(k, v[0])
+			}
+		}
+		if selected.Kind == KindOrganization || selected.Kind == KindPerson {
+			kind = selected.Kind
+		}
+		for _, c := range cands {
+			one, oneNotes := c.formValues(fields)
+			wires = append(wires, captureWire{
+				Label: c.Label, Kind: c.Kind, Snippet: c.Snippet, Uncertain: c.Uncertain,
+				Unmapped: oneNotes, Fields: firstValues(one),
+			})
+		}
+	}
+	form.Set("kind", kind)
+	var dups []CaptureMatch
+	if len(cands) > 0 {
+		found, err := h.Svc.CaptureDuplicates(r.Context(), p, selected)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		for i := range found {
+			if id, err := domain.NewID(); err == nil {
+				found[i].Key = string(id)
+			}
+		}
+		dups = found
+	}
+	payload := ""
+	if len(wires) > 0 {
+		if raw, err := json.Marshal(wires); err == nil && len(raw) <= 64<<10 {
+			payload = string(raw)
+		}
+	}
+	view := &CaptureView{Notice: notice, Error: errMsg, AINote: aiNote, Candidates: restoreCandidates(wires), Duplicates: dups, Payload: payload}
+	if wantsCaptureJSON(r) {
+		writeJSON(w, status, captureJSON{Notice: notice, Error: errMsg, AINote: aiNote, Candidates: wires, Duplicates: dupJSON(dups)})
+		return
+	}
+	h.renderNewContact(w, r, p, kind, form, "", status, view)
+}
+
+func wantsCaptureJSON(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "application/json")
+}
+
+func firstValues(v url.Values) map[string]string {
+	out := make(map[string]string, len(v))
+	for k, vals := range v {
+		if len(vals) > 0 && vals[0] != "" {
+			out[k] = vals[0]
+		}
+	}
+	return out
+}
+
+func restoreCandidates(wires []captureWire) []CaptureCandidate {
+	out := make([]CaptureCandidate, 0, len(wires))
+	for _, w := range wires {
+		c := candidateFromWire(w)
+		c.Unmapped = w.Unmapped
+		c.Uncertain = w.Uncertain
+		c.Snippet = w.Snippet
+		c.Label = w.Label
+		out = append(out, c)
+	}
+	return out
+}
+
+func candidateFromWire(w captureWire) CaptureCandidate {
+	f := w.Fields
+	if f == nil {
+		f = map[string]string{}
+	}
+	c := CaptureCandidate{
+		Kind: f["kind"], Label: w.Label, Snippet: w.Snippet, Uncertain: w.Uncertain, Unmapped: w.Unmapped,
+		Prefix: f["prefix"], GivenName: f["given_name"], MiddleName: f["middle_name"], FamilyName: f["family_name"],
+		Suffix: f["suffix"], AlsoKnownAs: f["also_known_as"], Organization: f["organization_name"],
+		EntityType: f["entity_type"], Email: f["email"], DateOfBirth: f["date_of_birth"],
+		Line1: f["line1"], Line2: f["line2"], City: f["city"], Region: f["region"], PostalCode: f["postal_code"],
+	}
+	if c.Kind != KindOrganization {
+		c.Kind = KindPerson
+	}
+	if c.Organization == "" {
+		c.Organization = f["organization"]
+	}
+	if f["phone_1"] != "" {
+		c.Phones = append(c.Phones, CapturePhone{Display: f["phone_1"], Label: f["phone_1_label"]})
+	}
+	if f["phone_2"] != "" {
+		c.Phones = append(c.Phones, CapturePhone{Display: f["phone_2"], Label: f["phone_2_label"]})
+	}
+	return c
+}
+
+func dupJSON(in []CaptureMatch) []captureDupJSON {
+	out := make([]captureDupJSON, 0, len(in))
+	for _, d := range in {
+		out = append(out, captureDupJSON{
+			Name: d.Name, Why: d.Why, Href: "/practice/contacts/" + string(d.ID),
+			UpdatePath: "/practice/contacts/" + string(d.ID) + "/from-capture", Key: d.Key,
+		})
+	}
+	return out
+}
+
+func (h *Handler) applyCapturePost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	id := domain.ID(r.PathValue("contact_id"))
+	row, err := h.Svc.ApplyCapture(r.Context(), p, id, postedContact(r.PostForm))
+	if err != nil {
+		if msg, ok := validationMessage(err); ok {
+			h.renderNewContact(w, r, p, r.PostForm.Get("kind"), r.PostForm, msg, http.StatusUnprocessableEntity, nil)
+			return
+		}
+		writeErr(w, err)
+		return
+	}
+	http.Redirect(w, r, "/practice/contacts/"+string(row.ID), http.StatusSeeOther)
+}
