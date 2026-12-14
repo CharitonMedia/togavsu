@@ -4,9 +4,10 @@
   "required": [
     "reviewed_base",
     "reviewed_head",
-    "verdict",
+    "review_complete",
     "summary",
     "findings",
+    "advisories",
     "task_id"
   ],
   "properties": {
@@ -16,12 +17,8 @@
     "reviewed_head": {
       "type": "string"
     },
-    "verdict": {
-      "type": "string",
-      "enum": [
-        "pass",
-        "fail"
-      ]
+    "review_complete": {
+      "type": "boolean"
     },
     "summary": {
       "type": "string"
@@ -34,7 +31,8 @@
         "required": [
           "priority",
           "file",
-          "detail"
+          "detail",
+          "impact"
         ],
         "properties": {
           "priority": {
@@ -50,9 +48,16 @@
           },
           "detail": {
             "type": "string"
+          },
+          "impact": {
+            "type": "string"
           }
         }
       }
+    },
+    "advisories": {
+      "type": "array",
+      "items": {"type": "string"}
     },
     "task_id": {
       "type": "string"
