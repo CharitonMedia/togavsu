@@ -3742,6 +3742,11 @@ class TagLaneTests(unittest.TestCase):
             "updated_at": "2026-12-14T00:14:08Z", "body": "@cursor x\n\n<!-- togavsu-lane-run: " + entry["id"] + " -->"})
         self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
         self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][0]["comment_id"], 1000)
+        self.assertEqual(entry["base"], "e" * 40)  # Saved before the comment POST.
+        self.remote.bot("Done, nothing to change. https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa", edited=True)
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertEqual(self.remote.mutations, [])  # No commits, so the draft stays for the controller's follow-up.
+        self.assertTrue(self.remote.pulls[0]["draft"])
 
     def test_refused_first_tag_leaves_the_pr_and_the_retry_reuses_it(self):
         self.remote.comment_error = "gh: Forbidden (HTTP 403)"

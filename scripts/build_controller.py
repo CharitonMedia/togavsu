@@ -910,6 +910,7 @@ class ActionsRemote(Remote):
                 self.tag_open(agent)
                 self.store(registry)
             agent["runs"][-1]["base"] = self.branch_head(agent["branch"])
+            self.store(registry)  # The base must survive a lost comment response, or an empty finish looks published.
             comment = self.gh("issues/" + str(agent["pr"]) + "/comments", "POST", {"body": text})
         except RuntimeError as error:
             if not re.search(r"HTTP 4\d\d", str(error)):
