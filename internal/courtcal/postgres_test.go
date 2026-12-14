@@ -143,4 +143,33 @@ func TestPostgresEnqueueConflictKeepsTheTransaction(t *testing.T) {
 	if err != nil || kept.Title != "Hearing" || kept.VersionID != "ver-new" {
 		t.Fatalf("rolled back proposal: %v %+v", err, kept)
 	}
+	notice := Proposal{
+		ID: "prop-notice", FileID: "file-n", VersionID: version, MatterID: "matter-1",
+		Fingerprint: "setting|2026-03-03||status conference|matter-1", Kind: KindHearing,
+		Title: "Status conference", Date: "2026-03-03", Status: StatusPending,
+	}
+	attachment := Proposal{
+		ID: "prop-attach", FileID: "file-a", VersionID: version, MatterID: "matter-1",
+		Fingerprint: "setting|2026-03-03|9:00 AM|status conference|matter-1", Kind: KindHearing,
+		Title: "Status conference", Date: "2026-03-03", Time: "9:00 AM", Status: StatusPending,
+	}
+	if _, _, err := store.Insert(ctx, notice); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Insert(ctx, attachment); err != nil {
+		t.Fatal(err)
+	}
+	winner, merged, err := store.Combine(ctx, notice.ID, attachment.ID, func(_ context.Context, p Proposal) (Proposal, error) {
+		p.Time = attachment.Time
+		p.TimeFrom = attachment.FileID
+		p.Fingerprint = attachment.Fingerprint
+		return p, nil
+	})
+	if err != nil || !merged || winner.Fingerprint != attachment.Fingerprint || winner.Time != "9:00 AM" {
+		t.Fatalf("combine: merged=%v err=%v %+v", merged, err, winner)
+	}
+	loser, err := store.Get(ctx, attachment.ID)
+	if err != nil || loser.Status != StatusMerged {
+		t.Fatalf("loser: %v %+v", err, loser)
+	}
 }

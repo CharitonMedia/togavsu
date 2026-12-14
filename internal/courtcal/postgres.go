@@ -437,6 +437,60 @@ ON CONFLICT (id) DO UPDATE SET phrase = $2, anchor = $3, offset_days = $4, title
 	return err
 }
 
+func (p *Postgres) Combine(ctx context.Context, keep, drop domain.ID, fn func(context.Context, Proposal) (Proposal, error)) (Proposal, bool, error) {
+	var out Proposal
+	var merged bool
+	err := audit.WithTx(ctx, p.DB, func(ctx context.Context) error {
+		first, second := keep, drop
+		if string(second) < string(first) {
+			first, second = second, first
+		}
+		for _, id := range []domain.ID{first, second} {
+			var locked string
+			err := p.q(ctx).QueryRowContext(ctx, `SELECT id FROM court_calendar_proposals WHERE id = $1 FOR UPDATE`, string(id)).Scan(&locked)
+			if err != nil {
+				return err
+			}
+		}
+		winner, err := p.Get(ctx, keep)
+		if err != nil {
+			return err
+		}
+		loser, err := p.Get(ctx, drop)
+		if err != nil {
+			return err
+		}
+		if !unresolved(winner.Status) || !unresolved(loser.Status) {
+			out = winner
+			return nil
+		}
+		now := domain.UnixMicroUTC(time.Now().UTC())
+		if _, err = p.q(ctx).ExecContext(ctx, `UPDATE court_calendar_proposals SET status = $2, fingerprint = $3, updated_at = $4 WHERE id = $1`,
+			string(drop), StatusMerged, "merged|"+string(drop), now); err != nil {
+			return err
+		}
+		next, err := fn(ctx, winner)
+		if err != nil {
+			return err
+		}
+		_, err = p.q(ctx).ExecContext(ctx, `UPDATE court_calendar_proposals SET updated_at=$2, matter_id=$3, fingerprint=$4, kind=$5, title=$6,
+date_on=$7, time_at=$8, end_time=$9, due_on=$10, location=$11, page_label=$12, excerpt=$13, anchor_text=$14, status=$15, resolution=$16,
+conflict=$17, attorney_only=$18, calculated=$19, target_event_id=$20, result_event_id=$21, result_deadline_id=$22, decided_by=$23, decided_at=$24,
+version_id=$25, rendition_id=$26, time_file_id=$27
+WHERE id=$1`, string(keep), now, string(next.MatterID), next.Fingerprint, next.Kind, next.Title, next.Date, next.Time, next.EndTime, next.DueOn,
+			next.Location, next.Page, next.Excerpt, next.Anchor, next.Status, next.Resolution, next.Conflict, bit(next.AttorneyOnly), bit(next.Calculated),
+			string(next.TargetEventID), string(next.ResultEventID), string(next.ResultDeadlineID), string(next.DecidedBy), domain.UnixMicroUTC(next.DecidedAt),
+			string(next.VersionID), string(next.RenditionID), string(next.TimeFrom))
+		if err != nil {
+			return err
+		}
+		out, err = p.Get(ctx, keep)
+		merged = err == nil
+		return err
+	})
+	return out, merged, err
+}
+
 func (p *Postgres) Link(ctx context.Context, a, b domain.ID) error {
 	x, y := orderedFiles(a, b)
 	if x == "" || x == y {

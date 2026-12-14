@@ -209,25 +209,24 @@ func courtReaders(pool *sql.DB, matters *practice.Service) func(context.Context,
 		if err != nil {
 			return nil, err
 		}
-		var out []domain.Principal
-		seen := map[domain.ID]bool{}
-		add := func(id domain.ID, roles []domain.Role) {
-			if id.IsZero() || seen[id] {
-				return
-			}
-			seen[id] = true
-			out = append(out, domain.Principal{UserID: id, Roles: roles, Source: domain.SourceUI})
-		}
-		for _, person := range people {
-			add(person.ID, person.Roles)
-		}
-		if !matter.IsZero() {
-			if view, err := matters.GetMatter(ctx, systemPrincipal(), matter); err == nil {
-				add(view.Matter.ResponsibleAttorneyID, []domain.Role{domain.RoleAttorney})
-			}
-		}
-		return out, nil
+		return courtNoticeReaders(people), nil
 	}
+}
+
+// courtNoticeReaders notifies the active admins and attorneys the lookup returned,
+// with the roles stored for each user. A responsible attorney who is not in that
+// lookup is not given an attorney role.
+func courtNoticeReaders(people []person) []domain.Principal {
+	var out []domain.Principal
+	seen := map[domain.ID]bool{}
+	for _, person := range people {
+		if person.ID.IsZero() || seen[person.ID] {
+			continue
+		}
+		seen[person.ID] = true
+		out = append(out, domain.Principal{UserID: person.ID, Roles: append([]domain.Role{}, person.Roles...), Source: domain.SourceUI})
+	}
+	return out
 }
 
 func courtWants(pool *sql.DB, reg *settings.Registry) func(context.Context, domain.ID, string) (bool, error) {

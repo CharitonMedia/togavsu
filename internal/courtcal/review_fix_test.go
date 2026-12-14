@@ -232,7 +232,7 @@ func TestRunOnceKeepsAttorneyOnly(t *testing.T) {
 	l.svc.d.Text = func(context.Context, Job) (string, error) {
 		return "The hearing is set for March 3, 2026 at 9:00 AM.", nil
 	}
-	if _, err := l.svc.Enqueue(l.ctx, Job{FileID: file, VersionID: tid(85), MatterID: tid(8)}); err != nil {
+	if _, err := l.svc.Enqueue(l.ctx, Job{FileID: file, VersionID: tid(85), RenditionID: tid(86), MatterID: tid(8)}); err != nil {
 		t.Fatal(err)
 	}
 	l.version[file] = tid(85)

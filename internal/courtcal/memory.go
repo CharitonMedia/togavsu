@@ -309,6 +309,50 @@ func (m *Memory) PutRule(_ context.Context, r Rule) error {
 	return nil
 }
 
+func (m *Memory) Combine(ctx context.Context, keep, drop domain.ID, fn func(context.Context, Proposal) (Proposal, error)) (Proposal, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ki, di := -1, -1
+	for i := range m.props {
+		switch m.props[i].ID {
+		case keep:
+			ki = i
+		case drop:
+			di = i
+		}
+	}
+	if ki < 0 || di < 0 {
+		return Proposal{}, false, domain.NotFound("court calendar proposal")
+	}
+	if !unresolved(m.props[ki].Status) || !unresolved(m.props[di].Status) {
+		return m.props[ki], false, nil
+	}
+	wasStatus := m.props[di].Status
+	wasPrint := m.props[di].Fingerprint
+	// The loser leaves the open unique index before the winner takes its fingerprint.
+	m.props[di].Status = StatusMerged
+	m.props[di].Fingerprint = "merged|" + string(drop)
+	next, err := fn(ctx, m.props[ki])
+	if err != nil {
+		m.props[di].Status = wasStatus
+		m.props[di].Fingerprint = wasPrint
+		return Proposal{}, false, err
+	}
+	for i := range m.props {
+		if i == ki || m.props[i].Status == StatusMerged {
+			continue
+		}
+		if next.Fingerprint != "" && m.props[i].Fingerprint == next.Fingerprint {
+			m.props[di].Status = wasStatus
+			m.props[di].Fingerprint = wasPrint
+			return Proposal{}, false, domain.Conflict("that court date is already proposed")
+		}
+	}
+	next.UpdatedAt = time.Now().UTC()
+	m.props[ki] = next
+	return next, true, nil
+}
+
 func (m *Memory) Link(_ context.Context, a, b domain.ID) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

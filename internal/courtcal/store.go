@@ -33,4 +33,8 @@ type Store interface {
 	// reconcile them even when their fingerprints differ.
 	Link(ctx context.Context, a, b domain.ID) error
 	Linked(ctx context.Context, file domain.ID) ([]domain.ID, error)
+	// Combine locks keep and drop together. It marks drop merged only when both
+	// rows are still undecided, then applies fn to keep, so a fingerprint copied
+	// from drop does not collide with drop's still-active row.
+	Combine(ctx context.Context, keep, drop domain.ID, fn func(context.Context, Proposal) (Proposal, error)) (Proposal, bool, error)
 }

@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
@@ -362,36 +361,11 @@ func (h *Handler) importFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if textLike(hdr.Filename, media, body) {
-		src.Text = string(body)
-		if _, err := h.Svc.Ingest(r.Context(), src); err != nil {
-			writeErr(w, err)
-			return
-		}
-		http.Redirect(w, r, "/calendar/court-proposals", http.StatusSeeOther)
-		return
-	}
 	if _, err := h.Svc.Import(r.Context(), p, src); err != nil {
 		writeErr(w, err)
 		return
 	}
 	http.Redirect(w, r, "/calendar/court-proposals?waiting=1", http.StatusSeeOther)
-}
-
-func textLike(name, media string, body []byte) bool {
-	n := strings.ToLower(name)
-	if strings.HasPrefix(media, "text/") || strings.HasSuffix(n, ".txt") || strings.HasSuffix(n, ".md") || strings.HasSuffix(n, ".html") {
-		return utf8.Valid(body)
-	}
-	return utf8.Valid(body) && !bytes.Contains(body, []byte{0}) && looksLikeWords(body)
-}
-
-func looksLikeWords(body []byte) bool {
-	if len(body) == 0 || len(body) > 2_000_000 {
-		return false
-	}
-	s := string(body)
-	return strings.Contains(s, " ") && (strings.Contains(strings.ToLower(s), "hearing") || strings.Contains(strings.ToLower(s), "court") || strings.Contains(s, "/"))
 }
 
 func (h *Handler) queueJSON(w http.ResponseWriter, r *http.Request) {

@@ -552,11 +552,11 @@ func TestConcurrentAcceptAndRestart(t *testing.T) {
 	other := tid(18)
 	l.permit(l.attorney, other)
 	text := "Scheduled For: 12/10/26 9:00 AM"
-	ok, err := l.svc.Enqueue(l.ctx, Job{FileID: other, VersionID: tid(70), MatterID: tid(8)})
+	ok, err := l.svc.Enqueue(l.ctx, Job{FileID: other, VersionID: tid(70), RenditionID: tid(71), MatterID: tid(8)})
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	if again, _ := l.svc.Enqueue(l.ctx, Job{FileID: other, VersionID: tid(70), MatterID: tid(8)}); again {
+	if again, _ := l.svc.Enqueue(l.ctx, Job{FileID: other, VersionID: tid(70), RenditionID: tid(71), MatterID: tid(8)}); again {
 		t.Fatal("repeat publication queued another job")
 	}
 	l.svc.d.Text = func(context.Context, Job) (string, error) { return text, nil }

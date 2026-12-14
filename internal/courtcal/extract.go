@@ -401,6 +401,7 @@ func extractDated(clean, original string, pages []struct {
 		regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{1,2})-([A-Za-z]{3})-?(\d{4})(?:[^0-9]|$)`),
 		regexp.MustCompile(`(?i)\b(` + names + `)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b`),
 		regexp.MustCompile(`(?:^|[^0-9])(\d{4})-(\d{2})-(\d{2})(?:[^0-9]|$)`),
+		regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?[\s-]+(` + names + `)\.?,?\s+(\d{4})\b`),
 	}
 	var out []Candidate
 	seen := map[string]bool{}
@@ -422,6 +423,12 @@ func extractDated(clean, original string, pages []struct {
 				date = isoFrom(strconv.Itoa(mo), clean[m[2]:m[3]], clean[m[6]:m[7]])
 			case 3:
 				date = isoFrom(clean[m[4]:m[5]], clean[m[6]:m[7]], clean[m[2]:m[3]])
+			case 4:
+				mo := monthNum(strings.ToLower(clean[m[4]:m[5]]))
+				if mo == 0 {
+					continue
+				}
+				date = isoFrom(strconv.Itoa(mo), clean[m[2]:m[3]], clean[m[6]:m[7]])
 			default:
 				word := strings.ToLower(clean[m[2]:m[3]])
 				mo := monthNum(word)
@@ -624,9 +631,9 @@ func normTime(t string) string {
 	return strconv.Itoa(h) + ":" + m[2] + " " + strings.ToUpper(m[3]) + "M"
 }
 
-// dateAppearsIn reports whether iso is written in source. Numeric forms must carry
-// a matching year. A month-name form without a year is accepted only when refYear
-// is zero or the date falls in refYear or the next year. "May" needs a year.
+// dateAppearsIn reports whether iso is written in source. The year has to be
+// written with the month and day. A yearless month and day does not confirm a
+// model's choice of this year or the next.
 func dateAppearsIn(iso, source string, refYear int) bool {
 	if !validISO(iso) {
 		return false
@@ -639,7 +646,8 @@ func dateAppearsIn(iso, source string, refYear int) bool {
 	mon := monthPattern(full)
 	yearOK := func(yr string, required bool) bool {
 		if yr == "" {
-			return !required && (refYear == 0 || y == refYear || y == refYear+1)
+			// A month and day with no year is not evidence for either this year or the next.
+			return false
 		}
 		got, _ := strconv.Atoi(yr)
 		if len(yr) == 2 {
