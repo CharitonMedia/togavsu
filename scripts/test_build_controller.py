@@ -138,6 +138,72 @@ class ControllerTests(unittest.TestCase):
         self.remote.report.update(verdict="fail", findings=[{"detail": "concrete defect"}])
         self.remote.check_rows["Codex checkpoint"]["conclusion"] = "failure"
 
+    def test_advisory_notes_do_not_start_corrections_or_hold_merge(self):
+        self.remote.report.update(review_complete=True, advisories=["Add a duplicate handoff note."])
+        self.process()
+        self.assertTrue(self.record["completed"])
+        self.assertEqual(self.posts(), [])
+
+    def test_advisory_notes_do_not_override_failed_product_tests(self):
+        self.remote.report.update(review_complete=True, advisories=["Add a duplicate handoff note."])
+        self.remote.check_rows["API contract tests"] = check("API contract tests", "failure")
+        self.process()
+        self.assertFalse(self.record.get("completed"))
+
+    def test_unvalidated_review_alerts_without_retry_and_clears_after_valid_review(self):
+        for conclusion in ("success", "failure"):
+            with self.subTest(conclusion=conclusion):
+                self.setUp()
+                self.remote.check_rows["Codex checkpoint"]["conclusion"] = conclusion
+                for error in (ValueError("Review artifact unavailable"), RuntimeError("HTTP 410"),
+                              zipfile.BadZipFile("Invalid review archive")):
+                    with patch.object(self.remote, "review", side_effect=error):
+                        self.process()
+                self.assertFalse(any(c[1].endswith("/rerun") for c in self.remote.calls))
+                self.assertEqual(self.posts(), [])
+                self.assertNotIn("halted", self.record)
+                alert = self.controller.alert_conditions()["review_hold:one:" + HEAD]
+                self.assertIn("without rerunning", alert[3])
+                self.remote.check_rows["Codex checkpoint"]["conclusion"] = "success"
+                self.process()
+                self.assertNotIn("review_hold", self.record)
+                self.assertTrue(self.record["completed"])
+
+    def test_unvalidated_review_keeps_an_existing_merge_hold_resumable(self):
+        self.remote.pr["mergeable_state"] = "blocked"
+        existing_hold = {"kind": "merge_blocked", "head": HEAD, "reason": "GitHub refused the merge"}
+        self.record.update(last_submission={"head": HEAD}, stalled=existing_hold,
+                           merge_blocked={"head": HEAD, "held": True, "held_on": ["blocked", None]})
+        self.controller.plan["alert_email"] = "lead@example.invalid"
+        self.controller.mailer = FakeMailer()
+        self.controller.alert()
+        self.assertIn("GitHub refused the merge", self.controller.mailer.sent[0][2])
+        self.failed_review()
+        with patch.object(self.remote, "review", side_effect=build_controller.ReviewUnvalidated):
+            self.process()
+            self.controller.alert()
+            self.controller.alert()
+        self.assertEqual(len(self.controller.mailer.sent), 2)
+        self.assertIn("Codex review needs inspection", self.controller.mailer.sent[1][2])
+        self.assertNotIn("GitHub refused the merge", self.controller.mailer.sent[1][2])
+        alerts = self.controller.alert_conditions()
+        self.assertIn("review_hold:one:" + HEAD, alerts)
+        self.assertIn("stalled:one:merge_blocked:" + HEAD, alerts)
+        published = self.controller.write_status()["tasks"]["one"]
+        self.assertEqual(published["review_hold"]["head"], HEAD)
+        self.controller.publish()
+        body = [call[2]["body"] for call in self.remote.calls if call[1] == "issues/1/comments"][-1]
+        self.assertIn("GitHub refused the merge", body)
+        self.assertIn("Could not verify the Codex review", body)
+        self.remote.report.update(verdict="pass", findings=[])
+        self.remote.check_rows["Codex checkpoint"]["conclusion"] = "success"
+        self.process()
+        self.assertEqual(self.record["stalled"], existing_hold)
+        self.assertNotIn("review_hold", self.record)
+        self.assertIn("Merge held", self.record["waiting"])
+        self.controller.resume("one", "Integration lead")
+        self.assertNotIn("merge_blocked", self.record)
+
     def assert_ci_ownership(self, prompt):
         self.assertEqual(prompt.count("The controller and integration lead own GitHub CI monitoring, review feedback, and future dispatch."), 1)
         self.assertIn("Do not create background CI subscriptions (including github:ci:branch) or CI-wait continuation events", prompt)
@@ -468,14 +534,25 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(self.posts())
         self.assertTrue(self.record["halted"])
 
-    def test_unavailable_review_has_one_retry_across_check_id_changes(self):
+    def test_stale_review_holds_across_check_id_changes_until_current(self):
         self.remote.context["base"] = NEW
         self.process()
         self.remote.check_rows["Codex checkpoint"]["id"] = 99
         self.process()
         retries = [c for c in self.remote.calls if c[1].endswith("/rerun")]
-        self.assertEqual(len(retries), 1)
-        self.assertIn("unavailable", self.record["halted"])
+        self.assertEqual(retries, [])
+        self.assertNotIn("halted", self.record)
+        self.assertIn("review_hold:one:" + HEAD, self.controller.alert_conditions())
+        self.remote.context["base"] = BASE
+        self.process()
+        self.assertTrue(self.record["completed"])
+
+    def test_legacy_review_halt_resumes_when_a_valid_review_exists(self):
+        reason = "Review unavailable after retry: Review artifact unavailable"
+        self.record["halted"] = reason
+        self.process()
+        self.assertEqual(self.record["recovered_halts"][0]["reason"], reason)
+        self.assertTrue(self.record["completed"])
 
     def test_pause_file_prevents_all_remote_operations(self):
         (Path(self.temp.name) / "STOP").touch()
@@ -2121,12 +2198,13 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(launches[0][2]["agentId"], "bc-existing")
         self.assertTrue(self.controller.tasks["one"]["submitted"])
 
-    def test_malformed_verdict_uses_one_retry_then_stops(self):
+    def test_malformed_verdict_alerts_and_keeps_checking(self):
         self.remote.report["verdict"] = []
         self.process()
         self.process()
-        self.assertEqual(len([c for c in self.remote.calls if c[1].endswith("/rerun")]), 1)
-        self.assertTrue(self.record["halted"])
+        self.assertFalse(any(c[1].endswith("/rerun") for c in self.remote.calls))
+        self.assertNotIn("halted", self.record)
+        self.assertIn("review_hold:one:" + HEAD, self.controller.alert_conditions())
 
     def test_queued_rerun_does_not_consume_another_retry_or_halt(self):
         def pending(check):
@@ -2377,9 +2455,10 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("completed", self.record)
 
 
-    def test_cancelled_event_waits_for_replacement_with_a_bounded_deadline(self):
+    def test_cancelled_event_alerts_after_deadline_and_still_accepts_replacement(self):
         def review(check):
             raise ReviewSuperseded("Cancelled checkpoint; await the replacement review event")
+        original_review = self.remote.review
         self.remote.review = review
         self.remote.check_rows["Codex checkpoint"]["conclusion"] = "cancelled"
         self.process()
@@ -2388,13 +2467,18 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(any(c[1].endswith("/rerun") for c in self.remote.calls))
         self.record["evidence_wait"]["since"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=91)).isoformat()
         self.process()
-        self.assertIn("90 minutes", self.record["halted"])
+        self.assertNotIn("halted", self.record)
+        self.assertIn("90 minutes", self.record["review_hold"]["reason"])
         self.assertFalse(self.posts())
+        self.remote.review = original_review
+        self.remote.check_rows["Codex checkpoint"]["conclusion"] = "success"
+        self.process()
+        self.assertTrue(self.record["completed"])
 
     def test_each_title_edit_restarts_the_review_wait(self):
-        self.controller.wait_for_review("one", self.record, dict(self.remote.pr, title="First"), "Title changed")
+        self.controller.wait_for_review(self.record, dict(self.remote.pr, title="First"), "Title changed")
         self.record["evidence_wait"]["since"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=80)).isoformat()
-        self.controller.wait_for_review("one", self.record, dict(self.remote.pr, title="Second"), "Title changed")
+        self.controller.wait_for_review(self.record, dict(self.remote.pr, title="Second"), "Title changed")
         self.assertNotIn("halted", self.record)
         self.assertLess((dt.datetime.now(dt.timezone.utc)
                          - dt.datetime.fromisoformat(self.record["evidence_wait"]["since"])).total_seconds(), 60)
@@ -3014,8 +3098,12 @@ class ReviewDataTests(unittest.TestCase):
             remote.review(check("Codex checkpoint", conclusion="cancelled"))
         self.assertFalse(any("artifacts" in path or "rerun" in path for path in fetched))
 
-    def review_on(self, runner):
+    def review_on(self, runner, conclusion="success", validated=False, artifacts_available=True):
         r = FakeRemote()
+        if conclusion == "failure":
+            r.report.update(verdict="fail", findings=[{"detail": "concrete defect"}])
+        if validated:
+            r.context["validated_verdict"] = r.report["verdict"]
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w") as archive:
             archive.writestr("review-result.json", json.dumps(r.report))
@@ -3024,16 +3112,40 @@ class ReviewDataTests(unittest.TestCase):
         def gh(path, **kwargs):
             fetched.append(path)
             if path == "actions/jobs/456":
-                return {"id":456,"run_id":123,"check_run_url":"https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1","head_sha":HEAD,"name":"Codex checkpoint","status":"completed","conclusion":"success","runner_name":runner}
+                return {"id":456,"run_id":123,"check_run_url":"https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1","head_sha":HEAD,"name":"Codex checkpoint","status":"completed","conclusion":conclusion,"runner_name":runner}
             if path == "actions/runs/123":
-                return {"path": ".github/workflows/codex-checkpoint.yml", "head_sha": HEAD, "event": "pull_request", "status": "completed", "conclusion":"success", "run_attempt": 2}
+                return {"path": ".github/workflows/codex-checkpoint.yml", "head_sha": HEAD, "event": "pull_request", "status": "completed", "conclusion":conclusion, "run_attempt": 2}
             if path.endswith("/artifacts?per_page=100"):
-                return {"artifacts": [{"name": "codex-review-" + HEAD + "-attempt-" + str(n), "id": n, "expired": False} for n in [1,2]]}
+                attempts = [1, 2] if artifacts_available else []
+                return {"artifacts": [{"name": "codex-review-" + HEAD + "-attempt-" + str(n), "id": n, "expired": False} for n in attempts]}
             if path == "actions/artifacts/2/zip":
                 return output.getvalue()
             raise AssertionError(path)
         remote.gh = gh
-        return remote.review(check("Codex checkpoint")), fetched
+        return remote.review(check("Codex checkpoint", conclusion=conclusion)), fetched
+
+    def test_failed_review_requires_the_validators_context_record(self):
+        with self.assertRaises(build_controller.ReviewUnvalidated):
+            self.review_on("render-1-codex", conclusion="failure")
+        (report, context), _ = self.review_on("render-1-codex", conclusion="failure", validated=True)
+        self.assertEqual((report["verdict"], context["validated_verdict"]), ("fail", "fail"))
+
+    def test_failed_check_without_any_artifact_needs_inspection(self):
+        with self.assertRaises(build_controller.ReviewUnvalidated):
+            self.review_on("render-1-codex", conclusion="failure", artifacts_available=False)
+
+    def test_failed_report_left_by_live_pr_check_is_never_read(self):
+        read = zipfile.ZipFile.read
+        files_read = []
+
+        def record_read(archive, member):
+            files_read.append(member.filename)
+            return read(archive, member)
+
+        with patch.object(zipfile.ZipFile, "read", record_read):
+            with self.assertRaises(build_controller.ReviewUnvalidated):
+                self.review_on("render-1-codex", conclusion="failure")
+        self.assertEqual(files_read, ["review-context.json"])
 
     def test_retry_selects_attempt_two_artifact_over_existing_attempt_one(self):
         (report, context), fetched = self.review_on("render-1-codex")
