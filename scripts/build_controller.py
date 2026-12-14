@@ -43,6 +43,8 @@ REQUIRED = {"Setup checks", "Codex checkpoint"}
 CODEX_RUNNER = "render-1-codex"  # The guarded runner; see docs/build/runner-guard.
 APP_ID = 15368  # GitHub Actions, verified against this repository's check runs.
 LEGACY_REPAIR_HALT = "Three correction cycles exhausted; independent work may continue"
+LEGACY_REVIEW_HALT = "Fresh review of current evidence did not arrive within 90 minutes"
+UNAVAILABLE_REVIEW = "Could not verify the Codex review. Inspect the check before retrying."
 PROTECTION_HALT = "Branch protection changed or no longer enforces required checkpoints"
 CI_OWNERSHIP = (
     "The controller and integration lead own GitHub CI monitoring, review feedback, and future dispatch. "
@@ -167,7 +169,7 @@ ERROR_ALERT_TICKS = 3  # The same control error on this many consecutive ticks i
 DEFAULT_IDLE_ALERT_SECONDS = 3600  # No state change for an hour while no agent run is active.
 ALERT_RETRY_SECONDS = 900  # After a failed alert email, wait this long before trying again.
 PROGRESS_FIELDS = ("agent_status", "pr", "last_submission", "last_dispatched_run", "waiting", "repair_count",
-                   "correction_volume", "merge_intent", "completed")
+                   "correction_volume", "merge_intent", "completed", "review_hold")
 
 
 class Mailer:
@@ -1233,6 +1235,11 @@ class Controller:
             record.setdefault("recovered_halts", []).append({"reason": record.pop("halted"), "time": now()})
             self.event(task, "Recovered obsolete lifetime correction cap; history retained, bounded recovery policy applies")
             self.save()
+        stopped = record.get("halted") or ""
+        if stopped == LEGACY_REVIEW_HALT or stopped.startswith("Review unavailable after retry: "):
+            record.setdefault("recovered_halts", []).append({"reason": record.pop("halted"), "time": now()})
+            self.event(task, "Recovered obsolete review halt; check again for a valid review")
+            self.save()
         if record.get("intent"):
             # No acknowledgement survived. The snapshot may be any older run,
             # not just previous_run, so it cannot establish delivery identity.
@@ -1313,6 +1320,7 @@ class Controller:
             if record.get("last_submission"):
                 self.reset_fixed_problems(task, record, FIXED_PROBLEMS, "new PR head")
             record.pop("merge_blocked", None)  # A held merge belongs to one head only.
+            record.pop("review_hold", None)
             if record.get("stalled", {}).get("kind") == "merge_blocked":
                 record.pop("stalled")
             record["last_submission"] = {"head": head, "observed_at": now()}
@@ -1415,31 +1423,13 @@ class Controller:
             record["waiting"] = "Codex workflow attempt queued or running"
             return False
         except ReviewSuperseded as error:
-            self.wait_for_review(task, record, pr, str(error))
+            self.wait_for_review(record, pr, str(error))
             return False
-        except (ValueError, KeyError, zipfile.BadZipFile) as error:
-            if codex.get("conclusion") != "success":
-                reason = "The checkpoint failed without a validated verdict. Inspect the check before retrying."
-                record["waiting"] = reason
-                stall = record.get("stalled", {}).get("kind")
-                if stall in {None, "review_unvalidated"}:
-                    record["stalled"] = {"kind": "review_unvalidated", "head": head, "reason": reason}
-                return False
-            # Stale base can result from a workflow event predating branch refresh. Rerun once.
-            key = head + ":" + main
-            run_match = re.search(r"/actions/runs/(\d+)/", codex.get("details_url", ""))
-            if run_match and key not in record.get("infra_retried", []):
-                if self.dry:
-                    self.effect("rerun unavailable review " + task, lambda: None)
-                else:
-                    record.setdefault("infra_retried", []).append(key)
-                    self.save()
-                    self.remote.gh("actions/runs/" + run_match.group(1) + "/rerun", "POST")
-            else:
-                self.halt(task, record, "Review unavailable after retry: " + str(error))
+        except (ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired, zipfile.BadZipFile):
+            self.hold_review(record, head, UNAVAILABLE_REVIEW)
             return False
-        if record.get("stalled", {}).get("kind") == "review_unvalidated":
-            record.pop("stalled")
+        record.pop("review_hold", None)
+        record.pop("evidence_wait", None)
         if report["verdict"] == "fail":
             self.followup(task, record, snapshot, "review:" + head,
                 "Independent Codex checkpoint failed for your existing PR #" + str(number) + ". Resolve ALL findings below "
@@ -1523,7 +1513,7 @@ class Controller:
         try:
             validate_review(report, context, fresh, main, task)
         except ReviewSuperseded as error:
-            self.wait_for_review(task, record, fresh, str(error))
+            self.wait_for_review(record, fresh, str(error))
             return False
         blocked = record.get("merge_blocked")
         if blocked and blocked["head"] != head:
@@ -1631,7 +1621,11 @@ class Controller:
         self.save()
         return True
 
-    def wait_for_review(self, task, record, pr, reason):
+    def hold_review(self, record, head, reason):
+        record["review_hold"] = {"head": head, "reason": reason}
+        record["waiting"] = reason
+
+    def wait_for_review(self, record, pr, reason):
         signature = hashlib.sha256(json.dumps({"head": pr["head"]["sha"], "body": pr.get("body"),
             "title": pr.get("title") or "", "labels": pr.get("labels", [])}, sort_keys=True).encode()).hexdigest()
         if record.get("evidence_wait", {}).get("signature") != signature:
@@ -1639,7 +1633,8 @@ class Controller:
         record["waiting"] = reason + "; await fresh matching Codex review"
         elapsed = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(record["evidence_wait"]["since"])).total_seconds()
         if elapsed > 5400:
-            self.halt(task, record, "Fresh review of current evidence did not arrive within 90 minutes")
+            self.hold_review(record, pr["head"]["sha"],
+                             "The current pull request has waited over 90 minutes for a matching Codex review.")
 
     def validate_evidence(self, spec, evidence, head):
         if not isinstance(evidence, dict):
@@ -1739,7 +1734,7 @@ class Controller:
         finally:
             threshold = self.plan.get("correction_attention_threshold", DEFAULT_CORRECTION_ATTENTION)
             attention = [task for task, rec in self.tasks.items() if not rec.get("completed")
-                and (any(rec.get(field) for field in ("halted", "stalled", "last_error", "launch_uncertain", "intent"))
+                and (any(rec.get(field) for field in ("halted", "stalled", "review_hold", "last_error", "launch_uncertain", "intent"))
                     or rec.get("correction_volume", 0) >= threshold)]
             self.state["health"] = "needs_attention" if attention or self.state.get("tick_error") else "observing"
             if attention or self.state.get("tick_error"):
@@ -1890,19 +1885,23 @@ class Controller:
                               "review threads are resolved or a new commit lands.",
                           "no_progress": "No more agent runs for this problem until the integration lead resumes it.",
                           "correction_ceiling": "No more corrections until the integration lead inspects it.",
-                          "review_unvalidated": "No correction or retry is sent. A validated review clears the hold.",
                           "infrastructure": "No fix passes are sent while CI cannot reach its servers; the "
                               "controller clears this when the checks pass."}.get(
                               stalled["kind"], "Flagged for inspection; the controller keeps watching.")
                 found["stalled:" + task + ":" + stalled["kind"] + ":" + marker] = (
                     task, "Stalled (" + stalled["kind"] + ")", stalled["reason"], action)
+            review_hold = rec.get("review_hold")
+            if review_hold:
+                found["review_hold:" + task + ":" + review_hold["head"]] = (
+                    task, "Codex review needs inspection", review_hold["reason"],
+                    "The controller waits for a valid review without rerunning the check or sending a correction.")
             watch = rec.get("error_watch")
             if watch and watch["ticks"] >= ERROR_ALERT_TICKS:
                 found["error:" + task + ":" + hashlib.sha256(watch["text"].encode()).hexdigest()] = (
                     task, "Same control error on " + str(watch["ticks"]) + " ticks", watch["text"],
                     "The controller keeps checking; nothing is pushed or merged while this error repeats.")
             idle = rec.get("idle_watch")
-            if (idle and not rec.get("halted") and not stalled and rec.get("agent_status") not in ACTIVE
+            if (idle and not rec.get("halted") and not stalled and not review_hold and rec.get("agent_status") not in ACTIVE
                     and age(idle["since"]) >= idle_limit):
                 found["idle:" + task + ":" + idle["digest"]] = (
                     task, "No progress for " + str(int(age(idle["since"]) // 60)) + " minutes",
@@ -2072,7 +2071,7 @@ class Controller:
             "tick_error": self.state.get("tick_error"), "publication_error": self.state.get("publication_error"),
             "alert_failure": self.state.get("alert_failure"), "tasks": {
             k: {field: v[field] for field in ("pr", "agent_status", "repair_count", "correction_volume", "repair_window", "last_submission", "active_watch",
-                "completed", "halted", "stalled", "last_error", "waiting", "launch_uncertain", "intent") if field in v}
+                "completed", "halted", "stalled", "review_hold", "last_error", "waiting", "launch_uncertain", "intent") if field in v}
             for k, v in self.tasks.items()}}
         atomic(self.dir / "status.json", summary)
         return summary
@@ -2103,6 +2102,10 @@ class Controller:
                     else "CONTROL ERROR: " + rec["last_error"] if rec.get("last_error")
                     else "Launch outcome uncertain; inspect durable agent ID" if rec.get("launch_uncertain")
                     else rec.get("waiting", rec.get("agent_status", "submitted")))
+                if rec.get("review_hold"):
+                    reason = rec["review_hold"]["reason"]
+                    status = ("Review hold: " + reason if status == reason
+                              else status + " Review hold: " + reason)
                 body += "| " + task + " | " + ("#" + str(rec["pr"]) if rec.get("pr") else "pending") + " | " + status.replace("|", "/") + " | " + str(rec.get("repair_count", 0)) + " |\n"
             body += "\nProtected checks stay enforced. Merged assignments are bounded work, not completed product acceptance.\n"
             if self.state.get("status_comment"):
