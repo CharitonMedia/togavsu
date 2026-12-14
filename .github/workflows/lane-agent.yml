@@ -259,12 +259,21 @@ jobs:
             python3 -I - "$RUNNER_TEMP/lane-code-sha.txt" <<'PY'
           import os, pathlib, subprocess, sys
           def git(*args):
-              return subprocess.run(["git", "-c", "core.hooksPath=/dev/null"] + list(args), check=True,
-                                    capture_output=True).stdout
+              return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"] + list(args),
+                                    check=True, capture_output=True).stdout
           def commit(message):
-              if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode:
+              if subprocess.run(["git", "-c", "core.fsmonitor=false", "diff", "--cached", "--quiet"]).returncode:
                   git("commit", "--quiet", "--no-verify", "-m", message)
+          # An embedded repository would be staged as a gitlink, and git can run its configuration later; refuse
+          # the tree before staging anything.
+          for top, dirs, files in os.walk("."):
+              if top == ".":
+                  dirs[:] = [d for d in dirs if d != ".git"]
+              elif ".git" in dirs or ".git" in files:
+                  sys.exit("Codex left an embedded repository at " + top + "; nothing was committed")
           git("add", "-A")
+          if any(line.startswith(b"160000 ") for line in git("ls-files", "-s", "-z").split(b"\0")):
+              sys.exit("Codex left a gitlink in the tree; nothing was committed")
           root = os.path.realpath(".")
           reports = []
           for name in git("diff", "--cached", "--name-only", "--no-renames", "-z").split(b"\0"):
@@ -327,7 +336,8 @@ jobs:
           base, head = os.environ["LANE_BASE"], git("rev-parse", "refs/heads/lane")
           if git("merge-base", base, head) != base:
               sys.exit("Lane head does not descend from its base")
-          uncommitted = bool(git("status", "--porcelain"))
+          # No embedded repository's configuration runs here: no fsmonitor and no look inside gitlinks.
+          uncommitted = bool(git("-c", "core.fsmonitor=false", "status", "--porcelain", "--ignore-submodules=all"))
           def read(name, limit):
               # The worker can write lane-out, so open each file without following a link at any step and
               # read only a bounded regular file; anything else reads as empty.

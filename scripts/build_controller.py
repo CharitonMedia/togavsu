@@ -1148,7 +1148,9 @@ class ActionsRemote(Remote):
         if rereq:
             changed = self.tag_own(comments, entry, "rerequested", TAG_REREQUEST_MARK.format(id=rid)) or changed
         since_id = rereq.get("comment_id") if rereq else entry.get("comment_id")
-        since = next((c for c in comments if c["id"] == since_id), None)
+        # Comment IDs only grow, so the saved ID bounds the answers even if the tag itself was deleted later.
+        since = next((c for c in comments if c["id"] == since_id), None) or (
+            {"id": since_id, "created_at": (rereq or {}).get("time") or entry.get("dispatched_at")} if since_id else None)
         body = lambda c: c.get("body") or ""
         ids = lambda c: set(TAG_REQUEST.findall(body(c)))
         # Only Cursor's comments after this request's tag (or its re-request) can answer it. One carrying this run's

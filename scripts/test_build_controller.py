@@ -3990,6 +3990,14 @@ class TagLaneTests(unittest.TestCase):
         self.assertEqual(len(self.remote.comments), comments)  # Could be any Cursor comment: no guess.
         self.assertNotIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
 
+    def test_finish_with_the_id_counts_after_the_tag_was_deleted(self):
+        self.launch()
+        ack = self.seen_ack()
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.remote.comments.pop(0)  # Someone deleted the controller's tag mid-run.
+        self.finish(ack)
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+
     def test_unseen_finish_without_the_id_is_re_requested_when_commits_carry_the_id(self):
         self.launch()
         self.remote.push("Add one\n\nRequest ID: " + self.rid())
@@ -4670,6 +4678,31 @@ class CodexLaneCommitTests(unittest.TestCase):
             self.assertEqual((repo / "fixture_test.go").read_text(), fixture)
             self.assertEqual(run("show", code + ":fixture_test.go") + "\n", fixture)
             self.assertEqual(outside.read_text(), "LANE_COMMIT_SHA stays\n")  # Links are never written through.
+
+
+    def test_an_embedded_repository_is_refused_before_anything_is_staged(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        step = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        body = step[step.index("<<'PY'\n") + len("<<'PY'\n"):]
+        script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            repo, out = Path(temp) / "repo", Path(temp) / "code-sha.txt"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            run = lambda *a: subprocess.run(["git", "-C", str(repo)] + list(a), check=True, capture_output=True,
+                                            text=True).stdout.strip()
+            for key, value in (("user.email", "t@example.com"), ("user.name", "t")):
+                run("config", key, value)
+            (repo / "README").write_text("base\n")
+            run("add", "README")
+            run("commit", "-q", "-m", "base")
+            subprocess.run(["git", "init", "-q", str(repo / "vendor" / "nested")], check=True)
+            result = subprocess.run([sys.executable, "-I", "-c", script, str(out)], cwd=repo,
+                                    env=dict(os.environ, LANE_TASK="one"), capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("embedded repository", result.stderr)
+            self.assertEqual(run("ls-files"), "README")  # Nothing staged or committed.
+            self.assertFalse(out.exists())
+        self.assertIn('"--ignore-submodules=all"', text[text.index("- name: Package result"):])
 
 
 class LaneWorkflowCacheTests(unittest.TestCase):
