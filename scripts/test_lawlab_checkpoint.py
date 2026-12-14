@@ -33,7 +33,7 @@ class LawLabTests(unittest.TestCase):
                                created_at="2026-12-13T21:14:00Z")
         self.admission = dict(context=lawlab.admission_context(222), state="pending",
                               creator={"login": "github-actions[bot]"}, description="Authorized LawLab dispatch 5",
-                              target_url=lawlab.run_url(32))
+                              target_url=lawlab.run_url(32), created_at="2026-12-13T21:14:10Z")
         attestations = patch.object(lawlab, "has_admission_attestation", return_value=True)
         self.verify_attestation = attestations.start()
         self.addCleanup(attestations.stop)
@@ -186,14 +186,26 @@ class LawLabTests(unittest.TestCase):
                         lawlab.main()
                     api.assert_called_once_with("/pulls/222")
 
-    def test_unsigned_newer_status_does_not_supersede_a_signed_admission(self):
+    def test_fresh_dispatch_can_clear_predating_unsigned_status(self):
         unrelated = dict(self.admission, description="Authorized LawLab dispatch 999",
-                         target_url=lawlab.run_url(99))
+                         target_url=lawlab.run_url(99), created_at="2026-12-13T21:13:59Z")
         self.verify_attestation.side_effect = [False, True]
         with patch.object(lawlab, "github", return_value=[unrelated, self.admission]):
             lawlab.require_latest_admission(self.run_record, self.current)
         self.verify_attestation.assert_any_call(222, 99, 999)
         self.verify_attestation.assert_called_with(222, 32, 5)
+
+    def test_deleted_newer_run_with_missing_attestation_blocks_an_older_pass(self):
+        newer = dict(self.admission, description="Authorized LawLab dispatch 6",
+                     target_url=lawlab.run_url(33), created_at="2026-12-13T21:15:00Z")
+        history = {"total_count": 1, "workflow_runs": [self.run_record]}
+        with patch.object(lawlab, "github", return_value=history):
+            lawlab.require_latest_dispatch(self.run_record, 222)
+        self.verify_attestation.return_value = False
+        with patch.object(lawlab, "github", return_value=[newer, self.admission]):
+            with self.assertRaisesRegex(SystemExit, "no verifiable proof"):
+                lawlab.require_latest_admission(self.run_record, self.current)
+        self.verify_attestation.assert_called_once_with(222, 33, 6)
 
     def test_newer_admission_verification_error_does_not_fall_back_to_older_pass(self):
         newer = dict(self.admission, description="Authorized LawLab dispatch 6",

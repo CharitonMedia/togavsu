@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from itertools import count
 from pathlib import Path
 from urllib.error import HTTPError
@@ -213,6 +214,7 @@ def require_latest_admission(run, current):
     # write order, so publishing another record for an older run cannot revive it.
     context = admission_context(current["pr"])
     endpoint = f"/commits/{ADMISSION_ANCHOR}/statuses"
+    dispatched_at = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
     found_selected = False
     for page in count(1):
         statuses = github(f"{endpoint}?per_page=100&page={page}")
@@ -226,8 +228,14 @@ def require_latest_admission(run, current):
                 continue
             number = int(match[1])
             run_id = int(target[1])
-            if number > run["run_number"] and has_admission_attestation(current["pr"], run_id, number):
-                raise SystemExit("A newer recorded LawLab admission supersedes the selected review")
+            if number > run["run_number"]:
+                if has_admission_attestation(current["pr"], run_id, number):
+                    raise SystemExit("A newer recorded LawLab admission supersedes the selected review")
+                # A genuinely newer dispatch cannot have recorded admission before
+                # this dispatch existed. A fresh run can clear an earlier unproven entry.
+                recorded_at = datetime.fromisoformat(status["created_at"].replace("Z", "+00:00"))
+                if recorded_at >= dispatched_at:
+                    raise SystemExit("A newer LawLab admission has no verifiable proof. Dispatch a fresh review.")
             if (number == run["run_number"] and run_id == run["id"]
                     and has_admission_attestation(current["pr"], run_id, number)):
                 found_selected = True

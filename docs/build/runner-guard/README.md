@@ -18,7 +18,7 @@ Before relying on the artifact, the integration lead must verify it against the 
 PR_NUMBER=222 python3 -I docs/build/runner-guard/lawlab-checkpoint.py verify "$run_id"
 ```
 
-The verifier checks workflow history and the durable admission records for that PR, then compares the evidence with the current PR, including the full base and head SHAs, title, and description. Each journal record must have a matching GitHub artifact attestation signed by the LawLab workflow on `main`. Use a GitHub CLI version that supports `gh attestation verify`. A newer attested admission supersedes an earlier pass even if the newer run fails before uploading evidence or its Actions run is deleted. If verification fails, dispatch a fresh review before merging.
+The verifier checks workflow history and the durable admission records for that PR, then compares the evidence with the current PR, including the full base and head SHAs, title, and description. Each authorized journal record requires a matching GitHub artifact attestation signed by the LawLab workflow on `main`. Use a GitHub CLI version that supports `gh attestation verify`. A newer journal entry with missing proof blocks an older pass, including after its Actions run is deleted. Dispatch a fresh review after the entry appears to establish a new verdict.
 
 The verifier supplies review evidence for the integration lead. An integration merge requires a protected mechanism that enforces the full reviewed PR context at merge time, including the exact base and head, target branch, title, description, and task assignment. It must also require the latest authorized admission and all applicable CI. Keep the PR open until that mechanism is in place.
 
