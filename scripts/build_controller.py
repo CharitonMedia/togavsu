@@ -733,7 +733,9 @@ class ActionsRemote(Remote):
             return self.tag_dispatch(registry, agent_id, prompt)
         packed = base64.b64encode(zlib.compress(prompt.encode(), 9)).decode()
         if len(packed) > LANE_PROMPT_LIMIT:
-            raise ValueError("Lane prompt exceeds the workflow dispatch limit; nothing was sent")
+            # Checked before any run is recorded or dispatched: a known refusal, not an uncertain delivery.
+            raise DispatchRefused("Lane prompt exceeds the workflow dispatch limit, nothing was sent; shorten the "
+                                  "instruction", halt=True)
         base = self.branch_head(agent["branch"]) or agent["starting_sha"]
         run_id = "run-" + str(uuid.uuid4())
         # Persist before the non-idempotent POST: a lost response leaves a findable run ID.
@@ -943,7 +945,9 @@ class ActionsRemote(Remote):
                       "The controller's new instruction for it follows.\n\n" + instruction)
         text = TAG_PREFIX.format(branch=agent["branch"]) + prompt + "\n\n<!-- togavsu-lane-run: " + run_id + " -->"
         if len(text) > TAG_COMMENT_LIMIT:
-            raise ValueError("Cursor tag exceeds GitHub's comment limit; nothing was sent")
+            # Checked before any run is recorded or posted: a known refusal, not an uncertain delivery.
+            raise DispatchRefused("Cursor tag exceeds GitHub's comment limit, nothing was sent; shorten the "
+                                  "instruction", halt=True)
         # Persist before the non-idempotent POSTs: a lost response leaves a findable run ID and marker.
         agent["runs"].append({"id": run_id, "dispatched_at": now(), "state": "dispatching"})
         self.store(registry)
@@ -1035,6 +1039,15 @@ class ActionsRemote(Remote):
             done = TAG_WORKING not in (latest.get("body") or "") and (
                 latest is not ack or ack.get("updated_at") != ack.get("created_at"))
             status = "FINISHED" if done else "RUNNING"
+        elif entry.get("ack_id") and not entry.get("published"):
+            # Cursor answered, so its agent ran and may still be writing to the branch. With the acknowledgement gone
+            # the run's end cannot be seen: keep its worker slot and stop for the operator, never free the slot.
+            if not entry.get("lost") and not self.dry:
+                entry["lost"] = now()
+                self.store(registry)
+            raise ObservationError("Cursor's acknowledgement of run " + entry["id"] + " on pull request #"
+                + str(agent.get("pr")) + " is gone while its agent may still be running; close that pull request, "
+                "then retire the lane with --rehome")
         elif entry.get("ack_id") or entry.get("state") == "dispatch_failed" or entry.get("lost") or late:
             if not entry.get("lost") and not self.dry:
                 entry["lost"] = now()  # Cursor never answered the tag, or its answer is gone; report it.
@@ -1043,15 +1056,17 @@ class ActionsRemote(Remote):
         if status == "FINISHED" and not entry.get("published") and not self.dry:
             head = self.branch_head(agent["branch"])
             pull = self.gh("pulls/" + str(agent["pr"]))
-            if head and head != entry.get("base") and pull.get("draft") and pull.get("state") == "open":
+            moved = bool(head) and head != entry.get("base")
+            if moved and pull.get("draft") and pull.get("state") == "open":
                 self.graphql("mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})"
                              "{pullRequest{isDraft}}}", {"id": pull["node_id"]})
                 entry["published"] = {"head": head, "time": now()}
-            elif head and head != entry.get("base") or not pull.get("draft") or pull.get("state") != "open":
+            elif moved or pull.get("state") != "open":
                 entry["published"] = {"head": head, "time": now()}
             else:
-                # Cursor can post its summary before its push lands. Keep the ready step open until commits show,
-                # or until the grace period passes with none, which confirms the run changed nothing.
+                # Cursor can post its summary before its push lands, on a draft or on a ready pull request taking a
+                # correction. Keep the run open until commits show, or until the grace period passes with none,
+                # which confirms the run changed nothing.
                 entry.setdefault("finished_seen", now())
                 if parse_time(entry["finished_seen"]) < dt.datetime.now(dt.timezone.utc) - LANE_DISPATCH_GRACE:
                     entry["published"] = {"head": head, "time": now(), "no_commits": True}

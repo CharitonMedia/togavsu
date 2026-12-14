@@ -85,6 +85,8 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version-file: go.mod
+          # Off: the worker writes the Go caches, and a saved cache would carry its content to trusted CI runs.
+          cache: false
       - name: Install Claude Code
         if: inputs.worker == 'claude'
         run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.317
@@ -199,8 +201,9 @@ jobs:
           if os.environ["LANE_WORKER"] == "codex":
               # Codex cannot commit or reach GitHub from its sandbox: the workflow fetches the body and fills the SHA.
               current = f"{out}/pr-body-current.md, empty when there is none"
-              sha_rule = ("write LANE_COMMIT_SHA, in the PR body and in any tracked report; the workflow commits your "
-                          "code first, writes that commit in place of LANE_COMMIT_SHA, then commits those reports alone.")
+              sha_rule = ("write LANE_COMMIT_SHA, in the PR body and in any report under docs/build/reports/; the "
+                          "workflow commits your code first, writes that commit in place of LANE_COMMIT_SHA, then "
+                          "commits those reports alone. LANE_COMMIT_SHA anywhere else is left as written.")
               environment = f"""You run headless in a sandbox on local branch `lane`, checked out at {os.environ['LANE_BASE']}.
           Go, Node and Python are available; Docker is not. Use the synthetic test database at
           $TOGAVSU_TEST_DATABASE_URL and synthetic data only. The repository's .git folder is read-only to you, so do
@@ -250,8 +253,9 @@ jobs:
             codex exec --strict-config --ephemeral --color never \
               -m "$LANE_MODEL" -C "$GITHUB_WORKSPACE" -o "$RUNNER_TEMP/lane-codex.txt" - \
               < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-codex.log" 2>&1 || status=$?
-            # Code first, then reports: files that name LANE_COMMIT_SHA get the code commit written in and go in a
-            # report-only commit after it, so a tracked report can name the revision it tested.
+            # Code first, then reports: reports under docs/build/reports/ that name LANE_COMMIT_SHA get the code commit
+            # written in and go in a report-only commit after it, so a report can name the revision it tested. Every
+            # other file is committed with the code byte for byte, whatever it holds.
             python3 -I - "$RUNNER_TEMP/lane-code-sha.txt" <<'PY'
           import os, pathlib, subprocess, sys
           def git(*args):
@@ -266,7 +270,8 @@ jobs:
           for name in git("diff", "--cached", "--name-only", "--no-renames", "-z").split(b"\0"):
               path = os.fsdecode(name)
               # Only a regular file reached without links: Codex wrote the tree, and this step writes back into it.
-              if not name or os.path.realpath(path) != os.path.join(root, path) or not os.path.isfile(path) \
+              if not name or not path.startswith("docs/build/reports/") \
+                      or os.path.realpath(path) != os.path.join(root, path) or not os.path.isfile(path) \
                       or os.path.islink(path):
                   continue
               if b"LANE_COMMIT_SHA" in pathlib.Path(path).read_bytes():

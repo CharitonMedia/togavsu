@@ -3388,8 +3388,10 @@ class LaneBackendTests(unittest.TestCase):
         self.assertIsNone(dry.branch_head("claude/togavsu-one-12345678"))
 
     def test_oversized_prompt_is_refused_before_dispatch(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
             self.launch(os.urandom(60_000).hex())
+        self.assertTrue(refused.exception.halt)  # Known unsent: the operator shortens it, nothing to reconcile.
+        self.assertIn("shorten", str(refused.exception))
         self.assertFalse([c for c in self.remote.calls if c[1].endswith("/dispatches")])
         self.assertFalse((self.state / "lane-agents.json").exists())
 
@@ -3941,18 +3943,52 @@ class TagLaneTests(unittest.TestCase):
         self.remote.bot("Taking a look! https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
         self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
         del self.remote.comments[1]  # The acknowledgement is gone while its agent may still be working.
-        self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
+        with self.assertRaises(build_controller.ObservationError) as unseen:
+            self.remote.agent(self.record)  # Not a terminal ERROR: the controller keeps the worker slot.
+        self.assertIn("--rehome", str(unseen.exception))
+        self.assertTrue(self.remote.load()[LANE_AGENT]["runs"][0]["lost"])
         with self.assertRaises(build_controller.DispatchRefused) as refused:
             self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "try again"}})
         self.assertTrue(refused.exception.halt)
         self.assertEqual([c for c in self.remote.comments if "try again" in c["body"]], [])
 
     def test_oversized_tag_sends_nothing(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
             self.remote.cursor("POST", "/agents", {"agentId": LANE_AGENT, "name": "Togavsu one",
                 "prompt": {"text": "x" * 70_000},
                 "repos": [{"url": "https://github.com/CharitonMedia/togavsu", "startingRef": self.base}]})
+        self.assertTrue(refused.exception.halt)
         self.assertEqual([c for c in self.remote.calls if c[0] == "POST"], [])
+
+    def test_oversized_correction_is_a_known_refusal_with_no_run_recorded(self):
+        self.launch()
+        self.remote.bot("Done https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa", edited=True)
+        self.remote.refs["cursor/togavsu-one-12345678"] = "f" * 40
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        comments = len(self.remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "x" * 70_000}})
+        self.assertTrue(refused.exception.halt)  # The follow-up clears its intent and stops: nothing to reconcile.
+        self.assertIn("shorten the instruction", str(refused.exception))
+        self.assertEqual(len(self.remote.load()[LANE_AGENT]["runs"]), 1)
+        self.assertEqual(len(self.remote.comments), comments)
+
+    def test_finish_posted_before_a_correction_push_on_a_ready_pr_waits_for_the_push(self):
+        self.launch()
+        self.remote.bot("Done https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa", edited=True)
+        self.remote.refs["cursor/togavsu-one-12345678"] = "f" * 40
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertFalse(self.remote.pulls[0]["draft"])  # Ready for review from here on.
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.remote.bot("Taking a look! https://cursor.com/agents/bc-0f1e2d3c-16ff-4651-812b-7aac77c6b7fa")
+        self.remote.comments[-1].update(body="Done. https://cursor.com/agents/bc-0f1e2d3c-16ff-4651-812b-7aac77c6b7fa",
+                                        updated_at="2026-12-14T00:59:00Z")
+        # The summary is up but the correction push has not landed: the old head is not the run's result.
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][-1])
+        self.remote.refs["cursor/togavsu-one-12345678"] = "9" * 40  # The push lands.
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][-1]["published"]["head"], "9" * 40)
 
     def test_shares_split_new_lanes_by_weight(self):
         remote = FakeTagRemote(self.state, shares={"cursor-tag": 3, "claude": 1})
@@ -4098,8 +4134,11 @@ class CodexLaneCommitTests(unittest.TestCase):
             run("add", "README")
             run("commit", "-q", "-m", "base")
             (repo / "code.go").write_text("package x\n")
-            (repo / "docs").mkdir()
-            (repo / "docs" / "report.json").write_text('{"tested": "LANE_COMMIT_SHA"}\n')
+            fixture = 'const placeholder = "LANE_COMMIT_SHA"\n'
+            (repo / "fixture_test.go").write_text(fixture)  # Source naming the literal is code, kept byte for byte.
+            reports = repo / "docs" / "build" / "reports"
+            reports.mkdir(parents=True)
+            (reports / "report.json").write_text('{"tested": "LANE_COMMIT_SHA"}\n')
             outside = Path(temp) / "outside.txt"
             outside.write_text("LANE_COMMIT_SHA stays\n")
             (repo / "link.txt").symlink_to(outside)
@@ -4108,10 +4147,24 @@ class CodexLaneCommitTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             code = out.read_text()
             self.assertEqual(run("rev-parse", "HEAD~1"), code)
-            self.assertEqual(run("show", "--name-only", "--format=", code).split(), ["code.go", "link.txt"])
-            self.assertEqual(run("show", "--name-only", "--format=", "HEAD").split(), ["docs/report.json"])
-            self.assertEqual(json.loads((repo / "docs" / "report.json").read_text())["tested"], code)
+            self.assertEqual(run("show", "--name-only", "--format=", code).split(),
+                             ["code.go", "fixture_test.go", "link.txt"])
+            self.assertEqual(run("show", "--name-only", "--format=", "HEAD").split(), ["docs/build/reports/report.json"])
+            self.assertEqual(json.loads((reports / "report.json").read_text())["tested"], code)
+            self.assertEqual((repo / "fixture_test.go").read_text(), fixture)
+            self.assertEqual(run("show", code + ":fixture_test.go") + "\n", fixture)
             self.assertEqual(outside.read_text(), "LANE_COMMIT_SHA stays\n")  # Links are never written through.
+
+
+class LaneWorkflowCacheTests(unittest.TestCase):
+    def test_lane_jobs_save_no_shared_go_cache(self):
+        # The worker writes the Go caches; a saved Actions cache would hand its content to trusted CI runs.
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        steps = re.findall(r"- uses: actions/setup-go@[0-9a-f]+\n((?:\s{8,}.*\n)+)", text)
+        self.assertTrue(steps)
+        for step in steps:
+            self.assertRegex(step, r"\n\s+cache: false\n")
+        self.assertNotIn("actions/cache", text)
 
 
 class LanePackageScanTests(unittest.TestCase):
