@@ -82,7 +82,7 @@ def validate_evidence(evidence, current):
 
 def is_owner_dispatch(run, pr, request):
     return (
-        run["path"] == WORKFLOW_PATH and run["event"] == "workflow_dispatch"
+        run["path"] in {WORKFLOW_PATH, f"{WORKFLOW_PATH}@main"} and run["event"] == "workflow_dispatch"
         and run["head_branch"] == "main" and run["actor"]["login"] == OWNER
         and run["head_repository"]["full_name"] == REPO
         and run["display_title"] == f"LawLab integration checkpoint for PR {pr} request {request}"
@@ -99,6 +99,7 @@ def verify_run(run_id, current):
         or run["status"] != "completed" or run["conclusion"] != "success"
     ):
         raise SystemExit("Expected a successful, fresh owner dispatch of the LawLab workflow on main")
+    require_admission(run_id, request)
     with tempfile.TemporaryDirectory() as temp:
         subprocess.run(
             ["gh", "run", "download", str(run_id), "--repo", f"github.com/{REPO}",
@@ -110,7 +111,6 @@ def verify_run(run_id, current):
             raise SystemExit("The pull request changed while retrieving review evidence")
         verdict = validate_evidence(Path(temp), live)
         if verdict == 0:
-            require_admission(run, live, request)
             if latest_request(live) != request:
                 raise SystemExit("A newer owner request supersedes the selected LawLab review")
             if review_context(github(f"/pulls/{live['pr']}")) != live:
@@ -166,10 +166,21 @@ def dispatch(current):
     }
     subprocess.run([*cli, "--method", "POST", f"repos/{REPO}/statuses/{current['head']}", "--input", "-",
                     "--silent"], input=json.dumps(pending), text=True, check=True)
-    # The owner record exists before GitHub can queue or cancel the workflow.
-    subprocess.run(["gh", "workflow", "run", WORKFLOW_PATH.rsplit("/", 1)[-1],
-                    "--repo", f"github.com/{REPO}", "--ref", "main",
-                    "-f", f"pr={current['pr']}", "-f", f"request={request}"], check=True)
+    # Bind the GitHub-issued run ID using the owner's identity, never a workflow token.
+    workflow = WORKFLOW_PATH.rsplit("/", 1)[-1]
+    dispatched = json.loads(subprocess.check_output(
+        [*cli, "--method", "POST", "-H", "X-GitHub-Api-Version: 2026-03-10",
+         f"repos/{REPO}/actions/workflows/{workflow}/dispatches", "--input", "-"],
+        input=json.dumps({"ref": "main", "inputs": {"pr": str(current["pr"]), "request": request}}), text=True,
+    ))
+    run_id = dispatched.get("workflow_run_id")
+    if type(run_id) is not int or run_id < 1:
+        raise SystemExit("GitHub did not return a workflow run ID. Dispatch a fresh review.")
+    binding = {"state": "pending", "context": admission_context(request),
+               "description": "Owner-authorized LawLab run", "target_url": run_url(run_id)}
+    subprocess.run([*cli, "--method", "POST", f"repos/{REPO}/statuses/{ADMISSION_ANCHOR}",
+                    "--input", "-", "--silent"], input=json.dumps(binding), text=True, check=True)
+    print(run_url(run_id))
 
 
 def run_url(run_id):
@@ -184,66 +195,22 @@ def verdict_context(request):
     return f"LawLab Codex checkpoint/request {request}"
 
 
-def admission_statement(pr, request, run_id, number):
-    return json.dumps({"pr": pr, "request": request, "run_id": run_id, "run_number": number, "version": 2},
-                      sort_keys=True).encode("ascii")
-
-
-def has_admission_attestation(pr, request, run_id, number):
-    statement = admission_statement(pr, request, run_id, number)
-    digest = hashlib.sha256(statement).hexdigest()
-    response = github(f"/attestations/sha256:{digest}", missing_ok=True)
-    if not response or not response["attestations"]:
-        return False
-    with tempfile.TemporaryDirectory() as temp:
-        subject = Path(temp) / "lawlab-admission.json"
-        subject.write_bytes(statement)
-        bundle = Path(temp) / "attestations.jsonl"
-        bundle.write_text("\n".join(json.dumps(item["bundle"]) for item in response["attestations"]) + "\n",
-                          encoding="utf-8")
-        verified = subprocess.run(
-            ["gh", "attestation", "verify", str(subject), "--repo", REPO, "--bundle", str(bundle),
-             "--cert-identity", f"https://github.com/{REPO}/{WORKFLOW_PATH}@refs/heads/main",
-             "--source-ref", "refs/heads/main", "--deny-self-hosted-runners"],
-            capture_output=True,
-        )
-        if verified.returncode:
-            raise SystemExit("Could not verify a recorded LawLab admission attestation")
-        return True
-
-
-def recorded_admissions(request):
+def require_admission(run_id, request):
     context = admission_context(request)
     endpoint = f"/commits/{ADMISSION_ANCHOR}/statuses"
+    first_binding = None
     for page in count(1):
         statuses = github(f"{endpoint}?per_page=100&page={page}")
         for status in statuses:
-            if (status["context"] == context and status["state"] == "pending"
-                    and status["creator"]["login"] == "github-actions[bot]"):
-                yield status
+            if status["context"] == context and status["creator"]["login"] == OWNER:
+                if first_binding is None or status["id"] < first_binding["id"]:
+                    first_binding = status
         if len(statuses) < 100:
-            return
-
-
-def first_attested_admission(pr, request):
-    # Statuses locate candidate statements. Only a verified statement consumes a request.
-    candidates = set()
-    for status in recorded_admissions(request):
-        number = re.fullmatch(r"Authorized LawLab dispatch ([1-9][0-9]*)", status["description"] or "")
-        target = re.fullmatch(re.escape(run_url("")) + r"([1-9][0-9]*)", status.get("target_url") or "")
-        if number and target:
-            candidates.add((int(number[1]), int(target[1])))
-    # GitHub assigns ascending workflow run numbers, independent of status write order.
-    for number, run_id in sorted(candidates):
-        if has_admission_attestation(pr, request, run_id, number):
-            return run_id, number
-    return None
-
-
-def require_admission(run, current, request):
-    selected = (run["id"], run["run_number"])
-    if first_attested_admission(current["pr"], request) != selected:
-        raise SystemExit("The selected review has no attested admission for this owner request")
+            break
+    if (first_binding is None or first_binding["state"] != "pending"
+            or first_binding["description"] != "Owner-authorized LawLab run"
+            or first_binding.get("target_url") != run_url(run_id)):
+        raise SystemExit("This run has no matching owner authorization. Dispatch a fresh review.")
 
 
 def require_current_base(git, current):
@@ -277,22 +244,8 @@ def main():
         request = os.environ["LAWLAB_REQUEST"]
         if latest_request(current) != request:
             raise SystemExit("This dispatch does not match the latest durable owner request")
-        # The per-request workflow concurrency group serializes claims. Refuse reuse
-        # even if the run that signed its claim was canceled or deleted.
-        if first_attested_admission(current["pr"], request) is not None:
-            raise SystemExit("This owner request was already used. Dispatch a fresh review.")
+        require_admission(int(os.environ["GITHUB_RUN_ID"]), request)
         snapshot = status_context(current)
-        run_id = int(os.environ["GITHUB_RUN_ID"])
-        run_number = int(os.environ["GITHUB_RUN_NUMBER"])
-        target_url = run_url(run_id)
-        github(f"/statuses/{ADMISSION_ANCHOR}", {
-            "state": "pending",
-            "context": admission_context(request),
-            "description": f"Authorized LawLab dispatch {run_number}",
-            "target_url": target_url,
-        })
-        subject = Path(os.environ["RUNNER_TEMP"]) / "lawlab-admission.json"
-        subject.write_bytes(admission_statement(current["pr"], request, run_id, run_number))
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             output.write(f"snapshot={snapshot}\n")
         return
@@ -335,7 +288,7 @@ def main():
     if (not is_owner_dispatch(run, current["pr"], request) or run["run_attempt"] != 1
             or run["triggering_actor"]["login"] != OWNER):
         raise SystemExit("Expected a fresh owner dispatch for publication")
-    require_admission(run, current, request)
+    require_admission(run_id, request)
     if latest_request(current) != request:
         raise SystemExit("A newer owner request supersedes the selected LawLab review")
     if review_context(github(f"/pulls/{number}")) != current:
