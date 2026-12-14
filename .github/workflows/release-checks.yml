@@ -14,7 +14,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 jobs:
+  scope:
+    uses: ./.github/workflows/review-change-scope.yml
+
   release-checks:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     defaults:
       run:

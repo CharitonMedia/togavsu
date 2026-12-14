@@ -1,0 +1,44 @@
+name: Review change scope
+on:
+  workflow_call:
+    outputs:
+      review_only:
+        value: ${{ jobs.classify.outputs.review_only }}
+permissions:
+  contents: read
+jobs:
+  classify:
+    if: >-
+      github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'togavsu-task:control')
+    runs-on: ubuntu-latest
+    outputs:
+      review_only: ${{ steps.scope.outputs.review_only }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: base
+        continue-on-error: true
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the exact PR changes using the base branch's policy
+        id: scope
+        if: steps.base.outcome == 'success'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -f scripts/ci/review-pr-scope.py ] &&
+             git fetch --no-tags origin "refs/pull/$PR_NUMBER/head" &&
+             [ "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA" ] &&
+             scope=$(python3 scripts/ci/review-pr-scope.py "$BASE_SHA" "$HEAD_SHA") &&
+             [ "$scope" = review-only ]; then
+            echo "review_only=true" >> "$GITHUB_OUTPUT"
+            echo "Only review and merge automation changed. Setup checks will test it."
+          else
+            echo "Run full tests for changes outside review automation or an unknown scope."
+          fi

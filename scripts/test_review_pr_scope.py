@@ -1,0 +1,45 @@
+import importlib.util
+from pathlib import Path
+import re
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("review_pr_scope", ROOT / "scripts/ci/review-pr-scope.py")
+scope = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(scope)
+
+
+def change(path, status=b"M", old_mode=b"100644", new_mode=b"100644"):
+    metadata = b":" + b" ".join((old_mode, new_mode, b"aaa0000", b"bbb0000", status))
+    return metadata + b"\0" + path + b"\0"
+
+
+class ReviewScopeTests(unittest.TestCase):
+    def test_review_automation_changes_use_focused_checks(self):
+        self.assertTrue(scope.review_only(change(b"scripts/check_review.py")
+                                          + change(b"docs/build/WORKFLOW.md")))
+
+    def test_unknown_mixed_or_nonregular_changes_run_full_checks(self):
+        for diff in (
+            b"", b"incomplete", change(b"internal/core/main.go"),
+            change(b"scripts/build_controller.py") + change(b"go.mod"),
+            change(b".github/workflows/product-ci.yml"),
+            change(b"scripts/check_review.py", new_mode=b"120000"),
+            change(b"scripts/check_review.py", status=b"D", new_mode=b"000000"),
+            change(b"scripts/check_review.py", status=b"R100") + b"internal/core/main.go\0",
+        ):
+            with self.subTest(diff=diff):
+                self.assertFalse(scope.review_only(diff))
+
+    def test_product_and_release_jobs_use_the_same_scope(self):
+        for name in ("product-ci.yml", "release-checks.yml"):
+            with self.subTest(workflow=name):
+                workflow = (ROOT / ".github/workflows" / name).read_text()
+                jobs = re.split(r"(?m)(?=^  [a-z][a-z0-9-]+:\n)", workflow.split("jobs:\n", 1)[1])
+                scope_job, *test_jobs = filter(None, jobs)
+                self.assertIn("uses: ./.github/workflows/review-change-scope.yml", scope_job)
+                self.assertTrue(test_jobs)
+                for job in test_jobs:
+                    self.assertIn("needs.scope.outputs.review_only != 'true'", job)
+                    self.assertRegex(job, r"(?m)^    needs: (scope|\[scope, )")
