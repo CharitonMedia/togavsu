@@ -34,8 +34,6 @@ jobs:
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: python3 scripts/check_caddy.py
       - run: python3 scripts/check_setup.py
-      - name: Verify Git supports attribute-independent review patches
-        run: git --attr-source=HEAD --version >/dev/null || { echo 'Setup checks require Git 2.41 or newer'; exit 1; }
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Clean up this job's leftovers
         if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'

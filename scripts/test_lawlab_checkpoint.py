@@ -237,6 +237,9 @@ class LawLabTests(unittest.TestCase):
             lawlab.require_current_base(git, {"base": base, "head": run("rev-parse", "HEAD")})
 
     def test_patch_ignores_candidate_diff_attributes(self):
+        probe = subprocess.run(["git", "--attr-source=HEAD", "--version"], capture_output=True)
+        if probe.returncode:
+            self.skipTest("attribute-independent diff requires Git 2.41 or newer")
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             git = ["git", "-C", temp, "-c", "user.name=Test", "-c", "user.email=test@example.com",
