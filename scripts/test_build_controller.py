@@ -152,10 +152,12 @@ class ControllerTests(unittest.TestCase):
 
     def test_unvalidated_review_alerts_without_retry_and_clears_after_valid_review(self):
         self.failed_review()
-        with patch.object(self.remote, "review", side_effect=build_controller.ReviewUnvalidated):
+        with patch.object(self.remote, "review", side_effect=ValueError("Review artifact unavailable")):
+            self.process()
             self.process()
         self.assertEqual(self.posts(), [])
         self.assertFalse(any(c[1].endswith("/rerun") for c in self.remote.calls))
+        self.assertNotIn("halted", self.record)
         self.assertIn("Inspect the check before retrying", self.record["waiting"])
         alert = self.controller.alert_conditions()["stalled:one:review_unvalidated:" + HEAD]
         self.assertIn("No correction or retry is sent", alert[3])
@@ -3041,7 +3043,7 @@ class ReviewDataTests(unittest.TestCase):
             remote.review(check("Codex checkpoint", conclusion="cancelled"))
         self.assertFalse(any("artifacts" in path or "rerun" in path for path in fetched))
 
-    def review_on(self, runner, conclusion="success", validated=False):
+    def review_on(self, runner, conclusion="success", validated=False, artifacts_available=True):
         r = FakeRemote()
         if conclusion == "failure":
             r.report.update(verdict="fail", findings=[{"detail": "concrete defect"}])
@@ -3059,7 +3061,8 @@ class ReviewDataTests(unittest.TestCase):
             if path == "actions/runs/123":
                 return {"path": ".github/workflows/codex-checkpoint.yml", "head_sha": HEAD, "event": "pull_request", "status": "completed", "conclusion":conclusion, "run_attempt": 2}
             if path.endswith("/artifacts?per_page=100"):
-                return {"artifacts": [{"name": "codex-review-" + HEAD + "-attempt-" + str(n), "id": n, "expired": False} for n in [1,2]]}
+                attempts = [1, 2] if artifacts_available else []
+                return {"artifacts": [{"name": "codex-review-" + HEAD + "-attempt-" + str(n), "id": n, "expired": False} for n in attempts]}
             if path == "actions/artifacts/2/zip":
                 return output.getvalue()
             raise AssertionError(path)
@@ -3071,6 +3074,10 @@ class ReviewDataTests(unittest.TestCase):
             self.review_on("render-1-codex", conclusion="failure")
         (report, context), _ = self.review_on("render-1-codex", conclusion="failure", validated=True)
         self.assertEqual((report["verdict"], context["validated_verdict"]), ("fail", "fail"))
+
+    def test_failed_check_without_any_artifact_needs_inspection(self):
+        with self.assertRaises(build_controller.ReviewUnvalidated):
+            self.review_on("render-1-codex", conclusion="failure", artifacts_available=False)
 
     def test_retry_selects_attempt_two_artifact_over_existing_attempt_one(self):
         (report, context), fetched = self.review_on("render-1-codex")

@@ -80,7 +80,7 @@ class ReviewPending(Exception):
     pass
 
 
-class ReviewUnvalidated(Exception):
+class ReviewUnvalidated(ValueError):
     """A failed check has no result confirmed by the validator."""
 
 
@@ -440,19 +440,20 @@ class Remote:
         job = self.gh("actions/jobs/" + job_id.group(1))
         if job.get("runner_name") != CODEX_RUNNER:
             raise ValueError("Codex review did not run on the guarded Render-1 runner")
-        artifacts = self.gh("actions/runs/" + run + "/artifacts?per_page=100")
-        expected = "codex-review-" + check["head_sha"] + "-attempt-" + str(provenance["run_attempt"])
-        found = [a for a in artifacts["artifacts"] if a["name"] == expected and not a["expired"]]
-        if len(found) != 1:
-            raise ValueError("Review artifact unavailable")
-        blob = self.gh("actions/artifacts/" + str(found[0]["id"]) + "/zip", binary=True)
-        if check.get("conclusion") != "failure":
-            return extract_review(blob)
+        failed = check.get("conclusion") != "success"
         try:
+            artifacts = self.gh("actions/runs/" + run + "/artifacts?per_page=100")
+            expected = "codex-review-" + check["head_sha"] + "-attempt-" + str(provenance["run_attempt"])
+            found = [a for a in artifacts["artifacts"] if a["name"] == expected and not a["expired"]]
+            if len(found) != 1:
+                raise ValueError("Review artifact unavailable")
+            blob = self.gh("actions/artifacts/" + str(found[0]["id"]) + "/zip", binary=True)
             report, context = extract_review(blob)
-        except (ValueError, zipfile.BadZipFile) as error:
-            raise ReviewUnvalidated from error
-        if not isinstance(context, dict) or context.get("validated_verdict") != "fail":
+        except (ValueError, KeyError, zipfile.BadZipFile) as error:
+            if failed:
+                raise ReviewUnvalidated from error
+            raise
+        if failed and (not isinstance(context, dict) or context.get("validated_verdict") != "fail"):
             # The guard treats the artifact as trusted storage. Only the validator can
             # mark the separately produced context, including when the live PR check stopped it.
             raise ReviewUnvalidated
@@ -1407,11 +1408,6 @@ class Controller:
         try:
             report, context = self.remote.review(codex)
             validate_review(report, context, pr, main, task)
-        except ReviewUnvalidated:
-            reason = "The checkpoint failed without a validated verdict. Inspect the check before retrying."
-            record["waiting"] = reason
-            record["stalled"] = {"kind": "review_unvalidated", "head": head, "reason": reason}
-            return False
         except ReviewPending:
             record["waiting"] = "Codex workflow attempt queued or running"
             return False
@@ -1419,6 +1415,11 @@ class Controller:
             self.wait_for_review(task, record, pr, str(error))
             return False
         except (ValueError, KeyError, zipfile.BadZipFile) as error:
+            if codex.get("conclusion") != "success":
+                reason = "The checkpoint failed without a validated verdict. Inspect the check before retrying."
+                record["waiting"] = reason
+                record["stalled"] = {"kind": "review_unvalidated", "head": head, "reason": reason}
+                return False
             # Stale base can result from a workflow event predating branch refresh. Rerun once.
             key = head + ":" + main
             run_match = re.search(r"/actions/runs/(\d+)/", codex.get("details_url", ""))
