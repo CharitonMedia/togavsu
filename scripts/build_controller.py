@@ -899,7 +899,9 @@ class ActionsRemote(Remote):
         # A follow-up repeats the whole assignment for the lane workflow; on the pull request it is already in the
         # first tag, so send only the new instruction and keep the comment inside GitHub's limit.
         lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
-        if split and lead.startswith("Your original assignment follows") and agent["runs"]:
+        # Only when Cursor has the first tag: a refused or unsent first tag means the retry carries it all again.
+        delivered = any(r.get("ack_id") or r.get("cursor_agent") for r in agent["runs"])
+        if split and lead.startswith("Your original assignment follows") and delivered:
             prompt = ("Your assignment is in the controller's first @cursor comment on this pull request. "
                       "The controller's new instruction for it follows.\n\n" + instruction)
         text = TAG_PREFIX.format(branch=agent["branch"]) + prompt + "\n\n<!-- togavsu-lane-run: " + run_id + " -->"
@@ -956,27 +958,43 @@ class ActionsRemote(Remote):
         later = [r["comment_id"] for r in agent["runs"] if r.get("comment_id", 0) > entry.get("comment_id", 0)]
         replies = [c for c in comments if c["user"]["login"] == TAG_BOT and ours
                    and c["id"] > ours["id"] and (not later or c["id"] < min(later))]
-        links = [TAG_AGENT_LINK.search(c.get("body") or "") for c in replies]
+        link = lambda c: TAG_AGENT_LINK.search(c.get("body") or "")
         late = (parse_time(entry["dispatched_at"]) or dt.datetime.now(dt.timezone.utc)) < (
             dt.datetime.now(dt.timezone.utc) - LANE_DISPATCH_GRACE)
-        if any(link is None for link in links):
-            refusal = next(c for c, link in zip(replies, links) if link is None)
-            if not entry.get("refused") and not self.dry:
-                entry["refused"] = {"reply": (refusal.get("body") or "")[:300], "time": now()}
+        if ours and not entry.get("ack_id") and not entry.get("refused"):
+            # Cursor answers a tag within seconds. Only its first reply inside the grace period answers this tag, so
+            # a slow reply to an earlier, unanswered tag is never taken for this run's.
+            start = parse_time(ours.get("created_at"))
+            prompt = [c for c in replies if start and parse_time(c.get("created_at"))
+                      and parse_time(c["created_at"]) - start <= LANE_DISPATCH_GRACE]
+            # An earlier tag Cursor never answered could still be what this reply answers; refuse to guess.
+            unanswered = [parse_time(r.get("dispatched_at")) for r in agent["runs"] if r is not entry
+                          and r.get("comment_id", 0) < entry.get("comment_id", 0) and r.get("comment_id")
+                          and not r.get("ack_id") and not r.get("refused")]
+            if prompt and any(t and parse_time(prompt[0]["created_at"]) - t <= LANE_DISPATCH_GRACE for t in unanswered):
+                raise ObservationError("Cursor's reply could answer an earlier unanswered tag on lane " + agent["branch"])
+            if prompt and not link(prompt[0]):
+                entry["refused"] = {"reply": (prompt[0].get("body") or "")[:300], "time": now()}
+            elif prompt:
+                entry["ack_id"], entry["cursor_agent"] = prompt[0]["id"], link(prompt[0]).group(1)
+            if prompt and not self.dry:
                 self.store(registry)
+        ack = next((c for c in replies if c["id"] == entry.get("ack_id")), None)
+        if entry.get("refused"):
             status = "ERROR"  # Cursor answered without starting an agent, such as an unlinked account.
-        elif replies:
-            if not entry.get("cursor_agent") and not self.dry:
-                entry["cursor_agent"] = links[0].group(1)
-                self.store(registry)
-            latest = replies[-1]
+        elif ack:
+            # Done only on this run's agent: its acknowledgement edited past "Taking a look", or a later reply from
+            # the same agent. Other bot comments never move the run.
+            mine = [c for c in replies if c["id"] == ack["id"]
+                    or (link(c) and link(c).group(1) == entry.get("cursor_agent"))]
+            latest = mine[-1]
             updated = latest.get("updated_at")
             done = TAG_WORKING not in (latest.get("body") or "") and (
-                len(replies) > 1 or latest.get("updated_at") != latest.get("created_at"))
+                latest is not ack or ack.get("updated_at") != ack.get("created_at"))
             status = "FINISHED" if done else "RUNNING"
-        elif entry.get("state") == "dispatch_failed" or entry.get("lost") or (late and not replies):
+        elif entry.get("ack_id") or entry.get("state") == "dispatch_failed" or entry.get("lost") or late:
             if not entry.get("lost") and not self.dry:
-                entry["lost"] = now()  # Cursor never answered the tag; report it rather than wait forever.
+                entry["lost"] = now()  # Cursor never answered the tag, or its answer is gone; report it.
                 self.store(registry)
             status = "ERROR"
         if status == "FINISHED" and not entry.get("published") and not self.dry:

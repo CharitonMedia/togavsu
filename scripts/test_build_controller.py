@@ -3767,9 +3767,36 @@ class TagLaneTests(unittest.TestCase):
         self.assertIn(LANE_AGENT, self.remote.load())  # The pull request exists, so the agent stays on record.
         self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
         self.remote.comment_error = None
-        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Resume."}})
+        followup = "Your original assignment follows.\n\nImplement Togavsu assignment one.\n\n## New instruction\n\nResume."
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": followup}})
+        self.assertIn("Implement Togavsu assignment one.", self.remote.comments[-1]["body"])  # Cursor never had it.
         self.assertEqual(len(self.remote.pulls), 1)
         self.assertEqual(len([c for c in self.remote.calls if c[:2] == ("POST", "git/refs")]), 1)
+
+    def test_linkless_bot_comment_after_the_ack_does_not_fail_the_run(self):
+        self.launch()
+        self.remote.bot("Taking a look! https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
+        self.remote.bot("Bugbot review summary with no agent link.")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.remote.comments[0 + 1].update(body="Done. https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa",
+                                           updated_at="2026-12-14T00:50:00Z")
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+
+    def test_another_agents_reply_does_not_finish_this_run(self):
+        self.launch()
+        self.remote.bot("Taking a look! https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
+        self.remote.bot("Finished. https://cursor.com/agents/bc-11111111-2222-4333-8444-555555555555")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+
+    def test_reply_that_could_answer_an_earlier_unanswered_tag_is_not_guessed(self):
+        self.launch()
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-14T00:10:00+00:00"
+        self.remote.store(registry)
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Try again."}})
+        self.remote.bot("Taking a look! https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)
 
     def test_oversized_tag_sends_nothing(self):
         with self.assertRaises(ValueError):
