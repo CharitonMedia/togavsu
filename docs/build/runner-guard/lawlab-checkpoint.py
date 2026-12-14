@@ -170,6 +170,16 @@ def require_current_base(git, current):
         raise SystemExit("Update the pull request branch from its current integration base before review")
 
 
+def write_review_patch(git, revision, output):
+    # Keep Git's content-based binary detection and ignore candidate diff attributes.
+    empty_tree = subprocess.check_output([*git, "hash-object", "-t", "tree", "-w", "--stdin"],
+                                         input=b"").decode("ascii").strip()
+    env = dict(os.environ, GIT_ATTR_NOSYSTEM="1")
+    subprocess.run([*git, f"--attr-source={empty_tree}", "-c", f"core.attributesFile={os.devnull}",
+                    "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", revision],
+                   env=env, stdout=output, check=True)
+
+
 def main():
     operation = sys.argv[1]
     number = os.environ["PR_NUMBER"]
@@ -180,11 +190,19 @@ def main():
         raise SystemExit("Unexpected PR number")
     if operation == "admit":
         snapshot = status_context(current)
+        target_url = run_url(int(os.environ["GITHUB_RUN_ID"]))
         github(f"/statuses/{ADMISSION_ANCHOR}", {
             "state": "pending",
             "context": admission_context(current["pr"]),
             "description": f"Authorized LawLab dispatch {int(os.environ['GITHUB_RUN_NUMBER'])}",
-            "target_url": run_url(int(os.environ["GITHUB_RUN_ID"])),
+            "target_url": target_url,
+        })
+        # Clear an earlier green status before this dispatch can reach a runner.
+        github(f"/statuses/{current['head']}", {
+            "state": "pending",
+            "context": snapshot,
+            "description": "Awaiting the latest LawLab review",
+            "target_url": target_url,
         })
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             output.write(f"snapshot={snapshot}\n")
@@ -214,7 +232,7 @@ def main():
             if path in PROTECTED or path in {".gitmodules", "AGENTS.md"} or path.startswith(restricted):
                 raise SystemExit("Protected path requires the control checkpoint")
         with Path("review.diff").open("wb") as diff:
-            subprocess.run([*git, "diff", revision], stdout=diff, check=True)
+            write_review_patch(git, revision, diff)
         return
     if operation == "verify":
         raise SystemExit(verify_run(sys.argv[2], current))

@@ -116,13 +116,20 @@ class LawLabTests(unittest.TestCase):
             env = {"PR_NUMBER": "222", "GITHUB_RUN_ID": "32", "GITHUB_RUN_NUMBER": "5",
                    "GITHUB_OUTPUT": str(output)}
             with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "admit"]):
-                with patch.object(lawlab, "github", side_effect=[self.pr, {}]) as api:
+                with patch.object(lawlab, "github", side_effect=[self.pr, {}, {}]) as api:
                     lawlab.main()
-                endpoint, record = api.call_args.args
+                _, admission, pending = api.call_args_list
+                endpoint, record = admission.args
                 self.assertEqual(endpoint, "/statuses/" + lawlab.ADMISSION_ANCHOR)
                 self.assertEqual(record["state"], "pending")
                 self.assertEqual(record["description"], "Authorized LawLab dispatch 5")
                 self.assertEqual(record["context"], lawlab.admission_context(222))
+                # Even if the review never reaches publication, the head's latest
+                # status is already pending for this same snapshot.
+                endpoint, record = pending.args
+                self.assertEqual(endpoint, "/statuses/" + self.current["head"])
+                self.assertEqual(record["context"], lawlab.status_context(self.current))
+                self.assertEqual(record["state"], "pending")
                 self.assertEqual(output.read_text().strip(), "snapshot=" + lawlab.status_context(self.current))
             env["LAWLAB_SNAPSHOT"] = lawlab.status_context(self.current)
             updated = dict(self.pr, title="Edited after admission")
@@ -150,6 +157,34 @@ class LawLabTests(unittest.TestCase):
                 lawlab.require_current_base(git, {"base": base, "head": run("rev-parse", "HEAD")})
             run("merge", "-q", "--no-edit", "integration")
             lawlab.require_current_base(git, {"base": base, "head": run("rev-parse", "HEAD")})
+
+    def test_patch_ignores_candidate_diff_attributes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            git = ["git", "-C", temp, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                   "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={temp}/no-hooks"]
+
+            def run(*args):
+                return subprocess.check_output([*git, *args], text=True).strip()
+
+            run("init", "-q", "-b", "integration")
+            source = root / "reviewed.py"
+            source.write_text("allow = False\n", encoding="utf-8")
+            run("add", "reviewed.py")
+            run("commit", "-qm", "base")
+            base = run("rev-parse", "HEAD")
+            source.write_text("allow = True\n", encoding="utf-8")
+            (root / ".gitattributes").write_text("*.py -diff\n", encoding="utf-8")
+            run("add", "reviewed.py", ".gitattributes")
+            run("commit", "-qm", "candidate")
+            revision = f"{base}...HEAD"
+            self.assertIn("Binary files a/reviewed.py and b/reviewed.py differ", run("diff", revision))
+            output = root / "review.diff"
+            with output.open("wb") as diff:
+                lawlab.write_review_patch(git, revision, diff)
+            patch = output.read_text(encoding="utf-8")
+            self.assertIn("-allow = False", patch)
+            self.assertIn("+allow = True", patch)
 
     @unittest.skipUnless(sys.platform != "win32" and shutil.which("bash"), "requires bash")
     def test_runner_rejects_reruns_before_contacting_github(self):
