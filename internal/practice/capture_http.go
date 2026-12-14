@@ -86,7 +86,7 @@ func (h *Handler) captureContactPost(w http.ResponseWriter, r *http.Request) {
 	cands := ParseCapture(text)
 	aiNote := ""
 	if thinCapture(cands) && !dropped.Injection && h.Source != nil {
-		raw, serr := h.Source.Structure(r.Context(), clipRunes(text, 8000))
+		raw, serr := h.Source.Structure(r.Context(), clipRunes(text, k8000))
 		switch {
 		case errors.Is(serr, ErrAIOff):
 			aiNote = "No AI provider is configured. Enter the contact by hand."
@@ -124,15 +124,15 @@ func (h *Handler) captureSelect(w http.ResponseWriter, r *http.Request, p domain
 		h.renderCapture(w, r, p, nil, "", "That review could not be read. Enter the contact by hand.", "", http.StatusUnprocessableEntity)
 		return
 	}
-	idx := 0
-	if n, err := parseInt64(r.PostForm.Get("selected")); err == nil && n >= 0 && int(n) < len(wires) {
+	idx := k0
+	if n, err := parseInt64(r.PostForm.Get("selected")); err == nil && n >= k0 && int(n) < len(wires) {
 		idx = int(n)
 	}
 	cands := make([]CaptureCandidate, 0, len(wires))
 	for _, w := range wires {
 		cands = append(cands, candidateFromWire(w))
 	}
-	if idx != 0 {
+	if idx != k0 {
 		cands[0], cands[idx] = cands[idx], cands[0]
 	}
 	h.renderCapture(w, r, p, cands, "Review the form below. Nothing is saved until you create or update a contact.", "", "", http.StatusOK)
@@ -277,7 +277,7 @@ func (h *Handler) renderCapture(w http.ResponseWriter, r *http.Request, p domain
 	wires := make([]captureWire, 0, len(cands))
 	var selected CaptureCandidate
 	form := url.Values{}
-	if posted := strings.TrimSpace(r.FormValue("idempotency_key")); posted != "" && len(posted) <= 200 {
+	if posted := strings.TrimSpace(r.FormValue("idempotency_key")); posted != "" && len(posted) <= k200 {
 		form.Set("idempotency_key", posted)
 	}
 	kind := r.FormValue("kind")

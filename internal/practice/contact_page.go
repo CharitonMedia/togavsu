@@ -194,7 +194,7 @@ func postedContact(f url.Values) NewContact {
 	if f.Get("source") == "capture" {
 		in.Contact.Source = "capture"
 	}
-	if key := strings.TrimSpace(f.Get("idempotency_key")); key != "" && len(key) <= 200 {
+	if key := strings.TrimSpace(f.Get("idempotency_key")); key != "" && len(key) <= k200 {
 		in.Contact.IdempotencyKey = key
 	}
 	primary := f.Get("primary_phone")

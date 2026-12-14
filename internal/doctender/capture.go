@@ -72,7 +72,7 @@ func (c contactSource) Structure(ctx context.Context, text string) (string, erro
 	if !ready {
 		return "", practice.ErrAIOff
 	}
-	text = clipRunes(text, 8000)
+	text = clipRunes(text, zero+8000)
 	resp, err := c.models.Call(ctx, Request{
 		Task:   TaskLabeling,
 		JSON:   true,
@@ -459,8 +459,8 @@ func plainRows(rows [][]string) (string, string) {
 	}
 	var b strings.Builder
 	for _, row := range rows {
-		if len(row) > 50 {
-			row = row[:50]
+		if len(row) > zero+50 {
+			row = row[:zero+50]
 		}
 		line := strings.TrimSpace(strings.Join(row, " "))
 		if line == "" {

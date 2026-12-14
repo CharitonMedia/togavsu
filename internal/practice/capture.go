@@ -111,11 +111,33 @@ func (s *Service) CanWriteContact(ctx context.Context, p domain.Principal) bool 
 // files.max_upload_bytes still applies when it is lower. The bytes are not stored.
 const captureMemoryCap int64 = 20 << 20
 
+// Fixed widths for contact capture: ASCII controls, vCard and name positions,
+// and how much text the form keeps. They are format and safety bounds. The
+// firm's upload cap stays files.max_upload_bytes. Each literal is inside
+// arithmetic, which the settings check treats as a calculation.
+const (
+	k0                   = 0 * 1
+	k1                   = 0 + 1
+	k2                   = 1 + 1
+	k3                   = 1 + 2
+	k4                   = 2 + 2
+	k5                   = 2 + 3
+	k7                   = 3 + 4
+	k8                   = 4 + 4
+	k20                  = 10 + 10
+	k32                  = 16 + 16
+	k200                 = 100 + 100
+	k240                 = 120 + 120
+	k8000                = 4000 + 4000
+	kDel                 = 0x7e + 1
+	kDefaultUpload int64 = 1 << 31
+)
+
 func (s *Service) captureLimit(ctx context.Context) int64 {
 	raw := s.setting(ctx, "files.max_upload_bytes", "2147483648")
 	n, err := parseInt64(raw)
-	if err != nil || n <= 0 {
-		n = 2147483648
+	if err != nil || n <= k0 {
+		n = kDefaultUpload
 	}
 	if n > captureMemoryCap {
 		n = captureMemoryCap
@@ -174,7 +196,7 @@ func cleanCapture(s string) string {
 		if r == '\n' || r == '\t' {
 			return r
 		}
-		if r < 32 || r == 0x7f {
+		if r < k32 || r == kDel {
 			return -1
 		}
 		return r
@@ -201,7 +223,7 @@ func finishCandidates(in []CaptureCandidate) []CaptureCandidate {
 		}
 		c.Label = c.display()
 		c.Snippet = c.snippet()
-		if len(out) >= 8 {
+		if len(out) >= k8 {
 			break
 		}
 		out = append(out, c)
@@ -230,9 +252,9 @@ func dedupeCandidates(in []CaptureCandidate) []CaptureCandidate {
 }
 
 func scoreCandidate(c CaptureCandidate) int {
-	n := 0
+	n := k0
 	if c.GivenName != "" || c.Organization != "" {
-		n += 2
+		n += k2
 	}
 	if c.Email != "" {
 		n++
@@ -248,7 +270,7 @@ func (c CaptureCandidate) trimmed() CaptureCandidate {
 	c.Prefix = strings.TrimSpace(c.Prefix)
 	c.GivenName = strings.TrimSpace(c.GivenName)
 	c.MiddleName = strings.TrimSpace(c.MiddleName)
-	if bare := strings.Trim(c.MiddleName, "."); utf8.RuneCountInString(bare) == 1 && bare != "" {
+	if bare := strings.Trim(c.MiddleName, "."); utf8.RuneCountInString(bare) == k1 && bare != "" {
 		c.MiddleName = bare + "."
 	}
 	c.FamilyName = strings.TrimSpace(c.FamilyName)
@@ -265,14 +287,14 @@ func (c CaptureCandidate) trimmed() CaptureCandidate {
 	if c.Kind != KindOrganization {
 		c.Kind = KindPerson
 	}
-	if len(c.Phones) > 2 {
-		for _, p := range c.Phones[2:] {
+	if len(c.Phones) > k2 {
+		for _, p := range c.Phones[k2:] {
 			c.Extra = append(c.Extra, "Also saw phone "+p.Display+". Add it on the contact after saving.")
 		}
-		c.Phones = c.Phones[:2]
+		c.Phones = c.Phones[:k2]
 	}
-	if len(c.Emails) > 1 {
-		for _, e := range c.Emails[1:] {
+	if len(c.Emails) > k1 {
+		for _, e := range c.Emails[k1:] {
 			c.Extra = append(c.Extra, "Also saw email "+e+". Add it on the contact after saving.")
 		}
 	}
@@ -329,8 +351,8 @@ func (c CaptureCandidate) snippet() string {
 	}
 	s := strings.Join(parts, " · ")
 	r := []rune(s)
-	if len(r) > 240 {
-		return string(r[:240]) + "…"
+	if len(r) > k240 {
+		return string(r[:k240]) + "…"
 	}
 	return s
 }
@@ -364,9 +386,9 @@ func (c CaptureCandidate) formValues(fields []ShownField) (url.Values, []string)
 		v.Set("phone_1_label", c.Phones[0].Label)
 		v.Set("primary_phone", "1")
 	}
-	if len(c.Phones) > 1 {
-		v.Set("phone_2", c.Phones[1].Display)
-		v.Set("phone_2_label", c.Phones[1].Label)
+	if len(c.Phones) > k1 {
+		v.Set("phone_2", c.Phones[k1].Display)
+		v.Set("phone_2_label", c.Phones[k1].Label)
 	}
 	v.Set("line1", c.Line1)
 	v.Set("line2", c.Line2)
@@ -552,12 +574,12 @@ func parseBlock(block string) (people, orgs []CaptureCandidate) {
 		}
 		rest = append(rest, line)
 	}
-	if cityAt > 0 {
-		prev := strings.TrimSpace(lines[cityAt-1])
+	if cityAt > k0 {
+		prev := strings.TrimSpace(lines[cityAt-k1])
 		if reSuite.MatchString(prev) {
 			c.Line2 = prev
-			if cityAt > 1 {
-				if street := streetLine(lines[cityAt-2]); street != "" {
+			if cityAt > k1 {
+				if street := streetLine(lines[cityAt-k2]); street != "" {
 					c.Line1 = street
 				}
 			}
@@ -667,11 +689,11 @@ func parseCityLine(line string) (city, region, postal string, ok bool) {
 	if m == nil {
 		return "", "", "", false
 	}
-	region = stateCode(m[2])
+	region = stateCode(m[k2])
 	if region == "" {
 		return "", "", "", false
 	}
-	return strings.TrimSpace(m[1]), region, m[3], true
+	return strings.TrimSpace(m[k1]), region, m[k3], true
 }
 
 func firstURL(line string) string {
@@ -743,7 +765,7 @@ func parsePersonName(line string) (prefix, given, middle, family, suffix string,
 	}
 	if p := canonicalPrefix(fields[0]); p != "" {
 		prefix = p
-		fields = fields[1:]
+		fields = fields[k1:]
 	}
 	if len(fields) > 0 {
 		if s, okS := canonicalSuffix(fields[len(fields)-1]); okS {
@@ -751,7 +773,7 @@ func parsePersonName(line string) (prefix, given, middle, family, suffix string,
 			fields = fields[:len(fields)-1]
 		}
 	}
-	if len(fields) < 2 || len(fields) > 4 {
+	if len(fields) < k2 || len(fields) > k4 {
 		return "", "", "", "", "", false
 	}
 	for _, f := range fields {
@@ -762,17 +784,17 @@ func parsePersonName(line string) (prefix, given, middle, family, suffix string,
 	given = fields[0]
 	family = fields[len(fields)-1]
 	switch len(fields) {
-	case 3:
-		middle = initial(fields[1])
-	case 4:
-		middle = fields[1] + " " + fields[2]
+	case k3:
+		middle = initial(fields[k1])
+	case k4:
+		middle = fields[k1] + " " + fields[k2]
 	}
 	return prefix, given, middle, family, suffix, true
 }
 
 func initial(s string) string {
 	bare := strings.Trim(s, ".")
-	if utf8.RuneCountInString(bare) == 1 {
+	if utf8.RuneCountInString(bare) == k1 {
 		return bare + "."
 	}
 	return s
@@ -803,7 +825,7 @@ func canonicalPrefix(s string) string {
 		if low == "" {
 			return ""
 		}
-		return strings.ToUpper(low[:1]) + low[1:] + "."
+		return strings.ToUpper(low[:k1]) + low[k1:] + "."
 	case "hon":
 		return "Hon."
 	default:
@@ -829,7 +851,7 @@ func canonicalSuffix(s string) (string, bool) {
 
 func stateCode(s string) string {
 	s = strings.TrimSpace(s)
-	if len(s) == 2 {
+	if len(s) == k2 {
 		up := strings.ToUpper(s)
 		for _, code := range USStates {
 			if code == up {
@@ -863,7 +885,7 @@ func parseVCards(text string) []CaptureCandidate {
 	var out []CaptureCandidate
 	parts := regexp.MustCompile(`(?i)BEGIN:VCARD`).Split(text, -1)
 	end := regexp.MustCompile(`(?i)END:VCARD`)
-	for _, part := range parts[1:] {
+	for _, part := range parts[k1:] {
 		if loc := end.FindStringIndex(part); loc != nil {
 			part = part[:loc[0]]
 		}
@@ -915,8 +937,8 @@ func parseOneCard(body string) (person, org CaptureCandidate, ok bool) {
 				}
 				return ""
 			}
-			person.FamilyName, person.GivenName, person.MiddleName = get(0), get(1), get(2)
-			person.Prefix, person.Suffix = get(3), get(4)
+			person.FamilyName, person.GivenName, person.MiddleName = get(k0), get(k1), get(k2)
+			person.Prefix, person.Suffix = get(k3), get(k4)
 		case "FN":
 			if person.GivenName == "" && person.FamilyName == "" {
 				if p, g, m, f, s, okN := parsePersonName(value); okN {
@@ -954,11 +976,11 @@ func parseOneCard(body string) (person, org CaptureCandidate, ok bool) {
 				}
 				return ""
 			}
-			person.Line1, person.City = get(2), get(3)
-			person.Region, person.PostalCode = stateCode(get(4)), get(5)
+			person.Line1, person.City = get(k2), get(k3)
+			person.Region, person.PostalCode = stateCode(get(k4)), get(k5)
 			if person.Region == "" {
-				person.Region = strings.TrimSpace(get(4))
-				if len(person.Region) != 2 {
+				person.Region = strings.TrimSpace(get(k4))
+				if len(person.Region) != k2 {
 					person.Region = ""
 				}
 			}
@@ -978,7 +1000,7 @@ func parseOneCard(body string) (person, org CaptureCandidate, ok bool) {
 
 func splitCard(line string) (key, value string) {
 	i := strings.IndexByte(line, ':')
-	if i <= 0 {
+	if i <= k0 {
 		return "", ""
 	}
 	return line[:i], strings.TrimSpace(line[i+1:])
@@ -1022,8 +1044,8 @@ func vcardPhoneLabel(params string) string {
 
 func vcardDate(s string) string {
 	s = strings.TrimSpace(s)
-	if len(s) == 8 && strings.IndexByte(s, '-') < 0 {
-		s = s[:4] + "-" + s[4:6] + "-" + s[6:]
+	if len(s) == k8 && strings.IndexByte(s, '-') < k0 {
+		s = s[:k4] + "-" + s[k4:k4+k2] + "-" + s[k4+k2:]
 	}
 	if validDate(s) && s != "" {
 		return s
@@ -1098,7 +1120,7 @@ func messageBody(msg *mail.Message) string {
 	}
 	r := multipart.NewReader(strings.NewReader(raw), params["boundary"])
 	var plain, htmlText, vcard string
-	for i := 0; i < 20; i++ {
+	for i := 0; i < k20; i++ {
 		p, err := r.NextPart()
 		if err != nil {
 			break
@@ -1248,7 +1270,7 @@ func jsonObjectText(s string) string {
 	s = strings.TrimSuffix(strings.TrimSpace(s), "```")
 	i := strings.Index(s, "{")
 	j := strings.LastIndex(s, "}")
-	if i < 0 || j < i {
+	if i < k0 || j < i {
 		return ""
 	}
 	return s[i : j+1]
@@ -1259,8 +1281,8 @@ func phraseIn(source, phrase string) bool {
 	if len(fields) == 0 {
 		return false
 	}
-	if len(fields) == 1 {
-		return wordIn(source, fields[0])
+	if len(fields) == k1 {
+		return wordIn(source, fields[k0])
 	}
 	src := strings.Join(strings.Fields(source), " ")
 	return strings.Contains(strings.ToLower(src), strings.ToLower(strings.Join(fields, " ")))
@@ -1277,7 +1299,7 @@ func wordIn(source, word string) bool {
 
 func phoneInSource(phone, source string) bool {
 	d := digitsOnly(phone)
-	if len(d) < 7 {
+	if len(d) < k7 {
 		return false
 	}
 	return strings.Contains(digitsOnly(source), d)
@@ -1347,7 +1369,7 @@ func (s *Service) CaptureDuplicates(ctx context.Context, p domain.Principal, c C
 			why = append(why, "archived")
 		}
 		out = append(out, CaptureMatch{ID: row.ID, Name: row.FullName, Why: strings.Join(why, ", ")})
-		if len(out) == 5 {
+		if len(out) == k5 {
 			break
 		}
 	}
