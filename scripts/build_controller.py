@@ -1226,6 +1226,10 @@ class ActionsRemote(Remote):
         if changed:
             self.store(registry)
         done = [c for c in fresh if ids(c) == {rid} and TAG_WORKING not in body(c)]  # One ID, and it is this run's.
+        wrong = [c for c in comments if c["id"] in acks and TAG_WORKING not in body(c) and ids(c) and ids(c) != {rid}]
+        if wrong and not done:
+            # This run's own acknowledgement finished under another request's ID: no answer can credit it now.
+            self.tag_stop(agent, entry, "Cursor finished request " + rid + " with a summary carrying another request's ID")
         # A finish is Cursor's acknowledgement edited past "Taking a look". Only an acknowledgement the controller
         # saw is this run's: any other edited Cursor comment, such as a Bugbot summary, may be anyone's.
         bare = [c for c in fresh if c["id"] in acks and TAG_WORKING not in body(c) and not ids(c)]
@@ -1715,7 +1719,14 @@ class Controller:
             raise ValueError("Close pull request #" + str(number) + " without merging before retiring its lane")
         # Closing a pull request does not stop Cursor: retire only when nothing on it can still run or start one.
         comments = self.remote.tag_comments(number)
-        if any(c["user"]["login"] == TAG_BOT and TAG_WORKING in (c.get("body") or "") for c in comments):
+        working = [c["id"] for c in comments if c["user"]["login"] == TAG_BOT and TAG_WORKING in (c.get("body") or "")]
+        if working:
+            # Saved on the newest unfinished run, so a later attempt still waits for it even if the comment goes.
+            unfinished = [r for r in lane["runs"] if not r.get("published")]
+            if unfinished and not self.dry:
+                acks = unfinished[-1].setdefault("acks", [])
+                acks.extend(a for a in working if a not in acks)
+                self.remote.store(registry)
             raise ValueError("Cursor still says it is taking a look on pull request #" + str(number)
                              + "; retire the lane once it finishes")
         # A saved acknowledgement of an unpublished run counts as Cursor still working unless it is still on the

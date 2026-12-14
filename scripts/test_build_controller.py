@@ -4048,6 +4048,15 @@ class TagLaneTests(unittest.TestCase):
         self.assertEqual(snapshot["status"], "FINISHED")
         self.assertEqual(snapshot["validated_head"], published)
 
+    def test_an_acknowledgement_finished_under_another_request_id_stops_the_run(self):
+        self.launch()
+        ack = self.seen_ack()
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack, rid="run-00000000-0000-4000-8000-000000000000")
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)
+        self.assertIn("another request's ID", self.remote.load()[LANE_AGENT]["runs"][0]["stopped"]["reason"])
+
     def test_unseen_finish_without_the_id_is_re_requested_when_commits_carry_the_id(self):
         self.launch()
         self.remote.push("Add one\n\nRequest ID: " + self.rid())
@@ -4649,6 +4658,10 @@ class TagLaneTests(unittest.TestCase):
             controller.rehome("one", "integration lead")  # Closing the pull request does not stop Cursor.
         self.assertIn("still says it is taking a look", str(live.exception))
         self.remote.comments.remove(working)
+        with self.assertRaises(ValueError) as gone:
+            controller.rehome("one", "integration lead")  # The refusal saved it: its disappearance proves nothing.
+        self.assertIn("may still be running", str(gone.exception))
+        self.remote.comments.append(dict(working, body="Done."))  # Edited past "Taking a look": the agent stopped.
         controller.rehome("one", "integration lead")
         self.assertFalse([c for c in self.remote.comments if c["body"].startswith("@cursor")])  # Its open tag is gone.
         self.assertNotIn("one", controller.tasks)
@@ -4808,6 +4821,25 @@ class LaneDispatchValidationTests(unittest.TestCase):
 class CodexLaneCommitTests(unittest.TestCase):
     """Runs the step that commits a Codex lane's work: code first, then reports naming that code commit."""
 
+    @staticmethod
+    def fingerprint_script(temp):
+        # The tree fingerprint helper as the Prepare assignment step writes it.
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        body = text[text.index("<<'FP'\n") + len("<<'FP'\n"):]
+        path = Path(temp) / "lane-tree-fingerprint.py"
+        path.write_text("\n".join(l[10:] for l in body[:body.index("\n          FP\n")].splitlines()) + "\n")
+        return path
+
+    def commit_env(self, temp):
+        runner = Path(temp) / "runner"
+        (runner / "lane-out").mkdir(parents=True, exist_ok=True)
+        return dict(os.environ, LANE_TASK="one", RUNNER_TEMP=str(runner), LANE_TREE_FP=str(self.fingerprint_script(temp)))
+
+    def tree_line(self, temp, repo):
+        result = subprocess.run([sys.executable, "-I", str(self.fingerprint_script(temp))], cwd=repo, check=True,
+                                capture_output=True, text=True)
+        return result.stdout.strip()
+
     def test_reports_naming_the_tested_commit_go_in_a_report_only_commit_after_the_code(self):
         text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
         step = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
@@ -4828,12 +4860,13 @@ class CodexLaneCommitTests(unittest.TestCase):
             (repo / "fixture_test.go").write_text(fixture)  # Source naming the literal is code, kept byte for byte.
             reports = repo / "docs" / "build" / "reports"
             reports.mkdir(parents=True)
-            (reports / "report.json").write_text('{"tested": "LANE_COMMIT_SHA"}\n')
             outside = Path(temp) / "outside.txt"
             outside.write_text("LANE_COMMIT_SHA stays\n")
             (repo / "link.txt").symlink_to(outside)
+            line = self.tree_line(temp, repo)  # Taken after the tests, before the reports are written.
+            (reports / "report.json").write_text('{"tested": "LANE_COMMIT_SHA", "tree": "' + line + '"}\n')
             result = subprocess.run([sys.executable, "-I", "-c", script, str(out)], cwd=repo,
-                                    env=dict(os.environ, LANE_TASK="one"), capture_output=True, text=True)
+                                    env=self.commit_env(temp), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             code = out.read_text()
             self.assertEqual(run("rev-parse", "HEAD~1"), code)
@@ -4845,6 +4878,37 @@ class CodexLaneCommitTests(unittest.TestCase):
             self.assertEqual(run("show", code + ":fixture_test.go") + "\n", fixture)
             self.assertEqual(outside.read_text(), "LANE_COMMIT_SHA stays\n")  # Links are never written through.
 
+
+    def test_a_result_edited_after_its_tested_tree_is_withheld(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        step = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        body = step[step.index("<<'PY'\n") + len("<<'PY'\n"):]
+        script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            repo, out = Path(temp) / "repo", Path(temp) / "code-sha.txt"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            run = lambda *a: subprocess.run(["git", "-C", str(repo)] + list(a), check=True, capture_output=True,
+                                            text=True).stdout.strip()
+            for key, value in (("user.email", "t@example.com"), ("user.name", "t")):
+                run("config", key, value)
+            (repo / "README").write_text("base\n")
+            run("add", "README")
+            run("commit", "-q", "-m", "base")
+            (repo / "code.go").write_text("package x\n")
+            env = self.commit_env(temp)
+            line = self.tree_line(temp, repo)
+            (Path(env["RUNNER_TEMP"]) / "lane-out" / "pr-body.md").write_text("Tested LANE_COMMIT_SHA.\n" + line + "\n")
+            (repo / "code.go").write_text("package x\n\nfunc Untested() {}\n")  # Edited after the tests ran.
+            result = subprocess.run([sys.executable, "-I", "-c", script, str(out)], cwd=repo, env=env,
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("tested tree does not match", result.stderr)
+            self.assertEqual(run("ls-files"), "README")
+            self.assertFalse(out.exists())
+            (Path(env["RUNNER_TEMP"]) / "lane-out" / "pr-body.md").write_text("Tested LANE_COMMIT_SHA.\n" + self.tree_line(temp, repo) + "\n")
+            result = subprocess.run([sys.executable, "-I", "-c", script, str(out)], cwd=repo, env=env,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_an_embedded_repository_is_refused_before_anything_is_staged(self):
         text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
@@ -4863,7 +4927,7 @@ class CodexLaneCommitTests(unittest.TestCase):
             run("commit", "-q", "-m", "base")
             subprocess.run(["git", "init", "-q", str(repo / "vendor" / "nested")], check=True)
             result = subprocess.run([sys.executable, "-I", "-c", script, str(out)], cwd=repo,
-                                    env=dict(os.environ, LANE_TASK="one"), capture_output=True, text=True)
+                                    env=self.commit_env(temp), capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("embedded repository", result.stderr)
             self.assertEqual(run("ls-files"), "README")  # Nothing staged or committed.

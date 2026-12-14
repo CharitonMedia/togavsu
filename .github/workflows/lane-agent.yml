@@ -190,6 +190,30 @@ jobs:
           git config user.email "lane-agent@users.noreply.github.com"
           mkdir -p "$RUNNER_TEMP/lane-out"
           if [ "$LANE_WORKER" = codex ]; then
+            # The tree fingerprint Codex records after its last test run. The commit step checks it with this copy,
+            # outside Codex's reach, so a result whose tested tree is not the tree it left is withheld.
+            cat > "$RUNNER_TEMP/lane-tree-fingerprint.py" <<'FP'
+          import hashlib, os, subprocess
+          def fingerprint(root="."):
+              # Every file git would commit, reports under docs/build/reports/ aside, since those are written after the tests.
+              names = subprocess.run(["git", "-c", "core.fsmonitor=false", "ls-files", "-co", "--exclude-standard", "-z"],
+                                     cwd=root, check=True, capture_output=True).stdout.split(b"\0")
+              digest = hashlib.sha256()
+              for name in sorted({n for n in names if n and not n.startswith(b"docs/build/reports/")}):
+                  path = os.path.join(root, os.fsdecode(name))
+                  if os.path.islink(path):
+                      data = b"L" + os.fsencode(os.readlink(path))
+                  elif os.path.isfile(path):
+                      with open(path, "rb") as stream:
+                          data = b"F" + stream.read()
+                  else:
+                      data = b"D"
+                  digest.update(name + b"\0" + hashlib.sha256(data).digest())
+              return digest.hexdigest()
+          if __name__ == "__main__":
+              print("LANE_TESTED_TREE=" + fingerprint())
+          FP
+            cp "$RUNNER_TEMP/lane-tree-fingerprint.py" "$RUNNER_TEMP/lane-out/tree-fingerprint.py"
             # The LawLab runner has no gh, and Codex's sandbox cannot reach GitHub with a token: fetch the body here.
             python3 -I - "$RUNNER_TEMP/lane-out/pr-body-current.md" <<'PY'
           import json, os, pathlib, sys, urllib.parse, urllib.request
@@ -214,7 +238,11 @@ jobs:
               current = f"{out}/pr-body-current.md, empty when there is none"
               sha_rule = ("write LANE_COMMIT_SHA, in the PR body and in any report under docs/build/reports/; the "
                           "workflow commits your code first, writes that commit in place of LANE_COMMIT_SHA, then "
-                          "commits those reports alone. LANE_COMMIT_SHA anywhere else is left as written.")
+                          "commits those reports alone. LANE_COMMIT_SHA anywhere else is left as written. After your "
+                          f"last change and your final test run, run `python3 -I {out}/tree-fingerprint.py` in the "
+                          "checkout and put the line it prints in the PR body and in each such report, beside "
+                          "LANE_COMMIT_SHA. If any file outside docs/build/reports/ changes after that, the workflow "
+                          "withholds the whole result, so after any later edit run the tests and that command again.")
               environment = f"""You run headless in a sandbox on local branch `lane`, checked out at {os.environ['LANE_BASE']}.
           Go, Node and Python are available; Docker is not. Use the synthetic test database at
           $TOGAVSU_TEST_DATABASE_URL and synthetic data only. The repository's .git folder is read-only to you, so do
@@ -267,8 +295,8 @@ jobs:
             # Code first, then reports: reports under docs/build/reports/ that name LANE_COMMIT_SHA get the code commit
             # written in and go in a report-only commit after it, so a report can name the revision it tested. Every
             # other file is committed with the code byte for byte, whatever it holds.
-            python3 -I - "$RUNNER_TEMP/lane-code-sha.txt" <<'PY'
-          import os, pathlib, subprocess, sys
+            LANE_TREE_FP="$RUNNER_TEMP/lane-tree-fingerprint.py" python3 -I - "$RUNNER_TEMP/lane-code-sha.txt" <<'PY'
+          import os, pathlib, re, runpy, subprocess, sys
           def git(*args):
               return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"] + list(args),
                                     check=True, capture_output=True).stdout
@@ -282,6 +310,7 @@ jobs:
                   dirs[:] = [d for d in dirs if d != ".git"]
               elif ".git" in dirs or ".git" in files:
                   sys.exit("Codex left an embedded repository at " + top + "; nothing was committed")
+          tree = runpy.run_path(os.environ["LANE_TREE_FP"])["fingerprint"]().encode()
           git("add", "-A")
           if any(line.startswith(b"160000 ") for line in git("ls-files", "-s", "-z").split(b"\0")):
               sys.exit("Codex left a gitlink in the tree; nothing was committed")
@@ -296,6 +325,14 @@ jobs:
                   continue
               if b"LANE_COMMIT_SHA" in pathlib.Path(path).read_bytes():
                   reports.append(path)
+          # Whatever names LANE_COMMIT_SHA as tested must carry the fingerprint of this tree, taken after the tests.
+          named = [pathlib.Path(path).read_bytes() for path in reports]
+          body = pathlib.Path(os.environ["RUNNER_TEMP"], "lane-out", "pr-body.md")
+          if body.is_file() and not body.is_symlink() and b"LANE_COMMIT_SHA" in body.read_bytes():
+              named.append(body.read_bytes())
+          if any(set(re.findall(rb"LANE_TESTED_TREE=([0-9a-f]{64})", data)) != {tree} for data in named):
+              git("reset", "--quiet")
+              sys.exit("Codex's tested tree does not match the tree it left (LANE_TESTED_TREE); nothing was committed")
           if reports:
               git("reset", "--quiet", "--", *reports)
           commit("Togavsu " + os.environ["LANE_TASK"] + ": Codex lane work")
