@@ -150,13 +150,20 @@ class ControllerTests(unittest.TestCase):
         self.process()
         self.assertFalse(self.record.get("completed"))
 
-    def test_unvalidated_review_does_not_launch_a_correction_or_retry(self):
+    def test_unvalidated_review_alerts_without_retry_and_clears_after_valid_review(self):
         self.failed_review()
         with patch.object(self.remote, "review", side_effect=build_controller.ReviewUnvalidated):
             self.process()
         self.assertEqual(self.posts(), [])
         self.assertFalse(any(c[1].endswith("/rerun") for c in self.remote.calls))
         self.assertIn("Inspect the check before retrying", self.record["waiting"])
+        alert = self.controller.alert_conditions()["stalled:one:review_unvalidated:" + HEAD]
+        self.assertIn("No correction or retry is sent", alert[3])
+        self.remote.report.update(verdict="pass", findings=[])
+        self.remote.check_rows["Codex checkpoint"]["conclusion"] = "success"
+        self.process()
+        self.assertNotIn("stalled", self.record)
+        self.assertTrue(self.record["completed"])
 
     def assert_ci_ownership(self, prompt):
         self.assertEqual(prompt.count("The controller and integration lead own GitHub CI monitoring, review feedback, and future dispatch."), 1)

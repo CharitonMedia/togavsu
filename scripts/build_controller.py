@@ -1408,7 +1408,9 @@ class Controller:
             report, context = self.remote.review(codex)
             validate_review(report, context, pr, main, task)
         except ReviewUnvalidated:
-            record["waiting"] = "The checkpoint failed without a validated verdict. Inspect the check before retrying."
+            reason = "The checkpoint failed without a validated verdict. Inspect the check before retrying."
+            record["waiting"] = reason
+            record["stalled"] = {"kind": "review_unvalidated", "head": head, "reason": reason}
             return False
         except ReviewPending:
             record["waiting"] = "Codex workflow attempt queued or running"
@@ -1430,6 +1432,8 @@ class Controller:
             else:
                 self.halt(task, record, "Review unavailable after retry: " + str(error))
             return False
+        if record.get("stalled", {}).get("kind") == "review_unvalidated":
+            record.pop("stalled")
         if report["verdict"] == "fail":
             self.followup(task, record, snapshot, "review:" + head,
                 "Independent Codex checkpoint failed for your existing PR #" + str(number) + ". Resolve ALL findings below "
@@ -1880,6 +1884,7 @@ class Controller:
                               "review threads are resolved or a new commit lands.",
                           "no_progress": "No more agent runs for this problem until the integration lead resumes it.",
                           "correction_ceiling": "No more corrections until the integration lead inspects it.",
+                          "review_unvalidated": "No correction or retry is sent. A validated review clears the hold.",
                           "infrastructure": "No fix passes are sent while CI cannot reach its servers; the "
                               "controller clears this when the checks pass."}.get(
                               stalled["kind"], "Flagged for inspection; the controller keeps watching.")
