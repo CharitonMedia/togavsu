@@ -3572,11 +3572,13 @@ class LaneBackendTests(unittest.TestCase):
         self.assertTrue(self.launch()["run"]["id"])
 
     def test_refused_or_lost_followup_reports_error_not_creating(self):
-        self.launch()
+        first = self.launch()["run"]["id"]
         self.remote.dispatch_error = "gh: Server Error (HTTP 422)"
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(build_controller.DispatchRefused):
             self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
-        self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
+        # Nothing was sent, so the run that really ran stays latest and the same instruction is retried.
+        self.assertEqual(self.remote.agent(self.record)["run_id"], first)
+        self.assertEqual([r["id"] for r in self.remote.load()[LANE_AGENT]["runs"]], [first])
         self.remote.dispatch_error = "gh: connection reset"  # Ambiguous: maybe created, so wait, then give up.
         with self.assertRaises(RuntimeError):
             self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix again"}})
@@ -3751,11 +3753,34 @@ class TagLaneTests(unittest.TestCase):
         self.assertEqual(self.remote.mutations, [])
         self.assertTrue(self.remote.pulls[0]["draft"])  # The controller's draft follow-up tags Cursor again.
 
-    def test_reply_without_an_agent_is_an_error(self):
+    def test_reply_without_an_agent_is_kept_and_the_tag_stays_open_until_lost(self):
         self.launch()
         self.remote.bot("Unable to authenticate your request. Please make sure to connect your GitHub account to Cursor.")
+        # A bot comment with no agent link can't be tied to this tag, so it neither starts nor refuses the run.
+        self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
+        entry = self.remote.load()[LANE_AGENT]["runs"][0]
+        self.assertIn("Unable to authenticate", entry["unlinked_reply"]["reply"])
+        self.assertNotIn("refused", entry)
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
         self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
-        self.assertIn("Unable to authenticate", self.remote.load()[LANE_AGENT]["runs"][0]["refused"]["reply"])
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Try again."}})
+        self.assertTrue(refused.exception.halt)  # Unanswered: no second tag until an operator retires the lane.
+
+    def test_late_reply_from_an_earlier_agent_does_not_answer_a_new_tag(self):
+        self.launch()
+        self.remote.bot("Done https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa", edited=True)
+        self.remote.refs["cursor/togavsu-one-12345678"] = "f" * 40
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.remote.bot("One more note. https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
+        self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
+        self.assertNotIn("ack_id", self.remote.load()[LANE_AGENT]["runs"][-1])
+        self.remote.bot("Taking a look! https://cursor.com/agents/bc-11111111-2222-4333-8444-555555555555")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][-1]["cursor_agent"], "bc-11111111-2222-4333-8444-555555555555")
 
     def test_unanswered_tag_is_lost_after_the_grace_period(self):
         self.launch()
@@ -3796,17 +3821,17 @@ class TagLaneTests(unittest.TestCase):
         self.assertEqual(self.remote.mutations, [])  # No commits, so the draft stays for the controller's follow-up.
         self.assertTrue(self.remote.pulls[0]["draft"])
 
-    def test_refused_first_tag_leaves_the_pr_and_the_retry_reuses_it(self):
+    def test_refused_first_tag_leaves_no_agent_and_the_retried_launch_reuses_the_pr(self):
         self.remote.comment_error = "gh: Forbidden (HTTP 403)"
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(build_controller.DispatchRefused):
             self.launch()
-        self.assertIn(LANE_AGENT, self.remote.load())  # The pull request exists, so the agent stays on record.
-        self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
+        self.assertNotIn(LANE_AGENT, self.remote.load())  # Nothing was sent, so the launch is retried as is.
+        with self.assertRaises(AgentNotFound):
+            self.remote.agent(self.record)
         self.remote.comment_error = None
-        followup = "Your original assignment follows.\n\nImplement Togavsu assignment one.\n\n## New instruction\n\nResume."
-        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": followup}})
-        self.assertIn("Implement Togavsu assignment one.", self.remote.comments[-1]["body"])  # Cursor never had it.
-        self.assertEqual(len(self.remote.pulls), 1)
+        self.launch()
+        self.assertIn("Implement Togavsu assignment one.", self.remote.comments[-1]["body"])
+        self.assertEqual(len(self.remote.pulls), 1)  # Same branch and pull request as the refused attempt.
         self.assertEqual(len([c for c in self.remote.calls if c[:2] == ("POST", "git/refs")]), 1)
 
     def test_linkless_bot_comment_after_the_ack_does_not_fail_the_run(self):
@@ -3847,6 +3872,47 @@ class TagLaneTests(unittest.TestCase):
         self.remote.bot("Taking a look! https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
         with self.assertRaises(build_controller.ObservationError):
             self.remote.agent(self.record)
+
+    def tag_controller(self):
+        plan = {"worker_backend": "cursor-tag", "max_implementation_agents": 4, "tasks": [
+            {"id": "one", "depends_on": [], "owned_paths": ["internal/one/"]}]}
+        controller = Controller(self.remote, plan, self.state)
+        controller.occupied = 0
+        return controller, plan["tasks"][0]
+
+    def test_refused_launch_is_retried_then_halts_after_three(self):
+        controller, spec = self.tag_controller()
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "repair_count": 0}
+        self.remote.comment_error = "gh: Forbidden (HTTP 403)"
+        controller.launch(spec, self.base)
+        record = controller.tasks["one"]
+        self.assertNotIn("submitted", record)
+        self.assertIn("retrying", record["waiting"])
+        self.assertEqual(controller.occupied, 0)
+        controller.launch(spec, self.base)
+        controller.launch(spec, self.base)
+        self.assertIn("Launch refused, nothing was sent", record["halted"])
+        self.assertEqual(len(self.remote.pulls), 1)  # Every retry reused the one pull request.
+
+    def test_operator_retires_an_unanswered_tag_lane_only_once_its_pr_is_closed(self):
+        controller, spec = self.tag_controller()
+        self.launch()
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "submitted": True,
+                                   "halted": "Dispatch refused, nothing was sent: Cursor never answered tag"}
+        self.remote.pulls[0]["head"] = {"ref": "cursor/togavsu-one-12345678"}
+        with self.assertRaises(ValueError) as still_open:
+            controller.rehome("one", "integration lead")
+        self.assertIn("Close pull request #41", str(still_open.exception))
+        self.remote.pulls[0].update(state="closed", merged=True)
+        with self.assertRaises(ValueError):
+            controller.rehome("one", "integration lead")  # Merged work is never retired.
+        self.remote.pulls[0].update(merged=False)
+        controller.rehome("one", "integration lead")
+        self.assertNotIn("one", controller.tasks)
+        lane = self.remote.load()[LANE_AGENT]
+        self.assertEqual((lane["retired"]["operator"], lane["retired"]["pr"]), ("integration lead", 41))
+        self.assertIn("closed without merge", controller.state["events"][-1]["message"])
+        self.assertEqual(self.remote.pick(self.remote.load()), "cursor-tag")
 
     def test_oversized_tag_sends_nothing(self):
         with self.assertRaises(ValueError):
@@ -3904,11 +3970,25 @@ class LaneDispatchValidationTests(unittest.TestCase):
                    LANE_WORKER=worker, LANE_MODEL="gpt-6.2-sol", GITHUB_ACTOR="pattalkslaw-del")
         return subprocess.run([sys.executable, "-I", "-c", script], env=env, capture_output=True, text=True)
 
-    def test_codex_lanes_are_refused_until_the_runner_isolates_its_sign_in(self):
+    def test_codex_lanes_run_inside_codex_sandbox_with_the_sign_in_hidden(self):
         self.assertEqual(self.validate("claude").returncode, 0)
-        refused = self.validate("codex")
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("Codex lanes are off", refused.stderr)
+        self.assertEqual(self.validate("codex").returncode, 0)
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", text)
+        check = text[text.index("- name: Check Codex sign-in"):text.index("- name: Start Postgres for Codex")]
+        profile = check[check.index("cat > \"$CODEX_HOME/config.toml\" <<EOF"):check.index("\n          EOF\n")]
+        self.assertIn('default_permissions = "lane"', profile)
+        self.assertIn('approval_policy = "never"', profile)
+        for feature in ("apps", "plugins", "remote_plugin", "browser_use"):
+            self.assertIn(feature + " = false", profile)  # No ChatGPT connectors or plugins inside a lane.
+        self.assertIn('":minimal" = "read"', profile)
+        self.assertNotIn("CODEX_HOME", profile.split("\n", 1)[1])  # The sign-in is never a sandbox path.
+        self.assertNotIn('"$RUNNER_TEMP" =', profile)  # Only its scratch and output folders are.
+        self.assertIn("No MCP servers configured", check)
+        run = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        self.assertIn("codex exec --strict-config", run)
+        self.assertNotIn("--ignore-user-config", run)  # It would drop the lane profile and run read-only, unsandboxed.
+        self.assertIn("GH_TOKEN: ${{ inputs.worker != 'codex' && github.token || '' }}", run)
 
 
 class LanePackageScanTests(unittest.TestCase):
@@ -3993,6 +4073,19 @@ class LanePackageScanTests(unittest.TestCase):
         (self.runner / "codex-signin-start.json").unlink()
         unsaved = self.package(LANE_WORKER="codex", CODEX_HOME=str(home), SECRET_OAUTH="", SECRET_CURSOR="")
         self.assertIn("Cannot read the Codex sign-in", unsaved.stderr)
+
+    def test_codex_pr_body_gets_the_commit_the_workflow_made(self):
+        home = Path(self.temp.name) / "codex-home"
+        home.mkdir()
+        (self.runner / "codex-signin-start.json").write_text(json.dumps(["rt_" + "Zq7" * 20]))
+        (home / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {"refresh_token": "rt_" + "Zq7" * 20}}))
+        self.commit("feature.txt", "done\n")
+        (self.runner / "lane-out").mkdir()
+        (self.runner / "lane-out" / "pr-body.md").write_text("Tested revision LANE_COMMIT_SHA.\n")
+        result = self.package(LANE_WORKER="codex", CODEX_HOME=str(home), SECRET_OAUTH="", SECRET_CURSOR="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads((self.runner / "lane-pack" / "lane-result.json").read_text())
+        self.assertEqual(data["pr_body"], "Tested revision " + self.git("rev-parse", "HEAD") + ".\n")
 
     def test_cursor_key_in_history_is_withheld(self):
         self.commit("debug.txt", "env dump " + self.CURSOR + "\n")

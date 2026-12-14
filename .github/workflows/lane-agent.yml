@@ -76,10 +76,6 @@ jobs:
           bad = [k for k, rule in rules.items() if not re.fullmatch(rule, os.environ.get(k, ""))]
           if bad or os.environ["GITHUB_ACTOR"] != "pattalkslaw-del":
               sys.exit("Rejected dispatch: " + ", ".join(bad or ["actor"]))
-          # Codex lanes stay off until the LawLab runner keeps build commands away from its ChatGPT sign-in
-          # (docs/build/AUTOMATION.md, Codex lanes on LawLab). A manual dispatch stops here too.
-          if os.environ["LANE_WORKER"] == "codex":
-              sys.exit("Rejected dispatch: Codex lanes are off until the LawLab runner isolates its sign-in")
           PY
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -117,30 +113,111 @@ jobs:
           umask 077
           python3 -I -c 'import json, os, pathlib, sys; t = json.loads((pathlib.Path(os.environ["CODEX_HOME"]) / "auth.json").read_text()).get("tokens") or {}; pathlib.Path(sys.argv[1]).write_text(json.dumps([str(t[k]) for k in ("access_token", "refresh_token", "id_token") if t.get(k)]))' \
             "$RUNNER_TEMP/codex-signin-start.json" || { echo "Cannot read the Codex sign-in"; exit 1; }
+          # Codex's own sandbox runs every build command: the checkout and a scratch folder are writable, the tool
+          # cache and Codex itself readable, and nothing else, so the sign-in in CODEX_HOME and this job's
+          # temporary folder stay out of reach. The repository's .git stays read-only, so the workflow commits.
+          # Plugins and apps are off, which keeps the ChatGPT account's connectors out of the run. The runner's
+          # guard clears CODEX_HOME of everything but the sign-in before each job, so this file is always ours.
+          scratch="$RUNNER_TEMP/codex-scratch"
+          mkdir -p "$scratch/tmp" "$scratch/cache"
+          for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TOOL_CACHE"; do
+            [[ "$dir" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "Unexpected runner path $dir"; exit 1; }
+          done
+          umask 022
+          cat > "$CODEX_HOME/config.toml" <<EOF
+          default_permissions = "lane"
+          approval_policy = "never"
+
+          [features]
+          apps = false
+          plugins = false
+          remote_plugin = false
+          plugin_sharing = false
+          skill_mcp_dependency_install = false
+          browser_use = false
+          browser_use_external = false
+
+          [permissions.lane.filesystem]
+          ":minimal" = "read"
+          ":project_roots" = "write"
+          "$scratch" = "write"
+          "$RUNNER_TEMP/lane-out" = "write"
+          "$RUNNER_TOOL_CACHE" = "read"
+          "/usr/local" = "read"
+          "/home/patrick/.codex/packages" = "read"
+
+          [permissions.lane.network]
+          enabled = true
+          EOF
+          codex mcp list 2>&1 | grep -q "No MCP servers configured" || { echo "The Codex runner has an MCP server set up"; exit 1; }
+          {
+            echo "TMPDIR=$scratch/tmp"
+            echo "XDG_CACHE_HOME=$scratch/cache"
+            echo "GOCACHE=$scratch/go-build"
+            echo "GOMODCACHE=$scratch/go-mod"
+            echo "GOPATH=$scratch/go"
+            echo "npm_config_cache=$scratch/npm"
+            echo "TOGAVSU_TEST_DATABASE_URL=postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable"
+          } >> "$GITHUB_ENV"
+      - name: Start Postgres for Codex
+        if: inputs.worker == 'codex'
+        run: |
+          # The sandbox hides the Docker socket, so the workflow starts the synthetic test database Codex uses.
+          docker run -d --name lane-postgres -p 127.0.0.1:5432:5432 -e POSTGRES_USER=togavsu \
+            -e POSTGRES_PASSWORD=synthetic-postgres-password -e POSTGRES_DB=togavsu postgres:17 >/dev/null
+          for _ in $(seq 60); do docker exec lane-postgres pg_isready -U togavsu -q && exit 0; sleep 2; done
+          echo "Postgres did not start"; exit 1
       - name: Prepare assignment
         env:
           PROMPT_Z: ${{ inputs.prompt_z }}
+          LANE_READ_TOKEN: ${{ inputs.worker == 'codex' && github.token || '' }}
         run: |
           git switch --quiet -c lane
           git config user.name "Togavsu lane agent"
           git config user.email "lane-agent@users.noreply.github.com"
           mkdir -p "$RUNNER_TEMP/lane-out"
+          if [ "$LANE_WORKER" = codex ]; then
+            # The LawLab runner has no gh, and Codex's sandbox cannot reach GitHub with a token: fetch the body here.
+            python3 -I - "$RUNNER_TEMP/lane-out/pr-body-current.md" <<'PY'
+          import json, os, pathlib, sys, urllib.parse, urllib.request
+          query = urllib.parse.urlencode({"state": "open", "head": "CharitonMedia:" + os.environ["LANE_BRANCH"]})
+          request = urllib.request.Request(os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"]
+              + "/pulls?" + query, headers={"Authorization": "Bearer " + os.environ["LANE_READ_TOKEN"],
+              "Accept": "application/vnd.github+json"})
+          with urllib.request.urlopen(request, timeout=60) as response:
+              pulls = json.load(response)
+          pathlib.Path(sys.argv[1]).write_text((pulls[0].get("body") or "") if pulls else "")
+          PY
+          fi
           python3 - <<'PY'
           import base64, os, pathlib, zlib
           out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "lane-out"
           assignment = zlib.decompress(base64.b64decode(os.environ["PROMPT_Z"])).decode()
-          preamble = f"""You are the Togavsu implementation worker for assignment {os.environ['LANE_TASK']}.
-          You run headless in an isolated GitHub-hosted VM on local branch `lane`, checked out at
+          current = f"gh pr view {os.environ['LANE_BRANCH']} --json body"
+          sha_rule = "report your final local commit SHA."
+          if os.environ["LANE_WORKER"] == "codex":
+              # Codex cannot commit or reach GitHub from its sandbox: the workflow fetches the body and fills the SHA.
+              current = f"{out}/pr-body-current.md, empty when there is none"
+              sha_rule = "write LANE_COMMIT_SHA; the workflow puts in the commit it makes."
+              environment = f"""You run headless in a sandbox on local branch `lane`, checked out at {os.environ['LANE_BASE']}.
+          Go, Node and Python are available; Docker is not. Use the synthetic test database at
+          $TOGAVSU_TEST_DATABASE_URL and synthetic data only. The repository's .git folder is read-only to you, so do
+          not commit: leave all finished work in the working tree, and the workflow commits it when you finish."""
+          else:
+              environment = f"""You run headless in an isolated GitHub-hosted VM on local branch `lane`, checked out at
           {os.environ['LANE_BASE']}. Go, Node, Python and Docker are available; use Docker for Postgres and
           synthetic data only. This VM has a read-only GitHub token: you cannot push, open or edit pull
           requests, and must not try. Commit all finished work to the current local branch with clear messages
-          and explicit paths. The build controller publishes your commits to {os.environ['LANE_BRANCH']} and opens
+          and explicit paths."""
+          preamble = f"""You are the Togavsu implementation worker for assignment {os.environ['LANE_TASK']}.
+          {environment}
+          The build controller publishes your commits to {os.environ['LANE_BRANCH']} and opens
           or updates its pull request. Before you finish, write the PR title (one line) to
           {out}/pr-title.txt and the complete current PR body to {out}/pr-body.md. The body replaces the
           previous one, so it must carry all current evidence docs/build/AGENTS.md and docs/build/WORKFLOW.md require:
           the tested code revision, test commands and results, and honest pending criteria. If a PR already
-          exists, start from its body (gh pr view {os.environ['LANE_BRANCH']} --json body). Wherever the assignment
-          asks for a pushed commit SHA, report your final local commit SHA. Never write credentials, tokens
+          exists, start from its body ({current}). Wherever the assignment
+          asks for a pushed commit SHA, {sha_rule} Never write credentials, tokens
           or environment values into files, commits or the PR body. The controller rejects the whole result if
           any commit touches a control-plane file (AGENTS.md, docs/build/AGENTS.md, anything under .cursor/, scripts/build_controller.py, docs/build/ plan and
           task files, deploy/controller/), adds a symlink or submodule, or changes anything under .github/,
@@ -159,18 +236,21 @@ jobs:
           # Each worker gets only its own credential.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           CURSOR_API_KEY: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ inputs.worker != 'codex' && github.token || '' }}  # Codex fetches nothing itself.
         run: |
           if [ "$LANE_WORKER" = cursor ]; then
             cursor-agent -p --force --trust --model "$LANE_MODEL" --output-format json \
               < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-claude.json"
           elif [ "$LANE_WORKER" = codex ]; then
-            # The runner itself is the sandbox (its own Docker-in-Docker, as on the other LawLab runners). The
-            # user config is ignored so nothing a run leaves in the sign-in volume shapes the next run.
+            # Build commands run in Codex's sandbox under the lane profile written in "Check Codex sign-in". Codex
+            # leaves its work uncommitted, because .git is read-only to it; this trusted step commits it.
             status=0
-            codex exec --dangerously-bypass-approvals-and-sandbox --ephemeral --ignore-user-config --color never \
+            codex exec --strict-config --ephemeral --color never \
               -m "$LANE_MODEL" -C "$GITHUB_WORKSPACE" -o "$RUNNER_TEMP/lane-codex.txt" - \
               < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-codex.log" 2>&1 || status=$?
+            git -c core.hooksPath=/dev/null add -A
+            git -c core.hooksPath=/dev/null diff --cached --quiet \
+              || git -c core.hooksPath=/dev/null commit --quiet --no-verify -m "Togavsu $LANE_TASK: Codex lane work"
             python3 -I -c 'import json, pathlib, sys; t = pathlib.Path(sys.argv[1]); print(json.dumps({"result": t.read_text(errors="replace") if t.exists() else "", "is_error": sys.argv[2] != "0", "subtype": "codex exit " + sys.argv[2]}))' \
               "$RUNNER_TEMP/lane-codex.txt" "$status" > "$RUNNER_TEMP/lane-claude.json"
             rm -f "$RUNNER_TEMP/lane-codex.txt"
@@ -180,6 +260,9 @@ jobs:
             claude -p --model opus --dangerously-skip-permissions --max-turns 600 --output-format json \
               < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-claude.json"
           fi
+      - name: Stop Postgres for Codex
+        if: always() && inputs.worker == 'codex'
+        run: docker rm -f lane-postgres >/dev/null 2>&1 || true
       - name: Package result
         env:
           CLAUDE_OUTCOME: ${{ steps.worker.outcome }}
@@ -208,6 +291,8 @@ jobs:
           uncommitted = bool(git("status", "--porcelain"))
           read = lambda name: (out / name).read_text(errors="replace") if (out / name).exists() else ""
           title, body = read("pr-title.txt").strip()[:200], read("pr-body.md")[:60000]
+          if os.environ.get("LANE_WORKER") == "codex":
+              body = body.replace("LANE_COMMIT_SHA", head)  # The workflow made the commit Codex reports on.
           summary = ""
           try:
               summary = str(json.loads((temp / "lane-claude.json").read_text()).get("result", ""))[:4000]

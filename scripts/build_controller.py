@@ -653,7 +653,7 @@ class ActionsRemote(Remote):
             return next(iter(self.shares))
         counts = {name: 0 for name in self.shares}
         for agent in registry.values():
-            if agent.get("shared") and agent.get("worker") in counts:
+            if agent.get("shared") and not agent.get("retired") and agent.get("worker") in counts:
                 counts[agent["worker"]] += 1
         return min(self.shares, key=lambda name: (counts[name] / self.shares[name], list(self.shares).index(name)))
 
@@ -739,15 +739,21 @@ class ActionsRemote(Remote):
         except RuntimeError as error:
             if not re.search(r"HTTP 4\d\d", str(error)):
                 raise  # Ambiguous: the run may exist; run() finds it or reports it lost after the grace period.
-            agent["runs"][-1]["state"] = "dispatch_failed"
-            agent["runs"][-1]["error"] = str(error)[-300:]
-            if len(agent["runs"]) == 1:
-                registry.pop(agent_id)  # A refused create leaves no agent, like Cursor; the next launch retries.
-            self.store(registry)
+            self.drop_refused_run(registry, agent_id)
             raise DispatchRefused(str(error)) from error
         agent["runs"][-1]["state"] = "dispatched"
         self.store(registry)
         return run_id
+
+    def drop_refused_run(self, registry, agent_id):
+        # GitHub refused the dispatch, so nothing was sent: the run never existed. Dropping it keeps the agent's
+        # latest run the one that really ran, so the controller retries the same instruction rather than treating
+        # the refusal as an interrupted run. An agent left with no run is dropped too, like a refused Cursor create;
+        # its branch and pull request, if any, are reused when the launch is retried with the same agent ID.
+        registry[agent_id]["runs"].pop()
+        if not registry[agent_id]["runs"]:
+            registry.pop(agent_id)
+        self.store(registry)
 
     def find_github_run(self, entry):
         since = entry["dispatched_at"][:10]
@@ -911,7 +917,7 @@ class ActionsRemote(Remote):
         unanswered = [r["id"] for r in agent["runs"] if r.get("comment_id") and not r.get("ack_id") and not r.get("refused")]
         if unanswered:
             raise DispatchRefused("Cursor never answered tag " + unanswered[-1] + " on pull request #" + str(agent.get("pr"))
-                                  + "; close that pull request or start the assignment fresh", halt=True)
+                                  + "; close that pull request, then retire the lane with --rehome", halt=True)
         lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
         # Only when Cursor has the first tag: a refused or unsent first tag means the retry carries it all again.
         delivered = any(r.get("ack_id") or r.get("cursor_agent") for r in agent["runs"])
@@ -934,11 +940,7 @@ class ActionsRemote(Remote):
         except RuntimeError as error:
             if not re.search(r"HTTP 4\d\d", str(error)):
                 raise  # Ambiguous: the comment may exist; run() finds it by its marker or reports it lost.
-            agent["runs"][-1]["state"] = "dispatch_failed"
-            agent["runs"][-1]["error"] = str(error)[-300:]
-            if len(agent["runs"]) == 1 and not agent.get("pr"):
-                registry.pop(agent_id)  # A refused create leaves no agent, like Cursor; the next launch retries.
-            self.store(registry)
+            self.drop_refused_run(registry, agent_id)
             raise DispatchRefused(str(error)) from error
         agent["runs"][-1].update(state="dispatched", comment_id=comment["id"])
         self.store(registry)
@@ -976,26 +978,35 @@ class ActionsRemote(Remote):
         late = (parse_time(entry["dispatched_at"]) or dt.datetime.now(dt.timezone.utc)) < (
             dt.datetime.now(dt.timezone.utc) - LANE_DISPATCH_GRACE)
         if ours and not entry.get("ack_id") and not entry.get("refused"):
-            # Cursor answers a tag within seconds. Only its first reply inside the grace period answers this tag, so
-            # a slow reply to an earlier, unanswered tag is never taken for this run's.
+            # Cursor answers a tag within seconds, with a link to the agent it started. Only a reply inside the grace
+            # period that links a new agent answers this tag: a late reply from an earlier run's agent, or a bot
+            # comment with no agent link, cannot be tied to this tag and is never taken for its answer.
             start = parse_time(ours.get("created_at"))
-            prompt = [c for c in replies if start and parse_time(c.get("created_at"))
-                      and parse_time(c["created_at"]) - start <= LANE_DISPATCH_GRACE]
+            earlier = [r for r in agent["runs"] if r is not entry]
+            known = {r.get("cursor_agent") for r in earlier} - {None}
+            answered = {r.get("ack_id") for r in earlier} - {None}
+            timely = [c for c in replies if start and parse_time(c.get("created_at"))
+                      and parse_time(c["created_at"]) - start <= LANE_DISPATCH_GRACE and c["id"] not in answered]
+            prompt = [c for c in timely if link(c) and link(c).group(1) not in known]
+            if not prompt and not entry.get("unlinked_reply") and not self.dry:
+                # Kept for the operator only, such as an unlinked account; the run stays open until it is lost.
+                unlinked = next((c for c in timely if not link(c)), None)
+                if unlinked:
+                    entry["unlinked_reply"] = {"reply": (unlinked.get("body") or "")[:300], "time": now()}
+                    self.store(registry)
             # An earlier tag Cursor never answered could still be what this reply answers, however late; dispatch
             # posts no tag past one, so this only holds records made before that rule.
             unanswered = [r for r in agent["runs"] if r is not entry and r.get("comment_id")
                           and r["comment_id"] < entry.get("comment_id", 0) and not r.get("ack_id") and not r.get("refused")]
             if prompt and unanswered:
                 raise ObservationError("Cursor's reply could answer an earlier unanswered tag on lane " + agent["branch"])
-            if prompt and not link(prompt[0]):
-                entry["refused"] = {"reply": (prompt[0].get("body") or "")[:300], "time": now()}
-            elif prompt:
+            if prompt:
                 entry["ack_id"], entry["cursor_agent"] = prompt[0]["id"], link(prompt[0]).group(1)
             if prompt and not self.dry:
                 self.store(registry)
         ack = next((c for c in replies if c["id"] == entry.get("ack_id")), None)
         if entry.get("refused"):
-            status = "ERROR"  # Cursor answered without starting an agent, such as an unlinked account.
+            status = "ERROR"  # Records from before linkless replies stopped counting as answers.
         elif ack:
             # Done only on this run's agent: its acknowledgement edited past "Taking a look", or a later reply from
             # the same agent. Other bot comments never move the run.
@@ -1363,7 +1374,11 @@ class Controller:
             raise ValueError("Task " + str(task) + " has no unfinished record")
         if not isinstance(operator, str) or not operator.strip():
             raise ValueError("Operator name is required for an audited rehome")
-        if record["agent_id"] in self.remote.load():
+        registry = self.remote.load()
+        lane = registry.get(record["agent_id"])
+        if lane and lane.get("worker") == TAG_WORKER:
+            return self.retire_tag_lane(task, record, registry, operator)
+        if lane:
             raise ValueError("Task " + task + " already runs as a lane")
         if record.get("pr") or record.get("merge_intent"):
             raise ValueError("Task " + task + " has a pull request; finish or close it first")
@@ -1379,6 +1394,35 @@ class Controller:
         self.event(task, "Operator " + operator + " retired Cursor agent " + record["agent_id"]
             + " for a fresh " + {"cursor": "Cursor CLI", "codex": "Codex", TAG_WORKER: "Cursor"}.get(self.remote.worker, "Claude Code")
             + " lane launch")
+        self.save()
+
+    def retire_tag_lane(self, task, record, registry, operator):
+        # Operator path for a Cursor tag lane that cannot go on, such as one whose tag Cursor never answered: the
+        # lane is retired only once its pull request is closed without merge, so nothing of it can still land.
+        # The next tick launches the task fresh, on a new agent ID and so a new branch and pull request.
+        lane = registry[record["agent_id"]]
+        if record.get("merge_intent"):
+            raise ValueError("Task " + task + " has a merge in progress; finish it first")
+        number = lane.get("pr") or record.get("pr")
+        if not number:
+            raise ValueError("Lane " + lane["branch"] + " has no pull request to check; inspect it before retiring")
+        pull = self.remote.gh("pulls/" + str(number))
+        if pull.get("head", {}).get("ref") != lane["branch"]:
+            raise ValueError("Pull request #" + str(number) + " is not on lane branch " + lane["branch"])
+        if pull.get("state") != "closed" or pull.get("merged") or pull.get("merged_at"):
+            raise ValueError("Close pull request #" + str(number) + " without merging before retiring its lane")
+        if self.dry:
+            print("WOULD retire " + task + " Cursor lane " + lane["branch"] + " (pull request #" + str(number) + " closed)",
+                  flush=True)
+            return
+        lane["retired"] = {"time": now(), "operator": operator, "pr": number}
+        self.remote.store(registry)
+        self.state.setdefault("retired_records", {}).setdefault(task, []).append(
+            {"time": now(), "operator": operator, "reason": "Cursor lane retired; pull request #" + str(number)
+             + " closed without merge", "record": record})
+        del self.tasks[task]
+        self.event(task, "Operator " + operator + " retired Cursor lane " + lane["branch"] + " (pull request #"
+                   + str(number) + " closed without merge) for a fresh launch")
         self.save()
 
     def flag_volume(self, record):
@@ -1899,6 +1943,18 @@ class Controller:
                 "agentId": record["agent_id"], "name": "Togavsu " + task, "prompt": {"text": prompt},
                 "repos": [{"url": "https://github.com/" + REPO, "startingRef": record["starting_sha"]}],
                 "env": {"type": "cloud"}, "autoCreatePR": True, "workOnCurrentBranch": False}))
+        except DispatchRefused as error:
+            # GitHub refused the first dispatch, so nothing was sent and no agent is on record. Retry the same
+            # create with the same agent ID, up to three times, as for a refused follow-up.
+            self.occupied -= 1
+            refusals = record["launch_refusals"] = record.get("launch_refusals", 0) + 1
+            if error.halt or refusals >= 3:
+                self.halt(task, record, "Launch refused, nothing was sent: " + str(error)[-200:])
+            else:
+                record["waiting"] = "Launch refused, nothing was sent; retrying next tick"
+                self.event(task, record["waiting"] + ": " + str(error)[-200:])
+                self.save()
+            return
         except urllib.error.HTTPError as error:
             if error.code != 409:
                 raise
@@ -1909,6 +1965,8 @@ class Controller:
             result = {"agent": agent}
         if not self.dry:
             record["submitted"] = True
+            record.pop("launch_refusals", None)
+            record.pop("waiting", None)
             record["url"] = "https://cursor.com/agents/" + record["agent_id"]
             self.save()
         self.event(task, "Cloud assignment launched")
