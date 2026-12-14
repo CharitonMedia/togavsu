@@ -47,6 +47,7 @@
     "cancelPaymentPlan",
     "cancelScheduledRestore",
     "cancelTrustReplenishment",
+    "captureContact",
     "changePassword",
     "chargeOperatingFee",
     "chargePortalPay",

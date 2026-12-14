@@ -415,8 +415,22 @@ func (s *Service) MarkdownCopy(ctx context.Context, p domain.Principal, fileID d
 	if err != nil {
 		return RenditionView{}, nil, err
 	}
+	skippedQuarantine := false
 	for i := len(rs) - 1; i >= 0; i-- {
 		if rs[i].Kind != "markdown" {
+			continue
+		}
+		v, err := s.st.getVersion(ctx, rs[i].FileVersionID)
+		if err != nil || v.FileID != f.ID {
+			continue
+		}
+		q, err := s.st.quarantined(ctx, v)
+		if err != nil {
+			return RenditionView{}, nil, err
+		}
+		if q {
+			// Same rule as OpenRendition: a quarantined source version is not returned.
+			skippedQuarantine = true
 			continue
 		}
 		body, err := s.readAll(ctx, renditionObject(rs[i], f.ID))
@@ -424,6 +438,9 @@ func (s *Service) MarkdownCopy(ctx context.Context, p domain.Principal, fileID d
 			return RenditionView{}, nil, err
 		}
 		return renditionView(f, rs[i]), body, nil
+	}
+	if skippedQuarantine {
+		return RenditionView{}, nil, ErrQuarantined
 	}
 	return RenditionView{}, nil, domain.NotFound("markdown copy")
 }

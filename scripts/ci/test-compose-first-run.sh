@@ -50,7 +50,30 @@ trap cleanup EXIT INT TERM
 
 compose down -v --remove-orphans >/dev/null 2>&1 || true
 # Include the marketplace profile so a permissions mistake on marketsecrets fails CI.
-compose --profile marketplace up -d --build --wait --wait-timeout 300
+# Docker Hub answers 429 when several jobs pull caddy or postgres at once. Retry only
+# that. Any other failure stops here.
+up_log=$(mktemp)
+i=0
+while :; do
+  if compose --profile marketplace up -d --build --wait --wait-timeout 300 >"$up_log" 2>&1; then
+    cat "$up_log"
+    break
+  fi
+  cat "$up_log"
+  if ! grep -q '429 Too Many Requests' "$up_log"; then
+    rm -f "$up_log"
+    exit 1
+  fi
+  i=$((i + 1))
+  if [ "$i" -gt 6 ]; then
+    echo "image registry stayed rate limited" >&2
+    rm -f "$up_log"
+    exit 1
+  fi
+  echo "image registry rate limited, retry $i" >&2
+  sleep $((i * 20))
+done
+rm -f "$up_log"
 compose exec -T core /usr/local/bin/core setup-link
 
 # Startup check: GET /v1/listings answers 200 from inside the network (no published port).

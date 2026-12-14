@@ -364,10 +364,11 @@ func (s *Service) logCall(ctx context.Context, task string, resp Response, fallb
 		return err
 	}
 	cost := prices.costCents(resp.Model, resp.PromptTokens, resp.CompletionTokens)
+	userID, moduleID := aiLogActor(ctx)
 	_, err = s.d.Pool.ExecContext(ctx, db.Rebind(`INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens,
-cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,'',?,?)`, s.d.Dialect),
+cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.d.Dialect),
 		id, at, at, string(s.d.System.UserID), task, resp.Provider, resp.Model, resp.PromptTokens, resp.CompletionTokens,
-		cost, fell, fallback.Provider, fallback.Model, nullID(matterID), nullID(fileID))
+		cost, fell, fallback.Provider, fallback.Model, userID, moduleID, nullID(matterID), nullID(fileID))
 	if err != nil {
 		return err
 	}
@@ -376,3 +377,17 @@ cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, ma
 
 // CallLog returns the function a Router logs through.
 func (s *Service) CallLog() CallLog { return s.logCall }
+
+// aiLogActor is the user and module on this request, for the AI call log.
+// A call with no actor keeps the previous empty values.
+func aiLogActor(ctx context.Context) (any, string) {
+	p, ok := domain.AIActor(ctx)
+	if !ok {
+		return nil, ""
+	}
+	var user any
+	if !p.UserID.IsZero() {
+		user = string(p.UserID)
+	}
+	return user, p.ModuleID
+}

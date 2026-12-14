@@ -911,7 +911,20 @@ func testHandler(t *testing.T, svc *Service) *Handler {
 			}
 			roles = append(roles, role)
 		}
-		return domain.Principal{UserID: id, Roles: roles, Source: domain.SourceUI}, nil
+		source := domain.SourceUI
+		if raw := r.Header.Get("X-Test-Source"); raw != "" {
+			source = domain.ActorSource(raw)
+		}
+		var scopes []string
+		if raw := r.Header.Get("X-Test-Scopes"); raw != "" {
+			for _, part := range strings.Split(raw, ",") {
+				part = strings.TrimSpace(part)
+				if part != "" {
+					scopes = append(scopes, part)
+				}
+			}
+		}
+		return domain.Principal{UserID: id, Roles: roles, Source: source, Scopes: scopes, ModuleID: r.Header.Get("X-Test-Module")}, nil
 	})
 	if err != nil {
 		t.Fatal(err)

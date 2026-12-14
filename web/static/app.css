@@ -338,6 +338,12 @@ td.nowrap{white-space:nowrap}
 .contact-form details.add-row,.contact-form details.attach{margin:4px 0 8px}
 .contact-hub details.add-row>summary,.contact-form details>summary{cursor:pointer;color:var(--sidebar);font-weight:600;margin:4px 0}
 .contact-form .form-actions{border-top:1px solid var(--line);padding-top:12px;margin:8px 0 0}
+.contact-capture{margin:0 0 16px}
+.contact-capture textarea{width:100%;min-height:6rem}
+.contact-capture-drop{border:1px dashed var(--line);border-radius:8px;padding:12px;margin:0 0 10px}
+.contact-capture-drop label{display:block;margin:8px 0 3px;font-size:.88rem;color:var(--muted)}
+.contact-capture-candidates{display:grid;gap:8px;margin:10px 0}
+.contact-capture-candidates article,.contact-capture-duplicate{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0}
 .contact-form-rail .card h2{font-size:1rem}
 .contact-form-rail p{font-size:.9rem;color:var(--muted)}
 .contact-head{display:flex;gap:14px;align-items:center;margin:0 0 16px;max-width:72rem}

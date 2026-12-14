@@ -1,6 +1,7 @@
 package core
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -8,7 +9,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"sort"
@@ -27,6 +30,11 @@ type tool struct {
 		Body      struct {
 			Encoding  string `json:"encoding"`
 			MediaType string `json:"media_type"`
+			Multipart map[string]struct {
+				Encoding  string `json:"encoding"`
+				MediaType string `json:"media_type"`
+				Argument  string `json:"argument"`
+			} `json:"multipart"`
 		} `json:"body"`
 		Result struct {
 			Encoding   string            `json:"encoding"`
@@ -344,6 +352,11 @@ func (a *App) listTools() []map[string]any {
 		if slices.Contains(t.Transfer.Arguments, "body_base64") {
 			properties["body_base64"] = map[string]any{"type": "string", "contentEncoding": "base64"}
 		}
+		if slices.Contains(t.Transfer.Arguments, "file_base64") {
+			properties["file_base64"] = map[string]any{"type": "string", "contentEncoding": "base64"}
+			properties["file_name"] = map[string]any{"type": "string"}
+			properties["media_type"] = map[string]any{"type": "string"}
+		}
 		if len(t.Transfer.Headers) > 0 {
 			headers := map[string]any{}
 			for _, name := range t.Transfer.Headers {
@@ -403,6 +416,9 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 			IdempotencyKey string            `json:"idempotency_key"`
 			Body           json.RawMessage   `json:"body"`
 			BodyBase64     *string           `json:"body_base64"`
+			FileBase64     *string           `json:"file_base64"`
+			FileName       string            `json:"file_name"`
+			MediaType      string            `json:"media_type"`
 		} `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -469,6 +485,57 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 		if ctype == "" || strings.Contains(ctype, "*") {
 			ctype = "application/octet-stream"
 		}
+	}
+	if params.Arguments.FileBase64 != nil {
+		if !slices.Contains(t.Transfer.Arguments, "file_base64") {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "file_base64 is not allowed for this operation"})
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(*params.Arguments.FileBase64)
+		if err != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "file_base64 is not valid base64"})
+			return
+		}
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		var fields struct {
+			Text   string `json:"text"`
+			FileID string `json:"file_id"`
+		}
+		if len(body) > 0 {
+			_ = json.Unmarshal(body, &fields)
+		}
+		if fields.Text != "" {
+			_ = mw.WriteField("text", fields.Text)
+		}
+		if fields.FileID != "" {
+			_ = mw.WriteField("file_id", fields.FileID)
+		}
+		name, media := captureUploadName(raw)
+		if params.Arguments.FileName != "" {
+			name = params.Arguments.FileName
+		}
+		if params.Arguments.MediaType != "" {
+			media = params.Arguments.MediaType
+		}
+		hdr := textproto.MIMEHeader{}
+		hdr.Set("Content-Disposition", `form-data; name="file"; filename="`+name+`"`)
+		hdr.Set("Content-Type", media)
+		part, err := mw.CreatePart(hdr)
+		if err != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+			return
+		}
+		if _, err := part.Write(raw); err != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+			return
+		}
+		if err := mw.Close(); err != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+			return
+		}
+		body = buf.Bytes()
+		ctype = mw.FormDataContentType()
 	}
 	// Fresh caller memo: the /mcp POST may already have a memo poisoned by the
 	// password-change gate's authenticate of path /mcp (not a contract route).
@@ -608,4 +675,48 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 		}
 	}
 	rpcReply(w, req.ID, result, nil)
+}
+
+// captureUploadName gives a capture upload a name and media type the reader can route.
+// The bytes are not named upload and are not left as application/octet-stream.
+func captureUploadName(data []byte) (string, string) {
+	switch {
+	case bytes.HasPrefix(data, []byte("%PDF")):
+		return "upload.pdf", "application/pdf"
+	case bytes.HasPrefix(data, []byte("\x89PNG")):
+		return "upload.png", "image/png"
+	case bytes.HasPrefix(data, []byte("\xff\xd8\xff")):
+		return "upload.jpg", "image/jpeg"
+	case bytes.HasPrefix(data, []byte("PK")):
+		return zipUploadName(data)
+	case bytes.HasPrefix(data, []byte("GIF8")):
+		return "upload.gif", "image/gif"
+	case bytes.HasPrefix(data, []byte("II*\x00")), bytes.HasPrefix(data, []byte("MM\x00*")):
+		return "upload.tiff", "image/tiff"
+	case bytes.HasPrefix(data, []byte("RIFF")) && bytes.Contains(data, []byte("WEBP")):
+		return "upload.webp", "image/webp"
+	case bytes.Contains(data, []byte("BEGIN:VCARD")):
+		return "upload.vcf", "text/vcard"
+	default:
+		return "upload.bin", "application/octet-stream"
+	}
+}
+
+func zipUploadName(data []byte) (string, string) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "upload.bin", "application/octet-stream"
+	}
+	for _, f := range zr.File {
+		switch f.Name {
+		case "word/document.xml":
+			return "upload.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+		case "content.xml":
+			return "upload.odt", "application/vnd.oasis.opendocument.text"
+		}
+		if strings.HasPrefix(f.Name, "xl/") {
+			return "upload.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+		}
+	}
+	return "upload.bin", "application/octet-stream"
 }
