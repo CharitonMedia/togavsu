@@ -9,7 +9,7 @@ on:
         type: string
 permissions: {}
 concurrency:
-  group: lawlab-checkpoint-${{ inputs.pr }}
+  group: ${{ github.ref == 'refs/heads/main' && github.actor == 'pattalkslaw-del' && github.run_attempt == '1' && format('lawlab-checkpoint-pr-{0}', inputs.pr) || format('lawlab-rejected-{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: false
 jobs:
   admit:

@@ -18,7 +18,7 @@ PR_NUMBER=222 python3 -I docs/build/runner-guard/lawlab-checkpoint.py verify "$r
 
 The verifier checks workflow history and the durable admission records for that PR, then compares the evidence with the current PR, including the full base and head SHAs, title, and description. A newer admission supersedes an earlier pass even if the newer run fails before uploading evidence or its Actions run is deleted. If verification fails, dispatch a fresh review before merging.
 
-Supply the printed head SHA as the expected head in the merge request. Confirm the printed base SHA against the live target immediately before merging. If either SHA differs, verify the new revisions before proceeding.
+For an authorized integration merge, use the verifier's `merge` operation on Linux in place of `verify`. It creates the merge commit from the reviewed revisions and uses a normal push that rejects a different advertised base. GitHub checks that same old revision when it updates the branch. If branch protection denies the push, leave the PR open and resolve the branch policy with the integration lead.
 
 ## Render-1
 

@@ -74,14 +74,17 @@ class LawLabTests(unittest.TestCase):
 
         unrelated = dict(run, id=33, run_number=6, display_title="LawLab integration checkpoint for PR 223")
         listing = {"total_count": 2, "workflow_runs": [unrelated, run]}
-        admission = dict(context=lawlab.status_context(self.current), state="pending",
+        admission = dict(context=lawlab.admission_context(self.current["pr"]), state="pending",
                          creator={"login": "github-actions[bot]"}, description="Authorized LawLab dispatch 5",
                          target_url=lawlab.run_url(32))
         with patch.object(lawlab, "github", side_effect=[run, self.pr, listing, [admission], self.pr]) as api:
             with patch.object(lawlab.subprocess, "run", side_effect=download):
                 self.assertEqual(lawlab.verify_run("32", self.current), 0)
             self.assertIn("/actions/workflows/lawlab-checkpoint.yml/runs?", api.call_args_list[-3].args[0])
-        deleted = dict(admission, description="Authorized LawLab dispatch 7", target_url=lawlab.run_url(34))
+        edited = lawlab.review_context(dict(self.pr, body="Description edited for the later review"))
+        self.assertNotEqual(lawlab.status_context(edited), lawlab.status_context(self.current))
+        deleted = dict(admission, context=lawlab.admission_context(edited["pr"]),
+                       description="Authorized LawLab dispatch 7", target_url=lawlab.run_url(34))
         with patch.object(lawlab, "github", side_effect=[run, self.pr, listing, [admission, deleted]]):
             with patch.object(lawlab.subprocess, "run", side_effect=download):
                 with self.assertRaisesRegex(SystemExit, "newer recorded LawLab admission"):
@@ -116,11 +119,12 @@ class LawLabTests(unittest.TestCase):
                 with patch.object(lawlab, "github", side_effect=[self.pr, {}]) as api:
                     lawlab.main()
                 endpoint, record = api.call_args.args
-                self.assertEqual(endpoint, "/statuses/" + self.current["head"])
+                self.assertEqual(endpoint, "/statuses/" + lawlab.ADMISSION_ANCHOR)
                 self.assertEqual(record["state"], "pending")
                 self.assertEqual(record["description"], "Authorized LawLab dispatch 5")
-                self.assertEqual(output.read_text().strip(), "snapshot=" + record["context"])
-            env["LAWLAB_SNAPSHOT"] = record["context"]
+                self.assertEqual(record["context"], lawlab.admission_context(222))
+                self.assertEqual(output.read_text().strip(), "snapshot=" + lawlab.status_context(self.current))
+            env["LAWLAB_SNAPSHOT"] = lawlab.status_context(self.current)
             updated = dict(self.pr, title="Edited after admission")
             with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "prepare"]):
                 with patch.object(lawlab, "github", return_value=updated):
@@ -146,6 +150,34 @@ class LawLabTests(unittest.TestCase):
                 lawlab.require_current_base(git, {"base": base, "head": run("rev-parse", "HEAD")})
             run("merge", "-q", "--no-edit", "integration")
             lawlab.require_current_base(git, {"base": base, "head": run("rev-parse", "HEAD")})
+
+    @unittest.skipUnless(sys.platform != "win32" and shutil.which("bash"), "requires bash")
+    def test_exact_merge_push_rejects_target_advance_even_if_fast_forward(self):
+        with tempfile.TemporaryDirectory() as temp:
+            remote = str(Path(temp) / "remote.git")
+            subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
+            git = ["git", "-C", temp, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                   "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={temp}/no-hooks"]
+
+            def run(*args):
+                return subprocess.check_output([*git, *args], text=True).strip()
+
+            branch = f"refs/heads/{lawlab.BASE_BRANCH}"
+            run("init", "-q", "-b", "fixture")
+            run("commit", "-q", "--allow-empty", "-m", "reviewed base")
+            base = run("rev-parse", "HEAD")
+            run("commit", "-q", "--allow-empty", "-m", "concurrent base advance")
+            advance = run("rev-parse", "HEAD")
+            run("commit", "-q", "--allow-empty", "-m", "reviewed head")
+            head = run("rev-parse", "HEAD")
+            tree = run("rev-parse", "HEAD^{tree}")
+            merge = run("commit-tree", tree, "-p", base, "-p", head, "-m", "verified merge")
+            run("push", "-q", remote, f"{advance}:{branch}")
+            with self.assertRaises(subprocess.CalledProcessError):
+                lawlab.push_verified_merge(git, remote, {"base": base}, merge)
+            self.assertEqual(run("ls-remote", remote, branch).split()[0], advance)
+            lawlab.push_verified_merge(git, remote, {"base": advance}, merge)
+            self.assertEqual(run("ls-remote", remote, branch).split()[0], merge)
 
     @unittest.skipUnless(sys.platform != "win32" and shutil.which("bash"), "requires bash")
     def test_runner_rejects_reruns_before_contacting_github(self):
@@ -180,7 +212,7 @@ class LawLabTests(unittest.TestCase):
         upload, = (line.strip() for line in core.splitlines() if "uses: actions/upload-artifact@" in line)
         self.assertIn(upload, [line.strip() for line in integration.splitlines()])
         self.assertIn("name: lawlab-checkpoint-${{ github.run_attempt }}", integration)
-        self.assertEqual(integration.count("github.run_attempt == '1'"), 2)
+        self.assertIn("format('lawlab-rejected-{0}-{1}', github.run_id, github.run_attempt)", integration)
         self.assertIn("needs: admit", integration)
         self.assertIn("group: togavsu-lawlab-review", integration)
 
