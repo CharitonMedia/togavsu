@@ -45,7 +45,8 @@ class LawLabTests(unittest.TestCase):
     def evidence(self, directory):
         (directory / "review-context.json").write_text(json.dumps(self.current), encoding="utf-8")
         report = dict(reviewed_base=self.current["base"], reviewed_head=self.current["head"],
-                      task_id="unassigned", verdict="pass", summary="Proposal reviewed", findings=[])
+                      task_id="unassigned", review_complete=True, summary="Proposal reviewed", findings=[],
+                      advisories=["Consider an example in a follow-up."])
         (directory / "review-result.json").write_text(json.dumps(report), encoding="utf-8")
 
     def test_fresh_publication_and_changed_context(self):
@@ -94,7 +95,7 @@ class LawLabTests(unittest.TestCase):
                     with patch.dict(os.environ, {"PR_NUMBER": "222", "GITHUB_RUN_ID": "32"}):
                         with patch.object(sys, "argv", ["lawlab", "publish", temp]):
                             with patch.object(lawlab, "github", return_value=self.pr) as api:
-                                with self.assertRaisesRegex(SystemExit, "trusted review schema"):
+                                with self.assertRaisesRegex(SystemExit, "Review evidence rejected"):
                                     lawlab.main()
                                 api.assert_called_once_with("/pulls/222")
 
