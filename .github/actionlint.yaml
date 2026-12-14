@@ -4,3 +4,4 @@ self-hosted-runner:
     - codex-render-1
     - togavsu-lawlab
     - togavsu-codex-build
+    - lawlab-checkpoint-canary

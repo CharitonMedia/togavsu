@@ -1,6 +1,6 @@
 name: Product CI
 on:
-  # PRs retain the complete required product suite. Main pushes have separate checks.
+  # Product changes retain the complete suite. Main pushes have separate checks.
   push:
     branches: [batch2]
     tags: ['v*']
@@ -18,7 +18,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 jobs:
+  scope:
+    name: Product test routing
+    # This exact workflow loads the path classifier from the PR's base revision.
+    uses: CharitonMedia/togavsu/.github/workflows/review-change-scope.yml@412ea8cd747abc8cfcd67b948b16d000e58023a5
+
   supervisor-suite:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Supervisor suite
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -42,6 +49,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   supervisor-checks:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Supervisor checks and UI QC
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -79,6 +88,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   supervisor-update-load:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Supervisor update under load
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -113,12 +124,12 @@ jobs:
 
   # The required check. Green only when every supervisor job above passed.
   supervisor:
+    if: ${{ always() && needs.scope.outputs.review_only != 'true' }}
     name: Supervisor tests
-    if: ${{ always() }}
     permissions:
       actions: read
       contents: read
-    needs: [supervisor-suite, supervisor-checks, supervisor-update-load]
+    needs: [scope, supervisor-suite, supervisor-checks, supervisor-update-load]
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -140,6 +151,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   postgres:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Backup integration
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
@@ -205,6 +218,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   image:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Supervisor image
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -244,6 +259,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   api:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: API bootstrap validation
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -277,6 +294,8 @@ jobs:
   # Builds the core image once with GitHub's build cache and hands its wordcraft-cli and
   # browser editor to the test shards, so no shard builds LawCraft.
   core-image:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Core image build
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -315,6 +334,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-lint:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Core format and vet
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -337,8 +358,9 @@ jobs:
   # Every package's tests, spread over shards by scripts/ci/go-test-shard.py; together the
   # shards run every test once.
   core-go:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.core-image.result == 'success' }}
     name: Core go tests ${{ matrix.shard }}/${{ matrix.total }}
-    needs: core-image
+    needs: [scope, core-image]
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
@@ -390,8 +412,9 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-race:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.core-image.result == 'success' }}
     name: Core race tests ${{ matrix.shard }}/${{ matrix.total }}
-    needs: core-image
+    needs: [scope, core-image]
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
@@ -443,8 +466,9 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-strict:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.core-image.result == 'success' }}
     name: Core strict database run
-    needs: core-image
+    needs: [scope, core-image]
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
       postgres:
@@ -491,6 +515,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-image-cases:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Core image cases
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
@@ -542,6 +568,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-first-run:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Core first run and demo build
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
@@ -597,12 +625,12 @@ jobs:
 
   # The required check. Green only when every core job above passed.
   core:
+    if: ${{ always() && needs.scope.outputs.review_only != 'true' }}
     name: Core tests
-    if: ${{ always() }}
     permissions:
       actions: read
       contents: read
-    needs: [core-image, core-lint, core-go, core-race, core-strict, core-image-cases, core-first-run]
+    needs: [scope, core-image, core-lint, core-go, core-race, core-strict, core-image-cases, core-first-run]
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -624,6 +652,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   api-contract:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: API contract tests
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
@@ -666,6 +696,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   qa:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     # Runs in the QA image built from scripts/ci/qa-image, which already holds tesseract, its
     # English data and the DejaVu fonts; see qa-bootstrap.yml for how the image is cached.
     name: QA harness tests
@@ -695,9 +727,10 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   full-acceptance:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && github.event_name != 'schedule' }}
+    needs: scope
     name: Full acceptance
     # Nightly regression is not release acceptance; do not allocate a runner or services.
-    if: github.event_name != 'schedule'
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
       postgres:
