@@ -611,11 +611,7 @@ class ActionsRemote(Remote):
             registry = self.load()
             if parts[1] not in registry:
                 raise self.missing(path, "lane agent unknown")
-            agent = registry[parts[1]]
-            prompt = ("Your original assignment follows, then the controller's new instruction for the same "
-                "assignment, branch and pull request.\n\n## Original assignment\n\n" + agent["assignment"]
-                + "\n\n## New instruction\n\n" + body["prompt"]["text"])
-            return {"run": {"id": self.dispatch(registry, parts[1], prompt)}}
+            return {"run": {"id": self.dispatch(registry, parts[1], body["prompt"]["text"])}}
         raise ValueError("Unsupported lane control request: " + method + " " + path)
 
     def create(self, body):
@@ -1027,7 +1023,18 @@ class Controller:
         if self.occupied >= self.plan["max_implementation_agents"]:
             record["waiting"] = "Correction queued: all Cursor worker slots occupied"
             return
+        spec = next(spec for spec in self.plan["tasks"] if spec["id"] == task)
         self.occupied += 1  # Reserve before POST, including uncertain delivery outcomes.
+        prompt = (
+            "Continue on the same assigned branch and pull request. The current approved assignment below supersedes "
+            "any launch-time scope or acceptance instructions. Read docs/build/AGENTS.md, togavsu-core-prd.md, "
+            "docs/build/WORKFLOW.md and docs/build/AUTOMATION.md. "
+            + (MODULES_PRD if spec.get("module_prd_sections") else "")
+            + "Use synthetic data in the isolated lane. Do not merge, push " + self.base
+            + ", force-push or change the controller, gates or acceptance criteria. "
+            "Keep the original PR body current with actual tests and revisions.\n\n## Current assignment\n\n"
+            + json.dumps(spec) + "\n\n## Correction\n\n" + prompt
+        )
         prompt = with_operator_notes(record, prompt)
         if self.dry:
             self.effect("followup " + task + " " + key, lambda: None)

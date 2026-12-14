@@ -181,6 +181,21 @@ class ControllerTests(unittest.TestCase):
             self.assert_ci_ownership(post[2]["prompt"]["text"])
         self.assertIn("Diagnose why the prior approach", self.posts()[1][2]["prompt"]["text"])
 
+    def test_correction_uses_current_assignment_for_existing_lane(self):
+        assignment = dict(SPEC, prompt="Current release tooling scope", owned_paths=["scripts/release/"],
+                          module_prd_sections=["4"])
+        self.controller.plan["tasks"] = [assignment]
+        self.failed_review()
+        self.process()
+        prompt = self.posts()[0][2]["prompt"]["text"]
+        self.assertIn("supersedes any launch-time scope", prompt)
+        self.assertIn("also read the full togavsu-initial-modules-prd.md", prompt)
+        approved, correction = prompt.split("## Current assignment\n\n", 1)[1].split("\n\n## Correction\n\n", 1)
+        self.assertEqual(json.loads(approved), assignment)
+        self.assertNotIn(SPEC["prompt"], prompt)
+        self.assertIn("concrete defect", correction)
+        self.assert_ci_ownership(prompt)
+
     def test_conflict_followup_prompt_keeps_ci_ownership(self):
         self.remote.behind = 1
         self.remote.pr["mergeable"] = False
@@ -3312,17 +3327,18 @@ class LaneBackendTests(unittest.TestCase):
         dispatch = [c for c in self.remote.calls if c[1].endswith("/dispatches")]
         self.assertEqual(dispatch[0][2]["ref"], "main")
 
-    def test_followup_starts_from_branch_head_and_carries_assignment(self):
+    def test_followup_starts_from_branch_head_with_current_assignment(self):
         run_id = self.launch("Original assignment text")["run"]["id"]
         head, bundle = self.lane_commit(self.base, "first")
         self.finish(run_id, self.base, head, bundle)
         self.remote.agent(self.record)
-        second = self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix finding A"}})["run"]["id"]
+        instruction = "Current release tooling assignment. Fix finding A."
+        second = self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs",
+                                   {"prompt": {"text": instruction}})["run"]["id"]
         inputs = [c for c in self.remote.calls if c[1].endswith("/dispatches")][-1][2]["inputs"]
         self.assertEqual(inputs["base"], head)
         prompt = zlib.decompress(base64.b64decode(inputs["prompt_z"])).decode()
-        self.assertIn("Original assignment text", prompt)
-        self.assertIn("Fix finding A", prompt)
+        self.assertEqual(prompt, instruction)
         newer, bundle = self.lane_commit(head, "second")
         self.finish(second, head, newer, bundle, pr_body="Updated evidence")
         self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
