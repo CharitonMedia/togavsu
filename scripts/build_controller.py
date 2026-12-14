@@ -970,6 +970,18 @@ class ActionsRemote(Remote):
                                   + "; close that pull request, then retire the lane with --rehome", halt=True)
         # A follow-up repeats the whole assignment for the lane workflow; on the pull request it is already in the
         # first tag, so send only the new instruction and keep the comment inside GitHub's limit.
+        published = next((r for r in reversed(agent["runs"]) if r.get("published")), None)
+        try:  # Checked before any run is recorded or posted, so a failure here sends nothing.
+            unvalidated = published and self.tag_unvalidated(agent, published)
+        except ObservationError as error:
+            raise DispatchRefused(str(error) + "; nothing was sent", halt=True) from error
+        except RuntimeError as error:
+            raise DispatchRefused("Could not check lane branch " + agent["branch"] + " before tagging, nothing was sent: "
+                                  + str(error)[-200:]) from error
+        if unvalidated:
+            raise DispatchRefused("Lane branch " + agent["branch"] + " has commits pushed after run " + published["id"]
+                                  + " was published; inspect pull request #" + str(agent.get("pr")) + ", close it, then "
+                                  "retire the lane with --rehome", halt=True)
         lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
         # Only when an earlier tag is on the pull request: a refused or unsent first tag means the retry carries it all.
         delivered = any(r.get("comment_id") for r in agent["runs"])
@@ -1043,27 +1055,43 @@ class ActionsRemote(Remote):
         entry["rerequested"]["comment_id"] = comment["id"]
         self.store(registry)
 
-    def tag_commits(self, agent, entry, head):
-        # Every non-merge commit Cursor pushed since this run's tag, sorted by the request IDs it carries.
-        base = entry.get("base")
-        if not head or head == base:
-            return [], [], []
-        compare = self.gh("compare/" + str(base) + "..." + head)
-        if compare.get("status") != "ahead":
-            self.tag_stop(agent, entry, "Lane branch " + agent["branch"] + " no longer builds on the run's base")
+    def tag_compare(self, agent, entry, base, head, ahead):
+        compare = self.gh("compare/" + urllib.parse.quote(str(base), safe="") + "..." + head)
+        if ahead and compare.get("status") not in ("ahead", "identical"):
+            self.tag_stop(agent, entry, "Lane branch " + agent["branch"] + " no longer builds on " + str(base)[:12])
         listed = compare.get("commits") or []
         if compare.get("total_commits", len(listed)) > TAG_COMPARE_LIMIT or compare.get("total_commits", len(listed)) != len(listed):
             self.tag_stop(agent, entry, "Too many commits on lane branch " + agent["branch"] + " to check their request IDs")
+        return listed
+
+    def tag_pushed(self, agent, entry, base, head):
+        # The non-merge commits pushed to the lane branch between BASE and HEAD that are not on the target branch.
+        # A merge of the target (Cursor's conflict fix, or the controller's own branch update) brings in the
+        # target's commits, which were never part of a Cursor run, so only commits the target lacks are checked.
+        if not head or head == base:
+            return []
+        since = self.tag_compare(agent, entry, base, head, True)
+        unmerged = {c["sha"] for c in self.tag_compare(agent, entry, self.base, head, False)}
+        return [c for c in since if c["sha"] in unmerged and len(c.get("parents") or []) < 2]
+
+    def tag_commits(self, agent, entry, head):
+        # Every commit Cursor pushed since this run's tag, sorted by the request IDs it carries.
         mine, other, missing = [], [], []
-        for commit in listed:
-            if len(commit.get("parents") or []) > 1:
-                continue
+        for commit in self.tag_pushed(agent, entry, entry.get("base"), head):
             found = set(TAG_REQUEST.findall(commit["commit"]["message"]))
             (other if found - {entry["id"]} else mine if found else missing).append(commit)
-        named = [t.lower() for c in mine for t in re.findall(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{7,40}(?![0-9A-Fa-f])",
-                                                               c["commit"]["message"])]
-        missing = [c for c in missing if not any(c["sha"].startswith(t) for t in named)]
-        return mine, other, missing
+        # An ID-less commit is credited only by its full hash on a Covers: line of a commit that carries the ID.
+        covered = {sha.lower() for c in mine for line in re.findall(r"(?m)^Covers:(.*)$", c["commit"]["message"])
+                   for sha in re.findall(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{40}(?![0-9A-Fa-f])", line)}
+        return mine, other, [c for c in missing if c["sha"] not in covered]
+
+    def tag_unvalidated(self, agent, entry):
+        # Commits pushed to the lane branch after the run was published, which no request ID check has seen.
+        head = self.branch_head(agent["branch"])
+        published = entry["published"].get("head")
+        if not published or head == published:
+            return []
+        return self.tag_pushed(agent, entry, published, head)
 
     def tag_run(self, registry, agent, entry):
         status, updated = "CREATING", None
@@ -1076,7 +1104,12 @@ class ActionsRemote(Remote):
         if agent.get("pr_url"):
             branch["prUrl"] = agent["pr_url"]
         if entry.get("published"):
-            # Seen finished and published: a confirmed end. Comments edited or deleted later never reopen it.
+            # Seen finished and published: a confirmed end. Comments edited or deleted later never reopen it, but a
+            # later push no request ID check has seen stops the lane before its head is reviewed or tagged again.
+            pushed = self.tag_unvalidated(agent, entry)
+            if pushed:
+                self.tag_stop(agent, entry, "Commit " + pushed[0]["sha"][:12] + " was pushed to lane branch "
+                              + agent["branch"] + " after its run was published")
             return {"status": "FINISHED", "run_id": entry["id"], "git": {"branches": [branch]},
                     "updated_at": entry["published"].get("time"), "created_at": entry["dispatched_at"]}
         comments = self.tag_comments(agent["pr"]) if agent.get("pr") else []
@@ -1111,7 +1144,7 @@ class ActionsRemote(Remote):
                 changed = True
         if changed:
             self.store(registry)
-        done = [c for c in fresh if rid in ids(c) and TAG_WORKING not in body(c)]
+        done = [c for c in fresh if ids(c) == {rid} and TAG_WORKING not in body(c)]  # One ID, and it is this run's.
         # A finish is Cursor's acknowledgement edited past "Taking a look"; one seen only after its edit counts too.
         edited = lambda c: c in window and c.get("updated_at") != c.get("created_at")
         bare = [c for c in fresh if (c["id"] in acks or edited(c)) and TAG_WORKING not in body(c) and not ids(c)]
@@ -1133,7 +1166,9 @@ class ActionsRemote(Remote):
             if (parse_time(rereq["time"]) or clock) < clock - LANE_DISPATCH_GRACE:
                 self.tag_stop(agent, entry, "The controller's re-request for request ID " + rid + " is not on the pull request")
             status = "RUNNING"
-        elif rereq and not window and (parse_time(rereq["time"]) or clock) < clock - LANE_DISPATCH_GRACE:
+        elif (rereq and not [a for a in acks if a > since["id"]] and not any(rid in ids(c) for c in fresh)
+              and (parse_time(rereq["time"]) or clock) < clock - LANE_DISPATCH_GRACE):
+            # Only an acknowledgement or a comment carrying the ID answers the re-request; a generic reply does not.
             self.tag_stop(agent, entry, "Cursor never answered the re-request for request ID " + rid)
         elif entry.get("answered") or rereq:
             status = "RUNNING"

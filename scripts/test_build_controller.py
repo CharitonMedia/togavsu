@@ -3775,12 +3775,16 @@ class FakeTagRemote(build_controller.ActionsRemote):
         backend.setdefault("worker", "cursor-tag")
         super().__init__(state_dir, state_dir.parent, **backend)
         self.calls, self.refs, self.pulls, self.comments, self.mutations = [], {}, [], [], []
-        self.comment_error, self.log = None, {}
+        self.comment_error, self.log, self.main = None, {}, set()
 
-    def push(self, message, parents=1, branch="cursor/togavsu-one-12345678"):
-        # Cursor pushes one commit to the lane branch; a merge commit has a second parent.
+    def push(self, message, merge=None, branch="cursor/togavsu-one-12345678", main=False):
+        # A commit on the lane branch (MERGE adds a second parent), or with MAIN a commit on the target branch.
         sha = "%040x" % (0xc0ffee + len(self.log))
-        self.log[sha] = {"message": message, "parents": [self.refs[branch]] + ["d" * 40] * (parents - 1)}
+        if main:
+            self.log[sha] = {"message": message, "parents": ["a" * 40]}
+            self.main.add(sha)
+            return sha
+        self.log[sha] = {"message": message, "parents": [self.refs[branch]] + ([merge] if merge else [])}
         self.refs[branch] = sha
         return sha
 
@@ -3798,15 +3802,24 @@ class FakeTagRemote(build_controller.ActionsRemote):
                 raise RuntimeError("gh: Not Found (HTTP 404)")
             return {"object": {"sha": self.refs[branch]}}
         if path.startswith("compare/"):
-            base, head = path[len("compare/"):].split("...")
-            listed, sha = [], head
-            while sha != base:
+            # Commits reachable from head and not from base; base "main" stops at the target branch's commits.
+            base, head = urllib.parse.unquote(path[len("compare/"):]).split("...")
+            stop = (lambda sha: sha in self.main) if base == "main" else (lambda sha: sha == base)
+            listed, stack, seen, reached = [], [head], set(), base == "main"
+            while stack:
+                sha = stack.pop()
+                if sha in seen:
+                    continue
+                seen.add(sha)
+                if stop(sha):
+                    reached = True
+                    continue
                 if sha not in self.log:
-                    return {"status": "diverged", "total_commits": len(listed), "commits": []}
+                    continue
                 listed.insert(0, {"sha": sha, "parents": [{"sha": p} for p in self.log[sha]["parents"]],
                                   "commit": {"message": self.log[sha]["message"]}})
-                sha = self.log[sha]["parents"][0]
-            return {"status": "ahead", "total_commits": len(listed), "commits": listed}
+                stack += self.log[sha]["parents"]
+            return {"status": "ahead" if reached else "diverged", "total_commits": len(listed), "commits": listed}
         if path.startswith("git/commits/") and method == "GET":
             return {"sha": path.rsplit("/", 1)[1], "tree": {"sha": "t" * 40}}
         if path == "git/commits" and method == "POST":
@@ -3963,7 +3976,8 @@ class TagLaneTests(unittest.TestCase):
     def test_merge_commits_need_no_request_id(self):
         self.launch()
         ack = self.remote.bot("Taking a look!")
-        self.remote.push("Merge main into the branch", parents=2)
+        upstream = self.remote.push("Someone's work on main", main=True)  # No request ID: never Cursor's.
+        self.remote.push("Merge main into the branch", merge=upstream)
         self.remote.push("Add one\n\nRequest ID: " + self.rid())
         self.finish(ack)
         self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
@@ -4166,7 +4180,7 @@ class TagLaneTests(unittest.TestCase):
         self.finish(ack)
         with self.assertRaises(build_controller.ObservationError) as held:
             self.remote.agent(self.record)
-        self.assertIn("no longer builds on the run's base", str(held.exception))
+        self.assertIn("no longer builds on", str(held.exception))
 
     def test_published_run_stays_finished_when_its_comments_disappear(self):
         self.finished_run()
@@ -4261,6 +4275,57 @@ class TagLaneTests(unittest.TestCase):
         self.assertIn("Keep the migration reversible", prompt)
         self.assertNotIn("Private detail", prompt)
         self.assertIn("Private detail", build_controller.with_operator_notes(record, "Fix it."))
+
+    def test_summary_naming_two_request_ids_does_not_finish_this_run(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack, "Done for both.\n\nRequest ID: run-11111111-2222-4333-8444-555555555555")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][0])
+
+    def test_hash_mentioned_outside_a_covers_line_does_not_credit_a_commit(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        bare = self.remote.push("Add one")
+        self.remote.push("Follow-up to " + bare + "\n\nRequest ID: " + self.rid())
+        self.finish(ack)
+        self.remote.agent(self.record)
+        self.age_finish()
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertIn(bare, self.remote.comments[-1]["body"])  # Re-requested: the mention is not a Covers: line.
+
+    def test_generic_reply_does_not_answer_a_re_request(self):
+        self.launch()
+        self.finish(self.remote.bot("Taking a look!"), "Done.", rid=False)
+        self.remote.agent(self.record)
+        self.remote.bot("Bugbot review summary with no request ID.")
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["rerequested"]["time"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("never answered the re-request", str(held.exception))
+
+    def test_push_after_publish_stops_the_lane_and_refuses_another_tag(self):
+        self.finished_run()
+        self.remote.push("Unrequested change")
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("after its run was published", str(held.exception))
+        comments = len(self.remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.assertTrue(refused.exception.halt)
+        self.assertEqual((len(self.remote.comments), len(self.remote.load()[LANE_AGENT]["runs"])), (comments, 1))
+
+    def test_controller_branch_update_after_publish_keeps_the_run_finished(self):
+        self.finished_run()
+        upstream = self.remote.push("Someone's work on main", main=True)
+        self.remote.push("Merge branch 'main' into the lane branch", merge=upstream)  # GitHub's update-branch merge.
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
 
     def tag_controller(self):
         plan = {"worker_backend": "cursor-tag", "max_implementation_agents": 4, "tasks": [
