@@ -2360,6 +2360,14 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("completed",self.record)
         self.assertIn("outside main",self.record["halted"])
 
+    def test_codex_lane_conflict_halts_instead_of_asking_for_a_merge(self):
+        self.remote.behind = 1
+        self.remote.pr["mergeable"] = False
+        self.controller.lane_worker = lambda record: "codex"
+        self.process()
+        self.assertEqual(self.posts(), [])
+        self.assertIn("cannot publish a merge", self.record["halted"])
+
     def test_pr_head_other_than_the_credited_head_waits(self):
         snapshot = dict(self.remote.agent(self.record), validated_head="f" * 40)
         self.assertFalse(self.controller.process(SPEC, self.record, snapshot, BASE))
@@ -3953,6 +3961,21 @@ class TagLaneTests(unittest.TestCase):
         ack = self.remote.bot("Taking a look!")
         self.remote.agent(self.record)
         return ack
+
+    def test_a_stopped_run_stays_stopped_when_a_late_finish_arrives(self):
+        self.launch()
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)  # Never answered: stopped.
+        ack = self.remote.bot("Taking a look!")
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack)
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("never answered the tag", str(held.exception))
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][0])
 
     def test_finish_without_the_id_never_seen_as_an_acknowledgement_is_not_re_requested(self):
         self.launch()

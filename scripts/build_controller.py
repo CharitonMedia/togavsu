@@ -1031,9 +1031,14 @@ class ActionsRemote(Remote):
 
     def tag_stop(self, agent, entry, reason):
         # Raised, never returned as ERROR: the run may still be live, so the controller keeps its worker slot and
-        # alerts the operator instead of freeing the slot for another tag.
-        raise ObservationError(reason + " (run " + entry["id"] + ", pull request #" + str(agent.get("pr"))
-                               + "); close that pull request, then retire the lane with --rehome")
+        # alerts the operator instead of freeing the slot for another tag. The stop is saved, so a late answer
+        # never reopens a run the controller has already stopped; only --rehome clears it.
+        message = (reason + " (run " + entry["id"] + ", pull request #" + str(agent.get("pr"))
+                   + "); close that pull request, then retire the lane with --rehome")
+        if not entry.get("stopped") and not self.dry and getattr(self, "tag_registry", None) is not None:
+            entry["stopped"] = {"reason": message, "time": now()}
+            self.store(self.tag_registry)
+        raise ObservationError(message)
 
     def tag_own(self, comments, entry, key, marker):
         # The controller's own comment carrying MARKER, recovered when its POST response was lost.
@@ -1100,6 +1105,9 @@ class ActionsRemote(Remote):
 
     def tag_run(self, registry, agent, entry):
         status, updated = "CREATING", None
+        self.tag_registry = registry
+        if entry.get("stopped"):
+            raise ObservationError(entry["stopped"]["reason"])
         if not agent.get("pr"):
             prs = self.gh("pulls?state=all&head=CharitonMedia:" + urllib.parse.quote(agent["branch"], safe=""))
             if len(prs) == 1:
@@ -1828,6 +1836,12 @@ class Controller:
                     return False
             if pr.get("mergeable") is None:
                 return False
+            if pr.get("mergeable") is False and self.lane_worker(record) == "codex":
+                # The Codex sandbox can't write .git and its packaging makes single-parent commits, so a Codex
+                # lane has no way to publish a merge of the target.
+                self.halt(task, record, "Codex lane conflicts with " + self.base + " and cannot publish a merge; "
+                          "the integration lead resolves it")
+                return False
             if pr.get("mergeable") is False:
                 self.followup(task, record, snapshot, "conflict:" + head + ":" + main,
                     "Merge origin/" + self.base + " into your existing PR branch and resolve integration conflicts, preserving both sides' "
@@ -2470,11 +2484,14 @@ class Controller:
         finally:
             self.save()
 
+    def lane_worker(self, record):
+        if not isinstance(self.remote, ActionsRemote):
+            return None
+        return (self.remote.load().get(record.get("agent_id")) or {}).get("worker")
+
     def tag_lane(self, record):
         # Whether TASK's agent is a Cursor tag lane, whose prompts are public pull request comments.
-        if not isinstance(self.remote, ActionsRemote):
-            return False
-        return (self.remote.load().get(record.get("agent_id")) or {}).get("worker") == TAG_WORKER
+        return self.lane_worker(record) == TAG_WORKER
 
     def note(self, task, operator, text, public=False):
         # Operator path: instructions the integration lead adds to every later fix pass for TASK. A note
