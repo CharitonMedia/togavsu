@@ -2374,6 +2374,15 @@ class ControllerTests(unittest.TestCase):
         self.assertIn("not the head credited", self.record["waiting"])
         self.assertFalse(any(c[1].endswith("/merge") for c in self.remote.calls))
 
+    def test_tag_lane_catch_up_merges_do_not_spend_the_conflict_tries(self):
+        self.remote.behind = 1
+        self.controller.tag_lane = lambda record: True
+        self.record["sync_count"] = 3
+        self.process()
+        self.assertNotIn("halted", self.record)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(self.record["sync_count"], 3)
+
     def test_tag_lane_behind_main_asks_cursor_to_merge_instead_of_updating_the_branch(self):
         self.remote.behind = 1
         self.controller.tag_lane = lambda record: True
@@ -4433,8 +4442,15 @@ class TagLaneTests(unittest.TestCase):
         ack = self.remote.bot("Taking a look!")
         self.remote.push("Add one\n\nRequest ID: " + self.rid())
         self.finish(ack, "Done for both.\n\nRequest ID: run-11111111-2222-4333-8444-555555555555")
-        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertNotEqual(self.remote.agent(self.record)["status"], "FINISHED")
         self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][0])
+        self.assertNotIn("answered", self.remote.load()[LANE_AGENT]["runs"][0])  # A two-ID reply answers nothing.
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)  # Its deadline still runs.
+        self.assertIn("never answered the tag", str(held.exception))
 
     def test_hash_mentioned_outside_a_covers_line_does_not_credit_a_commit(self):
         self.launch()

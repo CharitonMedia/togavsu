@@ -1200,7 +1200,7 @@ class ActionsRemote(Remote):
             if TAG_WORKING in body(c) and c["id"] not in acks and not self.dry:
                 acks.append(c["id"])  # Cursor started an agent on a tag here; its edit is its finish.
                 changed = True
-        if (acks or any(rid in ids(c) for c in fresh)) and not entry.get("answered") and not self.dry:
+        if (acks or any(ids(c) == {rid} for c in fresh)) and not entry.get("answered") and not self.dry:
             entry["answered"] = now()
             changed = True
         if not acks and not entry.get("unlinked_reply") and not self.dry:
@@ -1243,7 +1243,7 @@ class ActionsRemote(Remote):
             if (parse_time(rereq["time"]) or clock) < clock - LANE_DISPATCH_GRACE:
                 self.tag_stop(agent, entry, "The controller's re-request for request ID " + rid + " is not on the pull request")
             status = "RUNNING"
-        elif (rereq and not [a for a in acks if a > since["id"]] and not any(rid in ids(c) for c in fresh)
+        elif (rereq and not [a for a in acks if a > since["id"]] and not any(ids(c) == {rid} for c in fresh)
               and (parse_time(rereq["time"]) or clock) < clock - LANE_DISPATCH_GRACE):
             # Only an acknowledgement or a comment carrying the ID answers the re-request; a generic reply does not.
             self.tag_stop(agent, entry, "Cursor never answered the re-request for request ID " + rid)
@@ -1494,7 +1494,7 @@ class Controller:
             if dispatched_run_seen(record, snapshot):
                 self.halt(task, record, "Integration correction finished without advancing its revision")
             return
-        if not repair and record.get("sync_count", 0) >= 3:
+        if not repair and key.startswith("conflict:") and record.get("sync_count", 0) >= 3:
             self.halt(task, record, "Three integration conflict attempts exhausted")
             return
         if self.occupied >= self.plan["max_implementation_agents"]:
@@ -1555,7 +1555,8 @@ class Controller:
                 window["attempts"] += 1
                 window["last_dispatch_at"] = intent["time"]
                 record["repair_problems"][intent["problem"]] = window
-        else:
+        elif intent["key"].startswith("conflict:"):
+            # Only conflict resolutions spend the three tries; a tag lane's routine catch-up merge is not a conflict.
             record["sync_count"] = record.get("sync_count", 0) + 1
         record["last_dispatched_run"] = run_id
         record.pop("last_dispatched_run_observed", None)
