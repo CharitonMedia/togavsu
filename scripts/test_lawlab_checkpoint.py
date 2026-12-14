@@ -130,13 +130,17 @@ class LawLabTests(unittest.TestCase):
                     process.assert_not_called()
 
     def test_admission_records_snapshot_before_runner_assignment(self):
+        unsigned = dict(self.admission, description="Authorized LawLab dispatch 4",
+                        target_url=lawlab.run_url(31))
+        self.verify_attestation.return_value = False
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "outputs"
             env = {"PR_NUMBER": "222", "LAWLAB_REQUEST": "104", "GITHUB_RUN_ID": "32", "GITHUB_RUN_NUMBER": "5",
                    "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": temp}
             with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "admit"]):
-                with patch.object(lawlab, "github", side_effect=[self.pr, [], {}]) as api:
+                with patch.object(lawlab, "github", side_effect=[self.pr, [unsigned], {}]) as api:
                     lawlab.main()
+                self.verify_attestation.assert_called_once_with(222, "104", 31, 4)
                 _, _, admission = api.call_args_list
                 endpoint, record = admission.args
                 self.assertEqual(endpoint, "/statuses/" + lawlab.ADMISSION_ANCHOR)
@@ -189,6 +193,14 @@ class LawLabTests(unittest.TestCase):
         with patch.object(lawlab, "github", return_value=[unrelated, self.admission]):
             lawlab.require_admission(self.run_record, self.current, "104")
         self.verify_attestation.assert_called_once_with(222, "104", 32, 5)
+
+    def test_verifier_ignores_unsigned_records_before_the_signed_claim(self):
+        unsigned = dict(self.admission, description="Authorized LawLab dispatch 4",
+                        target_url=lawlab.run_url(31))
+        self.verify_attestation.side_effect = lambda pr, request, run_id, number: (run_id, number) == (32, 5)
+        with patch.object(lawlab, "github", return_value=[self.admission, unsigned]):
+            lawlab.require_admission(self.run_record, self.current, "104")
+        self.assertEqual(self.verify_attestation.call_count, 2)
 
     def test_replaying_a_request_cannot_claim_another_run(self):
         env = {"PR_NUMBER": "222", "LAWLAB_REQUEST": "104", "GITHUB_RUN_ID": "33", "GITHUB_RUN_NUMBER": "6"}

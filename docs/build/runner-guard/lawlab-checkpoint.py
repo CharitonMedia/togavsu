@@ -225,16 +225,24 @@ def recorded_admissions(request):
             return
 
 
-def require_admission(run, current, request):
-    # GitHub returns statuses newest first. Later writes cannot replace the first claim.
-    claim = None
+def first_attested_admission(pr, request):
+    # Statuses locate candidate statements. Only a verified statement consumes a request.
+    candidates = set()
     for status in recorded_admissions(request):
         number = re.fullmatch(r"Authorized LawLab dispatch ([1-9][0-9]*)", status["description"] or "")
         target = re.fullmatch(re.escape(run_url("")) + r"([1-9][0-9]*)", status.get("target_url") or "")
         if number and target:
-            claim = int(target[1]), int(number[1])
+            candidates.add((int(number[1]), int(target[1])))
+    # GitHub assigns ascending workflow run numbers, independent of status write order.
+    for number, run_id in sorted(candidates):
+        if has_admission_attestation(pr, request, run_id, number):
+            return run_id, number
+    return None
+
+
+def require_admission(run, current, request):
     selected = (run["id"], run["run_number"])
-    if claim != selected or not has_admission_attestation(current["pr"], request, *selected):
+    if first_attested_admission(current["pr"], request) != selected:
         raise SystemExit("The selected review has no attested admission for this owner request")
 
 
@@ -270,8 +278,8 @@ def main():
         if latest_request(current) != request:
             raise SystemExit("This dispatch does not match the latest durable owner request")
         # The per-request workflow concurrency group serializes claims. Refuse reuse
-        # even if the run that claimed this request was canceled or deleted.
-        if next(recorded_admissions(request), None) is not None:
+        # even if the run that signed its claim was canceled or deleted.
+        if first_attested_admission(current["pr"], request) is not None:
             raise SystemExit("This owner request was already used. Dispatch a fresh review.")
         snapshot = status_context(current)
         run_id = int(os.environ["GITHUB_RUN_ID"])
