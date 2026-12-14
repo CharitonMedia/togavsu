@@ -32,14 +32,14 @@ class LawLabTests(unittest.TestCase):
                                head_repository={"full_name": lawlab.REPO}, status="completed", conclusion="success",
                                display_title="LawLab integration checkpoint for PR 222 request 104", id=32, run_number=5,
                                created_at="2026-12-13T21:14:00Z")
-        self.admission = dict(context=lawlab.admission_context(222), state="pending",
+        self.admission = dict(context=lawlab.admission_context("104"), state="pending",
                               creator={"login": "github-actions[bot]"}, description="Authorized LawLab dispatch 5",
                               target_url=lawlab.run_url(32), created_at="2026-12-13T21:14:10Z")
         attestations = patch.object(lawlab, "has_admission_attestation", return_value=True)
         self.verify_attestation = attestations.start()
         self.addCleanup(attestations.stop)
         requests = patch.object(lawlab, "latest_request", return_value="104")
-        requests.start()
+        self.latest_request = requests.start()
         self.addCleanup(requests.stop)
 
     def evidence(self, directory):
@@ -54,8 +54,7 @@ class LawLabTests(unittest.TestCase):
             env = {"PR_NUMBER": "222", "GITHUB_RUN_ID": "32"}
             args = ["lawlab", "publish", temp]
             run = dict(self.run_record, status="in_progress", conclusion=None)
-            listing = {"total_count": 1, "workflow_runs": [run]}
-            evidence_reads = [self.pr, run, listing, [self.admission]]
+            evidence_reads = [self.pr, run, [self.admission]]
             with patch.dict(os.environ, env), patch.object(sys, "argv", args):
                 with patch.object(lawlab, "github", side_effect=[*evidence_reads, self.pr, {}]) as api:
                     with self.assertRaises(SystemExit) as result:
@@ -64,19 +63,18 @@ class LawLabTests(unittest.TestCase):
                     endpoint, status = api.call_args.args
                     self.assertEqual(endpoint, "/statuses/" + self.current["head"])
                     self.assertEqual(status["state"], "success")
-                    self.assertEqual(status["context"], lawlab.status_context(self.current))
+                    self.assertEqual(status["context"], lawlab.verdict_context("104"))
                 for changed in [dict(self.pr, base=dict(self.pr["base"], sha="c" * 40)),
                                 dict(self.pr, title="New scope")]:
                     with patch.object(lawlab, "github", side_effect=[*evidence_reads, changed]) as api:
                         with self.assertRaisesRegex(SystemExit, "changed"):
                             lawlab.main()
-                        self.assertEqual(api.call_count, 5)
+                        self.assertEqual(api.call_count, 4)
                     self.assertNotEqual(lawlab.status_context(self.current),
                                         lawlab.status_context(lawlab.review_context(changed)))
-                canceled = dict(run, id=33, run_number=6, status="completed", conclusion="cancelled")
-                history = {"total_count": 2, "workflow_runs": [canceled, run]}
-                with patch.object(lawlab, "github", side_effect=[self.pr, run, history]) as api:
-                    with self.assertRaisesRegex(SystemExit, "newer owner dispatch"):
+                self.latest_request.side_effect = ["104", "105"]
+                with patch.object(lawlab, "github", side_effect=evidence_reads) as api:
+                    with self.assertRaisesRegex(SystemExit, "newer owner request"):
                         lawlab.main()
                     self.assertEqual(api.call_count, 3)
 
@@ -112,34 +110,16 @@ class LawLabTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0)
             return real_run(command, **kwargs)
 
-        unrelated = dict(run, id=33, run_number=6, display_title="LawLab integration checkpoint for PR 223")
-        listing = {"total_count": 2, "workflow_runs": [unrelated, run]}
         admission = self.admission
-        with patch.object(lawlab, "github", side_effect=[run, self.pr, listing, [admission], self.pr]) as api:
+        with patch.object(lawlab, "github", side_effect=[run, self.pr, [admission], self.pr]) as api:
             with patch.object(lawlab.subprocess, "run", side_effect=download):
                 self.assertEqual(lawlab.verify_run("32", self.current), 0)
-            self.assertIn("/actions/workflows/lawlab-checkpoint.yml/runs?", api.call_args_list[-3].args[0])
-        edited = lawlab.review_context(dict(self.pr, body="Description edited for the later review"))
-        self.assertNotEqual(lawlab.status_context(edited), lawlab.status_context(self.current))
-        deleted = dict(admission, context=lawlab.admission_context(edited["pr"]),
-                       description="Authorized LawLab dispatch 7", target_url=lawlab.run_url(34))
-        with patch.object(lawlab, "github", side_effect=[run, self.pr, listing, [admission, deleted]]):
-            with patch.object(lawlab.subprocess, "run", side_effect=download):
-                with self.assertRaisesRegex(SystemExit, "newer recorded LawLab admission"):
-                    lawlab.verify_run("32", self.current)
+            self.assertIn(f"/commits/{lawlab.ADMISSION_ANCHOR}/statuses?", api.call_args_list[-2].args[0])
         changed = dict(self.pr, body="Updated during verification")
-        with patch.object(lawlab, "github", side_effect=[run, self.pr, listing, [admission], changed]):
+        with patch.object(lawlab, "github", side_effect=[run, self.pr, [admission], changed]):
             with patch.object(lawlab.subprocess, "run", side_effect=download):
                 with self.assertRaisesRegex(SystemExit, "changed while verifying"):
                     lawlab.verify_run("32", self.current)
-        for conclusion in ("failure", "timed_out", "cancelled", None):
-            with self.subTest(conclusion=conclusion):
-                later = dict(run, id=34, run_number=7, conclusion=conclusion)
-                listing = {"total_count": 2, "workflow_runs": [later, run]}
-                with patch.object(lawlab, "github", side_effect=[run, self.pr, listing]):
-                    with patch.object(lawlab.subprocess, "run", side_effect=download):
-                        with self.assertRaisesRegex(SystemExit, "newer owner dispatch"):
-                            lawlab.verify_run("32", self.current)
         for change in (dict(run_attempt=2), dict(triggering_actor={"login": "collaborator"}),
                        dict(path=".github/workflows/other.yml")):
             with patch.object(lawlab, "github", return_value=dict(run, **change)):
@@ -154,23 +134,17 @@ class LawLabTests(unittest.TestCase):
             env = {"PR_NUMBER": "222", "LAWLAB_REQUEST": "104", "GITHUB_RUN_ID": "32", "GITHUB_RUN_NUMBER": "5",
                    "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": temp}
             with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "admit"]):
-                with patch.object(lawlab, "github", side_effect=[self.pr, {}, {}]) as api:
+                with patch.object(lawlab, "github", side_effect=[self.pr, [], {}]) as api:
                     lawlab.main()
-                _, admission, pending = api.call_args_list
+                _, _, admission = api.call_args_list
                 endpoint, record = admission.args
                 self.assertEqual(endpoint, "/statuses/" + lawlab.ADMISSION_ANCHOR)
                 self.assertEqual(record["state"], "pending")
                 self.assertEqual(record["description"], "Authorized LawLab dispatch 5")
-                self.assertEqual(record["context"], lawlab.admission_context(222))
-                # Even if the review never reaches publication, the head's latest
-                # status is already pending for this same snapshot.
-                endpoint, record = pending.args
-                self.assertEqual(endpoint, "/statuses/" + self.current["head"])
-                self.assertEqual(record["context"], lawlab.status_context(self.current))
-                self.assertEqual(record["state"], "pending")
+                self.assertEqual(record["context"], lawlab.admission_context("104"))
                 self.assertEqual(output.read_text().strip(), "snapshot=" + lawlab.status_context(self.current))
                 self.assertEqual((Path(temp) / "lawlab-admission.json").read_bytes(),
-                                 lawlab.admission_statement(222, 32, 5))
+                                 lawlab.admission_statement(222, "104", 32, 5))
             env["LAWLAB_SNAPSHOT"] = lawlab.status_context(self.current)
             updated = dict(self.pr, title="Edited after admission")
             with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "prepare"]):
@@ -178,17 +152,17 @@ class LawLabTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "changed after LawLab admission"):
                         lawlab.main()
 
-    def test_admission_failure_keeps_journal_record_without_releasing_a_statement(self):
+    def test_failed_claim_does_not_release_a_statement(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "outputs"
             env = {"PR_NUMBER": "222", "LAWLAB_REQUEST": "104", "GITHUB_RUN_ID": "33", "GITHUB_RUN_NUMBER": "6",
                    "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": temp}
-            failure = RuntimeError("Could not publish pending head status")
+            failure = RuntimeError("Could not publish journal claim")
             with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "admit"]):
-                with patch.object(lawlab, "github", side_effect=[self.pr, {}, failure]) as api:
-                    with self.assertRaisesRegex(RuntimeError, "pending head status"):
+                with patch.object(lawlab, "github", side_effect=[self.pr, [], failure]) as api:
+                    with self.assertRaisesRegex(RuntimeError, "journal claim"):
                         lawlab.main()
-            endpoint, record = api.call_args_list[1].args
+            endpoint, record = api.call_args_list[2].args
             self.assertEqual(endpoint, f"/statuses/{lawlab.ADMISSION_ANCHOR}")
             self.assertEqual(record["description"], "Authorized LawLab dispatch 6")
             self.assertFalse((Path(temp) / "lawlab-admission.json").exists())
@@ -208,24 +182,23 @@ class LawLabTests(unittest.TestCase):
                         lawlab.main()
                     api.assert_called_once_with("/pulls/222")
 
-    def test_fresh_dispatch_can_clear_predating_unsigned_status(self):
+    def test_later_status_cannot_replace_the_first_admitted_run(self):
         unrelated = dict(self.admission, description="Authorized LawLab dispatch 999",
                          target_url=lawlab.run_url(99), created_at="2026-12-13T21:13:59Z")
         with patch.object(lawlab, "github", return_value=[unrelated, self.admission]):
-            lawlab.require_latest_admission(self.run_record, self.current)
-        self.verify_attestation.assert_called_once_with(222, 32, 5)
+            lawlab.require_admission(self.run_record, self.current, "104")
+        self.verify_attestation.assert_called_once_with(222, "104", 32, 5)
 
-    def test_deleted_newer_run_with_missing_attestation_blocks_an_older_pass(self):
-        newer = dict(self.admission, description="Authorized LawLab dispatch 6",
-                     target_url=lawlab.run_url(33), created_at="2026-12-13T21:15:00Z")
-        history = {"total_count": 1, "workflow_runs": [self.run_record]}
-        with patch.object(lawlab, "github", return_value=history):
-            lawlab.require_latest_dispatch(self.run_record, 222, "104")
-        self.verify_attestation.return_value = False
-        with patch.object(lawlab, "github", return_value=[newer, self.admission]):
-            with self.assertRaisesRegex(SystemExit, "no verifiable proof"):
-                lawlab.require_latest_admission(self.run_record, self.current)
-        self.verify_attestation.assert_called_once_with(222, 33, 6)
+    def test_replaying_a_request_cannot_claim_another_run(self):
+        env = {"PR_NUMBER": "222", "LAWLAB_REQUEST": "104", "GITHUB_RUN_ID": "33", "GITHUB_RUN_NUMBER": "6"}
+        with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "admit"]):
+            with patch.object(lawlab, "github", side_effect=[self.pr, [self.admission]]) as api:
+                with self.assertRaisesRegex(SystemExit, "already used"):
+                    lawlab.main()
+                self.assertEqual(api.call_count, 2)
+        # Verification uses the claim, so a replay need not stay in Actions history.
+        with patch.object(lawlab, "github", return_value=[self.admission]):
+            lawlab.require_admission(self.run_record, self.current, "104")
 
     def test_owner_request_survives_dispatch_failure_and_missing_workflow_run(self):
         records = []
@@ -241,6 +214,12 @@ class LawLabTests(unittest.TestCase):
             return json.dumps(records[-1])
 
         def fail_dispatch(command, **kwargs):
+            if command[1] == "api":
+                self.assertIn(f"repos/{lawlab.REPO}/statuses/{self.current['head']}", command)
+                pending = json.loads(kwargs["input"])
+                self.assertEqual(pending["context"], lawlab.verdict_context("105"))
+                self.assertEqual(pending["state"], "pending")
+                return subprocess.CompletedProcess(command, 0)
             self.assertEqual(command[-2:], ["-f", "request=105"])
             self.assertEqual(len(records), 1)
             raise subprocess.CalledProcessError(1, command)
@@ -256,14 +235,12 @@ class LawLabTests(unittest.TestCase):
                         lawlab.verify_run("32", self.current)
                     artifact.assert_not_called()
 
-    def test_newer_admission_verification_error_does_not_fall_back_to_older_pass(self):
-        newer = dict(self.admission, description="Authorized LawLab dispatch 6",
-                     target_url=lawlab.run_url(33))
+    def test_claim_attestation_verification_error_blocks_the_pass(self):
         self.verify_attestation.side_effect = SystemExit("Could not verify a recorded LawLab admission attestation")
-        with patch.object(lawlab, "github", return_value=[newer, self.admission]):
+        with patch.object(lawlab, "github", return_value=[self.admission]):
             with self.assertRaisesRegex(SystemExit, "Could not verify"):
-                lawlab.require_latest_admission(self.run_record, self.current)
-        self.verify_attestation.assert_called_once_with(222, 33, 6)
+                lawlab.require_admission(self.run_record, self.current, "104")
+        self.verify_attestation.assert_called_once_with(222, "104", 32, 5)
 
     def test_verifier_metadata_uses_the_signed_in_cli(self):
         with patch.dict(os.environ, {"GH_TOKEN": ""}):
@@ -355,6 +332,7 @@ class LawLabTests(unittest.TestCase):
         self.assertIn(upload, [line.strip() for line in integration.splitlines()])
         self.assertIn("name: lawlab-checkpoint-${{ github.run_attempt }}", integration)
         self.assertIn("format('lawlab-rejected-{0}-{1}', github.run_id, github.run_attempt)", integration)
+        self.assertIn("format('lawlab-checkpoint-request-{0}', inputs.request)", integration)
         self.assertIn("needs: admit", integration)
         self.assertIn("group: togavsu-lawlab-review", integration)
         self.assertLess(integration.index("lawlab-checkpoint.py admit"), integration.index("uses: actions/attest@"))
@@ -362,7 +340,7 @@ class LawLabTests(unittest.TestCase):
 
 class LawLabAttestationTests(unittest.TestCase):
     def test_attestation_is_bound_to_statement_and_hosted_main_workflow(self):
-        statement = lawlab.admission_statement(222, 32, 5)
+        statement = lawlab.admission_statement(222, "104", 32, 5)
 
         def verify(command, **kwargs):
             self.assertEqual(command[:3], ["gh", "attestation", "verify"])
@@ -373,12 +351,12 @@ class LawLabAttestationTests(unittest.TestCase):
 
         with patch.object(lawlab, "github", return_value={"attestations": [{"bundle": {}}]}) as api:
             with patch.object(lawlab.subprocess, "run", side_effect=verify):
-                self.assertTrue(lawlab.has_admission_attestation(222, 32, 5))
+                self.assertTrue(lawlab.has_admission_attestation(222, "104", 32, 5))
             api.assert_called_once_with(f"/attestations/sha256:{lawlab.hashlib.sha256(statement).hexdigest()}",
                                         missing_ok=True)
             with patch.object(lawlab.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
                 with self.assertRaisesRegex(SystemExit, "Could not verify"):
-                    lawlab.has_admission_attestation(222, 32, 5)
+                    lawlab.has_admission_attestation(222, "104", 32, 5)
 
 
 if __name__ == "__main__":

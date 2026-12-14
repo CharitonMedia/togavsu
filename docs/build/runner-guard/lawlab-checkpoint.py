@@ -7,11 +7,9 @@ import re
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
 from itertools import count
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
@@ -119,27 +117,6 @@ def is_owner_dispatch(run, pr, request):
     )
 
 
-def require_latest_dispatch(selected, pr, request):
-    # A newer dispatch supersedes an earlier pass even if it never produced evidence.
-    # Match by PR, conservatively requiring a fresh pass if a later run never pinned revisions.
-    filters = {"branch": "main", "event": "workflow_dispatch", "per_page": 100,
-               "created": f">={selected['created_at']}"}
-    endpoint = f"/actions/workflows/{WORKFLOW_PATH.rsplit('/', 1)[-1]}/runs"
-    found_selected = False
-    for page in count(1):
-        response = github(f"{endpoint}?{urlencode(dict(filters, page=page))}")
-        if response["total_count"] > 1000:
-            raise SystemExit("Too many workflow runs to establish the latest dispatch. Dispatch a fresh review.")
-        runs = response["workflow_runs"]
-        found_selected |= any(run["id"] == selected["id"] for run in runs)
-        if any(run["run_number"] > selected["run_number"] and is_owner_dispatch(run, pr, request) for run in runs):
-            raise SystemExit("A newer owner dispatch supersedes the selected LawLab review")
-        if len(runs) < 100:
-            break
-    if not found_selected:
-        raise SystemExit("The selected run is missing from the current LawLab workflow history")
-
-
 def verify_run(run_id, current):
     run_id = int(run_id)
     request = latest_request(current)
@@ -161,8 +138,7 @@ def verify_run(run_id, current):
             raise SystemExit("The pull request changed while retrieving review evidence")
         verdict = validate_evidence(Path(temp), live)
         if verdict == 0:
-            require_latest_dispatch(run, live["pr"], request)
-            require_latest_admission(run, live)
+            require_admission(run, live, request)
             if latest_request(live) != request:
                 raise SystemExit("A newer owner request supersedes the selected LawLab review")
             if review_context(github(f"/pulls/{live['pr']}")) != live:
@@ -211,6 +187,13 @@ def dispatch(current):
         input=json.dumps(payload), text=True,
     ))
     request = str(record["id"])
+    pending = {
+        "state": "pending",
+        "context": verdict_context(request),
+        "description": "Awaiting the latest LawLab review",
+    }
+    subprocess.run([*cli, "--method", "POST", f"repos/{REPO}/statuses/{current['head']}", "--input", "-",
+                    "--silent"], input=json.dumps(pending), text=True, check=True)
     # The owner record exists before GitHub can queue or cancel the workflow.
     subprocess.run(["gh", "workflow", "run", WORKFLOW_PATH.rsplit("/", 1)[-1],
                     "--repo", f"github.com/{REPO}", "--ref", "main",
@@ -221,16 +204,21 @@ def run_url(run_id):
     return f"https://github.com/{REPO}/actions/runs/{run_id}"
 
 
-def admission_context(pr):
-    return f"LawLab admission/PR {pr}"
+def admission_context(request):
+    return f"LawLab admission/request {request}"
 
 
-def admission_statement(pr, run_id, number):
-    return json.dumps({"pr": pr, "run_id": run_id, "run_number": number, "version": 1}, sort_keys=True).encode("ascii")
+def verdict_context(request):
+    return f"LawLab Codex checkpoint/request {request}"
 
 
-def has_admission_attestation(pr, run_id, number):
-    statement = admission_statement(pr, run_id, number)
+def admission_statement(pr, request, run_id, number):
+    return json.dumps({"pr": pr, "request": request, "run_id": run_id, "run_number": number, "version": 2},
+                      sort_keys=True).encode("ascii")
+
+
+def has_admission_attestation(pr, request, run_id, number):
+    statement = admission_statement(pr, request, run_id, number)
     digest = hashlib.sha256(statement).hexdigest()
     response = github(f"/attestations/sha256:{digest}", missing_ok=True)
     if not response or not response["attestations"]:
@@ -252,39 +240,30 @@ def has_admission_attestation(pr, run_id, number):
         return True
 
 
-def require_latest_admission(run, current):
-    # Status history survives deletion of an Actions run. Compare run numbers, not
-    # write order, so publishing another record for an older run cannot revive it.
-    context = admission_context(current["pr"])
+def recorded_admissions(request):
+    context = admission_context(request)
     endpoint = f"/commits/{ADMISSION_ANCHOR}/statuses"
-    dispatched_at = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
-    found_selected = False
     for page in count(1):
         statuses = github(f"{endpoint}?per_page=100&page={page}")
         for status in statuses:
-            if (status["context"] != context or status["state"] != "pending"
-                    or status["creator"]["login"] != "github-actions[bot]"):
-                continue
-            match = re.fullmatch(r"Authorized LawLab dispatch ([1-9][0-9]*)", status["description"] or "")
-            target = re.fullmatch(re.escape(run_url("")) + r"([1-9][0-9]*)", status.get("target_url") or "")
-            if not match or not target:
-                continue
-            number = int(match[1])
-            run_id = int(target[1])
-            recorded_at = datetime.fromisoformat(status["created_at"].replace("Z", "+00:00"))
-            if recorded_at < dispatched_at:
-                continue
-            if number > run["run_number"]:
-                if has_admission_attestation(current["pr"], run_id, number):
-                    raise SystemExit("A newer recorded LawLab admission supersedes the selected review")
-                raise SystemExit("A newer LawLab admission has no verifiable proof. Dispatch a fresh review.")
-            if (number == run["run_number"] and run_id == run["id"]
-                    and has_admission_attestation(current["pr"], run_id, number)):
-                found_selected = True
+            if (status["context"] == context and status["state"] == "pending"
+                    and status["creator"]["login"] == "github-actions[bot]"):
+                yield status
         if len(statuses) < 100:
-            break
-    if not found_selected:
-        raise SystemExit("The selected review has no durable LawLab admission for this snapshot")
+            return
+
+
+def require_admission(run, current, request):
+    # GitHub returns statuses newest first. Later writes cannot replace the first claim.
+    claim = None
+    for status in recorded_admissions(request):
+        number = re.fullmatch(r"Authorized LawLab dispatch ([1-9][0-9]*)", status["description"] or "")
+        target = re.fullmatch(re.escape(run_url("")) + r"([1-9][0-9]*)", status.get("target_url") or "")
+        if number and target:
+            claim = int(target[1]), int(number[1])
+    selected = (run["id"], run["run_number"])
+    if claim != selected or not has_admission_attestation(current["pr"], request, *selected):
+        raise SystemExit("The selected review has no attested admission for this owner request")
 
 
 def require_current_base(git, current):
@@ -315,27 +294,25 @@ def main():
         dispatch(current)
         return
     if operation == "admit":
-        if latest_request(current) != os.environ["LAWLAB_REQUEST"]:
+        request = os.environ["LAWLAB_REQUEST"]
+        if latest_request(current) != request:
             raise SystemExit("This dispatch does not match the latest durable owner request")
+        # The per-request workflow concurrency group serializes claims. Refuse reuse
+        # even if the run that claimed this request was canceled or deleted.
+        if next(recorded_admissions(request), None) is not None:
+            raise SystemExit("This owner request was already used. Dispatch a fresh review.")
         snapshot = status_context(current)
         run_id = int(os.environ["GITHUB_RUN_ID"])
         run_number = int(os.environ["GITHUB_RUN_NUMBER"])
         target_url = run_url(run_id)
         github(f"/statuses/{ADMISSION_ANCHOR}", {
             "state": "pending",
-            "context": admission_context(current["pr"]),
+            "context": admission_context(request),
             "description": f"Authorized LawLab dispatch {run_number}",
             "target_url": target_url,
         })
-        # Clear an earlier green status before this dispatch can reach a runner.
-        github(f"/statuses/{current['head']}", {
-            "state": "pending",
-            "context": snapshot,
-            "description": "Awaiting the latest LawLab review",
-            "target_url": target_url,
-        })
         subject = Path(os.environ["RUNNER_TEMP"]) / "lawlab-admission.json"
-        subject.write_bytes(admission_statement(current["pr"], run_id, run_number))
+        subject.write_bytes(admission_statement(current["pr"], request, run_id, run_number))
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             output.write(f"snapshot={snapshot}\n")
         return
@@ -378,15 +355,14 @@ def main():
     if (not is_owner_dispatch(run, current["pr"], request) or run["run_attempt"] != 1
             or run["triggering_actor"]["login"] != OWNER):
         raise SystemExit("Expected a fresh owner dispatch for publication")
-    require_latest_dispatch(run, current["pr"], request)
-    require_latest_admission(run, current)
+    require_admission(run, current, request)
     if latest_request(current) != request:
         raise SystemExit("A newer owner request supersedes the selected LawLab review")
     if review_context(github(f"/pulls/{number}")) != current:
         raise SystemExit("The pull request changed while validating review evidence")
     github(f"/statuses/{current['head']}", {
         "state": "failure" if verdict else "success",
-        "context": status_context(current),
+        "context": verdict_context(request),
         "description": f"Reviewed integration base {current['base'][:12]}",
         "target_url": run_url(run_id),
     })
