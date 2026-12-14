@@ -164,10 +164,11 @@ jobs:
       - name: Start Postgres for Codex
         if: inputs.worker == 'codex'
         run: |
-          # The sandbox hides the Docker socket, so the workflow starts the synthetic test database Codex uses.
+          # The sandbox hides the Docker socket, so the workflow starts the synthetic test database Codex uses. The probe
+          # asks over TCP, as Codex connects: the image's setup server answers on its Unix socket before TCP is up.
           docker run -d --name lane-postgres -p 127.0.0.1:5432:5432 -e POSTGRES_USER=togavsu \
             -e POSTGRES_PASSWORD=synthetic-postgres-password -e POSTGRES_DB=togavsu postgres:17 >/dev/null
-          for _ in $(seq 60); do docker exec lane-postgres pg_isready -U togavsu -q && exit 0; sleep 2; done
+          for _ in $(seq 60); do docker exec lane-postgres pg_isready -h 127.0.0.1 -p 5432 -U togavsu -q && exit 0; sleep 2; done
           echo "Postgres did not start"; exit 1
       - name: Prepare assignment
         env:

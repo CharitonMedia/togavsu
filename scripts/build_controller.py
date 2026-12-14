@@ -1149,8 +1149,12 @@ class ActionsRemote(Remote):
     def tag_unvalidated(self, agent, entry, head=None):
         # Commits pushed to the lane branch after the run was published, which no request ID check has seen.
         head = head or self.branch_head(agent["branch"])
-        published = entry["published"].get("head")
-        if not published or head == published:
+        if not head:
+            self.tag_stop(agent, entry, "Lane branch " + agent["branch"] + " is gone, so no request ID check can cover it")
+        # A run published with no head (its branch was missing) is checked from its base, so nothing pushed later
+        # is credited without its request IDs.
+        published = entry["published"].get("head") or entry.get("base")
+        if head == published:
             return []
         return self.tag_pushed(agent, entry, published, head)
 
@@ -1170,13 +1174,16 @@ class ActionsRemote(Remote):
             # Seen finished and published: a confirmed end. Comments edited or deleted later never reopen it, but a
             # later push no request ID check has seen stops the lane before its head is reviewed or tagged again.
             head = self.branch_head(agent["branch"])
-            pushed = self.tag_unvalidated(agent, entry, head)
-            if pushed:
-                self.tag_stop(agent, entry, "Commit " + pushed[0]["sha"][:12] + " was pushed to lane branch "
-                              + agent["branch"] + " after its run was published")
+            # A branch deleted once its pull request closed is the normal end; while it is open, a missing branch
+            # stops the lane, since a recreated one could carry history no request ID check saw.
+            if head or not agent.get("pr") or self.gh("pulls/" + str(agent["pr"])).get("state") == "open":
+                pushed = self.tag_unvalidated(agent, entry, head)
+                if pushed:
+                    self.tag_stop(agent, entry, "Commit " + pushed[0]["sha"][:12] + " was pushed to lane branch "
+                                  + agent["branch"] + " after its run was published")
             return {"status": "FINISHED", "run_id": entry["id"], "git": {"branches": [branch]},
                     "updated_at": entry["published"].get("time"), "created_at": entry["dispatched_at"],
-                    "validated_head": head}
+                    "validated_head": entry["published"].get("head")}
         comments = self.tag_comments(agent["pr"]) if agent.get("pr") else []
         rid, clock = entry["id"], dt.datetime.now(dt.timezone.utc)
         changed = self.tag_own(comments, entry, "comment_id", "<!-- togavsu-lane-run: " + rid + " -->")
@@ -1262,6 +1269,9 @@ class ActionsRemote(Remote):
             status = "ERROR"
         if status == "FINISHED" and not self.dry:
             head = self.branch_head(agent["branch"])
+            if not head:
+                self.tag_stop(agent, entry, "Lane branch " + agent["branch"] + " is gone, so request ID " + rid
+                              + "'s commits can't be checked")
             pull = self.gh("pulls/" + str(agent["pr"]))
             mine, other, missing = self.tag_commits(agent, entry, head)
             if other:

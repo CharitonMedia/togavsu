@@ -4018,6 +4018,36 @@ class TagLaneTests(unittest.TestCase):
         self.finish(ack)
         self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
 
+    def test_a_finish_on_a_deleted_branch_stops_instead_of_publishing_no_head(self):
+        self.launch()
+        ack = self.seen_ack()
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        del self.remote.refs["cursor/togavsu-one-12345678"]  # The lane branch vanished while its pull request is open.
+        self.finish(ack)
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)
+        run = self.remote.load()[LANE_AGENT]["runs"][0]
+        self.assertNotIn("published", run)
+        self.assertIn("is gone", run["stopped"]["reason"])
+
+    def test_a_recreated_branch_after_publishing_is_not_credited(self):
+        self.finished_run()
+        published = self.remote.load()[LANE_AGENT]["runs"][0]["published"]["head"]
+        del self.remote.refs["cursor/togavsu-one-12345678"]
+        with self.assertRaises(build_controller.ObservationError):  # Open pull request, branch gone: stop.
+            self.remote.agent(self.record)
+        self.assertIn("is gone", self.remote.load()[LANE_AGENT]["runs"][0]["stopped"]["reason"])
+        self.assertTrue(published)
+
+    def test_a_branch_deleted_after_its_pull_request_closed_keeps_the_published_head(self):
+        self.finished_run()
+        published = self.remote.load()[LANE_AGENT]["runs"][0]["published"]["head"]
+        self.remote.pulls[0]["state"] = "closed"
+        del self.remote.refs["cursor/togavsu-one-12345678"]
+        snapshot = self.remote.agent(self.record)
+        self.assertEqual(snapshot["status"], "FINISHED")
+        self.assertEqual(snapshot["validated_head"], published)
+
     def test_unseen_finish_without_the_id_is_re_requested_when_commits_carry_the_id(self):
         self.launch()
         self.remote.push("Add one\n\nRequest ID: " + self.rid())
