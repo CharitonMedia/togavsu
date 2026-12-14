@@ -3,8 +3,10 @@
   "worker_backend": "cursor-tag",
   "worker_shares": {
     "cursor-tag": 3,
-    "claude": 1
+    "claude": 1,
+    "codex": 1
   },
+  "codex_model": "gpt-6.2-sol",
   "cursor_model": "auto",
   "held_tasks": [
     "release-module-api"

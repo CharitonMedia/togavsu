@@ -2,7 +2,8 @@ name: Lane agent
 run-name: Lane ${{ inputs.run_id }}
 # One Togavsu implementation run, dispatched only by the build controller. The worker runs headless
 # in this GitHub-hosted VM: Cursor's CLI on the Cursor subscription (worker "cursor"), or Claude Code
-# on the Max subscription (worker "claude", for lanes started before the switch). The job token is
+# on the Max subscription (worker "claude", for lanes started before the switch), or Codex on Patrick's
+# ChatGPT sign-in (worker "codex", on the LawLab Codex runner, never an API key). The job token is
 # read-only: the controller verifies the returned git bundle and pushes it itself, so protected CI and
 # the Claude Code review gate run on every published revision.
 on:
@@ -31,10 +32,10 @@ on:
         description: Which CLI runs the assignment
         required: false
         type: choice
-        options: [claude, cursor]
+        options: [claude, cursor, codex]
         default: claude
       model:
-        description: Cursor model (cursor worker only)
+        description: Cursor or Codex model (cursor and codex workers only)
         required: false
         type: string
         default: auto
@@ -50,7 +51,9 @@ concurrency:
 jobs:
   lane:
     name: Lane agent
-    runs-on: ubuntu-latest
+    # Codex lanes run on the one LawLab runner that holds the Codex sign-in; its job-started guard admits only
+    # this workflow, dispatched from main by pattalkslaw-del with worker codex.
+    runs-on: ${{ inputs.worker == 'codex' && 'togavsu-codex-build' || 'ubuntu-latest' }}
     timeout-minutes: 300
     env:
       LANE_AGENT: ${{ inputs.agent_id }}
@@ -68,7 +71,7 @@ jobs:
           rules = {"LANE_AGENT": r"bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                    "LANE_RUN": r"run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                    "LANE_TASK": r"[a-z0-9][a-z0-9-]{0,40}", "LANE_BRANCH": r"claude/togavsu-[a-z0-9-]{1,60}",
-                   "LANE_BASE": r"[0-9a-f]{40}", "LANE_WORKER": r"claude|cursor",
+                   "LANE_BASE": r"[0-9a-f]{40}", "LANE_WORKER": r"claude|cursor|codex",
                    "LANE_MODEL": r"[A-Za-z0-9][A-Za-z0-9.-]{0,60}"}
           bad = [k for k, rule in rules.items() if not re.fullmatch(rule, os.environ.get(k, ""))]
           if bad or os.environ["GITHUB_ACTOR"] != "pattalkslaw-del":
@@ -83,7 +86,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install Claude Code
-        if: inputs.worker != 'cursor'
+        if: inputs.worker == 'claude'
         run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.317
       - name: Install Cursor CLI
         if: inputs.worker == 'cursor'
@@ -98,6 +101,13 @@ jobs:
           tar --strip-components=1 -xzf "$RUNNER_TEMP/cursor-cli.tar.gz" -C "$RUNNER_TEMP/cursor-cli"
           rm "$RUNNER_TEMP/cursor-cli.tar.gz"
           echo "$RUNNER_TEMP/cursor-cli" >> "$GITHUB_PATH"
+      - name: Check Codex sign-in
+        if: inputs.worker == 'codex'
+        run: |
+          # The runner's image carries Codex and its volume carries the ChatGPT sign-in. No API key is accepted.
+          [ -z "${OPENAI_API_KEY:-}${CODEX_API_KEY:-}" ] || { echo "Codex lanes run on the ChatGPT sign-in only"; exit 1; }
+          codex --version
+          codex login status 2>&1 | grep -q "ChatGPT" || { echo "The LawLab Codex runner is not signed in to ChatGPT"; exit 1; }
       - name: Prepare assignment
         env:
           PROMPT_Z: ${{ inputs.prompt_z }}
@@ -138,13 +148,25 @@ jobs:
         timeout-minutes: 270  # Below the job limit, so packaging always keeps committed work.
         env:
           # Each worker gets only its own credential.
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.worker != 'cursor' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           CURSOR_API_KEY: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$LANE_WORKER" = cursor ]; then
             cursor-agent -p --force --trust --model "$LANE_MODEL" --output-format json \
               < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-claude.json"
+          elif [ "$LANE_WORKER" = codex ]; then
+            # The runner itself is the sandbox (its own Docker-in-Docker, as on the other LawLab runners). The
+            # user config is ignored so nothing a run leaves in the sign-in volume shapes the next run.
+            status=0
+            codex exec --dangerously-bypass-approvals-and-sandbox --ephemeral --ignore-user-config --color never \
+              -m "$LANE_MODEL" -C "$GITHUB_WORKSPACE" -o "$RUNNER_TEMP/lane-codex.txt" - \
+              < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-codex.log" 2>&1 || status=$?
+            python3 -I -c 'import json, pathlib, sys; t = pathlib.Path(sys.argv[1]); print(json.dumps({"result": t.read_text(errors="replace") if t.exists() else "", "is_error": sys.argv[2] != "0", "subtype": "codex exit " + sys.argv[2]}))' \
+              "$RUNNER_TEMP/lane-codex.txt" "$status" > "$RUNNER_TEMP/lane-claude.json"
+            rm -f "$RUNNER_TEMP/lane-codex.txt"
+            rm -f "$RUNNER_TEMP/lane-codex.log"  # The transcript stays off the job log, as with the other workers.
+            exit "$status"
           else
             claude -p --model opus --dangerously-skip-permissions --max-turns 600 --output-format json \
               < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-claude.json"
@@ -154,7 +176,7 @@ jobs:
           CLAUDE_OUTCOME: ${{ steps.worker.outcome }}
           # Only the credential this lane's worker held: it is the one the scan must find, and the other
           # never enters a process that runs after worker-controlled code on this VM.
-          SECRET_OAUTH: ${{ inputs.worker != 'cursor' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          SECRET_OAUTH: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           SECRET_CURSOR: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}
           SECRET_GITHUB: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -183,8 +205,15 @@ jobs:
           except (OSError, ValueError):
               pass
           forms = set()
-          for name in ("SECRET_OAUTH", "SECRET_CURSOR", "SECRET_GITHUB"):
-              value = os.environ.get(name, "")
+          values = [os.environ.get(name, "") for name in ("SECRET_OAUTH", "SECRET_CURSOR", "SECRET_GITHUB")]
+          if os.environ.get("LANE_WORKER") == "codex":
+              # The Codex sign-in is a file on the runner, not a secret: scan for its tokens the same way.
+              try:
+                  tokens = json.loads((pathlib.Path(os.environ.get("CODEX_HOME", "")) / "auth.json").read_text()).get("tokens") or {}
+              except (OSError, ValueError):
+                  sys.exit("Cannot read the Codex sign-in to scan for it; result withheld")
+              values += [str(v) for k, v in tokens.items() if k in ("access_token", "refresh_token", "id_token") and v]
+          for value in values:
               if value:
                   forms.update({value, value[::-1], base64.b64encode(value.encode()).decode().rstrip("=")})
                   forms.update(value[i:i + 16] for i in range(0, max(len(value) - 15, 1), 4))

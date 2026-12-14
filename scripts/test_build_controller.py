@@ -5,6 +5,7 @@ import io
 import json
 import os
 import runpy
+import shutil
 import stat
 import subprocess
 import sys
@@ -3469,6 +3470,17 @@ class LaneBackendTests(unittest.TestCase):
         sent = self.dispatched_inputs() + [c[2]["inputs"] for c in later.calls if c[1].endswith("/dispatches")]
         self.assertEqual([(i["worker"], i["model"]) for i in sent], [("cursor", "auto")] * 3)
 
+    def test_codex_lane_dispatches_the_codex_worker_with_its_model(self):
+        self.remote = FakeLaneRemote(self.state, self.control, self.bare, worker="codex", shares={"codex": 1},
+                                     codex_model="gpt-6.2-sol")
+        self.launch()
+        agent = self.remote.load()[LANE_AGENT]
+        self.assertEqual((agent["worker"], agent["branch"][:15]), ("codex", "claude/togavsu-"))
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        self.assertEqual([(i["worker"], i["model"]) for i in self.dispatched_inputs()], [("codex", "gpt-6.2-sol")] * 2)
+        with self.assertRaises(ValueError):
+            FakeLaneRemote(self.state, self.control, self.bare, worker="codex", shares={"codex": 1})  # No model.
+
     def test_claude_lanes_keep_running_claude_after_the_switch(self):
         self.launch()  # A claude-actions lane, as release-final was before the switch.
         registry = json.loads((self.state / "lane-agents.json").read_text())
@@ -3790,6 +3802,9 @@ class TagLaneTests(unittest.TestCase):
         tag = select({"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 3, "claude": 1}}, self.state)
         self.assertEqual((tag.worker, tag.shares, tag.model), ("cursor-tag", {"cursor-tag": 3, "claude": 1}, None))
         self.assertEqual(select({"worker_backend": "cursor-tag"}, self.state).shares, {"cursor-tag": 1})
+        mixed = select({"worker_backend": "cursor-tag", "codex_model": "gpt-6.2-sol",
+                        "worker_shares": {"cursor-tag": 3, "claude": 1, "codex": 1}}, self.state)
+        self.assertEqual((mixed.codex_model, mixed.model), ("gpt-6.2-sol", None))
         for plan in ({"worker_backend": "cursor-tag", "worker_shares": {"claude": 1}},
                      {"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 0}},
                      {"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 1, "codex": 1}},
@@ -3810,7 +3825,7 @@ class LanePackageScanTests(unittest.TestCase):
         step = text[text.index("- name: Package result"):]
         # The scanner runs isolated, and holds only the credential of the worker that ran.
         self.assertIn("python3 -I - <<'PY'\n", step)
-        self.assertIn("SECRET_OAUTH: ${{ inputs.worker != 'cursor' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}", step)
+        self.assertIn("SECRET_OAUTH: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}", step)
         self.assertIn("SECRET_CURSOR: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}", step)
         start = step.index("python3 -I - <<'PY'\n") + len("python3 -I - <<'PY'\n")
         lines = []
@@ -3845,10 +3860,11 @@ class LanePackageScanTests(unittest.TestCase):
             self.git("add", name)
         self.git("commit", "-q", "-m", "change " + name)
 
-    def package(self):
+    def package(self, **extra):
         env = dict(os.environ, RUNNER_TEMP=str(self.runner), LANE_BASE=self.base, LANE_AGENT=LANE_AGENT,
                    LANE_RUN="run-1", LANE_TASK="one", LANE_BRANCH="claude/togavsu-one-12345678",
                    CLAUDE_OUTCOME="success", SECRET_OAUTH=self.TOKEN, SECRET_CURSOR=self.CURSOR, SECRET_GITHUB="")
+        env.update(extra)
         return subprocess.run([sys.executable, "-I", "-c", self.script], cwd=self.repo, env=env, capture_output=True, text=True)
 
     def test_token_added_then_removed_is_withheld(self):
@@ -3859,6 +3875,20 @@ class LanePackageScanTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("credential", result.stderr)
         self.assertFalse((self.runner / "lane-pack" / "lane.bundle").exists())
+
+    def test_codex_sign_in_in_history_is_withheld(self):
+        home = Path(self.temp.name) / "codex-home"
+        home.mkdir()
+        refresh = "rt_" + "Zq7" * 20  # Not shaped like any token the scanner strips: only the sign-in file finds it.
+        (home / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {"refresh_token": refresh}}))
+        self.commit("notes.txt", "saved " + refresh[::-1] + "\n")
+        result = self.package(LANE_WORKER="codex", CODEX_HOME=str(home), SECRET_OAUTH="", SECRET_CURSOR="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("credential", result.stderr)
+        self.assertFalse((self.runner / "lane-pack" / "lane.bundle").exists())
+        shutil.rmtree(self.runner / "lane-pack")
+        missing = self.package(LANE_WORKER="codex", CODEX_HOME=str(home / "gone"), SECRET_OAUTH="", SECRET_CURSOR="")
+        self.assertIn("Cannot read the Codex sign-in", missing.stderr)
 
     def test_cursor_key_in_history_is_withheld(self):
         self.commit("debug.txt", "env dump " + self.CURSOR + "\n")

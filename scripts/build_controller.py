@@ -530,7 +530,7 @@ class Remote:
 
 
 LANE_WORKFLOW = ".github/workflows/lane-agent.yml"
-LANE_WORKERS = ("claude", "cursor")
+LANE_WORKERS = ("claude", "cursor", "codex")  # codex runs on the LawLab Codex runner, on Patrick's ChatGPT sign-in.
 LANE_MODEL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9.-]{0,60}"  # Mirrors the Lane agent workflow's dispatch check.
 LANE_PROMPT_LIMIT = 60_000  # GitHub caps a workflow_dispatch payload at 65,535 characters.
 LANE_ARTIFACT_LIMIT = 300_000_000
@@ -571,7 +571,7 @@ class ActionsRemote(Remote):
     push_url = "https://github.com/" + REPO + ".git"  # Owner credentials via gh's git credential helper.
 
     def __init__(self, state_dir, repo_dir, dry=False, new_on_cursor=False, worker="claude", model=None, base="main",
-                 shares=None):
+                 shares=None, codex_model=None):
         shares = dict(shares or {worker: 1})
         for name, weight in shares.items():
             if name not in WORKERS:
@@ -582,9 +582,12 @@ class ActionsRemote(Remote):
             raise ValueError("The primary lane worker needs a share: " + str(worker))
         if "cursor" in shares and not re.fullmatch(LANE_MODEL_PATTERN, model or ""):
             raise ValueError("Cursor lanes need a valid cursor_model")
+        if "codex" in shares and not re.fullmatch(LANE_MODEL_PATTERN, codex_model or ""):
+            raise ValueError("Codex lanes need a valid codex_model")
         self.new_on_cursor = new_on_cursor
         self.base = base_branch({"base_branch": base})
         self.worker, self.model = worker, (model if "cursor" in shares else None)
+        self.codex_model = codex_model if "codex" in shares else None
         self.shares = shares
         self.registry_path = Path(state_dir) / "lane-agents.json"
         self.work_dir = Path(state_dir)
@@ -667,8 +670,8 @@ class ActionsRemote(Remote):
             "worker": worker}
         if len(self.shares) > 1:
             registry[agent_id]["shared"] = True
-        if worker == "cursor":
-            registry[agent_id]["model"] = self.model
+        if worker in ("cursor", "codex"):
+            registry[agent_id]["model"] = self.model if worker == "cursor" else self.codex_model
         run_id = self.dispatch(registry, agent_id, body["prompt"]["text"])
         return {"agent": {"id": agent_id}, "run": {"id": run_id}}
 
@@ -721,8 +724,8 @@ class ActionsRemote(Remote):
         self.store(registry)
         inputs = {"agent_id": agent_id, "run_id": run_id, "task": agent["task"], "branch": agent["branch"],
                   "base": base, "prompt_z": packed}
-        if agent.get("worker") == "cursor":
-            inputs.update(worker="cursor", model=agent["model"])  # Lanes from before the field run Claude.
+        if agent.get("worker") in ("cursor", "codex"):
+            inputs.update(worker=agent["worker"], model=agent["model"])  # Lanes from before the field run Claude.
         try:
             self.gh("actions/workflows/" + Path(LANE_WORKFLOW).name + "/dispatches", "POST", {"ref": "main", "inputs": inputs})
         except RuntimeError as error:
@@ -1319,7 +1322,7 @@ class Controller:
             {"time": now(), "operator": operator, "reason": "rehomed to a " + self.remote.worker + " lane", "record": record})
         del self.tasks[task]
         self.event(task, "Operator " + operator + " retired Cursor agent " + record["agent_id"]
-            + " for a fresh " + {"cursor": "Cursor CLI", TAG_WORKER: "Cursor"}.get(self.remote.worker, "Claude Code")
+            + " for a fresh " + {"cursor": "Cursor CLI", "codex": "Codex", TAG_WORKER: "Cursor"}.get(self.remote.worker, "Claude Code")
             + " lane launch")
         self.save()
 
@@ -2253,12 +2256,13 @@ def select_remote(plan, state, dry=False):
     # backend until they finish. Every gate after the PR is unchanged.
     # worker_backend "cursor-tag" starts Cursor's GitHub app by tagging @cursor on the lane's pull request, as
     # Patrick's linked Cursor account, with no key on the build server. worker_shares (lane backends only) splits
-    # new lanes by weight across "cursor-tag", "cursor" and "claude"; the backend's own worker must have a share.
+    # new lanes by weight across "cursor-tag", "cursor", "claude" and "codex"; the backend's own worker must have a
+    # share. Codex lanes run on the LawLab Codex runner on Patrick's ChatGPT sign-in, with the plan's codex_model.
     backend = plan.get("worker_backend", "cursor")
     lane = {"cursor": "cursor", "claude-actions": "claude", TAG_WORKER: TAG_WORKER}.get(backend)
     if lane:
         return ActionsRemote(state, state.resolve().parent, dry, worker=lane, model=plan.get("cursor_model", "auto"),
-                             base=base_branch(plan), shares=plan.get("worker_shares"))
+                             base=base_branch(plan), shares=plan.get("worker_shares"), codex_model=plan.get("codex_model"))
     if plan.get("worker_shares"):
         raise ValueError("worker_shares needs a lane worker_backend (cursor-tag, cursor or claude-actions)")
     if backend != "cursor-cloud":
