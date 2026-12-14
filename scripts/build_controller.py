@@ -781,6 +781,8 @@ class ActionsRemote(Remote):
             inputs.update(worker=agent["worker"], model=agent["model"])  # Lanes from before the field run Claude.
         try:
             self.gh("actions/workflows/" + Path(LANE_WORKFLOW).name + "/dispatches", "POST", {"ref": "main", "inputs": inputs})
+        except DispatchRefused:
+            raise
         except RuntimeError as error:
             if not re.search(r"HTTP 4\d\d", str(error)):
                 raise  # Ambiguous: the run may exist; run() finds it or reports it lost after the grace period.
@@ -941,6 +943,7 @@ class ActionsRemote(Remote):
             commit = self.gh("git/commits", "POST", {"message": "Start Togavsu " + agent["task"] + " for Cursor\n\n"
                 "Empty commit so the assignment has a pull request to tag Cursor on.",
                 "tree": start["tree"]["sha"], "parents": [agent["starting_sha"]]})
+            agent["start_commit"] = commit["sha"]  # The only base a first tag may take; see tag_start_ok.
             self.gh("git/refs", "POST", {"ref": "refs/heads/" + agent["branch"], "sha": commit["sha"]})
         prs = self.gh("pulls?state=all&head=CharitonMedia:" + urllib.parse.quote(agent["branch"], safe=""))
         if len(prs) > 1:
@@ -949,6 +952,19 @@ class ActionsRemote(Remote):
             "base": self.base, "draft": True, "body": "Togavsu assignment " + agent["task"] + ", built by Cursor. "
             "The assignment is in the controller's @cursor comment below."})
         agent["pr"], agent["pr_url"] = pr["number"], pr["html_url"]
+
+    def tag_start_ok(self, agent, head):
+        # Until a run is published nothing on the branch has passed a request ID check, so a first tag (or a retry
+        # after a refusal) may only start from the controller's own empty start commit: the starting revision's
+        # tree on the starting revision alone. Any other tip would carry unchecked commits into the run's base.
+        if agent.get("start_commit"):
+            return head == agent["start_commit"]
+        commit, start = self.gh("git/commits/" + head), self.gh("git/commits/" + agent["starting_sha"])
+        if [p.get("sha") for p in commit.get("parents", [])] != [agent["starting_sha"]] \
+                or commit["tree"]["sha"] != start["tree"]["sha"]:
+            return False
+        agent["start_commit"] = head  # A branch left by an interrupted launch: its start commit, checked once.
+        return True
 
     @staticmethod
     def tag_unanswered(agent, before=None):
@@ -977,11 +993,16 @@ class ActionsRemote(Remote):
             # reads can't slip into the base unchecked.
             head = self.branch_head(agent["branch"]) if agent.get("pr") else None
             unvalidated = published and self.tag_unvalidated(agent, published, head)
+            unstarted = not published and agent.get("pr") and not self.tag_start_ok(agent, head)
         except ObservationError as error:
             raise DispatchRefused(str(error) + "; nothing was sent", halt=True) from error
-        except RuntimeError as error:
+        except (RuntimeError, subprocess.TimeoutExpired) as error:
             raise DispatchRefused("Could not check lane branch " + agent["branch"] + " before tagging, nothing was sent: "
                                   + str(error)[-200:]) from error
+        if unstarted:
+            raise DispatchRefused("Lane branch " + agent["branch"] + " has commits no request ID check covered before "
+                                  "its first published run; inspect pull request #" + str(agent.get("pr")) + ", close it, "
+                                  "then retire the lane with --rehome", halt=True)
         if unvalidated:
             raise DispatchRefused("Lane branch " + agent["branch"] + " has commits pushed after run " + published["id"]
                                   + " was published; inspect pull request #" + str(agent.get("pr")) + ", close it, then "
@@ -997,6 +1018,9 @@ class ActionsRemote(Remote):
             if carrier:
                 try:  # Checked before any run is recorded or posted, so a failure here sends nothing.
                     assignment = self.gh("issues/comments/" + str(carrier["comment_id"]))
+                except subprocess.TimeoutExpired as error:
+                    raise DispatchRefused("Timed out reading the assignment tag on pull request #" + str(agent.get("pr"))
+                                          + ", nothing was sent") from error
                 except RuntimeError as error:
                     if "HTTP 404" not in str(error):
                         raise DispatchRefused("Could not read the assignment tag on pull request #" + str(agent.get("pr"))
@@ -1020,11 +1044,17 @@ class ActionsRemote(Remote):
                 self.tag_open(agent)
                 self.store(registry)
                 head = self.branch_head(agent["branch"])  # The controller's own empty start commit.
+                if not self.tag_start_ok(agent, head):
+                    self.drop_refused_run(registry, agent_id)
+                    raise DispatchRefused("Lane branch " + agent["branch"] + " does not start at the controller's empty "
+                                          "start commit; nothing was sent", halt=True)
             agent["runs"][-1]["base"] = head
             self.store(registry)  # The base must survive a lost comment response, or an empty finish looks published.
             agent["runs"][-1]["tag_posted"] = True  # From here the tag may exist, even if its response is lost.
             self.store(registry)
             comment = self.gh("issues/" + str(agent["pr"]) + "/comments", "POST", {"body": text})
+        except DispatchRefused:
+            raise
         except RuntimeError as error:
             if not re.search(r"HTTP 4\d\d", str(error)):
                 raise  # Ambiguous: the comment may exist; run() finds it by its marker or reports it lost.

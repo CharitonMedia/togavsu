@@ -4167,6 +4167,18 @@ class TagLaneTests(unittest.TestCase):
         self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
         self.assertEqual(self.remote.agent(self.record)["run_id"], run_id)
 
+    def test_retried_first_tag_refuses_a_branch_moved_off_the_start_commit(self):
+        self.remote.comment_error = "gh: Forbidden (HTTP 403)"
+        with self.assertRaises(build_controller.DispatchRefused):
+            self.launch()  # The tag was refused: nothing posted, the draft pull request and start commit remain.
+        self.remote.comment_error = None
+        self.remote.push("Pushed before any tag\n\nRequest ID: run-00000000-0000-4000-8000-000000000000")
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.launch()
+        self.assertTrue(refused.exception.halt)
+        self.assertIn("no request ID check covered", str(refused.exception))
+        self.assertFalse([c for c in self.remote.comments if c["body"].startswith("@cursor")])
+
     def test_follow_up_links_the_assignment_tag_it_points_to(self):
         self.finished_run()
         first = self.remote.comments[0]["id"]
