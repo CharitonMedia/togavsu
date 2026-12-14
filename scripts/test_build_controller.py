@@ -138,6 +138,18 @@ class ControllerTests(unittest.TestCase):
         self.remote.report.update(verdict="fail", findings=[{"detail": "concrete defect"}])
         self.remote.check_rows["Codex checkpoint"]["conclusion"] = "failure"
 
+    def test_advisory_notes_do_not_start_corrections_or_hold_merge(self):
+        self.remote.report.update(review_complete=True, advisories=["Add a duplicate handoff note."])
+        self.process()
+        self.assertTrue(self.record["completed"])
+        self.assertEqual(self.posts(), [])
+
+    def test_advisory_notes_do_not_override_failed_product_tests(self):
+        self.remote.report.update(review_complete=True, advisories=["Add a duplicate handoff note."])
+        self.remote.check_rows["API contract tests"] = check("API contract tests", "failure")
+        self.process()
+        self.assertFalse(self.record.get("completed"))
+
     def assert_ci_ownership(self, prompt):
         self.assertEqual(prompt.count("The controller and integration lead own GitHub CI monitoring, review feedback, and future dispatch."), 1)
         self.assertIn("Do not create background CI subscriptions (including github:ci:branch) or CI-wait continuation events", prompt)

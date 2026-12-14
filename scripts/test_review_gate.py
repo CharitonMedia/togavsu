@@ -17,10 +17,14 @@ from check_review import validate
 class ReviewGateTests(unittest.TestCase):
     def setUp(self):
         self.base, self.head = "a"*40, "b"*40
-        self.report = dict(reviewed_base=self.base, reviewed_head=self.head, verdict="pass", summary="Reviewed bounded scope", findings=[])
+        self.report = dict(reviewed_base=self.base, reviewed_head=self.head, task_id="control",
+                           review_complete=True, summary="Reviewed bounded scope", findings=[], advisories=[])
+        self.blocker = dict(priority="P1", file="internal/files/handler.go",
+                            detail="The download handler omits its access check.",
+                            impact="A staff member could read a private file.")
 
     def test_accepts_current_clean_review(self):
-        validate(self.report, self.base, self.head)
+        self.assertEqual(validate(self.report, self.base, self.head), "pass")
 
     def test_rejects_stale_head_or_base(self):
         for field in ["reviewed_head", "reviewed_base"]:
@@ -28,14 +32,39 @@ class ReviewGateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(report,self.base,self.head)
 
-    def test_rejects_fail_unresolved_and_missing_output(self):
-        for change in [dict(verdict="fail"),dict(findings=[{"detail":"defect"}]),dict(summary=""),dict(verdict=None)]:
+    def test_rejects_incomplete_or_malformed_output(self):
+        for change in (dict(review_complete=False), dict(findings=[{"detail": "defect"}]),
+                       dict(summary=""), dict(advisories="Missing memo"), dict(findings=None)):
             with self.assertRaises(ValueError):
-                validate(dict(self.report,**change),self.base,self.head)
+                validate(dict(self.report, **change), self.base, self.head)
 
     def test_rejects_missing_report(self):
         with self.assertRaises(ValueError):
             validate({},self.base,self.head)
+
+    def test_cli_publishes_the_derived_verdict_for_the_controller(self):
+        for findings, verdict, exit_code in (([], "pass", 0), ([self.blocker], "fail", 1)):
+            with self.subTest(verdict=verdict), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory, "review-result.json")
+                context = Path(directory, "review-context.json")
+                summary = Path(directory, "summary.md")
+                advisory = "The passing test could also be listed in the handoff memo."
+                path.write_text(json.dumps(dict(self.report, findings=findings, advisories=[advisory])))
+                context.write_text(json.dumps({"task_id": "control"}))
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts/check_review.py"), str(path), self.base, self.head, str(context)],
+                    env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                saved = json.loads(path.read_text())
+                self.assertEqual(saved["verdict"], verdict)
+                self.assertEqual(saved["findings"], findings)
+                self.assertIn(advisory, summary.read_text())
+
+    def test_wrong_assignment_is_rejected_even_with_advisories_only(self):
+        with self.assertRaisesRegex(ValueError, "different assignment"):
+            validate(dict(self.report, advisories=["Copy the passing test into the memo."]),
+                     self.base, self.head, "unassigned")
 
 
 ROOT = Path(__file__).resolve().parents[1]
