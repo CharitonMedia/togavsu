@@ -317,17 +317,25 @@ def validate_review(report, context, pr, main, expected_task=None):
         raise ValueError("Passing review has unresolved findings")
 
 
-def extract_review(blob):
+def extract_review(blob, *, require_validated_failure=False):
     if len(blob) > 10_000_000:
         raise ValueError("Oversized review artifact")
     with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-        results = {}
-        for name in ("review-result.json", "review-context.json"):
+        def read_document(name):
             matches = [i for i in archive.infolist() if Path(i.filename).name == name]
             if len(matches) != 1 or matches[0].file_size > 2_000_000:
                 raise ValueError("Missing, duplicate or oversized review data: " + name)
-            results[name] = json.loads(archive.read(matches[0]))
-    return results["review-result.json"], results["review-context.json"]
+            return json.loads(archive.read(matches[0]))
+
+        context = read_document("review-context.json")
+        # GitHub may upload the draft after the live PR check fails. Only the validator
+        # can mark the separate context, so check that receipt before reading a failed report.
+        if require_validated_failure and (not isinstance(context, dict) or context.get("validated_verdict") != "fail"):
+            raise ReviewUnvalidated
+        report = read_document("review-result.json")
+        if require_validated_failure and (not isinstance(report, dict) or report.get("verdict") != "fail"):
+            raise ReviewUnvalidated
+        return report, context
 
 
 class Remote:
@@ -448,16 +456,11 @@ class Remote:
             if len(found) != 1:
                 raise ValueError("Review artifact unavailable")
             blob = self.gh("actions/artifacts/" + str(found[0]["id"]) + "/zip", binary=True)
-            report, context = extract_review(blob)
+            return extract_review(blob, require_validated_failure=failed)
         except (ValueError, KeyError, zipfile.BadZipFile) as error:
             if failed:
                 raise ReviewUnvalidated from error
             raise
-        if failed and (not isinstance(context, dict) or context.get("validated_verdict") != "fail"):
-            # The guard treats the artifact as trusted storage. Only the validator can
-            # mark the separately produced context, including when the live PR check stopped it.
-            raise ReviewUnvalidated
-        return report, context
 
     def checks(self, head):
         checks, page = [], 1
@@ -1418,7 +1421,9 @@ class Controller:
             if codex.get("conclusion") != "success":
                 reason = "The checkpoint failed without a validated verdict. Inspect the check before retrying."
                 record["waiting"] = reason
-                record["stalled"] = {"kind": "review_unvalidated", "head": head, "reason": reason}
+                stall = record.get("stalled", {}).get("kind")
+                if stall in {None, "review_unvalidated"}:
+                    record["stalled"] = {"kind": "review_unvalidated", "head": head, "reason": reason}
                 return False
             # Stale base can result from a workflow event predating branch refresh. Rerun once.
             key = head + ":" + main

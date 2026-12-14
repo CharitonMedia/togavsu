@@ -167,6 +167,22 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("stalled", self.record)
         self.assertTrue(self.record["completed"])
 
+    def test_unvalidated_review_keeps_an_existing_merge_hold_resumable(self):
+        self.remote.pr["mergeable_state"] = "blocked"
+        existing_hold = {"kind": "merge_blocked", "head": HEAD, "reason": "GitHub refused the merge"}
+        self.record.update(last_submission={"head": HEAD}, stalled=existing_hold,
+                           merge_blocked={"head": HEAD, "held": True, "held_on": ["blocked", None]})
+        self.failed_review()
+        with patch.object(self.remote, "review", side_effect=build_controller.ReviewUnvalidated):
+            self.process()
+        self.remote.report.update(verdict="pass", findings=[])
+        self.remote.check_rows["Codex checkpoint"]["conclusion"] = "success"
+        self.process()
+        self.assertEqual(self.record["stalled"], existing_hold)
+        self.assertIn("Merge held", self.record["waiting"])
+        self.controller.resume("one", "Integration lead")
+        self.assertNotIn("merge_blocked", self.record)
+
     def assert_ci_ownership(self, prompt):
         self.assertEqual(prompt.count("The controller and integration lead own GitHub CI monitoring, review feedback, and future dispatch."), 1)
         self.assertIn("Do not create background CI subscriptions (including github:ci:branch) or CI-wait continuation events", prompt)
@@ -3078,6 +3094,19 @@ class ReviewDataTests(unittest.TestCase):
     def test_failed_check_without_any_artifact_needs_inspection(self):
         with self.assertRaises(build_controller.ReviewUnvalidated):
             self.review_on("render-1-codex", conclusion="failure", artifacts_available=False)
+
+    def test_failed_report_left_by_live_pr_check_is_never_read(self):
+        read = zipfile.ZipFile.read
+        files_read = []
+
+        def record_read(archive, member):
+            files_read.append(member.filename)
+            return read(archive, member)
+
+        with patch.object(zipfile.ZipFile, "read", record_read):
+            with self.assertRaises(build_controller.ReviewUnvalidated):
+                self.review_on("render-1-codex", conclusion="failure")
+        self.assertEqual(files_read, ["review-context.json"])
 
     def test_retry_selects_attempt_two_artifact_over_existing_attempt_one(self):
         (report, context), fetched = self.review_on("render-1-codex")
