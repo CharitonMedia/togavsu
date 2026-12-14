@@ -16,6 +16,8 @@ func TestScanSource(t *testing.T) {
 		bad  bool
 	}{
 		{"internal/core/setup_code.go", "package core\nfunc matchesSetupCode() int { return 1 }\n", false},
+		{"internal/courtcal/service.go", "package courtcal\nfunc RunOnce() int { return 8 }\n", true},
+		{"internal/courtcal/service.go", "package courtcal\nfunc span() int { return 1 }\n", false},
 		{"internal/core/setup_code.go", "package core\nfunc unrelatedLimit() int { return 25 }\n", true},
 		{"cmd/core/main.go", "package main\nfunc setupCode() int { return 2 }\n", false},
 		{"cmd/core/main.go", "package main\nimport \"os\"\nfunc f(){ os.Getenv(\"TOGAVSU_DATABASE_URL\") }\n", true},

@@ -3277,6 +3277,66 @@ def _trust_signoff(api: Contract, wall_note: str) -> None:
     )
 
 
+def _court_calendar(api: Contract) -> None:
+    """Court-date proposals. Paths sit under /api/v1/calendar/ so a module that
+    replaces the calendar receives them instead of the core writing its own calendar."""
+    proposal = {
+        "type": "object",
+        "additionalProperties": True,
+        "description": "One proposed hearing or deadline still waiting for a person, or the decision already recorded.",
+    }
+    common = dict(
+        tag="Calendar",
+        features=["calendar"],
+        roles=STAFF,
+        replaceable="calendar",
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        "/api/v1/calendar/court-proposals",
+        operation_id="listCourtCalendarProposal",
+        summary="List court date proposals",
+        description="Unresolved court-date proposals the caller may read. Each source file is checked. A source the caller cannot open is omitted. Nothing here is on the calendar until it is accepted.",
+        scopes=["calendar:read"],
+        response_schema={"type": "object", "additionalProperties": True, "properties": {"proposals": {"type": "array", "items": proposal}}},
+        paginate=True,
+        writes=False,
+        **common,
+    )
+    body = {"type": "object", "additionalProperties": True, "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar. matter_id, due_on, and target_event_id resolve a proposal that is not ready."}
+    accept_events = ["calendar_event.created", "calendar_event.updated", "calendar_event.deleted", "deadline.created", "deadline.updated"]
+    for action, operation_id, summary, scopes, events in (
+        ("accept", "acceptCourtCalendarProposal", "Accept a court date proposal", ["calendar:write", "deadlines:write"], accept_events),
+        ("decline", "declineCourtCalendarProposal", "Decline a court date proposal", ["calendar:write"], None),
+        ("defer", "deferCourtCalendarProposal", "Defer a court date proposal", ["calendar:write"], None),
+    ):
+        api.add(
+            "post",
+            "/api/v1/calendar/court-proposals/{proposal_id}/" + action,
+            operation_id=operation_id,
+            summary=summary,
+            description=summary + ". The decision and any calendar change commit together. A repeat accept returns the existing calendar row. Accepting a deadline needs deadlines:write as well as calendar:write. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set. Decline does not remove an event that was already accepted.",
+            scopes=scopes,
+            body_schema=body,
+            response_schema=proposal,
+            events=events,
+            **common,
+        )
+    api.add(
+        "post",
+        "/api/v1/calendar/court-proposals:bulk",
+        operation_id="bulkCourtCalendarProposal",
+        summary="Accept or decline several court date proposals",
+        description="Each id is decided on its own. One failure does not undo the others. Uncertain cancellation targets are refused rather than applied to the wrong event. Accepting a deadline needs deadlines:write as well as calendar:write.",
+        scopes=["calendar:write", "deadlines:write"],
+        body_schema={"type": "object", "additionalProperties": False, "required": ["ids", "action"], "properties": {"ids": {"type": "array", "items": {"type": "string"}}, "action": {"type": "string", "enum": ["accept", "decline"]}, "seen_updated_at": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Map of proposal id to the seen_updated_at revision the reviewer opened."}}},
+        response_schema={"type": "object", "additionalProperties": True},
+        events=accept_events,
+        **common,
+    )
+
+
 def _calendar(api: Contract) -> None:
     api.resource(
         collection="/api/v1/calendar-events",
@@ -3307,6 +3367,7 @@ def _calendar(api: Contract) -> None:
     busy_read["description"] += " origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
     busy_read["responses"]["200"]["content"]["application/json"]["schema"] = {"anyOf": [_page("CalendarEvent"), _page("CalendarBusyBlock"), _page("CalendarOccupancyBlock")]}
     busy_read["x-togavsu-mcp"]["description"] = busy_read["description"]
+    _court_calendar(api)
     api.resource(
         collection="/api/v1/deadlines",
         schema="Deadline",

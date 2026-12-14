@@ -578,6 +578,17 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 		if applied.File.Name != "" {
 			summary = "Doc Tender published " + applied.File.Name
 		}
+		if s.d.OnPublished != nil {
+			matter := j.MatterID
+			if matter.IsZero() {
+				matter = match.Keep
+			}
+			if err := s.d.OnPublished(ctx, Published{
+				FileID: w.file.ID, VersionID: w.version.ID, RenditionID: rendition.ID, MatterID: matter, Category: resultCat,
+			}); err != nil {
+				return err
+			}
+		}
 		return s.appendEvent(ctx, "doc_tender.published", "file", w.file.ID, j.MatterID, summary)
 	})
 	if err != nil {
