@@ -711,6 +711,7 @@ class ActionsRemote(Remote):
             registry[agent_id]["shared"] = True
         if worker in ("cursor", "codex"):
             registry[agent_id]["model"] = self.model if worker == "cursor" else self.codex_model
+        self.store(registry)  # Saved before dispatch, so a refused first dispatch still leaves a lane --rehome can retire.
         run_id = self.dispatch(registry, agent_id, body["prompt"]["text"])
         return {"agent": {"id": agent_id}, "run": {"id": run_id}}
 
@@ -1033,23 +1034,24 @@ class ActionsRemote(Remote):
         link = lambda c: TAG_AGENT_LINK.search(c.get("body") or "")
         late = (parse_time(entry["dispatched_at"]) or dt.datetime.now(dt.timezone.utc)) < (
             dt.datetime.now(dt.timezone.utc) - LANE_DISPATCH_GRACE)
+        # Cursor answers a tag within seconds, with a link to the agent it started. Only a reply inside the grace
+        # period that links a new agent answers this tag: a late reply from an earlier run's agent, or a bot
+        # comment with no agent link, cannot be tied to this tag and is never taken for its answer.
+        start = parse_time(ours.get("created_at")) if ours else None
+        earlier = [r for r in agent["runs"] if r is not entry]
+        known = {r.get("cursor_agent") for r in earlier} - {None}
+        answered = {r.get("ack_id") for r in earlier} - {None}
+        timely = [c for c in replies if start and parse_time(c.get("created_at"))
+                  and parse_time(c["created_at"]) - start <= LANE_DISPATCH_GRACE and c["id"] not in answered]
+        prompt = [c for c in timely if link(c) and link(c).group(1) not in known]
+        if ours and not entry.get("refused") and len({link(c).group(1) for c in prompt}) > 1:
+            # The one attribution check, run on every observation, before and after an answer is recorded: two
+            # new agents answering inside one tag's window means either could belong to another invocation. Keep
+            # the run open, and its worker slot, for the operator rather than credit the wrong one.
+            raise ObservationError("More than one new Cursor agent replied to the tag of run " + entry["id"]
+                + " on pull request #" + str(agent.get("pr")) + "; close that pull request, then retire the "
+                "lane with --rehome")
         if ours and not entry.get("ack_id") and not entry.get("refused"):
-            # Cursor answers a tag within seconds, with a link to the agent it started. Only a reply inside the grace
-            # period that links a new agent answers this tag: a late reply from an earlier run's agent, or a bot
-            # comment with no agent link, cannot be tied to this tag and is never taken for its answer.
-            start = parse_time(ours.get("created_at"))
-            earlier = [r for r in agent["runs"] if r is not entry]
-            known = {r.get("cursor_agent") for r in earlier} - {None}
-            answered = {r.get("ack_id") for r in earlier} - {None}
-            timely = [c for c in replies if start and parse_time(c.get("created_at"))
-                      and parse_time(c["created_at"]) - start <= LANE_DISPATCH_GRACE and c["id"] not in answered]
-            prompt = [c for c in timely if link(c) and link(c).group(1) not in known]
-            if len({link(c).group(1) for c in prompt}) > 1:
-                # Two new agents answered in the window: either could belong to another invocation. Keep the run
-                # open, and its worker slot, for the operator rather than credit the wrong one.
-                raise ObservationError("More than one new Cursor agent replied to the tag of run " + entry["id"]
-                    + " on pull request #" + str(agent.get("pr")) + "; close that pull request, then retire the "
-                    "lane with --rehome")
             if not prompt and not entry.get("unlinked_reply") and not self.dry:
                 # Kept for the operator only, such as an unlinked account; the run stays open until it is lost.
                 unlinked = next((c for c in timely if not link(c)), None)

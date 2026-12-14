@@ -3525,7 +3525,8 @@ class LaneBackendTests(unittest.TestCase):
         self.assertTrue(refused.exception.halt)  # Known unsent: the operator shortens it, nothing to reconcile.
         self.assertIn("shorten", str(refused.exception))
         self.assertFalse([c for c in self.remote.calls if c[1].endswith("/dispatches")])
-        self.assertFalse((self.state / "lane-agents.json").exists())
+        lane = json.loads((self.state / "lane-agents.json").read_text())[LANE_AGENT]
+        self.assertEqual(lane["runs"], [])  # Saved with no run, so --rehome can retire it.
 
     def test_base_missing_from_control_checkout_is_fetched_before_verify(self):
         # Main advanced by an API squash merge that the control checkout never fetched.
@@ -3989,7 +3990,26 @@ class TagLaneTests(unittest.TestCase):
         self.remote.bot("Taking a look! https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
         self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
         self.remote.bot("Finished. https://cursor.com/agents/bc-11111111-2222-4333-8444-555555555555")
-        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        # A second new agent in the tag's window, seen a tick after the first was recorded, is not guessed either.
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)
+        run = self.remote.load()[LANE_AGENT]["runs"][0]
+        self.assertEqual(run["cursor_agent"], "bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
+        self.assertNotIn("published", run)
+
+    def test_oversized_first_tag_leaves_a_lane_rehome_can_retire(self):
+        controller, spec = self.tag_controller()
+        with self.assertRaises(build_controller.DispatchRefused):
+            self.remote.cursor("POST", "/agents", {"agentId": LANE_AGENT, "name": "Togavsu one",
+                "prompt": {"text": "x" * 70_000},
+                "repos": [{"url": "https://github.com/CharitonMedia/togavsu", "startingRef": self.base}]})
+        lane = self.remote.load()[LANE_AGENT]
+        self.assertEqual((lane["worker"], lane["runs"], self.remote.comments), ("cursor-tag", [], []))
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "repair_count": 0,
+                                   "halted": "Launch refused, nothing was sent: too long"}
+        controller.rehome("one", "integration lead")
+        self.assertNotIn("one", controller.tasks)
+        self.assertIn("retired", self.remote.load()[LANE_AGENT])
 
     def test_two_new_agents_answering_one_tag_are_not_guessed(self):
         self.launch()
@@ -4519,6 +4539,22 @@ class LanePackageScanTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("test evidence no longer matches", result.stderr)
         self.assertFalse((self.runner / "lane-pack" / "lane.bundle").exists())
+
+    def test_short_abbreviation_of_a_rewritten_commit_is_withheld(self):
+        self.commit("redact_test.go", "package x\nvar fake = \"" + self.FAKE + "\"\n")
+        tested = self.git("rev-parse", "HEAD")
+        (self.runner / "lane-out").mkdir()
+        (self.runner / "lane-out" / "pr-body.md").write_text("Tests pass on " + tested[:7].upper() + ".\n")
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test evidence no longer matches", result.stderr)
+
+    def test_unrelated_hex_in_the_body_does_not_withhold(self):
+        self.commit("work.txt", "done\n")
+        (self.runner / "lane-out").mkdir()
+        (self.runner / "lane-out" / "pr-body.md").write_text("Tests pass on " + self.git("rev-parse", "HEAD") + ".\n")
+        result = self.package()
+        self.assertEqual(result.returncode, 0, result.stderr)  # Nothing was rewritten, so its hash is still current.
 
     def test_report_naming_a_commit_the_guard_rewrote_is_withheld(self):
         self.commit("redact_test.go", "package x\nvar fake = \"" + self.FAKE + "\"\n")

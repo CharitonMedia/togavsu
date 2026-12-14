@@ -465,11 +465,14 @@ jobs:
               # A body or report naming a commit this cleanup rewrote reports tests of a revision the pull request
               # will not have. That evidence is stale, so the result is withheld and the pass is tested again.
               moved = [c for c, n in mapping.items() if n != c]
-              named = [c for c in moved if c[:12] in body]
-              if moved:
-                  found = subprocess.run(["git", "grep", "-l", "-F"] + [x for c in moved for x in ("-e", c[:12])]
-                                         + [head, "--", "docs/build/reports/"], capture_output=True)
-                  named += found.stdout.decode("utf-8", "replace").split()
+              def names_moved(text):
+                  # Any hex run of 7 or more characters (git's shortest default abbreviation) that a rewritten
+                  # commit starts with, at any length, counts as naming it.
+                  return any(c.startswith(t.lower()) for t in re.findall(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{7,40}(?![0-9A-Fa-f])", text)
+                             for c in moved)
+              named = moved and (names_moved(body) or any(
+                  names_moved(raw("cat-file", "blob", head + ":" + path.decode("utf-8", "surrogateescape")).decode("utf-8", "replace"))
+                  for path in raw("ls-tree", "-r", "-z", "--name-only", head, "--", "docs/build/reports/").split(b"\0") if path))
               if named:
                   sys.exit("The credential guard changed a commit this pass names as tested, so its test evidence no "
                            "longer matches; result withheld. Redo the pass without token-shaped strings and test it again")
