@@ -58,8 +58,26 @@ class ReviewGateTests(unittest.TestCase):
                 self.assertEqual(result.returncode, exit_code, result.stderr)
                 saved = json.loads(path.read_text())
                 self.assertEqual(saved["verdict"], verdict)
+                self.assertEqual(json.loads(context.read_text())["validated_verdict"], verdict)
                 self.assertEqual(saved["findings"], findings)
                 self.assertIn(advisory, summary.read_text())
+
+    def test_cli_keeps_malformed_reports_out_of_the_merge_artifact(self):
+        for extra in ({"verdict": "pass"}, {"verdict": "fail"},
+                      {"findings": [dict(self.blocker, unknown=True)]}):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory, "review-result.json")
+                context = Path(directory, "review-context.json")
+                path.write_text(json.dumps(dict(self.report, **extra)))
+                context.write_text(json.dumps({"task_id": "control"}))
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts/check_review.py"), str(path), self.base, self.head, str(context)],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(path.exists())
+                self.assertTrue(path.with_name("unvalidated-review.json").exists())
+                self.assertNotIn("validated_verdict", json.loads(context.read_text()))
 
     def test_wrong_assignment_is_rejected_even_with_advisories_only(self):
         with self.assertRaisesRegex(ValueError, "different assignment"):

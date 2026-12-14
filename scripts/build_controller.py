@@ -80,6 +80,10 @@ class ReviewPending(Exception):
     pass
 
 
+class ReviewUnvalidated(Exception):
+    """A failed check has no result confirmed by the validator."""
+
+
 class ReviewSuperseded(Exception):
     pass
 
@@ -441,7 +445,18 @@ class Remote:
         found = [a for a in artifacts["artifacts"] if a["name"] == expected and not a["expired"]]
         if len(found) != 1:
             raise ValueError("Review artifact unavailable")
-        return extract_review(self.gh("actions/artifacts/" + str(found[0]["id"]) + "/zip", binary=True))
+        blob = self.gh("actions/artifacts/" + str(found[0]["id"]) + "/zip", binary=True)
+        if check.get("conclusion") != "failure":
+            return extract_review(blob)
+        try:
+            report, context = extract_review(blob)
+        except (ValueError, zipfile.BadZipFile) as error:
+            raise ReviewUnvalidated from error
+        if not isinstance(context, dict) or context.get("validated_verdict") != "fail":
+            # The guard treats the artifact as trusted storage. Only the validator can
+            # mark the separately produced context, including when the live PR check stopped it.
+            raise ReviewUnvalidated
+        return report, context
 
     def checks(self, head):
         checks, page = [], 1
@@ -1392,6 +1407,9 @@ class Controller:
         try:
             report, context = self.remote.review(codex)
             validate_review(report, context, pr, main, task)
+        except ReviewUnvalidated:
+            record["waiting"] = "The checkpoint failed without a validated verdict. Inspect the check before retrying."
+            return False
         except ReviewPending:
             record["waiting"] = "Codex workflow attempt queued or running"
             return False

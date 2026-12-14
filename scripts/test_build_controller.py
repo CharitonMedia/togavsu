@@ -150,6 +150,14 @@ class ControllerTests(unittest.TestCase):
         self.process()
         self.assertFalse(self.record.get("completed"))
 
+    def test_unvalidated_review_does_not_launch_a_correction_or_retry(self):
+        self.failed_review()
+        with patch.object(self.remote, "review", side_effect=build_controller.ReviewUnvalidated):
+            self.process()
+        self.assertEqual(self.posts(), [])
+        self.assertFalse(any(c[1].endswith("/rerun") for c in self.remote.calls))
+        self.assertIn("Inspect the check before retrying", self.record["waiting"])
+
     def assert_ci_ownership(self, prompt):
         self.assertEqual(prompt.count("The controller and integration lead own GitHub CI monitoring, review feedback, and future dispatch."), 1)
         self.assertIn("Do not create background CI subscriptions (including github:ci:branch) or CI-wait continuation events", prompt)
@@ -3026,8 +3034,12 @@ class ReviewDataTests(unittest.TestCase):
             remote.review(check("Codex checkpoint", conclusion="cancelled"))
         self.assertFalse(any("artifacts" in path or "rerun" in path for path in fetched))
 
-    def review_on(self, runner):
+    def review_on(self, runner, conclusion="success", validated=False):
         r = FakeRemote()
+        if conclusion == "failure":
+            r.report.update(verdict="fail", findings=[{"detail": "concrete defect"}])
+        if validated:
+            r.context["validated_verdict"] = r.report["verdict"]
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w") as archive:
             archive.writestr("review-result.json", json.dumps(r.report))
@@ -3036,16 +3048,22 @@ class ReviewDataTests(unittest.TestCase):
         def gh(path, **kwargs):
             fetched.append(path)
             if path == "actions/jobs/456":
-                return {"id":456,"run_id":123,"check_run_url":"https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1","head_sha":HEAD,"name":"Codex checkpoint","status":"completed","conclusion":"success","runner_name":runner}
+                return {"id":456,"run_id":123,"check_run_url":"https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1","head_sha":HEAD,"name":"Codex checkpoint","status":"completed","conclusion":conclusion,"runner_name":runner}
             if path == "actions/runs/123":
-                return {"path": ".github/workflows/codex-checkpoint.yml", "head_sha": HEAD, "event": "pull_request", "status": "completed", "conclusion":"success", "run_attempt": 2}
+                return {"path": ".github/workflows/codex-checkpoint.yml", "head_sha": HEAD, "event": "pull_request", "status": "completed", "conclusion":conclusion, "run_attempt": 2}
             if path.endswith("/artifacts?per_page=100"):
                 return {"artifacts": [{"name": "codex-review-" + HEAD + "-attempt-" + str(n), "id": n, "expired": False} for n in [1,2]]}
             if path == "actions/artifacts/2/zip":
                 return output.getvalue()
             raise AssertionError(path)
         remote.gh = gh
-        return remote.review(check("Codex checkpoint")), fetched
+        return remote.review(check("Codex checkpoint", conclusion=conclusion)), fetched
+
+    def test_failed_review_requires_the_validators_context_record(self):
+        with self.assertRaises(build_controller.ReviewUnvalidated):
+            self.review_on("render-1-codex", conclusion="failure")
+        (report, context), _ = self.review_on("render-1-codex", conclusion="failure", validated=True)
+        self.assertEqual((report["verdict"], context["validated_verdict"]), ("fail", "fail"))
 
     def test_retry_selects_attempt_two_artifact_over_existing_attempt_one(self):
         (report, context), fetched = self.review_on("render-1-codex")
