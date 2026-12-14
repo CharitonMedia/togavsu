@@ -266,13 +266,20 @@ def main():
     if operation != "publish":
         raise SystemExit("Unknown checkpoint operation")
     verdict = validate_evidence(Path(sys.argv[2]), current)
+    run_id = int(os.environ["GITHUB_RUN_ID"])
+    run = github(f"/actions/runs/{run_id}")
+    if (not is_owner_dispatch(run, current["pr"]) or run["run_attempt"] != 1
+            or run["triggering_actor"]["login"] != OWNER):
+        raise SystemExit("Expected a fresh owner dispatch for publication")
+    require_latest_dispatch(run, current["pr"])
+    require_latest_admission(run, current)
     if review_context(github(f"/pulls/{number}")) != current:
         raise SystemExit("The pull request changed while validating review evidence")
     github(f"/statuses/{current['head']}", {
         "state": "failure" if verdict else "success",
         "context": status_context(current),
         "description": f"Reviewed integration base {current['base'][:12]}",
-        "target_url": run_url(int(os.environ["GITHUB_RUN_ID"])),
+        "target_url": run_url(run_id),
     })
     raise SystemExit(verdict)
 

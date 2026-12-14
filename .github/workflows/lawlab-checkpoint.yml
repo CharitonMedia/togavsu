@@ -86,6 +86,7 @@ jobs:
     if: github.run_attempt == '1'
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       pull-requests: read
       statuses: write
