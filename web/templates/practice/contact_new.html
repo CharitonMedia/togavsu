@@ -48,12 +48,7 @@
     {{range $s.Capture.Duplicates}}
     <article class="contact-capture-duplicate">
       <p>This may be <a href="/practice/contacts/{{.ID}}">{{.Name}}</a> ({{.Why}}). That contact was not changed.</p>
-      <form method="post" action="/practice/contacts/{{.ID}}/from-capture">
-        <input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <input type="hidden" name="idempotency_key" value="{{.Key}}">
-        {{range $k, $vals := $f}}{{if and (ne $k "idempotency_key") (ne $k "csrf") (ne $k "matter") (ne $k "role") (ne $k "ssn_ein")}}<input type="hidden" name="{{$k}}" value="{{index $vals 0}}">{{end}}{{end}}
-        <button type="submit">Update {{.Name}}</button>
-      </form>
+      <button type="submit" form="contact-form" formaction="/practice/contacts/{{.ID}}/from-capture" name="update_idempotency_key" value="{{.Key}}">Update {{.Name}}</button>
     </article>
     {{end}}
     {{if $s.Capture.Duplicates}}<p>Creating a contact below saves a new one. It does not change the contacts listed here.</p>{{end}}
@@ -63,11 +58,12 @@
 </section>
 {{end}}
 <div class="contact-form-layout">
-<form class="card contact-form" method="post" action="/practice/contacts">
+<form class="card contact-form" id="contact-form" method="post" action="{{$s.FormAction}}">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <input type="hidden" name="kind" value="{{$s.Kind}}">
   <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
   <input type="hidden" name="source" value="{{$f.Get "source"}}">
+  {{if $s.Capture}}{{if $s.Capture.UpdateKey}}<input type="hidden" name="update_idempotency_key" value="{{$s.Capture.UpdateKey}}">{{end}}{{end}}
 
   <fieldset id="contact-new-identity">
     <legend><span class="step">1</span> Identity</legend>
@@ -148,7 +144,7 @@
   </fieldset>
   {{end}}
 
-  <p class="form-actions"><button type="submit" class="primary">{{if $org}}Create organization{{else}}Create person{{end}}</button> <a class="button" href="/practice/contacts">Cancel</a></p>
+  <p class="form-actions"><button type="submit" class="primary">{{$s.FormSubmit}}</button> <a class="button" href="/practice/contacts">Cancel</a></p>
 </form>
 <aside class="contact-form-rail">
   <section class="card">

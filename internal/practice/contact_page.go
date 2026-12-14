@@ -46,6 +46,10 @@ type ContactScreen struct {
 	// tool is on the form. Capture is the review of one read, when there is one.
 	CanCapture bool
 	Capture    *CaptureView
+	// FormAction and FormSubmit are the save button. An update that was refused
+	// posts back to that contact instead of creating a new one.
+	FormAction string
+	FormSubmit string
 }
 
 // Listed reports whether value is one of the choices, so a select can keep a stored
@@ -120,6 +124,19 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 		}
 	}
 	screen := ContactScreen{Kind: kind, Form: form, CanSetID: h.Svc.CanSetIdentifier(ctx, p), CanCapture: h.Svc.CanWriteContact(ctx, p), Capture: capture}
+	screen.FormAction = "/practice/contacts"
+	screen.FormSubmit = "Create person"
+	if kind == KindOrganization {
+		screen.FormSubmit = "Create organization"
+	}
+	if capture != nil && capture.UpdateAction != "" {
+		screen.FormAction = capture.UpdateAction
+		name := capture.UpdateName
+		if name == "" {
+			name = "this contact"
+		}
+		screen.FormSubmit = "Update " + name
+	}
 	choices(&screen)
 	screen.Fields = h.Svc.NewContactFields(ctx, p)
 	for i := range screen.Fields {
@@ -194,7 +211,9 @@ func postedContact(f url.Values) NewContact {
 	if f.Get("source") == "capture" {
 		in.Contact.Source = "capture"
 	}
-	if key := strings.TrimSpace(f.Get("idempotency_key")); key != "" && len(key) <= k200 {
+	if key := strings.TrimSpace(f.Get("update_idempotency_key")); key != "" && len(key) <= k200 {
+		in.Contact.IdempotencyKey = key
+	} else if key := strings.TrimSpace(f.Get("idempotency_key")); key != "" && len(key) <= k200 {
 		in.Contact.IdempotencyKey = key
 	}
 	primary := f.Get("primary_phone")

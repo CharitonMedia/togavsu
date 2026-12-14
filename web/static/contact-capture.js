@@ -37,12 +37,12 @@
   }
 
   function fill(fields) {
-    if (!fields) return;
-    Object.keys(fields).forEach(function (name) {
-      if (!/^[a-z0-9_]+$/i.test(name) || name === "ssn_ein") return;
-      var el = field(main, name);
-      if (!el || el.type === "password" || el.type === "file") return;
-      el.value = fields[name];
+    fields = fields || {};
+    main.querySelectorAll("input, select, textarea").forEach(function (el) {
+      if (!el.name || el.name === "csrf" || el.name === "idempotency_key" || el.name === "update_idempotency_key") return;
+      if (el.type === "file" || el.type === "password" || el.type === "button" || el.type === "submit" || el.type === "radio" || el.type === "checkbox") return;
+      if (!/^[a-z0-9_-]+$/i.test(el.name) || el.name === "ssn_ein") return;
+      el.value = fields[el.name] || "";
     });
   }
 
@@ -60,17 +60,16 @@
   }
 
   function updateContact(dup) {
-    var f = document.createElement("form");
-    f.method = "post";
-    f.action = dup.update_path;
-    add(f, "csrf", csrf());
-    add(f, "idempotency_key", dup.key || "");
-    main.querySelectorAll("input, select, textarea").forEach(function (el) {
-      if (!el.name || el.type === "file" || el.type === "password" || el.name === "csrf" || el.name === "idempotency_key" || el.name === "matter" || el.name === "role") return;
-      add(f, el.name, el.value);
-    });
-    document.body.appendChild(f);
-    f.submit();
+    var key = field(main, "update_idempotency_key");
+    if (!key) {
+      key = document.createElement("input");
+      key.type = "hidden";
+      key.name = "update_idempotency_key";
+      main.appendChild(key);
+    }
+    key.value = dup.key || "";
+    main.action = dup.update_path;
+    main.submit();
   }
 
   function render(data) {
@@ -108,13 +107,7 @@
         button.type = "button";
         button.textContent = "Use " + (cand.label || "this contact");
         button.addEventListener("click", function () {
-          var kind = field(main, "kind");
-          if (kind && cand.kind && cand.kind !== kind.value) {
-            postSelect(data, index);
-            return;
-          }
-          fill(cand.fields);
-          say("These values are in the form. Nothing is saved yet.");
+          postSelect(data, index);
         });
         article.appendChild(button);
       }
@@ -190,13 +183,33 @@
     send(new FormData(form));
   });
 
-  if (text) {
-    text.addEventListener("paste", function () {
-      setTimeout(function () {
-        if (text.value.trim()) send(new FormData(form));
-      }, 0);
-    });
+  function pastedFile(ev) {
+    var items = ev.clipboardData && ev.clipboardData.items;
+    if (!items) return null;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].kind === "file") {
+        var file = items[i].getAsFile();
+        if (file) return file;
+      }
+    }
+    return null;
   }
+
+  function onPaste(ev) {
+    var file = pastedFile(ev);
+    if (file) {
+      ev.preventDefault();
+      sendFile(file);
+      return;
+    }
+    if (!text) return;
+    setTimeout(function () {
+      if (text.value.trim()) send(new FormData(form));
+    }, 0);
+  }
+
+  if (text) text.addEventListener("paste", onPaste);
+  if (drop) drop.addEventListener("paste", onPaste);
 
   function sendFile(file) {
     if (!file) return;

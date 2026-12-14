@@ -15,6 +15,7 @@ func (h *Handler) practiceRoutes(mux *http.ServeMux) {
 	h.mergeRoutes(mux)
 	mux.HandleFunc("GET /api/v1/contacts", h.contactsJSON)
 	mux.HandleFunc("POST /api/v1/contacts", h.createContactJSON)
+	mux.HandleFunc("POST /api/v1/contacts/capture", h.captureContactJSON)
 	mux.HandleFunc("GET /api/v1/contacts/{contact_id}", h.contactJSON)
 	mux.HandleFunc("PATCH /api/v1/contacts/{contact_id}", h.updateContactJSON)
 	mux.HandleFunc("PUT /api/v1/contacts/{contact_id}", h.updateContactJSON)

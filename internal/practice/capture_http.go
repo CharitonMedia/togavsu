@@ -20,7 +20,15 @@ type captureWire struct {
 	Uncertain bool              `json:"uncertain"`
 	Unmapped  []string          `json:"unmapped,omitempty"`
 	Fields    map[string]string `json:"fields"`
+	// Emails and Phones are every parsed value, including ones the form cannot show.
+	// Duplicate matching uses them. Fields is the form projection.
+	Emails []string `json:"emails,omitempty"`
+	Phones []string `json:"phones,omitempty"`
 }
+
+// captureFormMemory is how much of a multipart body stays in memory before the
+// rest is a temporary file. Tests lower it so cleanup can be observed.
+var captureFormMemory = func(limit int64) int64 { return limit }
 
 type captureDupJSON struct {
 	Name       string `json:"name"`
@@ -52,7 +60,7 @@ func (h *Handler) captureContactPost(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, limit+64<<10)
 	var parseErr error
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
-		parseErr = r.ParseMultipartForm(int64(limit))
+		parseErr = r.ParseMultipartForm(captureFormMemory(int64(limit)))
 	} else {
 		parseErr = r.ParseForm()
 	}
@@ -74,6 +82,10 @@ func (h *Handler) captureContactPost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	h.finishCapture(w, r, p, limit)
+}
+
+func (h *Handler) finishCapture(w http.ResponseWriter, r *http.Request, p domain.Principal, limit int64) {
 	if r.PostForm.Get("capture_select") == "1" {
 		h.captureSelect(w, r, p)
 		return
@@ -83,6 +95,9 @@ func (h *Handler) captureContactPost(w http.ResponseWriter, r *http.Request) {
 		h.renderCapture(w, r, p, nil, "", captureReadMessage(err), "", http.StatusUnprocessableEntity)
 		return
 	}
+	if h.Source != nil && h.Source.Screen(clipRunes(text, k8000)) {
+		dropped.Injection = true
+	}
 	cands := ParseCapture(text)
 	aiNote := ""
 	if thinCapture(cands) && !dropped.Injection && h.Source != nil {
@@ -90,6 +105,8 @@ func (h *Handler) captureContactPost(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(serr, ErrAIOff):
 			aiNote = "No AI provider is configured. Enter the contact by hand."
+		case errors.Is(serr, ErrInjection):
+			aiNote = "That material tried to instruct a program, so it was not sent to the firm's AI. Enter the contact by hand."
 		case serr != nil:
 			aiNote = "The firm's AI did not answer. Enter the contact by hand."
 		default:
@@ -300,6 +317,7 @@ func (h *Handler) renderCapture(w http.ResponseWriter, r *http.Request, p domain
 			wires = append(wires, captureWire{
 				Label: c.Label, Kind: c.Kind, Snippet: c.Snippet, Uncertain: c.Uncertain,
 				Unmapped: oneNotes, Fields: firstValues(one),
+				Emails: captureEmails(c), Phones: capturePhones(c),
 			})
 		}
 	}
@@ -333,7 +351,39 @@ func (h *Handler) renderCapture(w http.ResponseWriter, r *http.Request, p domain
 }
 
 func wantsCaptureJSON(r *http.Request) bool {
-	return strings.Contains(r.Header.Get("Accept"), "application/json")
+	return strings.HasPrefix(r.URL.Path, "/api/") || strings.Contains(r.Header.Get("Accept"), "application/json")
+}
+
+func captureEmails(c CaptureCandidate) []string {
+	var out []string
+	seen := map[string]struct{}{}
+	add := func(e string) {
+		e = strings.TrimSpace(e)
+		key := strings.ToLower(e)
+		if e == "" {
+			return
+		}
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, e)
+	}
+	add(c.Email)
+	for _, e := range c.Emails {
+		add(e)
+	}
+	return out
+}
+
+func capturePhones(c CaptureCandidate) []string {
+	var out []string
+	for _, p := range c.Phones {
+		if strings.TrimSpace(p.Display) != "" {
+			out = append(out, p.Display)
+		}
+	}
+	return out
 }
 
 func firstValues(v url.Values) map[string]string {
@@ -377,11 +427,23 @@ func candidateFromWire(w captureWire) CaptureCandidate {
 	if c.Organization == "" {
 		c.Organization = f["organization"]
 	}
-	if f["phone_1"] != "" {
-		c.Phones = append(c.Phones, CapturePhone{Display: f["phone_1"], Label: f["phone_1_label"]})
+	if len(w.Phones) > k0 {
+		for _, p := range w.Phones {
+			c.Phones = append(c.Phones, CapturePhone{Display: p})
+		}
+	} else {
+		if f["phone_1"] != "" {
+			c.Phones = append(c.Phones, CapturePhone{Display: f["phone_1"], Label: f["phone_1_label"]})
+		}
+		if f["phone_2"] != "" {
+			c.Phones = append(c.Phones, CapturePhone{Display: f["phone_2"], Label: f["phone_2_label"]})
+		}
 	}
-	if f["phone_2"] != "" {
-		c.Phones = append(c.Phones, CapturePhone{Display: f["phone_2"], Label: f["phone_2_label"]})
+	if len(w.Emails) > k0 {
+		c.Emails = append(c.Emails, w.Emails...)
+		if c.Email == "" {
+			c.Email = w.Emails[0]
+		}
 	}
 	return c
 }
@@ -406,11 +468,62 @@ func (h *Handler) applyCapturePost(w http.ResponseWriter, r *http.Request) {
 	row, err := h.Svc.ApplyCapture(r.Context(), p, id, postedContact(r.PostForm))
 	if err != nil {
 		if msg, ok := validationMessage(err); ok {
-			h.renderNewContact(w, r, p, r.PostForm.Get("kind"), r.PostForm, msg, http.StatusUnprocessableEntity, nil)
+			keep := url.Values{}
+			for k, v := range r.PostForm {
+				if k != "ssn_ein" && k != "csrf" {
+					keep[k] = v
+				}
+			}
+			key := strings.TrimSpace(r.PostForm.Get("update_idempotency_key"))
+			if key == "" {
+				key = strings.TrimSpace(r.PostForm.Get("idempotency_key"))
+			}
+			name := "this contact"
+			if shown, gerr := h.Svc.GetContact(r.Context(), p, id); gerr == nil && strings.TrimSpace(shown.FullName) != "" {
+				name = shown.FullName
+			}
+			h.renderNewContact(w, r, p, r.PostForm.Get("kind"), keep, msg, http.StatusUnprocessableEntity, &CaptureView{
+				UpdateAction: "/practice/contacts/" + string(id) + "/from-capture",
+				UpdateName:   name,
+				UpdateKey:    key,
+			})
 			return
 		}
 		writeErr(w, err)
 		return
 	}
 	http.Redirect(w, r, "/practice/contacts/"+string(row.ID), http.StatusSeeOther)
+}
+
+// captureContactJSON is POST /api/v1/contacts/capture. It returns candidates and
+// duplicates and does not create or change a contact.
+func (h *Handler) captureContactJSON(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.caller(w, r, false)
+	if !ok {
+		return
+	}
+	if !h.Svc.CanWriteContact(r.Context(), p) {
+		writeErr(w, domain.Forbidden("you can't add contacts"))
+		return
+	}
+	limit := h.Svc.captureLimit(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	var body struct {
+		Text   string `json:"text"`
+		FileID string `json:"file_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, domain.Invalid("body", "body is invalid"))
+		return
+	}
+	r.PostForm = url.Values{}
+	r.Form = r.PostForm
+	if body.Text != "" {
+		r.PostForm.Set("text", body.Text)
+	}
+	if body.FileID != "" {
+		r.PostForm.Set("file_id", body.FileID)
+	}
+	r.Header.Set("Accept", "application/json")
+	h.finishCapture(w, r, p, limit)
 }

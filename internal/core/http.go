@@ -257,7 +257,7 @@ func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
 		in.CSRF = r.Header.Get("X-CSRF-Token")
 		// Receipt forms reach the password-change gate before billing can parse them.
 		// Probe only a small prefix; billing parses the complete body after auth.
-		if in.CSRF == "" && (receiptFormPath(r.URL.Path) || bankImportFormPath(r.URL.Path)) && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		if in.CSRF == "" && (receiptFormPath(r.URL.Path) || bankImportFormPath(r.URL.Path) || captureFormPath(r.URL.Path)) && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 			in.CSRF = receiptFormCSRF(r)
 		}
 		if in.CSRF == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
@@ -389,6 +389,13 @@ func bankImportFormPath(path string) bool {
 	}
 	id, suffix, ok := strings.Cut(rest, "/")
 	return ok && id != "" && suffix == "import"
+}
+
+// captureFormPath is the new-contact paste and drop form, and the same read on
+// the versioned API. Both post multipart. The csrf field is read here so the
+// session check runs before the handler parses the file.
+func captureFormPath(path string) bool {
+	return path == "/practice/contacts/capture" || path == "/api/v1/contacts/capture"
 }
 
 func receiptFormPath(path string) bool {

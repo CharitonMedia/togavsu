@@ -61,6 +61,10 @@ func (c contactSource) ReadFiled(ctx context.Context, p domain.Principal, fileID
 	return string(body), nil
 }
 
+func (c contactSource) Screen(text string) bool {
+	return len(scanInjection([]carrier{{Where: "capture", Text: text}})) > zero
+}
+
 func (c contactSource) Structure(ctx context.Context, text string) (string, error) {
 	if c.models == nil {
 		return "", practice.ErrAIOff
@@ -73,6 +77,9 @@ func (c contactSource) Structure(ctx context.Context, text string) (string, erro
 		return "", practice.ErrAIOff
 	}
 	text = clipRunes(text, zero+8000)
+	if c.Screen(text) {
+		return "", practice.ErrInjection
+	}
 	resp, err := c.models.Call(ctx, Request{
 		Task:   TaskLabeling,
 		JSON:   true,
@@ -103,7 +110,7 @@ func readCaptureBytes(ctx context.Context, name, mediaType string, data []byte, 
 		if !utf8.Valid(data) {
 			return practice.Dropped{}, domain.Invalid("file", "that file could not be read")
 		}
-		return droppedText(string(data), "text"), nil
+		return droppedStructured(string(data), "text"), nil
 	case "html", "htm":
 		if !utf8.Valid(data) {
 			return practice.Dropped{}, domain.Invalid("file", "that file could not be read")
@@ -115,11 +122,7 @@ func readCaptureBytes(ctx context.Context, name, mediaType string, data []byte, 
 		if !utf8.Valid(data) {
 			return practice.Dropped{}, domain.Invalid("file", "that file could not be read")
 		}
-		text := string(data)
-		if fileKind(name, mediaType) == typeMarkdown {
-			return droppedText(text, "text"), nil
-		}
-		return droppedText(text, "text"), nil
+		return droppedStructured(string(data), "text"), nil
 	case typeHTML:
 		if !utf8.Valid(data) {
 			return practice.Dropped{}, domain.Invalid("file", "that file could not be read")
@@ -135,14 +138,29 @@ func readCaptureBytes(ctx context.Context, name, mediaType string, data []byte, 
 		return readCaptureSheet(name, data)
 	default:
 		if strings.HasPrefix(mediaType, "text/") && utf8.Valid(data) {
-			return droppedText(string(data), "text"), nil
+			return droppedStructured(string(data), "text"), nil
 		}
 		return practice.Dropped{}, domain.Invalid("file", "that file type is not supported for contact capture")
 	}
 }
 
 func droppedText(text, method string) practice.Dropped {
-	text = tidyLines(text)
+	return droppedCaptured(text, method, true)
+}
+
+// droppedStructured keeps blank lines and folded-field indentation. Email and
+// vCard parsers need both. tidyLines would erase them before those parsers run.
+func droppedStructured(text, method string) practice.Dropped {
+	return droppedCaptured(text, method, false)
+}
+
+func droppedCaptured(text, method string, tidy bool) practice.Dropped {
+	if tidy {
+		text = tidyLines(text)
+	} else {
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+		text = strings.ReplaceAll(text, "\r", "\n")
+	}
 	hits := scanInjection([]carrier{{Where: method, Text: text}})
 	return practice.Dropped{Text: text, Method: method, Injection: len(hits) > zero}
 }
@@ -175,82 +193,84 @@ func readCapturePDF(ctx context.Context, data []byte, ocr SecondReader, models M
 		note = "Only the first 20 pages were read."
 	}
 	var b strings.Builder
+	aiUsed := false
+	injection := false
+	modelMiss := false
+	asked := false
+	ready := false
 	for i := zero; i < n; i++ {
 		page, perr := doc.pageText(i)
 		if perr != nil {
-			continue
+			page = ""
 		}
-		b.WriteString(page)
-		b.WriteByte('\n')
-	}
-	text := tidyLines(b.String())
-	carriers := []carrier{{Where: "pdf", Text: text}}
-	if more, merr := pdfCarriers(doc); merr == nil {
-		carriers = append(carriers, more...)
-	}
-	hits := scanInjection(carriers)
-	out := practice.Dropped{Text: text, Method: "pdf", Injection: len(hits) > zero, Note: note}
-	if enoughContactText(text) || len(hits) > zero {
-		return out, nil
-	}
-	if ocr != nil {
-		var read strings.Builder
-		for i := zero; i < n; i++ {
-			img, _, ok := doc.pageImage(i)
-			if !ok {
-				continue
+		page = tidyLines(page)
+		pageHit := len(scanInjection([]carrier{{Where: "pdf", Text: page}})) > zero
+		if pageHit {
+			injection = true
+		}
+		if !enoughContactText(page) && !pageHit {
+			if ocr != nil {
+				if img, _, ok := doc.pageImage(i); ok {
+					if png, perr := imageAsPNG(img); perr == nil {
+						img = png
+					}
+					if got, rerr := ocr.Read(ctx, img); rerr == nil {
+						got = tidyLines(got)
+						if strings.TrimSpace(got) != "" {
+							page = got
+						}
+					}
+				}
 			}
-			if png, perr := imageAsPNG(img); perr == nil {
-				img = png
+			pageHit = len(scanInjection([]carrier{{Where: "pdf", Text: page}})) > zero
+			if pageHit {
+				injection = true
 			}
-			got, rerr := ocr.Read(ctx, img)
-			if rerr != nil {
-				continue
+			if !enoughContactText(page) && !pageHit {
+				if !asked {
+					asked = true
+					if models != nil {
+						var rerr error
+						ready, rerr = models.Ready(ctx)
+						if rerr != nil {
+							ready = false
+						}
+					}
+				}
+				if ready {
+					if part, _, perr := pageImageOrPDF(doc, i); perr == nil {
+						resp, cerr := models.Call(ctx, Request{Task: TaskOCR, System: ocrPrompt, Parts: []Part{part}})
+						if cerr != nil || strings.TrimSpace(resp.Text) == "" {
+							modelMiss = true
+						} else {
+							page = tidyLines(stripFence(resp.Text))
+							aiUsed = true
+							if len(scanInjection([]carrier{{Where: "pdf", Text: page}})) > zero {
+								injection = true
+							}
+						}
+					}
+				}
 			}
-			read.WriteString(got)
-			read.WriteByte('\n')
-			if enoughContactText(read.String()) {
-				break
+		}
+		if strings.TrimSpace(page) != "" {
+			if b.Len() > zero {
+				b.WriteString("\n\n")
 			}
-		}
-		if t := tidyLines(read.String()); t != "" {
-			out.Text = t
-			out.Injection = len(scanInjection([]carrier{{Where: "pdf", Text: t}})) > zero
-			if enoughContactText(t) || out.Injection {
-				return out, nil
-			}
+			b.WriteString(page)
 		}
 	}
-	if out.Injection || models == nil {
-		if strings.TrimSpace(out.Text) == "" {
-			return practice.Dropped{}, domain.Invalid("file", "that PDF could not be read")
-		}
-		return out, nil
+	if more, merr := pdfCarriers(doc); merr == nil && len(scanInjection(more)) > zero {
+		injection = true
 	}
-	ready, rerr := models.Ready(ctx)
-	if rerr != nil || !ready {
-		if strings.TrimSpace(out.Text) == "" {
-			return practice.Dropped{}, domain.Invalid("file", "that PDF could not be read")
-		}
-		return out, nil
+	if modelMiss {
+		note = joinNote(note, "The firm's AI did not answer, so only the text read on this server is filled in.")
 	}
-	part, _, perr := pageImageOrPDF(doc, zero)
-	if perr != nil {
-		if strings.TrimSpace(out.Text) == "" {
-			return practice.Dropped{}, domain.Invalid("file", "that PDF could not be read")
-		}
-		return out, nil
+	text := strings.TrimSpace(b.String())
+	if text == "" {
+		return practice.Dropped{}, domain.Invalid("file", "that PDF could not be read")
 	}
-	resp, cerr := models.Call(ctx, Request{Task: TaskOCR, System: ocrPrompt, Parts: []Part{part}})
-	if cerr != nil || strings.TrimSpace(resp.Text) == "" {
-		if strings.TrimSpace(out.Text) == "" {
-			return practice.Dropped{}, domain.Invalid("file", "that PDF could not be read")
-		}
-		out.Note = joinNote(out.Note, "The firm's AI did not answer, so only the text read on this server is filled in.")
-		return out, nil
-	}
-	text = tidyLines(stripFence(resp.Text))
-	return practice.Dropped{Text: text, Method: "pdf", AIUsed: true, Note: note, Injection: len(scanInjection([]carrier{{Where: "pdf", Text: text}})) > zero}, nil
+	return practice.Dropped{Text: text, Method: "pdf", Injection: injection, AIUsed: aiUsed, Note: note}, nil
 }
 
 func pageImageOrPDF(doc *pdfDoc, k int) (Part, bool, error) {
@@ -336,6 +356,9 @@ func readCaptureWord(ctx context.Context, name string, data []byte, docs DocConv
 		if zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data))); err == nil && odfEncrypted(zr, int64(len(data))) {
 			return practice.Dropped{}, domain.Invalid("file", "that document is password-protected")
 		}
+		if err := officeWithinLimit(data); err != nil {
+			return practice.Dropped{}, domain.Invalid("file", "that document could not be read")
+		}
 	}
 	if docs != nil {
 		md, _, _, err := docs.ToMarkdown(ctx, name, data)
@@ -350,6 +373,27 @@ func readCaptureWord(ctx context.Context, name string, data []byte, docs DocConv
 		}
 	}
 	return practice.Dropped{}, domain.Invalid("file", "that document could not be read")
+}
+
+// officeWithinLimit refuses a zip whose uncompressed entries pass the decode
+// cap before a converter or a fallback reader opens them.
+func officeWithinLimit(data []byte) error {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return err
+	}
+	limit, _ := decodeCaps()
+	var total uint64
+	for _, f := range zr.File {
+		if f.UncompressedSize64 > uint64(limit) {
+			return errDecodeLimit
+		}
+		total += f.UncompressedSize64
+		if total > uint64(limit) {
+			return errDecodeLimit
+		}
+	}
+	return nil
 }
 
 func officeText(data []byte, ext string) (string, error) {

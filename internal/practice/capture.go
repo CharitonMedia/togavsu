@@ -23,13 +23,19 @@ import (
 // accepts what it can read directly, and manual entry.
 var ErrAIOff = errors.New("contact capture: no AI provider is configured")
 
+// ErrInjection means the material tried to instruct a program. It is not sent
+// to a model.
+var ErrInjection = errors.New("contact capture: the material tried to instruct a program")
+
 // SourceReader reads material for the new contact form. It must not store the
 // bytes, follow a link, or put the material in a log. Nil on the handler still
-// accepts pasted text, vCard and email.
+// accepts pasted text, vCard and email. Screen is the same check Doc Tender uses
+// before a model reads text, including a filed document's Markdown.
 type SourceReader interface {
 	ReadDropped(ctx context.Context, name, mediaType string, data []byte) (Dropped, error)
 	ReadFiled(ctx context.Context, p domain.Principal, fileID domain.ID) (string, error)
 	Structure(ctx context.Context, text string) (string, error)
+	Screen(text string) bool
 }
 
 // Dropped is text taken from a file the user dropped, without keeping the file.
@@ -99,6 +105,11 @@ type CaptureView struct {
 	Duplicates []CaptureMatch
 	Selected   int
 	Payload    string
+	// UpdateAction, UpdateName and UpdateKey keep an explicit update on the form
+	// when a value is refused, so the next submit retries that update.
+	UpdateAction string
+	UpdateName   string
+	UpdateKey    string
 }
 
 // CanWriteContact reports whether this person may create and update contacts.
@@ -222,7 +233,11 @@ func finishCandidates(in []CaptureCandidate) []CaptureCandidate {
 			continue
 		}
 		c.Label = c.display()
-		c.Snippet = c.snippet()
+		if strings.TrimSpace(c.Snippet) == "" {
+			c.Snippet = c.snippet()
+		} else {
+			c.Snippet = clipSnippet(c.Snippet)
+		}
 		if len(out) >= k8 {
 			break
 		}
@@ -291,7 +306,6 @@ func (c CaptureCandidate) trimmed() CaptureCandidate {
 		for _, p := range c.Phones[k2:] {
 			c.Extra = append(c.Extra, "Also saw phone "+p.Display+". Add it on the contact after saving.")
 		}
-		c.Phones = c.Phones[:k2]
 	}
 	if len(c.Emails) > k1 {
 		for _, e := range c.Emails[k1:] {
@@ -350,6 +364,11 @@ func (c CaptureCandidate) snippet() string {
 		parts = append(parts, strings.TrimSpace(c.City+" "+c.Region+" "+c.PostalCode))
 	}
 	s := strings.Join(parts, " · ")
+	return clipSnippet(s)
+}
+
+func clipSnippet(s string) string {
+	s = strings.TrimSpace(s)
 	r := []rune(s)
 	if len(r) > k240 {
 		return string(r[:k240]) + "…"
@@ -470,12 +489,7 @@ func parseSignature(text string) []CaptureCandidate {
 				cur = &p
 				continue
 			}
-			if cur.FamilyName != "" && p.FamilyName != "" && !strings.EqualFold(cur.FamilyName, p.FamilyName) {
-				out = append(out, *cur)
-				cur = &p
-				continue
-			}
-			if cur.Email != "" && p.Email != "" && !strings.EqualFold(cur.Email, p.Email) && p.FamilyName != "" {
+			if !sameCapturePerson(*cur, p) {
 				out = append(out, *cur)
 				cur = &p
 				continue
@@ -487,6 +501,33 @@ func parseSignature(text string) []CaptureCandidate {
 		out = append(out, *cur)
 	}
 	return append(out, orgsAll...)
+}
+
+// sameCapturePerson reports whether add continues base. Two named people who
+// share only a surname stay separate. A later block with no name of its own
+// can still fill a blank address or phone.
+func sameCapturePerson(a, b CaptureCandidate) bool {
+	if a.Email != "" && b.Email != "" && !strings.EqualFold(a.Email, b.Email) {
+		return false
+	}
+	if a.GivenName != "" && b.GivenName != "" && !strings.EqualFold(a.GivenName, b.GivenName) {
+		return false
+	}
+	if a.FamilyName != "" && b.FamilyName != "" && !strings.EqualFold(a.FamilyName, b.FamilyName) {
+		return false
+	}
+	if b.GivenName == "" && b.FamilyName == "" && b.Organization == "" {
+		return true
+	}
+	if a.GivenName == "" && a.FamilyName == "" && a.Organization == "" {
+		return true
+	}
+	if a.GivenName != "" && strings.EqualFold(a.GivenName, b.GivenName) {
+		if a.FamilyName == "" || b.FamilyName == "" || strings.EqualFold(a.FamilyName, b.FamilyName) {
+			return true
+		}
+	}
+	return false
 }
 
 func fillGaps(base, add CaptureCandidate) CaptureCandidate {
@@ -1213,8 +1254,12 @@ func GroundCapture(aiJSON, source string) []CaptureCandidate {
 		} else {
 			c.Kind = KindPerson
 		}
+		home := evidenceFor(source, []string{p.GivenName, p.FamilyName, p.Organization, p.Snippet})
+		if strings.TrimSpace(home) == "" {
+			continue
+		}
 		keep := func(v string) string {
-			if phraseIn(source, v) {
+			if containsEvidence(home, v) {
 				return strings.TrimSpace(v)
 			}
 			return ""
@@ -1223,18 +1268,18 @@ func GroundCapture(aiJSON, source string) []CaptureCandidate {
 		c.FamilyName, c.Suffix = keep(p.FamilyName), keep(p.Suffix)
 		c.Organization, c.Title = keep(p.Organization), keep(p.Title)
 		c.Line1, c.Line2, c.City = keep(p.Line1), keep(p.Line2), keep(p.City)
-		if code := stateCode(p.Region); code != "" && phraseIn(source, p.Region) {
+		if code := stateCode(p.Region); code != "" && containsEvidence(home, p.Region) {
 			c.Region = code
 		}
-		if phraseIn(source, p.PostalCode) {
+		if containsEvidence(home, p.PostalCode) {
 			c.PostalCode = strings.TrimSpace(p.PostalCode)
 		}
-		if u := firstURL(p.Website); u != "" && (phraseIn(source, u) || strings.Contains(strings.ToLower(source), strings.ToLower(u))) {
+		if u := firstURL(p.Website); u != "" && containsEvidence(home, u) {
 			c.Website = u
 		}
 		for _, e := range p.Emails {
 			e = strings.TrimSpace(e)
-			if validEmail(e) && strings.Contains(strings.ToLower(source), strings.ToLower(e)) {
+			if validEmail(e) && containsEvidence(home, e) {
 				c.Emails = append(c.Emails, e)
 			}
 		}
@@ -1242,7 +1287,7 @@ func GroundCapture(aiJSON, source string) []CaptureCandidate {
 			c.Email = c.Emails[0]
 		}
 		for _, ph := range p.Phones {
-			if !phoneInSource(ph, source) {
+			if !containsEvidence(home, ph) {
 				continue
 			}
 			if e164, err := NormalizePhone(ph); err == nil {
@@ -1252,9 +1297,7 @@ func GroundCapture(aiJSON, source string) []CaptureCandidate {
 		if c.Kind == KindOrganization && c.Organization == "" {
 			continue
 		}
-		if phraseIn(source, p.Snippet) {
-			c.Snippet = p.Snippet
-		}
+		c.Snippet = home
 		if c.EntityType == "" {
 			c.EntityType = entityFromName(c.Organization)
 		}
@@ -1274,6 +1317,69 @@ func jsonObjectText(s string) string {
 		return ""
 	}
 	return s[i : j+1]
+}
+
+// evidenceFor is the one block of source that holds this candidate. Fields
+// outside that block are left blank, so a name and a phone from two people
+// are not kept together.
+func evidenceFor(source string, anchors []string) string {
+	source = strings.ReplaceAll(source, "\r\n", "\n")
+	blocks := strings.Split(source, "\n\n")
+	best := ""
+	bestScore := k0
+	for _, block := range blocks {
+		score := k0
+		for _, anchor := range anchors {
+			if containsEvidence(block, anchor) {
+				score += k2
+			}
+		}
+		if score > bestScore {
+			best, bestScore = block, score
+		}
+	}
+	if bestScore > k0 {
+		return best
+	}
+	lines := strings.Split(source, "\n")
+	at := k0 - k1
+	for i, line := range lines {
+		for _, anchor := range anchors {
+			if containsEvidence(line, anchor) {
+				at = i
+				break
+			}
+		}
+		if at >= k0 {
+			break
+		}
+	}
+	if at < k0 {
+		return ""
+	}
+	start := at - k4
+	if start < k0 {
+		start = k0
+	}
+	end := at + k5
+	if end > len(lines) {
+		end = len(lines)
+	}
+	return strings.Join(lines[start:end], "\n")
+}
+
+func containsEvidence(block, value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	if strings.Contains(value, "@") {
+		return strings.Contains(strings.ToLower(block), strings.ToLower(value))
+	}
+	if len(digitsOnly(value)) >= k7 && phoneInSource(value, block) {
+		return true
+	}
+	return phraseIn(block, value)
 }
 
 func phraseIn(source, phrase string) bool {
@@ -1328,6 +1434,16 @@ func (s *Service) CaptureDuplicates(ctx context.Context, p domain.Principal, c C
 			phones = append(phones, e164)
 		}
 	}
+	wantEmails := map[string]struct{}{}
+	if c.Email != "" {
+		wantEmails[strings.ToLower(c.Email)] = struct{}{}
+	}
+	for _, e := range c.Emails {
+		e = strings.ToLower(strings.TrimSpace(e))
+		if e != "" {
+			wantEmails[e] = struct{}{}
+		}
+	}
 	wantName := strings.ToLower(strings.Join(strings.Fields(c.display()), " "))
 	var out []CaptureMatch
 	for _, row := range s.db.Contacts() {
@@ -1335,11 +1451,13 @@ func (s *Service) CaptureDuplicates(ctx context.Context, p domain.Principal, c C
 			continue
 		}
 		var why []string
-		if c.Email != "" {
+		if len(wantEmails) > k0 {
 			for _, e := range s.db.Emails(row.ID) {
-				if domain.EffectiveOn(e.EffectiveFrom, e.EffectiveTo, today) && strings.EqualFold(e.Email, c.Email) {
-					why = append(why, "same email")
-					break
+				if domain.EffectiveOn(e.EffectiveFrom, e.EffectiveTo, today) {
+					if _, ok := wantEmails[strings.ToLower(e.Email)]; ok {
+						why = append(why, "same email")
+						break
+					}
 				}
 			}
 		}

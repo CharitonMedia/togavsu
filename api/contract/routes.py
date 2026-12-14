@@ -1232,6 +1232,44 @@ def _practice(api: Contract) -> None:
             events={"created": "contact.updated", "updated": "contact.updated"},
         )
     api.add(
+        "post",
+        "/api/v1/contacts/capture",
+        operation_id="captureContact",
+        summary="Read a contact from pasted text or a filed document",
+        description=(
+            "Reads a signature, vCard, email, or a document this person can already read, and returns "
+            "contact candidates and possible duplicates. It does not create or change a contact. "
+            "A missing or uncertain field stays blank. Text that tries to instruct a program is not followed. "
+            "A filed document is read from its Markdown copy."
+        ),
+        tag="Contacts",
+        features=["contacts"],
+        roles=STAFF,
+        scopes=["contacts:write"],
+        writes=False,
+        body_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "text": {"type": "string", "description": "Pasted signature, vCard, or email."},
+                "file_id": {"type": "string", "description": "A document already on file."},
+            },
+        },
+        response_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "notice": {"type": "string"},
+                "error": {"type": "string"},
+                "ai_note": {"type": "string"},
+                "candidates": {"type": "array", "items": {"type": "object"}},
+                "duplicates": {"type": "array", "items": {"type": "object"}},
+            },
+        },
+        error_codes=["forbidden", "scope_denied", "validation", "not_found"],
+        extra_access={"module_delegation": "delegated_viewer_or_service_principal"},
+    )
+    api.add(
         "get",
         "/api/v1/contacts/lookup-phone",
         operation_id="lookupContactPhone",
