@@ -58,3 +58,30 @@ Tested on PR 206 on Dec 11, 2026: a temporary workflow on the Render-1 runner
 with one step marked always() was refused, its Runner.Worker ended with code
 137 during "Set up runner", and the runner log shows no workflow step was
 processed. The runner then took the next job as usual.
+
+## LawLab Codex lane runner
+
+`lawlab-codex/` holds reviewed copies of the files for the lawlab-togavsu-codex
+runner, the one LawLab runner that builds Codex lanes on Patrick's ChatGPT
+sign-in. They live on LawLab in `~/docker-services/github-runner-togavsu-codex`,
+a Docker Compose project separate from the other LawLab runners, with its own
+Docker-in-Docker.
+
+- `Dockerfile` adds Codex 0.177.4 to the shared runner image at the release
+  path that LawLab's Codex AppArmor profile covers, so Codex's sandbox can make
+  its namespaces. The guard and entrypoint belong to root.
+- `compose.yaml` runs the runner with seccomp and AppArmor unconfined, which
+  the sandbox needs inside a container, and keeps the sign-in in its own volume.
+- `job-started.sh` is the job-started guard, on the same pattern as the
+  Render-1 and LawLab review runners. It refuses, and ends Runner.Worker, unless
+  the job is `lane-agent.yml` dispatched on main by pattalkslaw-del with worker
+  `codex`, on its first attempt, and that workflow is the one on main. It then
+  clears the last job's files, containers and Codex session files, keeping only
+  the sign-in.
+- `entrypoint.sh` and `dind-daemon.json` start the runner and its Docker.
+
+Tested on LawLab on Dec 14, 2026: under the lane profile the workflow writes,
+Codex ran in its workspace-write sandbox with network on. A build command could
+write the checkout and the scratch folder, run Go and resolve names, but could
+not read the sign-in file or the job's other temp files, write `.git`, use sudo
+or reach the Docker socket, and no MCP server loaded.

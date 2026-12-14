@@ -4,3 +4,4 @@ self-hosted-runner:
     - codex-lawlab
     - codex-render-1
     - togavsu-lawlab
+    - togavsu-codex-build

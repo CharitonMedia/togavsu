@@ -779,7 +779,7 @@ jobs:
       - name: Scope
         id: scope
         # Full acceptance is evidence only for the final core release assignment
-        # (claude/togavsu-release-final-<id>), batch2 pushes, release tags and manual runs. It fails closed, a
+        # (claude/ or cursor/togavsu-release-final-<id>), batch2 pushes, release tags and manual runs. It fails closed, a
         # missing script included. Since the 2026-11-13 split, the release candidate
         # (claude/togavsu-release-<id>), release-api-coverage and release-perf are proven by their
         # own criteria, not all 52. On those and every other PR, the module release lanes included,
@@ -790,7 +790,7 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
         run: |
           case "$EVENT:$HEAD_REF" in
-            push:*|workflow_dispatch:*|pull_request:claude/togavsu-release-final-*) echo "applies=true" >> "$GITHUB_OUTPUT" ;;
+            push:*|workflow_dispatch:*|pull_request:claude/togavsu-release-final-*|pull_request:cursor/togavsu-release-final-*) echo "applies=true" >> "$GITHUB_OUTPUT" ;;
             *) echo "applies=false" >> "$GITHUB_OUTPUT"
                echo "::notice::Full acceptance runs on the final core release assignment, batch2 pushes, release tags and explicit manual runs; not applicable to this event." ;;
           esac
