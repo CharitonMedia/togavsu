@@ -3329,6 +3329,7 @@
         "contacts"
       ],
       "scopes": [
+        "contacts:read",
         "contacts:write"
       ],
       "roles": [
@@ -3360,8 +3361,17 @@
           "Host"
         ],
         "body": {
-          "encoding": "json",
-          "media_type": "application/json"
+          "encoding": "one_of",
+          "json": {
+            "media_type": "application/json"
+          },
+          "multipart": {
+            "file": {
+              "encoding": "base64",
+              "media_type": "application/octet-stream",
+              "argument": "file_base64"
+            }
+          }
         },
         "result": {
           "encoding": "json",
@@ -3372,7 +3382,8 @@
           "query",
           "idempotency_key",
           "context_token",
-          "body"
+          "body",
+          "file_base64"
         ]
       }
     },

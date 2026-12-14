@@ -22,8 +22,16 @@ type captureWire struct {
 	Fields    map[string]string `json:"fields"`
 	// Emails and Phones are every parsed value, including ones the form cannot show.
 	// Duplicate matching uses them. Fields is the form projection.
-	Emails []string `json:"emails,omitempty"`
-	Phones []string `json:"phones,omitempty"`
+	Emails       []string           `json:"emails,omitempty"`
+	Phones       []capturePhoneWire `json:"phones,omitempty"`
+	Title        string             `json:"title,omitempty"`
+	Website      string             `json:"website,omitempty"`
+	Organization string             `json:"organization,omitempty"`
+}
+
+type capturePhoneWire struct {
+	Display string `json:"display"`
+	Label   string `json:"label,omitempty"`
 }
 
 // captureFormMemory is how much of a multipart body stays in memory before the
@@ -86,12 +94,21 @@ func (h *Handler) captureContactPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) finishCapture(w http.ResponseWriter, r *http.Request, p domain.Principal, limit int64) {
+	if err := captureTokenScope(p, "contacts:read", "contacts:write"); err != nil {
+		writeErr(w, err)
+		return
+	}
 	if r.PostForm.Get("capture_select") == "1" {
 		h.captureSelect(w, r, p)
 		return
 	}
 	text, dropped, clipped, err := h.readCapture(r, p, limit)
 	if err != nil {
+		var api *domain.APIError
+		if errors.As(err, &api) && (api.Code == "scope_denied" || api.Code == domain.CodeForbidden) {
+			writeErr(w, err)
+			return
+		}
 		h.renderCapture(w, r, p, nil, "", captureReadMessage(err), "", http.StatusUnprocessableEntity)
 		return
 	}
@@ -160,6 +177,12 @@ func (h *Handler) readCapture(r *http.Request, p domain.Principal, limit int64) 
 		fid, err := domain.ParseID(id)
 		if err != nil {
 			return "", Dropped{}, false, domain.Invalid("file_id", "that document id is not valid")
+		}
+		if err := captureTokenScope(p, "files:read"); err != nil {
+			return "", Dropped{}, false, err
+		}
+		if _, err := h.Svc.gate(r.Context(), p, domain.ResourceRef{Resource: domain.ResFile, Action: domain.ActionRead}); err != nil {
+			return "", Dropped{}, false, err
 		}
 		if h.Source == nil {
 			return "", Dropped{}, false, domain.Invalid("file", "document reading is not available. Paste the text, or enter the contact by hand")
@@ -317,7 +340,8 @@ func (h *Handler) renderCapture(w http.ResponseWriter, r *http.Request, p domain
 			wires = append(wires, captureWire{
 				Label: c.Label, Kind: c.Kind, Snippet: c.Snippet, Uncertain: c.Uncertain,
 				Unmapped: oneNotes, Fields: firstValues(one),
-				Emails: captureEmails(c), Phones: capturePhones(c),
+				Emails: captureEmails(c), Phones: capturePhoneWires(c),
+				Title: c.Title, Website: c.Website, Organization: c.Organization,
 			})
 		}
 	}
@@ -376,14 +400,32 @@ func captureEmails(c CaptureCandidate) []string {
 	return out
 }
 
-func capturePhones(c CaptureCandidate) []string {
-	var out []string
+func capturePhoneWires(c CaptureCandidate) []capturePhoneWire {
+	var out []capturePhoneWire
 	for _, p := range c.Phones {
 		if strings.TrimSpace(p.Display) != "" {
-			out = append(out, p.Display)
+			out = append(out, capturePhoneWire{Display: p.Display, Label: p.Label})
 		}
 	}
 	return out
+}
+
+func captureTokenScope(p domain.Principal, scopes ...string) error {
+	switch p.Source {
+	case domain.SourceAPIToken, domain.SourceModule, domain.SourceService:
+	default:
+		return nil
+	}
+	have := map[string]struct{}{}
+	for _, scope := range p.Scopes {
+		have[scope] = struct{}{}
+	}
+	for _, scope := range scopes {
+		if _, ok := have[scope]; !ok {
+			return &domain.APIError{Code: "scope_denied", Message: "token is missing scope " + scope}
+		}
+	}
+	return nil
 }
 
 func firstValues(v url.Values) map[string]string {
@@ -427,9 +469,14 @@ func candidateFromWire(w captureWire) CaptureCandidate {
 	if c.Organization == "" {
 		c.Organization = f["organization"]
 	}
+	if w.Organization != "" {
+		c.Organization = w.Organization
+	}
+	c.Title = w.Title
+	c.Website = w.Website
 	if len(w.Phones) > k0 {
 		for _, p := range w.Phones {
-			c.Phones = append(c.Phones, CapturePhone{Display: p})
+			c.Phones = append(c.Phones, CapturePhone{Display: p.Display, Label: p.Label})
 		}
 	} else {
 		if f["phone_1"] != "" {
@@ -507,6 +554,22 @@ func (h *Handler) captureContactJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := h.Svc.captureLimit(r.Context())
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+		r.Body = http.MaxBytesReader(w, r.Body, limit+64<<10)
+		parseErr := r.ParseMultipartForm(captureFormMemory(int64(limit)))
+		defer func() {
+			if r.MultipartForm != nil {
+				r.MultipartForm.RemoveAll()
+			}
+		}()
+		if parseErr != nil {
+			writeErr(w, domain.Invalid("file", "that file could not be read"))
+			return
+		}
+		r.Header.Set("Accept", "application/json")
+		h.finishCapture(w, r, p, limit)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	var body struct {
 		Text   string `json:"text"`

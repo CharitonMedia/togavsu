@@ -1237,22 +1237,42 @@ def _practice(api: Contract) -> None:
         operation_id="captureContact",
         summary="Read a contact from pasted text or a filed document",
         description=(
-            "Reads a signature, vCard, email, or a document this person can already read, and returns "
+            "Reads a signature, vCard, email, uploaded file, or a document this person can already read, and returns "
             "contact candidates and possible duplicates. It does not create or change a contact. "
+            "The caller needs contacts:read and contacts:write. A file_id also needs files:read. "
             "A missing or uncertain field stays blank. Text that tries to instruct a program is not followed. "
-            "A filed document is read from its Markdown copy."
+            "A filed document is read from its Markdown copy, and a quarantined version is not returned."
         ),
         tag="Contacts",
         features=["contacts"],
         roles=STAFF,
-        scopes=["contacts:write"],
+        scopes=["contacts:read", "contacts:write"],
         writes=False,
-        body_schema={
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {
-                "text": {"type": "string", "description": "Pasted signature, vCard, or email."},
-                "file_id": {"type": "string", "description": "A document already on file."},
+        request_content={
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "text": {"type": "string", "description": "Pasted signature, vCard, or email."},
+                        "file_id": {"type": "string", "description": "A document already on file. Requires files:read."},
+                    },
+                }
+            },
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "text": {"type": "string", "description": "Pasted signature, vCard, or email."},
+                        "file_id": {"type": "string", "description": "A document already on file. Requires files:read."},
+                        "file": {
+                            "type": "string",
+                            "contentMediaType": "application/octet-stream",
+                            "description": "A card, scan, email, vCard, PDF, or other supported file.",
+                        },
+                    },
+                }
             },
         },
         response_schema={

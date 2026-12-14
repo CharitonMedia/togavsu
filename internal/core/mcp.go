@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"slices"
@@ -27,6 +28,11 @@ type tool struct {
 		Body      struct {
 			Encoding  string `json:"encoding"`
 			MediaType string `json:"media_type"`
+			Multipart map[string]struct {
+				Encoding  string `json:"encoding"`
+				MediaType string `json:"media_type"`
+				Argument  string `json:"argument"`
+			} `json:"multipart"`
 		} `json:"body"`
 		Result struct {
 			Encoding   string            `json:"encoding"`
@@ -403,6 +409,7 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 			IdempotencyKey string            `json:"idempotency_key"`
 			Body           json.RawMessage   `json:"body"`
 			BodyBase64     *string           `json:"body_base64"`
+			FileBase64     *string           `json:"file_base64"`
 		} `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -469,6 +476,47 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 		if ctype == "" || strings.Contains(ctype, "*") {
 			ctype = "application/octet-stream"
 		}
+	}
+	if params.Arguments.FileBase64 != nil {
+		if !slices.Contains(t.Transfer.Arguments, "file_base64") {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "file_base64 is not allowed for this operation"})
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(*params.Arguments.FileBase64)
+		if err != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "file_base64 is not valid base64"})
+			return
+		}
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		var fields struct {
+			Text   string `json:"text"`
+			FileID string `json:"file_id"`
+		}
+		if len(body) > 0 {
+			_ = json.Unmarshal(body, &fields)
+		}
+		if fields.Text != "" {
+			_ = mw.WriteField("text", fields.Text)
+		}
+		if fields.FileID != "" {
+			_ = mw.WriteField("file_id", fields.FileID)
+		}
+		part, err := mw.CreateFormFile("file", "upload")
+		if err != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+			return
+		}
+		if _, err := part.Write(raw); err != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+			return
+		}
+		if err := mw.Close(); err != nil {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+			return
+		}
+		body = buf.Bytes()
+		ctype = mw.FormDataContentType()
 	}
 	// Fresh caller memo: the /mcp POST may already have a memo poisoned by the
 	// password-change gate's authenticate of path /mcp (not a contract route).

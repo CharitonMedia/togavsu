@@ -137,6 +137,17 @@
     }
   }
 
+  function resetUpdate() {
+    main.action = "/practice/contacts";
+    var key = field(main, "update_idempotency_key");
+    if (key) key.value = "";
+    var button = main.querySelector("button.primary");
+    var kind = field(main, "kind");
+    if (button) {
+      button.textContent = kind && kind.value === "organization" ? "Create organization" : "Create person";
+    }
+  }
+
   function apply(data) {
     if (!data || typeof data !== "object") {
       say("That couldn't be read. Enter the contact by hand.");
@@ -151,6 +162,7 @@
       return;
     }
     fill(cands[0].fields);
+    resetUpdate();
     render(data);
   }
 
@@ -208,7 +220,12 @@
     }, 0);
   }
 
-  if (text) text.addEventListener("paste", onPaste);
+  if (text) {
+    text.addEventListener("paste", function (ev) {
+      ev.stopPropagation();
+      onPaste(ev);
+    });
+  }
   if (drop) drop.addEventListener("paste", onPaste);
 
   function sendFile(file) {

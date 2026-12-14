@@ -481,7 +481,10 @@ func parseSignature(text string) []CaptureCandidate {
 	var out, orgsAll []CaptureCandidate
 	var cur *CaptureCandidate
 	for _, block := range blocks {
-		people, orgs := parseBlock(block)
+		people, orgs, ambiguous := parseBlock(block)
+		if ambiguous {
+			return nil
+		}
 		orgsAll = append(orgsAll, orgs...)
 		for i := range people {
 			p := people[i]
@@ -565,8 +568,61 @@ func fillGaps(base, add CaptureCandidate) CaptureCandidate {
 	return base
 }
 
-func parseBlock(block string) (people, orgs []CaptureCandidate) {
+func parseBlock(block string) (people, orgs []CaptureCandidate, ambiguous bool) {
 	lines := meaningfulLines(block)
+	if len(lines) == 0 {
+		return nil, nil, false
+	}
+	for _, line := range lines {
+		if joinedNames(line) {
+			return nil, nil, true
+		}
+	}
+	cuts := personCuts(lines)
+	if len(cuts) <= k1 {
+		p, o := parseOneBlock(lines)
+		return p, o, false
+	}
+	for i, at := range cuts {
+		end := len(lines)
+		if i+k1 < len(cuts) {
+			end = cuts[i+k1]
+		}
+		start := at
+		if i == k0 {
+			start = k0
+		}
+		p, o := parseOneBlock(lines[start:end])
+		people = append(people, p...)
+		orgs = append(orgs, o...)
+	}
+	return people, orgs, false
+}
+
+func personCuts(lines []string) []int {
+	var cuts []int
+	for i, line := range lines {
+		if isTitle(line) || isOrgLine(line) {
+			continue
+		}
+		if _, _, _, _, _, ok := parsePersonName(line); ok {
+			cuts = append(cuts, i)
+		}
+	}
+	return cuts
+}
+
+func joinedNames(line string) bool {
+	parts := strings.Split(line, " and ")
+	if len(parts) != k2 {
+		return false
+	}
+	_, _, _, _, _, left := parsePersonName(strings.TrimSpace(parts[k0]))
+	_, _, _, _, _, right := parsePersonName(strings.TrimSpace(parts[k1]))
+	return left && right
+}
+
+func parseOneBlock(lines []string) (people, orgs []CaptureCandidate) {
 	if len(lines) == 0 {
 		return nil, nil
 	}
@@ -1527,10 +1583,15 @@ func (s *Service) ApplyCapture(ctx context.Context, p domain.Principal, id domai
 		}
 	}
 	today := s.today(ctx)
-	if email := strings.TrimSpace(in.Email); email != "" && validEmail(email) && !s.hasCurrentEmail(ctx, id, email, today) {
-		primary := !s.hasPrimaryEmail(id, today)
-		if _, err := s.AddEmail(ctx, p, id, "", email, today, primary); err != nil {
-			return domain.Contact{}, err
+	if email := strings.TrimSpace(in.Email); email != "" {
+		if !validEmail(email) {
+			return domain.Contact{}, domain.Invalid("email", "enter a full email address, like name@example.com")
+		}
+		if !s.hasCurrentEmail(ctx, id, email, today) {
+			primary := !s.hasPrimaryEmail(id, today)
+			if _, err := s.AddEmail(ctx, p, id, "", email, today, primary); err != nil {
+				return domain.Contact{}, err
+			}
 		}
 	}
 	for _, ph := range in.Phones {
@@ -1654,11 +1715,19 @@ func (s *Service) hasPrimaryPhone(id domain.ID, today string) bool {
 
 func (s *Service) hasCurrentAddress(id domain.ID, a domain.ContactAddress, today string) bool {
 	for _, row := range s.db.Addresses(id) {
-		if domain.EffectiveOn(row.EffectiveFrom, row.EffectiveTo, today) && strings.EqualFold(row.Line1, a.Line1) && strings.EqualFold(row.City, a.City) {
+		if domain.EffectiveOn(row.EffectiveFrom, row.EffectiveTo, today) && sameAddress(row, a) {
 			return true
 		}
 	}
 	return false
+}
+
+func sameAddress(row, a domain.ContactAddress) bool {
+	return strings.EqualFold(strings.TrimSpace(row.Line1), strings.TrimSpace(a.Line1)) &&
+		strings.EqualFold(strings.TrimSpace(row.Line2), strings.TrimSpace(a.Line2)) &&
+		strings.EqualFold(strings.TrimSpace(row.City), strings.TrimSpace(a.City)) &&
+		strings.EqualFold(strings.TrimSpace(row.Region), strings.TrimSpace(a.Region)) &&
+		strings.EqualFold(strings.TrimSpace(row.PostalCode), strings.TrimSpace(a.PostalCode))
 }
 
 func (s *Service) hasPrimaryAddress(id domain.ID, today string) bool {

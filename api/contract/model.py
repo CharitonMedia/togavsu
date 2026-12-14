@@ -935,6 +935,16 @@ def _responses(
     return responses
 
 
+def _multipart_part(content: dict) -> tuple[str, str, str]:
+    """The file part of a multipart body. A schema with no inline file property is the module package."""
+    schema = (content.get("multipart/form-data") or {}).get("schema") or {}
+    props = schema.get("properties") or {}
+    for name, spec in props.items():
+        if isinstance(spec, dict) and spec.get("contentMediaType"):
+            return name, spec["contentMediaType"], f"{name}_base64"
+    return "package", "application/octet-stream", "package_base64"
+
+
 def _attach_mcp_transfer(operation: dict) -> None:
     """Record how tools/call carries headers and non-JSON bodies."""
     mcp = operation["x-togavsu-mcp"]
@@ -994,15 +1004,16 @@ def _attach_mcp_transfer(operation: dict) -> None:
         transfer["forbidden_header_overrides"] = ["Authorization", "Host"]
     content = operation.get("requestBody", {}).get("content", {})
     if "application/json" in content and "multipart/form-data" in content:
-        arguments.extend(["body", "package_base64"])
+        part, media, argument = _multipart_part(content)
+        arguments.extend(["body", argument])
         transfer["body"] = {
             "encoding": "one_of",
             "json": {"media_type": "application/json"},
             "multipart": {
-                "package": {
+                part: {
                     "encoding": "base64",
-                    "media_type": "application/octet-stream",
-                    "argument": "package_base64",
+                    "media_type": media,
+                    "argument": argument,
                 }
             },
         }

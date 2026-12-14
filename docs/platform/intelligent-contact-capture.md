@@ -37,41 +37,47 @@ Supported input:
 - vCard (`.vcf`).
 - An email file (`.eml`) or a pasted message. The sender and the signature are read. Recipients are not. Links are not opened.
 - Plain text, HTML, and Markdown.
-- PDF. Each of the first 20 pages is read on its own. A page with a text layer keeps that text. A page without one is read on the server, then by the firm's configured OCR route if that reading finds nothing. A cover page with text does not skip a later scanned page.
+- PDF. Each of the first 20 pages is read on its own. A page with a text layer keeps that text. A page without one is read on the server from its image. The firm's OCR route receives that image only, and only after hidden text, annotations, and document properties have been screened. A page PDF is not sent to the provider. A cover page with text does not skip a later scanned page.
 - Word (`.docx`, `.odt`, and `.doc` or `.rtf` when the document converter is installed). A `.docx` or `.odt` is refused before conversion when its uncompressed size passes the decode cap. Without the converter, a `.docx` or `.odt` is read from the document's own text.
 - Spreadsheets (`.csv`, `.xlsx`, `.xls`), the first 200 rows.
 - Images (a card or a screenshot). They are read on the server first. The firm's photo route is used only when that finds nothing and a provider is configured.
 
-A filed document is read from its Markdown copy, and only when this person can read the file. A walled or missing document is not distinguished in the message. No second copy of the bytes is made.
+A filed document is read from its Markdown copy, and only when this person can read the file. A version a scanner quarantined is not returned. A walled or missing document is not distinguished in the message. No second copy of the bytes is made.
 
 The contact form stores a name, email, two phones, and an address. A job title, website, or organization is stored only when a contact custom field is labeled Title, Job title, Position, Website, URL, Employer, Organization, Company, or Firm. Otherwise the review names the value and leaves it off the form. An SSN or EIN in the material is ignored. Extra emails and phones are named so they can be added after saving.
 
-People and organizations in one paste are listed. Choosing one replaces the form and refreshes the duplicate list. Unclear values stay blank and editable. Two people who share only a surname stay separate. Values proposed by the firm's AI are kept only when they appear in the same excerpt of the material. A name from one person and a phone from another are not combined.
+People and organizations in one paste are listed. Choosing one replaces the form and refreshes the duplicate list, including a job title, website, employer, and phone label. A later read replaces a refused update, so the form goes back to creating a contact. Unclear values stay blank and editable. Two people who share only a surname, or who appear in the same paragraph, stay separate. A line that names two people with "and" is not assigned. Values proposed by the firm's AI are kept only when they appear in the same excerpt of the material. A name from one person and a phone from another are not combined.
 
 Duplicates match a contact this person can see on any parsed email or phone, or on the full name, before the form keeps one email and two phones. A contact that exists only on a walled matter is omitted for someone outside the wall. Nothing is merged or overwritten until **Update**. Update writes only the non-blank reviewed fields and does not add an email, phone, or address that is already current. If that update is refused, the form stays pointed at the same contact.
 
-`POST /api/v1/contacts/capture` (`captureContact`, scope `contacts:write`) returns the same candidates and duplicates for a signed-in session or a token. It does not create or change a contact. The browser form posts multipart to `/practice/contacts/capture`. The session check reads the csrf field from that body.
+`POST /api/v1/contacts/capture` (`captureContact`) needs `contacts:read` and `contacts:write`. Sending `file_id` also needs `files:read`. The body may be JSON (`text` or `file_id`) or multipart with a `file`. It returns candidates and duplicates and does not create or change a contact. The browser form posts multipart to `/practice/contacts/capture`. The session check reads the csrf field from that body. An invalid email is refused. A different suite, region, or postal code is a different address.
 
 The largest capture is `files.max_upload_bytes` or 20 MB, whichever is smaller. A larger, empty, damaged, or password-protected file is refused and the form stays usable. When no AI provider is configured, or the provider does not answer, direct reading still fills the form. Text that tries to instruct a program is not sent to a model and is not obeyed. Temporary upload files from the request are removed when the request ends. The raw material is not written into the page, the audit log, or an error message.
 
 ## Evidence
 
-Reviewed on this branch after the merge of `origin/main`. These local commands passed: `go test ./internal/settings/ ./internal/practice/ ./internal/doctender/ ./internal/help/`, `go test ./internal/core/ -run TestSignedInCaptureReadsMultipartCSRF`, and `go vet ./...`. Those times are the test processes (settings 0.411s, practice 0.857s, doctender 0.940s, help 0.205s, the core filter 0.093s). They are not a comparison with manual entry. A signed-in browser pass was not run, so this note does not report a correction count, a per-field accuracy percentage, or a user-study time.
+`origin/main` had not moved, so this revision was not merged again. These local commands passed: `go test ./internal/practice/` (0.606s), `go test ./internal/settings/`, `go vet ./...`, and `python3 -m unittest discover -s api/tests` (179 tests, 1 skipped). Those times are test processes. They are not a comparison with manual entry. No correction count or per-field accuracy percentage was measured.
 
-`TestCaptureFixtures` checks a signature, a vCard, an email, and the text of a card, a screenshot, and a PDF. Each expected name, email, phone, and address is present. An SSN in the signature is not kept. Further tests on the same fixtures:
+`TestCaptureFixtures` checks a signature, a vCard, an email, and the text of a card, a screenshot, and a PDF. Each expected name, email, phone, and address is present. An SSN in the signature is not kept. The card and screenshot tests feed a stub reader a fixed string (`stubOCR` in `internal/doctender/capture_test.go`). Tesseract is not installed in this environment, so those tests do not show what a real OCR engine would return.
 
-- Two people who share a surname stay separate (`TestCaptureDoesNotMergePeopleWhoShareASurname`).
-- An AI result that pairs one person's name with another person's phone keeps the name and email and leaves the phone blank (`TestCaptureGroundingKeepsOnePersonsExcerpt`). Invented values are dropped (`TestCaptureGroundingDropsInventedFields`).
+Further checks that did run:
+
+- Two people in one paragraph keep their own email and phone (`TestCaptureSplitsPeopleInOneBlock`). "Jane Public and Sam Lee" is not assigned to either person. Two people who share only a surname stay separate (`TestCaptureDoesNotMergePeopleWhoShareASurname`).
+- An AI result that pairs one person's name with another person's phone keeps the name and email and leaves the phone blank (`TestCaptureGroundingKeepsOnePersonsExcerpt`).
 - A second vCard email matches an existing contact while the form still shows the first email (`TestCaptureDuplicateUsesEveryParsedAddress`).
-- A refused update redraws the same contact, and the corrected submit updates that contact (`TestCaptureUpdateValidationRetriesTheSameContact`).
-- Filed Markdown that tries to instruct a program is not sent to the model (`TestCaptureFiledMarkdownIsScreened`).
-- `POST /api/v1/contacts/capture` returns candidates and does not create a contact. An accountant is refused (`TestCaptureAPIDoesNotCreateAContact`).
-- A multipart upload that spills to a temporary file is removed before the response returns (`TestCaptureMultipartFilesAreRemoved`).
-- A signed-in multipart post through core's session check succeeds when the csrf field is present, and is refused when it is missing or wrong (`TestSignedInCaptureReadsMultipartCSRF`).
-- An `.eml` keeps the blank line before the body, and a folded vCard line keeps its leading space (`TestCaptureKeepsEmailAndVCardStructure`).
-- A two-page PDF keeps the cover text and reads the empty page (`TestCapturePDFReadsEachPage`).
+- A refused update redraws the same contact (`TestCaptureUpdateValidationRetriesTheSameContact`). The browser script clears that update action, key, and button label on the next successful read (`TestContactCaptureScriptReplacesDraftAndAcceptsImages`). That check reads the script. It is not a browser session.
+- Choosing a person keeps the job title and the phone label (`TestCaptureSelectionKeepsTitleAndPhoneLabel`).
+- A nonblank invalid email is refused, and a different suite is stored as another address (`TestCaptureUpdateRejectsABadEmailAndADifferentSuite`).
+- Filed Markdown is read and screened. The test uses a real document id and checks that the copy was requested (`TestCaptureFiledMarkdownIsScreened`). `ReadFiled` returns the files service's quarantine error (`TestCaptureFiledMarkdownRefusesAQuarantinedCopy`).
+- A token with only `contacts:write` is refused. A `file_id` without `files:read` is refused. A multipart file on `POST /api/v1/contacts/capture` returns candidates and does not create a contact (`TestCaptureTokenScopesAndMultipartFile`).
+- Hidden PDF content is screened before a provider call, and a decode-limit error is not ignored (`TestCapturePDFScreensCarriersBeforeTheProvider`). A page without an image is not sent to the provider as a PDF (`TestCapturePDFReadsEachPage`).
 - A `.docx` past the decode cap is refused before the converter runs (`TestCaptureDocxChecksSizeBeforeConversion`).
-- The model is not called when the text sent to it matches the Doc Tender screen (`TestCaptureStructureScreensBeforeTheModel`).
-- The browser script reads a pasted file, allows `cf_` field names that contain hyphens, replaces the draft when another person is chosen, and submits the visible form on update (`TestContactCaptureScriptReplacesDraftAndAcceptsImages`). That is a source check, not a browser session.
+- A paste listener on the text box stops the event so the surrounding drop target does not send a second request (`TestContactCaptureScriptReplacesDraftAndAcceptsImages`).
 
-The operation is `captureContact` in `api/openapi/v1/openapi.json` and `api/openapi/v1/mcp-tools.json`.
+What did not run:
+
+- `tests/ui/run.sh`, the repository's browser QC, was not run. It needs Docker and `TOGAVSU_TEST_DATABASE_URL`. Docker is not installed here. Chrome is installed at `/usr/local/bin/google-chrome`, which is not enough for that harness.
+- `TestPGMarkdownCopyRefusesQuarantine` was skipped: `TOGAVSU_TEST_DATABASE_URL` is not set. The quarantine check is in `MarkdownCopy`, and the capture reader test above only checks that a quarantine error is returned to the form.
+- No timed comparison of capture against typing a contact by hand was run.
+
+The operation is `captureContact` in `api/openapi/v1/openapi.json` and `api/openapi/v1/mcp-tools.json`, with `contacts:read`, `contacts:write`, and a multipart `file` part.

@@ -11050,7 +11050,7 @@
       "post": {
         "operationId": "captureContact",
         "summary": "Read a contact from pasted text or a filed document",
-        "description": "Reads a signature, vCard, email, or a document this person can already read, and returns contact candidates and possible duplicates. It does not create or change a contact. A missing or uncertain field stays blank. Text that tries to instruct a program is not followed. A filed document is read from its Markdown copy.",
+        "description": "Reads a signature, vCard, email, uploaded file, or a document this person can already read, and returns contact candidates and possible duplicates. It does not create or change a contact. The caller needs contacts:read and contacts:write. A file_id also needs files:read. A missing or uncertain field stays blank. Text that tries to instruct a program is not followed. A filed document is read from its Markdown copy, and a quarantined version is not returned.",
         "tags": [
           "Contacts"
         ],
@@ -11134,6 +11134,7 @@
             "staff"
           ],
           "scopes": [
+            "contacts:read",
             "contacts:write"
           ],
           "public": false,
@@ -11169,8 +11170,17 @@
               "Host"
             ],
             "body": {
-              "encoding": "json",
-              "media_type": "application/json"
+              "encoding": "one_of",
+              "json": {
+                "media_type": "application/json"
+              },
+              "multipart": {
+                "file": {
+                  "encoding": "base64",
+                  "media_type": "application/octet-stream",
+                  "argument": "file_base64"
+                }
+              }
             },
             "result": {
               "encoding": "json",
@@ -11181,7 +11191,8 @@
               "query",
               "idempotency_key",
               "context_token",
-              "body"
+              "body",
+              "file_base64"
             ]
           }
         },
@@ -11213,7 +11224,28 @@
                   },
                   "file_id": {
                     "type": "string",
-                    "description": "A document already on file."
+                    "description": "A document already on file. Requires files:read."
+                  }
+                }
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "Pasted signature, vCard, or email."
+                  },
+                  "file_id": {
+                    "type": "string",
+                    "description": "A document already on file. Requires files:read."
+                  },
+                  "file": {
+                    "type": "string",
+                    "contentMediaType": "application/octet-stream",
+                    "description": "A card, scan, email, vCard, PDF, or other supported file."
                   }
                 }
               }

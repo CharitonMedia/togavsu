@@ -198,6 +198,16 @@ func readCapturePDF(ctx context.Context, data []byte, ocr SecondReader, models M
 	modelMiss := false
 	asked := false
 	ready := false
+	// Hidden text, annotations, and document properties are screened before any
+	// provider sees a page. A decode-limit error is a refusal, not a reason to
+	// skip the screen and send the page anyway.
+	more, merr := capturePDFCarriers(doc)
+	if errors.Is(merr, errDecodeLimit) {
+		return practice.Dropped{}, domain.Invalid("file", "that PDF could not be read")
+	}
+	if merr == nil && len(scanInjection(more)) > zero {
+		injection = true
+	}
 	for i := zero; i < n; i++ {
 		page, perr := doc.pageText(i)
 		if perr != nil {
@@ -237,8 +247,10 @@ func readCapturePDF(ctx context.Context, data []byte, ocr SecondReader, models M
 						}
 					}
 				}
-				if ready {
-					if part, _, perr := pageImageOrPDF(doc, i); perr == nil {
+				if ready && !injection {
+					// A page PDF still carries annotations and hidden content.
+					// Only a decoded page image may go to the provider.
+					if part, image, perr := pageImageOrPDF(doc, i); perr == nil && image {
 						resp, cerr := models.Call(ctx, Request{Task: TaskOCR, System: ocrPrompt, Parts: []Part{part}})
 						if cerr != nil || strings.TrimSpace(resp.Text) == "" {
 							modelMiss = true
@@ -260,9 +272,6 @@ func readCapturePDF(ctx context.Context, data []byte, ocr SecondReader, models M
 			b.WriteString(page)
 		}
 	}
-	if more, merr := pdfCarriers(doc); merr == nil && len(scanInjection(more)) > zero {
-		injection = true
-	}
 	if modelMiss {
 		note = joinNote(note, "The firm's AI did not answer, so only the text read on this server is filled in.")
 	}
@@ -272,6 +281,9 @@ func readCapturePDF(ctx context.Context, data []byte, ocr SecondReader, models M
 	}
 	return practice.Dropped{Text: text, Method: "pdf", Injection: injection, AIUsed: aiUsed, Note: note}, nil
 }
+
+// capturePDFCarriers is pdfCarriers. Tests substitute a decode-limit or a hidden carrier.
+var capturePDFCarriers = pdfCarriers
 
 func pageImageOrPDF(doc *pdfDoc, k int) (Part, bool, error) {
 	if img, media, ok := doc.pageImage(k); ok {
