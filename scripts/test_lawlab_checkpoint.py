@@ -302,7 +302,7 @@ class LawLabTests(unittest.TestCase):
         self.assertIn("name: lawlab-checkpoint-${{ github.run_attempt }}", integration)
         self.assertIn("format('lawlab-rejected-{0}-{1}', github.run_id, github.run_attempt)", integration)
         self.assertIn("format('lawlab-checkpoint-request-{0}', inputs.request)", integration)
-        self.assertIn("needs: admit", integration)
+        self.assertIn("  review:\n    needs: admit\n    if: github.run_attempt == '1'\n", integration)
         self.assertIn("group: togavsu-lawlab-review", integration)
         self.assertIn("lawlab-checkpoint.py admit", integration)
 

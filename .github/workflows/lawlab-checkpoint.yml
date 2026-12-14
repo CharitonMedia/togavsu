@@ -39,6 +39,7 @@ jobs:
         run: python3 -I docs/build/runner-guard/lawlab-checkpoint.py admit
   review:
     needs: admit
+    if: github.run_attempt == '1'
     runs-on:
       group: togavsu-lawlab-review
       labels: codex-lawlab
