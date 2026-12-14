@@ -118,7 +118,7 @@ func (f *fakeCal) CreateEvent(_ context.Context, _ domain.Principal, in calendar
 		Meta: domain.Meta{ID: tid(800 + uint64(f.creates))}, Title: in.Title, Kind: in.Kind,
 		StartsAt: domain.UnixMicroUTC(in.StartsAt), EndsAt: domain.UnixMicroUTC(in.EndsAt),
 		AllDay: in.AllDay, MatterID: in.MatterID, Location: in.Location, Notes: in.Notes,
-	}}
+	}, Attendees: append([]domain.ID{}, in.Attendees...)}
 	f.events = append(f.events, ev)
 	return ev, nil
 }
@@ -177,6 +177,25 @@ func (f *fakeCal) ListEvents(_ context.Context, _ domain.Principal, filter calen
 			continue
 		}
 		out = append(out, e)
+	}
+	return out, nil
+}
+
+func (f *fakeCal) ListDeadlines(_ context.Context, _ domain.Principal, filter calendar.DeadlineFilter) ([]calendar.Deadline, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []calendar.Deadline
+	for _, d := range f.deadlines {
+		if !filter.MatterID.IsZero() && d.MatterID != filter.MatterID {
+			continue
+		}
+		if filter.From != "" && d.DueOn < filter.From {
+			continue
+		}
+		if filter.To != "" && d.DueOn > filter.To {
+			continue
+		}
+		out = append(out, d)
 	}
 	return out, nil
 }
@@ -419,16 +438,25 @@ func TestRescheduleAndCancelNeedApproval(t *testing.T) {
 	}
 	next := src
 	next.VersionID = tid(60)
-	next.Text = "The hearing is continued to April 2, 2026 at 9:00 AM."
+	next.Text = "The hearing on March 3, 2026 at 9:00 AM is continued to April 2, 2026 at 9:00 AM."
 	l.version[file] = next.VersionID
-	moved, err := l.svc.Ingest(l.ctx, next)
-	if err != nil || len(moved) != 1 || moved[0].Kind != KindReschedule || moved[0].TargetEventID != accepted.ResultEventID {
-		t.Fatalf("reschedule: %v %+v", err, moved)
+	proposed, err := l.svc.Ingest(l.ctx, next)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if l.cal.events[0].Start().Format("2006-01-02") == "2026-04-02" {
+	var moved Proposal
+	for _, row := range proposed {
+		if row.Date == "2026-04-02" {
+			moved = row
+		}
+	}
+	if moved.Kind != KindReschedule || moved.TargetEventID != accepted.ResultEventID {
+		t.Fatalf("reschedule: %+v", proposed)
+	}
+	if l.cal.events[0].Start().In(l.svc.d.Zone()).Format("2006-01-02") == "2026-04-02" {
 		t.Fatal("reschedule changed the event before approval")
 	}
-	done, err := l.svc.Accept(l.ctx, l.attorney, moved[0].ID, Edits{})
+	done, err := l.svc.Accept(l.ctx, l.attorney, moved.ID, Edits{})
 	if err != nil || done.Status != StatusAccepted {
 		t.Fatalf("approve reschedule: %v %+v", err, done)
 	}
@@ -634,6 +662,22 @@ func TestAcceptUsesCalendarRemindersAndAudit(t *testing.T) {
 	entries, err := am.Rows(ctx, audit.RowQuery{Entity: "deadline", EntityID: dl.ID})
 	if err != nil || len(entries) == 0 || entries[0].ActorID != admin.UserID {
 		t.Fatalf("audit: %v %+v", err, entries)
+	}
+	hearing, err := svc.Ingest(ctx, Source{FileID: tid(22), VersionID: tid(21), MatterID: matter.ID, MatterStatus: "open", Text: "The hearing is set for March 2, 2026 at 9:00 AM.", RefYear: 2026})
+	if err != nil || len(hearing) != 1 {
+		t.Fatal(err, hearing)
+	}
+	accepted, err := svc.Accept(ctx, admin, hearing[0].ID, Edits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := cal.GetEvent(ctx, admin, accepted.ResultEventID)
+	if err != nil || len(ev.Attendees) != 1 || ev.Attendees[0] != admin.UserID {
+		t.Fatalf("hearing attendees: %v %+v", err, ev.Attendees)
+	}
+	run, err := cal.RunReminders(ctx)
+	if err != nil || run.Sent < 1 {
+		t.Fatalf("reminder worker: %+v %v", run, err)
 	}
 }
 

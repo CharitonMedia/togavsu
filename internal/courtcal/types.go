@@ -125,16 +125,17 @@ type Notice struct {
 
 // Edits are the fields a reviewer changed before deciding.
 type Edits struct {
-	Title         *string
-	Kind          *string
-	Date          *string
-	Time          *string
-	EndTime       *string
-	Location      *string
-	MatterID      *domain.ID
-	DueOn         *string
-	TargetEventID *domain.ID
-	ConfirmSource bool
+	Title               *string
+	Kind                *string
+	Date                *string
+	Time                *string
+	EndTime             *string
+	Location            *string
+	MatterID            *domain.ID
+	DueOn               *string
+	TargetEventID       *domain.ID
+	ConfirmSource       bool
+	ConfirmCalendarText bool
 }
 
 // ListFilter selects proposals. Unresolved limits the queue to rows still waiting.

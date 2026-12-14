@@ -1,6 +1,7 @@
 package courtcal
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -33,7 +34,7 @@ func TestReviewPageAcceptsAndDeclines(t *testing.T) {
 	id := proposalID(t, body, "2026-03-03")
 	review := get(t, srv, "/calendar/court-proposals/"+id)
 	page := readAll(t, review)
-	if !strings.Contains(page, "Open the original document") || !strings.Contains(page, "Review later") || !strings.Contains(page, "9:00 AM") {
+	if !strings.Contains(page, "Open the cited version") || !strings.Contains(page, "Supporting passage") || !strings.Contains(page, "Review later") || !strings.Contains(page, "9:00 AM") {
 		t.Fatalf("review popup: %.500s", page)
 	}
 	postForm(t, srv, "/calendar/court-proposals/"+id, url.Values{"action": {"accept"}, "title": {"Hearing"}, "kind": {KindHearing}, "date": {"2026-03-03"}, "time": {"9:00 AM"}, "csrf": {"tok"}})
@@ -54,6 +55,56 @@ func TestReviewPageAcceptsAndDeclines(t *testing.T) {
 	if len(l.cal.deadlines) != 0 {
 		t.Fatal("declining from the page wrote a deadline")
 	}
+}
+
+func TestProposalListHonorsLimit(t *testing.T) {
+	l := newLab(t)
+	l.permit(l.attorney, tid(40))
+	l.permit(l.attorney, tid(41))
+	if _, err := l.svc.Ingest(l.ctx, l.src(tid(40), "The hearing is set for March 3, 2026 at 9:00 AM.")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.svc.Ingest(l.ctx, l.src(tid(41), "The hearing is set for April 2, 2026 at 9:00 AM.")); err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewHandler(l.svc, func(*http.Request) (domain.Principal, error) { return l.attorney, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h.Routes())
+	defer srv.Close()
+	page := listJSON(t, srv, "/api/v1/calendar/court-proposals?limit=1")
+	if len(page.Proposals) != 1 || page.Next == "" {
+		t.Fatalf("first page: %+v", page)
+	}
+	rest := listJSON(t, srv, "/api/v1/calendar/court-proposals?limit=1&cursor="+page.Next)
+	if len(rest.Proposals) != 1 || rest.Proposals[0].ID == page.Proposals[0].ID || rest.Next != "" {
+		t.Fatalf("second page: %+v", rest)
+	}
+	res := get(t, srv, "/api/v1/calendar/court-proposals?limit=0")
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("limit 0: %d", res.StatusCode)
+	}
+}
+
+type proposalPage struct {
+	Proposals []Proposal `json:"proposals"`
+	Next      string     `json:"next_cursor"`
+}
+
+func listJSON(t *testing.T, srv *httptest.Server, path string) proposalPage {
+	t.Helper()
+	res := get(t, srv, path)
+	defer res.Body.Close()
+	var page proposalPage
+	if err := json.NewDecoder(res.Body).Decode(&page); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", res.StatusCode)
+	}
+	return page
 }
 
 func get(t *testing.T, srv *httptest.Server, path string) *http.Response {

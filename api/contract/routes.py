@@ -3219,6 +3219,65 @@ def _trust_signoff(api: Contract, wall_note: str) -> None:
     )
 
 
+def _court_calendar(api: Contract) -> None:
+    """Court-date proposals. Paths sit under /api/v1/calendar/ so a module that
+    replaces the calendar receives them instead of the core writing its own calendar."""
+    proposal = {
+        "type": "object",
+        "additionalProperties": True,
+        "description": "One proposed hearing or deadline still waiting for a person, or the decision already recorded.",
+    }
+    common = dict(
+        tag="Calendar",
+        features=["calendar"],
+        roles=STAFF,
+        replaceable="calendar",
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        "/api/v1/calendar/court-proposals",
+        operation_id="listCourtCalendarProposal",
+        summary="List court date proposals",
+        description="Unresolved court-date proposals the caller may read. Each source file is checked. A source the caller cannot open is omitted. Nothing here is on the calendar until it is accepted.",
+        scopes=["calendar:read"],
+        response_schema={"type": "object", "additionalProperties": True, "properties": {"proposals": {"type": "array", "items": proposal}}},
+        paginate=True,
+        writes=False,
+        **common,
+    )
+    body = {"type": "object", "additionalProperties": True, "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar."}
+    for action, operation_id, summary in (
+        ("accept", "acceptCourtCalendarProposal", "Accept a court date proposal"),
+        ("decline", "declineCourtCalendarProposal", "Decline a court date proposal"),
+        ("defer", "deferCourtCalendarProposal", "Defer a court date proposal"),
+    ):
+        api.add(
+            "post",
+            "/api/v1/calendar/court-proposals/{proposal_id}/" + action,
+            operation_id=operation_id,
+            summary=summary,
+            description=summary + ". The decision and the calendar change commit together. A repeat accept returns the existing calendar row. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set.",
+            scopes=["calendar:write"],
+            body_schema=body,
+            response_schema=proposal,
+            events=["calendar_event.created", "calendar_event.updated", "calendar_event.deleted", "deadline.created", "deadline.updated"] if action == "accept" else None,
+            **common,
+        )
+    api.add(
+        "post",
+        "/api/v1/calendar/court-proposals:bulk",
+        operation_id="bulkCourtCalendarProposal",
+        summary="Accept or decline several court date proposals",
+        description="Each id is decided on its own. One failure does not undo the others. Uncertain cancellation targets are refused rather than applied to the wrong event.",
+        scopes=["calendar:write"],
+        body_schema={"type": "object", "additionalProperties": False, "required": ["ids", "action"], "properties": {"ids": {"type": "array", "items": {"type": "string"}}, "action": {"type": "string", "enum": ["accept", "decline"]}}},
+        response_schema={"type": "object", "additionalProperties": True},
+        events=["calendar_event.created", "calendar_event.updated", "calendar_event.deleted", "deadline.created", "deadline.updated"],
+        **common,
+    )
+
+
 def _calendar(api: Contract) -> None:
     api.resource(
         collection="/api/v1/calendar-events",
@@ -3249,6 +3308,7 @@ def _calendar(api: Contract) -> None:
     busy_read["description"] += " origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
     busy_read["responses"]["200"]["content"]["application/json"]["schema"] = {"anyOf": [_page("CalendarEvent"), _page("CalendarBusyBlock"), _page("CalendarOccupancyBlock")]}
     busy_read["x-togavsu-mcp"]["description"] = busy_read["description"]
+    _court_calendar(api)
     api.resource(
         collection="/api/v1/deadlines",
         schema="Deadline",

@@ -418,6 +418,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	}
 	chCourt.Save = courtSave(fsvc)
 	chCourt.Read = courtRead(fsvc)
+	chCourt.PageLimit = courtPageLimit(reg)
 	d.handlers = []http.Handler{ch.Routes(), chCourt.Routes(), d.calSyncH.Routes(), d.editorH.Routes(), fh.UnassignedRoutes(), fh.Routes(), dh.Routes()}
 	return nil
 }

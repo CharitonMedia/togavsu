@@ -92,10 +92,22 @@ func TestModelDatesMustAppear(t *testing.T) {
 	if merged[0].Time != "9:00 AM" {
 		t.Fatalf("time: %+v", merged[0])
 	}
-	badTime := MergeVerified(source, nil, []Candidate{{Date: "2026-03-03", Time: "4:00 PM", Title: "Hearing"}}, 2026)
-	if badTime[0].Time != "" {
-		t.Fatalf("kept a time the source does not state: %+v", badTime[0])
+	if got := MergeVerified(source, nil, []Candidate{{Date: "2026-03-03", Time: "4:00 PM", Title: "Hearing"}}, 2026); len(got) != 0 {
+		t.Fatalf("paired a time from nowhere with the hearing: %+v", got)
 	}
+	filing := "The petition was filed on January 5, 2026."
+	if got := MergeVerified(filing, nil, []Candidate{{Date: "2026-01-05", Title: "Hearing", Kind: KindHearing}}, 2026); len(got) != 1 || got[0].Kind == KindHearing && got[0].Resolution == "" {
+		t.Fatalf("filing passage became an approvable hearing: %+v", got)
+	}
+}
+
+func TestPageMarksDoNotPanic(t *testing.T) {
+	text := "## Page 2\n\nThe hearing is set for March 3, 2026 at 9:00 AM.\nPage 3\nContinued."
+	got := Extract(text, 2026)
+	if len(got) != 1 || got[0].Page != "2" {
+		t.Fatalf("page citation: %+v", got)
+	}
+	Extract("Page 2\nNo date here.", 2026)
 }
 
 func TestExplicitDateRecall(t *testing.T) {

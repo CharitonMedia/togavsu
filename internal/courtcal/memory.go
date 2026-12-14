@@ -189,19 +189,25 @@ func (m *Memory) ByFile(ctx context.Context, file domain.ID) ([]Proposal, error)
 	return m.List(ctx, ListFilter{FileID: file})
 }
 
-func (m *Memory) Update(_ context.Context, id domain.ID, fn func(Proposal) (Proposal, error)) (Proposal, error) {
+func (m *Memory) Update(ctx context.Context, id domain.ID, fn func(context.Context, Proposal) (Proposal, []Decision, error)) (Proposal, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.props {
 		if m.props[i].ID != id {
 			continue
 		}
-		next, err := fn(m.props[i])
+		next, decisions, err := fn(ctx, m.props[i])
 		if err != nil {
 			return Proposal{}, err
 		}
 		next.UpdatedAt = time.Now().UTC()
 		m.props[i] = next
+		for _, d := range decisions {
+			if d.ID.IsZero() {
+				d.ID = m.nextID()
+			}
+			m.decisions = append(m.decisions, d)
+		}
 		return next, nil
 	}
 	return Proposal{}, domain.NotFound("court calendar proposal")

@@ -28,19 +28,36 @@ func bit(b bool) int {
 	return 0
 }
 
+// enqueueSQL inserts a job or, when that file version already has one, attaches the
+// committed rendition inside the same statement. A unique-violation error would abort
+// the publication transaction, so the conflict is handled in SQL.
+const enqueueSQL = `INSERT INTO court_calendar_jobs
+(id, created_at, updated_at, file_id, version_id, rendition_id, matter_id, status, attempts, next_at)
+VALUES ($1,$2,$2,$3,$4,$5,$6,$7,0,$8)
+ON CONFLICT (file_id, version_id) DO UPDATE SET
+  updated_at = EXCLUDED.updated_at,
+  rendition_id = CASE WHEN EXCLUDED.rendition_id <> '' THEN EXCLUDED.rendition_id ELSE court_calendar_jobs.rendition_id END,
+  matter_id = CASE WHEN EXCLUDED.matter_id <> '' THEN EXCLUDED.matter_id ELSE court_calendar_jobs.matter_id END,
+  status = CASE
+    WHEN court_calendar_jobs.rendition_id = '' AND EXCLUDED.rendition_id <> '' AND court_calendar_jobs.status IN ('queued', 'failed', 'done') THEN 'queued'
+    ELSE court_calendar_jobs.status END,
+  next_at = CASE
+    WHEN court_calendar_jobs.rendition_id = '' AND EXCLUDED.rendition_id <> '' THEN EXCLUDED.next_at
+    ELSE court_calendar_jobs.next_at END,
+  last_error = CASE
+    WHEN court_calendar_jobs.rendition_id = '' AND EXCLUDED.rendition_id <> '' THEN ''
+    ELSE court_calendar_jobs.last_error END
+RETURNING (xmax = 0)`
+
 func (p *Postgres) Enqueue(ctx context.Context, j Job) (bool, error) {
 	now := domain.UnixMicroUTC(time.Now().UTC())
 	if !j.CreatedAt.IsZero() {
 		now = domain.UnixMicroUTC(j.CreatedAt)
 	}
-	_, err := p.q(ctx).ExecContext(ctx, `INSERT INTO court_calendar_jobs
-(id, created_at, updated_at, file_id, version_id, rendition_id, matter_id, status, attempts, next_at)
-VALUES ($1,$2,$2,$3,$4,$5,$6,$7,0,$8)`,
-		string(j.ID), now, string(j.FileID), string(j.VersionID), string(j.RenditionID), string(j.MatterID), jobQueued, now)
-	if unique(err) {
-		return false, nil
-	}
-	return err == nil, err
+	var inserted bool
+	err := p.q(ctx).QueryRowContext(ctx, enqueueSQL,
+		string(j.ID), now, string(j.FileID), string(j.VersionID), string(j.RenditionID), string(j.MatterID), jobQueued, now).Scan(&inserted)
+	return inserted, err
 }
 
 func (p *Postgres) Claim(ctx context.Context, owner string, now time.Time, lease time.Duration) (Job, bool, error) {
@@ -270,7 +287,7 @@ func (p *Postgres) ByFile(ctx context.Context, file domain.ID) ([]Proposal, erro
 	return p.List(ctx, ListFilter{FileID: file})
 }
 
-func (p *Postgres) Update(ctx context.Context, id domain.ID, fn func(Proposal) (Proposal, error)) (Proposal, error) {
+func (p *Postgres) Update(ctx context.Context, id domain.ID, fn func(context.Context, Proposal) (Proposal, []Decision, error)) (Proposal, error) {
 	var out Proposal
 	err := audit.WithTx(ctx, p.DB, func(ctx context.Context) error {
 		var locked string
@@ -285,7 +302,7 @@ func (p *Postgres) Update(ctx context.Context, id domain.ID, fn func(Proposal) (
 		if err != nil {
 			return err
 		}
-		next, err := fn(cur)
+		next, decisions, err := fn(ctx, cur)
 		if err != nil {
 			return err
 		}
@@ -298,6 +315,22 @@ WHERE id=$1`, string(id), now, string(next.MatterID), next.Fingerprint, next.Kin
 			string(next.TargetEventID), string(next.ResultEventID), string(next.ResultDeadlineID), string(next.DecidedBy), domain.UnixMicroUTC(next.DecidedAt))
 		if err != nil {
 			return err
+		}
+		for _, d := range decisions {
+			if d.ID.IsZero() {
+				d.ID, err = domain.NewID()
+				if err != nil {
+					return err
+				}
+			}
+			at := domain.UnixMicroUTC(d.At)
+			if at == 0 {
+				at = now
+			}
+			if _, err = p.q(ctx).ExecContext(ctx, `INSERT INTO court_calendar_decisions (id, created_at, proposal_id, actor_id, action, detail) VALUES ($1,$2,$3,$4,$5,$6)`,
+				string(d.ID), at, string(d.ProposalID), string(d.Actor), d.Action, d.Detail); err != nil {
+				return err
+			}
 		}
 		out, err = p.Get(ctx, id)
 		return err

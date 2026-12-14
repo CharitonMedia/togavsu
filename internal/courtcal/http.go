@@ -10,6 +10,8 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -36,7 +38,9 @@ type Handler struct {
 	// Save stores a dropped file and returns the version to read. Nil refuses uploads.
 	Save func(ctx context.Context, p domain.Principal, matter domain.ID, name, media string, body []byte) (Source, error)
 	// Read returns the source text when p may read the proposal's file.
-	Read      func(ctx context.Context, p domain.Principal, row Proposal) (string, error)
+	Read func(ctx context.Context, p domain.Principal, row Proposal) (string, error)
+	// PageLimit returns api.page_size and api.max_page_size. Nil uses those settings' install defaults.
+	PageLimit func(ctx context.Context) (def, max int, err error)
 	templates *template.Template
 }
 
@@ -58,11 +62,12 @@ func (h *Handler) Routes() http.Handler {
 	m.HandleFunc("POST /calendar/court-proposals/bulk", h.bulk)
 	m.HandleFunc("GET /calendar/court-proposals/{id}", h.review)
 	m.HandleFunc("POST /calendar/court-proposals/{id}", h.decide)
-	m.HandleFunc("GET /api/v1/court-calendar/proposals", h.queueJSON)
-	m.HandleFunc("POST /api/v1/court-calendar/proposals/{id}/accept", h.decideJSON("accept"))
-	m.HandleFunc("POST /api/v1/court-calendar/proposals/{id}/decline", h.decideJSON("decline"))
-	m.HandleFunc("POST /api/v1/court-calendar/proposals/{id}/defer", h.decideJSON("defer"))
-	m.HandleFunc("POST /api/v1/court-calendar/proposals:bulk", h.bulkJSON)
+	m.HandleFunc("POST /matters/{matter_id}/court-proposals/import", h.importMatter)
+	m.HandleFunc("GET /api/v1/calendar/court-proposals", h.queueJSON)
+	m.HandleFunc("POST /api/v1/calendar/court-proposals/{proposal_id}/accept", h.decideJSON("accept"))
+	m.HandleFunc("POST /api/v1/calendar/court-proposals/{proposal_id}/decline", h.decideJSON("decline"))
+	m.HandleFunc("POST /api/v1/calendar/court-proposals/{proposal_id}/defer", h.decideJSON("defer"))
+	m.HandleFunc("POST /api/v1/calendar/court-proposals:bulk", h.bulkJSON)
 	return m
 }
 
@@ -141,6 +146,9 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	if id := r.URL.Query().Get("file"); id != "" {
 		f.FileID = domain.ID(id)
 	}
+	if id := r.URL.Query().Get("matter"); id != "" {
+		f.MatterID = domain.ID(id)
+	}
 	rows, err := h.Svc.Queue(r.Context(), p, f)
 	if err != nil {
 		writeErr(w, err)
@@ -163,11 +171,22 @@ func (h *Handler) matters(ctx context.Context, p domain.Principal) []MatterOptio
 }
 
 type reviewView struct {
-	CSRF    string
-	Row     Proposal
-	Preview string
-	Matters []MatterOption
-	Kinds   []string
+	CSRF       string
+	Row        Proposal
+	Preview    string
+	SourceHref string
+	Matters    []MatterOption
+	Kinds      []string
+}
+
+func sourceHref(row Proposal) string {
+	if !row.RenditionID.IsZero() {
+		return "/api/v1/files/" + string(row.FileID) + "/renditions/" + string(row.RenditionID)
+	}
+	if !row.VersionID.IsZero() {
+		return "/api/v1/files/" + string(row.FileID) + "/versions/" + string(row.VersionID) + "/download"
+	}
+	return "/files/" + string(row.FileID)
 }
 
 func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
@@ -181,14 +200,8 @@ func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	preview := row.Excerpt
-	if h.Read != nil {
-		if text, err := h.Read(r.Context(), p, row); err == nil && text != "" {
-			preview = clip(text, 8000)
-		}
-	}
 	h.render(w, r, "review", "Review court date", reviewView{
-		CSRF: h.csrf(w, r), Row: row, Preview: preview, Matters: h.matters(r.Context(), p),
+		CSRF: h.csrf(w, r), Row: row, Preview: row.Excerpt, SourceHref: sourceHref(row), Matters: h.matters(r.Context(), p),
 		Kinds: []string{KindHearing, KindAppearance, KindTrial, KindDeadline, KindCancel, KindReschedule, KindHistorical, KindFiling, KindRelative, KindMention},
 	})
 }
@@ -234,6 +247,7 @@ func editsFrom(r *http.Request) Edits {
 	return Edits{
 		Title: &title, Kind: &kind, Date: &date, Time: &clock, EndTime: &end, Location: &loc, DueOn: &due,
 		MatterID: &matter, TargetEventID: &target, ConfirmSource: r.FormValue("confirm_source") == "on",
+		ConfirmCalendarText: r.FormValue("confirm_calendar_text") == "on",
 	}
 }
 
@@ -256,6 +270,10 @@ func (h *Handler) bulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/calendar/court-proposals", http.StatusSeeOther)
+}
+
+func (h *Handler) importMatter(w http.ResponseWriter, r *http.Request) {
+	h.importFile(w, r)
 }
 
 func (h *Handler) importFile(w http.ResponseWriter, r *http.Request) {
@@ -287,7 +305,11 @@ func (h *Handler) importFile(w http.ResponseWriter, r *http.Request) {
 	if media == "" {
 		media = "application/octet-stream"
 	}
-	src, err := h.Save(r.Context(), p, domain.ID(r.FormValue("matter_id")), hdr.Filename, media, body)
+	matter := r.FormValue("matter_id")
+	if matter == "" {
+		matter = r.PathValue("matter_id")
+	}
+	src, err := h.Save(r.Context(), p, domain.ID(matter), hdr.Filename, media, body)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -335,7 +357,61 @@ func (h *Handler) queueJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"proposals": rows})
+	page, next, err := pageProposals(r, h.PageLimit, rows)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"proposals": page, "next_cursor": next})
+}
+
+func pageProposals(r *http.Request, limits func(context.Context) (int, int, error), rows []Proposal) ([]Proposal, string, error) {
+	def, max := 50, 200
+	if limits != nil {
+		d, m, err := limits(r.Context())
+		if err != nil {
+			return nil, "", err
+		}
+		if d > 0 {
+			def = d
+		}
+		if m > 0 {
+			max = m
+		}
+	}
+	limit := def
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > max {
+			return nil, "", domain.Invalid("limit", "limit is between 1 and api.max_page_size")
+		}
+		limit = n
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	start := 0
+	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+		start = -1
+		for i, row := range rows {
+			if string(row.ID) == cursor {
+				start = i + 1
+				break
+			}
+		}
+		if start < 0 {
+			return nil, "", domain.Invalid("cursor", "that page cursor is not in this list")
+		}
+	}
+	if start > len(rows) {
+		start = len(rows)
+	}
+	end := start + limit
+	next := ""
+	if end < len(rows) {
+		next = string(rows[end-1].ID)
+	} else {
+		end = len(rows)
+	}
+	return rows[start:end], next, nil
 }
 
 func (h *Handler) decideJSON(action string) http.HandlerFunc {
@@ -352,7 +428,7 @@ func (h *Handler) decideJSON(action string) http.HandlerFunc {
 				return
 			}
 		}
-		id := domain.ID(r.PathValue("id"))
+		id := domain.ID(r.PathValue("proposal_id"))
 		var row Proposal
 		switch action {
 		case "decline":

@@ -139,6 +139,7 @@ var expectedLabels = map[string]string{
 	"trust.flag_email_extra":                   "Extra trust flag recipients",
 	"calendar.deadline_reminder_days":          "Deadline reminders",
 	"calendar.event_reminder_days":             "Event reminder",
+	"courtcal.deadline_rules":                  "Court deadline rules",
 	"calendar.ical_enabled":                    "iCal feeds",
 	"calendar.available_dates_range_months":    "Available dates range",
 	"calendar.available_dates_purpose":         "Available dates purpose",

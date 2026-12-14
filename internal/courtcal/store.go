@@ -20,7 +20,9 @@ type Store interface {
 	Get(ctx context.Context, id domain.ID) (Proposal, error)
 	List(ctx context.Context, f ListFilter) ([]Proposal, error)
 	ByFile(ctx context.Context, file domain.ID) ([]Proposal, error)
-	Update(ctx context.Context, id domain.ID, fn func(Proposal) (Proposal, error)) (Proposal, error)
+	// Update locks the proposal and calls fn with the transaction context. Decisions
+	// returned from fn are written before the lock is released, in the same transaction.
+	Update(ctx context.Context, id domain.ID, fn func(context.Context, Proposal) (Proposal, []Decision, error)) (Proposal, error)
 	AddDecision(ctx context.Context, d Decision) error
 	Decisions(ctx context.Context, id domain.ID) ([]Decision, error)
 	Rules(ctx context.Context) ([]Rule, error)

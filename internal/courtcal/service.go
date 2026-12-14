@@ -27,6 +27,7 @@ type Calendar interface {
 	DeleteEvent(ctx context.Context, p domain.Principal, id domain.ID) error
 	CreateDeadline(ctx context.Context, p domain.Principal, in calendar.DeadlineInput) (calendar.Deadline, error)
 	ListEvents(ctx context.Context, p domain.Principal, f calendar.EventFilter) ([]calendar.Event, error)
+	ListDeadlines(ctx context.Context, p domain.Principal, f calendar.DeadlineFilter) ([]calendar.Deadline, error)
 	GetEvent(ctx context.Context, p domain.Principal, id domain.ID) (calendar.Event, error)
 }
 
@@ -42,8 +43,12 @@ type Deps struct {
 	Text    func(ctx context.Context, j Job) (string, error)
 	CanRead func(ctx context.Context, p domain.Principal, file domain.ID) error
 	Version func(ctx context.Context, file domain.ID) (domain.ID, error)
+	// Placement is the file's current matter. Approval fails closed when it cannot be read.
+	Placement func(ctx context.Context, file domain.ID) (domain.ID, error)
 	// Matter returns the matter status and its responsible attorney.
-	Matter  func(ctx context.Context, id domain.ID) (status string, responsible domain.ID, err error)
+	Matter func(ctx context.Context, id domain.ID) (status string, responsible domain.ID, err error)
+	// Rules is the firm's configured deadline rules. Empty falls through to the store.
+	Rules   func(ctx context.Context) ([]Rule, error)
 	Readers func(ctx context.Context, matter domain.ID) ([]domain.Principal, error)
 	Wants   func(ctx context.Context, user domain.ID, channel string) (bool, error)
 	Notify  func(ctx context.Context, n Notice) error
@@ -98,52 +103,82 @@ func (s *Service) Enqueue(ctx context.Context, j Job) (bool, error) {
 	return s.d.Store.Enqueue(ctx, j)
 }
 
-// Ingest proposes dates from src. The same fingerprint on the same matter is one
-// proposal; a later copy only adds its file as another source.
+// Ingest proposes dates from src. The same event on the same matter is one proposal.
+// A later version of that event updates the reviewable source instead of leaving
+// approval stuck on the old version.
 func (s *Service) Ingest(ctx context.Context, src Source) ([]Proposal, error) {
+	if err := s.prepareMatter(ctx, &src); err != nil {
+		return s.hold(ctx, src, ResExtract, "the matter could not be read")
+	}
 	if strings.TrimSpace(src.Text) == "" {
-		return s.holdMissing(ctx, src)
+		return s.hold(ctx, src, ResMissing, "The document's text was not available.")
 	}
 	if src.RefYear == 0 {
 		src.RefYear = s.now().Year()
 	}
 	found := Extract(src.Text, src.RefYear)
-	if s.d.Model != nil {
+	if s.d.Model != nil && src.MatterStatus != "closed" && src.MatterStatus != "unknown" {
 		extra, err := s.d.Model.Extract(ctx, src.Text)
-		if err == nil {
+		if err != nil {
+			if _, herr := s.hold(ctx, src, ResExtract, "date extraction did not finish"); herr != nil {
+				return nil, herr
+			}
+		} else {
 			found = MergeVerified(src.Text, found, extra, src.RefYear)
 		}
 	}
-	rules, err := s.d.Store.Rules(ctx)
+	rules, err := s.rules(ctx)
 	if err != nil {
 		return nil, err
 	}
 	found = applyRules(src.Text, found, rules)
+	if len(found) == 0 {
+		return s.hold(ctx, src, ResMissing, "No explicit date was found in this document.")
+	}
 	var made []Proposal
 	for _, c := range found {
 		p, err := s.build(ctx, src, c)
 		if err != nil {
 			return nil, err
 		}
-		row, created, err := s.d.Store.Insert(ctx, p)
+		row, created, err := s.saveProposal(ctx, src, p)
 		if err != nil {
 			return nil, err
 		}
-		if !created {
-			if err := s.d.Store.AddSource(ctx, row.ID, src.FileID, src.VersionID); err != nil {
-				return nil, err
-			}
-			continue
+		if created {
+			made = append(made, row)
 		}
-		made = append(made, row)
 	}
-	if len(found) > 0 {
-		s.clearMissing(ctx, src)
-	}
+	s.clearMissing(ctx, src)
 	if len(made) > 0 {
 		s.announce(ctx, src)
 	}
 	return made, nil
+}
+
+func (s *Service) prepareMatter(ctx context.Context, src *Source) error {
+	if s.d.Matter == nil || src.MatterID.IsZero() {
+		return nil
+	}
+	status, _, err := s.d.Matter(ctx, src.MatterID)
+	if err != nil {
+		src.MatterStatus = "unknown"
+		return nil
+	}
+	if src.MatterStatus == "" {
+		src.MatterStatus = status
+	}
+	return nil
+}
+
+func (s *Service) rules(ctx context.Context) ([]Rule, error) {
+	if s.d.Rules != nil {
+		rows, err := s.d.Rules(ctx)
+		if err != nil || len(rows) > 0 {
+			return rows, err
+		}
+	}
+	return s.d.Store.Rules(ctx)
 }
 
 func (s *Service) clearMissing(ctx context.Context, src Source) {
@@ -156,22 +191,29 @@ func (s *Service) clearMissing(ctx context.Context, src Source) {
 		if row.Fingerprint != want || row.Status == StatusMerged {
 			continue
 		}
-		_, _ = s.d.Store.Update(ctx, row.ID, func(p Proposal) (Proposal, error) {
+		_, _ = s.d.Store.Update(ctx, row.ID, func(_ context.Context, p Proposal) (Proposal, []Decision, error) {
 			p.Status = StatusMerged
-			return p, nil
+			return p, nil, nil
 		})
 	}
 }
 
-func (s *Service) holdMissing(ctx context.Context, src Source) ([]Proposal, error) {
-	p := Proposal{
-		FileID: src.FileID, VersionID: src.VersionID, RenditionID: src.RenditionID, MatterID: src.MatterID,
-		Fingerprint: "missing|" + string(src.FileID) + "|" + string(src.VersionID),
-		Kind:        KindMention, Title: "Court document needs review", Status: StatusNeeds, Resolution: ResMissing,
-		AttorneyOnly: src.AttorneyOnly, Excerpt: "The document's text was not available.",
-		CreatedAt: s.now(), Sources: []SourceRef{{FileID: src.FileID, VersionID: src.VersionID}},
+func (s *Service) hold(ctx context.Context, src Source, resolution, excerpt string) ([]Proposal, error) {
+	id, err := s.id()
+	if err != nil {
+		return nil, err
 	}
-	if src.MatterID.IsZero() {
+	fp := resolution + "|" + string(src.FileID) + "|" + string(src.VersionID)
+	if resolution == ResExtract {
+		fp = fp + "|" + string(id)
+	}
+	p := Proposal{
+		ID: id, FileID: src.FileID, VersionID: src.VersionID, RenditionID: src.RenditionID, MatterID: src.MatterID,
+		Fingerprint: fp, Kind: KindMention, Title: "Court document needs review", Status: StatusNeeds, Resolution: resolution,
+		AttorneyOnly: src.AttorneyOnly, Excerpt: excerpt, CreatedAt: s.now(),
+		Sources: []SourceRef{{FileID: src.FileID, VersionID: src.VersionID}},
+	}
+	if src.MatterID.IsZero() && resolution == ResMissing {
 		p.Resolution = ResUnmatched
 	}
 	row, created, err := s.d.Store.Insert(ctx, p)
@@ -228,10 +270,7 @@ func fingerprint(p Proposal) string {
 	if p.Kind == KindRelative {
 		return "relative|" + strings.ToLower(p.Anchor) + "|" + who
 	}
-	extra := ""
-	if p.Kind == KindDeadline {
-		extra = "|" + slug(p.Title)
-	}
+	extra := "|" + slug(p.Title)
 	return group + "|" + p.Date + "|" + p.Time + extra + "|" + who
 }
 
@@ -262,12 +301,14 @@ func (s *Service) relate(ctx context.Context, src Source, p Proposal) Proposal {
 		return p
 	}
 	if p.Kind == KindCancel || p.Kind == KindReschedule {
-		hits := matchEvents(p, evs)
+		hits := matchEvents(p, evs, src.Text, s.d.Zone())
 		switch len(hits) {
 		case 1:
 			p.TargetEventID = hits[0].ID
+			p.Anchor = "event " + string(hits[0].ID)
 		default:
-			if len(hits) > 1 {
+			p.TargetEventID = ""
+			if p.Resolution == "" || p.Resolution == ResUnclassified {
 				p.Status, p.Resolution = StatusNeeds, ResAmbiguous
 			}
 		}
@@ -276,35 +317,9 @@ func (s *Service) relate(ctx context.Context, src Source, p Proposal) Proposal {
 		if e.ID == p.TargetEventID {
 			continue
 		}
-		if overlaps(start, p, e) {
-			p.Conflict = e.Title
+		if overlaps(start, p, e) && e.MatterID == p.MatterID {
+			p.Conflict = "another event on this matter"
 			break
-		}
-	}
-	if isSetting(p.Kind) || p.Kind == KindReschedule {
-		prior, err := s.d.Store.ByFile(ctx, src.FileID)
-		if err != nil {
-			return p
-		}
-		var moved []Proposal
-		for _, old := range prior {
-			if old.Status == StatusAccepted && isSetting(old.Kind) && old.Date != "" && old.Date != p.Date && !old.ResultEventID.IsZero() {
-				moved = append(moved, old)
-			}
-		}
-		switch len(moved) {
-		case 1:
-			p.Kind = KindReschedule
-			p.TargetEventID = moved[0].ResultEventID
-			p.Fingerprint = fingerprint(p)
-			if p.Resolution == "" || p.Resolution == ResUnclassified {
-				p.Status = StatusPending
-				p.Resolution = ""
-			}
-		default:
-			if len(moved) > 1 {
-				p.Status, p.Resolution = StatusNeeds, ResAmbiguous
-			}
 		}
 	}
 	return p
@@ -314,29 +329,91 @@ func isSetting(kind string) bool {
 	return kind == KindHearing || kind == KindAppearance || kind == KindTrial
 }
 
-func matchEvents(p Proposal, evs []calendar.Event) []calendar.Event {
+func matchEvents(p Proposal, evs []calendar.Event, source string, loc *time.Location) []calendar.Event {
+	if loc == nil {
+		loc = time.UTC
+	}
 	var hits []calendar.Event
 	for _, e := range evs {
-		day := e.Start().Format("2006-01-02")
-		if p.Kind == KindReschedule {
-			if strings.Contains(strings.ToLower(e.Title), strings.ToLower(firstWord(p.Title))) && firstWord(p.Title) != "" {
-				hits = append(hits, e)
-			}
+		if !e.MatterID.IsZero() && e.MatterID != p.MatterID {
 			continue
 		}
-		if day == p.Date {
-			hits = append(hits, e)
+		if e.Kind != "" && e.Kind != calendar.KindCourtDate && e.Kind != calendar.KindDeadline {
+			continue
 		}
+		day := e.Start().In(loc).Format("2006-01-02")
+		clock := eventClock(e.Start().In(loc))
+		switch p.Kind {
+		case KindCancel:
+			if day != p.Date {
+				continue
+			}
+			if p.Time != "" && clock != p.Time {
+				continue
+			}
+			if p.Time == "" && !titleAgrees(p.Title, e.Title) {
+				continue
+			}
+		case KindReschedule:
+			if day == "" || day == p.Date || !dateAppearsIn(day, source, 0) {
+				continue
+			}
+			if p.Time != "" && clock != "" && clock != p.Time && !titleAgrees(p.Title, e.Title) {
+				continue
+			}
+		default:
+			continue
+		}
+		hits = append(hits, e)
 	}
 	return hits
 }
 
-func firstWord(s string) string {
-	f := strings.Fields(s)
-	if len(f) == 0 {
-		return ""
+func eventClock(t time.Time) string {
+	h := t.Hour()
+	ampm := "AM"
+	if h >= 12 {
+		ampm = "PM"
 	}
-	return f[0]
+	if h == 0 {
+		h = 12
+	} else if h > 12 {
+		h -= 12
+	}
+	return strconv.Itoa(h) + ":" + pad2(t.Minute()) + " " + ampm
+}
+
+func pad2(n int) string {
+	if n < 10 {
+		return "0" + strconv.Itoa(n)
+	}
+	return strconv.Itoa(n)
+}
+
+func titleAgrees(proposal, event string) bool {
+	a, b := significant(proposal), significant(event)
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	for word := range a {
+		if b[word] {
+			return true
+		}
+	}
+	return false
+}
+
+func significant(s string) map[string]bool {
+	stop := map[string]bool{"the": true, "a": true, "an": true, "on": true, "at": true, "for": true, "set": true, "hearing": true, "is": true, "to": true}
+	out := map[string]bool{}
+	for _, w := range strings.Fields(strings.ToLower(s)) {
+		w = strings.Trim(w, ".,;:")
+		if len(w) < 4 || stop[w] {
+			continue
+		}
+		out[w] = true
+	}
+	return out
 }
 
 func overlaps(start time.Time, p Proposal, e calendar.Event) bool {
@@ -355,19 +432,11 @@ func applyRules(text string, cands []Candidate, rules []Rule) []Candidate {
 		if !rule.Active || phrase == "" || rule.OffsetDays == 0 || !strings.Contains(low, phrase) {
 			continue
 		}
-		anchor := ""
-		for _, c := range cands {
-			if c.Date == "" || !anchorMatches(rule.Anchor, c.Kind) {
-				continue
-			}
-			if anchor == "" || c.Date < anchor {
-				anchor = c.Date
-			}
-		}
-		if anchor == "" {
+		anchors := uniqueNamed(text, phrase, cands, rule.Anchor)
+		if len(anchors) != 1 {
 			continue
 		}
-		due, err := addDays(anchor, rule.OffsetDays)
+		due, err := addDays(anchors[0], rule.OffsetDays)
 		if err != nil {
 			continue
 		}
@@ -377,7 +446,7 @@ func applyRules(text string, cands []Candidate, rules []Rule) []Candidate {
 		}
 		cands = append(cands, Candidate{
 			Kind: KindDeadline, Title: title, Date: due, Excerpt: rule.Phrase,
-			Anchor: strconv.Itoa(rule.OffsetDays) + " days after " + anchor, Calculated: true,
+			Anchor: strconv.Itoa(rule.OffsetDays) + " days after " + anchors[0], Calculated: true,
 		})
 		drop = append(drop, phrase)
 	}
@@ -401,6 +470,41 @@ func applyRules(text string, cands []Candidate, rules []Rule) []Candidate {
 		out = append(out, c)
 	}
 	return out
+}
+
+func uniqueNamed(text, phrase string, cands []Candidate, anchor string) []string {
+	low := strings.ToLower(text)
+	at := indexOfPhrase(low, phrase)
+	clause := ""
+	if at >= 0 {
+		clause = clauseAt(text, at, at+len(phrase))
+	}
+	var named, all []string
+	seen := map[string]bool{}
+	for _, c := range cands {
+		if c.Date == "" || !anchorMatches(anchor, c.Kind) || seen[c.Date] {
+			continue
+		}
+		seen[c.Date] = true
+		all = append(all, c.Date)
+		if clause != "" && dateAppearsIn(c.Date, clause, 0) {
+			named = append(named, c.Date)
+		}
+	}
+	if len(named) == 1 {
+		return named
+	}
+	if len(named) > 1 {
+		return nil
+	}
+	if len(all) == 1 {
+		return all
+	}
+	return nil
+}
+
+func indexOfPhrase(low, phrase string) int {
+	return strings.Index(low, phrase)
 }
 
 func anchorMatches(anchor, kind string) bool {
@@ -433,30 +537,64 @@ func (s *Service) Queue(ctx context.Context, p domain.Principal, f ListFilter) (
 	}
 	var out []Proposal
 	for _, row := range rows {
-		if s.allowed(ctx, p, row) {
+		if s.readable(ctx, p, &row) == nil {
 			out = append(out, row)
 		}
 	}
 	return out, nil
 }
 
-// Get returns one proposal the caller may read.
+// Get returns one proposal the caller may read. Sources the caller cannot open are omitted.
 func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (Proposal, error) {
 	row, err := s.d.Store.Get(ctx, id)
 	if err != nil {
 		return Proposal{}, err
 	}
-	if !s.allowed(ctx, p, row) {
-		return Proposal{}, domain.NotFound("court calendar proposal")
+	if err := s.readable(ctx, p, &row); err != nil {
+		return Proposal{}, err
 	}
 	return row, nil
 }
 
 func (s *Service) allowed(ctx context.Context, p domain.Principal, row Proposal) bool {
-	if s.d.CanRead == nil {
-		return true
+	return s.readable(ctx, p, &row) == nil
+}
+
+// readable checks the caller against every source the proposal would expose and
+// against the proposal's matter. A failed check hides the row. Conflict text from
+// an earlier matter is dropped when the file has moved.
+func (s *Service) readable(ctx context.Context, p domain.Principal, row *Proposal) error {
+	if s.d.CanRead != nil {
+		if err := s.d.CanRead(ctx, p, row.FileID); err != nil {
+			return domain.NotFound("court calendar proposal")
+		}
+		var keep []SourceRef
+		for _, src := range row.Sources {
+			if src.FileID == row.FileID {
+				keep = append(keep, src)
+				continue
+			}
+			if err := s.d.CanRead(ctx, p, src.FileID); err != nil {
+				continue
+			}
+			keep = append(keep, src)
+		}
+		row.Sources = keep
 	}
-	return s.d.CanRead(ctx, p, row.FileID) == nil
+	if s.d.Matter != nil && !row.MatterID.IsZero() {
+		if _, _, err := s.d.Matter(ctx, row.MatterID); err != nil {
+			return domain.NotFound("court calendar proposal")
+		}
+	}
+	if s.d.Placement != nil && !row.FileID.IsZero() {
+		matter, err := s.d.Placement(ctx, row.FileID)
+		if err != nil || matter.IsZero() {
+			row.Conflict = ""
+		} else if !row.MatterID.IsZero() && matter != row.MatterID {
+			row.Conflict = ""
+		}
+	}
+	return nil
 }
 
 // Preview is the source text when the caller may read the file.
@@ -510,47 +648,57 @@ func (s *Service) Bulk(ctx context.Context, p domain.Principal, ids []domain.ID,
 }
 
 func (s *Service) decide(ctx context.Context, p domain.Principal, id domain.ID, action string, ed Edits) (Proposal, error) {
+	ctx, finish := calendar.CollectUndo(ctx)
 	var stale bool
-	row, err := s.d.Store.Update(ctx, id, func(cur Proposal) (Proposal, error) {
-		if !s.allowed(ctx, p, cur) {
-			return Proposal{}, domain.NotFound("court calendar proposal")
+	row, err := s.d.Store.Update(ctx, id, func(ctx context.Context, cur Proposal) (Proposal, []Decision, error) {
+		if err := s.readable(ctx, p, &cur); err != nil {
+			return Proposal{}, nil, err
 		}
 		if cur.Status == StatusAccepted && action == "accept" {
-			return cur, nil
+			return cur, nil, nil
 		}
 		if cur.Status == StatusDeclined && action != "accept" {
-			return cur, nil
+			return cur, nil, nil
 		}
 		if cur.Status == StatusMerged {
-			return Proposal{}, domain.NotFound("court calendar proposal")
+			return Proposal{}, nil, domain.NotFound("court calendar proposal")
 		}
-		if s.stale(ctx, cur) {
-			stale = true
-			cur.Status, cur.Resolution = StatusNeeds, ResSource
-			return cur, nil
+		if err := s.current(ctx, cur); err != nil {
+			if errors.Is(err, errStale) {
+				stale = true
+				cur.Status, cur.Resolution = StatusNeeds, ResSource
+				return cur, []Decision{{At: s.now(), ProposalID: cur.ID, Actor: p.UserID, Action: action, Detail: ResSource}}, nil
+			}
+			return Proposal{}, nil, err
 		}
 		applyEdits(&cur, ed)
 		cur.Fingerprint = fingerprint(cur)
+		var next Proposal
 		switch action {
 		case "decline":
 			cur.Status = StatusDeclined
 			cur.DecidedBy, cur.DecidedAt = p.UserID, s.now()
-			return cur, nil
+			next = cur
 		case "defer":
 			if cur.Status == StatusAccepted {
-				return Proposal{}, domain.Conflict("this proposal was already accepted")
+				return Proposal{}, nil, domain.Conflict("this proposal was already accepted")
 			}
 			cur.Status = StatusDeferred
 			cur.DecidedBy, cur.DecidedAt = p.UserID, s.now()
-			return cur, nil
+			next = cur
 		default:
-			return s.writeCalendar(ctx, p, cur)
+			var err error
+			next, err = s.writeCalendar(ctx, p, cur, ed)
+			if err != nil {
+				return Proposal{}, nil, err
+			}
 		}
+		return next, []Decision{{At: s.now(), ProposalID: next.ID, Actor: p.UserID, Action: action, Detail: next.Status}}, nil
 	})
-	if err != nil {
-		return Proposal{}, err
+	if ferr := finish(err); ferr != nil {
+		err = ferr
 	}
-	if err := s.d.Store.AddDecision(ctx, Decision{At: s.now(), ProposalID: row.ID, Actor: p.UserID, Action: action, Detail: row.Status}); err != nil {
+	if err != nil {
 		return Proposal{}, err
 	}
 	if stale {
@@ -559,15 +707,27 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, id domain.ID, 
 	return row, nil
 }
 
-func (s *Service) stale(ctx context.Context, p Proposal) bool {
+var errStale = errors.New("courtcal: source version changed")
+
+// current fails closed unless the stored version is still the file's current version.
+func (s *Service) current(ctx context.Context, p Proposal) error {
 	if s.d.Version == nil || p.VersionID.IsZero() {
-		return false
+		return domain.Conflict("the document version could not be verified")
 	}
 	cur, err := s.d.Version(ctx, p.FileID)
 	if err != nil || cur.IsZero() {
-		return false
+		return domain.Conflict("the document version could not be verified")
 	}
-	return cur != p.VersionID
+	if cur != p.VersionID {
+		return errStale
+	}
+	if s.d.Placement != nil && !p.MatterID.IsZero() {
+		matter, err := s.d.Placement(ctx, p.FileID)
+		if err != nil || matter.IsZero() || matter != p.MatterID {
+			return domain.Conflict("the document is no longer on this matter")
+		}
+	}
+	return nil
 }
 
 func applyEdits(p *Proposal, ed Edits) {
@@ -630,7 +790,7 @@ func actionable(kind string) bool {
 	return false
 }
 
-func (s *Service) writeCalendar(ctx context.Context, p domain.Principal, row Proposal) (Proposal, error) {
+func (s *Service) writeCalendar(ctx context.Context, p domain.Principal, row Proposal, ed Edits) (Proposal, error) {
 	if row.Status == StatusDeclined {
 		return Proposal{}, domain.Conflict("this proposal was declined")
 	}
@@ -667,48 +827,59 @@ func (s *Service) writeCalendar(ctx context.Context, p domain.Principal, row Pro
 		if !validISO(due) {
 			return Proposal{}, domain.Invalid("due_on", "a due date is required")
 		}
-		who := rowResponsible(ctx, s, row, p)
+		who := s.attendee(ctx, p, row)
+		title, _ := calendarCopy(row, ed)
+		if existing, err := s.d.Cal.ListDeadlines(ctx, p, calendar.DeadlineFilter{MatterID: row.MatterID, From: due, To: due}); err == nil {
+			for _, dl := range existing {
+				if dl.Title == title && dl.DueOn == due && dl.ResponsibleUserID == who {
+					row.ResultDeadlineID = dl.ID
+					row.Status = StatusAccepted
+					row.DecidedBy, row.DecidedAt = p.UserID, s.now()
+					return row, nil
+				}
+			}
+		}
 		dl, err := s.d.Cal.CreateDeadline(ctx, p, calendar.DeadlineInput{
-			MatterID: row.MatterID, Title: row.Title, DueOn: due, ResponsibleUserID: who,
+			MatterID: row.MatterID, Title: title, DueOn: due, ResponsibleUserID: who,
 		})
 		if err != nil {
 			return Proposal{}, err
 		}
 		row.ResultDeadlineID = dl.ID
 	case KindCancel:
-		if row.TargetEventID.IsZero() {
-			return Proposal{}, domain.Invalid("target_event_id", "choose the event this notice cancels")
-		}
-		if _, err := s.d.Cal.GetEvent(ctx, p, row.TargetEventID); err != nil {
+		ev, err := s.boundEvent(ctx, p, row)
+		if err != nil {
 			return Proposal{}, err
 		}
-		if err := s.d.Cal.DeleteEvent(ctx, p, row.TargetEventID); err != nil {
+		if err := s.d.Cal.DeleteEvent(ctx, p, ev.ID); err != nil {
 			return Proposal{}, err
 		}
-		row.ResultEventID = row.TargetEventID
+		row.ResultEventID = ev.ID
 	case KindReschedule:
-		if row.TargetEventID.IsZero() {
-			return Proposal{}, domain.Invalid("target_event_id", "choose the event this notice moves")
+		ev, err := s.boundEvent(ctx, p, row)
+		if err != nil {
+			return Proposal{}, err
 		}
 		start, end, allDay, err := s.span(row)
 		if err != nil {
 			return Proposal{}, err
 		}
-		title, loc := row.Title, row.Location
+		title, loc := calendarCopy(row, ed)
 		patch := calendar.EventPatch{Title: &title, StartsAt: &start, EndsAt: &end, AllDay: &allDay, Location: &loc}
-		ev, err := s.d.Cal.UpdateEvent(ctx, p, row.TargetEventID, patch)
+		updated, err := s.d.Cal.UpdateEvent(ctx, p, ev.ID, patch)
 		if err != nil {
 			return Proposal{}, err
 		}
-		row.ResultEventID = ev.ID
+		row.ResultEventID = updated.ID
 	default:
 		start, end, allDay, err := s.span(row)
 		if err != nil {
 			return Proposal{}, err
 		}
+		title, loc := calendarCopy(row, ed)
 		ev, err := s.d.Cal.CreateEvent(ctx, p, calendar.EventInput{
-			Title: row.Title, Kind: calendar.KindCourtDate, StartsAt: start, EndsAt: end, AllDay: allDay,
-			MatterID: row.MatterID, Location: row.Location, Notes: s.notes(row),
+			Title: title, Kind: calendar.KindCourtDate, StartsAt: start, EndsAt: end, AllDay: allDay,
+			MatterID: row.MatterID, Location: loc, Notes: s.notes(row), Attendees: []domain.ID{s.attendee(ctx, p, row)},
 		})
 		if err != nil {
 			return Proposal{}, err
@@ -721,14 +892,153 @@ func (s *Service) writeCalendar(ctx context.Context, p domain.Principal, row Pro
 	return row, nil
 }
 
-func rowResponsible(ctx context.Context, s *Service, row Proposal, p domain.Principal) domain.ID {
+func (s *Service) attendee(ctx context.Context, approver domain.Principal, row Proposal) domain.ID {
 	if s.d.Matter != nil {
 		_, who, err := s.d.Matter(ctx, row.MatterID)
 		if err == nil && !who.IsZero() {
-			return who
+			person := domain.Principal{UserID: who, Roles: []domain.Role{domain.RoleAttorney}, Source: domain.SourceUI}
+			if s.d.CanRead == nil || s.d.CanRead(ctx, person, row.FileID) == nil {
+				return who
+			}
 		}
 	}
-	return p.UserID
+	return approver.UserID
+}
+
+func calendarCopy(row Proposal, ed Edits) (title, location string) {
+	if row.AttorneyOnly && !ed.ConfirmCalendarText {
+		if row.Kind == KindDeadline {
+			return "Deadline", ""
+		}
+		return "Court date", ""
+	}
+	return row.Title, row.Location
+}
+
+func (s *Service) boundEvent(ctx context.Context, p domain.Principal, row Proposal) (calendar.Event, error) {
+	if row.TargetEventID.IsZero() {
+		return calendar.Event{}, domain.Invalid("target_event_id", "choose the event this notice changes")
+	}
+	ev, err := s.d.Cal.GetEvent(ctx, p, row.TargetEventID)
+	if err != nil {
+		return calendar.Event{}, err
+	}
+	if !row.MatterID.IsZero() && ev.MatterID != row.MatterID {
+		return calendar.Event{}, domain.Invalid("target_event_id", "that event is on a different matter")
+	}
+	if row.Kind == KindCancel {
+		day := ev.Start().In(s.d.Zone()).Format("2006-01-02")
+		if day != row.Date {
+			return calendar.Event{}, domain.Invalid("target_event_id", "that event is not the date this notice cancels")
+		}
+		if row.Time != "" && eventClock(ev.Start().In(s.d.Zone())) != row.Time {
+			return calendar.Event{}, domain.Invalid("target_event_id", "that event is not the time this notice cancels")
+		}
+	}
+	return ev, nil
+}
+
+const (
+	relDifferent = iota
+	relSame
+	relUncertain
+)
+
+func (s *Service) saveProposal(ctx context.Context, src Source, p Proposal) (Proposal, bool, error) {
+	rows, err := s.d.Store.List(ctx, ListFilter{})
+	if err != nil {
+		return Proposal{}, false, err
+	}
+	for _, old := range rows {
+		if old.Status == StatusMerged || old.ID == p.ID {
+			continue
+		}
+		switch relateProposal(old, p) {
+		case relSame:
+			return s.refresh(ctx, old, src, p)
+		case relUncertain:
+			if p.Resolution == "" {
+				p.Status, p.Resolution = StatusNeeds, ResAmbiguous
+				p.Anchor = "may match " + string(old.ID)
+			}
+		}
+	}
+	if p.ID.IsZero() {
+		id, err := s.id()
+		if err != nil {
+			return Proposal{}, false, err
+		}
+		p.ID = id
+	}
+	return s.d.Store.Insert(ctx, p)
+}
+
+func (s *Service) refresh(ctx context.Context, old Proposal, src Source, incoming Proposal) (Proposal, bool, error) {
+	row, err := s.d.Store.Update(ctx, old.ID, func(_ context.Context, p Proposal) (Proposal, []Decision, error) {
+		if !unresolved(p.Status) {
+			return p, nil, nil
+		}
+		if p.Time == "" && incoming.Time != "" {
+			p.Time = incoming.Time
+			p.Fingerprint = fingerprint(p)
+		}
+		if src.FileID == p.FileID && !src.VersionID.IsZero() {
+			p.VersionID = src.VersionID
+			if !src.RenditionID.IsZero() {
+				p.RenditionID = src.RenditionID
+			}
+			if incoming.Excerpt != "" {
+				p.Excerpt = incoming.Excerpt
+			}
+			if incoming.Page != "" {
+				p.Page = incoming.Page
+			}
+		}
+		return p, nil, nil
+	})
+	if err != nil {
+		return Proposal{}, false, err
+	}
+	if err := s.d.Store.AddSource(ctx, row.ID, src.FileID, src.VersionID); err != nil {
+		return Proposal{}, false, err
+	}
+	return row, false, nil
+}
+
+func relateProposal(old, next Proposal) int {
+	if old.MatterID != next.MatterID {
+		return relDifferent
+	}
+	if settingGroup(old.Kind) == "" || settingGroup(old.Kind) != settingGroup(next.Kind) {
+		return relDifferent
+	}
+	if old.Date == "" || next.Date == "" || old.Date != next.Date {
+		return relDifferent
+	}
+	if old.Time != "" && next.Time != "" && old.Time != next.Time {
+		return relDifferent
+	}
+	if titlesCompatible(old.Title, next.Title) {
+		return relSame
+	}
+	if old.Time == "" && next.Time == "" {
+		return relDifferent
+	}
+	if old.Time == "" || next.Time == "" {
+		return relUncertain
+	}
+	return relDifferent
+}
+
+func settingGroup(kind string) string {
+	switch kind {
+	case KindHearing, KindAppearance, KindTrial, KindCancel, KindReschedule:
+		return "setting"
+	case KindDeadline:
+		return "deadline"
+	default:
+		return ""
+	}
 }
 
 // span builds the event window. A stated start with no stated end is held for one
@@ -872,7 +1182,7 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 	if err != nil || strings.TrimSpace(text) == "" {
 		if j.Attempts >= 8 {
 			src := Source{FileID: j.FileID, VersionID: j.VersionID, RenditionID: j.RenditionID, MatterID: j.MatterID}
-			if _, ierr := s.holdMissing(ctx, src); ierr != nil {
+			if _, ierr := s.hold(ctx, src, ResMissing, "The document's text was not available."); ierr != nil {
 				return true, ierr
 			}
 			return true, s.d.Store.Finish(ctx, j.ID)
@@ -890,7 +1200,7 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 	}); err != nil {
 		if j.Attempts >= 5 {
 			_ = s.d.Store.Requeue(ctx, j.ID, jobFailed, err.Error(), s.now())
-			_, _ = s.holdMissing(ctx, Source{FileID: j.FileID, VersionID: j.VersionID, RenditionID: j.RenditionID, MatterID: j.MatterID})
+			_, _ = s.hold(ctx, Source{FileID: j.FileID, VersionID: j.VersionID, RenditionID: j.RenditionID, MatterID: j.MatterID}, ResExtract, "Date extraction did not finish.")
 			return true, nil
 		}
 		return true, s.d.Store.Requeue(ctx, j.ID, jobQueued, err.Error(), s.now().Add(time.Minute))
@@ -935,9 +1245,9 @@ func (s *Service) NoteLinked(ctx context.Context, a, b domain.ID) error {
 			if err := s.d.Store.AddSource(ctx, keep.ID, drop.FileID, drop.VersionID); err != nil {
 				return err
 			}
-			_, err = s.d.Store.Update(ctx, drop.ID, func(p Proposal) (Proposal, error) {
+			_, err = s.d.Store.Update(ctx, drop.ID, func(_ context.Context, p Proposal) (Proposal, []Decision, error) {
 				p.Status = StatusMerged
-				return p, nil
+				return p, nil, nil
 			})
 			if err != nil {
 				return err

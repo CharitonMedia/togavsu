@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +37,14 @@ func openCourtCalendar(pool *sql.DB, reg *settings.Registry, cal *calendar.Servi
 			}
 			return *f.CurrentVersionID, nil
 		},
+		Placement: func(ctx context.Context, file domain.ID) (domain.ID, error) {
+			f, err := fsvc.Get(ctx, systemPrincipal(), file)
+			if err != nil || f.MatterID == nil {
+				return "", err
+			}
+			return *f.MatterID, nil
+		},
+		Rules: courtRules(reg),
 		Matter: func(ctx context.Context, id domain.ID) (string, domain.ID, error) {
 			view, err := matters.GetMatter(ctx, systemPrincipal(), id)
 			if err != nil {
@@ -101,6 +110,55 @@ func courtText(fsvc *files.Service) func(context.Context, courtcal.Job) (string,
 		}
 		b, err := io.ReadAll(io.LimitReader(dl.Body, 2<<20))
 		return string(b), err
+	}
+}
+
+func courtPageLimit(reg *settings.Registry) func(context.Context) (int, int, error) {
+	return func(ctx context.Context) (int, int, error) {
+		def, err := courtIntSetting(ctx, reg, "api.page_size")
+		if err != nil {
+			return 0, 0, err
+		}
+		max, err := courtIntSetting(ctx, reg, "api.max_page_size")
+		return def, max, err
+	}
+}
+
+func courtIntSetting(ctx context.Context, reg *settings.Registry, key string) (int, error) {
+	raw, err := reg.Get(ctx, key)
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < 1 {
+		return 0, domain.Invalid(key, key+" is not a positive number")
+	}
+	return n, nil
+}
+
+func courtRules(reg *settings.Registry) func(context.Context) ([]courtcal.Rule, error) {
+	return func(ctx context.Context) ([]courtcal.Rule, error) {
+		raw, err := reg.Get(ctx, "courtcal.deadline_rules")
+		if err != nil || strings.TrimSpace(raw) == "" || strings.TrimSpace(raw) == "[]" {
+			return nil, nil
+		}
+		var rows []struct {
+			Phrase     string `json:"phrase"`
+			Anchor     string `json:"anchor"`
+			OffsetDays int    `json:"offset_days"`
+			Title      string `json:"title"`
+		}
+		if json.Unmarshal([]byte(raw), &rows) != nil {
+			return nil, nil
+		}
+		var out []courtcal.Rule
+		for _, row := range rows {
+			if strings.TrimSpace(row.Phrase) == "" || row.OffsetDays == 0 {
+				continue
+			}
+			out = append(out, courtcal.Rule{Phrase: row.Phrase, Anchor: row.Anchor, OffsetDays: row.OffsetDays, Title: row.Title, Active: true})
+		}
+		return out, nil
 	}
 }
 

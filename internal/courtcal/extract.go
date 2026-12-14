@@ -144,23 +144,37 @@ func Verify(source string, model []Candidate, have []Candidate, refYear int) (ke
 	return kept, dropped
 }
 
-// MergeVerified appends verified model dates onto found.
+// MergeVerified keeps a model date only when one source passage contains that date,
+// its clock time, and an event of the same kind. A filing passage is not turned into
+// an approvable hearing. Anything else stays unresolved or is dropped.
 func MergeVerified(source string, found, model []Candidate, refYear int) []Candidate {
 	out := append([]Candidate{}, found...)
+	clean := cleanNotice(source, 20000)
 	for _, c := range model {
-		if !dateAppearsIn(c.Date, source, refYear) {
+		passage, ok := supportingPassage(clean, c, refYear)
+		if !ok {
 			continue
 		}
-		if c.Time != "" && !timeAppearsIn(c.Time, source) {
-			c.Time = ""
+		c.Excerpt = oneLine(passage, 240)
+		c.Kind = kindFrom("", passage)
+		c.Title = oneLine(firstNonEmpty(c.Title, passage), 80)
+		if c.Kind == KindFiling || c.Kind == KindHistorical || c.Kind == KindSuperseded || c.Kind == KindMention {
+			c.Resolution = ResUnclassified
+			if c.Kind == KindFiling {
+				c.Resolution = ResFiling
+			}
+			if c.Kind == KindHistorical {
+				c.Resolution = ResHistorical
+			}
 		}
-		if c.Title == "" {
-			c.Title = "Date in document"
-		}
-		c.Kind = kindFrom(c.Title, c.Title)
-		c.Excerpt = excerptAround(cleanNotice(source, 20000), c.Date)
-		if instruction(c.Excerpt) || instruction(c.Title) {
+		if instruction(passage) {
 			c.Resolution = ResInvalid
+		}
+		if c.Time != "" && !timeAppearsIn(c.Time, passage) {
+			c.Time = ""
+			if c.Resolution == "" {
+				c.Resolution = ResUnclassified
+			}
 		}
 		if containsCandidate(out, c) {
 			continue
@@ -168,6 +182,28 @@ func MergeVerified(source string, found, model []Candidate, refYear int) []Candi
 		out = append(out, c)
 	}
 	return out
+}
+
+func supportingPassage(clean string, c Candidate, refYear int) (string, bool) {
+	if !validISO(c.Date) {
+		return "", false
+	}
+	parts := regexp.MustCompile(`[\n.]+`).Split(clean, -1)
+	var hits []string
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" || !dateAppearsIn(c.Date, part, refYear) {
+			continue
+		}
+		if c.Time != "" && !timeAppearsIn(c.Time, part) {
+			continue
+		}
+		hits = append(hits, part)
+	}
+	if len(hits) != 1 {
+		return "", false
+	}
+	return hits[0], true
 }
 
 var months = []string{
@@ -240,11 +276,18 @@ func pageMarks(text string) []struct {
 		at   int
 		page string
 	}
-	re := regexp.MustCompile(`(?m)<!--\s*page:\s*(\d+)\s*-->|^Page\s+(\d+)\b`)
+	re := regexp.MustCompile(`(?m)<!--\s*page:\s*(\d+)\s*-->|^## Page (\d+)\s*$|^Page (\d+)\b`)
 	for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
-		num := text[m[2]:m[3]]
-		if m[2] < 0 {
-			num = text[m[4]:m[5]]
+		num := ""
+		for g := 1; g <= 3; g++ {
+			start, end := m[g*2], m[g*2+1]
+			if start >= 0 && end >= start && end <= len(text) {
+				num = text[start:end]
+				break
+			}
+		}
+		if num == "" {
+			continue
 		}
 		marks = append(marks, struct {
 			at   int
@@ -700,7 +743,7 @@ func oneLine(s string, max int) string {
 
 func containsCandidate(list []Candidate, c Candidate) bool {
 	for _, x := range list {
-		if x.Date == c.Date && x.Time == c.Time && x.Kind == c.Kind && x.Anchor == c.Anchor {
+		if x.Date == c.Date && x.Time == c.Time && x.Kind == c.Kind && x.Anchor == c.Anchor && titlesCompatible(c.Title, x.Title) {
 			return true
 		}
 	}
@@ -718,7 +761,7 @@ func dedupeCandidates(in []Candidate, _ int) []Candidate {
 		}
 		replaced := false
 		for i, x := range out {
-			if c.Date != "" && x.Date == c.Date && x.Time == c.Time && c.Anchor == "" && x.Anchor == "" {
+			if c.Date != "" && x.Date == c.Date && x.Time == c.Time && c.Anchor == "" && x.Anchor == "" && titlesCompatible(c.Title, x.Title) {
 				if kindRank(c.Kind) > kindRank(x.Kind) {
 					c.Excerpt = firstNonEmpty(c.Excerpt, x.Excerpt)
 					c.Location = firstNonEmpty(c.Location, x.Location)
@@ -729,7 +772,7 @@ func dedupeCandidates(in []Candidate, _ int) []Candidate {
 				replaced = true
 				break
 			}
-			if x.Date == c.Date && x.Time == c.Time && x.Kind == c.Kind && x.Anchor == c.Anchor {
+			if x.Date == c.Date && x.Time == c.Time && x.Kind == c.Kind && x.Anchor == c.Anchor && titlesCompatible(c.Title, x.Title) {
 				replaced = true
 				break
 			}
@@ -752,6 +795,20 @@ func kindRank(k string) int {
 	default:
 		return 1
 	}
+}
+
+func titlesCompatible(a, b string) bool {
+	a, b = eventSlug(a), eventSlug(b)
+	if a == "" || b == "" {
+		return a == b
+	}
+	return a == b || strings.HasPrefix(a, b) || strings.HasPrefix(b, a) || strings.Contains(a, b) || strings.Contains(b, a)
+}
+
+func eventSlug(s string) string {
+	s = regexp.MustCompile(`(?i)\d{1,2}:\d{2}\s*[ap]\.?\s*m\.?`).ReplaceAllString(s, "")
+	s = regexp.MustCompile(`(?i)\s+at\s*$`).ReplaceAllString(s, "")
+	return slug(s)
 }
 
 func preferTitle(c Candidate) string {

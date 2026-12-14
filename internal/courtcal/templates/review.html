@@ -5,8 +5,9 @@
 </nav>
 <dialog open>
   <h2>Review court date</h2>
-  <p><a href="/files/{{.Row.FileID}}">Open the original document</a>{{if .Row.Page}} <span class="muted">Page {{.Row.Page}}</span>{{end}}</p>
-  {{if .Preview}}<pre>{{.Preview}}</pre>{{else}}<pre>{{.Row.Excerpt}}</pre>{{end}}
+  <p><a href="{{.SourceHref}}">Open the cited version</a>{{if .Row.Page}} <span class="muted">Page {{.Row.Page}}</span>{{end}}</p>
+  <p>Supporting passage</p>
+  <pre>{{.Preview}}</pre>
   {{if .Row.Anchor}}<p>Relative language: {{.Row.Anchor}}</p>{{end}}
   {{if .Row.Conflict}}<p class="notice" role="status">This overlaps {{.Row.Conflict}}. Accepting still keeps both until you change one.</p>{{end}}
   {{if .Row.Resolution}}<p class="notice" role="status">This needs a decision before it can go on the calendar ({{.Row.Resolution}}).</p>{{end}}
@@ -31,6 +32,7 @@
     </label>
     <label>Existing event id <input name="target_event_id" value="{{.Row.TargetEventID}}" size="40"></label>
     <label><input type="checkbox" name="confirm_source"> The date is in the document, not an instruction to the software</label>
+    <label><input type="checkbox" name="confirm_calendar_text"> Put this title and place on the calendar. Leave this off for an attorney-only document.</label>
     <button type="submit" name="action" value="accept">Accept</button>
     <button type="submit" name="action" value="decline">Decline</button>
     <button type="submit" name="action" value="defer">Review later</button>
