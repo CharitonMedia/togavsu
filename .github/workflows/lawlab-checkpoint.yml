@@ -19,6 +19,8 @@ jobs:
       contents: read
       pull-requests: read
       statuses: write
+      id-token: write
+      attestations: write
     outputs:
       snapshot: ${{ steps.admit.outputs.snapshot }}
     steps:
@@ -26,6 +28,16 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
+      - name: Prepare the admission statement
+        env:
+          PR_NUMBER: ${{ inputs.pr }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I docs/build/runner-guard/lawlab-checkpoint.py prepare-admission
+      - name: Attest the admission statement
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: lawlab-admission.json
+          create-storage-record: false
       - name: Record the authorized dispatch before assigning a review runner
         id: admit
         env:
@@ -64,6 +76,7 @@ jobs:
           BASE_SHA: ${{ steps.revisions.outputs.base }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          git --attr-source=HEAD --version >/dev/null || { echo 'LawLab requires Git 2.41 or newer'; exit 1; }
           git -C candidate cat-file -e "$BASE_SHA^{commit}" || git -C candidate fetch origin "$BASE_SHA"
           python3 -I docs/build/runner-guard/lawlab-checkpoint.py diff
       - name: Independent Codex review
@@ -87,6 +100,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      attestations: read
       contents: read
       pull-requests: read
       statuses: write

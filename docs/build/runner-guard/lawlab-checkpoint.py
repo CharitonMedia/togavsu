@@ -9,6 +9,7 @@ import sys
 import tempfile
 from itertools import count
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -22,15 +23,30 @@ OWNER = "pattalkslaw-del"
 ADMISSION_ANCHOR = "627c0e346cea7265a07639cb893ea2e7feb9a5ef"
 
 
-def github(path, payload=None):
+def github(path, payload=None, *, missing_ok=False):
     headers = {"Accept": "application/vnd.github+json"}
     if token := os.environ.get("GH_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
+    else:
+        if payload is not None:
+            raise SystemExit("Publishing requires the workflow token")
+        command = ["gh", "api", "--hostname", "github.com", f"repos/{REPO}{path}"]
+        response = subprocess.run(command, capture_output=True, text=True)
+        if response.returncode == 0:
+            return json.loads(response.stdout)
+        if missing_ok and "HTTP 404" in response.stderr:
+            return None
+        raise SystemExit("GitHub CLI API read failed. Sign in to github.com and check repository access.")
     if payload is not None:
         headers["Content-Type"] = "application/json"
     data = json.dumps(payload).encode() if payload is not None else None
-    with urlopen(Request(API + path, data=data, headers=headers)) as response:
-        return json.load(response)
+    try:
+        with urlopen(Request(API + path, data=data, headers=headers)) as response:
+            return json.load(response)
+    except HTTPError as error:
+        if missing_ok and error.code == 404:
+            return None
+        raise
 
 
 def review_context(pr):
@@ -165,6 +181,30 @@ def admission_context(pr):
     return f"LawLab admission/PR {pr}"
 
 
+def admission_statement(pr, run_id, number):
+    return json.dumps({"pr": pr, "run_id": run_id, "run_number": number, "version": 1}, sort_keys=True).encode("ascii")
+
+
+def has_admission_attestation(pr, run_id, number):
+    statement = admission_statement(pr, run_id, number)
+    digest = hashlib.sha256(statement).hexdigest()
+    response = github(f"/attestations/sha256:{digest}", missing_ok=True)
+    if not response or not response["attestations"]:
+        return False
+    with tempfile.TemporaryDirectory() as temp:
+        subject = Path(temp) / "lawlab-admission.json"
+        subject.write_bytes(statement)
+        bundle = Path(temp) / "attestations.jsonl"
+        bundle.write_text("\n".join(json.dumps(item["bundle"]) for item in response["attestations"]) + "\n",
+                          encoding="utf-8")
+        return subprocess.run(
+            ["gh", "attestation", "verify", str(subject), "--repo", REPO, "--bundle", str(bundle),
+             "--cert-identity", f"https://github.com/{REPO}/{WORKFLOW_PATH}@refs/heads/main",
+             "--source-ref", "refs/heads/main", "--deny-self-hosted-runners"],
+            capture_output=True,
+        ).returncode == 0
+
+
 def require_latest_admission(run, current):
     # Status history survives deletion of an Actions run. Compare run numbers, not
     # write order, so publishing another record for an older run cannot revive it.
@@ -178,12 +218,15 @@ def require_latest_admission(run, current):
                     or status["creator"]["login"] != "github-actions[bot]"):
                 continue
             match = re.fullmatch(r"Authorized LawLab dispatch ([1-9][0-9]*)", status["description"] or "")
-            if not match:
+            target = re.fullmatch(re.escape(run_url("")) + r"([1-9][0-9]*)", status.get("target_url") or "")
+            if not match or not target:
                 continue
             number = int(match[1])
-            if number > run["run_number"]:
+            run_id = int(target[1])
+            if number > run["run_number"] and has_admission_attestation(current["pr"], run_id, number):
                 raise SystemExit("A newer recorded LawLab admission supersedes the selected review")
-            if number == run["run_number"] and status["target_url"] == run_url(run["id"]):
+            if (number == run["run_number"] and run_id == run["id"]
+                    and has_admission_attestation(current["pr"], run_id, number)):
                 found_selected = True
         if len(statuses) < 100:
             break
@@ -215,13 +258,19 @@ def main():
     current = review_context(github(f"/pulls/{number}"))
     if current["pr"] != int(number):
         raise SystemExit("Unexpected PR number")
+    if operation == "prepare-admission":
+        Path("lawlab-admission.json").write_bytes(admission_statement(
+            current["pr"], int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_NUMBER"])))
+        return
     if operation == "admit":
         snapshot = status_context(current)
-        target_url = run_url(int(os.environ["GITHUB_RUN_ID"]))
+        run_id = int(os.environ["GITHUB_RUN_ID"])
+        run_number = int(os.environ["GITHUB_RUN_NUMBER"])
+        target_url = run_url(run_id)
         github(f"/statuses/{ADMISSION_ANCHOR}", {
             "state": "pending",
             "context": admission_context(current["pr"]),
-            "description": f"Authorized LawLab dispatch {int(os.environ['GITHUB_RUN_NUMBER'])}",
+            "description": f"Authorized LawLab dispatch {run_number}",
             "target_url": target_url,
         })
         # Clear an earlier green status before this dispatch can reach a runner.

@@ -34,6 +34,9 @@ class LawLabTests(unittest.TestCase):
         self.admission = dict(context=lawlab.admission_context(222), state="pending",
                               creator={"login": "github-actions[bot]"}, description="Authorized LawLab dispatch 5",
                               target_url=lawlab.run_url(32))
+        attestations = patch.object(lawlab, "has_admission_attestation", return_value=True)
+        self.verify_attestation = attestations.start()
+        self.addCleanup(attestations.stop)
 
     def evidence(self, directory):
         (directory / "review-context.json").write_text(json.dumps(self.current), encoding="utf-8")
@@ -183,6 +186,23 @@ class LawLabTests(unittest.TestCase):
                         lawlab.main()
                     api.assert_called_once_with("/pulls/222")
 
+    def test_unsigned_newer_status_does_not_supersede_a_signed_admission(self):
+        unrelated = dict(self.admission, description="Authorized LawLab dispatch 999",
+                         target_url=lawlab.run_url(99))
+        self.verify_attestation.side_effect = [False, True]
+        with patch.object(lawlab, "github", return_value=[unrelated, self.admission]):
+            lawlab.require_latest_admission(self.run_record, self.current)
+        self.verify_attestation.assert_any_call(222, 99, 999)
+        self.verify_attestation.assert_called_with(222, 32, 5)
+
+    def test_verifier_metadata_uses_the_signed_in_cli(self):
+        with patch.dict(os.environ, {"GH_TOKEN": ""}):
+            response = subprocess.CompletedProcess([], 0, json.dumps(self.pr), "")
+            with patch.object(lawlab.subprocess, "run", return_value=response) as process:
+                self.assertEqual(lawlab.github("/pulls/222"), self.pr)
+                self.assertEqual(process.call_args.args[0],
+                                 ["gh", "api", "--hostname", "github.com", f"repos/{lawlab.REPO}/pulls/222"])
+
     def test_live_base_must_be_an_ancestor_of_the_head(self):
         with tempfile.TemporaryDirectory() as temp:
             git = ["git", "-C", temp, "-c", "user.name=Test", "-c", "user.email=test@example.com",
@@ -267,6 +287,24 @@ class LawLabTests(unittest.TestCase):
         self.assertIn("format('lawlab-rejected-{0}-{1}', github.run_id, github.run_attempt)", integration)
         self.assertIn("needs: admit", integration)
         self.assertIn("group: togavsu-lawlab-review", integration)
+
+
+class LawLabAttestationTests(unittest.TestCase):
+    def test_attestation_is_bound_to_statement_and_hosted_main_workflow(self):
+        statement = lawlab.admission_statement(222, 32, 5)
+
+        def verify(command, **kwargs):
+            self.assertEqual(command[:3], ["gh", "attestation", "verify"])
+            self.assertEqual(Path(command[3]).read_bytes(), statement)
+            self.assertIn(f"https://github.com/{lawlab.REPO}/{lawlab.WORKFLOW_PATH}@refs/heads/main", command)
+            self.assertIn("--deny-self-hosted-runners", command)
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(lawlab, "github", return_value={"attestations": [{"bundle": {}}]}) as api:
+            with patch.object(lawlab.subprocess, "run", side_effect=verify):
+                self.assertTrue(lawlab.has_admission_attestation(222, 32, 5))
+            api.assert_called_once_with(f"/attestations/sha256:{lawlab.hashlib.sha256(statement).hexdigest()}",
+                                        missing_ok=True)
 
 
 if __name__ == "__main__":
