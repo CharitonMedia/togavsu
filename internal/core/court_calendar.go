@@ -91,29 +91,38 @@ func courtTiming(reg *settings.Registry) func(context.Context) courtcal.JobTimin
 }
 
 func courtDuration(ctx context.Context, reg *settings.Registry, key string) time.Duration {
-	var none time.Duration
+	var unset time.Duration
 	raw, err := reg.Get(ctx, key)
-	if err != nil {
-		return none
-	}
-	d, err := time.ParseDuration(raw)
-	if err != nil {
-		return none
+	d, perr := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil || perr != nil || d <= unset {
+		d, perr = time.ParseDuration(settingDefault(key))
+		if perr != nil || d <= unset {
+			return unset
+		}
 	}
 	return d
 }
 
 func courtInt(ctx context.Context, reg *settings.Registry, key string) int {
-	var none int
+	var unset int
 	raw, err := reg.Get(ctx, key)
-	if err != nil {
-		return none
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil {
-		return none
+	n, perr := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || perr != nil || n <= unset {
+		n, perr = strconv.Atoi(strings.TrimSpace(settingDefault(key)))
+		if perr != nil || n <= unset {
+			return unset
+		}
 	}
 	return n
+}
+
+func settingDefault(key string) string {
+	for _, def := range settings.Definitions() {
+		if def.Key == key {
+			return def.Default
+		}
+	}
+	return ""
 }
 
 type courtModel struct{ models doctender.Models }

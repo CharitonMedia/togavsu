@@ -264,3 +264,13 @@ func (m *scriptedModel) Extract(context.Context, string) ([]Candidate, error) {
 	m.calls++
 	return m.rows, nil
 }
+
+func TestRunUsesTheDefaultIntervalWhenUnset(t *testing.T) {
+	l := newLab(t)
+	l.svc.d.Timing = func(context.Context) JobTiming { return JobTiming{} }
+	ctx, cancel := context.WithCancel(l.ctx)
+	cancel()
+	if err := l.svc.Run(ctx); err != context.Canceled {
+		t.Fatal(err)
+	}
+}

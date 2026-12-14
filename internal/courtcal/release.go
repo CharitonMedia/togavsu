@@ -175,8 +175,30 @@ func titleDescribed(notice, eventTitle string) bool {
 }
 
 func (s *Service) jobTiming(ctx context.Context) JobTiming {
+	var t JobTiming
 	if s.d.Timing != nil {
-		return s.d.Timing(ctx)
+		t = s.d.Timing(ctx)
 	}
-	return JobTiming{}
+	return fillTiming(t)
+}
+
+// fillTiming replaces a zero or unset interval with the courtcal setting default.
+// A zero poll would panic in time.NewTicker.
+func fillTiming(t JobTiming) JobTiming {
+	if t.Lease <= 0 {
+		t.Lease = 2 * time.Minute
+	}
+	if t.Retry <= 0 {
+		t.Retry = 15 * time.Second
+	}
+	if t.Poll <= 0 {
+		t.Poll = 2 * time.Second
+	}
+	if t.MissingAttempts <= 0 {
+		t.MissingAttempts = 8
+	}
+	if t.ExtractAttempts <= 0 {
+		t.ExtractAttempts = 5
+	}
+	return t
 }

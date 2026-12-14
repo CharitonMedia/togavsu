@@ -97139,6 +97139,11 @@
           "calendar.deadline_reminder_days",
           "calendar.event_reminder_days",
           "courtcal.deadline_rules",
+          "courtcal.job_lease",
+          "courtcal.retry_wait",
+          "courtcal.poll_interval",
+          "courtcal.missing_attempts",
+          "courtcal.extract_attempts",
           "calendar.ical_enabled",
           "calendar.available_dates_range_months",
           "calendar.available_dates_purpose",
@@ -110180,6 +110185,55 @@
       "secret": false,
       "locked": false,
       "help": "Rules that calculate a relative deadline from one verified anchor. Each rule is an object with phrase, anchor (hearing, trial, filing, or date), offset_days, and title. No rule ships with Togavsu. A phrase that matches more than one date is left for review."
+    },
+    {
+      "key": "courtcal.job_lease",
+      "type": "string",
+      "tab": "calendar",
+      "default": "2m0s",
+      "secret": false,
+      "locked": false,
+      "help": "How long one worker holds a court-date job. Default 2 minutes. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "courtcal.retry_wait",
+      "type": "string",
+      "tab": "calendar",
+      "default": "15s",
+      "secret": false,
+      "locked": false,
+      "help": "How long to wait before reading a court document again. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "courtcal.poll_interval",
+      "type": "string",
+      "tab": "calendar",
+      "default": "2s",
+      "secret": false,
+      "locked": false,
+      "help": "How often the court-date worker looks for a job. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "courtcal.missing_attempts",
+      "type": "integer",
+      "tab": "calendar",
+      "default": 8,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 50,
+      "help": "Tries before a court document with no text is left for review."
+    },
+    {
+      "key": "courtcal.extract_attempts",
+      "type": "integer",
+      "tab": "calendar",
+      "default": 5,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 50,
+      "help": "Tries before a court-date reading is left for review."
     },
     {
       "key": "calendar.ical_enabled",

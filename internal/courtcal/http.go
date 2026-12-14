@@ -100,6 +100,9 @@ func (h *Handler) writeCaller(r *http.Request) (domain.Principal, error) {
 	if err != nil {
 		return p, err
 	}
+	if err := courtStaff(p); err != nil {
+		return domain.Principal{}, err
+	}
 	if r.Header.Get("Cookie") != "" {
 		c, cerr := r.Cookie(practice.CSRFCookie)
 		token := r.Header.Get("X-CSRF-Token")
@@ -110,10 +113,20 @@ func (h *Handler) writeCaller(r *http.Request) (domain.Principal, error) {
 	return p, nil
 }
 
+func courtStaff(p domain.Principal) error {
+	if p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff) {
+		return nil
+	}
+	return domain.Forbidden("admin, attorney, or staff role is required")
+}
+
 func (h *Handler) formCaller(r *http.Request) (domain.Principal, error) {
 	p, err := h.principal(r)
 	if err != nil {
 		return p, err
+	}
+	if err := courtStaff(p); err != nil {
+		return domain.Principal{}, err
 	}
 	c, cerr := r.Cookie(practice.CSRFCookie)
 	if cerr != nil || c.Value == "" || c.Value != r.FormValue("csrf") {
@@ -204,7 +217,10 @@ func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
 	}
 	row, err := h.Svc.Get(r.Context(), p, domain.ID(r.PathValue("id")))
 	if err != nil {
-		writeErr(w, err)
+		h.render(w, r, "review", "Review court date", reviewView{
+			CSRF: h.csrf(w, r), Matters: h.matters(r.Context(), p),
+			Kinds: []string{KindHearing, KindAppearance, KindTrial, KindDeadline, KindCancel, KindReschedule, KindHistorical, KindFiling, KindRelative, KindMention},
+		})
 		return
 	}
 	preview := row.Excerpt
