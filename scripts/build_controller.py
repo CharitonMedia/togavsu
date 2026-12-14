@@ -992,6 +992,9 @@ class ActionsRemote(Remote):
             # One read of the branch serves both the check and the next run's base, so a push landing between two
             # reads can't slip into the base unchecked.
             head = self.branch_head(agent["branch"]) if agent.get("pr") else None
+            # A tag only goes to an open pull request: one closed since the last tag (a refused first tag kept its
+            # draft, say) would take work nobody can merge and hold a worker slot for it.
+            closed = agent.get("pr") and self.gh("pulls/" + str(agent["pr"])).get("state") != "open"
             unvalidated = published and self.tag_unvalidated(agent, published, head)
             unstarted = not published and agent.get("pr") and not self.tag_start_ok(agent, head)
         except ObservationError as error:
@@ -999,6 +1002,9 @@ class ActionsRemote(Remote):
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             raise DispatchRefused("Could not check lane branch " + agent["branch"] + " before tagging, nothing was sent: "
                                   + str(error)[-200:]) from error
+        if closed:
+            raise DispatchRefused("Pull request #" + str(agent["pr"]) + " of lane " + agent["branch"] + " is closed, nothing "
+                                  "was sent; retire the lane with --rehome", halt=True)
         if unstarted:
             raise DispatchRefused("Lane branch " + agent["branch"] + " has commits no request ID check covered before "
                                   "its first published run; inspect pull request #" + str(agent.get("pr")) + ", close it, "

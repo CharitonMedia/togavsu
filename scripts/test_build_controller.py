@@ -4229,6 +4229,18 @@ class TagLaneTests(unittest.TestCase):
         self.assertIn("no request ID check covered", str(refused.exception))
         self.assertFalse([c for c in self.remote.comments if c["body"].startswith("@cursor")])
 
+    def test_retried_first_tag_refuses_a_closed_pull_request(self):
+        self.remote.comment_error = "gh: Forbidden (HTTP 403)"
+        with self.assertRaises(build_controller.DispatchRefused):
+            self.launch()
+        self.remote.comment_error = None
+        self.remote.pulls[0]["state"] = "closed"  # The integration lead closed the draft before retiring the lane.
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.launch()
+        self.assertTrue(refused.exception.halt)
+        self.assertIn("is closed", str(refused.exception))
+        self.assertFalse([c for c in self.remote.comments if c["body"].startswith("@cursor")])
+
     def test_a_fresh_summary_waits_for_a_final_push_before_publishing(self):
         self.launch()
         ack = self.seen_ack()
