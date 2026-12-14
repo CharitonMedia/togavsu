@@ -2,7 +2,11 @@
 
 ## LawLab integration checkpoint
 
-Use the `LawLab integration checkpoint` workflow from `main` for open PRs targeting `integration/data-migration`. Dispatch it under the repository owner's account with the PR number. It uses a dedicated `codex-lawlab` runner and the `togavsu-review` account's own ChatGPT sign-in. The build runners keep their separate label and do not receive review jobs.
+Use the `LawLab integration checkpoint` workflow from `main` for open PRs targeting `integration/data-migration`. From trusted `main`, sign in as the repository owner with GitHub CLI and dispatch through the command below. It records the owner request before asking GitHub to queue the workflow, so an earlier pass stays superseded even if the new run never starts. The workflow uses a dedicated `codex-lawlab` runner and the `togavsu-review` account's own ChatGPT sign-in. The build runners keep their separate label and do not receive review jobs.
+
+```bash
+PR_NUMBER=222 python3 -I docs/build/runner-guard/lawlab-checkpoint.py dispatch
+```
 
 Before bringing the review runner online, register it in the organization runner group `togavsu-lawlab-review`. Restrict repository access to `CharitonMedia/togavsu` and workflow access to `CharitonMedia/togavsu/.github/workflows/lawlab-checkpoint.yml@refs/heads/main`. GitHub must enforce that restriction before assigning a job. The host guard checks the event and trusted revision independently. Verify admission with a separate credential-free runner in the restricted group before enabling the review service.
 
