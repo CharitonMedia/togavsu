@@ -486,15 +486,19 @@ func (s *Service) Link(ctx context.Context, p domain.Principal, from, to domain.
 		if err := s.st.insertLink(ctx, l); err != nil {
 			return err
 		}
-		return s.record(ctx, p, "file", from, "link", "", relationship+" "+string(to))
+		if err := s.record(ctx, p, "file", from, "link", "", relationship+" "+string(to)); err != nil {
+			return err
+		}
+		// The court-date reconciliation joins this transaction. A failure rolls the
+		// link back, so the API does not report an error after the link is saved,
+		// and a stop before commit leaves no link without its follow-up.
+		if s.onLink != nil && relationship == "attachment" {
+			return s.onLink(ctx, from, to, relationship)
+		}
+		return nil
 	})
 	if err != nil {
 		return LinkView{}, err
-	}
-	if s.onLink != nil && relationship == "attachment" {
-		if err := s.onLink(ctx, from, to, relationship); err != nil {
-			return LinkView{}, err
-		}
 	}
 	return LinkView{ID: l.ID, CreatedAt: domain.FormatUTC(l.CreatedAt), CreatedBy: l.CreatedBy, FromFileID: from, ToFileID: to, Relationship: relationship}, nil
 }

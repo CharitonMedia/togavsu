@@ -188,8 +188,13 @@ func TestOrdinaryDocumentIsNotAReviewItem(t *testing.T) {
 	if _, err := l.svc.Ingest(l.ctx, hearing); err != nil {
 		t.Fatal(err)
 	}
-	if model.calls != 0 {
-		t.Fatal("model ran after a date was already read")
+	if model.calls != 1 {
+		t.Fatalf("model calls = %d", model.calls)
+	}
+	for _, row := range mustQueue(t, l) {
+		if row.Date == "2026-05-01" {
+			t.Fatalf("invented model date kept: %+v", row)
+		}
 	}
 }
 

@@ -74,7 +74,46 @@ func openCourtCalendar(pool *sql.DB, reg *settings.Registry, cal *calendar.Servi
 		},
 		System: systemPrincipal(),
 		Worker: "court-calendar",
+		Timing: courtTiming(reg),
 	})
+}
+
+func courtTiming(reg *settings.Registry) func(context.Context) courtcal.JobTiming {
+	return func(ctx context.Context) courtcal.JobTiming {
+		return courtcal.JobTiming{
+			Lease:           courtDuration(ctx, reg, "courtcal.job_lease"),
+			Retry:           courtDuration(ctx, reg, "courtcal.retry_wait"),
+			Poll:            courtDuration(ctx, reg, "courtcal.poll_interval"),
+			MissingAttempts: courtInt(ctx, reg, "courtcal.missing_attempts"),
+			ExtractAttempts: courtInt(ctx, reg, "courtcal.extract_attempts"),
+		}
+	}
+}
+
+func courtDuration(ctx context.Context, reg *settings.Registry, key string) time.Duration {
+	var none time.Duration
+	raw, err := reg.Get(ctx, key)
+	if err != nil {
+		return none
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return none
+	}
+	return d
+}
+
+func courtInt(ctx context.Context, reg *settings.Registry, key string) int {
+	var none int
+	raw, err := reg.Get(ctx, key)
+	if err != nil {
+		return none
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return none
+	}
+	return n
 }
 
 type courtModel struct{ models doctender.Models }

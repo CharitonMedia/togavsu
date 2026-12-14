@@ -6,6 +6,7 @@
 </nav>
 <p>Dates proposed from scheduling orders and court notices. Nothing is put on the calendar until you accept it.</p>
 {{if .Waiting}}<p class="notice" role="status">The document is saved. Dates will show here once its text has been read.</p>{{end}}
+{{if .BulkError}}<p class="notice" role="alert">Nothing was saved. {{.BulkError}}</p>{{end}}
 <p class="muted">Deadline rules are in Settings, under Court deadline rules. A rule runs only when its phrase names one verified anchor.</p>
 <form id="court-drop" method="post" action="/calendar/court-proposals/import" enctype="multipart/form-data">
   <input type="hidden" name="csrf" value="{{.CSRF}}">

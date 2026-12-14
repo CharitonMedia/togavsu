@@ -87,6 +87,9 @@ func newLab(t *testing.T) *lab {
 		Address: func(_ context.Context, user domain.ID) (string, error) {
 			return string(user) + "@firm.example", nil
 		},
+		Timing: func(context.Context) JobTiming {
+			return JobTiming{Lease: 2 * time.Minute, Retry: 15 * time.Second, Poll: 2 * time.Second, MissingAttempts: 8, ExtractAttempts: 5}
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

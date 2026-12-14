@@ -9,6 +9,25 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
+type memoryHold struct{}
+
+func (m *Memory) enter(ctx context.Context) func() {
+	if ctx != nil && ctx.Value(memoryHold{}) == m {
+		return func() {}
+	}
+	m.mu.Lock()
+	return m.mu.Unlock
+}
+
+func cloneProps(in []Proposal) []Proposal {
+	out := make([]Proposal, len(in))
+	for i := range in {
+		out[i] = in[i]
+		out[i].Sources = append([]SourceRef(nil), in[i].Sources...)
+	}
+	return out
+}
+
 // Memory is the Store used in tests. One lock is held for the whole Update call,
 // including the calendar write the service makes there, so two approvals of the
 // same proposal cannot both create an event.
@@ -34,9 +53,8 @@ func (m *Memory) nextID() domain.ID {
 	return id
 }
 
-func (m *Memory) Enqueue(_ context.Context, j Job) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) Enqueue(ctx context.Context, j Job) (bool, error) {
+	defer m.enter(ctx)()
 	now := time.Now().UTC()
 	for i := range m.jobs {
 		if m.jobs[i].FileID == j.FileID && m.jobs[i].VersionID == j.VersionID {
@@ -76,9 +94,8 @@ func adoptJob(have *Job, in Job, now time.Time) {
 	have.ClaimToken = ""
 }
 
-func (m *Memory) Claim(_ context.Context, owner string, now time.Time, lease time.Duration) (Job, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) Claim(ctx context.Context, owner string, now time.Time, lease time.Duration) (Job, bool, error) {
+	defer m.enter(ctx)()
 	for i := range m.jobs {
 		j := &m.jobs[i]
 		due := !j.NextAt.After(now)
@@ -100,9 +117,8 @@ func (m *Memory) holds(j Job, owner, token string) bool {
 	return j.LeaseOwner == owner && owner != "" && j.ClaimToken == token && token != ""
 }
 
-func (m *Memory) Requeue(_ context.Context, id domain.ID, owner, token, status, errText string, next time.Time) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) Requeue(ctx context.Context, id domain.ID, owner, token, status, errText string, next time.Time) error {
+	defer m.enter(ctx)()
 	for i := range m.jobs {
 		if m.jobs[i].ID != id {
 			continue
@@ -121,9 +137,8 @@ func (m *Memory) Requeue(_ context.Context, id domain.ID, owner, token, status, 
 	return domain.NotFound("court calendar job")
 }
 
-func (m *Memory) Finish(_ context.Context, id domain.ID, owner, token string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) Finish(ctx context.Context, id domain.ID, owner, token string) error {
+	defer m.enter(ctx)()
 	for i := range m.jobs {
 		if m.jobs[i].ID != id {
 			continue
@@ -140,9 +155,8 @@ func (m *Memory) Finish(_ context.Context, id domain.ID, owner, token string) er
 	return domain.NotFound("court calendar job")
 }
 
-func (m *Memory) JobByVersion(_ context.Context, file, version domain.ID) (Job, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) JobByVersion(ctx context.Context, file, version domain.ID) (Job, bool, error) {
+	defer m.enter(ctx)()
 	for _, j := range m.jobs {
 		if j.FileID == file && j.VersionID == version {
 			return j, true, nil
@@ -151,9 +165,8 @@ func (m *Memory) JobByVersion(_ context.Context, file, version domain.ID) (Job, 
 	return Job{}, false, nil
 }
 
-func (m *Memory) Insert(_ context.Context, p Proposal) (Proposal, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) Insert(ctx context.Context, p Proposal) (Proposal, bool, error) {
+	defer m.enter(ctx)()
 	for i := range m.props {
 		if m.props[i].Status == StatusMerged {
 			continue
@@ -173,9 +186,8 @@ func (m *Memory) Insert(_ context.Context, p Proposal) (Proposal, bool, error) {
 	return p, true, nil
 }
 
-func (m *Memory) AddSource(_ context.Context, id, file, version domain.ID) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) AddSource(ctx context.Context, id, file, version domain.ID) error {
+	defer m.enter(ctx)()
 	for i := range m.props {
 		if m.props[i].ID != id {
 			continue
@@ -193,9 +205,8 @@ func (m *Memory) AddSource(_ context.Context, id, file, version domain.ID) error
 	return domain.NotFound("court calendar proposal")
 }
 
-func (m *Memory) Get(_ context.Context, id domain.ID) (Proposal, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) Get(ctx context.Context, id domain.ID) (Proposal, error) {
+	defer m.enter(ctx)()
 	for _, p := range m.props {
 		if p.ID == id {
 			return p, nil
@@ -204,9 +215,8 @@ func (m *Memory) Get(_ context.Context, id domain.ID) (Proposal, error) {
 	return Proposal{}, domain.NotFound("court calendar proposal")
 }
 
-func (m *Memory) List(_ context.Context, f ListFilter) ([]Proposal, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) List(ctx context.Context, f ListFilter) ([]Proposal, error) {
+	defer m.enter(ctx)()
 	var out []Proposal
 	for _, p := range m.props {
 		if p.Status == StatusMerged {
@@ -243,8 +253,7 @@ func (m *Memory) ByFile(ctx context.Context, file domain.ID) ([]Proposal, error)
 }
 
 func (m *Memory) Update(ctx context.Context, id domain.ID, fn func(context.Context, Proposal) (Proposal, []Decision, error)) (Proposal, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer m.enter(ctx)()
 	for i := range m.props {
 		if m.props[i].ID != id {
 			continue
@@ -266,9 +275,8 @@ func (m *Memory) Update(ctx context.Context, id domain.ID, fn func(context.Conte
 	return Proposal{}, domain.NotFound("court calendar proposal")
 }
 
-func (m *Memory) AddDecision(_ context.Context, d Decision) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) AddDecision(ctx context.Context, d Decision) error {
+	defer m.enter(ctx)()
 	if d.ID.IsZero() {
 		d.ID = m.nextID()
 	}
@@ -276,9 +284,8 @@ func (m *Memory) AddDecision(_ context.Context, d Decision) error {
 	return nil
 }
 
-func (m *Memory) Decisions(_ context.Context, id domain.ID) ([]Decision, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) Decisions(ctx context.Context, id domain.ID) ([]Decision, error) {
+	defer m.enter(ctx)()
 	var out []Decision
 	for _, d := range m.decisions {
 		if d.ProposalID == id {
@@ -288,16 +295,14 @@ func (m *Memory) Decisions(_ context.Context, id domain.ID) ([]Decision, error) 
 	return out, nil
 }
 
-func (m *Memory) Rules(_ context.Context) ([]Rule, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) Rules(ctx context.Context) ([]Rule, error) {
+	defer m.enter(ctx)()
 	out := append([]Rule{}, m.rules...)
 	return out, nil
 }
 
-func (m *Memory) PutRule(_ context.Context, r Rule) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) PutRule(ctx context.Context, r Rule) error {
+	defer m.enter(ctx)()
 	if r.ID.IsZero() {
 		r.ID = m.nextID()
 	}
@@ -312,8 +317,7 @@ func (m *Memory) PutRule(_ context.Context, r Rule) error {
 }
 
 func (m *Memory) Combine(ctx context.Context, keep, drop domain.ID, fn func(context.Context, Proposal) (Proposal, error)) (Proposal, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer m.enter(ctx)()
 	ki, di := -1, -1
 	for i := range m.props {
 		switch m.props[i].ID {
@@ -355,9 +359,8 @@ func (m *Memory) Combine(ctx context.Context, keep, drop domain.ID, fn func(cont
 	return next, true, nil
 }
 
-func (m *Memory) Link(_ context.Context, a, b domain.ID) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) Link(ctx context.Context, a, b domain.ID) error {
+	defer m.enter(ctx)()
 	x, y := orderedFiles(a, b)
 	if x == "" || x == y {
 		return nil
@@ -369,9 +372,8 @@ func (m *Memory) Link(_ context.Context, a, b domain.ID) error {
 	return nil
 }
 
-func (m *Memory) Linked(_ context.Context, file domain.ID) ([]domain.ID, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *Memory) Linked(ctx context.Context, file domain.ID) ([]domain.ID, error) {
+	defer m.enter(ctx)()
 	var out []domain.ID
 	for key := range m.links {
 		x, y, ok := strings.Cut(key, "\n")
@@ -388,10 +390,31 @@ func (m *Memory) Linked(_ context.Context, file domain.ID) ([]domain.ID, error) 
 	return out, nil
 }
 
-// ExpireLease marks a running job's lease as already over, so another worker can claim it.
-func (m *Memory) ExpireLease(id domain.ID) {
+func (m *Memory) Lock(ctx context.Context, _ []domain.ID, fn func(context.Context) error) error {
+	if ctx != nil && ctx.Value(memoryHold{}) == m {
+		return fn(ctx)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	ctx = context.WithValue(ctx, memoryHold{}, m)
+	props := cloneProps(m.props)
+	decisions := append([]Decision(nil), m.decisions...)
+	links := map[string]bool{}
+	for k, v := range m.links {
+		links[k] = v
+	}
+	err := fn(ctx)
+	if err != nil {
+		m.props = props
+		m.decisions = decisions
+		m.links = links
+	}
+	return err
+}
+
+// ExpireLease marks a running job's lease as already over, so another worker can claim it.
+func (m *Memory) ExpireLease(id domain.ID) {
+	defer m.enter(context.Background())()
 	for i := range m.jobs {
 		if m.jobs[i].ID == id {
 			m.jobs[i].LeaseUntil = time.Unix(0, 0).UTC()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -493,6 +494,29 @@ WHERE id=$1`, string(keep), now, string(next.MatterID), next.Fingerprint, next.K
 		return err
 	})
 	return out, merged, err
+}
+
+func (p *Postgres) Lock(ctx context.Context, ids []domain.ID, fn func(context.Context) error) error {
+	return audit.WithTx(ctx, p.DB, func(ctx context.Context) error {
+		sorted := append([]domain.ID(nil), ids...)
+		sort.Slice(sorted, func(i, j int) bool { return string(sorted[i]) < string(sorted[j]) })
+		seen := map[domain.ID]bool{}
+		for _, id := range sorted {
+			if id.IsZero() || seen[id] {
+				continue
+			}
+			seen[id] = true
+			var locked string
+			err := p.q(ctx).QueryRowContext(ctx, `SELECT id FROM court_calendar_proposals WHERE id = $1 FOR UPDATE`, string(id)).Scan(&locked)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return fn(ctx)
+	})
 }
 
 func (p *Postgres) Link(ctx context.Context, a, b domain.ID) error {

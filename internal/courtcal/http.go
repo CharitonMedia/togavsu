@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -129,10 +130,11 @@ func (h *Handler) csrf(w http.ResponseWriter, r *http.Request) string {
 }
 
 type queueView struct {
-	CSRF    string
-	Rows    []Proposal
-	Matters []MatterOption
-	Waiting bool
+	CSRF      string
+	Rows      []Proposal
+	Matters   []MatterOption
+	Waiting   bool
+	BulkError string
 }
 
 func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
@@ -155,6 +157,7 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	}
 	h.render(w, r, "queue", "Court dates to review", queueView{
 		CSRF: h.csrf(w, r), Rows: rows, Matters: h.matters(r.Context(), p), Waiting: r.URL.Query().Get("waiting") == "1",
+		BulkError: r.URL.Query().Get("bulk_error"),
 	})
 }
 
@@ -313,7 +316,7 @@ func (h *Handler) bulk(w http.ResponseWriter, r *http.Request) {
 		seen[domain.ID(id)] = r.FormValue("seen_" + id)
 	}
 	if _, _, err := h.Svc.Bulk(r.Context(), p, ids, r.FormValue("action"), seen); err != nil {
-		writeErr(w, err)
+		http.Redirect(w, r, "/calendar/court-proposals?bulk_error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/calendar/court-proposals", http.StatusSeeOther)

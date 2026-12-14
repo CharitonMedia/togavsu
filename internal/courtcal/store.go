@@ -37,4 +37,8 @@ type Store interface {
 	// rows are still undecided, then applies fn to keep, so a fingerprint copied
 	// from drop does not collide with drop's still-active row.
 	Combine(ctx context.Context, keep, drop domain.ID, fn func(context.Context, Proposal) (Proposal, error)) (Proposal, bool, error)
+	// Lock holds ids, in id order, for the whole of fn. Linking, merging, and
+	// approval of one setting take this lock together so two proposals cannot
+	// both create an event. A Lock inside a Lock on the same store joins it.
+	Lock(ctx context.Context, ids []domain.ID, fn func(context.Context) error) error
 }

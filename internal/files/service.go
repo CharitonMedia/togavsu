@@ -114,7 +114,7 @@ type Service struct {
 	now          func() time.Time
 	newID        func() (domain.ID, error)
 	onVersion    func(ctx context.Context, ev VersionCreated)
-	// onLink runs after an attachment link commits. Nil does nothing.
+	// onLink runs inside the attachment-link transaction. Nil does nothing.
 	onLink func(ctx context.Context, from, to domain.ID, relationship string) error
 	// moduleOn reports whether a module is installed and enabled; nil refuses every
 	// module principal (SetModuleCheck).
@@ -267,8 +267,9 @@ func (s *Service) SetModuleCheck(fn func(ctx context.Context, module string) (bo
 	s.moduleOn = fn
 }
 
-// SetOnLink registers fn to run after an attachment link commits. The link is already
-// stored. A returned error is returned to the caller; it is not dropped. A nil fn clears the hook.
+// SetOnLink registers fn to run inside the attachment-link transaction, after the
+// link row is written and before it commits. A returned error rolls the link back.
+// A nil fn clears the hook.
 func (s *Service) SetOnLink(fn func(ctx context.Context, from, to domain.ID, relationship string) error) {
 	s.onLink = fn
 }

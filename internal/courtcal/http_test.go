@@ -144,7 +144,7 @@ func TestJSONEditsUseSnakeCase(t *testing.T) {
 	}
 	srv := httptest.NewServer(h.Routes())
 	defer srv.Close()
-	body := `{"confirm_calendar_text":true,"title":"Status conference","matter_id":"` + string(tid(8)) + `","seen_updated_at":"` + rows[0].Seen() + `"}`
+	body := `{"title":"Status conference","matter_id":"` + string(tid(8)) + `","seen_updated_at":"` + rows[0].Seen() + `"}`
 	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/calendar/court-proposals/"+string(rows[0].ID)+"/accept", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestJSONEditsUseSnakeCase(t *testing.T) {
 		b, _ := io.ReadAll(res.Body)
 		t.Fatalf("accept: %d %s", res.StatusCode, b)
 	}
-	if len(l.cal.events) != 1 || l.cal.events[0].Title != "Status conference" || l.cal.events[0].Location != "Courtroom 2" {
+	if len(l.cal.events) != 1 || l.cal.events[0].Title != "Status conference" || l.cal.events[0].Location != "" {
 		t.Fatalf("json edits ignored: %+v", l.cal.events)
 	}
 }
