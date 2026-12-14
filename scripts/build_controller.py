@@ -88,6 +88,14 @@ class AgentNotFound(Exception):
     """The agent endpoint itself returned 404, not its latest-run endpoint."""
 
 
+class DispatchRefused(RuntimeError):
+    """GitHub refused the dispatch, so nothing was sent; halt says a retry would not help."""
+
+    def __init__(self, message, halt=False):
+        super().__init__(message)
+        self.halt = halt
+
+
 class ObservationError(ValueError):
     """The response cannot establish worker execution state; observe again later."""
 
@@ -736,7 +744,7 @@ class ActionsRemote(Remote):
             if len(agent["runs"]) == 1:
                 registry.pop(agent_id)  # A refused create leaves no agent, like Cursor; the next launch retries.
             self.store(registry)
-            raise
+            raise DispatchRefused(str(error)) from error
         agent["runs"][-1]["state"] = "dispatched"
         self.store(registry)
         return run_id
@@ -898,6 +906,12 @@ class ActionsRemote(Remote):
         run_id = "run-" + str(uuid.uuid4())
         # A follow-up repeats the whole assignment for the lane workflow; on the pull request it is already in the
         # first tag, so send only the new instruction and keep the comment inside GitHub's limit.
+        # Cursor's replies carry no reference to the tag they answer, so a tag it never answered could still be
+        # answered late, and that answer would look like one to a new tag. Never post a second tag past one.
+        unanswered = [r["id"] for r in agent["runs"] if r.get("comment_id") and not r.get("ack_id") and not r.get("refused")]
+        if unanswered:
+            raise DispatchRefused("Cursor never answered tag " + unanswered[-1] + " on pull request #" + str(agent.get("pr"))
+                                  + "; close that pull request or start the assignment fresh", halt=True)
         lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
         # Only when Cursor has the first tag: a refused or unsent first tag means the retry carries it all again.
         delivered = any(r.get("ack_id") or r.get("cursor_agent") for r in agent["runs"])
@@ -925,7 +939,7 @@ class ActionsRemote(Remote):
             if len(agent["runs"]) == 1 and not agent.get("pr"):
                 registry.pop(agent_id)  # A refused create leaves no agent, like Cursor; the next launch retries.
             self.store(registry)
-            raise
+            raise DispatchRefused(str(error)) from error
         agent["runs"][-1].update(state="dispatched", comment_id=comment["id"])
         self.store(registry)
         return run_id
@@ -967,11 +981,11 @@ class ActionsRemote(Remote):
             start = parse_time(ours.get("created_at"))
             prompt = [c for c in replies if start and parse_time(c.get("created_at"))
                       and parse_time(c["created_at"]) - start <= LANE_DISPATCH_GRACE]
-            # An earlier tag Cursor never answered could still be what this reply answers; refuse to guess.
-            unanswered = [parse_time(r.get("dispatched_at")) for r in agent["runs"] if r is not entry
-                          and r.get("comment_id", 0) < entry.get("comment_id", 0) and r.get("comment_id")
-                          and not r.get("ack_id") and not r.get("refused")]
-            if prompt and any(t and parse_time(prompt[0]["created_at"]) - t <= LANE_DISPATCH_GRACE for t in unanswered):
+            # An earlier tag Cursor never answered could still be what this reply answers, however late; dispatch
+            # posts no tag past one, so this only holds records made before that rule.
+            unanswered = [r for r in agent["runs"] if r is not entry and r.get("comment_id")
+                          and r["comment_id"] < entry.get("comment_id", 0) and not r.get("ack_id") and not r.get("refused")]
+            if prompt and unanswered:
                 raise ObservationError("Cursor's reply could answer an earlier unanswered tag on lane " + agent["branch"])
             if prompt and not link(prompt[0]):
                 entry["refused"] = {"reply": (prompt[0].get("body") or "")[:300], "time": now()}
@@ -1003,7 +1017,17 @@ class ActionsRemote(Remote):
             if head and head != entry.get("base") and pull.get("draft") and pull.get("state") == "open":
                 self.graphql("mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})"
                              "{pullRequest{isDraft}}}", {"id": pull["node_id"]})
-            entry["published"] = {"head": head, "time": now()}
+                entry["published"] = {"head": head, "time": now()}
+            elif head and head != entry.get("base") or not pull.get("draft") or pull.get("state") != "open":
+                entry["published"] = {"head": head, "time": now()}
+            else:
+                # Cursor can post its summary before its push lands. Keep the ready step open until commits show,
+                # or until the grace period passes with none, which confirms the run changed nothing.
+                entry.setdefault("finished_seen", now())
+                if parse_time(entry["finished_seen"]) < dt.datetime.now(dt.timezone.utc) - LANE_DISPATCH_GRACE:
+                    entry["published"] = {"head": head, "time": now(), "no_commits": True}
+                else:
+                    status = "RUNNING"
             self.store(registry)
         branch = {"branch": agent["branch"], "repoUrl": "https://github.com/" + REPO}
         if agent.get("pr_url"):
@@ -1219,6 +1243,18 @@ class Controller:
         try:
             result = self.remote.cursor("POST", "/agents/" + record["agent_id"] + "/runs",
                 {"prompt": {"text": prompt + "\n\n" + CI_OWNERSHIP}})
+        except DispatchRefused as error:
+            # GitHub refused it, so nothing was sent: no uncertain delivery to hold for. Retry, up to three times.
+            record.pop("intent", None)
+            self.occupied -= 1
+            refusals = record["dispatch_refusals"] = record.get("dispatch_refusals", 0) + 1
+            if error.halt or refusals >= 3:
+                self.halt(task, record, "Dispatch refused, nothing was sent: " + str(error)[-200:])
+            else:
+                record["waiting"] = "Dispatch refused, nothing was sent; retrying next tick"
+                self.event(task, record["waiting"] + ": " + str(error)[-200:])
+                self.save()
+            return
         except Exception:
             self.event(task, "Delivery uncertain; integration lead must verify the dispatched run before reconciliation")
             raise
@@ -1232,6 +1268,7 @@ class Controller:
         if not isinstance(run_id, str) or not run_id:
             raise ValueError("Dispatch response missing a valid run ID; delivery remains uncertain")
         intent = record.pop("intent")
+        record.pop("dispatch_refusals", None)
         record.setdefault("delivered", []).append(intent["key"])
         if intent["repair"]:
             record["repair_count"] = record.get("repair_count", 0) + 1

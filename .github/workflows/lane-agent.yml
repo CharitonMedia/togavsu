@@ -76,6 +76,10 @@ jobs:
           bad = [k for k, rule in rules.items() if not re.fullmatch(rule, os.environ.get(k, ""))]
           if bad or os.environ["GITHUB_ACTOR"] != "pattalkslaw-del":
               sys.exit("Rejected dispatch: " + ", ".join(bad or ["actor"]))
+          # Codex lanes stay off until the LawLab runner keeps build commands away from its ChatGPT sign-in
+          # (docs/build/AUTOMATION.md, Codex lanes on LawLab). A manual dispatch stops here too.
+          if os.environ["LANE_WORKER"] == "codex":
+              sys.exit("Rejected dispatch: Codex lanes are off until the LawLab runner isolates its sign-in")
           PY
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -108,6 +112,11 @@ jobs:
           [ -z "${OPENAI_API_KEY:-}${CODEX_API_KEY:-}" ] || { echo "Codex lanes run on the ChatGPT sign-in only"; exit 1; }
           codex --version
           codex login status 2>&1 | grep -q "ChatGPT" || { echo "The LawLab Codex runner is not signed in to ChatGPT"; exit 1; }
+          # Keep the sign-in's tokens as they are before Codex runs, so the result scan has values build commands
+          # had no chance to replace. The copy stays in the job's temporary folder and leaves with it.
+          umask 077
+          python3 -I -c 'import json, os, pathlib, sys; t = json.loads((pathlib.Path(os.environ["CODEX_HOME"]) / "auth.json").read_text()).get("tokens") or {}; pathlib.Path(sys.argv[1]).write_text(json.dumps([str(t[k]) for k in ("access_token", "refresh_token", "id_token") if t.get(k)]))' \
+            "$RUNNER_TEMP/codex-signin-start.json" || { echo "Cannot read the Codex sign-in"; exit 1; }
       - name: Prepare assignment
         env:
           PROMPT_Z: ${{ inputs.prompt_z }}
@@ -207,8 +216,10 @@ jobs:
           forms = set()
           values = [os.environ.get(name, "") for name in ("SECRET_OAUTH", "SECRET_CURSOR", "SECRET_GITHUB")]
           if os.environ.get("LANE_WORKER") == "codex":
-              # The Codex sign-in is a file on the runner, not a secret: scan for its tokens the same way.
+              # The Codex sign-in is a file on the runner, not a secret: scan for its tokens the same way, both as
+              # they were before Codex ran and as they are now, after any refresh during the run.
               try:
+                  values += json.loads((temp / "codex-signin-start.json").read_text())
                   tokens = json.loads((pathlib.Path(os.environ.get("CODEX_HOME", "")) / "auth.json").read_text()).get("tokens") or {}
               except (OSError, ValueError):
                   sys.exit("Cannot read the Codex sign-in to scan for it; result withheld")

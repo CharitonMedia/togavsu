@@ -29,7 +29,7 @@ class ProductCICadence(unittest.TestCase):
             self.assertIn('run: sh scripts/ci/needs-gate.sh', block)
 
     def test_release_scope_and_main_smoke_remain(self):
-        self.assertIn('push:*|workflow_dispatch:*|pull_request:claude/togavsu-release-final-*)', self.workflow)
+        self.assertIn('push:*|workflow_dispatch:*|pull_request:claude/togavsu-release-final-*|pull_request:cursor/togavsu-release-final-*)', self.workflow)
         self.assertIn('run: sh scripts/ci/full-acceptance.sh', self.workflow)
         job = self.workflow.split('\n  full-acceptance:\n', 1)[1]
         self.assertIn("    if: github.event_name != 'schedule'\n", job.split('    runs-on:', 1)[0])

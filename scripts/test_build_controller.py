@@ -100,7 +100,7 @@ class FakeRemote:
     def cursor(self, method, path, body=None):
         self.calls.append((method, path, body))
         if self.fail_post:
-            raise TimeoutError("ambiguous delivery")
+            raise self.fail_post if isinstance(self.fail_post, Exception) else TimeoutError("ambiguous delivery")
         count = len([c for c in self.calls if c[0] == "POST" and c[1].endswith("/runs")])
         return {"run": {"id": "run-new" + ("-" + str(count) if count > 1 else "")}, "agent": {"id": "bc-one"}}
 
@@ -224,6 +224,29 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(len(self.posts()), 1)
         saved = json.loads((Path(self.temp.name) / "controller.json").read_text())
         self.assertTrue(saved["tasks"]["one"]["intent"])
+
+    def test_refused_dispatch_clears_intent_and_retries_then_halts(self):
+        self.failed_review()
+        self.remote.fail_post = build_controller.DispatchRefused("gh: Forbidden (HTTP 403)")
+        self.process()
+        self.assertNotIn("intent", self.record)  # Nothing was sent, so nothing to reconcile.
+        self.assertNotIn("halted", self.record)
+        self.assertIn("retrying", self.record["waiting"])
+        self.process()
+        self.process()
+        self.assertIn("Dispatch refused, nothing was sent", self.record["halted"])
+        self.remote.fail_post = False
+        self.record.pop("halted")
+        self.process()
+        self.assertNotIn("dispatch_refusals", self.record)
+        self.assertEqual(len(self.posts()), 4)
+
+    def test_refused_dispatch_that_a_retry_cannot_fix_halts_at_once(self):
+        self.failed_review()
+        self.remote.fail_post = build_controller.DispatchRefused("Cursor never answered tag run-1", halt=True)
+        self.process()
+        self.assertNotIn("intent", self.record)
+        self.assertIn("Cursor never answered tag run-1", self.record["halted"])
 
     def test_ambiguous_delivery_requires_verified_acknowledgement_without_replay(self):
         self.failed_review()
@@ -3668,6 +3691,12 @@ class TagLaneTests(unittest.TestCase):
         self.record = {"agent_id": LANE_AGENT}
         self.base = "a" * 40
 
+    def age_finish(self):
+        # The grace period after a finish with no commits has passed.
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][-1]["finished_seen"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+
     def launch(self, remote=None, agent=LANE_AGENT, task="one"):
         return (remote or self.remote).cursor("POST", "/agents", {"agentId": agent, "name": "Togavsu " + task,
             "prompt": {"text": "Implement Togavsu assignment " + task + "."},
@@ -3714,7 +3743,11 @@ class TagLaneTests(unittest.TestCase):
         self.launch()
         self.remote.bot("Taking a look! https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
         self.remote.bot("I could not finish. https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")  # Its push may still be on the way.
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][0])
+        self.age_finish()
         self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertTrue(self.remote.load()[LANE_AGENT]["runs"][0]["published"]["no_commits"])
         self.assertEqual(self.remote.mutations, [])
         self.assertTrue(self.remote.pulls[0]["draft"])  # The controller's draft follow-up tags Cursor again.
 
@@ -3735,6 +3768,7 @@ class TagLaneTests(unittest.TestCase):
     def test_follow_up_tags_only_the_new_instruction_and_ignores_older_replies(self):
         self.launch()
         self.remote.bot("Done https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa", edited=True)
+        self.remote.refs["cursor/togavsu-one-12345678"] = "f" * 40
         self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
         run_id = self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})["run"]["id"]
         tag = self.remote.comments[-1]["body"]
@@ -3756,6 +3790,8 @@ class TagLaneTests(unittest.TestCase):
         self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][0]["comment_id"], 1000)
         self.assertEqual(entry["base"], "e" * 40)  # Saved before the comment POST.
         self.remote.bot("Done, nothing to change. https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa", edited=True)
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.age_finish()
         self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
         self.assertEqual(self.remote.mutations, [])  # No commits, so the draft stays for the controller's follow-up.
         self.assertTrue(self.remote.pulls[0]["draft"])
@@ -3778,8 +3814,9 @@ class TagLaneTests(unittest.TestCase):
         self.remote.bot("Taking a look! https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
         self.remote.bot("Bugbot review summary with no agent link.")
         self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
-        self.remote.comments[0 + 1].update(body="Done. https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa",
-                                           updated_at="2026-12-14T00:50:00Z")
+        self.remote.comments[1].update(body="Done. https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa",
+                                       updated_at="2026-12-14T00:50:00Z")
+        self.remote.refs["cursor/togavsu-one-12345678"] = "f" * 40
         self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
 
     def test_another_agents_reply_does_not_finish_this_run(self):
@@ -3788,12 +3825,25 @@ class TagLaneTests(unittest.TestCase):
         self.remote.bot("Finished. https://cursor.com/agents/bc-11111111-2222-4333-8444-555555555555")
         self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
 
+    def test_no_tag_is_posted_past_an_unanswered_one(self):
+        self.launch()
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")  # Lost: Cursor never answered.
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Try again."}})
+        self.assertTrue(refused.exception.halt)
+        self.assertEqual(len(self.remote.comments), 1)  # A late answer to the first tag can't be taken for a retry's.
+        self.assertEqual(len(self.remote.load()[LANE_AGENT]["runs"]), 1)
+
     def test_reply_that_could_answer_an_earlier_unanswered_tag_is_not_guessed(self):
         self.launch()
         registry = self.remote.load()
-        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-14T00:10:00+00:00"
+        first = registry[LANE_AGENT]["runs"][0]
+        registry[LANE_AGENT]["runs"].append(dict(first, id="run-later", comment_id=1001))  # A record from before the rule.
         self.remote.store(registry)
-        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Try again."}})
+        self.remote.comments.append(dict(self.remote.comments[0], id=1001))
         self.remote.bot("Taking a look! https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
         with self.assertRaises(build_controller.ObservationError):
             self.remote.agent(self.record)
@@ -3838,6 +3888,27 @@ class TagLaneTests(unittest.TestCase):
                      {"worker_backend": "cursor-cloud", "worker_shares": {"cursor-tag": 1}}):
             with self.subTest(plan=plan), self.assertRaises(ValueError):
                 select(plan, self.state)
+
+
+class LaneDispatchValidationTests(unittest.TestCase):
+    """Runs the Validate dispatch step of the protected lane workflow."""
+
+    def validate(self, worker):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        step = text[text.index("- name: Validate dispatch"):]
+        body = step[step.index("<<'PY'\n") + len("<<'PY'\n"):]
+        lines = body[:body.index("\n          PY\n")].splitlines()
+        script = "\n".join(l[10:] for l in lines)
+        env = dict(os.environ, LANE_AGENT=LANE_AGENT, LANE_RUN="run-12345678-1234-4234-8234-123456789abc",
+                   LANE_TASK="one", LANE_BRANCH="claude/togavsu-one-12345678", LANE_BASE="a" * 40,
+                   LANE_WORKER=worker, LANE_MODEL="gpt-6.2-sol", GITHUB_ACTOR="pattalkslaw-del")
+        return subprocess.run([sys.executable, "-I", "-c", script], env=env, capture_output=True, text=True)
+
+    def test_codex_lanes_are_refused_until_the_runner_isolates_its_sign_in(self):
+        self.assertEqual(self.validate("claude").returncode, 0)
+        refused = self.validate("codex")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("Codex lanes are off", refused.stderr)
 
 
 class LanePackageScanTests(unittest.TestCase):
@@ -3907,7 +3978,9 @@ class LanePackageScanTests(unittest.TestCase):
         home = Path(self.temp.name) / "codex-home"
         home.mkdir()
         refresh = "rt_" + "Zq7" * 20  # Not shaped like any token the scanner strips: only the sign-in file finds it.
-        (home / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {"refresh_token": refresh}}))
+        # The run replaced the sign-in after copying it: the scan still knows the token from before the run.
+        (self.runner / "codex-signin-start.json").write_text(json.dumps([refresh]))
+        (home / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {"refresh_token": "rt_" + "Wv4" * 20}}))
         self.commit("notes.txt", "saved " + refresh[::-1] + "\n")
         result = self.package(LANE_WORKER="codex", CODEX_HOME=str(home), SECRET_OAUTH="", SECRET_CURSOR="")
         self.assertNotEqual(result.returncode, 0)
@@ -3916,6 +3989,10 @@ class LanePackageScanTests(unittest.TestCase):
         shutil.rmtree(self.runner / "lane-pack")
         missing = self.package(LANE_WORKER="codex", CODEX_HOME=str(home / "gone"), SECRET_OAUTH="", SECRET_CURSOR="")
         self.assertIn("Cannot read the Codex sign-in", missing.stderr)
+        shutil.rmtree(self.runner / "lane-pack")
+        (self.runner / "codex-signin-start.json").unlink()
+        unsaved = self.package(LANE_WORKER="codex", CODEX_HOME=str(home), SECRET_OAUTH="", SECRET_CURSOR="")
+        self.assertIn("Cannot read the Codex sign-in", unsaved.stderr)
 
     def test_cursor_key_in_history_is_withheld(self):
         self.commit("debug.txt", "env dump " + self.CURSOR + "\n")
