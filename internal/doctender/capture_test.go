@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"image/png"
 	"strings"
 	"testing"
@@ -31,6 +32,7 @@ type stubModels struct {
 	ready bool
 	text  string
 	calls int
+	part  Part
 }
 
 func (s *stubModels) Ready(context.Context) (bool, error) { return s.ready, nil }
@@ -40,6 +42,9 @@ func (s *stubModels) Route(context.Context, string, bool) (Route, error) {
 func (s *stubModels) Health(context.Context, string) error { return nil }
 func (s *stubModels) Call(ctx context.Context, req Request) (Response, error) {
 	s.calls++
+	if len(req.Parts) > 0 {
+		s.part = req.Parts[0]
+	}
 	return Response{Text: s.text, Provider: "local", Model: "test"}, nil
 }
 
@@ -327,6 +332,110 @@ func TestPreparedPageImageDoesNotKeepARejectedOriginal(t *testing.T) {
 	got, err := preparedPageImage(tinyPNG(t))
 	if err == nil || len(got) != 0 {
 		t.Fatalf("rejected image was kept: %d bytes, %v", len(got), err)
+	}
+}
+
+func TestCapturePagePNGShowsCropAndOverlay(t *testing.T) {
+	cropped, err := parsePDF(grayPagePDF(t, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pngBytes, err := cropped.capturePagePNG(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds().Dx() != 2 || img.Bounds().Dy() != 2 {
+		t.Fatalf("crop bounds %v", img.Bounds())
+	}
+	if grayAt(img, 0, 0) != 10 || grayAt(img, 1, 0) == 30 {
+		t.Fatalf("crop kept hidden pixels %d %d", grayAt(img, 0, 0), grayAt(img, 1, 0))
+	}
+	covered, err := parsePDF(grayPagePDF(t, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pngBytes, err = covered.capturePagePNG(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err = png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grayAt(img, 0, 0) != 10 || grayAt(img, 2, 0) != 255 {
+		t.Fatalf("overlay left %d right %d", grayAt(img, 0, 0), grayAt(img, 2, 0))
+	}
+}
+
+func grayAt(img image.Image, x, y int) uint8 {
+	c := color.GrayModel.Convert(img.At(x, y)).(color.Gray)
+	return c.Y
+}
+
+func grayPagePDF(t *testing.T, crop bool) []byte {
+	t.Helper()
+	w := &pdfWriter{}
+	catalog, pages, page, content, img := w.reserve(), w.reserve(), w.reserve(), w.reserve(), w.reserve()
+	w.set(img, &pdfStream{Dict: pdfDict{
+		"Type": pdfName("XObject"), "Subtype": pdfName("Image"), "Width": 4, "Height": 2,
+		"ColorSpace": pdfName("DeviceGray"), "BitsPerComponent": 8,
+	}, Raw: []byte{10, 20, 30, 40, 50, 60, 70, 80}})
+	stream := "q 4 0 0 2 0 0 cm /Im0 Do Q\n"
+	if !crop {
+		stream += "1 1 1 rg 2 0 2 2 re f\n"
+	}
+	w.set(content, &pdfStream{Dict: pdfDict{}, Raw: []byte(stream)})
+	pageDict := pdfDict{
+		"Type": pdfName("Page"), "Parent": pdfRef{pages, 0}, "MediaBox": pdfArray{0, 0, 4, 2},
+		"Resources": pdfDict{"XObject": pdfDict{"Im0": pdfRef{img, 0}}}, "Contents": pdfRef{content, 0},
+	}
+	if crop {
+		pageDict["CropBox"] = pdfArray{0, 0, 2, 2}
+	}
+	w.set(page, pageDict)
+	w.set(pages, pdfDict{"Type": pdfName("Pages"), "Kids": pdfArray{pdfRef{page, 0}}, "Count": 1})
+	w.set(catalog, pdfDict{"Type": pdfName("Catalog"), "Pages": pdfRef{pages, 0}})
+	return w.bytes(catalog)
+}
+
+func TestCapturePhotoRefusesBytesItCannotDecode(t *testing.T) {
+	ocr := &stubOCR{text: "Jane Public"}
+	models := &stubModels{ready: true, text: `{"text":"Jane Public"}`}
+	ctx := context.Background()
+	if _, err := readCaptureBytes(ctx, "card.jpg", "image/jpeg", []byte("not an image"), ocr, nil, models); err == nil || ocr.calls != 0 || models.calls != 0 {
+		t.Fatalf("original bytes were sent ocr=%d model=%d err=%v", ocr.calls, models.calls, err)
+	}
+	got, err := readCaptureBytes(ctx, "card.jpg", "image/jpeg", tinyPNG(t), &stubOCR{}, nil, models)
+	if err != nil || models.calls != 1 || models.part.MediaType != "image/png" || !bytes.HasPrefix(models.part.Data, []byte("\x89PNG")) {
+		t.Fatalf("provider image %+v err=%v calls=%d", models.part.MediaType, err, models.calls)
+	}
+	if !strings.Contains(got.Text, "Jane") && got.Text != "" {
+		t.Fatal(got.Text)
+	}
+}
+
+func TestCaptureCSVStopsWhileReading(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("KEEP-ROW\n")
+	wide := "a"
+	for i := 0; i < 60; i++ {
+		wide += ",x"
+	}
+	b.WriteString(wide + ",COL-OVERFLOW\n")
+	for i := 0; i < 250; i++ {
+		b.WriteString("row\n")
+	}
+	b.WriteString("NOT-READ-ROW\n")
+	got, err := readCaptureSheet("rows.csv", []byte(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got.Text, "NOT-READ-ROW") || strings.Contains(got.Text, "COL-OVERFLOW") || !strings.Contains(got.Text, "KEEP-ROW") {
+		t.Fatalf("csv cap %q", got.Text)
 	}
 }
 

@@ -38,6 +38,8 @@
 
   function fill(fields) {
     fields = fields || {};
+    var more = document.getElementById("contact-capture-more");
+    if (more) more.textContent = "";
     main.querySelectorAll("input, select, textarea").forEach(function (el) {
       if (!el.name || el.name === "csrf" || el.name === "idempotency_key" || el.name === "update_idempotency_key") return;
       if (el.type === "password" || el.name === "ssn_ein") {
@@ -49,6 +51,17 @@
       el.value = fields[el.name] || "";
       var box = el.closest("details");
       if (box && el.value) box.open = true;
+    });
+    if (!more) return;
+    Object.keys(fields).forEach(function (name) {
+      if (!fields[name] || field(main, name) || !/^[a-z0-9_]+$/i.test(name)) return;
+      var label = document.createElement("label");
+      label.appendChild(document.createTextNode(name.replace(/_/g, " ")));
+      var input = document.createElement("input");
+      input.name = name;
+      input.value = fields[name];
+      label.appendChild(input);
+      more.appendChild(label);
     });
   }
 

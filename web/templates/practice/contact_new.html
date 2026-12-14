@@ -135,6 +135,10 @@
     </div>
   </fieldset>
 
+  <div id="contact-capture-more">
+    {{range $s.More}}<label>{{.Label}}<input name="{{.Name}}" value="{{.Value}}"></label>{{end}}
+  </div>
+
   {{if and $s.MatterChoices (not $s.Updating)}}
   <fieldset id="contact-new-matter">
     <legend><span class="step">4</span> Matter</legend>

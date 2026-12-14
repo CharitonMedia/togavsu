@@ -50,9 +50,41 @@ type ContactScreen struct {
 	// posts back to that contact instead of creating a new one.
 	FormAction string
 	FormSubmit string
+	// More holds emails, phones and addresses past the form's first fields.
+	More []ShownInput
 	// Updating is an explicit capture update. That form does not offer an SSN,
 	// an EIN, or a matter attachment, because this action does not save them.
 	Updating bool
+}
+
+// ShownInput is one extra editable capture field.
+type ShownInput struct {
+	Label, Name, Value string
+}
+
+func extraCaptureInputs(f url.Values) []ShownInput {
+	var out []ShownInput
+	for n := k2; n <= k8; n++ {
+		if n > k2 {
+			phone := "phone_" + strconv.Itoa(n)
+			if v := f.Get(phone); v != "" {
+				out = append(out, ShownInput{"Phone", phone, v})
+			}
+		}
+		email := "email_" + strconv.Itoa(n)
+		if v := f.Get(email); v != "" {
+			out = append(out, ShownInput{"Email", email, v})
+		}
+		prefix := "addr_" + strconv.Itoa(n) + "_"
+		if f.Get(prefix+"line1") != "" || f.Get(prefix+"city") != "" || f.Get(prefix+"postal_code") != "" {
+			for _, part := range []struct{ label, key string }{
+				{"Street", "line1"}, {"Apt or suite", "line2"}, {"City", "city"}, {"State", "region"}, {"ZIP", "postal_code"},
+			} {
+				out = append(out, ShownInput{part.label, prefix + part.key, f.Get(prefix + part.key)})
+			}
+		}
+	}
+	return out
 }
 
 // Listed reports whether value is one of the choices, so a select can keep a stored
@@ -146,6 +178,7 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 	for i := range screen.Fields {
 		screen.Fields[i].Value = form.Get(screen.FieldName(screen.Fields[i]))
 	}
+	screen.More = extraCaptureInputs(form)
 	screen.MatterChoices, _ = h.Svc.MatterChoices(ctx, p)
 	screen.Roles = h.Svc.PartyRoleChoices(ctx)
 	title := "New person"
@@ -211,6 +244,16 @@ func postedContact(f url.Values) NewContact {
 		kind = KindPerson
 	}
 	in := NewContact{Contact: contactInput(kind, f), Email: f.Get("email"), Address: addressInput(f)}
+	for n := k2; n <= k8; n++ {
+		if e := strings.TrimSpace(f.Get("email_" + strconv.Itoa(n))); e != "" {
+			in.MoreEmails = append(in.MoreEmails, e)
+		}
+		prefix := "addr_" + strconv.Itoa(n) + "_"
+		extra := domain.ContactAddress{Line1: f.Get(prefix + "line1"), Line2: f.Get(prefix + "line2"), City: f.Get(prefix + "city"), Region: f.Get(prefix + "region"), PostalCode: f.Get(prefix + "postal_code")}
+		if addressGiven(extra) {
+			in.MoreAddresses = append(in.MoreAddresses, extra)
+		}
+	}
 	in.Contact.Custom = customInputs(f, true)
 	if f.Get("source") == "capture" {
 		in.Contact.Source = "capture"
@@ -221,8 +264,9 @@ func postedContact(f url.Values) NewContact {
 		in.Contact.IdempotencyKey = key
 	}
 	primary := f.Get("primary_phone")
-	for _, n := range []string{"1", "2"} {
-		in.Phones = append(in.Phones, NewPhone{Phone: f.Get("phone_" + n), Label: f.Get("phone_" + n + "_label"), Primary: primary == n || (primary == "" && n == "1")})
+	for n := k1; n <= k8; n++ {
+		key := strconv.Itoa(n)
+		in.Phones = append(in.Phones, NewPhone{Phone: f.Get("phone_" + key), Label: f.Get("phone_" + key + "_label"), Primary: primary == key || (primary == "" && n == k1)})
 	}
 	return in
 }

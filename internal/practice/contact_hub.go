@@ -32,12 +32,14 @@ type NewPhone struct {
 // values ride on Contact.Custom; CreateContact checks them before the contact exists and
 // saves them with it.
 type NewContact struct {
-	Contact  ContactInput
-	Phones   []NewPhone
-	Email    string
-	Address  domain.ContactAddress
-	MatterID domain.ID
-	Role     string
+	Contact       ContactInput
+	Phones        []NewPhone
+	Email         string
+	MoreEmails    []string
+	Address       domain.ContactAddress
+	MoreAddresses []domain.ContactAddress
+	MatterID      domain.ID
+	Role          string
 }
 
 // CreateContactWith stores the contact and everything the form gave in one unit, so a
@@ -82,6 +84,17 @@ func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in 
 	if email != "" && !validEmail(email) {
 		return domain.Contact{}, domain.Invalid("email", "enter a full email address, like name@example.com")
 	}
+	var moreEmails []string
+	for _, extra := range in.MoreEmails {
+		extra = strings.TrimSpace(extra)
+		if extra == "" {
+			continue
+		}
+		if !validEmail(extra) {
+			return domain.Contact{}, domain.Invalid("email", "enter a full email address, like name@example.com")
+		}
+		moreEmails = append(moreEmails, extra)
+	}
 	if !in.MatterID.IsZero() {
 		if err := s.gateMatter(ctx, p, in.MatterID, domain.ActionWrite); err != nil {
 			return domain.Contact{}, err
@@ -105,6 +118,11 @@ func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in 
 			return domain.Contact{}, err
 		}
 	}
+	for _, extra := range moreEmails {
+		if _, err := s.AddEmail(ctx, p, row.ID, "", extra, today, false); err != nil {
+			return domain.Contact{}, err
+		}
+	}
 	if addressGiven(in.Address) {
 		addr := in.Address
 		addr.ContactID, addr.Primary, addr.EffectiveFrom = row.ID, true, today
@@ -112,6 +130,18 @@ func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in 
 			addr.Country = "US"
 		}
 		if _, err := s.AddAddress(ctx, p, addr); err != nil {
+			return domain.Contact{}, err
+		}
+	}
+	for _, extra := range in.MoreAddresses {
+		if !addressGiven(extra) {
+			continue
+		}
+		extra.ContactID, extra.Primary, extra.EffectiveFrom = row.ID, false, today
+		if extra.Country == "" {
+			extra.Country = "US"
+		}
+		if _, err := s.AddAddress(ctx, p, extra); err != nil {
 			return domain.Contact{}, err
 		}
 	}

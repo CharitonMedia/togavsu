@@ -12,6 +12,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -57,6 +58,12 @@ type CapturePhone struct {
 	Label   string
 }
 
+// CaptureAddress is one address a review can put on the form. A vCard can
+// carry more than one.
+type CaptureAddress struct {
+	Line1, Line2, City, Region, PostalCode string
+}
+
 // CaptureCandidate is one person or organization a review can choose.
 // Empty fields were not in the material. Nothing here is saved until the
 // person creates or updates a contact.
@@ -80,12 +87,15 @@ type CaptureCandidate struct {
 	Email        string
 	Emails       []string
 	Phones       []CapturePhone
+	Addresses    []CaptureAddress
 	Line1        string
 	Line2        string
 	City         string
 	Region       string
 	PostalCode   string
 	DateOfBirth  string
+	// span is the source text this candidate was read from. It is not shown.
+	span string
 }
 
 // CaptureMatch is an existing contact the review must not change on its own.
@@ -334,15 +344,20 @@ func (c CaptureCandidate) trimmed() CaptureCandidate {
 	if c.Kind != KindOrganization {
 		c.Kind = KindPerson
 	}
-	if len(c.Phones) > k2 {
-		for _, p := range c.Phones[k2:] {
+	if len(c.Phones) > k8 {
+		for _, p := range c.Phones[k8:] {
 			c.Extra = append(c.Extra, "Also saw phone "+p.Display+". Add it on the contact after saving.")
 		}
+		c.Phones = c.Phones[:k8]
 	}
-	if len(c.Emails) > k1 {
-		for _, e := range c.Emails[k1:] {
+	if len(c.Emails) > k8 {
+		for _, e := range c.Emails[k8:] {
 			c.Extra = append(c.Extra, "Also saw email "+e+". Add it on the contact after saving.")
 		}
+		c.Emails = c.Emails[:k8]
+	}
+	if len(c.Addresses) > k8 {
+		c.Addresses = c.Addresses[:k8]
 	}
 	if c.Email == "" && len(c.Emails) > 0 {
 		c.Email = c.Emails[0]
@@ -432,20 +447,42 @@ func (c CaptureCandidate) formValues(fields []ShownField) (url.Values, []string)
 		v.Set("date_of_birth", c.DateOfBirth)
 	}
 	v.Set("email", c.Email)
-	if len(c.Phones) > 0 {
-		v.Set("phone_1", c.Phones[0].Display)
-		v.Set("phone_1_label", c.Phones[0].Label)
-		v.Set("primary_phone", "1")
+	for i, e := range c.Emails {
+		if i == k0 || i >= k8 {
+			continue
+		}
+		v.Set("email_"+strconv.Itoa(i+k1), e)
 	}
-	if len(c.Phones) > k1 {
-		v.Set("phone_2", c.Phones[k1].Display)
-		v.Set("phone_2_label", c.Phones[k1].Label)
+	for i, p := range c.Phones {
+		if i >= k8 {
+			break
+		}
+		n := strconv.Itoa(i + k1)
+		v.Set("phone_"+n, p.Display)
+		v.Set("phone_"+n+"_label", p.Label)
+		if i == k0 {
+			v.Set("primary_phone", "1")
+		}
 	}
-	v.Set("line1", c.Line1)
-	v.Set("line2", c.Line2)
-	v.Set("city", c.City)
-	v.Set("region", c.Region)
-	v.Set("postal_code", c.PostalCode)
+	addrs := c.Addresses
+	if len(addrs) == 0 && (c.Line1 != "" || c.Line2 != "" || c.City != "" || c.PostalCode != "") {
+		addrs = []CaptureAddress{{Line1: c.Line1, Line2: c.Line2, City: c.City, Region: c.Region, PostalCode: c.PostalCode}}
+	}
+	if len(addrs) > 0 {
+		v.Set("line1", addrs[0].Line1)
+		v.Set("line2", addrs[0].Line2)
+		v.Set("city", addrs[0].City)
+		v.Set("region", addrs[0].Region)
+		v.Set("postal_code", addrs[0].PostalCode)
+	}
+	for i := k1; i < len(addrs) && i < k8; i++ {
+		p := "addr_" + strconv.Itoa(i+k1) + "_"
+		v.Set(p+"line1", addrs[i].Line1)
+		v.Set(p+"line2", addrs[i].Line2)
+		v.Set(p+"city", addrs[i].City)
+		v.Set(p+"region", addrs[i].Region)
+		v.Set(p+"postal_code", addrs[i].PostalCode)
+	}
 	usedTitle, usedWeb, usedOrg := false, false, false
 	for _, f := range fields {
 		label := strings.ToLower(strings.TrimSpace(f.Label))
@@ -487,7 +524,7 @@ func thinCapture(cands []CaptureCandidate) bool {
 		return true
 	}
 	for _, c := range cands {
-		if c.Email != "" || len(c.Phones) > 0 || c.GivenName != "" || c.FamilyName != "" || c.Organization != "" {
+		if c.GivenName != "" || c.FamilyName != "" || c.Organization != "" {
 			return false
 		}
 	}
@@ -540,7 +577,7 @@ func parseSignature(text string) []CaptureCandidate {
 
 // sameCapturePerson reports whether add continues base. Two named people who
 // share only a surname stay separate. A later block with no name of its own
-// can still fill a blank address or phone.
+// continues base only when that block also contains base's identifier.
 func sameCapturePerson(a, b CaptureCandidate) bool {
 	if a.Email != "" && b.Email != "" && !strings.EqualFold(a.Email, b.Email) {
 		return false
@@ -552,10 +589,10 @@ func sameCapturePerson(a, b CaptureCandidate) bool {
 		return false
 	}
 	if b.GivenName == "" && b.FamilyName == "" && b.Organization == "" {
-		return true
+		return sharesCaptureSpan(a, b)
 	}
 	if a.GivenName == "" && a.FamilyName == "" && a.Organization == "" {
-		return true
+		return sharesCaptureSpan(b, a)
 	}
 	if a.GivenName != "" && strings.EqualFold(a.GivenName, b.GivenName) {
 		if a.FamilyName == "" || b.FamilyName == "" || strings.EqualFold(a.FamilyName, b.FamilyName) {
@@ -563,6 +600,35 @@ func sameCapturePerson(a, b CaptureCandidate) bool {
 		}
 	}
 	return false
+}
+
+// sharesCaptureSpan reports whether other's span names the person in named.
+// A phone or address in a following block stays unassigned when it does not.
+func sharesCaptureSpan(named, other CaptureCandidate) bool {
+	span := other.captureSpan()
+	ident := strings.TrimSpace(strings.TrimSpace(named.GivenName) + " " + strings.TrimSpace(named.FamilyName))
+	if ident == "" && named.Email != "" {
+		ident = named.Email
+	}
+	if ident == "" || strings.TrimSpace(span) == "" {
+		return false
+	}
+	value := other.Email
+	if len(other.Phones) > 0 {
+		value = other.Phones[0].Display
+	} else if other.Line1 != "" {
+		value = other.Line1
+	}
+	if value == "" {
+		return false
+	}
+	if named.GivenName != "" && !containsEvidence(span, named.GivenName) {
+		return false
+	}
+	if named.FamilyName != "" && !containsEvidence(span, named.FamilyName) {
+		return false
+	}
+	return assignField(span, ident, value)
 }
 
 func fillGaps(base, add CaptureCandidate) CaptureCandidate {
@@ -731,6 +797,10 @@ func parseOneBlock(lines []string) (people, orgs []CaptureCandidate) {
 				c.Prefix, c.GivenName, c.MiddleName, c.FamilyName, c.Suffix = p, g, m, f, s
 			}
 		}
+	}
+	c.span = strings.Join(lines, "\n")
+	if c.GivenName == "" && c.FamilyName == "" && c.Organization == "" && (c.Email != "" || len(c.Phones) > 0 || c.Line1 != "") {
+		c.Uncertain = true
 	}
 	if c.Organization != "" && c.GivenName == "" && c.FamilyName == "" {
 		org := c
@@ -1112,17 +1182,27 @@ func parseOneCard(body string) (person, org CaptureCandidate, ok bool) {
 				}
 				return ""
 			}
-			person.Line1, person.Line2, person.City = get(k2), get(k1), get(k3)
-			person.Region, person.PostalCode = stateCode(get(k4)), get(k5)
-			if person.Region == "" {
-				person.Region = strings.TrimSpace(get(k4))
-				if len(person.Region) != k2 {
-					person.Region = ""
+			addr := CaptureAddress{Line1: get(k2), Line2: get(k1), City: get(k3), PostalCode: get(k5)}
+			addr.Region = stateCode(get(k4))
+			if addr.Region == "" {
+				addr.Region = strings.TrimSpace(get(k4))
+				if len(addr.Region) != k2 {
+					addr.Region = ""
 				}
+			}
+			if addr.Line1 != "" || addr.Line2 != "" || addr.City != "" || addr.PostalCode != "" {
+				person.Addresses = append(person.Addresses, addr)
 			}
 		case "BDAY":
 			person.DateOfBirth = vcardDate(value)
 		}
+	}
+	if len(person.Addresses) > 0 {
+		person.Line1 = person.Addresses[0].Line1
+		person.Line2 = person.Addresses[0].Line2
+		person.City = person.Addresses[0].City
+		person.Region = person.Addresses[0].Region
+		person.PostalCode = person.Addresses[0].PostalCode
 	}
 	if kindOrg {
 		person.Kind = KindOrganization
@@ -1234,22 +1314,32 @@ func parseEmailMessage(text string) []CaptureCandidate {
 // emailBelongsTo reports whether the sender address is this body candidate's.
 // A different person's name does not receive it.
 func emailBelongsTo(from, c CaptureCandidate) bool {
-	if c.Kind == KindOrganization {
+	if c.Kind == KindOrganization || from.Email == "" {
 		return false
 	}
-	if from.Email != "" && strings.EqualFold(c.Email, from.Email) {
-		return true
-	}
-	if from.GivenName != "" && c.GivenName != "" && !strings.EqualFold(from.GivenName, c.GivenName) {
+	// The address sits with the sender's name in the From span. It joins a body
+	// candidate only when that candidate's own span names the same person.
+	span := c.captureSpan()
+	if from.GivenName == "" && from.FamilyName == "" {
 		return false
 	}
-	if from.FamilyName != "" && c.FamilyName != "" && !strings.EqualFold(from.FamilyName, c.FamilyName) {
+	if from.GivenName != "" && !containsEvidence(span, from.GivenName) {
 		return false
 	}
-	if c.GivenName == "" && c.FamilyName == "" {
-		return c.Email == ""
+	if from.FamilyName != "" && !containsEvidence(span, from.FamilyName) {
+		return false
 	}
-	return from.FamilyName != "" && strings.EqualFold(from.FamilyName, c.FamilyName)
+	return true
+}
+
+func (c CaptureCandidate) captureSpan() string {
+	if strings.TrimSpace(c.span) != "" {
+		return c.span
+	}
+	if strings.TrimSpace(c.Snippet) != "" {
+		return c.Snippet
+	}
+	return c.snippet()
 }
 
 func finishRaw(c CaptureCandidate) []CaptureCandidate {
@@ -1394,8 +1484,12 @@ func GroundCapture(aiJSON, source string) []CaptureCandidate {
 		if strings.TrimSpace(home) == "" {
 			continue
 		}
+		ident := strings.TrimSpace(strings.TrimSpace(p.GivenName) + " " + strings.TrimSpace(p.FamilyName))
+		if c.Kind == KindOrganization {
+			ident = strings.TrimSpace(p.Organization)
+		}
 		keep := func(v string) string {
-			if containsEvidence(home, v) {
+			if assignField(home, ident, v) {
 				return strings.TrimSpace(v)
 			}
 			return ""
@@ -1404,18 +1498,18 @@ func GroundCapture(aiJSON, source string) []CaptureCandidate {
 		c.FamilyName, c.Suffix = keep(p.FamilyName), keep(p.Suffix)
 		c.Organization, c.Title = keep(p.Organization), keep(p.Title)
 		c.Line1, c.Line2, c.City = keep(p.Line1), keep(p.Line2), keep(p.City)
-		if code := stateCode(p.Region); code != "" && containsEvidence(home, p.Region) {
+		if code := stateCode(p.Region); code != "" && assignField(home, ident, p.Region) {
 			c.Region = code
 		}
-		if containsEvidence(home, p.PostalCode) {
+		if assignField(home, ident, p.PostalCode) {
 			c.PostalCode = strings.TrimSpace(p.PostalCode)
 		}
-		if u := firstURL(p.Website); u != "" && containsEvidence(home, u) {
+		if u := firstURL(p.Website); u != "" && assignField(home, ident, u) {
 			c.Website = u
 		}
 		for _, e := range p.Emails {
 			e = strings.TrimSpace(e)
-			if validEmail(e) && containsEvidence(home, e) {
+			if validEmail(e) && assignField(home, ident, e) {
 				c.Emails = append(c.Emails, e)
 			}
 		}
@@ -1423,7 +1517,7 @@ func GroundCapture(aiJSON, source string) []CaptureCandidate {
 			c.Email = c.Emails[0]
 		}
 		for _, ph := range p.Phones {
-			if !containsEvidence(home, ph) {
+			if !assignField(home, ident, ph) {
 				continue
 			}
 			if e164, err := NormalizePhone(ph); err == nil {
@@ -1619,6 +1713,22 @@ func splitNamedLine(line string) []string {
 	return parts
 }
 
+// assignField is the one rule for every parser. value attaches to the person
+// named by ident only when both sit in span. Otherwise it stays unassigned.
+func assignField(span, ident, value string) bool {
+	ident, value = strings.TrimSpace(ident), strings.TrimSpace(value)
+	if ident == "" || value == "" || strings.TrimSpace(span) == "" {
+		return false
+	}
+	if !containsEvidence(span, ident) {
+		return false
+	}
+	if strings.EqualFold(ident, value) {
+		return true
+	}
+	return containsEvidence(span, value)
+}
+
 func containsEvidence(block, value string) bool {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -1797,6 +1907,11 @@ func (s *Service) ApplyCapture(ctx context.Context, p domain.Principal, id domai
 	if strings.TrimSpace(in.Contact.SSNEIN) != "" || !in.MatterID.IsZero() {
 		return domain.Contact{}, domain.Invalid("contact", "updating a contact from this review does not save an SSN, an EIN, or a matter attachment. Clear those fields, or create a new contact.")
 	}
+	for _, extra := range in.MoreEmails {
+		if extra = strings.TrimSpace(extra); extra != "" && !validEmail(extra) {
+			return domain.Contact{}, domain.Invalid("email", "enter a full email address, like name@example.com")
+		}
+	}
 	next := overlayContact(prev, in.Contact)
 	row := prev
 	if captureIdentityChanged(prev, next) || len(next.Custom) > 0 {
@@ -1815,6 +1930,15 @@ func (s *Service) ApplyCapture(ctx context.Context, p domain.Principal, id domai
 			if _, err := s.AddEmail(ctx, p, id, "", email, today, primary); err != nil {
 				return domain.Contact{}, err
 			}
+		}
+	}
+	for _, extra := range in.MoreEmails {
+		extra = strings.TrimSpace(extra)
+		if extra == "" || s.hasCurrentEmail(ctx, id, extra, today) {
+			continue
+		}
+		if _, err := s.AddEmail(ctx, p, id, "", extra, today, false); err != nil {
+			return domain.Contact{}, err
 		}
 	}
 	for _, ph := range in.Phones {
@@ -1841,6 +1965,19 @@ func (s *Service) ApplyCapture(ctx context.Context, p domain.Principal, id domai
 		}
 		addr.Primary = !s.hasPrimaryAddress(id, today)
 		if _, err := s.AddAddress(ctx, p, addr); err != nil {
+			return domain.Contact{}, err
+		}
+	}
+	for _, extra := range in.MoreAddresses {
+		if !addressGiven(extra) || s.hasCurrentAddress(id, extra, today) {
+			continue
+		}
+		extra.ContactID, extra.EffectiveFrom = id, today
+		if extra.Country == "" {
+			extra.Country = "US"
+		}
+		extra.Primary = false
+		if _, err := s.AddAddress(ctx, p, extra); err != nil {
 			return domain.Contact{}, err
 		}
 	}

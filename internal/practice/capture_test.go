@@ -720,7 +720,7 @@ func TestContactCaptureScriptReplacesDraftAndAcceptsImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`, "captureSeq", "captureFields()", `seq !== captureSeq`, `getData("text/plain")`, `el.name === "ssn_ein"`, `el.value = ""`, "box.open = true", "does not save an SSN"} {
+	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`, "captureSeq", "captureFields()", `seq !== captureSeq`, `getData("text/plain")`, `el.name === "ssn_ein"`, `el.value = ""`, "box.open = true", "does not save an SSN", "contact-capture-more"} {
 		if !strings.Contains(src, want) {
 			t.Fatalf("script missing %s", want)
 		}
@@ -865,6 +865,67 @@ func TestCaptureEmailDoesNotAttachToADifferentPerson(t *testing.T) {
 	grounded := GroundCapture(raw, source)
 	if len(grounded) != 1 || len(grounded[0].Phones) != 0 {
 		t.Fatalf("phone from the other person in the paragraph was kept: %+v", grounded)
+	}
+}
+
+func TestCaptureNamelessBlockStaysUnassigned(t *testing.T) {
+	text := "Jane Public\njane.public@acme.example\n\nReferral desk\n(660) 555-0199\n"
+	got := ParseCapture(text)
+	var jane, other *CaptureCandidate
+	for i := range got {
+		if got[i].Email == "jane.public@acme.example" {
+			jane = &got[i]
+		}
+		for _, p := range got[i].Phones {
+			if strings.Contains(p.Display, "0199") {
+				other = &got[i]
+			}
+		}
+	}
+	if jane == nil || len(jane.Phones) != 0 {
+		t.Fatalf("referral phone was attached to Jane: %+v", got)
+	}
+	if other == nil || !other.Uncertain || other.Email != "" {
+		t.Fatalf("unassigned phone %+v", got)
+	}
+}
+
+func TestCaptureEmailWithoutANameStillNeedsStructure(t *testing.T) {
+	text := "please write to jane public at jane.public@acme.example about the hearing."
+	got := ParseCapture(text)
+	if !thinCapture(got) {
+		t.Fatalf("email-only draft skipped structure: %+v", got)
+	}
+	for _, c := range got {
+		if c.GivenName != "" || c.FamilyName != "" {
+			t.Fatalf("name was invented %+v", c)
+		}
+	}
+}
+
+func TestCaptureVCardKeepsEveryAddressAndChannel(t *testing.T) {
+	card := "BEGIN:VCARD\nVERSION:3.0\nFN:Jane Public\nN:Public;Jane;;;\nEMAIL:jane.public@acme.example\nEMAIL:jane.home@acme.example\nEMAIL:jane.other@acme.example\nTEL:(660) 555-0142\nTEL:(660) 555-0143\nTEL:(660) 555-0144\nADR:;;123 Main St;Kirksville;MO;63501;US\nADR:;Apt 4;9 Oak St;Kirksville;MO;63501;US\nEND:VCARD\n"
+	got := ParseCapture(card)
+	if len(got) != 1 || len(got[0].Addresses) != 2 || len(got[0].Emails) != 3 || len(got[0].Phones) != 3 {
+		t.Fatalf("card %+v", got)
+	}
+	if got[0].Addresses[1].Line2 != "Apt 4" || got[0].Addresses[0].Line1 != "123 Main St" {
+		t.Fatalf("addresses %+v", got[0].Addresses)
+	}
+	vals, _ := got[0].formValues(nil)
+	if vals.Get("email_2") == "" || vals.Get("phone_3") == "" || vals.Get("addr_2_line2") != "Apt 4" {
+		t.Fatalf("form %v", vals)
+	}
+	f := newContactFixture(t)
+	in := postedContact(vals)
+	in.Contact.Kind = KindPerson
+	in.Contact.GivenName, in.Contact.FamilyName = "Jane", "Public"
+	row, err := f.svc.CreateContactWith(context.Background(), f.staff, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.svc.db.Emails(row.ID)) != 3 || len(f.svc.db.Phones(row.ID)) != 3 || len(f.svc.db.Addresses(row.ID)) != 2 {
+		t.Fatalf("saved emails=%d phones=%d addresses=%d", len(f.svc.db.Emails(row.ID)), len(f.svc.db.Phones(row.ID)), len(f.svc.db.Addresses(row.ID)))
 	}
 }
 

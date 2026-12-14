@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"io"
 	"path"
 	"strings"
 	"unicode"
@@ -220,18 +221,16 @@ func readCapturePDF(ctx context.Context, data []byte, ocr SecondReader, models M
 		if pageHit {
 			injection = true
 		}
+		var pagePNG []byte
 		if !enoughContactText(page) && !pageHit {
-			if ocr != nil {
-				if img, _, ok := doc.pageImage(i); ok {
-					png, perr := preparedPageImage(img)
-					if perr != nil {
-						continue
-					}
-					if got, rerr := ocr.Read(ctx, png); rerr == nil {
-						got = tidyLines(got)
-						if strings.TrimSpace(got) != "" {
-							page = got
-						}
+			if png, perr := doc.capturePagePNG(i); perr == nil {
+				pagePNG = png
+			}
+			if ocr != nil && pagePNG != nil {
+				if got, rerr := ocr.Read(ctx, pagePNG); rerr == nil {
+					got = tidyLines(got)
+					if strings.TrimSpace(got) != "" {
+						page = got
 					}
 				}
 			}
@@ -250,25 +249,15 @@ func readCapturePDF(ctx context.Context, data []byte, ocr SecondReader, models M
 						}
 					}
 				}
-				if ready && !injection && refuseModuleAI(ctx) == nil {
-					// A page PDF still carries annotations and hidden content.
-					// Only a decoded page image within the pixel cap may go to the provider.
-					if part, image, perr := pageImageOrPDF(doc, i); perr == nil && image {
-						png, ierr := preparedPageImage(part.Data)
-						if ierr != nil {
-							continue
-						}
-						part.Data = png
-						part.MediaType = "image/png"
-						resp, cerr := models.Call(ctx, Request{Task: TaskOCR, System: ocrPrompt, Parts: []Part{part}})
-						if cerr != nil || strings.TrimSpace(resp.Text) == "" {
-							modelMiss = true
-						} else {
-							page = tidyLines(stripFence(resp.Text))
-							aiUsed = true
-							if len(scanInjection([]carrier{{Where: "pdf", Text: page}})) > zero {
-								injection = true
-							}
+				if ready && !injection && refuseModuleAI(ctx) == nil && pagePNG != nil {
+					resp, cerr := models.Call(ctx, Request{Task: TaskOCR, System: ocrPrompt, Parts: []Part{{MediaType: "image/png", Name: "page.png", Data: pagePNG}}})
+					if cerr != nil || strings.TrimSpace(resp.Text) == "" {
+						modelMiss = true
+					} else {
+						page = tidyLines(stripFence(resp.Text))
+						aiUsed = true
+						if len(scanInjection([]carrier{{Where: "pdf", Text: page}})) > zero {
+							injection = true
 						}
 					}
 				}
@@ -318,7 +307,7 @@ func captureBoundedCarriers(d *pdfDoc) ([]carrier, error) {
 // preparedPageImage re-encodes a page image, or refuses it. A rejection,
 // including a pixel-limit error, does not fall back to the original bytes.
 func preparedPageImage(raw []byte) ([]byte, error) {
-	return imageAsPNG(raw)
+	return capturePNG(raw)
 }
 
 // refuseModuleAI stops a module or service caller that lacks ai:use.
@@ -328,17 +317,6 @@ func refuseModuleAI(ctx context.Context) error {
 		return nil
 	}
 	return &domain.APIError{Code: "scope_denied", Message: "token is missing scope ai:use"}
-}
-
-func pageImageOrPDF(doc *pdfDoc, k int) (Part, bool, error) {
-	if img, media, ok := doc.pageImage(k); ok {
-		return Part{MediaType: media, Name: "page", Data: img}, true, nil
-	}
-	onePage, err := doc.pagePDF(k)
-	if err != nil {
-		return Part{}, false, err
-	}
-	return Part{MediaType: "application/pdf", Name: "page.pdf", Data: onePage}, false, nil
 }
 
 func joinNote(a, b string) string {
@@ -352,16 +330,13 @@ func joinNote(a, b string) string {
 }
 
 func readCapturePhoto(ctx context.Context, name, mediaType string, data []byte, ocr SecondReader, models Models) (practice.Dropped, error) {
-	if err := checkPixels(data); err != nil && errors.Is(err, errDecodeLimit) {
+	png, err := capturePNG(data)
+	if err != nil {
 		return practice.Dropped{}, domain.Invalid("file", "that image could not be read")
-	}
-	img := data
-	if png, err := imageAsPNG(data); err == nil {
-		img = png
 	}
 	text := ""
 	if ocr != nil {
-		if got, err := ocr.Read(ctx, img); err == nil {
+		if got, err := ocr.Read(ctx, png); err == nil {
 			text = tidyLines(got)
 		}
 	}
@@ -389,10 +364,7 @@ func readCapturePhoto(ctx context.Context, name, mediaType string, data []byte, 
 		}
 		return out, nil
 	}
-	if mediaType == "" || !strings.HasPrefix(mediaType, "image/") {
-		mediaType = "image/" + strings.TrimPrefix(strings.ToLower(path.Ext(name)), ".")
-	}
-	resp, cerr := models.Call(ctx, Request{Task: TaskPhoto, JSON: true, System: photoPrompt, Parts: []Part{{MediaType: mediaType, Name: name, Data: data}}})
+	resp, cerr := models.Call(ctx, Request{Task: TaskPhoto, JSON: true, System: photoPrompt, Parts: []Part{{MediaType: "image/png", Name: "page.png", Data: png}}})
 	if cerr != nil {
 		if strings.TrimSpace(text) == "" {
 			return practice.Dropped{}, domain.Invalid("file", "that image could not be read")
@@ -494,11 +466,10 @@ func readCaptureSheet(name string, data []byte) (practice.Dropped, error) {
 	ext := strings.ToLower(path.Ext(name))
 	var rows [][]string
 	var err error
+	var note string
 	switch ext {
 	case ".csv":
-		cr := csv.NewReader(bytes.NewReader(data))
-		cr.FieldsPerRecord = -one
-		rows, err = cr.ReadAll()
+		rows, note, err = readCappedCSV(data)
 	case ".xls":
 		var sheets []sheet
 		sheets, err = readXLS(data)
@@ -514,7 +485,8 @@ func readCaptureSheet(name string, data []byte) (practice.Dropped, error) {
 	if err != nil {
 		return practice.Dropped{}, domain.Invalid("file", "that spreadsheet could not be read")
 	}
-	text, note := plainRows(rows)
+	text, rowNote := plainRows(rows)
+	note = joinNote(note, rowNote)
 	if strings.TrimSpace(text) == "" {
 		return practice.Dropped{}, domain.Invalid("file", "that spreadsheet could not be read")
 	}
@@ -530,6 +502,34 @@ func readCaptureSheet(name string, data []byte) (practice.Dropped, error) {
 		}
 	}
 	return out, nil
+}
+
+func readCappedCSV(data []byte) ([][]string, string, error) {
+	const maxRows = zero + 200
+	const maxCols = zero + 50
+	cr := csv.NewReader(bytes.NewReader(data))
+	cr.FieldsPerRecord = -one
+	var rows [][]string
+	note := ""
+	for {
+		rec, err := cr.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		if len(rows) >= maxRows {
+			note = "Only the first part of the spreadsheet was read."
+			break
+		}
+		if len(rec) > maxCols {
+			rec = rec[:maxCols]
+			note = "Only the first part of the spreadsheet was read."
+		}
+		rows = append(rows, rec)
+	}
+	return rows, note, nil
 }
 
 func sheetRows(sheets []sheet) [][]string {
