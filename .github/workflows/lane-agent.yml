@@ -462,6 +462,17 @@ jobs:
               (temp / "lane-clean.index").unlink(missing_ok=True)
               head = mapping[head]
               raw("update-ref", "refs/heads/lane", head)
+              # A body or report naming a commit this cleanup rewrote reports tests of a revision the pull request
+              # will not have. That evidence is stale, so the result is withheld and the pass is tested again.
+              moved = [c for c, n in mapping.items() if n != c]
+              named = [c for c in moved if c[:12] in body]
+              if moved:
+                  found = subprocess.run(["git", "grep", "-l", "-F"] + [x for c in moved for x in ("-e", c[:12])]
+                                         + [head, "--", "docs/build/reports/"], capture_output=True)
+                  named += found.stdout.decode("utf-8", "replace").split()
+              if named:
+                  sys.exit("The credential guard changed a commit this pass names as tested, so its test evidence no "
+                           "longer matches; result withheld. Redo the pass without token-shaped strings and test it again")
           counts = {where: len(lines) for where, lines in sorted(removed.items())}
           if counts:
               note = ("\n\nCredential guard: removed " + str(sum(counts.values())) + " line(s) shaped like a token from: "

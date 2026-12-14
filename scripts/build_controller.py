@@ -548,6 +548,7 @@ LANE_OUTCOME = {"success": "FINISHED", "cancelled": "CANCELLED", "timed_out": "E
 TAG_WORKER = "cursor-tag"  # Cursor's GitHub app, started by an @cursor comment on the lane's pull request.
 WORKERS = LANE_WORKERS + (TAG_WORKER,)
 TAG_BOT = "cursor[bot]"
+TAG_AUTHOR = "pattalkslaw-del"  # The account the controller posts its tags as; no one else's comment is a tag.
 TAG_COMMENT_LIMIT = 65_000  # GitHub caps a comment body at 65,536 characters.
 TAG_AGENT_LINK = re.compile(r"https://cursor\.com/agents/(bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 TAG_WORKING = "Taking a look"  # Cursor's acknowledgement while its agent works.
@@ -988,8 +989,19 @@ class ActionsRemote(Remote):
                 self.store(registry)
         comments = self.tag_comments(agent["pr"]) if agent.get("pr") else []
         marker = "<!-- togavsu-lane-run: " + entry["id"] + " -->"
+        if entry.get("published"):
+            # Seen finished and published: a confirmed end. Comments edited or deleted later never reopen it.
+            branch = {"branch": agent["branch"], "repoUrl": "https://github.com/" + REPO}
+            if agent.get("pr_url"):
+                branch["prUrl"] = agent["pr_url"]
+            return {"status": "FINISHED", "run_id": entry["id"], "git": {"branches": [branch]},
+                    "updated_at": entry["published"].get("time"), "created_at": entry["dispatched_at"]}
         if not entry.get("comment_id"):
-            found = [c for c in comments if marker in (c.get("body") or "") and c["user"]["login"] != TAG_BOT]
+            # A lost POST is recovered only from the controller's own comment carrying this run's marker.
+            found = [c for c in comments if marker in (c.get("body") or "") and c["user"]["login"] == TAG_AUTHOR
+                     and (c.get("body") or "").startswith("@cursor ")]
+            if len(found) > 1:
+                raise ObservationError("More than one controller comment carries the marker of run " + entry["id"])
             if found:
                 entry["comment_id"] = found[0]["id"]
                 self.store(registry)
@@ -1011,6 +1023,12 @@ class ActionsRemote(Remote):
             timely = [c for c in replies if start and parse_time(c.get("created_at"))
                       and parse_time(c["created_at"]) - start <= LANE_DISPATCH_GRACE and c["id"] not in answered]
             prompt = [c for c in timely if link(c) and link(c).group(1) not in known]
+            if len({link(c).group(1) for c in prompt}) > 1:
+                # Two new agents answered in the window: either could belong to another invocation. Keep the run
+                # open, and its worker slot, for the operator rather than credit the wrong one.
+                raise ObservationError("More than one new Cursor agent replied to the tag of run " + entry["id"]
+                    + " on pull request #" + str(agent.get("pr")) + "; close that pull request, then retire the "
+                    "lane with --rehome")
             if not prompt and not entry.get("unlinked_reply") and not self.dry:
                 # Kept for the operator only, such as an unlinked account; the run stays open until it is lost.
                 unlinked = next((c for c in timely if not link(c)), None)
@@ -1996,8 +2014,10 @@ class Controller:
                 "env": {"type": "cloud"}, "autoCreatePR": True, "workOnCurrentBranch": False}))
         except DispatchRefused as error:
             # GitHub refused the first dispatch, so nothing was sent and no agent is on record. Retry the same
-            # create with the same agent ID, up to three times, as for a refused follow-up.
+            # create with the same agent ID, up to three times, as for a refused follow-up. launch_refused marks
+            # the record as known unsent, so later ticks hold no worker slot for it.
             self.occupied -= 1
+            record["launch_refused"] = True
             refusals = record["launch_refusals"] = record.get("launch_refusals", 0) + 1
             if error.halt or refusals >= 3:
                 self.halt(task, record, "Launch refused, nothing was sent: " + str(error)[-200:])
@@ -2017,6 +2037,7 @@ class Controller:
         if not self.dry:
             record["submitted"] = True
             record.pop("launch_refusals", None)
+            record.pop("launch_refused", None)
             record.pop("waiting", None)
             record["url"] = "https://cursor.com/agents/" + record["agent_id"]
             self.save()
@@ -2080,8 +2101,8 @@ class Controller:
                     record["submitted"] = True  # Reconcile an uncertain idempotent create.
                     record.pop("launch_uncertain", None)
             except AgentNotFound as error:
-                if (not record.get("submitted") and not record.get("halted") and not record.get("intent")
-                        and "last_dispatched_run" not in record):
+                if (not record.get("submitted") and (not record.get("halted") or record.get("launch_refused"))
+                        and not record.get("intent") and "last_dispatched_run" not in record):
                     # Only the agent endpoint can establish this case. Retry the
                     # original idempotent create with its existing durable ID.
                     record.pop("launch_uncertain", None)
