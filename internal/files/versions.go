@@ -491,6 +491,9 @@ func (s *Service) Link(ctx context.Context, p domain.Principal, from, to domain.
 	if err != nil {
 		return LinkView{}, err
 	}
+	if s.onLink != nil && relationship == "attachment" {
+		s.onLink(ctx, from, to, relationship)
+	}
 	return LinkView{ID: l.ID, CreatedAt: domain.FormatUTC(l.CreatedAt), CreatedBy: l.CreatedBy, FromFileID: from, ToFileID: to, Relationship: relationship}, nil
 }
 

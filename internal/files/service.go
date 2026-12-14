@@ -114,6 +114,8 @@ type Service struct {
 	now          func() time.Time
 	newID        func() (domain.ID, error)
 	onVersion    func(ctx context.Context, ev VersionCreated)
+	// onLink runs after an attachment link commits. Nil does nothing.
+	onLink func(ctx context.Context, from, to domain.ID, relationship string)
 	// moduleOn reports whether a module is installed and enabled; nil refuses every
 	// module principal (SetModuleCheck).
 	moduleOn func(ctx context.Context, module string) (bool, error)
@@ -263,6 +265,12 @@ func clientSees(p domain.Principal, f fileRow) bool {
 // refused.
 func (s *Service) SetModuleCheck(fn func(ctx context.Context, module string) (bool, error)) {
 	s.moduleOn = fn
+}
+
+// SetOnLink registers fn to run after an attachment link commits. The link is already
+// stored; fn cannot roll it back. A nil fn clears the hook.
+func (s *Service) SetOnLink(fn func(ctx context.Context, from, to domain.ID, relationship string)) {
+	s.onLink = fn
 }
 
 // SetMailFilingCheck wires CORE-27 mail_filing grant verification for module writes.

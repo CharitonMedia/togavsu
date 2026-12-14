@@ -45,6 +45,7 @@ var ColorFields = []struct{ Key, Label string }{
 var NotificationKinds = []struct{ Kind, Label string }{
 	{"trust_flag", "Trust flags"},
 	{"deadline_reminder", "Deadline reminders"},
+	{"court_calendar", "Court dates to review"},
 	{"replenishment", "Replenishment requests"},
 	{"matter_assignment", "Matter assignment"},
 	{"update_failure", "Update failures"},

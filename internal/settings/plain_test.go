@@ -205,7 +205,7 @@ func TestRetryPlainRoundTrip(t *testing.T) {
 func TestNotificationsPlainRoundTrip(t *testing.T) {
 	stored := domain.DefaultNotificationPrefs
 	rows := settings.NotifyRows(stored)
-	if len(rows) != 7 {
+	if len(rows) != 8 {
 		t.Fatalf("rows: %d", len(rows))
 	}
 	foundEgress := false

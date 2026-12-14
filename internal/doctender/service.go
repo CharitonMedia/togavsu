@@ -120,6 +120,20 @@ type Deps struct {
 	// Worker names this process's leases.
 	Worker string
 	Now    func() time.Time
+	// OnPublished runs inside the publish transaction after the result row is written.
+	// VersionID and RenditionID are the version and Markdown copy this publication
+	// committed, not a later current version. A nil hook changes nothing. The hook
+	// enqueues work; it does not extract, so an extraction failure cannot roll back
+	// publication. An enqueue error does, and Doc Tender retries the job.
+	OnPublished func(ctx context.Context, pub Published) error
+}
+
+// Published is one committed Doc Tender result.
+type Published struct {
+	FileID      domain.ID
+	VersionID   domain.ID
+	RenditionID domain.ID
+	MatterID    domain.ID
 }
 
 // Service is Doc Tender.

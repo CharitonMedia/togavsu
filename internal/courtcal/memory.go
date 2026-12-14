@@ -1,0 +1,264 @@
+package courtcal
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// Memory is the Store used in tests. One lock is held for the whole Update call,
+// including the calendar write the service makes there, so two approvals of the
+// same proposal cannot both create an event.
+type Memory struct {
+	mu        sync.Mutex
+	jobs      []Job
+	props     []Proposal
+	decisions []Decision
+	rules     []Rule
+	seq       uint64
+}
+
+// NewMemory returns an empty store.
+func NewMemory() *Memory { return &Memory{} }
+
+func (m *Memory) nextID() domain.ID {
+	m.seq++
+	id, err := domain.ComposeV7(1_767_000_000_000, 7, m.seq+400)
+	if err != nil {
+		panic(err)
+	}
+	return id
+}
+
+func (m *Memory) Enqueue(_ context.Context, j Job) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, have := range m.jobs {
+		if have.FileID == j.FileID && have.VersionID == j.VersionID {
+			return false, nil
+		}
+	}
+	if j.ID.IsZero() {
+		j.ID = m.nextID()
+	}
+	if j.Status == "" {
+		j.Status = jobQueued
+	}
+	m.jobs = append(m.jobs, j)
+	return true, nil
+}
+
+func (m *Memory) Claim(_ context.Context, owner string, now time.Time, lease time.Duration) (Job, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.jobs {
+		j := &m.jobs[i]
+		due := !j.NextAt.After(now)
+		queued := j.Status == jobQueued
+		expired := j.Status == jobRunning && !j.LeaseUntil.After(now)
+		if due && (queued || expired) {
+			j.Status = jobRunning
+			j.Attempts++
+			j.LeaseOwner = owner
+			j.LeaseUntil = now.Add(lease)
+			return *j, true, nil
+		}
+	}
+	return Job{}, false, nil
+}
+
+func (m *Memory) Requeue(_ context.Context, id domain.ID, status, errText string, next time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.jobs {
+		if m.jobs[i].ID == id {
+			m.jobs[i].Status = status
+			m.jobs[i].LastError = errText
+			m.jobs[i].NextAt = next
+			m.jobs[i].LeaseOwner = ""
+			m.jobs[i].LeaseUntil = time.Time{}
+			return nil
+		}
+	}
+	return domain.NotFound("court calendar job")
+}
+
+func (m *Memory) Finish(_ context.Context, id domain.ID) error {
+	return m.Requeue(context.Background(), id, jobDone, "", time.Time{})
+}
+
+func (m *Memory) JobByVersion(_ context.Context, file, version domain.ID) (Job, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, j := range m.jobs {
+		if j.FileID == file && j.VersionID == version {
+			return j, true, nil
+		}
+	}
+	return Job{}, false, nil
+}
+
+func (m *Memory) Insert(_ context.Context, p Proposal) (Proposal, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.props {
+		if m.props[i].Status == StatusMerged {
+			continue
+		}
+		if m.props[i].Fingerprint == p.Fingerprint {
+			return m.props[i], false, nil
+		}
+	}
+	if p.ID.IsZero() {
+		p.ID = m.nextID()
+	}
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = time.Now().UTC()
+	}
+	p.UpdatedAt = p.CreatedAt
+	m.props = append(m.props, p)
+	return p, true, nil
+}
+
+func (m *Memory) AddSource(_ context.Context, id, file, version domain.ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.props {
+		if m.props[i].ID != id {
+			continue
+		}
+		for _, s := range m.props[i].Sources {
+			if s.FileID == file && s.VersionID == version {
+				return nil
+			}
+		}
+		m.props[i].Sources = append(m.props[i].Sources, SourceRef{FileID: file, VersionID: version})
+		return nil
+	}
+	return domain.NotFound("court calendar proposal")
+}
+
+func (m *Memory) Get(_ context.Context, id domain.ID) (Proposal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.props {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return Proposal{}, domain.NotFound("court calendar proposal")
+}
+
+func (m *Memory) List(_ context.Context, f ListFilter) ([]Proposal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Proposal
+	for _, p := range m.props {
+		if p.Status == StatusMerged {
+			continue
+		}
+		if f.Unresolved && !unresolved(p.Status) {
+			continue
+		}
+		if !f.FileID.IsZero() && p.FileID != f.FileID && !sourceHas(p, f.FileID) {
+			continue
+		}
+		if !f.MatterID.IsZero() && p.MatterID != f.MatterID {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func sourceHas(p Proposal, file domain.ID) bool {
+	if p.FileID == file {
+		return true
+	}
+	for _, s := range p.Sources {
+		if s.FileID == file {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Memory) ByFile(ctx context.Context, file domain.ID) ([]Proposal, error) {
+	return m.List(ctx, ListFilter{FileID: file})
+}
+
+func (m *Memory) Update(_ context.Context, id domain.ID, fn func(Proposal) (Proposal, error)) (Proposal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.props {
+		if m.props[i].ID != id {
+			continue
+		}
+		next, err := fn(m.props[i])
+		if err != nil {
+			return Proposal{}, err
+		}
+		next.UpdatedAt = time.Now().UTC()
+		m.props[i] = next
+		return next, nil
+	}
+	return Proposal{}, domain.NotFound("court calendar proposal")
+}
+
+func (m *Memory) AddDecision(_ context.Context, d Decision) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if d.ID.IsZero() {
+		d.ID = m.nextID()
+	}
+	m.decisions = append(m.decisions, d)
+	return nil
+}
+
+func (m *Memory) Decisions(_ context.Context, id domain.ID) ([]Decision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Decision
+	for _, d := range m.decisions {
+		if d.ProposalID == id {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func (m *Memory) Rules(_ context.Context) ([]Rule, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := append([]Rule{}, m.rules...)
+	return out, nil
+}
+
+func (m *Memory) PutRule(_ context.Context, r Rule) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r.ID.IsZero() {
+		r.ID = m.nextID()
+	}
+	for i := range m.rules {
+		if m.rules[i].ID == r.ID {
+			m.rules[i] = r
+			return nil
+		}
+	}
+	m.rules = append(m.rules, r)
+	return nil
+}
+
+// ExpireLease marks a running job's lease as already over, so another worker can claim it.
+func (m *Memory) ExpireLease(id domain.ID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.jobs {
+		if m.jobs[i].ID == id {
+			m.jobs[i].LeaseUntil = time.Unix(0, 0).UTC()
+		}
+	}
+}

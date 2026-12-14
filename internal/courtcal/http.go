@@ -1,0 +1,428 @@
+package courtcal
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"io"
+	"io/fs"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/practice"
+)
+
+//go:embed templates/*.html templates/*.js
+var pageFS embed.FS
+
+// MatterOption is one matter a reviewer can attach a proposal to.
+type MatterOption struct {
+	ID    domain.ID
+	Label string
+}
+
+// Handler serves the review queue, the review popup, and the JSON API.
+type Handler struct {
+	Svc       *Service
+	Principal func(*http.Request) (domain.Principal, error)
+	Matters   func(ctx context.Context, p domain.Principal) ([]MatterOption, error)
+	// Save stores a dropped file and returns the version to read. Nil refuses uploads.
+	Save func(ctx context.Context, p domain.Principal, matter domain.ID, name, media string, body []byte) (Source, error)
+	// Read returns the source text when p may read the proposal's file.
+	Read      func(ctx context.Context, p domain.Principal, row Proposal) (string, error)
+	templates *template.Template
+}
+
+// NewHandler parses the court calendar pages.
+func NewHandler(svc *Service, principal func(*http.Request) (domain.Principal, error)) (*Handler, error) {
+	set, err := template.ParseFS(pageFS, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	return &Handler{Svc: svc, Principal: principal, templates: set}, nil
+}
+
+// Routes is the queue, the review popup, manual import, and the JSON API.
+func (h *Handler) Routes() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /calendar/court-proposals/static/court.js", h.script)
+	m.HandleFunc("GET /calendar/court-proposals", h.queue)
+	m.HandleFunc("POST /calendar/court-proposals/import", h.importFile)
+	m.HandleFunc("POST /calendar/court-proposals/bulk", h.bulk)
+	m.HandleFunc("GET /calendar/court-proposals/{id}", h.review)
+	m.HandleFunc("POST /calendar/court-proposals/{id}", h.decide)
+	m.HandleFunc("GET /api/v1/court-calendar/proposals", h.queueJSON)
+	m.HandleFunc("POST /api/v1/court-calendar/proposals/{id}/accept", h.decideJSON("accept"))
+	m.HandleFunc("POST /api/v1/court-calendar/proposals/{id}/decline", h.decideJSON("decline"))
+	m.HandleFunc("POST /api/v1/court-calendar/proposals/{id}/defer", h.decideJSON("defer"))
+	m.HandleFunc("POST /api/v1/court-calendar/proposals:bulk", h.bulkJSON)
+	return m
+}
+
+func (h *Handler) script(w http.ResponseWriter, r *http.Request) {
+	b, err := fs.ReadFile(pageFS, "templates/court.js")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	_, _ = w.Write(b)
+}
+
+func (h *Handler) principal(r *http.Request) (domain.Principal, error) {
+	if h.Principal == nil {
+		return domain.Principal{}, domain.Unauthenticated("sign in")
+	}
+	p, err := h.Principal(r)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	if p.Source == domain.SourceSystem {
+		return domain.Principal{}, domain.Unauthenticated("sign in")
+	}
+	return p, nil
+}
+
+func (h *Handler) writeCaller(r *http.Request) (domain.Principal, error) {
+	p, err := h.principal(r)
+	if err != nil {
+		return p, err
+	}
+	if r.Header.Get("Cookie") != "" {
+		c, cerr := r.Cookie(practice.CSRFCookie)
+		token := r.Header.Get("X-CSRF-Token")
+		if cerr != nil || c.Value == "" || token != c.Value {
+			return domain.Principal{}, domain.Forbidden("the security token is missing or out of date; reload the page and try again")
+		}
+	}
+	return p, nil
+}
+
+func (h *Handler) formCaller(r *http.Request) (domain.Principal, error) {
+	p, err := h.principal(r)
+	if err != nil {
+		return p, err
+	}
+	c, cerr := r.Cookie(practice.CSRFCookie)
+	if cerr != nil || c.Value == "" || c.Value != r.FormValue("csrf") {
+		return domain.Principal{}, domain.Forbidden("this form is out of date; reload the page and try again")
+	}
+	return p, nil
+}
+
+func (h *Handler) csrf(w http.ResponseWriter, r *http.Request) string {
+	if c, err := r.Cookie(practice.CSRFCookie); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
+type queueView struct {
+	CSRF    string
+	Rows    []Proposal
+	Matters []MatterOption
+	Waiting bool
+}
+
+func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
+	p, err := h.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	f := ListFilter{}
+	if id := r.URL.Query().Get("file"); id != "" {
+		f.FileID = domain.ID(id)
+	}
+	rows, err := h.Svc.Queue(r.Context(), p, f)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	h.render(w, r, "queue", "Court dates to review", queueView{
+		CSRF: h.csrf(w, r), Rows: rows, Matters: h.matters(r.Context(), p), Waiting: r.URL.Query().Get("waiting") == "1",
+	})
+}
+
+func (h *Handler) matters(ctx context.Context, p domain.Principal) []MatterOption {
+	if h.Matters == nil {
+		return nil
+	}
+	rows, err := h.Matters(ctx, p)
+	if err != nil {
+		return nil
+	}
+	return rows
+}
+
+type reviewView struct {
+	CSRF    string
+	Row     Proposal
+	Preview string
+	Matters []MatterOption
+	Kinds   []string
+}
+
+func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
+	p, err := h.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	row, err := h.Svc.Get(r.Context(), p, domain.ID(r.PathValue("id")))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	preview := row.Excerpt
+	if h.Read != nil {
+		if text, err := h.Read(r.Context(), p, row); err == nil && text != "" {
+			preview = clip(text, 8000)
+		}
+	}
+	h.render(w, r, "review", "Review court date", reviewView{
+		CSRF: h.csrf(w, r), Row: row, Preview: preview, Matters: h.matters(r.Context(), p),
+		Kinds: []string{KindHearing, KindAppearance, KindTrial, KindDeadline, KindCancel, KindReschedule, KindHistorical, KindFiling, KindRelative, KindMention},
+	})
+}
+
+func (h *Handler) decide(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		writeErr(w, domain.Invalid("form", "the form could not be read"))
+		return
+	}
+	p, err := h.formCaller(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	id := domain.ID(r.PathValue("id"))
+	row, err := h.apply(r, p, id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if row.Status == StatusDeferred || unresolved(row.Status) {
+		http.Redirect(w, r, "/calendar/court-proposals/"+string(id), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/calendar/court-proposals", http.StatusSeeOther)
+}
+
+func (h *Handler) apply(r *http.Request, p domain.Principal, id domain.ID) (Proposal, error) {
+	switch r.FormValue("action") {
+	case "decline":
+		return h.Svc.Decline(r.Context(), p, id)
+	case "defer":
+		return h.Svc.Defer(r.Context(), p, id)
+	default:
+		return h.Svc.Accept(r.Context(), p, id, editsFrom(r))
+	}
+}
+
+func editsFrom(r *http.Request) Edits {
+	title, kind, date, clock, end, loc, due := r.FormValue("title"), r.FormValue("kind"), r.FormValue("date"), r.FormValue("time"), r.FormValue("end_time"), r.FormValue("location"), r.FormValue("due_on")
+	matter := domain.ID(r.FormValue("matter_id"))
+	target := domain.ID(r.FormValue("target_event_id"))
+	return Edits{
+		Title: &title, Kind: &kind, Date: &date, Time: &clock, EndTime: &end, Location: &loc, DueOn: &due,
+		MatterID: &matter, TargetEventID: &target, ConfirmSource: r.FormValue("confirm_source") == "on",
+	}
+}
+
+func (h *Handler) bulk(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		writeErr(w, domain.Invalid("form", "the form could not be read"))
+		return
+	}
+	p, err := h.formCaller(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var ids []domain.ID
+	for _, id := range r.Form["id"] {
+		ids = append(ids, domain.ID(id))
+	}
+	if _, _, err := h.Svc.Bulk(r.Context(), p, ids, r.FormValue("action")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	http.Redirect(w, r, "/calendar/court-proposals", http.StatusSeeOther)
+}
+
+func (h *Handler) importFile(w http.ResponseWriter, r *http.Request) {
+	p, err := h.formCaller(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := r.ParseMultipartForm(20 << 20); err != nil {
+		writeErr(w, domain.Invalid("file", "the file could not be read"))
+		return
+	}
+	file, hdr, err := r.FormFile("file")
+	if err != nil {
+		writeErr(w, domain.Invalid("file", "choose a file"))
+		return
+	}
+	defer file.Close()
+	body, err := io.ReadAll(io.LimitReader(file, 20<<20+1))
+	if err != nil || int64(len(body)) > 20<<20 {
+		writeErr(w, domain.Invalid("file", "the file is too large"))
+		return
+	}
+	if h.Save == nil {
+		writeErr(w, domain.Invalid("file", "file storage is not available"))
+		return
+	}
+	media := hdr.Header.Get("Content-Type")
+	if media == "" {
+		media = "application/octet-stream"
+	}
+	src, err := h.Save(r.Context(), p, domain.ID(r.FormValue("matter_id")), hdr.Filename, media, body)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if textLike(hdr.Filename, media, body) {
+		src.Text = string(body)
+		if _, err := h.Svc.Ingest(r.Context(), src); err != nil {
+			writeErr(w, err)
+			return
+		}
+		http.Redirect(w, r, "/calendar/court-proposals", http.StatusSeeOther)
+		return
+	}
+	if _, err := h.Svc.Import(r.Context(), p, src); err != nil {
+		writeErr(w, err)
+		return
+	}
+	http.Redirect(w, r, "/calendar/court-proposals?waiting=1", http.StatusSeeOther)
+}
+
+func textLike(name, media string, body []byte) bool {
+	n := strings.ToLower(name)
+	if strings.HasPrefix(media, "text/") || strings.HasSuffix(n, ".txt") || strings.HasSuffix(n, ".md") || strings.HasSuffix(n, ".html") {
+		return utf8.Valid(body)
+	}
+	return utf8.Valid(body) && !bytes.Contains(body, []byte{0}) && looksLikeWords(body)
+}
+
+func looksLikeWords(body []byte) bool {
+	if len(body) == 0 || len(body) > 2_000_000 {
+		return false
+	}
+	s := string(body)
+	return strings.Contains(s, " ") && (strings.Contains(strings.ToLower(s), "hearing") || strings.Contains(strings.ToLower(s), "court") || strings.Contains(s, "/"))
+}
+
+func (h *Handler) queueJSON(w http.ResponseWriter, r *http.Request) {
+	p, err := h.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	rows, err := h.Svc.Queue(r.Context(), p, ListFilter{})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"proposals": rows})
+}
+
+func (h *Handler) decideJSON(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, err := h.writeCaller(r)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		var ed Edits
+		if action == "accept" && r.ContentLength != 0 {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&ed); err != nil && !errors.Is(err, io.EOF) {
+				writeErr(w, domain.Invalid("body", "the request was not valid JSON"))
+				return
+			}
+		}
+		id := domain.ID(r.PathValue("id"))
+		var row Proposal
+		switch action {
+		case "decline":
+			row, err = h.Svc.Decline(r.Context(), p, id)
+		case "defer":
+			row, err = h.Svc.Defer(r.Context(), p, id)
+		default:
+			row, err = h.Svc.Accept(r.Context(), p, id, ed)
+		}
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, row)
+	}
+}
+
+func (h *Handler) bulkJSON(w http.ResponseWriter, r *http.Request) {
+	p, err := h.writeCaller(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var body struct {
+		IDs    []domain.ID `json:"ids"`
+		Action string      `json:"action"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeErr(w, domain.Invalid("body", "the request was not valid JSON"))
+		return
+	}
+	done, failed, err := h.Svc.Bulk(r.Context(), p, body.IDs, body.Action)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"accepted": done, "failed": failed})
+}
+
+func (h *Handler) render(w http.ResponseWriter, r *http.Request, name, title string, data any) {
+	var buf bytes.Buffer
+	if err := h.templates.ExecuteTemplate(&buf, name, data); err != nil {
+		http.Error(w, "Togavsu couldn't show this page. Reload it and try again.", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Security-Policy", help.CSP)
+	frame.Write(w, r, frame.Page{Title: title, Area: "calendar", Body: template.HTML(buf.String()), Scripts: []string{"/calendar/court-proposals/static/court.js"}})
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func writeErr(w http.ResponseWriter, err error) {
+	var api *domain.APIError
+	if errors.As(err, &api) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(api.HTTPStatus())
+		_ = json.NewEncoder(w).Encode(api)
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "Court dates could not be updated. Try again."})
+}
+
+func clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}

@@ -1,0 +1,28 @@
+package courtcal
+
+import (
+	"context"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// Store is the proposal queue, its jobs, and firm deadline rules.
+type Store interface {
+	Enqueue(ctx context.Context, j Job) (bool, error)
+	Claim(ctx context.Context, owner string, now time.Time, lease time.Duration) (Job, bool, error)
+	Requeue(ctx context.Context, id domain.ID, status, errText string, next time.Time) error
+	Finish(ctx context.Context, id domain.ID) error
+	JobByVersion(ctx context.Context, file, version domain.ID) (Job, bool, error)
+
+	Insert(ctx context.Context, p Proposal) (Proposal, bool, error)
+	AddSource(ctx context.Context, id, file, version domain.ID) error
+	Get(ctx context.Context, id domain.ID) (Proposal, error)
+	List(ctx context.Context, f ListFilter) ([]Proposal, error)
+	ByFile(ctx context.Context, file domain.ID) ([]Proposal, error)
+	Update(ctx context.Context, id domain.ID, fn func(Proposal) (Proposal, error)) (Proposal, error)
+	AddDecision(ctx context.Context, d Decision) error
+	Decisions(ctx context.Context, id domain.ID) ([]Decision, error)
+	Rules(ctx context.Context) ([]Rule, error)
+	PutRule(ctx context.Context, r Rule) error
+}
