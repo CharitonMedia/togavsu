@@ -170,51 +170,6 @@ def require_current_base(git, current):
         raise SystemExit("Update the pull request branch from its current integration base before review")
 
 
-def push_verified_merge(git, remote, current, merge):
-    # Git supplies the advertised remote OID to pre-push and the server compares
-    # that same OID before updating the ref. A normal push still honors branch rules.
-    branch = f"refs/heads/{BASE_BRANCH}"
-    with tempfile.TemporaryDirectory() as hooks:
-        hook = Path(hooks) / "pre-push"
-        hook.write_text(
-            "#!/bin/sh\n"
-            "if ! read -r local_ref local_oid remote_ref remote_oid || "
-            f'[ "$local_oid" != "{merge}" ] || [ "$remote_ref" != "{branch}" ] || '
-            f'[ "$remote_oid" != "{current["base"]}" ] || read -r extra; then\n'
-            "  echo 'The target differs from the exact reviewed integration base' >&2\n"
-            "  exit 1\n"
-            "fi\n",
-            encoding="utf-8", newline="\n",
-        )
-        hook.chmod(0o700)
-        subprocess.run([*git, "-c", f"core.hooksPath={hooks}", "push", "--no-follow-tags",
-                        remote, f"{merge}:{branch}"], check=True)
-
-
-def merge_verified(run_id, current):
-    remote = f"https://github.com/{REPO}.git"
-    with tempfile.TemporaryDirectory() as checkout:
-        git = ["git", "-C", checkout]
-        subprocess.run([*git, "init", "-q", "--bare"], check=True)
-        subprocess.run([*git, "fetch", "--no-tags", remote,
-                        f"refs/heads/{BASE_BRANCH}:refs/heads/verified-base",
-                        f"refs/pull/{current['pr']}/head:refs/heads/verified-head"], check=True)
-        for side in ("base", "head"):
-            if subprocess.check_output([*git, "rev-parse", f"verified-{side}"], text=True).strip() != current[side]:
-                raise SystemExit(f"The pull request {side} changed after verification")
-        require_current_base(git, current)
-        tree = subprocess.check_output([*git, "rev-parse", f"{current['head']}^{{tree}}"], text=True).strip()
-        merge = subprocess.check_output(
-            [*git, "commit-tree", tree, "-p", current["base"], "-p", current["head"],
-             "-m", f"Merge pull request #{current['pr']} after LawLab checkpoint"], text=True,
-        ).strip()
-        verdict = verify_run(run_id, current)
-        if verdict:
-            return verdict
-        push_verified_merge(git, remote, current, merge)
-    return 0
-
-
 def main():
     operation = sys.argv[1]
     number = os.environ["PR_NUMBER"]
@@ -263,8 +218,6 @@ def main():
         return
     if operation == "verify":
         raise SystemExit(verify_run(sys.argv[2], current))
-    if operation == "merge":
-        raise SystemExit(merge_verified(sys.argv[2], current))
     if operation != "publish":
         raise SystemExit("Unknown checkpoint operation")
     verdict = validate_evidence(Path(sys.argv[2]), current)

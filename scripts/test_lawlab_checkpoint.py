@@ -152,34 +152,6 @@ class LawLabTests(unittest.TestCase):
             lawlab.require_current_base(git, {"base": base, "head": run("rev-parse", "HEAD")})
 
     @unittest.skipUnless(sys.platform != "win32" and shutil.which("bash"), "requires bash")
-    def test_exact_merge_push_rejects_target_advance_even_if_fast_forward(self):
-        with tempfile.TemporaryDirectory() as temp:
-            remote = str(Path(temp) / "remote.git")
-            subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
-            git = ["git", "-C", temp, "-c", "user.name=Test", "-c", "user.email=test@example.com",
-                   "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={temp}/no-hooks"]
-
-            def run(*args):
-                return subprocess.check_output([*git, *args], text=True).strip()
-
-            branch = f"refs/heads/{lawlab.BASE_BRANCH}"
-            run("init", "-q", "-b", "fixture")
-            run("commit", "-q", "--allow-empty", "-m", "reviewed base")
-            base = run("rev-parse", "HEAD")
-            run("commit", "-q", "--allow-empty", "-m", "concurrent base advance")
-            advance = run("rev-parse", "HEAD")
-            run("commit", "-q", "--allow-empty", "-m", "reviewed head")
-            head = run("rev-parse", "HEAD")
-            tree = run("rev-parse", "HEAD^{tree}")
-            merge = run("commit-tree", tree, "-p", base, "-p", head, "-m", "verified merge")
-            run("push", "-q", remote, f"{advance}:{branch}")
-            with self.assertRaises(subprocess.CalledProcessError):
-                lawlab.push_verified_merge(git, remote, {"base": base}, merge)
-            self.assertEqual(run("ls-remote", remote, branch).split()[0], advance)
-            lawlab.push_verified_merge(git, remote, {"base": advance}, merge)
-            self.assertEqual(run("ls-remote", remote, branch).split()[0], merge)
-
-    @unittest.skipUnless(sys.platform != "win32" and shutil.which("bash"), "requires bash")
     def test_runner_rejects_reruns_before_contacting_github(self):
         with tempfile.TemporaryDirectory() as temp:
             calls = Path(temp) / "called-git"
