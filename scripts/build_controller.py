@@ -1011,8 +1011,9 @@ class ActionsRemote(Remote):
         full = not (split and lead.startswith("Your original assignment follows"))
         if not full:
             # Only when the tag that carried the whole assignment is still on the pull request: a refused, unsent or
-            # deleted one means this tag carries it all again. Older runs did not mark it, so the first sent counts.
-            carrier = next((r for r in agent["runs"] if r.get("comment_id") and r.get("full")), None) \
+            # deleted one means this tag carries it all again. The newest tag that carried it is the one to link, so a
+            # resent assignment replaces a deleted one. Older runs did not mark it, so the first sent counts.
+            carrier = next((r for r in reversed(agent["runs"]) if r.get("comment_id") and r.get("full")), None) \
                 or next((r for r in agent["runs"] if r.get("comment_id") and "full" not in r), None)
             assignment = None
             if carrier:
@@ -1242,9 +1243,16 @@ class ActionsRemote(Remote):
             if rereq:
                 self.tag_stop(agent, entry, "Cursor finished again without request ID " + rid)
             if not self.dry:
+                # The one re-request covers the commits too, so a summary fixed alone doesn't still stop on them.
+                missing = self.tag_commits(agent, entry, self.branch_head(agent["branch"]))[2]
+                fix = (" Do not change any code for this." if not missing else " These commits on this pull request's "
+                       "branch also carry no request ID: " + " ".join(c["sha"] for c in missing) + ". Do not rewrite "
+                       "history: push one empty commit (git commit --allow-empty) carrying the ID, whose message lists, "
+                       "on a line starting `Covers:`, the full hash of each of these commits you made for this request, "
+                       "and change no code.")
                 self.tag_rerequest(registry, agent, entry, "Your summary above does not carry this request's ID. If "
                     "your work on this request is finished, reply with a short summary that includes the line "
-                    "`Request ID: " + rid + "`. Do not change any code for this.")
+                    "`Request ID: " + rid + "`." + fix)
             status = "RUNNING"
         elif rereq and not since:
             if (parse_time(rereq["time"]) or clock) < clock - LANE_DISPATCH_GRACE:

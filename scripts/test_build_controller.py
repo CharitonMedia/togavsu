@@ -4257,6 +4257,35 @@ class TagLaneTests(unittest.TestCase):
         self.assertIn("Fix the failing test.", tag)
         self.assertTrue(self.remote.load()[LANE_AGENT]["runs"][-1]["full"])
 
+    def test_follow_ups_after_a_resent_assignment_link_the_resent_tag(self):
+        self.finished_run()
+        self.remote.comments.pop(0)  # The first assignment tag is gone, so the next tag carries it all again.
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        resent = self.remote.comments[-1]
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][-1]["published"] = {"head": self.remote.refs["cursor/togavsu-one-12345678"], "time": "x"}
+        self.remote.store(registry)
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the lint."}})
+        tag = self.remote.comments[-1]["body"]
+        self.assertIn("#issuecomment-" + str(resent["id"]), tag)
+        self.assertNotIn("Implement Togavsu assignment one.", tag)
+        self.assertFalse(self.remote.load()[LANE_AGENT]["runs"][-1]["full"])
+
+    def test_one_re_request_asks_for_the_summary_and_the_commit_ids_together(self):
+        self.launch()
+        ack = self.seen_ack()
+        sha = self.remote.push("Add one")  # No request ID on the commit either.
+        self.finish(ack, rid=False)
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        ask = self.remote.comments[-1]["body"]
+        self.assertIn("does not carry this request's ID", ask)
+        self.assertIn(sha, ask)
+        self.assertIn("Covers:", ask)
+        self.remote.push("Cover\n\nCovers: " + sha + "\n\nRequest ID: " + self.rid())
+        self.remote.bot("Done.\n\nRequest ID: " + self.rid(), edited=True)
+        self.age_finish()
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+
     def test_lost_comment_response_is_found_by_its_marker(self):
         self.remote.comment_error = "gh: connection reset"
         with self.assertRaises(RuntimeError):
