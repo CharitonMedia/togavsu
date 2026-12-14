@@ -29,6 +29,8 @@ class ReviewScopeTests(unittest.TestCase):
             change(b"docs/build/WORKFLOW.md"),
             change(b"scripts/build_controller.py") + change(b"go.mod"),
             change(b".github/workflows/product-ci.yml"),
+            change(b".github/workflows/review-change-scope.yml"),
+            change(b"scripts/ci/review-pr-scope.py"),
             change(b"scripts/check_review.py", new_mode=b"120000"),
             change(b"scripts/check_review.py", status=b"D", new_mode=b"000000"),
             change(b"scripts/check_review.py", status=b"R100") + b"internal/core/main.go\0",
@@ -47,14 +49,18 @@ class ReviewScopeTests(unittest.TestCase):
         self.assertIn("!startsWith(github.head_ref, 'claude/togavsu-release-final-')", steps)
         self.assertNotIn("labels", workflow)
 
-    def test_product_and_release_jobs_use_the_same_scope(self):
-        for name in ("product-ci.yml", "release-checks.yml"):
-            with self.subTest(workflow=name):
-                workflow = (ROOT / ".github/workflows" / name).read_text()
-                jobs = re.split(r"(?m)(?=^  [a-z][a-z0-9-]+:\n)", workflow.split("jobs:\n", 1)[1])
-                scope_job, *test_jobs = filter(None, jobs)
-                self.assertIn("uses: ./.github/workflows/review-change-scope.yml", scope_job)
-                self.assertTrue(test_jobs)
-                for job in test_jobs:
-                    self.assertIn("needs.scope.outputs.review_only != 'true'", job)
-                    self.assertRegex(job, r"(?m)^    needs: (scope|\[scope, )")
+    def test_product_jobs_use_a_pinned_routing_workflow(self):
+        workflow = (ROOT / ".github/workflows/product-ci.yml").read_text()
+        jobs = re.split(r"(?m)(?=^  [a-z][a-z0-9-]+:\n)", workflow.split("jobs:\n", 1)[1])
+        scope_job, *test_jobs = filter(None, jobs)
+        self.assertRegex(scope_job, r"(?m)^    uses: CharitonMedia/togavsu/\.github/workflows/review-change-scope\.yml@[a-f0-9]{40}$")
+        self.assertTrue(test_jobs)
+        for job in test_jobs:
+            self.assertIn("needs.scope.outputs.review_only != 'true'", job)
+            self.assertRegex(job, r"(?m)^    needs: (scope|\[scope, )")
+
+    def test_release_checks_still_run_for_every_pull_request(self):
+        workflow = (ROOT / ".github/workflows/release-checks.yml").read_text()
+        self.assertIn("  pull_request:\n    branches: [batch2, main]", workflow)
+        job = workflow.split("  release-checks:\n", 1)[1].split("    steps:\n", 1)[0]
+        self.assertNotRegex(job, r"(?m)^    (if|needs):")

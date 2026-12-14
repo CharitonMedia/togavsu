@@ -20,7 +20,8 @@ concurrency:
 jobs:
   scope:
     name: Product test routing
-    uses: ./.github/workflows/review-change-scope.yml
+    # This exact workflow loads the path classifier from the PR's base revision.
+    uses: CharitonMedia/togavsu/.github/workflows/review-change-scope.yml@412ea8cd747abc8cfcd67b948b16d000e58023a5
 
   supervisor-suite:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}

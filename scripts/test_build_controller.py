@@ -152,8 +152,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_full_product_routing_keeps_a_green_pr_mergeable(self):
         self.remote.changed_files = lambda number: [{"filename": "internal/core/app.go"}]
-        for name in ("Product test routing / classify", "Release test routing / classify",
-                     "Core tests", "Supervisor tests", "Backup integration"):
+        for name in ("Product test routing / classify", "Core tests", "Supervisor tests", "Backup integration"):
             self.remote.check_rows[name] = check(name)
         self.process()
         self.assertTrue(self.record["completed"])
