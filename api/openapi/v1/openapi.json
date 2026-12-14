@@ -42296,7 +42296,159 @@
       "post": {
         "operationId": "acceptCourtCalendarProposal",
         "summary": "Accept a court date proposal",
-        "description": "Accept a court date proposal. The decision and the calendar change commit together. A repeat accept returns the existing calendar row. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set.",
+        "description": "Accept a court date proposal. The decision and any calendar change commit together. A repeat accept returns the existing calendar row. Accepting a deadline needs deadlines:write as well as calendar:write. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set. Decline does not remove an event that was already accepted.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter proposal_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "description": "One proposed hearing or deadline still waiting for a person, or the decision already recorded."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:write",
+            "deadlines:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "calendar_event.created",
+          "calendar_event.updated",
+          "calendar_event.deleted",
+          "deadline.created",
+          "deadline.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "acceptCourtCalendarProposal",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar. matter_id, due_on, and target_event_id resolve a proposal that is not ready."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar/court-proposals/{proposal_id}/decline": {
+      "post": {
+        "operationId": "declineCourtCalendarProposal",
+        "summary": "Decline a court date proposal",
+        "description": "Decline a court date proposal. The decision and any calendar change commit together. A repeat accept returns the existing calendar row. Accepting a deadline needs deadlines:write as well as calendar:write. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set. Decline does not remove an event that was already accepted.",
         "tags": [
           "Calendar"
         ],
@@ -42378,157 +42530,8 @@
           "events_on_failure": "none"
         },
         "x-togavsu-events": [
-          "calendar_event.created",
-          "calendar_event.updated",
-          "calendar_event.deleted",
-          "deadline.created",
-          "deadline.updated"
+          "court_calendar.declined"
         ],
-        "x-togavsu-writes": true,
-        "x-togavsu-mcp": {
-          "parity": "required",
-          "tool": "acceptCourtCalendarProposal",
-          "transfer": {
-            "shape": "path_query_body",
-            "path": "Object of path parameters.",
-            "query": "Object of query parameters.",
-            "credentials": {
-              "context_token": {
-                "header": "X-Togavsu-Context-Token",
-                "argument": "context_token",
-                "roles_from_arguments": false
-              }
-            },
-            "forbidden_header_overrides": [
-              "Authorization",
-              "Host"
-            ],
-            "body": {
-              "encoding": "json",
-              "media_type": "application/json"
-            },
-            "result": {
-              "encoding": "json",
-              "media_type": "application/json"
-            },
-            "arguments": [
-              "path",
-              "query",
-              "idempotency_key",
-              "context_token",
-              "body"
-            ]
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-togavsu-replaceable-domain": "calendar",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true,
-                "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar."
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/calendar/court-proposals/{proposal_id}/decline": {
-      "post": {
-        "operationId": "declineCourtCalendarProposal",
-        "summary": "Decline a court date proposal",
-        "description": "Decline a court date proposal. The decision and the calendar change commit together. A repeat accept returns the existing calendar row. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set.",
-        "tags": [
-          "Calendar"
-        ],
-        "parameters": [
-          {
-            "name": "proposal_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Uuid"
-            },
-            "description": "Path parameter proposal_id."
-          },
-          {
-            "$ref": "#/components/parameters/idempotencyKey"
-          },
-          {
-            "$ref": "#/components/parameters/csrfToken"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success.",
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "description": "One proposed hearing or deadline still waiting for a person, or the decision already recorded."
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "422": {
-            "$ref": "#/components/responses/Unprocessable"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          }
-        },
-        "x-togavsu-features": [
-          "calendar"
-        ],
-        "x-togavsu-access": {
-          "roles": [
-            "admin",
-            "attorney",
-            "staff"
-          ],
-          "scopes": [
-            "calendar:write"
-          ],
-          "public": false,
-          "matter_wall": true,
-          "client": "deny",
-          "access_inherits": "matter",
-          "module_delegation": "delegated_viewer",
-          "event_exemption": "Records the decline on the proposal and its decision ledger. It writes no calendar row and emits no activity-stream event.",
-          "events_on_failure": "none"
-        },
-        "x-togavsu-events": [],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -42581,7 +42584,7 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": true,
-                "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar."
+                "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar. matter_id, due_on, and target_event_id resolve a proposal that is not ready."
               }
             }
           }
@@ -42592,7 +42595,7 @@
       "post": {
         "operationId": "deferCourtCalendarProposal",
         "summary": "Defer a court date proposal",
-        "description": "Defer a court date proposal. The decision and the calendar change commit together. A repeat accept returns the existing calendar row. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set.",
+        "description": "Defer a court date proposal. The decision and any calendar change commit together. A repeat accept returns the existing calendar row. Accepting a deadline needs deadlines:write as well as calendar:write. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set. Decline does not remove an event that was already accepted.",
         "tags": [
           "Calendar"
         ],
@@ -42670,10 +42673,12 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "event_exemption": "Leaves the proposal in the review queue. It writes no calendar row and emits no activity-stream event.",
+          "events_on": "commit",
           "events_on_failure": "none"
         },
-        "x-togavsu-events": [],
+        "x-togavsu-events": [
+          "court_calendar.deferred"
+        ],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -42726,7 +42731,7 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": true,
-                "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar."
+                "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar. matter_id, due_on, and target_event_id resolve a proposal that is not ready."
               }
             }
           }
@@ -42737,7 +42742,7 @@
       "post": {
         "operationId": "bulkCourtCalendarProposal",
         "summary": "Accept or decline several court date proposals",
-        "description": "Each id is decided on its own. One failure does not undo the others. Uncertain cancellation targets are refused rather than applied to the wrong event.",
+        "description": "Each id is decided on its own. One failure does not undo the others. Uncertain cancellation targets are refused rather than applied to the wrong event. Accepting a deadline needs deadlines:write as well as calendar:write.",
         "tags": [
           "Calendar"
         ],
@@ -42798,7 +42803,8 @@
             "staff"
           ],
           "scopes": [
-            "calendar:write"
+            "calendar:write",
+            "deadlines:write"
           ],
           "public": false,
           "matter_wall": true,
@@ -109301,6 +109307,12 @@
     "deadline.updated": [
       "deadlines:read"
     ],
+    "court_calendar.declined": [
+      "calendar:read"
+    ],
+    "court_calendar.deferred": [
+      "calendar:read"
+    ],
     "calendar_event.linked": [
       "calendar:read"
     ],
@@ -112709,6 +112721,8 @@
     "core.*",
     "county.created",
     "county.updated",
+    "court_calendar.declined",
+    "court_calendar.deferred",
     "court_profile.created",
     "court_profile.updated",
     "court_profile.verified",

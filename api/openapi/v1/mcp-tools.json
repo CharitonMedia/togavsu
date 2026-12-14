@@ -12553,7 +12553,8 @@
         "calendar"
       ],
       "scopes": [
-        "calendar:write"
+        "calendar:write",
+        "deadlines:write"
       ],
       "roles": [
         "admin",
@@ -12697,7 +12698,8 @@
         "calendar"
       ],
       "scopes": [
-        "calendar:write"
+        "calendar:write",
+        "deadlines:write"
       ],
       "roles": [
         "admin",

@@ -5,9 +5,10 @@
 </nav>
 <dialog open>
   <h2>Review court date</h2>
-  <p><a href="{{.SourceHref}}">Open the cited version</a>{{if .Row.Page}} <span class="muted">Page {{.Row.Page}}</span>{{end}}</p>
+  <p><a href="{{.VersionHref}}">Open the cited version</a>{{if .RenditionHref}} <a href="{{.RenditionHref}}">Open the Markdown copy</a>{{end}}{{if .Row.Page}} <span class="muted">Page {{.Row.Page}}</span>{{end}}</p>
   <p>Supporting passage</p>
-  <pre>{{.Preview}}</pre>
+  <pre>{{.Row.Excerpt}}</pre>
+  {{if .Preview}}<p>From the document</p><pre>{{.Preview}}</pre>{{end}}
   {{if .Row.Anchor}}<p>Relative language: {{.Row.Anchor}}</p>{{end}}
   {{if .Row.Conflict}}<p class="notice" role="status">This overlaps {{.Row.Conflict}}. Accepting still keeps both until you change one.</p>{{end}}
   {{if .Row.Resolution}}<p class="notice" role="status">This needs a decision before it can go on the calendar ({{.Row.Resolution}}).</p>{{end}}

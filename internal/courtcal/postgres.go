@@ -39,14 +39,30 @@ ON CONFLICT (file_id, version_id) DO UPDATE SET
   rendition_id = CASE WHEN EXCLUDED.rendition_id <> '' THEN EXCLUDED.rendition_id ELSE court_calendar_jobs.rendition_id END,
   matter_id = CASE WHEN EXCLUDED.matter_id <> '' THEN EXCLUDED.matter_id ELSE court_calendar_jobs.matter_id END,
   status = CASE
-    WHEN court_calendar_jobs.rendition_id = '' AND EXCLUDED.rendition_id <> '' AND court_calendar_jobs.status IN ('queued', 'failed', 'done') THEN 'queued'
+    WHEN (EXCLUDED.rendition_id <> '' AND EXCLUDED.rendition_id <> court_calendar_jobs.rendition_id)
+      OR (EXCLUDED.matter_id <> '' AND EXCLUDED.matter_id <> court_calendar_jobs.matter_id)
+    THEN 'queued'
     ELSE court_calendar_jobs.status END,
   next_at = CASE
-    WHEN court_calendar_jobs.rendition_id = '' AND EXCLUDED.rendition_id <> '' THEN EXCLUDED.next_at
+    WHEN (EXCLUDED.rendition_id <> '' AND EXCLUDED.rendition_id <> court_calendar_jobs.rendition_id)
+      OR (EXCLUDED.matter_id <> '' AND EXCLUDED.matter_id <> court_calendar_jobs.matter_id)
+    THEN EXCLUDED.next_at
     ELSE court_calendar_jobs.next_at END,
   last_error = CASE
-    WHEN court_calendar_jobs.rendition_id = '' AND EXCLUDED.rendition_id <> '' THEN ''
-    ELSE court_calendar_jobs.last_error END
+    WHEN (EXCLUDED.rendition_id <> '' AND EXCLUDED.rendition_id <> court_calendar_jobs.rendition_id)
+      OR (EXCLUDED.matter_id <> '' AND EXCLUDED.matter_id <> court_calendar_jobs.matter_id)
+    THEN ''
+    ELSE court_calendar_jobs.last_error END,
+  lease_owner = CASE
+    WHEN (EXCLUDED.rendition_id <> '' AND EXCLUDED.rendition_id <> court_calendar_jobs.rendition_id)
+      OR (EXCLUDED.matter_id <> '' AND EXCLUDED.matter_id <> court_calendar_jobs.matter_id)
+    THEN ''
+    ELSE court_calendar_jobs.lease_owner END,
+  lease_until = CASE
+    WHEN (EXCLUDED.rendition_id <> '' AND EXCLUDED.rendition_id <> court_calendar_jobs.rendition_id)
+      OR (EXCLUDED.matter_id <> '' AND EXCLUDED.matter_id <> court_calendar_jobs.matter_id)
+    THEN 0
+    ELSE court_calendar_jobs.lease_until END
 RETURNING (xmax = 0)`
 
 func (p *Postgres) Enqueue(ctx context.Context, j Job) (bool, error) {
@@ -110,7 +126,12 @@ func (p *Postgres) Requeue(ctx context.Context, id domain.ID, status, errText st
 }
 
 func (p *Postgres) Finish(ctx context.Context, id domain.ID) error {
-	return p.Requeue(ctx, id, jobDone, "", time.Now().UTC())
+	at := domain.UnixMicroUTC(time.Now().UTC())
+	// A rendition that arrived after the claim requeues the job. Finish must not
+	// mark that job done, or the published Markdown is never read.
+	_, err := p.q(ctx).ExecContext(ctx, `UPDATE court_calendar_jobs SET status = $2, last_error = '', updated_at = $3, lease_owner = '', lease_until = 0 WHERE id = $1 AND status = $4`,
+		string(id), jobDone, at, jobRunning)
+	return err
 }
 
 func (p *Postgres) JobByVersion(ctx context.Context, file, version domain.ID) (Job, bool, error) {
@@ -309,10 +330,12 @@ func (p *Postgres) Update(ctx context.Context, id domain.ID, fn func(context.Con
 		now := domain.UnixMicroUTC(time.Now().UTC())
 		_, err = p.q(ctx).ExecContext(ctx, `UPDATE court_calendar_proposals SET updated_at=$2, matter_id=$3, fingerprint=$4, kind=$5, title=$6,
 date_on=$7, time_at=$8, end_time=$9, due_on=$10, location=$11, page_label=$12, excerpt=$13, anchor_text=$14, status=$15, resolution=$16,
-conflict=$17, attorney_only=$18, calculated=$19, target_event_id=$20, result_event_id=$21, result_deadline_id=$22, decided_by=$23, decided_at=$24
+conflict=$17, attorney_only=$18, calculated=$19, target_event_id=$20, result_event_id=$21, result_deadline_id=$22, decided_by=$23, decided_at=$24,
+version_id=$25, rendition_id=$26
 WHERE id=$1`, string(id), now, string(next.MatterID), next.Fingerprint, next.Kind, next.Title, next.Date, next.Time, next.EndTime, next.DueOn,
 			next.Location, next.Page, next.Excerpt, next.Anchor, next.Status, next.Resolution, next.Conflict, bit(next.AttorneyOnly), bit(next.Calculated),
-			string(next.TargetEventID), string(next.ResultEventID), string(next.ResultDeadlineID), string(next.DecidedBy), domain.UnixMicroUTC(next.DecidedAt))
+			string(next.TargetEventID), string(next.ResultEventID), string(next.ResultDeadlineID), string(next.DecidedBy), domain.UnixMicroUTC(next.DecidedAt),
+			string(next.VersionID), string(next.RenditionID))
 		if err != nil {
 			return err
 		}
@@ -400,6 +423,41 @@ func (p *Postgres) PutRule(ctx context.Context, r Rule) error {
 ON CONFLICT (id) DO UPDATE SET phrase = $2, anchor = $3, offset_days = $4, title = $5, active = $6`,
 		string(r.ID), r.Phrase, r.Anchor, r.OffsetDays, r.Title, bit(r.Active))
 	return err
+}
+
+func (p *Postgres) Link(ctx context.Context, a, b domain.ID) error {
+	x, y := orderedFiles(a, b)
+	if x == "" || x == y {
+		return nil
+	}
+	_, err := p.q(ctx).ExecContext(ctx, `INSERT INTO court_calendar_links (file_a, file_b, created_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
+		x, y, domain.UnixMicroUTC(time.Now().UTC()))
+	return err
+}
+
+func (p *Postgres) Linked(ctx context.Context, file domain.ID) ([]domain.ID, error) {
+	rows, err := p.q(ctx).QueryContext(ctx, `SELECT file_b FROM court_calendar_links WHERE file_a = $1 UNION SELECT file_a FROM court_calendar_links WHERE file_b = $1`, string(file))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.ID
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, domain.ID(id))
+	}
+	return out, rows.Err()
+}
+
+func orderedFiles(a, b domain.ID) (string, string) {
+	x, y := string(a), string(b)
+	if x > y {
+		x, y = y, x
+	}
+	return x, y
 }
 
 func unique(err error) bool {

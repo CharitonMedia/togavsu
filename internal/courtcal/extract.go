@@ -108,7 +108,7 @@ func ParseModel(raw string) []Candidate {
 func Extract(text string, refYear int) []Candidate {
 	original := text
 	pages := pageMarks(original)
-	clean := cleanNotice(text, 20000)
+	clean := cleanNotice(text, len(text)+64)
 	var out []Candidate
 	out = append(out, extractScheduled(clean, original, pages)...)
 	out = append(out, extractDated(clean, original, pages)...)
@@ -131,7 +131,7 @@ func Verify(source string, model []Candidate, have []Candidate, refYear int) (ke
 			c.Title = "Date in document"
 		}
 		c.Kind = kindFrom(c.Title, c.Title)
-		c.Excerpt = excerptAround(cleanNotice(source, 20000), c.Date)
+		c.Excerpt = excerptAround(cleanNotice(source, len(source)+64), c.Date)
 		if instruction(c.Excerpt) || instruction(c.Title) {
 			c.Resolution = ResInvalid
 		}
@@ -149,7 +149,7 @@ func Verify(source string, model []Candidate, have []Candidate, refYear int) (ke
 // an approvable hearing. Anything else stays unresolved or is dropped.
 func MergeVerified(source string, found, model []Candidate, refYear int) []Candidate {
 	out := append([]Candidate{}, found...)
-	clean := cleanNotice(source, 20000)
+	clean := cleanNotice(source, len(source)+64)
 	for _, c := range model {
 		passage, ok := supportingPassage(clean, c, refYear)
 		if !ok {
@@ -385,6 +385,7 @@ func extractDated(clean, original string, pages []struct {
 		regexp.MustCompile(`(?i)(?:^|[^0-9/])(\d{1,2})([/-])(\d{1,2})([/-])(\d{4}|\d{2})(?:[^0-9]|$)`),
 		regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{1,2})-([A-Za-z]{3})-?(\d{4})(?:[^0-9]|$)`),
 		regexp.MustCompile(`(?i)\b(` + names + `)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b`),
+		regexp.MustCompile(`(?:^|[^0-9])(\d{4})-(\d{2})-(\d{2})(?:[^0-9]|$)`),
 	}
 	var out []Candidate
 	seen := map[string]bool{}
@@ -404,6 +405,8 @@ func extractDated(clean, original string, pages []struct {
 					continue
 				}
 				date = isoFrom(strconv.Itoa(mo), clean[m[2]:m[3]], clean[m[6]:m[7]])
+			case 3:
+				date = isoFrom(clean[m[4]:m[5]], clean[m[6]:m[7]], clean[m[2]:m[3]])
 			default:
 				word := strings.ToLower(clean[m[2]:m[3]])
 				mo := monthNum(word)
@@ -495,14 +498,14 @@ func tag(excerpt string, c *Candidate) {
 func kindFrom(what, clause string) string {
 	s := what + " " + clause
 	switch {
+	case hasWord(s, "deadline") || hasWord(s, "due") || strings.Contains(strings.ToLower(s), "shall file") || strings.Contains(strings.ToLower(s), "file by"):
+		return KindDeadline
 	case hasWord(s, "trial") && !hasWord(s, "pretrial"):
 		return KindTrial
 	case hasWord(s, "pretrial"):
 		return KindHearing
 	case hasWord(s, "appearance"):
 		return KindAppearance
-	case hasWord(s, "deadline") || hasWord(s, "due") || strings.Contains(strings.ToLower(s), "shall file") || strings.Contains(strings.ToLower(s), "file by"):
-		return KindDeadline
 	case hasWord(s, "hearing") || hasWord(s, "setting") || hasWord(s, "conference") || strings.Contains(strings.ToLower(s), "set for"):
 		return KindHearing
 	default:
@@ -599,7 +602,8 @@ func normTime(t string) string {
 		return ""
 	}
 	h, _ := strconv.Atoi(m[1])
-	if h < 1 || h > 12 {
+	min, _ := strconv.Atoi(m[2])
+	if h < 1 || h > 12 || min > 59 {
 		return ""
 	}
 	return strconv.Itoa(h) + ":" + m[2] + " " + strings.ToUpper(m[3]) + "M"

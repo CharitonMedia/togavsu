@@ -106,11 +106,15 @@ type Source struct {
 	MatterID     domain.ID
 	MatterStatus string
 	AttorneyOnly bool
-	Name         string
-	Text         string
-	RefYear      int
-	Responsible  domain.ID
-	Linked       []domain.ID
+	// ExpectCourt is set when a person dropped the file on the court-date import,
+	// or a publication was already recognized as a notice. An ordinary document
+	// without it and without notice language is not turned into a review item.
+	ExpectCourt bool
+	Name        string
+	Text        string
+	RefYear     int
+	Responsible domain.ID
+	Linked      []domain.ID
 }
 
 // Notice is an in-app notification. Title and body stay generic: they do not carry
@@ -125,17 +129,17 @@ type Notice struct {
 
 // Edits are the fields a reviewer changed before deciding.
 type Edits struct {
-	Title               *string
-	Kind                *string
-	Date                *string
-	Time                *string
-	EndTime             *string
-	Location            *string
-	MatterID            *domain.ID
-	DueOn               *string
-	TargetEventID       *domain.ID
-	ConfirmSource       bool
-	ConfirmCalendarText bool
+	Title               *string    `json:"title"`
+	Kind                *string    `json:"kind"`
+	Date                *string    `json:"date"`
+	Time                *string    `json:"time"`
+	EndTime             *string    `json:"end_time"`
+	Location            *string    `json:"location"`
+	MatterID            *domain.ID `json:"matter_id"`
+	DueOn               *string    `json:"due_on"`
+	TargetEventID       *domain.ID `json:"target_event_id"`
+	ConfirmSource       bool       `json:"confirm_source"`
+	ConfirmCalendarText bool       `json:"confirm_calendar_text"`
 }
 
 // ListFilter selects proposals. Unresolved limits the queue to rows still waiting.

@@ -318,10 +318,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 		Mail: mail, Audit: aud, Notify: reviewNotices{pool: pool, walls: walls, now: now}, Docs: doctender.WordcraftCLI{Path: cfg.WordcraftCLI},
 		System: systemPrincipal(), Worker: cfg.Worker, Now: now,
 		OnPublished: func(ctx context.Context, pub doctender.Published) error {
-			_, err := court.Enqueue(ctx, courtcal.Job{
-				FileID: pub.FileID, VersionID: pub.VersionID, RenditionID: pub.RenditionID, MatterID: pub.MatterID,
-			})
-			return err
+			return enqueueCourtNotice(ctx, fsvc, court, pub)
 		},
 	}
 	if _, err := exec.LookPath("tesseract"); err == nil {
@@ -339,10 +336,11 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	}
 	router.Log = dt.CallLog()
 	d.DocTender = dt
-	fsvc.SetOnLink(func(ctx context.Context, from, to domain.ID, relationship string) {
-		if relationship == "attachment" {
-			_ = court.NoteLinked(ctx, from, to)
+	fsvc.SetOnLink(func(ctx context.Context, from, to domain.ID, relationship string) error {
+		if relationship != "attachment" {
+			return nil
 		}
+		return court.NoteLinked(ctx, from, to)
 	})
 
 	sub, err := fs.Sub(web.Calendar, "templates/calendar")

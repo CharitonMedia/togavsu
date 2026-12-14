@@ -3,6 +3,7 @@ package courtcal
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExtractSchedulingOrder(t *testing.T) {
@@ -98,6 +99,32 @@ func TestModelDatesMustAppear(t *testing.T) {
 	filing := "The petition was filed on January 5, 2026."
 	if got := MergeVerified(filing, nil, []Candidate{{Date: "2026-01-05", Title: "Hearing", Kind: KindHearing}}, 2026); len(got) != 1 || got[0].Kind == KindHearing && got[0].Resolution == "" {
 		t.Fatalf("filing passage became an approvable hearing: %+v", got)
+	}
+}
+
+func TestPretrialDueIsADeadline(t *testing.T) {
+	got := Extract("Pretrial motions are due on April 15, 2027.", 2027)
+	if len(got) != 1 || got[0].Kind != KindDeadline || got[0].Date != "2027-04-15" {
+		t.Fatalf("pretrial due: %+v", got)
+	}
+}
+
+func TestISODateAndLateBytesAndBadMinutes(t *testing.T) {
+	got := Extract("The hearing is on 2026-03-03 at 9:00 AM.", 2026)
+	if len(got) != 1 || got[0].Date != "2026-03-03" || got[0].Time != "9:00 AM" {
+		t.Fatalf("iso: %+v", got)
+	}
+	pad := strings.Repeat("ordinary word ", 2000)
+	got = Extract(pad+"The hearing is set for March 4, 2026 at 10:00 AM.", 2026)
+	if len(got) != 1 || got[0].Date != "2026-03-04" {
+		t.Fatalf("date past 20000 bytes: %+v", got)
+	}
+	got = Extract("The hearing is set for March 5, 2026 at 9:60 AM.", 2026)
+	if len(got) != 1 || got[0].Time != "" {
+		t.Fatalf("out of range minute: %+v", got)
+	}
+	if _, ok := atClock("2026-03-05", "9:60 AM", time.UTC); ok {
+		t.Fatal("atClock normalized 9:60")
 	}
 }
 

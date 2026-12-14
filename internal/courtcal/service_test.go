@@ -176,6 +176,12 @@ func (f *fakeCal) ListEvents(_ context.Context, _ domain.Principal, filter calen
 		if !filter.MatterID.IsZero() && e.MatterID != filter.MatterID {
 			continue
 		}
+		if !filter.From.IsZero() && e.End().Before(filter.From) {
+			continue
+		}
+		if !filter.To.IsZero() && !e.Start().Before(filter.To) {
+			continue
+		}
 		out = append(out, e)
 	}
 	return out, nil
@@ -408,7 +414,7 @@ func TestRuleCalculatesOnlyWithAnchor(t *testing.T) {
 	}
 	file := tid(14)
 	l.permit(l.attorney, file)
-	rows, err := l.svc.Ingest(l.ctx, l.src(file, "The hearing is set for March 3, 2026 at 9:00 AM. Response due within 21 days of the hearing."))
+	rows, err := l.svc.Ingest(l.ctx, l.src(file, "The hearing is set for March 3, 2026 at 9:00 AM. Response due within 21 days of the hearing on March 3, 2026."))
 	if err != nil {
 		t.Fatal(err)
 	}

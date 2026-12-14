@@ -33,32 +33,22 @@ The boxes stay open. The evidence section records the tests that passed and the 
 
 ## Evidence
 
-These commands were run in the implementation workspace before this revision was pushed. `go test ./internal/courtcal/` passed. `go test ./internal/settings/` passed. `go test ./internal/modules/` passed. `go test ./internal/core/ -run 'TestCourtImportUsesMultipartCSRF|TestSettingTabsMatchTheContract|TestSubscriptionsAndDomains'` passed. `go vet ./...` passed. `PYTHONPATH=api python3 -m contract.build` wrote `api/openapi/v1/openapi.json`, `api/openapi/v1/mcp-tools.json`, and `docs/api/coverage.md`.
+Run in this workspace before the revision was pushed:
 
-`TestExplicitDateRecall` requires each of four synthetic lines (a hearing with a clock, a Scheduled For numeric date, a Trial Setting numeric date, and a due date) to be proposed once, with the date present in the source text and no extra date. It passed. That is the explicit-date check for those lines. It is not a recall figure for a larger corpus. Review time compared with manual entry was not measured.
+- `go test ./internal/courtcal/` passed, including `TestPostgresEnqueueConflictKeepsTheTransaction` against PostgreSQL 16 at `127.0.0.1:5432`. That test keeps the publication transaction usable after a repeat enqueue, requeues a running job when its Markdown rendition arrives so `Finish` cannot mark it done, stores the refreshed version and rendition, and rolls a proposal title change back when the surrounding transaction stops.
+- `go test ./internal/settings/` passed. `go test ./internal/modules/` passed. `go test ./internal/core/ -run 'TestCourtImportUsesMultipartCSRF|TestSettingTabsMatchTheContract|TestModuleCheckKnowsTheCoreSchema'` passed. `go vet ./...` passed.
+- `PYTHONPATH=api python3 -m unittest discover -s api/tests` passed (179 tests, 1 skipped). `python3 -m contract.build` and `python3 -m contract.stage1_check` rewrote the OpenAPI document, the MCP catalog, coverage, and the stage-1 inventory.
+- `sh tests/ui/run.sh` passed: `TestUIVisualQC`, `TestRestoreOutageInBrowser`, `TestExtensionsScreens`, and `TestCalendarSyncSaveBrowser`, with 120 shell screenshots. That harness walks the shell, including calendar screens. It does not open the court-date review queue as its own case.
 
-What the passing tests exercise:
+`TestExplicitDateRecall` requires each of four synthetic lines to be proposed once, with the date present in the source and no extra date. It passed. That is not a recall figure for a larger corpus. Review time compared with manual entry was not measured.
 
-- Publication conflict: `TestPostgresEnqueueConflictKeepsTheTransaction` inserts the same file version twice inside `audit.WithTx` and then writes another row in that transaction. It was not executed here. `TOGAVSU_TEST_DATABASE_URL` was unset, this workspace had no PostgreSQL server, and the test skipped. Product CI sets that URL and the test fails closed when CI is set and the URL is missing.
-- Multipart CSRF: `TestCourtImportUsesMultipartCSRF` covers the calendar drop and the matter drop, and rejects the queue page and a matter files path.
-- Decision and calendar writes share the proposal transaction context. `DeleteEvent` undoes an external calendar delete when the core transaction returns an error. `TestAcceptUsesCalendarRemindersAndAudit` accepts a deadline and a hearing through `calendar.Service`, checks the audit actor, assigns the approving user as the hearing attendee, and reads a sent reminder from `RunReminders`.
-- Attorney-only titles and places stay off the calendar unless the reviewer checks the calendar-text box (`TestAttorneyOnlyCalendarTextStaysGeneric`). Notes do not copy the excerpt.
-- Each exposed source is authorized, an unverified matter hides the proposal, a failed version lookup blocks acceptance, and a file that has moved to another matter blocks acceptance (`TestHiddenSourceAndUnverifiedVersion`, `TestStaleVersionAndRevokedAccess`).
-- Page marks: `TestPageMarksDoNotPanic` reads a `## Page N` heading and a plain `Page N` line without slicing a failed capture.
-- A model date is kept only when one passage contains the date, the time, and the event. A mismatched clock is dropped. A filing sentence is not an approvable hearing (`TestModelDatesMustAppear`).
-- A relative deadline is calculated only when one verified anchor is identified. Two hearings and a phrase that names neither stay unresolved (`TestRuleCalculatesOnlyWithAnchor`, `TestTwoHearingsDoNotFeedOneRule`). The firm sets rules in Settings as `courtcal.deadline_rules`. No rule ships installed.
-- Same-day settings with different titles stay separate. A notice without a time and an attachment with the same title and a time become one proposal. A new version of the same file updates the reviewable source (`TestSameDaySettingsStaySeparate`, `TestNoticeAndAttachmentShareOneTime`, `TestNewVersionUpdatesTheReviewableSource`).
-- Cancellation and rescheduling match the original setting from the text. An uncertain target is not applied (`TestRescheduleAndCancelNeedApproval`, `TestAmbiguousCancel`).
-- A nonempty order with no date, and a model error, each leave a visible proposal with its own id (`TestMissingDatesStayVisible`).
-- The review page links to the cited rendition or version and shows the supporting passage (`TestReviewPageAcceptsAndDeclines`). The matter page links to the queue and posts an import.
-- JSON routes are `GET /api/v1/calendar/court-proposals` and the accept, decline, defer, and bulk posts under that prefix, with `calendar:read` or `calendar:write`, in the OpenAPI document and the MCP tool list. `TestProposalListHonorsLimit` pages that list. `TestSubscriptionsAndDomains` maps the prefix to the calendar domain, so a module that replaces the calendar receives these routes.
+The PostgreSQL test uses only the court-calendar migrations. It shows the proposal row and its decision roll back together. It does not create a calendar event in the real calendar tables, so it does not by itself prove a joined calendar write rolls back. `TestAcceptUsesCalendarRemindersAndAudit` writes a hearing and a deadline through `calendar.Service` in memory, assigns the attendee, and reads a sent reminder from `RunReminders`. `DeleteEvent` undoes an external delete when the core transaction returns an error.
 
 Not run, so not claimed:
 
-- A browser session against a signed-in core, including production authentication and the review popup in a real page.
+- A signed-in browser session of the court-date review popup itself. The repository UI QC above passed and does not include that page.
 - A scanned order through the Doc Tender worker and OCR.
-- Filing a court email and a late attachment through CharitonMedia/togavsu-email. The package tests deduplicate two sources and record an attachment link. They do not call that module.
-- The PostgreSQL publication test above.
+- Filing a court email and a late attachment through CharitonMedia/togavsu-email. Package tests link two files and merge the proposals. They do not call that module.
 - A comparison of review time with manual entry.
 
 ## Measurement and scope

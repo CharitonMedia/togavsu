@@ -2,6 +2,7 @@ package courtcal
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,11 +18,12 @@ type Memory struct {
 	props     []Proposal
 	decisions []Decision
 	rules     []Rule
+	links     map[string]bool
 	seq       uint64
 }
 
 // NewMemory returns an empty store.
-func NewMemory() *Memory { return &Memory{} }
+func NewMemory() *Memory { return &Memory{links: map[string]bool{}} }
 
 func (m *Memory) nextID() domain.ID {
 	m.seq++
@@ -35,8 +37,10 @@ func (m *Memory) nextID() domain.ID {
 func (m *Memory) Enqueue(_ context.Context, j Job) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, have := range m.jobs {
-		if have.FileID == j.FileID && have.VersionID == j.VersionID {
+	now := time.Now().UTC()
+	for i := range m.jobs {
+		if m.jobs[i].FileID == j.FileID && m.jobs[i].VersionID == j.VersionID {
+			adoptJob(&m.jobs[i], j, now)
 			return false, nil
 		}
 	}
@@ -48,6 +52,27 @@ func (m *Memory) Enqueue(_ context.Context, j Job) (bool, error) {
 	}
 	m.jobs = append(m.jobs, j)
 	return true, nil
+}
+
+// adoptJob keeps the same rule as the Postgres upsert: a new rendition or matter
+// puts a running, done, or failed job back on the queue so Finish cannot skip it.
+func adoptJob(have *Job, in Job, now time.Time) {
+	rendition := !in.RenditionID.IsZero() && in.RenditionID != have.RenditionID
+	matter := !in.MatterID.IsZero() && in.MatterID != have.MatterID
+	if rendition {
+		have.RenditionID = in.RenditionID
+	}
+	if matter {
+		have.MatterID = in.MatterID
+	}
+	if !rendition && !matter {
+		return
+	}
+	have.Status = jobQueued
+	have.NextAt = now
+	have.LastError = ""
+	have.LeaseOwner = ""
+	have.LeaseUntil = time.Time{}
 }
 
 func (m *Memory) Claim(_ context.Context, owner string, now time.Time, lease time.Duration) (Job, bool, error) {
@@ -86,7 +111,21 @@ func (m *Memory) Requeue(_ context.Context, id domain.ID, status, errText string
 }
 
 func (m *Memory) Finish(_ context.Context, id domain.ID) error {
-	return m.Requeue(context.Background(), id, jobDone, "", time.Time{})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.jobs {
+		if m.jobs[i].ID != id {
+			continue
+		}
+		if m.jobs[i].Status != jobRunning {
+			return nil
+		}
+		m.jobs[i].Status = jobDone
+		m.jobs[i].LeaseOwner = ""
+		m.jobs[i].LeaseUntil = time.Time{}
+		return nil
+	}
+	return domain.NotFound("court calendar job")
 }
 
 func (m *Memory) JobByVersion(_ context.Context, file, version domain.ID) (Job, bool, error) {
@@ -256,6 +295,39 @@ func (m *Memory) PutRule(_ context.Context, r Rule) error {
 	}
 	m.rules = append(m.rules, r)
 	return nil
+}
+
+func (m *Memory) Link(_ context.Context, a, b domain.ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	x, y := orderedFiles(a, b)
+	if x == "" || x == y {
+		return nil
+	}
+	if m.links == nil {
+		m.links = map[string]bool{}
+	}
+	m.links[x+"\n"+y] = true
+	return nil
+}
+
+func (m *Memory) Linked(_ context.Context, file domain.ID) ([]domain.ID, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.ID
+	for key := range m.links {
+		x, y, ok := strings.Cut(key, "\n")
+		if !ok {
+			continue
+		}
+		switch string(file) {
+		case x:
+			out = append(out, domain.ID(y))
+		case y:
+			out = append(out, domain.ID(x))
+		}
+	}
+	return out, nil
 }
 
 // ExpireLease marks a running job's lease as already over, so another worker can claim it.

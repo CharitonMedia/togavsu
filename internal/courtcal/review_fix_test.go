@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -154,13 +155,13 @@ func TestHiddenSourceAndUnverifiedVersion(t *testing.T) {
 	if err != nil || len(got.Sources) != 1 || got.Sources[0].FileID != notice {
 		t.Fatalf("hidden source still exposed: %v %+v", err, got.Sources)
 	}
-	l.svc.d.Matter = func(context.Context, domain.ID) (string, domain.ID, error) {
-		return "", "", errors.New("matter lookup failed")
+	l.svc.d.SeeMatter = func(context.Context, domain.Principal, domain.ID) error {
+		return errors.New("matter lookup failed")
 	}
 	if _, err := l.svc.Get(l.ctx, l.attorney, rows[0].ID); err == nil {
 		t.Fatal("an unverified matter still opened the proposal")
 	}
-	l.svc.d.Matter = nil
+	l.svc.d.SeeMatter = nil
 	l.svc.d.Version = func(context.Context, domain.ID) (domain.ID, error) {
 		return "", errors.New("version lookup failed")
 	}
@@ -174,6 +175,226 @@ func TestHiddenSourceAndUnverifiedVersion(t *testing.T) {
 	}
 }
 
+func TestOrdinaryDocumentIsNotAReviewItem(t *testing.T) {
+	l := newLab(t)
+	model := &countingModel{}
+	l.svc.d.Model = model
+	rows, err := l.svc.Ingest(l.ctx, l.src(tid(80), "Please find the enclosed invoice for services rendered."))
+	if err != nil || len(rows) != 0 || model.calls != 0 {
+		t.Fatalf("ordinary document: calls=%d err=%v rows=%+v", model.calls, err, rows)
+	}
+	hearing := l.src(tid(81), "The hearing is set for March 3, 2026 at 9:00 AM.")
+	l.permit(l.attorney, tid(81))
+	if _, err := l.svc.Ingest(l.ctx, hearing); err != nil {
+		t.Fatal(err)
+	}
+	if model.calls != 0 {
+		t.Fatal("model ran after a date was already read")
+	}
+}
+
+type countingModel struct{ calls int }
+
+func (m *countingModel) Extract(context.Context, string) ([]Candidate, error) {
+	m.calls++
+	return []Candidate{{Date: "2026-05-01", Kind: KindHearing, Title: "Invented"}}, nil
+}
+
+func TestRestrictedAttachmentDoesNotLendItsTime(t *testing.T) {
+	l := newLab(t)
+	notice, attach := tid(82), tid(83)
+	l.permit(l.attorney, notice)
+	l.permit(l.attorney, attach)
+	l.permit(l.staff, notice)
+	if _, err := l.svc.Ingest(l.ctx, l.src(notice, "Status conference is set for March 3, 2026.")); err != nil {
+		t.Fatal(err)
+	}
+	secret := l.src(attach, "Status conference is set for March 3, 2026 at 9:00 AM.")
+	secret.AttorneyOnly = true
+	if _, err := l.svc.Ingest(l.ctx, secret); err != nil {
+		t.Fatal(err)
+	}
+	rows := mustQueue(t, l)
+	if len(rows) != 1 || rows[0].Time != "" {
+		t.Fatalf("restricted time copied: %+v", rows)
+	}
+	shown, err := l.svc.Get(l.ctx, l.staff, rows[0].ID)
+	if err != nil || shown.Time != "" {
+		t.Fatalf("staff saw the restricted time: %v %+v", err, shown)
+	}
+}
+
+func TestRunOnceKeepsAttorneyOnly(t *testing.T) {
+	l := newLab(t)
+	file := tid(84)
+	l.permit(l.attorney, file)
+	l.svc.d.Restricted = func(context.Context, domain.ID) (bool, error) { return true, nil }
+	l.svc.d.Text = func(context.Context, Job) (string, error) {
+		return "The hearing is set for March 3, 2026 at 9:00 AM.", nil
+	}
+	if _, err := l.svc.Enqueue(l.ctx, Job{FileID: file, VersionID: tid(85), MatterID: tid(8)}); err != nil {
+		t.Fatal(err)
+	}
+	l.version[file] = tid(85)
+	if _, err := l.svc.RunOnce(l.ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows := mustQueue(t, l)
+	if len(rows) != 1 || !rows[0].AttorneyOnly {
+		t.Fatalf("automatic proposal: %+v", rows)
+	}
+	accepted, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, Edits{})
+	if err != nil || accepted.ResultEventID.IsZero() {
+		t.Fatal(err)
+	}
+	if l.cal.events[0].Title != "Court date" {
+		t.Fatalf("title: %s", l.cal.events[0].Title)
+	}
+}
+
+func TestRenditionDuringARunIsNotMarkedDone(t *testing.T) {
+	l := newLab(t)
+	file, version, rendition := tid(86), tid(87), tid(88)
+	if _, err := l.svc.Enqueue(l.ctx, Job{FileID: file, VersionID: version}); err != nil {
+		t.Fatal(err)
+	}
+	job, ok, err := l.store.Claim(l.ctx, "worker", l.now, time.Minute)
+	if err != nil || !ok || job.Status != jobRunning {
+		t.Fatal(err, ok, job.Status)
+	}
+	if _, err := l.svc.Enqueue(l.ctx, Job{FileID: file, VersionID: version, RenditionID: rendition}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.store.Finish(l.ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := l.store.JobByVersion(l.ctx, file, version)
+	if err != nil || !found || got.Status != jobQueued || got.RenditionID != rendition {
+		t.Fatalf("job: found=%v err=%v %+v", found, err, got)
+	}
+}
+
+func TestLinkedFilesMergeWithoutTheSameFingerprint(t *testing.T) {
+	l := newLab(t)
+	notice, attach := tid(89), tid(90)
+	l.permit(l.attorney, notice)
+	l.permit(l.attorney, attach)
+	if _, err := l.svc.Ingest(l.ctx, l.src(notice, "Status conference is set for March 3, 2026.")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.svc.Ingest(l.ctx, l.src(attach, "Status conference is set for March 3, 2026 at 9:00 AM.")); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.svc.NoteLinked(l.ctx, notice, attach); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := l.store.Linked(l.ctx, notice)
+	if err != nil || len(ids) != 1 || ids[0] != attach {
+		t.Fatalf("link: %v %+v", err, ids)
+	}
+	rows := mustQueue(t, l)
+	if len(rows) != 1 || rows[0].Time != "9:00 AM" {
+		t.Fatalf("linked proposals: %+v", rows)
+	}
+}
+
+func TestDeclineDoesNotEraseAnAcceptedEvent(t *testing.T) {
+	l := newLab(t)
+	file := tid(91)
+	l.permit(l.attorney, file)
+	rows, err := l.svc.Ingest(l.ctx, l.src(file, "The hearing is set for March 3, 2026 at 9:00 AM."))
+	if err != nil || len(rows) != 1 {
+		t.Fatal(err, rows)
+	}
+	if _, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, Edits{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.svc.Decline(l.ctx, l.attorney, rows[0].ID); err == nil || len(l.cal.events) != 1 {
+		t.Fatalf("decline removed the event: %v %d", err, len(l.cal.events))
+	}
+}
+
+func TestRescheduleTargetMustMatchTheOriginalSetting(t *testing.T) {
+	l := newLab(t)
+	file := tid(92)
+	l.permit(l.attorney, file)
+	rows, err := l.svc.Ingest(l.ctx, l.src(file, "The hearing is set for March 3, 2026 at 9:00 AM."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, Edits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := l.cal.events[0]
+	other.ID = tid(93)
+	other.StartsAt = domain.UnixMicroUTC(other.Start().AddDate(0, 0, 10))
+	other.EndsAt = domain.UnixMicroUTC(other.End().AddDate(0, 0, 10))
+	l.cal.events = append(l.cal.events, other)
+	next := l.src(file, "The hearing on March 3, 2026 at 9:00 AM is continued to April 2, 2026 at 9:00 AM.")
+	next.VersionID = tid(94)
+	l.version[file] = next.VersionID
+	proposed, err := l.svc.Ingest(l.ctx, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var moved Proposal
+	for _, row := range proposed {
+		if row.Date == "2026-04-02" {
+			moved = row
+		}
+	}
+	if _, err := l.svc.Accept(l.ctx, l.attorney, moved.ID, Edits{TargetEventID: &other.ID}); err == nil {
+		t.Fatal("accepted a reschedule onto an event the notice does not name")
+	}
+	if l.cal.events[0].Start().In(l.svc.d.Zone()).Format("2006-01-02") != "2026-03-03" {
+		t.Fatal("the original event moved")
+	}
+	_ = accepted
+}
+
+func TestMovedFileDoesNotKeepTheOldMatter(t *testing.T) {
+	l := newLab(t)
+	file := tid(95)
+	l.permit(l.attorney, file)
+	rows, err := l.svc.Ingest(l.ctx, l.src(file, "The hearing is set for March 3, 2026 at 9:00 AM."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := tid(96)
+	_, err = l.store.Update(l.ctx, rows[0].ID, func(_ context.Context, p Proposal) (Proposal, []Decision, error) {
+		p.TargetEventID = target
+		p.Conflict = "another event on this matter"
+		return p, nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.svc.d.Placement = func(context.Context, domain.ID) (domain.ID, error) { return tid(97), nil }
+	got, err := l.svc.Get(l.ctx, l.attorney, rows[0].ID)
+	if err != nil || !got.MatterID.IsZero() || !got.TargetEventID.IsZero() || got.Conflict != "" {
+		t.Fatalf("old matter still visible: %v %+v", err, got)
+	}
+}
+
+func TestRuleDoesNotUseADateThePhraseDoesNotName(t *testing.T) {
+	l := newLab(t)
+	if err := l.store.PutRule(l.ctx, Rule{Phrase: "within 21 days of the hearing", Anchor: "hearing", OffsetDays: 21, Title: "Response due", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	file := tid(98)
+	l.permit(l.attorney, file)
+	rows, err := l.svc.Ingest(l.ctx, l.src(file, "The hearing is set for March 3, 2026 at 9:00 AM. Response due within 21 days of the hearing."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Calculated {
+			t.Fatalf("calculated without the date in the phrase: %+v", row)
+		}
+	}
+}
+
 func TestMissingDatesStayVisible(t *testing.T) {
 	l := newLab(t)
 	file := tid(47)
@@ -181,11 +402,15 @@ func TestMissingDatesStayVisible(t *testing.T) {
 	l.permit(l.attorney, file)
 	l.permit(l.attorney, other)
 	l.svc.d.Model = errModel{}
-	rows, err := l.svc.Ingest(l.ctx, l.src(file, "This order discusses procedure and names no calendar day."))
+	src := l.src(file, "This scheduling order discusses procedure and names no calendar day.")
+	src.ExpectCourt = true
+	rows, err := l.svc.Ingest(l.ctx, src)
 	if err != nil || len(rows) != 1 || rows[0].ID.IsZero() || rows[0].Resolution != ResMissing {
 		t.Fatalf("missing dates: %v %+v", err, rows)
 	}
-	more, err := l.svc.Ingest(l.ctx, l.src(other, ""))
+	empty := l.src(other, "")
+	empty.ExpectCourt = true
+	more, err := l.svc.Ingest(l.ctx, empty)
 	if err != nil || len(more) != 1 || more[0].ID.IsZero() || more[0].ID == rows[0].ID {
 		t.Fatalf("second missing notice: %v %+v", err, more)
 	}

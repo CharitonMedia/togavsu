@@ -27,4 +27,8 @@ type Store interface {
 	Decisions(ctx context.Context, id domain.ID) ([]Decision, error)
 	Rules(ctx context.Context) ([]Rule, error)
 	PutRule(ctx context.Context, r Rule) error
+	// Link records that two files are one filing, so a later extraction can
+	// reconcile them even when their fingerprints differ.
+	Link(ctx context.Context, a, b domain.ID) error
+	Linked(ctx context.Context, file domain.ID) ([]domain.ID, error)
 }

@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/url"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
@@ -89,5 +91,56 @@ func TestPostgresEnqueueConflictKeepsTheTransaction(t *testing.T) {
 	got, found, err := store.JobByVersion(context.Background(), file, version)
 	if err != nil || !found || got.RenditionID != "rend-9" || got.Status != jobQueued {
 		t.Fatalf("waiting job: found=%v err=%v %+v", found, err, got)
+	}
+	running, ver2 := domain.ID("file-2"), domain.ID("ver-2")
+	if _, err := store.Enqueue(ctx, Job{ID: domain.ID("job-run"), FileID: running, VersionID: ver2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(ctx, `UPDATE court_calendar_jobs SET status = 'running', lease_owner = 'worker', lease_until = $1 WHERE file_id = $2`, domain.UnixMicroUTC(time.Now().Add(time.Minute)), string(running)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Enqueue(ctx, Job{ID: domain.ID("job-run-2"), FileID: running, VersionID: ver2, RenditionID: domain.ID("rend-late")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Finish(ctx, domain.ID("job-run")); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err = store.JobByVersion(ctx, running, ver2)
+	if err != nil || !found || got.Status != jobQueued || got.RenditionID != "rend-late" {
+		t.Fatalf("running job after its rendition arrived: found=%v err=%v %+v", found, err, got)
+	}
+	propID := domain.ID("prop-1")
+	if _, _, err := store.Insert(ctx, Proposal{
+		ID: propID, FileID: file, VersionID: version, Fingerprint: "fp-1", Kind: KindHearing, Title: "Hearing",
+		Status: StatusPending, Date: "2026-03-03",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.Update(ctx, propID, func(_ context.Context, p Proposal) (Proposal, []Decision, error) {
+		p.VersionID = domain.ID("ver-new")
+		p.RenditionID = domain.ID("rend-new")
+		p.Excerpt = "cited passage"
+		p.Page = "2"
+		return p, []Decision{{ProposalID: propID, Action: "defer", Detail: "later"}}, nil
+	})
+	if err != nil || updated.VersionID != "ver-new" || updated.RenditionID != "rend-new" || updated.Excerpt != "cited passage" || updated.Page != "2" {
+		t.Fatalf("stored version: %v %+v", err, updated)
+	}
+	err = audit.WithTx(ctx, pool, func(ctx context.Context) error {
+		_, err := store.Update(ctx, propID, func(_ context.Context, p Proposal) (Proposal, []Decision, error) {
+			p.Title = "should roll back"
+			return p, nil, nil
+		})
+		if err != nil {
+			return err
+		}
+		return errors.New("stop")
+	})
+	if err == nil || err.Error() != "stop" {
+		t.Fatal(err)
+	}
+	kept, err := store.Get(ctx, propID)
+	if err != nil || kept.Title != "Hearing" || kept.VersionID != "ver-new" {
+		t.Fatalf("rolled back proposal: %v %+v", err, kept)
 	}
 }

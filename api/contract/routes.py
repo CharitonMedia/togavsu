@@ -3246,22 +3246,23 @@ def _court_calendar(api: Contract) -> None:
         writes=False,
         **common,
     )
-    body = {"type": "object", "additionalProperties": True, "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar."}
-    for action, operation_id, summary in (
-        ("accept", "acceptCourtCalendarProposal", "Accept a court date proposal"),
-        ("decline", "declineCourtCalendarProposal", "Decline a court date proposal"),
-        ("defer", "deferCourtCalendarProposal", "Defer a court date proposal"),
+    body = {"type": "object", "additionalProperties": True, "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar. matter_id, due_on, and target_event_id resolve a proposal that is not ready."}
+    accept_events = ["calendar_event.created", "calendar_event.updated", "calendar_event.deleted", "deadline.created", "deadline.updated"]
+    for action, operation_id, summary, scopes, events in (
+        ("accept", "acceptCourtCalendarProposal", "Accept a court date proposal", ["calendar:write", "deadlines:write"], accept_events),
+        ("decline", "declineCourtCalendarProposal", "Decline a court date proposal", ["calendar:write"], ["court_calendar.declined"]),
+        ("defer", "deferCourtCalendarProposal", "Defer a court date proposal", ["calendar:write"], ["court_calendar.deferred"]),
     ):
         api.add(
             "post",
             "/api/v1/calendar/court-proposals/{proposal_id}/" + action,
             operation_id=operation_id,
             summary=summary,
-            description=summary + ". The decision and the calendar change commit together. A repeat accept returns the existing calendar row. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set.",
-            scopes=["calendar:write"],
+            description=summary + ". The decision and any calendar change commit together. A repeat accept returns the existing calendar row. Accepting a deadline needs deadlines:write as well as calendar:write. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set. Decline does not remove an event that was already accepted.",
+            scopes=scopes,
             body_schema=body,
             response_schema=proposal,
-            events=["calendar_event.created", "calendar_event.updated", "calendar_event.deleted", "deadline.created", "deadline.updated"] if action == "accept" else None,
+            events=events,
             **common,
         )
     api.add(
@@ -3269,11 +3270,11 @@ def _court_calendar(api: Contract) -> None:
         "/api/v1/calendar/court-proposals:bulk",
         operation_id="bulkCourtCalendarProposal",
         summary="Accept or decline several court date proposals",
-        description="Each id is decided on its own. One failure does not undo the others. Uncertain cancellation targets are refused rather than applied to the wrong event.",
-        scopes=["calendar:write"],
+        description="Each id is decided on its own. One failure does not undo the others. Uncertain cancellation targets are refused rather than applied to the wrong event. Accepting a deadline needs deadlines:write as well as calendar:write.",
+        scopes=["calendar:write", "deadlines:write"],
         body_schema={"type": "object", "additionalProperties": False, "required": ["ids", "action"], "properties": {"ids": {"type": "array", "items": {"type": "string"}}, "action": {"type": "string", "enum": ["accept", "decline"]}}},
         response_schema={"type": "object", "additionalProperties": True},
-        events=["calendar_event.created", "calendar_event.updated", "calendar_event.deleted", "deadline.created", "deadline.updated"],
+        events=accept_events,
         **common,
     )
 

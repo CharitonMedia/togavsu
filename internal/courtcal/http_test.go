@@ -34,7 +34,7 @@ func TestReviewPageAcceptsAndDeclines(t *testing.T) {
 	id := proposalID(t, body, "2026-03-03")
 	review := get(t, srv, "/calendar/court-proposals/"+id)
 	page := readAll(t, review)
-	if !strings.Contains(page, "Open the cited version") || !strings.Contains(page, "Supporting passage") || !strings.Contains(page, "Review later") || !strings.Contains(page, "9:00 AM") {
+	if !strings.Contains(page, "Open the cited version") || !strings.Contains(page, "Open the Markdown copy") || !strings.Contains(page, "Supporting passage") || !strings.Contains(page, "Review later") || !strings.Contains(page, "9:00 AM") {
 		t.Fatalf("review popup: %.500s", page)
 	}
 	postForm(t, srv, "/calendar/court-proposals/"+id, url.Values{"action": {"accept"}, "title": {"Hearing"}, "kind": {KindHearing}, "date": {"2026-03-03"}, "time": {"9:00 AM"}, "csrf": {"tok"}})
@@ -105,6 +105,78 @@ func listJSON(t *testing.T, srv *httptest.Server, path string) proposalPage {
 		t.Fatalf("status %d", res.StatusCode)
 	}
 	return page
+}
+
+func TestMissingActionIsNotAccept(t *testing.T) {
+	l := newLab(t)
+	file := tid(99)
+	l.permit(l.attorney, file)
+	rows, err := l.svc.Ingest(l.ctx, l.src(file, "The hearing is set for March 3, 2026 at 9:00 AM."))
+	if err != nil || len(rows) != 1 {
+		t.Fatal(err, rows)
+	}
+	h, err := NewHandler(l.svc, func(*http.Request) (domain.Principal, error) { return l.attorney, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h.Routes())
+	defer srv.Close()
+	res := postRaw(t, srv, "/calendar/court-proposals/"+string(rows[0].ID), url.Values{"csrf": {"tok"}})
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusSeeOther || l.cal.creates != 0 {
+		t.Fatalf("missing action accepted: %d creates=%d", res.StatusCode, l.cal.creates)
+	}
+}
+
+func TestJSONEditsUseSnakeCase(t *testing.T) {
+	l := newLab(t)
+	file := tid(100)
+	l.permit(l.attorney, file)
+	src := l.src(file, "The privileged hearing is set for March 3, 2026 at 9:00 AM in Courtroom 2.")
+	src.AttorneyOnly = true
+	rows, err := l.svc.Ingest(l.ctx, src)
+	if err != nil || len(rows) != 1 {
+		t.Fatal(err, rows)
+	}
+	h, err := NewHandler(l.svc, func(*http.Request) (domain.Principal, error) { return l.attorney, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h.Routes())
+	defer srv.Close()
+	body := `{"confirm_calendar_text":true,"title":"Status conference","matter_id":"` + string(tid(8)) + `"}`
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/calendar/court-proposals/"+string(rows[0].ID)+"/accept", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("accept: %d %s", res.StatusCode, b)
+	}
+	if len(l.cal.events) != 1 || l.cal.events[0].Title != "Status conference" || l.cal.events[0].Location != "Courtroom 2" {
+		t.Fatalf("json edits ignored: %+v", l.cal.events)
+	}
+}
+
+func postRaw(t *testing.T, srv *httptest.Server, path string, form url.Values) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: practice.CSRFCookie, Value: "tok"})
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
 }
 
 func get(t *testing.T, srv *httptest.Server, path string) *http.Response {

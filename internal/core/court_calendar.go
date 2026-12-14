@@ -52,6 +52,17 @@ func openCourtCalendar(pool *sql.DB, reg *settings.Registry, cal *calendar.Servi
 			}
 			return view.Matter.Status, view.Matter.ResponsibleAttorneyID, nil
 		},
+		SeeMatter: func(ctx context.Context, p domain.Principal, id domain.ID) error {
+			_, err := matters.GetMatter(ctx, p, id)
+			return err
+		},
+		Restricted: func(ctx context.Context, file domain.ID) (bool, error) {
+			f, err := fsvc.Get(ctx, systemPrincipal(), file)
+			if err != nil {
+				return false, err
+			}
+			return f.AttorneyOnly, nil
+		},
 		Readers: courtReaders(pool, matters),
 		Wants:   courtWants(pool, reg),
 		Notify:  courtNotify(pool, now),
@@ -134,6 +145,28 @@ func courtIntSetting(ctx context.Context, reg *settings.Registry, key string) (i
 		return 0, domain.Invalid(key, key+" is not a positive number")
 	}
 	return n, nil
+}
+
+func enqueueCourtNotice(ctx context.Context, fsvc *files.Service, court *courtcal.Service, pub doctender.Published) error {
+	var b strings.Builder
+	if f, err := fsvc.Get(ctx, systemPrincipal(), pub.FileID); err == nil {
+		b.WriteString(f.Name)
+		b.WriteByte('\n')
+	}
+	if !pub.RenditionID.IsZero() {
+		if dl, err := fsvc.OpenRendition(ctx, systemPrincipal(), pub.FileID, pub.RenditionID, true); err == nil {
+			buf, _ := io.ReadAll(io.LimitReader(dl.Body, 8192))
+			dl.Close()
+			b.Write(buf)
+		}
+	}
+	if !courtcal.LooksLikeNotice(b.String()) {
+		return nil
+	}
+	_, err := court.Enqueue(ctx, courtcal.Job{
+		FileID: pub.FileID, VersionID: pub.VersionID, RenditionID: pub.RenditionID, MatterID: pub.MatterID,
+	})
+	return err
 }
 
 func courtRules(reg *settings.Registry) func(context.Context) ([]courtcal.Rule, error) {

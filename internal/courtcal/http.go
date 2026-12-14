@@ -171,22 +171,27 @@ func (h *Handler) matters(ctx context.Context, p domain.Principal) []MatterOptio
 }
 
 type reviewView struct {
-	CSRF       string
-	Row        Proposal
-	Preview    string
-	SourceHref string
-	Matters    []MatterOption
-	Kinds      []string
+	CSRF          string
+	Row           Proposal
+	Preview       string
+	VersionHref   string
+	RenditionHref string
+	Matters       []MatterOption
+	Kinds         []string
 }
 
-func sourceHref(row Proposal) string {
-	if !row.RenditionID.IsZero() {
-		return "/api/v1/files/" + string(row.FileID) + "/renditions/" + string(row.RenditionID)
+func versionHref(row Proposal) string {
+	if row.VersionID.IsZero() {
+		return "/files/" + string(row.FileID)
 	}
-	if !row.VersionID.IsZero() {
-		return "/api/v1/files/" + string(row.FileID) + "/versions/" + string(row.VersionID) + "/download"
+	return "/api/v1/files/" + string(row.FileID) + "/versions/" + string(row.VersionID) + "/download"
+}
+
+func renditionHref(row Proposal) string {
+	if row.RenditionID.IsZero() {
+		return ""
 	}
-	return "/files/" + string(row.FileID)
+	return "/api/v1/files/" + string(row.FileID) + "/renditions/" + string(row.RenditionID)
 }
 
 func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
@@ -200,10 +205,41 @@ func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	preview := row.Excerpt
+	if h.Read != nil {
+		if text, err := h.Read(r.Context(), p, row); err == nil && strings.TrimSpace(text) != "" {
+			preview = passageWindow(text, row.Excerpt)
+		}
+	}
 	h.render(w, r, "review", "Review court date", reviewView{
-		CSRF: h.csrf(w, r), Row: row, Preview: row.Excerpt, SourceHref: sourceHref(row), Matters: h.matters(r.Context(), p),
-		Kinds: []string{KindHearing, KindAppearance, KindTrial, KindDeadline, KindCancel, KindReschedule, KindHistorical, KindFiling, KindRelative, KindMention},
+		CSRF: h.csrf(w, r), Row: row, Preview: preview, VersionHref: versionHref(row), RenditionHref: renditionHref(row),
+		Matters: h.matters(r.Context(), p),
+		Kinds:   []string{KindHearing, KindAppearance, KindTrial, KindDeadline, KindCancel, KindReschedule, KindHistorical, KindFiling, KindRelative, KindMention},
 	})
+}
+
+func passageWindow(text, excerpt string) string {
+	text = strings.TrimSpace(text)
+	excerpt = strings.TrimSpace(excerpt)
+	if excerpt == "" {
+		return clip(text, 1200)
+	}
+	at := strings.Index(text, excerpt)
+	if at < 0 {
+		at = strings.Index(strings.ToLower(text), strings.ToLower(excerpt))
+	}
+	if at < 0 {
+		return clip(excerpt+"\n\n"+text, 1600)
+	}
+	start := at - 400
+	if start < 0 {
+		start = 0
+	}
+	end := at + len(excerpt) + 400
+	if end > len(text) {
+		end = len(text)
+	}
+	return strings.TrimSpace(text[start:end])
 }
 
 func (h *Handler) decide(w http.ResponseWriter, r *http.Request) {
@@ -231,12 +267,14 @@ func (h *Handler) decide(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) apply(r *http.Request, p domain.Principal, id domain.ID) (Proposal, error) {
 	switch r.FormValue("action") {
+	case "accept":
+		return h.Svc.Accept(r.Context(), p, id, editsFrom(r))
 	case "decline":
 		return h.Svc.Decline(r.Context(), p, id)
 	case "defer":
 		return h.Svc.Defer(r.Context(), p, id)
 	default:
-		return h.Svc.Accept(r.Context(), p, id, editsFrom(r))
+		return Proposal{}, domain.Invalid("action", "action must be accept, decline, or defer")
 	}
 }
 
@@ -431,12 +469,15 @@ func (h *Handler) decideJSON(action string) http.HandlerFunc {
 		id := domain.ID(r.PathValue("proposal_id"))
 		var row Proposal
 		switch action {
+		case "accept":
+			row, err = h.Svc.Accept(r.Context(), p, id, ed)
 		case "decline":
 			row, err = h.Svc.Decline(r.Context(), p, id)
 		case "defer":
 			row, err = h.Svc.Defer(r.Context(), p, id)
 		default:
-			row, err = h.Svc.Accept(r.Context(), p, id, ed)
+			writeErr(w, domain.Invalid("action", "action must be accept, decline, or defer"))
+			return
 		}
 		if err != nil {
 			writeErr(w, err)
