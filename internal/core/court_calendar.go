@@ -168,10 +168,14 @@ func enqueueCourtNotice(ctx context.Context, fsvc *files.Service, court *courtca
 			}
 		}
 	}
-	if !courtcal.ShouldQueuePublication(pub.Category, b.String(), unreadable) {
+	waiting, err := court.HasJob(ctx, pub.FileID, pub.VersionID)
+	if err != nil {
+		return err
+	}
+	if !courtcal.AttachPublication(waiting, pub.Category, b.String(), unreadable) {
 		return nil
 	}
-	_, err := court.Enqueue(ctx, courtcal.Job{
+	_, err = court.Enqueue(ctx, courtcal.Job{
 		FileID: pub.FileID, VersionID: pub.VersionID, RenditionID: pub.RenditionID, MatterID: pub.MatterID,
 	})
 	return err

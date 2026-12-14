@@ -349,7 +349,7 @@ func extractScheduled(clean, original string, pages []struct {
 			Location: locationIn(clause), Page: pageFor(pages, indexIn(original, excerpt)),
 			Excerpt: oneLine(excerpt, 240),
 		}
-		tag(clause, &c)
+		tag(clause, &c, followsMove(clean, idx))
 		if c.Page == "" {
 			c.Page = pageFor(pages, idx)
 		}
@@ -473,7 +473,7 @@ func extractDated(clean, original string, pages []struct {
 					c.Kind, c.Resolution = KindHistorical, ResHistorical
 				}
 			}
-			tag(clause, &c)
+			tag(clause, &c, followsMove(clean, m[0]))
 			if containsCandidate(out, c) {
 				continue
 			}
@@ -496,7 +496,7 @@ func extractRelative(clean string) []Candidate {
 	return out
 }
 
-func tag(excerpt string, c *Candidate) {
+func tag(excerpt string, c *Candidate, movedTo bool) {
 	if instruction(excerpt) {
 		c.Resolution = ResInvalid
 		return
@@ -510,11 +510,73 @@ func tag(excerpt string, c *Candidate) {
 	if superseded.MatchString(excerpt) {
 		c.Kind, c.Resolution = KindSuperseded, ResSuperseded
 	}
-	if strings.Contains(strings.ToLower(excerpt), "rescheduled to") || strings.Contains(strings.ToLower(excerpt), "continued to") || strings.Contains(strings.ToLower(excerpt), "reset to") {
+	// Only the date after "continued to" is the new setting. The date before it
+	// is the prior setting, not a second reschedule.
+	if movedTo {
 		if c.Kind != KindHistorical && c.Kind != KindFiling && c.Kind != KindCancel {
 			c.Kind = KindReschedule
 		}
+		return
 	}
+	if sentenceMoves(excerpt) && isSetting(c.Kind) {
+		c.Kind, c.Resolution = KindHistorical, ResHistorical
+	}
+}
+
+// followsMove reports whether the date at byte offset at sits after a reschedule
+// phrase in the same sentence.
+func followsMove(text string, at int) bool {
+	if at < 0 || at > len(text) {
+		return false
+	}
+	prefix := text[:at]
+	if i := strings.LastIndexAny(prefix, ".\n;"); i >= 0 {
+		prefix = prefix[i+1:]
+	}
+	return sentenceMoves(prefix)
+}
+
+func sentenceMoves(s string) bool {
+	low := strings.ToLower(s)
+	for _, mark := range []string{"continued to", "rescheduled to", "reset to"} {
+		if strings.Contains(low, mark) {
+			return true
+		}
+	}
+	return false
+}
+
+// foldIndex lowercases s one rune at a time and records where each lowercase byte
+// begins in s. A whole-string ToLower can grow, so an index into that copy is not
+// an index into s.
+func foldIndex(s string) (string, []int) {
+	var b strings.Builder
+	back := make([]int, 0, len(s)+8)
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		folded := strings.ToLower(string(r))
+		b.WriteString(folded)
+		for n := 0; n < len(folded); n++ {
+			back = append(back, i)
+		}
+		i += size
+	}
+	return b.String(), back
+}
+
+// beforeMove is the text in front of "continued to", "rescheduled to", or "reset to".
+func beforeMove(part string) (string, bool) {
+	low, back := foldIndex(part)
+	best := -1
+	for _, mark := range []string{"continued to", "rescheduled to", "reset to"} {
+		if at := strings.Index(low, mark); at >= 0 && (best < 0 || at < best) {
+			best = at
+		}
+	}
+	if best < 0 || best >= len(back) {
+		return "", false
+	}
+	return part[:back[best]], true
 }
 
 func kindFrom(what, clause string) string {
@@ -543,6 +605,12 @@ func hasWord(s, word string) bool {
 func clauseAt(s string, start, end int) string {
 	if start < 0 {
 		start = 0
+	}
+	if start > len(s) {
+		start = len(s)
+	}
+	if end < start {
+		end = start
 	}
 	if end > len(s) {
 		end = len(s)

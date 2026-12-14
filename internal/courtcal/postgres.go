@@ -201,6 +201,10 @@ func (p *Postgres) byFingerprint(ctx context.Context, fp string) (Proposal, erro
 }
 
 func (p *Postgres) AddSource(ctx context.Context, id, file, version domain.ID) error {
+	if _, err := p.q(ctx).ExecContext(ctx, `DELETE FROM court_calendar_sources WHERE proposal_id = $1 AND file_id = $2 AND version_id <> $3`,
+		string(id), string(file), string(version)); err != nil {
+		return err
+	}
 	_, err := p.q(ctx).ExecContext(ctx, `INSERT INTO court_calendar_sources (proposal_id, file_id, version_id) VALUES ($1,$2,$3)
 ON CONFLICT DO NOTHING`, string(id), string(file), string(version))
 	return err

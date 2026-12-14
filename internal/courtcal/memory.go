@@ -180,12 +180,14 @@ func (m *Memory) AddSource(_ context.Context, id, file, version domain.ID) error
 		if m.props[i].ID != id {
 			continue
 		}
+		var kept []SourceRef
 		for _, s := range m.props[i].Sources {
-			if s.FileID == file && s.VersionID == version {
-				return nil
+			if s.FileID == file {
+				continue
 			}
+			kept = append(kept, s)
 		}
-		m.props[i].Sources = append(m.props[i].Sources, SourceRef{FileID: file, VersionID: version})
+		m.props[i].Sources = append(kept, SourceRef{FileID: file, VersionID: version})
 		return nil
 	}
 	return domain.NotFound("court calendar proposal")
