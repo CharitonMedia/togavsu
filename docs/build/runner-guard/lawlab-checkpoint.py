@@ -197,12 +197,15 @@ def has_admission_attestation(pr, run_id, number):
         bundle = Path(temp) / "attestations.jsonl"
         bundle.write_text("\n".join(json.dumps(item["bundle"]) for item in response["attestations"]) + "\n",
                           encoding="utf-8")
-        return subprocess.run(
+        verified = subprocess.run(
             ["gh", "attestation", "verify", str(subject), "--repo", REPO, "--bundle", str(bundle),
              "--cert-identity", f"https://github.com/{REPO}/{WORKFLOW_PATH}@refs/heads/main",
              "--source-ref", "refs/heads/main", "--deny-self-hosted-runners"],
             capture_output=True,
-        ).returncode == 0
+        )
+        if verified.returncode:
+            raise SystemExit("Could not verify a recorded LawLab admission attestation")
+        return True
 
 
 def require_latest_admission(run, current):

@@ -195,6 +195,15 @@ class LawLabTests(unittest.TestCase):
         self.verify_attestation.assert_any_call(222, 99, 999)
         self.verify_attestation.assert_called_with(222, 32, 5)
 
+    def test_newer_admission_verification_error_does_not_fall_back_to_older_pass(self):
+        newer = dict(self.admission, description="Authorized LawLab dispatch 6",
+                     target_url=lawlab.run_url(33))
+        self.verify_attestation.side_effect = SystemExit("Could not verify a recorded LawLab admission attestation")
+        with patch.object(lawlab, "github", return_value=[newer, self.admission]):
+            with self.assertRaisesRegex(SystemExit, "Could not verify"):
+                lawlab.require_latest_admission(self.run_record, self.current)
+        self.verify_attestation.assert_called_once_with(222, 33, 6)
+
     def test_verifier_metadata_uses_the_signed_in_cli(self):
         with patch.dict(os.environ, {"GH_TOKEN": ""}):
             response = subprocess.CompletedProcess([], 0, json.dumps(self.pr), "")
@@ -305,6 +314,9 @@ class LawLabAttestationTests(unittest.TestCase):
                 self.assertTrue(lawlab.has_admission_attestation(222, 32, 5))
             api.assert_called_once_with(f"/attestations/sha256:{lawlab.hashlib.sha256(statement).hexdigest()}",
                                         missing_ok=True)
+            with patch.object(lawlab.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
+                with self.assertRaisesRegex(SystemExit, "Could not verify"):
+                    lawlab.has_admission_attestation(222, 32, 5)
 
 
 if __name__ == "__main__":
