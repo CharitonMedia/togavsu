@@ -66,7 +66,7 @@ jobs:
     steps:
       - name: Validate dispatch
         run: |
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import os, re, sys
           rules = {"LANE_AGENT": r"bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                    "LANE_RUN": r"run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
@@ -189,7 +189,8 @@ jobs:
           pathlib.Path(sys.argv[1]).write_text((pulls[0].get("body") or "") if pulls else "")
           PY
           fi
-          python3 - <<'PY'
+          # -I: follow-ups check out the worker's earlier head, so a module it left there must not load here.
+          python3 -I - <<'PY'
           import base64, os, pathlib, zlib
           out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "lane-out"
           assignment = zlib.decompress(base64.b64decode(os.environ["PROMPT_Z"])).decode()
@@ -275,7 +276,7 @@ jobs:
           # -I: no checkout directory, user site or PYTHON* variables on the import path, so a module the
           # lane leaves in the repository root cannot load into the scanner.
           python3 -I - <<'PY'
-          import base64, hashlib, json, os, pathlib, re, subprocess, sys
+          import base64, hashlib, json, os, pathlib, re, stat, subprocess, sys
           temp = pathlib.Path(os.environ["RUNNER_TEMP"])
           out, pack = temp / "lane-out", temp / "lane-pack"
           pack.mkdir()
@@ -289,8 +290,24 @@ jobs:
           if git("merge-base", base, head) != base:
               sys.exit("Lane head does not descend from its base")
           uncommitted = bool(git("status", "--porcelain"))
-          read = lambda name: (out / name).read_text(errors="replace") if (out / name).exists() else ""
-          title, body = read("pr-title.txt").strip()[:200], read("pr-body.md")[:60000]
+          def read(name, limit):
+              # The worker can write lane-out, so open each file without following a link at any step and
+              # read only a bounded regular file; anything else reads as empty.
+              try:
+                  folder = os.open(out, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+              except OSError:
+                  return ""
+              try:
+                  handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+              except OSError:
+                  return ""
+              finally:
+                  os.close(folder)
+              with os.fdopen(handle, "rb") as stream:
+                  if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                      return ""
+                  return stream.read(limit * 4).decode("utf-8", "replace")
+          title, body = read("pr-title.txt", 200).strip()[:200], read("pr-body.md", 60000)[:60000]
           if os.environ.get("LANE_WORKER") == "codex":
               body = body.replace("LANE_COMMIT_SHA", head)  # The workflow made the commit Codex reports on.
           summary = ""

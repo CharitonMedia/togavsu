@@ -4,6 +4,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import runpy
 import shutil
 import stat
@@ -3566,10 +3567,13 @@ class LaneBackendTests(unittest.TestCase):
         self.remote.dispatch_error = "gh: No ref found for: main (HTTP 422)"
         with self.assertRaises(RuntimeError):
             self.launch()
-        with self.assertRaises(AgentNotFound):
+        with self.assertRaises(AgentNotFound):  # Nothing was sent, so the controller retries the launch.
             self.remote.agent(self.record)
+        kept = self.remote.load()[LANE_AGENT]
+        self.assertEqual(kept["runs"], [])  # Kept unsent, with the worker and branch it was given.
         self.remote.dispatch_error = None
         self.assertTrue(self.launch()["run"]["id"])
+        self.assertEqual(self.remote.load()[LANE_AGENT]["branch"], kept["branch"])
 
     def test_refused_or_lost_followup_reports_error_not_creating(self):
         first = self.launch()["run"]["id"]
@@ -3825,9 +3829,11 @@ class TagLaneTests(unittest.TestCase):
         self.remote.comment_error = "gh: Forbidden (HTTP 403)"
         with self.assertRaises(build_controller.DispatchRefused):
             self.launch()
-        self.assertNotIn(LANE_AGENT, self.remote.load())  # Nothing was sent, so the launch is retried as is.
-        with self.assertRaises(AgentNotFound):
+        with self.assertRaises(AgentNotFound):  # Nothing was sent, so the launch is retried as is.
             self.remote.agent(self.record)
+        kept = self.remote.load()[LANE_AGENT]
+        self.assertEqual((kept["runs"], kept["worker"], kept["pr"]), ([], "cursor-tag", 41))
+
         self.remote.comment_error = None
         self.launch()
         self.assertIn("Implement Togavsu assignment one.", self.remote.comments[-1]["body"])
@@ -3935,6 +3941,38 @@ class TagLaneTests(unittest.TestCase):
         self.assertTrue(remote.load()["bc-00000001-1234-4234-8234-123456789abc"]["branch"].startswith(
             ("cursor/togavsu-", "claude/togavsu-")))
 
+    def test_tag_whose_post_response_was_lost_blocks_a_second_tag_even_with_no_marker_found(self):
+        self.remote.comment_error = "gh: connection reset"  # Ambiguous: GitHub may have taken the tag.
+        with self.assertRaises(RuntimeError):
+            self.launch()
+        self.remote.comment_error = None
+        registry = self.remote.load()
+        self.assertTrue(registry[LANE_AGENT]["runs"][-1]["tag_posted"])
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")  # Lost: no marker, no answer.
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "try again"}})
+        self.assertTrue(refused.exception.halt)  # A late answer to the lost tag could pass for this one's.
+        self.assertEqual([c for c in self.remote.comments if "try again" in c["body"]], [])
+
+    def test_refused_first_tag_keeps_its_worker_while_another_lane_launches(self):
+        remote = FakeTagRemote(self.state, shares={"cursor-tag": 1, "claude": 1})
+        remote.comment_error = "gh: Forbidden (HTTP 403)"
+        with self.assertRaises(build_controller.DispatchRefused):
+            self.launch(remote)
+        remote.comment_error = None
+        other = "bc-00000002-1234-4234-8234-123456789abc"
+        real = remote.dispatch
+        remote.dispatch = lambda registry, agent_id, prompt: (remote.store(registry), "run-x")[1]
+        self.launch(remote, agent=other, task="two")
+        self.assertEqual(remote.load()[other]["worker"], "claude")  # The kept Cursor lane still counts.
+        remote.dispatch = real
+        self.launch(remote)
+        kept = remote.load()[LANE_AGENT]
+        self.assertEqual((kept["worker"], kept["pr"], len(kept["runs"])), ("cursor-tag", 41, 1))
+        self.assertEqual(len(remote.pulls), 1)  # No second draft or branch for the same assignment.
+
     def test_older_lanes_do_not_count_toward_shares(self):
         (self.state / "lane-agents.json").write_text(json.dumps({"bc-old": {"worker": "claude", "runs": []}}))
         remote = FakeTagRemote(self.state, shares={"cursor-tag": 1, "claude": 1})
@@ -3989,6 +4027,29 @@ class LaneDispatchValidationTests(unittest.TestCase):
         self.assertIn("codex exec --strict-config", run)
         self.assertNotIn("--ignore-user-config", run)  # It would drop the lane profile and run read-only, unsandboxed.
         self.assertIn("GH_TOKEN: ${{ inputs.worker != 'codex' && github.token || '' }}", run)
+
+
+    def test_every_workflow_python_runs_isolated_so_a_checked_out_module_cannot_load(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        for match in re.finditer(r"python3(?= )(?! -I )", text):
+            self.fail("non-isolated python3 at offset %d" % match.start())
+        step = text[text.index("- name: Prepare assignment"):text.index("- name: Run assignment")]
+        body = step[step.rindex("<<'PY'\n") + len("<<'PY'\n"):]
+        script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            checkout, runner = Path(temp) / "checkout", Path(temp) / "runner"
+            checkout.mkdir()
+            (runner / "lane-out").mkdir(parents=True)
+            marker = Path(temp) / "shadowed"
+            # A follow-up checks out the worker's earlier head, which could carry a module named like a standard one.
+            (checkout / "base64.py").write_text("import pathlib\npathlib.Path(%r).write_text('ran')\n" % str(marker))
+            env = dict(os.environ, RUNNER_TEMP=str(runner), LANE_TASK="one", LANE_BRANCH="codex/togavsu-one-12345678",
+                       LANE_BASE="a" * 40, LANE_WORKER="codex",
+                       PROMPT_Z=base64.b64encode(zlib.compress(b"Build it.")).decode())
+            result = subprocess.run([sys.executable, "-I", "-c", script], cwd=checkout, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertTrue((runner / "lane-out" / "prompt.md").read_text().endswith("Build it."))
 
 
 class LanePackageScanTests(unittest.TestCase):
@@ -4086,6 +4147,24 @@ class LanePackageScanTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads((self.runner / "lane-pack" / "lane-result.json").read_text())
         self.assertEqual(data["pr_body"], "Tested revision " + self.git("rev-parse", "HEAD") + ".\n")
+
+    def test_linked_pr_files_are_not_followed_out_of_the_sandbox_folder(self):
+        home = Path(self.temp.name) / "codex-home"
+        home.mkdir()
+        (self.runner / "codex-signin-start.json").write_text(json.dumps(["rt_" + "Zq7" * 20]))
+        (home / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {"refresh_token": "rt_" + "Zq7" * 20}}))
+        hidden = Path(self.temp.name) / "runner-only.txt"
+        hidden.write_text("a runner file the sandbox could not read\n")
+        self.commit("feature.txt", "done\n")
+        out = self.runner / "lane-out"
+        out.mkdir()
+        (out / "pr-title.txt").symlink_to(hidden)
+        (out / "pr-body.md").symlink_to(hidden)
+        result = self.package(LANE_WORKER="codex", CODEX_HOME=str(home), SECRET_OAUTH="", SECRET_CURSOR="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads((self.runner / "lane-pack" / "lane-result.json").read_text())
+        self.assertNotIn("runner file", json.dumps(data))
+        self.assertEqual(data["pr_body"], "")
 
     def test_cursor_key_in_history_is_withheld(self):
         self.commit("debug.txt", "env dump " + self.CURSOR + "\n")

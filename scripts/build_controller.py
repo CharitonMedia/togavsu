@@ -633,8 +633,12 @@ class ActionsRemote(Remote):
             agent = self.load().get(parts[1])
             if not agent:
                 raise self.missing(path, "lane agent unknown")
+            if not agent["runs"]:
+                # Its first dispatch was refused and nothing was sent: to the controller it does not exist yet, so
+                # the launch is retried, and create() resends on the worker, branch and pull request kept here.
+                raise self.missing(path, "lane agent unsent")
             return {"id": parts[1], "status": "ACTIVE", "repos": [{"url": "https://github.com/" + REPO}],
-                    "latestRunId": agent["runs"][-1]["id"] if agent["runs"] else None}
+                    "latestRunId": agent["runs"][-1]["id"]}
         if method == "POST" and len(parts) == 3 and parts[0] == "agents" and parts[2] == "runs":
             registry = self.load()
             if parts[1] not in registry:
@@ -660,7 +664,12 @@ class ActionsRemote(Remote):
     def create(self, body):
         agent_id = body["agentId"]
         registry = self.load()
-        if agent_id in registry:
+        kept = registry.get(agent_id)
+        if kept is not None and not kept["runs"] and not kept.get("retired") and kept["task"] == body["name"].removeprefix("Togavsu "):
+            # Its first dispatch was refused, so nothing was sent: resend on the worker, branch and pull request it
+            # already has.
+            return {"agent": {"id": agent_id}, "run": {"id": self.dispatch(registry, agent_id, kept["assignment"])}}
+        if kept is not None:
             # Same contract as Cursor: a conflicting create is verified by GET, never re-sent.
             raise urllib.error.HTTPError("lane:/agents", 409, "lane agent exists", {}, None)
         if not re.fullmatch(r"bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", agent_id):
@@ -748,11 +757,9 @@ class ActionsRemote(Remote):
     def drop_refused_run(self, registry, agent_id):
         # GitHub refused the dispatch, so nothing was sent: the run never existed. Dropping it keeps the agent's
         # latest run the one that really ran, so the controller retries the same instruction rather than treating
-        # the refusal as an interrupted run. An agent left with no run is dropped too, like a refused Cursor create;
-        # its branch and pull request, if any, are reused when the launch is retried with the same agent ID.
+        # the refusal as an interrupted run. An agent left with no run is kept, unsent, so the retried launch with the
+        # same agent ID resends on the same worker, branch and pull request instead of picking a worker again.
         registry[agent_id]["runs"].pop()
-        if not registry[agent_id]["runs"]:
-            registry.pop(agent_id)
         self.store(registry)
 
     def find_github_run(self, entry):
@@ -907,6 +914,15 @@ class ActionsRemote(Remote):
             "The assignment is in the controller's @cursor comment below."})
         agent["pr"], agent["pr_url"] = pr["number"], pr["html_url"]
 
+    @staticmethod
+    def tag_unanswered(agent, before=None):
+        # The one test of whether Cursor may still owe an answer: a tag that may have been posted, found or not,
+        # with no answer of its own. Cursor's replies carry no reference to their tag, so while one is owed no
+        # later tag can be told apart from it, and none is posted.
+        runs = agent["runs"] if before is None else agent["runs"][:agent["runs"].index(before)]
+        return [r for r in runs if (r.get("comment_id") or r.get("tag_posted"))
+                and not r.get("ack_id") and not r.get("refused")]
+
     def tag_dispatch(self, registry, agent_id, prompt):
         agent = registry[agent_id]
         run_id = "run-" + str(uuid.uuid4())
@@ -914,7 +930,7 @@ class ActionsRemote(Remote):
         # first tag, so send only the new instruction and keep the comment inside GitHub's limit.
         # Cursor's replies carry no reference to the tag they answer, so a tag it never answered could still be
         # answered late, and that answer would look like one to a new tag. Never post a second tag past one.
-        unanswered = [r["id"] for r in agent["runs"] if r.get("comment_id") and not r.get("ack_id") and not r.get("refused")]
+        unanswered = [r["id"] for r in self.tag_unanswered(agent)]
         if unanswered:
             raise DispatchRefused("Cursor never answered tag " + unanswered[-1] + " on pull request #" + str(agent.get("pr"))
                                   + "; close that pull request, then retire the lane with --rehome", halt=True)
@@ -936,6 +952,8 @@ class ActionsRemote(Remote):
                 self.store(registry)
             agent["runs"][-1]["base"] = self.branch_head(agent["branch"])
             self.store(registry)  # The base must survive a lost comment response, or an empty finish looks published.
+            agent["runs"][-1]["tag_posted"] = True  # From here the tag may exist, even if its response is lost.
+            self.store(registry)
             comment = self.gh("issues/" + str(agent["pr"]) + "/comments", "POST", {"body": text})
         except RuntimeError as error:
             if not re.search(r"HTTP 4\d\d", str(error)):
@@ -996,8 +1014,7 @@ class ActionsRemote(Remote):
                     self.store(registry)
             # An earlier tag Cursor never answered could still be what this reply answers, however late; dispatch
             # posts no tag past one, so this only holds records made before that rule.
-            unanswered = [r for r in agent["runs"] if r is not entry and r.get("comment_id")
-                          and r["comment_id"] < entry.get("comment_id", 0) and not r.get("ack_id") and not r.get("refused")]
+            unanswered = self.tag_unanswered(agent, before=entry)
             if prompt and unanswered:
                 raise ObservationError("Cursor's reply could answer an earlier unanswered tag on lane " + agent["branch"])
             if prompt:
