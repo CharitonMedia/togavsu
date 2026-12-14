@@ -572,6 +572,7 @@ WORKERS = LANE_WORKERS + (TAG_WORKER,)
 TAG_BOT = "cursor[bot]"
 TAG_AUTHOR = "pattalkslaw-del"  # The account the controller posts its tags as; no one else's comment is a tag.
 TAG_COMMENT_LIMIT = 65_000  # GitHub caps a comment body at 65,536 characters.
+TAG_AGENT_LINK = "https://cursor.com/agents/"  # Cursor links its agent from every acknowledgement it posts.
 TAG_WORKING = "Taking a look"  # Cursor's acknowledgement while its agent works.
 # Cursor's replies carry no reference to the tag they answer, and every tag on a pull request answers with the same
 # agent link, so the controller stamps each tag with its run ID and credits work to a run by that ID alone.
@@ -1049,9 +1050,15 @@ class ActionsRemote(Remote):
         # never reopens a run the controller has already stopped; only --rehome clears it.
         message = (reason + " (run " + entry["id"] + ", pull request #" + str(agent.get("pr"))
                    + "); close that pull request, then retire the lane with --rehome")
-        if not entry.get("stopped") and not self.dry and getattr(self, "tag_registry", None) is not None:
+        if not entry.get("stopped") and not self.dry:
             entry["stopped"] = {"reason": message, "time": now()}
-            self.store(self.tag_registry)
+            # Saved into the registry as stored now, never a snapshot a caller held: another lane may have
+            # dispatched since, and writing an older copy back would erase its run.
+            fresh = self.load()
+            for run in (r for a in fresh.values() for r in a.get("runs", [])):
+                if run.get("id") == entry["id"]:
+                    run["stopped"] = entry["stopped"]
+            self.store(fresh)
         raise ObservationError(message)
 
     def tag_own(self, comments, entry, key, marker):
@@ -1119,7 +1126,6 @@ class ActionsRemote(Remote):
 
     def tag_run(self, registry, agent, entry):
         status, updated = "CREATING", None
-        self.tag_registry = registry
         if entry.get("stopped"):
             raise ObservationError(entry["stopped"]["reason"])
         if not agent.get("pr"):
@@ -1180,9 +1186,13 @@ class ActionsRemote(Remote):
         # saw is this run's: any other edited Cursor comment, such as a Bugbot summary, may be anyone's.
         bare = [c for c in fresh if c["id"] in acks and TAG_WORKING not in body(c) and not ids(c)]
         if not done and not bare and not acks and not rereq and agent.get("pr") and not self.dry:
-            # Cursor edited its acknowledgement before any tick saw it. An ID-less Cursor reply to this tag counts
-            # as this run's finish only when commits on the branch carry this run's ID, which no other run can push.
-            unseen = [c for c in window if TAG_WORKING not in body(c) and not ids(c)]
+            # Cursor edited its acknowledgement before any tick saw it. Only Cursor's first reply to this tag, edited
+            # since it was posted and still carrying the agent link every acknowledgement has, can be that
+            # acknowledgement; a Bugbot or review comment is a separate comment and never qualifies. It is taken
+            # for this run's finish only when commits on the branch carry this run's ID, which no other run can push.
+            first = window[:1]
+            unseen = [c for c in first if TAG_WORKING not in body(c) and not ids(c) and TAG_AGENT_LINK in body(c)
+                      and c.get("updated_at") and c.get("updated_at") != c.get("created_at")]
             if unseen and self.tag_commits(agent, entry, self.branch_head(agent["branch"]))[0]:
                 bare = unseen[-1:]
         posted = entry.get("comment_id") or entry.get("tag_posted")

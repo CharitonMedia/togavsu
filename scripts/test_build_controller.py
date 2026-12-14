@@ -4001,10 +4001,33 @@ class TagLaneTests(unittest.TestCase):
     def test_unseen_finish_without_the_id_is_re_requested_when_commits_carry_the_id(self):
         self.launch()
         self.remote.push("Add one\n\nRequest ID: " + self.rid())
-        self.finish(self.remote.bot("Taking a look!"), "Done.", rid=False)  # Edited before any tick saw it.
+        link = '\n\n<a href="https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa">Open</a>'
+        self.finish(self.remote.bot("Taking a look!" + link), "Done." + link, rid=False)  # Edited before any tick saw it.
         self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
         self.assertIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
         self.assertIn("does not carry this request's ID", self.remote.comments[-1]["body"])
+
+    def test_unseen_bugbot_comment_is_not_taken_for_a_finish_after_a_partial_push(self):
+        self.launch()
+        self.remote.push("Start\n\nRequest ID: " + self.rid())  # Work started, not finished.
+        self.remote.bot("Bugbot found 1 potential issue.", edited=True)  # No agent link: not an acknowledgement.
+        comments = len(self.remote.comments)
+        self.remote.agent(self.record)
+        self.assertEqual(len(self.remote.comments), comments)
+        self.assertNotIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
+
+    def test_a_stop_saves_into_the_stored_registry_not_an_older_copy(self):
+        self.launch()
+        registry = self.remote.load()
+        stale = registry[LANE_AGENT]
+        fresh = self.remote.load()
+        fresh["other-lane"] = {"runs": [{"id": "run-other"}]}
+        self.remote.store(fresh)  # Another lane dispatched after the snapshot was taken.
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.tag_stop(stale, stale["runs"][0], "Test stop")
+        saved = self.remote.load()
+        self.assertIn("other-lane", saved)
+        self.assertIn("stopped", saved[LANE_AGENT]["runs"][0])
 
     def finished_run(self):
         # The first tag answered, its commit pushed and its summary up: published.
