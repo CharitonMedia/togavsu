@@ -123,11 +123,17 @@
       p.appendChild(link);
       p.appendChild(document.createTextNode(" (" + (dup.why || "a possible match") + "). That contact was not changed."));
       article.appendChild(p);
-      var button = document.createElement("button");
-      button.type = "button";
-      button.textContent = "Update " + (dup.name || "this contact");
-      button.addEventListener("click", function () { updateContact(dup); });
-      article.appendChild(button);
+      if (dup.same_kind) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Update " + (dup.name || "this contact");
+        button.addEventListener("click", function () { updateContact(dup); });
+        article.appendChild(button);
+      } else {
+        var kindNote = document.createElement("p");
+        kindNote.textContent = "This contact is a different kind, so updating it would change that record. It was left unchanged.";
+        article.appendChild(kindNote);
+      }
       result.appendChild(article);
     });
     if ((data.duplicates || []).length) {
@@ -166,11 +172,25 @@
     render(data);
   }
 
+  var captureSeq = 0;
+
+  function captureFields() {
+    var body = new FormData();
+    var token = field(form, "csrf");
+    if (token) body.set("csrf", token.value);
+    var kindEl = field(form, "kind");
+    if (kindEl) body.set("kind", kindEl.value);
+    var key = field(form, "idempotency_key");
+    if (key) body.set("idempotency_key", key.value);
+    return body;
+  }
+
   function send(body) {
     if (!window.fetch) {
       form.submit();
       return;
     }
+    var seq = ++captureSeq;
     say("Reading…");
     if (section) section.setAttribute("aria-busy", "true");
     fetch(form.action, {
@@ -181,9 +201,11 @@
     }).then(function (res) {
       return res.json().then(function (data) { return data; }, function () { return null; });
     }).then(function (data) {
+      if (seq !== captureSeq) return;
       if (section) section.removeAttribute("aria-busy");
       apply(data);
     }).catch(function () {
+      if (seq !== captureSeq) return;
       if (section) section.removeAttribute("aria-busy");
       say("That couldn't be read. Enter the contact by hand.");
     });
@@ -216,7 +238,13 @@
     }
     if (!text) return;
     setTimeout(function () {
-      if (text.value.trim()) send(new FormData(form));
+      if (!text.value.trim()) return;
+      if (fileInput) fileInput.value = "";
+      var filed = field(form, "file_id");
+      if (filed) filed.value = "";
+      var body = captureFields();
+      body.set("text", text.value);
+      send(body);
     }, 0);
   }
 
@@ -230,7 +258,11 @@
 
   function sendFile(file) {
     if (!file) return;
-    var body = new FormData(form);
+    if (fileInput) fileInput.value = "";
+    var filed = field(form, "file_id");
+    if (filed) filed.value = "";
+    if (text) text.value = "";
+    var body = captureFields();
     body.set("file", file, file.name || "dropped");
     send(body);
   }

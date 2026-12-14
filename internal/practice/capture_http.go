@@ -40,10 +40,12 @@ var captureFormMemory = func(limit int64) int64 { return limit }
 
 type captureDupJSON struct {
 	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	SameKind   bool   `json:"same_kind"`
 	Why        string `json:"why"`
 	Href       string `json:"href"`
-	UpdatePath string `json:"update_path"`
-	Key        string `json:"key"`
+	UpdatePath string `json:"update_path,omitempty"`
+	Key        string `json:"key,omitempty"`
 }
 
 type captureJSON struct {
@@ -94,6 +96,7 @@ func (h *Handler) captureContactPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) finishCapture(w http.ResponseWriter, r *http.Request, p domain.Principal, limit int64) {
+	r = r.WithContext(domain.WithAIActor(r.Context(), p))
 	if err := captureTokenScope(p, "contacts:read", "contacts:write"); err != nil {
 		writeErr(w, err)
 		return
@@ -117,6 +120,10 @@ func (h *Handler) finishCapture(w http.ResponseWriter, r *http.Request, p domain
 	}
 	cands := ParseCapture(text)
 	aiNote := ""
+	if thinCapture(cands) && !dropped.Injection && h.Source != nil && !domain.AllowsAI(p) {
+		h.writeCaptureProblem(w, r, p, http.StatusForbidden, "scope_denied", "token is missing scope ai:use")
+		return
+	}
 	if thinCapture(cands) && !dropped.Injection && h.Source != nil {
 		raw, serr := h.Source.Structure(r.Context(), clipRunes(text, k8000))
 		switch {
@@ -173,27 +180,6 @@ func (h *Handler) captureSelect(w http.ResponseWriter, r *http.Request, p domain
 }
 
 func (h *Handler) readCapture(r *http.Request, p domain.Principal, limit int64) (string, Dropped, bool, error) {
-	if id := strings.TrimSpace(r.PostForm.Get("file_id")); id != "" {
-		fid, err := domain.ParseID(id)
-		if err != nil {
-			return "", Dropped{}, false, domain.Invalid("file_id", "that document id is not valid")
-		}
-		if err := captureTokenScope(p, "files:read"); err != nil {
-			return "", Dropped{}, false, err
-		}
-		if _, err := h.Svc.gate(r.Context(), p, domain.ResourceRef{Resource: domain.ResFile, Action: domain.ActionRead}); err != nil {
-			return "", Dropped{}, false, err
-		}
-		if h.Source == nil {
-			return "", Dropped{}, false, domain.Invalid("file", "document reading is not available. Paste the text, or enter the contact by hand")
-		}
-		text, err := h.Source.ReadFiled(r.Context(), p, fid)
-		if err != nil {
-			return "", Dropped{}, false, err
-		}
-		text, clipped := clipCapture(text)
-		return text, Dropped{Text: text, Method: "markdown"}, clipped, nil
-	}
 	name, media := "paste.txt", "text/plain"
 	var data []byte
 	if r.MultipartForm != nil {
@@ -216,13 +202,18 @@ func (h *Handler) readCapture(r *http.Request, p domain.Principal, limit int64) 
 	}
 	if len(data) == 0 {
 		pasted := r.PostForm.Get("text")
-		if strings.TrimSpace(pasted) == "" {
-			return "", Dropped{}, false, domain.Invalid("text", "paste text, choose a file, or enter a filed document's id")
+		if strings.TrimSpace(pasted) != "" {
+			if int64(len(pasted)) > limit {
+				return "", Dropped{}, false, domain.Invalid("text", "that text is larger than the upload limit")
+			}
+			data = []byte(pasted)
 		}
-		if int64(len(pasted)) > limit {
-			return "", Dropped{}, false, domain.Invalid("text", "that text is larger than the upload limit")
+	}
+	if len(data) == 0 {
+		if id := strings.TrimSpace(r.PostForm.Get("file_id")); id != "" {
+			return h.readFiledCapture(r, p, id)
 		}
-		data = []byte(pasted)
+		return "", Dropped{}, false, domain.Invalid("text", "paste text, choose a file, or enter a filed document's id")
 	}
 	if h.Source != nil {
 		dropped, err := h.Source.ReadDropped(r.Context(), name, media, data)
@@ -242,6 +233,28 @@ func (h *Handler) readCapture(r *http.Request, p domain.Principal, limit int64) 
 		return text, Dropped{Text: text, Method: "text"}, clipped, nil
 	}
 	return "", Dropped{}, false, domain.Invalid("file", "document reading is not available. Paste the text, or enter the contact by hand")
+}
+
+func (h *Handler) readFiledCapture(r *http.Request, p domain.Principal, id string) (string, Dropped, bool, error) {
+	fid, err := domain.ParseID(id)
+	if err != nil {
+		return "", Dropped{}, false, domain.Invalid("file_id", "that document id is not valid")
+	}
+	if err := captureTokenScope(p, "files:read"); err != nil {
+		return "", Dropped{}, false, err
+	}
+	if _, err := h.Svc.gate(r.Context(), p, domain.ResourceRef{Resource: domain.ResFile, Action: domain.ActionRead}); err != nil {
+		return "", Dropped{}, false, err
+	}
+	if h.Source == nil {
+		return "", Dropped{}, false, domain.Invalid("file", "document reading is not available. Paste the text, or enter the contact by hand")
+	}
+	text, err := h.Source.ReadFiled(r.Context(), p, fid)
+	if err != nil {
+		return "", Dropped{}, false, err
+	}
+	text, clipped := clipCapture(text)
+	return text, Dropped{Text: text, Method: "markdown"}, clipped, nil
 }
 
 func localCaptureText(name, media string, data []byte) (string, bool) {
@@ -367,11 +380,29 @@ func (h *Handler) renderCapture(w http.ResponseWriter, r *http.Request, p domain
 		}
 	}
 	view := &CaptureView{Notice: notice, Error: errMsg, AINote: aiNote, Candidates: restoreCandidates(wires), Duplicates: dups, Payload: payload}
+	if strings.HasPrefix(r.URL.Path, "/api/") && status >= http.StatusBadRequest {
+		msg := errMsg
+		if msg == "" {
+			msg = notice
+		}
+		h.writeCaptureProblem(w, r, p, status, "validation", msg)
+		return
+	}
 	if wantsCaptureJSON(r) {
 		writeJSON(w, status, captureJSON{Notice: notice, Error: errMsg, AINote: aiNote, Candidates: wires, Duplicates: dupJSON(dups)})
 		return
 	}
 	h.renderNewContact(w, r, p, kind, form, "", status, view)
+}
+
+func (h *Handler) writeCaptureProblem(w http.ResponseWriter, r *http.Request, p domain.Principal, status int, code, msg string) {
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		h.renderCapture(w, r, p, nil, "", msg, "", status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(&domain.APIError{Code: code, Message: msg})
 }
 
 func wantsCaptureJSON(r *http.Request) bool {
@@ -498,10 +529,14 @@ func candidateFromWire(w captureWire) CaptureCandidate {
 func dupJSON(in []CaptureMatch) []captureDupJSON {
 	out := make([]captureDupJSON, 0, len(in))
 	for _, d := range in {
-		out = append(out, captureDupJSON{
-			Name: d.Name, Why: d.Why, Href: "/practice/contacts/" + string(d.ID),
-			UpdatePath: "/practice/contacts/" + string(d.ID) + "/from-capture", Key: d.Key,
-		})
+		item := captureDupJSON{
+			Name: d.Name, Kind: d.Kind, SameKind: d.SameKind, Why: d.Why, Href: "/practice/contacts/" + string(d.ID),
+		}
+		if d.SameKind {
+			item.UpdatePath = "/practice/contacts/" + string(d.ID) + "/from-capture"
+			item.Key = d.Key
+		}
+		out = append(out, item)
 	}
 	return out
 }

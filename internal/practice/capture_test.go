@@ -720,7 +720,7 @@ func TestContactCaptureScriptReplacesDraftAndAcceptsImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`} {
+	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`, "captureSeq", "captureFields()", `seq !== captureSeq`} {
 		if !strings.Contains(src, want) {
 			t.Fatalf("script missing %s", want)
 		}
@@ -849,5 +849,116 @@ func TestCaptureTokenScopesAndMultipartFile(t *testing.T) {
 	}
 	if len(f.svc.db.Contacts()) != 0 {
 		t.Fatal("the upload created a contact")
+	}
+}
+
+func TestCaptureEmailDoesNotAttachToADifferentPerson(t *testing.T) {
+	text := "From: Jane Public <jane.public@acme.example>\nTo: staff@firm.example\nSubject: Hello\n\nSam Lee\n(660) 555-0199\n"
+	got := ParseCapture(text)
+	for _, c := range got {
+		if c.GivenName == "Sam" && strings.EqualFold(c.Email, "jane.public@acme.example") {
+			t.Fatalf("sender email was attached to Sam: %+v", c)
+		}
+	}
+	source := "Jane Public jane.public@acme.example\nSam Public (660) 555-0199"
+	raw := `{"people":[{"kind":"person","given_name":"Jane","family_name":"Public","emails":["jane.public@acme.example"],"phones":["(660) 555-0199"]}]}`
+	grounded := GroundCapture(raw, source)
+	if len(grounded) != 1 || len(grounded[0].Phones) != 0 {
+		t.Fatalf("phone from the other person in the paragraph was kept: %+v", grounded)
+	}
+}
+
+func TestCaptureVCardKindAndGroups(t *testing.T) {
+	card := "BEGIN:VCARD\nVERSION:3.0\nKIND:org\nFN:Acme Law LLC\nitem1.TEL;TYPE=WORK:(660) 555-0142\nitem1.EMAIL:office@acme.example\nEND:VCARD\n"
+	got := ParseCapture(card)
+	if len(got) != 1 || got[0].Kind != KindOrganization || got[0].Organization != "Acme Law LLC" {
+		t.Fatalf("organization card %+v", got)
+	}
+	if got[0].GivenName != "" || got[0].Email != "office@acme.example" || len(got[0].Phones) != 1 {
+		t.Fatalf("grouped fields %+v", got[0])
+	}
+}
+
+func TestCaptureDoesNotUpdateADifferentKind(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	org, err := f.svc.CreateContactWith(ctx, f.staff, NewContact{
+		Contact: ContactInput{Kind: KindOrganization, FullName: "Acme Law LLC"},
+		Email:   "office@acme.example",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := testHandler(t, f.svc)
+	code, body := postCapture(t, h, f.staff, url.Values{"text": {"Jane Public\noffice@acme.example\n"}})
+	if code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	if strings.Contains(body, "/from-capture") {
+		t.Fatal("a different kind offered update")
+	}
+	if !strings.Contains(body, "different kind") {
+		t.Fatal("the review did not say the kinds differ")
+	}
+	_, err = f.svc.ApplyCapture(ctx, f.staff, org.ID, NewContact{
+		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Public"},
+	})
+	if err == nil {
+		t.Fatal("kind change was applied")
+	}
+	stored, err := f.svc.db.Contact(ctx, org.ID)
+	if err != nil || stored.Kind != KindOrganization || stored.FullName != "Acme Law LLC" {
+		t.Fatalf("contact changed %+v %v", stored, err)
+	}
+}
+
+func TestCaptureTextBeatsAStaleFileID(t *testing.T) {
+	f := newContactFixture(t)
+	h := testHandler(t, f.svc)
+	id, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body := postCapture(t, h, f.staff, url.Values{
+		"text":    {"Jane Public\njane.public@acme.example\n"},
+		"file_id": {string(id)},
+	})
+	if code != http.StatusOK || !strings.Contains(body, "jane.public@acme.example") {
+		t.Fatalf("paste lost to file id %d %s", code, body)
+	}
+}
+
+func TestCaptureAPIErrorsAreProblemJSON(t *testing.T) {
+	f := newContactFixture(t)
+	h := testHandler(t, f.svc)
+	req := authReq(http.MethodPost, "/api/v1/contacts/capture", strings.NewReader(`{"text":""}`), f.staff)
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d %s", res.Code, res.Body.String())
+	}
+	if ct := res.Header().Get("Content-Type"); !strings.Contains(ct, "application/problem+json") {
+		t.Fatalf("content type %s body %s", ct, res.Body.String())
+	}
+	if strings.Contains(res.Body.String(), `"candidates"`) {
+		t.Fatal("422 returned the capture document")
+	}
+}
+
+func TestCaptureModuleNeedsAIUse(t *testing.T) {
+	f := newContactFixture(t)
+	src := &fakeSource{structure: `{"people":[{"kind":"person","given_name":"Pat","family_name":"Lee"}]}`}
+	h := testHandler(t, f.svc)
+	h.SetSource(src)
+	req := authReq(http.MethodPost, "/api/v1/contacts/capture", strings.NewReader(`{"text":"nothing here"}`), f.staff)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Source", string(domain.SourceService))
+	req.Header.Set("X-Test-Module", "sample-module")
+	req.Header.Set("X-Test-Scopes", "contacts:read,contacts:write")
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "ai:use") || src.structureCalls != 0 {
+		t.Fatalf("ai %d calls=%d %s", res.Code, src.structureCalls, res.Body.String())
 	}
 }

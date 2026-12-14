@@ -80,6 +80,9 @@ func (c contactSource) Structure(ctx context.Context, text string) (string, erro
 	if c.Screen(text) {
 		return "", practice.ErrInjection
 	}
+	if err := refuseModuleAI(ctx); err != nil {
+		return "", err
+	}
 	resp, err := c.models.Call(ctx, Request{
 		Task:   TaskLabeling,
 		JSON:   true,
@@ -221,10 +224,11 @@ func readCapturePDF(ctx context.Context, data []byte, ocr SecondReader, models M
 		if !enoughContactText(page) && !pageHit {
 			if ocr != nil {
 				if img, _, ok := doc.pageImage(i); ok {
-					if png, perr := imageAsPNG(img); perr == nil {
-						img = png
+					png, perr := preparedPageImage(img)
+					if perr != nil {
+						continue
 					}
-					if got, rerr := ocr.Read(ctx, img); rerr == nil {
+					if got, rerr := ocr.Read(ctx, png); rerr == nil {
 						got = tidyLines(got)
 						if strings.TrimSpace(got) != "" {
 							page = got
@@ -247,10 +251,16 @@ func readCapturePDF(ctx context.Context, data []byte, ocr SecondReader, models M
 						}
 					}
 				}
-				if ready && !injection {
+				if ready && !injection && refuseModuleAI(ctx) == nil {
 					// A page PDF still carries annotations and hidden content.
-					// Only a decoded page image may go to the provider.
+					// Only a decoded page image within the pixel cap may go to the provider.
 					if part, image, perr := pageImageOrPDF(doc, i); perr == nil && image {
+						png, ierr := preparedPageImage(part.Data)
+						if ierr != nil {
+							continue
+						}
+						part.Data = png
+						part.MediaType = "image/png"
 						resp, cerr := models.Call(ctx, Request{Task: TaskOCR, System: ocrPrompt, Parts: []Part{part}})
 						if cerr != nil || strings.TrimSpace(resp.Text) == "" {
 							modelMiss = true
@@ -284,6 +294,21 @@ func readCapturePDF(ctx context.Context, data []byte, ocr SecondReader, models M
 
 // capturePDFCarriers is pdfCarriers. Tests substitute a decode-limit or a hidden carrier.
 var capturePDFCarriers = pdfCarriers
+
+// preparedPageImage re-encodes a page image, or refuses it. A rejection,
+// including a pixel-limit error, does not fall back to the original bytes.
+func preparedPageImage(raw []byte) ([]byte, error) {
+	return imageAsPNG(raw)
+}
+
+// refuseModuleAI stops a module or service caller that lacks ai:use.
+func refuseModuleAI(ctx context.Context) error {
+	p, ok := domain.AIActor(ctx)
+	if !ok || domain.AllowsAI(p) {
+		return nil
+	}
+	return &domain.APIError{Code: "scope_denied", Message: "token is missing scope ai:use"}
+}
 
 func pageImageOrPDF(doc *pdfDoc, k int) (Part, bool, error) {
 	if img, media, ok := doc.pageImage(k); ok {

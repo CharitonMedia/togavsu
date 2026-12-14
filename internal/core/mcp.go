@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"sort"
@@ -350,6 +351,9 @@ func (a *App) listTools() []map[string]any {
 		if slices.Contains(t.Transfer.Arguments, "body_base64") {
 			properties["body_base64"] = map[string]any{"type": "string", "contentEncoding": "base64"}
 		}
+		if slices.Contains(t.Transfer.Arguments, "file_base64") {
+			properties["file_base64"] = map[string]any{"type": "string", "contentEncoding": "base64"}
+		}
 		if len(t.Transfer.Headers) > 0 {
 			headers := map[string]any{}
 			for _, name := range t.Transfer.Headers {
@@ -502,7 +506,11 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 		if fields.FileID != "" {
 			_ = mw.WriteField("file_id", fields.FileID)
 		}
-		part, err := mw.CreateFormFile("file", "upload")
+		name, media := captureUploadName(raw)
+		hdr := textproto.MIMEHeader{}
+		hdr.Set("Content-Disposition", `form-data; name="file"; filename="`+name+`"`)
+		hdr.Set("Content-Type", media)
+		part, err := mw.CreatePart(hdr)
 		if err != nil {
 			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
 			return
@@ -656,4 +664,23 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 		}
 	}
 	rpcReply(w, req.ID, result, nil)
+}
+
+// captureUploadName gives a capture upload a name and media type the reader can route.
+// The bytes are not named upload and are not left as application/octet-stream.
+func captureUploadName(data []byte) (string, string) {
+	switch {
+	case bytes.HasPrefix(data, []byte("%PDF")):
+		return "upload.pdf", "application/pdf"
+	case bytes.HasPrefix(data, []byte("\x89PNG")):
+		return "upload.png", "image/png"
+	case bytes.HasPrefix(data, []byte("\xff\xd8\xff")):
+		return "upload.jpg", "image/jpeg"
+	case bytes.HasPrefix(data, []byte("PK")):
+		return "upload.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	case bytes.Contains(data, []byte("BEGIN:VCARD")):
+		return "upload.vcf", "text/vcard"
+	default:
+		return "upload.txt", "text/plain"
+	}
 }

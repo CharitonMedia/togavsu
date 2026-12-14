@@ -48,7 +48,11 @@
     {{range $s.Capture.Duplicates}}
     <article class="contact-capture-duplicate">
       <p>This may be <a href="/practice/contacts/{{.ID}}">{{.Name}}</a> ({{.Why}}). That contact was not changed.</p>
+      {{if .SameKind}}
       <button type="submit" form="contact-form" formaction="/practice/contacts/{{.ID}}/from-capture" name="update_idempotency_key" value="{{.Key}}">Update {{.Name}}</button>
+      {{else}}
+      <p>This contact is a different kind, so updating it would change that record. It was left unchanged.</p>
+      {{end}}
     </article>
     {{end}}
     {{if $s.Capture.Duplicates}}<p>Creating a contact below saves a new one. It does not change the contacts listed here.</p>{{end}}

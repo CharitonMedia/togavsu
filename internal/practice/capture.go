@@ -90,10 +90,12 @@ type CaptureCandidate struct {
 
 // CaptureMatch is an existing contact the review must not change on its own.
 type CaptureMatch struct {
-	ID   domain.ID
-	Name string
-	Why  string
-	Key  string
+	ID       domain.ID
+	Name     string
+	Kind     string
+	SameKind bool
+	Why      string
+	Key      string
 }
 
 // CaptureView is the review drawn above the new contact form.
@@ -1014,6 +1016,8 @@ func unfold(s string) string {
 
 func parseOneCard(body string) (person, org CaptureCandidate, ok bool) {
 	person.Kind = KindPerson
+	var fn string
+	kindOrg := false
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -1036,8 +1040,13 @@ func parseOneCard(body string) (person, org CaptureCandidate, ok bool) {
 			}
 			person.FamilyName, person.GivenName, person.MiddleName = get(k0), get(k1), get(k2)
 			person.Prefix, person.Suffix = get(k3), get(k4)
+		case "KIND":
+			if strings.EqualFold(value, "org") || strings.EqualFold(value, "organization") {
+				kindOrg = true
+			}
 		case "FN":
-			if person.GivenName == "" && person.FamilyName == "" {
+			fn = value
+			if !kindOrg && person.GivenName == "" && person.FamilyName == "" {
 				if p, g, m, f, s, okN := parsePersonName(value); okN {
 					person.Prefix, person.GivenName, person.MiddleName, person.FamilyName, person.Suffix = p, g, m, f, s
 				}
@@ -1085,6 +1094,14 @@ func parseOneCard(body string) (person, org CaptureCandidate, ok bool) {
 			person.DateOfBirth = vcardDate(value)
 		}
 	}
+	if kindOrg {
+		person.Kind = KindOrganization
+		if person.Organization == "" {
+			person.Organization = strings.TrimSpace(fn)
+		}
+		person.Prefix, person.GivenName, person.MiddleName, person.FamilyName, person.Suffix = "", "", "", "", ""
+		return person, CaptureCandidate{}, person.useful()
+	}
 	if person.Organization != "" && person.GivenName == "" && person.FamilyName == "" {
 		person.Kind = KindOrganization
 		return person, CaptureCandidate{}, person.useful()
@@ -1105,7 +1122,11 @@ func splitCard(line string) (key, value string) {
 
 func cardKey(key string) (string, string) {
 	name, params, _ := strings.Cut(key, ";")
-	return strings.ToUpper(strings.TrimSpace(name)), params
+	name = strings.TrimSpace(name)
+	if dot := strings.LastIndex(name, "."); dot >= k0 {
+		name = name[dot+k1:]
+	}
+	return strings.ToUpper(name), params
 }
 
 func cardValue(value, params string) string {
@@ -1172,6 +1193,27 @@ func parseEmailMessage(text string) []CaptureCandidate {
 	return mergeEmail(from, bodyCands)
 }
 
+// emailBelongsTo reports whether the sender address is this body candidate's.
+// A different person's name does not receive it.
+func emailBelongsTo(from, c CaptureCandidate) bool {
+	if c.Kind == KindOrganization {
+		return false
+	}
+	if from.Email != "" && strings.EqualFold(c.Email, from.Email) {
+		return true
+	}
+	if from.GivenName != "" && c.GivenName != "" && !strings.EqualFold(from.GivenName, c.GivenName) {
+		return false
+	}
+	if from.FamilyName != "" && c.FamilyName != "" && !strings.EqualFold(from.FamilyName, c.FamilyName) {
+		return false
+	}
+	if c.GivenName == "" && c.FamilyName == "" {
+		return c.Email == ""
+	}
+	return from.FamilyName != "" && strings.EqualFold(from.FamilyName, c.FamilyName)
+}
+
 func finishRaw(c CaptureCandidate) []CaptureCandidate {
 	if !c.useful() {
 		return nil
@@ -1186,7 +1228,7 @@ func mergeEmail(from CaptureCandidate, body []CaptureCandidate) []CaptureCandida
 	used := false
 	out := make([]CaptureCandidate, 0, len(body)+1)
 	for _, c := range body {
-		if !used && c.Kind != KindOrganization && (c.Email == "" || strings.EqualFold(c.Email, from.Email) || (from.FamilyName != "" && strings.EqualFold(c.FamilyName, from.FamilyName))) {
+		if !used && emailBelongsTo(from, c) {
 			merged := fillGaps(c, from)
 			if merged.Email == "" {
 				merged.Email = from.Email
@@ -1395,7 +1437,7 @@ func evidenceFor(source string, anchors []string) string {
 		}
 	}
 	if bestScore > k0 {
-		return best
+		return personWindow(best, anchors)
 	}
 	lines := strings.Split(source, "\n")
 	at := k0 - k1
@@ -1422,6 +1464,121 @@ func evidenceFor(source string, anchors []string) string {
 		end = len(lines)
 	}
 	return strings.Join(lines[start:end], "\n")
+}
+
+// personWindow keeps one person's words when a paragraph names several.
+// Fields from the other people are then outside the excerpt.
+func personWindow(block string, anchors []string) string {
+	if namesIn(block) <= k1 {
+		return block
+	}
+	var segments []string
+	var cur []string
+	flush := func() {
+		if len(cur) == 0 {
+			return
+		}
+		segments = append(segments, strings.TrimSpace(strings.Join(cur, "\n")))
+		cur = nil
+	}
+	for _, line := range strings.Split(block, "\n") {
+		for _, part := range splitNamedLine(line) {
+			if namesIn(part) > k0 && namesIn(strings.Join(cur, "\n")) > k0 {
+				flush()
+			}
+			cur = append(cur, part)
+		}
+	}
+	flush()
+	if len(segments) <= k1 {
+		return block
+	}
+	best := ""
+	bestScore := k0
+	for _, slice := range segments {
+		score := k0
+		for _, anchor := range anchors {
+			if containsEvidence(slice, anchor) {
+				score += k2
+			}
+		}
+		if score > bestScore {
+			best, bestScore = slice, score
+		}
+	}
+	if bestScore == k0 {
+		return ""
+	}
+	return best
+}
+
+func namesIn(text string) int {
+	n := k0
+	for _, line := range strings.Split(text, "\n") {
+		n += len(namePhrases(line))
+	}
+	return n
+}
+
+func namePhrases(line string) []string {
+	cleaned := strings.TrimSpace(rePhone.ReplaceAllString(reEmail.ReplaceAllString(line, " "), " "))
+	words := strings.Fields(cleaned)
+	var names []string
+	for i := k0; i < len(words); {
+		found := ""
+		n := k4
+		for n >= k2 {
+			if i+n > len(words) {
+				n--
+				continue
+			}
+			phrase := strings.Join(words[i:i+n], " ")
+			if !isTitle(phrase) && !isOrgLine(phrase) {
+				if _, _, _, _, _, ok := parsePersonName(phrase); ok {
+					found = phrase
+					i += n
+					break
+				}
+			}
+			n--
+		}
+		if found == "" {
+			i++
+			continue
+		}
+		names = append(names, found)
+	}
+	return names
+}
+
+func splitNamedLine(line string) []string {
+	names := namePhrases(line)
+	if len(names) <= k1 {
+		return []string{line}
+	}
+	var parts []string
+	rest := line
+	for i, name := range names {
+		at := strings.Index(rest, name)
+		if at < k0 {
+			if strings.TrimSpace(rest) != "" {
+				parts = append(parts, strings.TrimSpace(rest))
+			}
+			break
+		}
+		next := len(rest)
+		if i+k1 < len(names) {
+			if j := strings.Index(rest[at+len(name):], names[i+k1]); j >= k0 {
+				next = at + len(name) + j
+			}
+		}
+		parts = append(parts, strings.TrimSpace(rest[at:next]))
+		rest = rest[next:]
+	}
+	if len(parts) == 0 {
+		return []string{line}
+	}
+	return parts
 }
 
 func containsEvidence(block, value string) bool {
@@ -1539,10 +1696,14 @@ func (s *Service) CaptureDuplicates(ctx context.Context, p domain.Principal, c C
 		if len(why) == 0 {
 			continue
 		}
+		sameKind := row.Kind == c.Kind
+		if !sameKind {
+			why = append(why, "different kind")
+		}
 		if row.Archived {
 			why = append(why, "archived")
 		}
-		out = append(out, CaptureMatch{ID: row.ID, Name: row.FullName, Why: strings.Join(why, ", ")})
+		out = append(out, CaptureMatch{ID: row.ID, Name: row.FullName, Kind: row.Kind, SameKind: sameKind, Why: strings.Join(why, ", ")})
 		if len(out) == k5 {
 			break
 		}
@@ -1573,6 +1734,9 @@ func (s *Service) ApplyCapture(ctx context.Context, p domain.Principal, id domai
 	prev, err := s.db.Contact(ctx, id)
 	if err != nil {
 		return domain.Contact{}, missing(err, "contact")
+	}
+	if in.Contact.Kind != "" && prev.Kind != "" && in.Contact.Kind != prev.Kind {
+		return domain.Contact{}, domain.Invalid("kind", "this contact is a "+prev.Kind+" and the review is a "+in.Contact.Kind+". It was not changed.")
 	}
 	next := overlayContact(prev, in.Contact)
 	row := prev

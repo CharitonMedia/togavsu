@@ -259,6 +259,45 @@ func TestCaptureFiledMarkdownRefusesAQuarantinedCopy(t *testing.T) {
 	}
 }
 
+func TestPreparedPageImageDoesNotKeepARejectedOriginal(t *testing.T) {
+	prev := decodeCaps
+	decodeCaps = func() (int64, int64) {
+		bytes, _ := prev()
+		return bytes, 1
+	}
+	t.Cleanup(func() { decodeCaps = prev })
+	got, err := preparedPageImage(tinyPNG(t))
+	if err == nil || len(got) != 0 {
+		t.Fatalf("rejected image was kept: %d bytes, %v", len(got), err)
+	}
+}
+
+func TestCaptureStructureRequiresAIUseForAModule(t *testing.T) {
+	models := &stubModels{ready: true, text: `{"people":[]}`}
+	src := contactSource{models: models}
+	ctx := domain.WithAIActor(context.Background(), domain.Principal{ModuleID: "sample", Source: domain.SourceService})
+	if _, err := src.Structure(ctx, "Pat Lee"); err == nil || models.calls != 0 {
+		t.Fatalf("err=%v calls=%d", err, models.calls)
+	}
+	ctx = domain.WithAIActor(context.Background(), domain.Principal{ModuleID: "sample", Source: domain.SourceService, Scopes: []string{"ai:use"}})
+	if _, err := src.Structure(ctx, "Pat Lee"); err != nil || models.calls != 1 {
+		t.Fatalf("allowed err=%v calls=%d", err, models.calls)
+	}
+}
+
+func TestAILogActorRecordsTheRequester(t *testing.T) {
+	user, module := aiLogActor(context.Background())
+	if user != nil || module != "" {
+		t.Fatalf("empty actor %v %q", user, module)
+	}
+	id := domain.ID("018f5b2c-6c3a-7c1e-8c3a-6c3a7c1e8c3a")
+	ctx := domain.WithAIActor(context.Background(), domain.Principal{UserID: id, ModuleID: "sample"})
+	user, module = aiLogActor(ctx)
+	if user != string(id) || module != "sample" {
+		t.Fatalf("actor %v %q", user, module)
+	}
+}
+
 func TestCaptureStructureScreensBeforeTheModel(t *testing.T) {
 	models := &stubModels{ready: true, text: `{"people":[{"given_name":"Pat"}]}`}
 	src := contactSource{models: models}

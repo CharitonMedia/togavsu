@@ -924,7 +924,7 @@ func testHandler(t *testing.T, svc *Service) *Handler {
 				}
 			}
 		}
-		return domain.Principal{UserID: id, Roles: roles, Source: source, Scopes: scopes}, nil
+		return domain.Principal{UserID: id, Roles: roles, Source: source, Scopes: scopes, ModuleID: r.Header.Get("X-Test-Module")}, nil
 	})
 	if err != nil {
 		t.Fatal(err)

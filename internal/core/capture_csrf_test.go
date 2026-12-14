@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -93,5 +94,31 @@ func TestSignedInCaptureReadsMultipartCSRF(t *testing.T) {
 	wrong := post("not-the-session-token")
 	if wrong.Code != http.StatusForbidden || !strings.Contains(wrong.Body.String(), "csrf_required") {
 		t.Fatalf("wrong csrf %d %s", wrong.Code, wrong.Body.String())
+	}
+}
+
+func TestCaptureUploadNameAndToolSchema(t *testing.T) {
+	name, media := captureUploadName([]byte("%PDF-1.4\n"))
+	if name != "upload.pdf" || media != "application/pdf" {
+		t.Fatalf("pdf %s %s", name, media)
+	}
+	name, media = captureUploadName([]byte("BEGIN:VCARD\nFN:Jane\n"))
+	if name != "upload.vcf" || media != "text/vcard" {
+		t.Fatalf("vcard %s %s", name, media)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/contacts/capture", func(http.ResponseWriter, *http.Request) {})
+	app := &App{mux: mux, tools: []tool{{
+		Name: "captureContact", Method: http.MethodPost, Path: "/api/v1/contacts/capture",
+		segs: []string{"api", "v1", "contacts", "capture"},
+	}}}
+	app.tools[0].Transfer.Arguments = []string{"body", "file_base64"}
+	listed := app.listTools()
+	if len(listed) != 1 {
+		t.Fatalf("tools %+v", listed)
+	}
+	raw, _ := json.Marshal(listed[0]["inputSchema"])
+	if !strings.Contains(string(raw), "file_base64") {
+		t.Fatalf("schema %s", raw)
 	}
 }
