@@ -55,6 +55,26 @@ class LawLabTests(unittest.TestCase):
                     self.assertNotEqual(lawlab.status_context(self.current),
                                         lawlab.status_context(lawlab.review_context(changed)))
 
+    def test_publication_rejects_off_schema_review_even_with_a_clean_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            evidence = Path(temp)
+            self.evidence(evidence)
+            result = evidence / "review-result.json"
+            clean = json.loads(result.read_text(encoding="utf-8"))
+            invalid_reports = (
+                dict(clean, extra="unexpected"),
+                dict(clean, findings=[dict(priority="P2", file="test", detail="finding", extra=True)]),
+            )
+            for invalid in invalid_reports:
+                with self.subTest(invalid=invalid):
+                    result.write_text(json.dumps(invalid), encoding="utf-8")
+                    with patch.dict(os.environ, {"PR_NUMBER": "222", "GITHUB_RUN_ID": "32"}):
+                        with patch.object(sys, "argv", ["lawlab", "publish", temp]):
+                            with patch.object(lawlab, "github", return_value=self.pr) as api:
+                                with self.assertRaisesRegex(SystemExit, "trusted review schema"):
+                                    lawlab.main()
+                                api.assert_called_once_with("/pulls/222")
+
     def test_verify_downloads_only_the_trusted_run_and_validates_the_files(self):
         owner = {"login": lawlab.OWNER}
         run = dict(path=lawlab.WORKFLOW_PATH, event="workflow_dispatch", head_branch="main",

@@ -50,12 +50,39 @@ def review_context(pr):
     return dict(**revisions, pr=pr["number"], task_id="unassigned", title=pr["title"], body=pr["body"])
 
 
+def validate_review_shape(value, schema):
+    # The trusted review schema uses this subset of JSON Schema. Refuse additions
+    # to the schema vocabulary until support is explicit here.
+    supported = {"type", "enum", "properties", "required", "additionalProperties", "items"}
+    types = {"object": dict, "array": list, "string": str}
+    kind = schema.get("type")
+    if schema.keys() - supported or kind not in types:
+        raise SystemExit("Unsupported keyword or type in the trusted review schema")
+    if type(value) is not types[kind] or ("enum" in schema and value not in schema["enum"]):
+        raise SystemExit("Review result does not match the trusted review schema")
+    if kind == "object":
+        properties = schema["properties"]
+        if schema["additionalProperties"] is not False:
+            raise SystemExit("Expected a closed object in the trusted review schema")
+        missing = set(schema["required"]) - value.keys()
+        unexpected = value.keys() - properties.keys()
+        if missing or unexpected:
+            raise SystemExit("Review result does not match the trusted review schema")
+        for key in value.keys() & properties.keys():
+            validate_review_shape(value[key], properties[key])
+    elif kind == "array":
+        for item in value:
+            validate_review_shape(item, schema["items"])
+
+
 def validate_evidence(evidence, current):
     context = evidence / "review-context.json"
     if json.loads(context.read_text(encoding="utf-8")) != current:
         raise SystemExit("The pull request changed after the review started")
     result = evidence / "review-result.json"
     report = json.loads(result.read_text(encoding="utf-8"))
+    schema = json.loads(Path("docs/build/review.schema.json").read_text(encoding="utf-8"))
+    validate_review_shape(report, schema)
     if (report.get("reviewed_base"), report.get("reviewed_head"), report.get("task_id")) != (
         current["base"], current["head"], current["task_id"]
     ):

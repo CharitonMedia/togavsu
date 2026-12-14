@@ -10,7 +10,7 @@ Install `lawlab-job-started.sh` as `/opt/togavsu-lawlab-guard/job-started.sh`, o
 
 The guard accepts only fresh owner dispatches whose workflow revision matches current `main`. Start a new dispatch for each review. Update the PR branch from its integration base first so the reviewed patch starts at that exact base. A GitHub-hosted job records the authorized run and marks the reviewed snapshot pending before assigning a runner. The reviewer has read-only GitHub permissions and uses `main` for the trusted review scripts. The GitHub-hosted publish job checks the live PR again and posts the verdict for the reviewed snapshot.
 
-Before merging, the integration lead must verify the artifact from the successful workflow run against the live PR. From the repository root with GitHub CLI signed in, set `PR_NUMBER` to the PR under review and supply the workflow run ID.
+Before relying on the artifact, the integration lead must verify it against the live PR from a clean checkout of the upstream repository's trusted `main` branch. Run the command from that checkout's root so the verifier, its validation script, and its schema all come from `main`. With GitHub CLI signed in, set `PR_NUMBER` to the PR under review and supply the workflow run ID.
 
 ```bash
 PR_NUMBER=222 python3 -I docs/build/runner-guard/lawlab-checkpoint.py verify "$run_id"
@@ -18,7 +18,7 @@ PR_NUMBER=222 python3 -I docs/build/runner-guard/lawlab-checkpoint.py verify "$r
 
 The verifier checks workflow history and the durable admission records for that PR, then compares the evidence with the current PR, including the full base and head SHAs, title, and description. A newer admission supersedes an earlier pass even if the newer run fails before uploading evidence or its Actions run is deleted. If verification fails, dispatch a fresh review before merging.
 
-The verifier supplies review evidence for the integration lead. An integration merge requires a protected merge mechanism that enforces the verified base and head, the PR target, and all applicable CI at the merge itself. Keep the PR open until that mechanism is in place.
+The verifier supplies review evidence for the integration lead. An integration merge requires a protected mechanism that enforces the full reviewed PR context at merge time, including the exact base and head, target branch, title, description, and task assignment. It must also require the latest authorized admission and all applicable CI. Keep the PR open until that mechanism is in place.
 
 ## Render-1
 
