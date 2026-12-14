@@ -811,6 +811,11 @@ func (d *pdfDoc) pageImage(index int) (data []byte, mediaType string, ok bool) {
 		return nil, "", false
 	}
 	w, h := d.int(best.Dict["Width"]), d.int(best.Dict["Height"])
+	// The pixel cap is checked before any raster is allocated. Width and height
+	// come from the PDF and are not trusted.
+	if !pixelsFit(w, h) {
+		return nil, "", false
+	}
 	var img image.Image
 	switch d.resolve(best.Dict["ColorSpace"]) {
 	case pdfName("DeviceRGB"):
@@ -840,6 +845,19 @@ func (d *pdfDoc) pageImage(index int) (data []byte, mediaType string, ok bool) {
 		return nil, "", false
 	}
 	return buf.Bytes(), "image/png", true
+}
+
+// pixelsFit reports whether a raw image of this size is within the decode cap.
+// A product that would overflow is refused.
+func pixelsFit(w, h int) bool {
+	if w <= zero || h <= zero {
+		return false
+	}
+	_, max := decodeCaps()
+	if int64(w) > max {
+		return false
+	}
+	return int64(h) <= max/int64(w)
 }
 
 // pagePDF writes page index as a standalone one-page PDF, for a model that reads PDFs.

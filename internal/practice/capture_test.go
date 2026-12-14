@@ -720,7 +720,7 @@ func TestContactCaptureScriptReplacesDraftAndAcceptsImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`, "captureSeq", "captureFields()", `seq !== captureSeq`, `getData("text/plain")`, `el.name === "ssn_ein"`, `el.value = ""`} {
+	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`, "captureSeq", "captureFields()", `seq !== captureSeq`, `getData("text/plain")`, `el.name === "ssn_ein"`, `el.value = ""`, "box.open = true", "does not save an SSN"} {
 		if !strings.Contains(src, want) {
 			t.Fatalf("script missing %s", want)
 		}
@@ -865,6 +865,67 @@ func TestCaptureEmailDoesNotAttachToADifferentPerson(t *testing.T) {
 	grounded := GroundCapture(raw, source)
 	if len(grounded) != 1 || len(grounded[0].Phones) != 0 {
 		t.Fatalf("phone from the other person in the paragraph was kept: %+v", grounded)
+	}
+}
+
+func TestCaptureVCardKeepsSuiteAndInternationalTel(t *testing.T) {
+	card := "BEGIN:VCARD\nVERSION:3.0\nFN:Jane Public\nN:Public;Jane;;;\nTEL;VALUE=URI:tel:+44-20-7946-0958\nADR;TYPE=WORK:;Apt 4;123 Main St;Kirksville;MO;63501;US\nEND:VCARD\n"
+	got := ParseCapture(card)
+	if len(got) != 1 || got[0].Line2 != "Apt 4" || got[0].Line1 != "123 Main St" {
+		t.Fatalf("address %+v", got)
+	}
+	if len(got[0].Phones) != 1 || got[0].Phones[0].Display != "+442079460958" {
+		t.Fatalf("phone %+v", got)
+	}
+}
+
+func TestCaptureDedupeKeepsDistinctPhones(t *testing.T) {
+	text := "BEGIN:VCARD\nFN:Jane Public\nTEL:(660) 555-0142\nEND:VCARD\nBEGIN:VCARD\nFN:Jane Public\nTEL:(660) 555-0199\nEND:VCARD\n"
+	got := ParseCapture(text)
+	if len(got) != 2 {
+		t.Fatalf("collapsed %+v", got)
+	}
+	same := "BEGIN:VCARD\nFN:Jane Public\nTEL:(660) 555-0142\nEND:VCARD\nBEGIN:VCARD\nFN:Jane Public\nTEL:660-555-0142\nEND:VCARD\n"
+	if n := len(ParseCapture(same)); n != 1 {
+		t.Fatalf("same number kept %d", n)
+	}
+}
+
+func TestCaptureUpdateRefusesMatterAndIdentifier(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	existing, err := f.svc.CreateContactWith(ctx, f.staff, NewContact{
+		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Public"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.ApplyCapture(ctx, f.staff, existing.ID, NewContact{
+		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Public", SSNEIN: "123-45-6789"},
+	}); err == nil {
+		t.Fatal("an identifier was accepted on update")
+	}
+	h := testHandler(t, f.svc)
+	token, _ := csrf(t, f.svc, f.staff, "/practice/contacts/new")
+	form := url.Values{
+		"csrf": {token}, "kind": {"person"}, "source": {"capture"},
+		"idempotency_key": {"create-key"}, "update_idempotency_key": {"upd-extra"},
+		"given_name": {"Jane"}, "family_name": {"Public"},
+		"ssn_ein": {"123-45-6789"}, "matter": {"Sample v. Placeholder"},
+	}
+	req := authReq(http.MethodPost, "/practice/contacts/"+string(existing.ID)+"/from-capture", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), "does not save an SSN") {
+		t.Fatalf("update %d %s", res.Code, res.Body.String())
+	}
+	if strings.Contains(res.Body.String(), `name="ssn_ein"`) || strings.Contains(res.Body.String(), `name="matter"`) {
+		t.Fatal("the update form still offers an identifier or a matter")
+	}
+	if stored, err := f.db.Contact(ctx, existing.ID); err != nil || stored.SSNEINCiphertext != "" {
+		t.Fatalf("identifier stored: %+v %v", stored, err)
 	}
 }
 

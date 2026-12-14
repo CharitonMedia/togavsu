@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"path"
 	"strings"
@@ -424,19 +423,50 @@ func readCaptureWord(ctx context.Context, name string, data []byte, docs DocConv
 			return practice.Dropped{}, domain.Invalid("file", "that document could not be read")
 		}
 	}
+	var carriers []carrier
+	if ext == ".docx" || ext == ".odt" {
+		var cerr error
+		carriers, cerr = zipCarriers(data)
+		if cerr != nil {
+			return practice.Dropped{}, domain.Invalid("file", "that document could not be read")
+		}
+	}
+	injected := len(scanInjection(carriers)) > zero
 	if docs != nil {
 		md, _, _, err := docs.ToMarkdown(ctx, name, data)
 		if err == nil && strings.TrimSpace(md) != "" {
-			return droppedText(md, "word"), nil
+			out := droppedText(md, "word")
+			if injected {
+				out.Injection = true
+			}
+			return out, nil
 		}
 	}
 	if ext == ".docx" || ext == ".odt" {
-		text, err := officeText(data, ext)
-		if err == nil && strings.TrimSpace(text) != "" {
-			return droppedText(text, "word"), nil
+		text := visibleZipText(carriers)
+		if strings.TrimSpace(text) != "" {
+			out := droppedText(text, "word")
+			if injected {
+				out.Injection = true
+			}
+			return out, nil
 		}
 	}
 	return practice.Dropped{}, domain.Invalid("file", "that document could not be read")
+}
+
+// visibleZipText is the document text a reader sees. Hidden runs, comments and
+// properties stay out of it; the carrier screen decides whether they block a model.
+func visibleZipText(cs []carrier) string {
+	var b strings.Builder
+	for _, c := range cs {
+		if c.Hidden || c.Where != "the document text" {
+			continue
+		}
+		b.WriteString(c.Text)
+		b.WriteByte('\n')
+	}
+	return tidyLines(b.String())
 }
 
 // officeWithinLimit refuses a zip whose uncompressed entries pass the decode
@@ -458,63 +488,6 @@ func officeWithinLimit(data []byte) error {
 		}
 	}
 	return nil
-}
-
-func officeText(data []byte, ext string) (string, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return "", err
-	}
-	name := "word/document.xml"
-	if ext == ".odt" {
-		name = "content.xml"
-	}
-	var body []byte
-	for _, f := range zr.File {
-		if f.Name != name {
-			continue
-		}
-		rc, oerr := f.Open()
-		if oerr != nil {
-			return "", oerr
-		}
-		body, err = readCapped(rc)
-		rc.Close()
-		if err != nil {
-			return "", err
-		}
-		break
-	}
-	if len(body) == zero {
-		return "", errors.New("no document text")
-	}
-	return xmlParagraphs(body), nil
-}
-
-func xmlParagraphs(body []byte) string {
-	dec := xml.NewDecoder(bytes.NewReader(body))
-	dec.Strict = false
-	var b, cur strings.Builder
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			break
-		}
-		switch t := tok.(type) {
-		case xml.CharData:
-			cur.WriteString(string(t))
-		case xml.EndElement:
-			if t.Name.Local == "p" {
-				line := strings.TrimSpace(cur.String())
-				cur.Reset()
-				if line != "" {
-					b.WriteString(line)
-					b.WriteByte('\n')
-				}
-			}
-		}
-	}
-	return tidyLines(b.String())
 }
 
 func readCaptureSheet(name string, data []byte) (practice.Dropped, error) {
@@ -547,6 +520,15 @@ func readCaptureSheet(name string, data []byte) (practice.Dropped, error) {
 	}
 	out := droppedText(text, "sheet")
 	out.Note = note
+	if ext == ".xlsx" {
+		cs, cerr := zipCarriers(data)
+		if cerr != nil {
+			return practice.Dropped{}, domain.Invalid("file", "that spreadsheet could not be read")
+		}
+		if len(scanInjection(cs)) > zero {
+			out.Injection = true
+		}
+	}
 	return out, nil
 }
 

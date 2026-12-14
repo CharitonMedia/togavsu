@@ -49,6 +49,7 @@
     <article class="contact-capture-duplicate">
       <p>This may be <a href="/practice/contacts/{{.ID}}">{{.Name}}</a> ({{.Why}}). That contact was not changed.</p>
       {{if .SameKind}}
+      <p>This update saves the contact fields below. It does not attach a matter or save an SSN or EIN.</p>
       <button type="submit" form="contact-form" formaction="/practice/contacts/{{.ID}}/from-capture" name="update_idempotency_key" value="{{.Key}}">Update {{.Name}}</button>
       {{else}}
       <p>This contact is a different kind, so updating it would change that record. It was left unchanged.</p>
@@ -78,7 +79,7 @@
       <label>DBA<input name="also_known_as" value="{{$f.Get "also_known_as"}}"></label>
       <label>Formation state<select name="formation_state"><option value="">Choose</option>{{range $s.States}}<option{{if eq . ($f.Get "formation_state")}} selected{{end}}>{{.}}</option>{{end}}</select></label>
       <label>Formation date<input type="date" name="formation_date" value="{{$f.Get "formation_date"}}"></label>
-      {{if $s.CanSetID}}<label>EIN<input type="password" name="ssn_ein" autocomplete="off" inputmode="numeric" placeholder="12-3456789"></label>{{end}}
+      {{if and $s.CanSetID (not $s.Updating)}}<label>EIN<input type="password" name="ssn_ein" autocomplete="off" inputmode="numeric" placeholder="12-3456789"></label>{{end}}
     </div>
     {{else}}
     <div class="field-grid name-grid">
@@ -92,7 +93,7 @@
       <label>Preferred name<input name="preferred_name" value="{{$f.Get "preferred_name"}}" autocomplete="nickname"></label>
       <label>Aliases<input name="also_known_as" value="{{$f.Get "also_known_as"}}"></label>
       <label>Date of birth<input type="date" name="date_of_birth" value="{{$f.Get "date_of_birth"}}" autocomplete="bday"></label>
-      {{if $s.CanSetID}}<label>SSN<input type="password" name="ssn_ein" autocomplete="off" inputmode="numeric" placeholder="123-45-6789"></label>{{end}}
+      {{if and $s.CanSetID (not $s.Updating)}}<label>SSN<input type="password" name="ssn_ein" autocomplete="off" inputmode="numeric" placeholder="123-45-6789"></label>{{end}}
     </div>
     {{end}}
     {{if $s.Fields}}
@@ -134,7 +135,7 @@
     </div>
   </fieldset>
 
-  {{if $s.MatterChoices}}
+  {{if and $s.MatterChoices (not $s.Updating)}}
   <fieldset id="contact-new-matter">
     <legend><span class="step">4</span> Matter</legend>
     <details class="attach"{{if $f.Get "matter"}} open{{end}}>

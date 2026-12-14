@@ -47,6 +47,8 @@
       if (el.type === "file" || el.type === "button" || el.type === "submit" || el.type === "radio" || el.type === "checkbox") return;
       if (!/^[a-z0-9_-]+$/i.test(el.name)) return;
       el.value = fields[el.name] || "";
+      var box = el.closest("details");
+      if (box && el.value) box.open = true;
     });
   }
 
@@ -64,6 +66,12 @@
   }
 
   function updateContact(dup) {
+    var ssn = field(main, "ssn_ein");
+    var matter = field(main, "matter");
+    if ((ssn && ssn.value.trim()) || (matter && matter.value.trim())) {
+      say("Updating a contact from this review does not save an SSN, an EIN, or a matter attachment. Clear those fields, or create a new contact.");
+      return;
+    }
     var key = field(main, "update_idempotency_key");
     if (!key) {
       key = document.createElement("input");
@@ -128,6 +136,9 @@
       p.appendChild(document.createTextNode(" (" + (dup.why || "a possible match") + "). That contact was not changed."));
       article.appendChild(p);
       if (dup.same_kind) {
+        var limit = document.createElement("p");
+        limit.textContent = "This update saves the contact fields below. It does not attach a matter or save an SSN or EIN.";
+        article.appendChild(limit);
         var button = document.createElement("button");
         button.type = "button";
         button.textContent = "Update " + (dup.name || "this contact");

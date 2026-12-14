@@ -50,6 +50,9 @@ type ContactScreen struct {
 	// posts back to that contact instead of creating a new one.
 	FormAction string
 	FormSubmit string
+	// Updating is an explicit capture update. That form does not offer an SSN,
+	// an EIN, or a matter attachment, because this action does not save them.
+	Updating bool
 }
 
 // Listed reports whether value is one of the choices, so a select can keep a stored
@@ -130,6 +133,7 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 		screen.FormSubmit = "Create organization"
 	}
 	if capture != nil && capture.UpdateAction != "" {
+		screen.Updating = true
 		screen.FormAction = capture.UpdateAction
 		name := capture.UpdateName
 		if name == "" {

@@ -547,34 +547,47 @@ func (h *Handler) applyCapturePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := domain.ID(r.PathValue("contact_id"))
+	if strings.TrimSpace(r.PostForm.Get("ssn_ein")) != "" || strings.TrimSpace(r.PostForm.Get("matter")) != "" {
+		h.refuseCaptureUpdate(w, r, p, id, domain.Invalid("contact", "updating a contact from this review does not save an SSN, an EIN, or a matter attachment. Clear those fields, or create a new contact."))
+		return
+	}
 	row, err := h.Svc.ApplyCapture(r.Context(), p, id, postedContact(r.PostForm))
 	if err != nil {
-		if msg, ok := validationMessage(err); ok {
-			keep := url.Values{}
-			for k, v := range r.PostForm {
-				if k != "ssn_ein" && k != "csrf" {
-					keep[k] = v
-				}
-			}
-			key := strings.TrimSpace(r.PostForm.Get("update_idempotency_key"))
-			if key == "" {
-				key = strings.TrimSpace(r.PostForm.Get("idempotency_key"))
-			}
-			name := "this contact"
-			if shown, gerr := h.Svc.GetContact(r.Context(), p, id); gerr == nil && strings.TrimSpace(shown.FullName) != "" {
-				name = shown.FullName
-			}
-			h.renderNewContact(w, r, p, r.PostForm.Get("kind"), keep, msg, http.StatusUnprocessableEntity, &CaptureView{
-				UpdateAction: "/practice/contacts/" + string(id) + "/from-capture",
-				UpdateName:   name,
-				UpdateKey:    key,
-			})
+		if _, ok := validationMessage(err); ok {
+			h.refuseCaptureUpdate(w, r, p, id, err)
 			return
 		}
 		writeErr(w, err)
 		return
 	}
 	http.Redirect(w, r, "/practice/contacts/"+string(row.ID), http.StatusSeeOther)
+}
+
+func (h *Handler) refuseCaptureUpdate(w http.ResponseWriter, r *http.Request, p domain.Principal, id domain.ID, err error) {
+	msg, ok := validationMessage(err)
+	if !ok {
+		writeErr(w, err)
+		return
+	}
+	keep := url.Values{}
+	for k, v := range r.PostForm {
+		if k != "ssn_ein" && k != "csrf" && k != "matter" && k != "role" {
+			keep[k] = v
+		}
+	}
+	key := strings.TrimSpace(r.PostForm.Get("update_idempotency_key"))
+	if key == "" {
+		key = strings.TrimSpace(r.PostForm.Get("idempotency_key"))
+	}
+	name := "this contact"
+	if shown, gerr := h.Svc.GetContact(r.Context(), p, id); gerr == nil && strings.TrimSpace(shown.FullName) != "" {
+		name = shown.FullName
+	}
+	h.renderNewContact(w, r, p, r.PostForm.Get("kind"), keep, msg, http.StatusUnprocessableEntity, &CaptureView{
+		UpdateAction: "/practice/contacts/" + string(id) + "/from-capture",
+		UpdateName:   name,
+		UpdateKey:    key,
+	})
 }
 
 // captureContactJSON is POST /api/v1/contacts/capture. It returns candidates and

@@ -254,6 +254,9 @@ func dedupeCandidates(in []CaptureCandidate) []CaptureCandidate {
 		dup := false
 		for i, prev := range out {
 			if prev.Kind == c.Kind && strings.EqualFold(prev.Label, c.Label) && strings.EqualFold(prev.Email, c.Email) {
+				if strings.TrimSpace(prev.Email) == "" && (!sameCapturePhones(prev, c) || !sameCaptureAddress(prev, c)) {
+					continue
+				}
 				if scoreCandidate(c) > scoreCandidate(prev) {
 					out[i] = c
 				}
@@ -266,6 +269,33 @@ func dedupeCandidates(in []CaptureCandidate) []CaptureCandidate {
 		}
 	}
 	return out
+}
+
+func sameCapturePhones(a, b CaptureCandidate) bool {
+	if len(a.Phones) != len(b.Phones) {
+		return false
+	}
+	used := make([]bool, len(b.Phones))
+	for _, p := range a.Phones {
+		found := false
+		for i, q := range b.Phones {
+			if used[i] || digitsOnly(p.Display) != digitsOnly(q.Display) {
+				continue
+			}
+			used[i] = true
+			found = true
+			break
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func sameCaptureAddress(a, b CaptureCandidate) bool {
+	eq := func(x, y string) bool { return strings.EqualFold(strings.TrimSpace(x), strings.TrimSpace(y)) }
+	return eq(a.Line1, b.Line1) && eq(a.Line2, b.Line2) && eq(a.City, b.City) && eq(a.Region, b.Region) && eq(a.PostalCode, b.PostalCode)
 }
 
 func scoreCandidate(c CaptureCandidate) int {
@@ -1065,7 +1095,7 @@ func parseOneCard(body string) (person, org CaptureCandidate, ok bool) {
 				}
 			}
 		case "TEL":
-			if e164, err := NormalizePhone(value); err == nil {
+			if e164, err := NormalizePhone(vcardTel(value)); err == nil {
 				person.Phones = append(person.Phones, CapturePhone{Display: PhoneDisplay(e164), Label: vcardPhoneLabel(params)})
 			}
 		case "URL":
@@ -1082,7 +1112,7 @@ func parseOneCard(body string) (person, org CaptureCandidate, ok bool) {
 				}
 				return ""
 			}
-			person.Line1, person.City = get(k2), get(k3)
+			person.Line1, person.Line2, person.City = get(k2), get(k1), get(k3)
 			person.Region, person.PostalCode = stateCode(get(k4)), get(k5)
 			if person.Region == "" {
 				person.Region = strings.TrimSpace(get(k4))
@@ -1110,6 +1140,14 @@ func parseOneCard(body string) (person, org CaptureCandidate, ok bool) {
 		org = CaptureCandidate{Kind: KindOrganization, Organization: person.Organization, EntityType: person.EntityType, Website: person.Website}
 	}
 	return person, org, true
+}
+
+func vcardTel(value string) string {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(strings.ToLower(value), "tel:") {
+		value = strings.TrimSpace(value[len("tel:"):])
+	}
+	return value
 }
 
 func splitCard(line string) (key, value string) {
@@ -1755,6 +1793,9 @@ func (s *Service) ApplyCapture(ctx context.Context, p domain.Principal, id domai
 	}
 	if in.Contact.Kind != "" && prev.Kind != "" && in.Contact.Kind != prev.Kind {
 		return domain.Contact{}, domain.Invalid("kind", "this contact is a "+prev.Kind+" and the review is a "+in.Contact.Kind+". It was not changed.")
+	}
+	if strings.TrimSpace(in.Contact.SSNEIN) != "" || !in.MatterID.IsZero() {
+		return domain.Contact{}, domain.Invalid("contact", "updating a contact from this review does not save an SSN, an EIN, or a matter attachment. Clear those fields, or create a new contact.")
 	}
 	next := overlayContact(prev, in.Contact)
 	row := prev
