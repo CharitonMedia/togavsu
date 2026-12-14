@@ -28,22 +28,17 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-      - name: Prepare the admission statement
-        env:
-          PR_NUMBER: ${{ inputs.pr }}
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I docs/build/runner-guard/lawlab-checkpoint.py prepare-admission
-      - name: Attest the admission statement
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: lawlab-admission.json
-          create-storage-record: false
       - name: Record the authorized dispatch before assigning a review runner
         id: admit
         env:
           PR_NUMBER: ${{ inputs.pr }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -I docs/build/runner-guard/lawlab-checkpoint.py admit
+      - name: Attest the recorded admission
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/lawlab-admission.json
+          create-storage-record: false
   review:
     needs: admit
     runs-on:

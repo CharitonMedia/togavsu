@@ -102,7 +102,7 @@ class LawLabTests(unittest.TestCase):
 
         def download(command, **kwargs):
             if command[0] == "gh":
-                self.assertEqual(command[:-1], ["gh", "run", "download", "32", "--repo", lawlab.REPO,
+                self.assertEqual(command[:-1], ["gh", "run", "download", "32", "--repo", f"github.com/{lawlab.REPO}",
                                                "--name", "lawlab-checkpoint-1", "--dir"])
                 self.evidence(Path(command[-1]))
                 return subprocess.CompletedProcess(command, 0)
@@ -148,7 +148,7 @@ class LawLabTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "outputs"
             env = {"PR_NUMBER": "222", "GITHUB_RUN_ID": "32", "GITHUB_RUN_NUMBER": "5",
-                   "GITHUB_OUTPUT": str(output)}
+                   "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": temp}
             with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "admit"]):
                 with patch.object(lawlab, "github", side_effect=[self.pr, {}, {}]) as api:
                     lawlab.main()
@@ -165,12 +165,30 @@ class LawLabTests(unittest.TestCase):
                 self.assertEqual(record["context"], lawlab.status_context(self.current))
                 self.assertEqual(record["state"], "pending")
                 self.assertEqual(output.read_text().strip(), "snapshot=" + lawlab.status_context(self.current))
+                self.assertEqual((Path(temp) / "lawlab-admission.json").read_bytes(),
+                                 lawlab.admission_statement(222, 32, 5))
             env["LAWLAB_SNAPSHOT"] = lawlab.status_context(self.current)
             updated = dict(self.pr, title="Edited after admission")
             with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "prepare"]):
                 with patch.object(lawlab, "github", return_value=updated):
                     with self.assertRaisesRegex(SystemExit, "changed after LawLab admission"):
                         lawlab.main()
+
+    def test_admission_failure_keeps_journal_record_without_releasing_a_statement(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "outputs"
+            env = {"PR_NUMBER": "222", "GITHUB_RUN_ID": "33", "GITHUB_RUN_NUMBER": "6",
+                   "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": temp}
+            failure = RuntimeError("Could not publish pending head status")
+            with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "admit"]):
+                with patch.object(lawlab, "github", side_effect=[self.pr, {}, failure]) as api:
+                    with self.assertRaisesRegex(RuntimeError, "pending head status"):
+                        lawlab.main()
+            endpoint, record = api.call_args_list[1].args
+            self.assertEqual(endpoint, f"/statuses/{lawlab.ADMISSION_ANCHOR}")
+            self.assertEqual(record["description"], "Authorized LawLab dispatch 6")
+            self.assertFalse((Path(temp) / "lawlab-admission.json").exists())
+            self.assertFalse(output.exists())
 
     def test_admission_writes_no_status_for_ineligible_prs(self):
         ineligible = {
@@ -308,6 +326,7 @@ class LawLabTests(unittest.TestCase):
         self.assertIn("format('lawlab-rejected-{0}-{1}', github.run_id, github.run_attempt)", integration)
         self.assertIn("needs: admit", integration)
         self.assertIn("group: togavsu-lawlab-review", integration)
+        self.assertLess(integration.index("lawlab-checkpoint.py admit"), integration.index("uses: actions/attest@"))
 
 
 class LawLabAttestationTests(unittest.TestCase):

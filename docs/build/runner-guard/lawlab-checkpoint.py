@@ -151,7 +151,7 @@ def verify_run(run_id, current):
         raise SystemExit("Expected a successful, fresh owner dispatch of the LawLab workflow on main")
     with tempfile.TemporaryDirectory() as temp:
         subprocess.run(
-            ["gh", "run", "download", str(run_id), "--repo", REPO,
+            ["gh", "run", "download", str(run_id), "--repo", f"github.com/{REPO}",
              "--name", "lawlab-checkpoint-1", "--dir", temp],
             check=True,
         )
@@ -269,10 +269,6 @@ def main():
     current = review_context(github(f"/pulls/{number}"))
     if current["pr"] != int(number):
         raise SystemExit("Unexpected PR number")
-    if operation == "prepare-admission":
-        Path("lawlab-admission.json").write_bytes(admission_statement(
-            current["pr"], int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_NUMBER"])))
-        return
     if operation == "admit":
         snapshot = status_context(current)
         run_id = int(os.environ["GITHUB_RUN_ID"])
@@ -291,6 +287,8 @@ def main():
             "description": "Awaiting the latest LawLab review",
             "target_url": target_url,
         })
+        subject = Path(os.environ["RUNNER_TEMP"]) / "lawlab-admission.json"
+        subject.write_bytes(admission_statement(current["pr"], run_id, run_number))
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             output.write(f"snapshot={snapshot}\n")
         return
