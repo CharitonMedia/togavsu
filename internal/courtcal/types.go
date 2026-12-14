@@ -1,6 +1,7 @@
 package courtcal
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -24,18 +25,21 @@ const (
 
 // Proposal is one proposed calendar row still tied to the source that produced it.
 type Proposal struct {
-	ID               domain.ID
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	FileID           domain.ID
-	VersionID        domain.ID
-	RenditionID      domain.ID
-	MatterID         domain.ID
-	Fingerprint      string
-	Kind             string
-	Title            string
-	Date             string
-	Time             string
+	ID          domain.ID
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	FileID      domain.ID
+	VersionID   domain.ID
+	RenditionID domain.ID
+	MatterID    domain.ID
+	Fingerprint string
+	Kind        string
+	Title       string
+	Date        string
+	Time        string
+	// TimeFrom is the file that supplied Time when that file is not the primary file.
+	// A later read hides the time when the caller cannot read TimeFrom.
+	TimeFrom         domain.ID
 	EndTime          string
 	DueOn            string
 	Location         string
@@ -53,6 +57,11 @@ type Proposal struct {
 	DecidedBy        domain.ID
 	DecidedAt        time.Time
 	Sources          []SourceRef
+}
+
+// Seen is the revision a reviewer must send back, as Unix microseconds.
+func (p Proposal) Seen() string {
+	return strconv.FormatInt(domain.UnixMicroUTC(p.UpdatedAt), 10)
 }
 
 // SourceRef is one file version a proposal was seen in.
@@ -96,6 +105,8 @@ type Job struct {
 	LastError   string
 	LeaseOwner  string
 	LeaseUntil  time.Time
+	// ClaimToken is the worker's claim. Finish and requeue must present it.
+	ClaimToken string
 }
 
 // Source is the document text bound to one committed version.
@@ -140,6 +151,9 @@ type Edits struct {
 	TargetEventID       *domain.ID `json:"target_event_id"`
 	ConfirmSource       bool       `json:"confirm_source"`
 	ConfirmCalendarText bool       `json:"confirm_calendar_text"`
+	// SeenUpdatedAt is the proposal revision the reviewer was looking at, as Unix
+	// microseconds. Approval refuses a revision it does not name.
+	SeenUpdatedAt *string `json:"seen_updated_at"`
 }
 
 // ListFilter selects proposals. Unresolved limits the queue to rows still waiting.

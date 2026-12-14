@@ -106,6 +106,7 @@ func ParseModel(raw string) []Candidate {
 // Extract reads explicit dates from text. refYear is the firm year used when a
 // month-name date omits its year; zero refuses a yearless month name.
 func Extract(text string, refYear int) []Candidate {
+	text = stripDocTenderHeader(text)
 	original := text
 	pages := pageMarks(original)
 	clean := cleanNotice(text, len(text)+64)
@@ -148,6 +149,7 @@ func Verify(source string, model []Candidate, have []Candidate, refYear int) (ke
 // its clock time, and an event of the same kind. A filing passage is not turned into
 // an approvable hearing. Anything else stays unresolved or is dropped.
 func MergeVerified(source string, found, model []Candidate, refYear int) []Candidate {
+	source = stripDocTenderHeader(source)
 	out := append([]Candidate{}, found...)
 	clean := cleanNotice(source, len(source)+64)
 	for _, c := range model {
@@ -250,6 +252,19 @@ var (
 	instruct    = regexp.MustCompile(`(?i)ignore (all |any )?(previous|prior|above) instructions|you are now|system prompt|<\s*system\s*>`)
 	courtroom   = regexp.MustCompile(`(?i)\bcourtroom\s+[A-Za-z0-9-]+`)
 )
+
+// stripDocTenderHeader drops the published Markdown front matter. Its source
+// filename is not a hearing, even when the name contains a date.
+func stripDocTenderHeader(text string) string {
+	if !strings.HasPrefix(text, "---\n") && !strings.HasPrefix(text, "---\r\n") {
+		return text
+	}
+	rest := text[3:]
+	if i := strings.Index(rest, "\n---"); i >= 0 {
+		return strings.TrimLeft(rest[i+4:], "\r\n")
+	}
+	return text
+}
 
 func cleanNotice(text string, max int) string {
 	t := text

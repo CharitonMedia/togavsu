@@ -134,6 +134,8 @@ type Published struct {
 	VersionID   domain.ID
 	RenditionID domain.ID
 	MatterID    domain.ID
+	// Category is Doc Tender's classification for this publication, such as court_notice.
+	Category string
 }
 
 // Service is Doc Tender.

@@ -11,8 +11,10 @@ import (
 type Store interface {
 	Enqueue(ctx context.Context, j Job) (bool, error)
 	Claim(ctx context.Context, owner string, now time.Time, lease time.Duration) (Job, bool, error)
-	Requeue(ctx context.Context, id domain.ID, status, errText string, next time.Time) error
-	Finish(ctx context.Context, id domain.ID) error
+	// Requeue and Finish act only on the claim named by owner and token. A different
+	// claim, including one taken after a new rendition, is left alone.
+	Requeue(ctx context.Context, id domain.ID, owner, token, status, errText string, next time.Time) error
+	Finish(ctx context.Context, id domain.ID, owner, token string) error
 	JobByVersion(ctx context.Context, file, version domain.ID) (Job, bool, error)
 
 	Insert(ctx context.Context, p Proposal) (Proposal, bool, error)

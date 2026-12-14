@@ -102,7 +102,7 @@ func TestPostgresEnqueueConflictKeepsTheTransaction(t *testing.T) {
 	if _, err := store.Enqueue(ctx, Job{ID: domain.ID("job-run-2"), FileID: running, VersionID: ver2, RenditionID: domain.ID("rend-late")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Finish(ctx, domain.ID("job-run")); err != nil {
+	if err := store.Finish(ctx, domain.ID("job-run"), "worker", "old-claim"); err != nil {
 		t.Fatal(err)
 	}
 	got, found, err = store.JobByVersion(ctx, running, ver2)

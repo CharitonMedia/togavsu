@@ -27,7 +27,7 @@
     <tbody>
     {{range .Rows}}
       <tr>
-        <td><input type="checkbox" name="id" value="{{.ID}}" aria-label="Select {{.Title}}"></td>
+        <td><input type="checkbox" name="id" value="{{.ID}}" aria-label="Select {{.Title}}"><input type="hidden" name="seen_{{.ID}}" value="{{.Seen}}"></td>
         <td>{{.Date}}{{if .Time}} {{.Time}}{{end}}</td>
         <td>{{.Title}}{{if .Resolution}} <span class="muted">({{.Resolution}})</span>{{end}}{{if .Conflict}} <span class="muted">Overlaps {{.Conflict}}</span>{{end}}</td>
         <td>{{.Status}}</td>

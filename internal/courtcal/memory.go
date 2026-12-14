@@ -73,6 +73,7 @@ func adoptJob(have *Job, in Job, now time.Time) {
 	have.LastError = ""
 	have.LeaseOwner = ""
 	have.LeaseUntil = time.Time{}
+	have.ClaimToken = ""
 }
 
 func (m *Memory) Claim(_ context.Context, owner string, now time.Time, lease time.Duration) (Job, bool, error) {
@@ -88,41 +89,52 @@ func (m *Memory) Claim(_ context.Context, owner string, now time.Time, lease tim
 			j.Attempts++
 			j.LeaseOwner = owner
 			j.LeaseUntil = now.Add(lease)
+			j.ClaimToken = string(m.nextID())
 			return *j, true, nil
 		}
 	}
 	return Job{}, false, nil
 }
 
-func (m *Memory) Requeue(_ context.Context, id domain.ID, status, errText string, next time.Time) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for i := range m.jobs {
-		if m.jobs[i].ID == id {
-			m.jobs[i].Status = status
-			m.jobs[i].LastError = errText
-			m.jobs[i].NextAt = next
-			m.jobs[i].LeaseOwner = ""
-			m.jobs[i].LeaseUntil = time.Time{}
-			return nil
-		}
-	}
-	return domain.NotFound("court calendar job")
+func (m *Memory) holds(j Job, owner, token string) bool {
+	return j.LeaseOwner == owner && owner != "" && j.ClaimToken == token && token != ""
 }
 
-func (m *Memory) Finish(_ context.Context, id domain.ID) error {
+func (m *Memory) Requeue(_ context.Context, id domain.ID, owner, token, status, errText string, next time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.jobs {
 		if m.jobs[i].ID != id {
 			continue
 		}
-		if m.jobs[i].Status != jobRunning {
+		if !m.holds(m.jobs[i], owner, token) {
+			return nil
+		}
+		m.jobs[i].Status = status
+		m.jobs[i].LastError = errText
+		m.jobs[i].NextAt = next
+		m.jobs[i].LeaseOwner = ""
+		m.jobs[i].LeaseUntil = time.Time{}
+		m.jobs[i].ClaimToken = ""
+		return nil
+	}
+	return domain.NotFound("court calendar job")
+}
+
+func (m *Memory) Finish(_ context.Context, id domain.ID, owner, token string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.jobs {
+		if m.jobs[i].ID != id {
+			continue
+		}
+		if m.jobs[i].Status != jobRunning || !m.holds(m.jobs[i], owner, token) {
 			return nil
 		}
 		m.jobs[i].Status = jobDone
 		m.jobs[i].LeaseOwner = ""
 		m.jobs[i].LeaseUntil = time.Time{}
+		m.jobs[i].ClaimToken = ""
 		return nil
 	}
 	return domain.NotFound("court calendar job")

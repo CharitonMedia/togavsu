@@ -13,6 +13,12 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
+func seen(row Proposal, ed Edits) Edits {
+	s := row.Seen()
+	ed.SeenUpdatedAt = &s
+	return ed
+}
+
 func tid(n uint64) domain.ID {
 	id, err := domain.ComposeV7(1_767_000_000_000, 3, n+9)
 	if err != nil {
@@ -262,7 +268,7 @@ func TestIngestAcceptDeclineAndDefer(t *testing.T) {
 	if err != nil || len(queue) < 2 {
 		t.Fatalf("queue after notice read: %v %+v", err, queue)
 	}
-	deferred, err := l.svc.Defer(l.ctx, l.attorney, hearing.ID)
+	deferred, err := l.svc.Defer(l.ctx, l.attorney, hearing.ID, seen(hearing, Edits{}))
 	if err != nil || deferred.Status != StatusDeferred {
 		t.Fatalf("defer: %v %+v", err, deferred)
 	}
@@ -272,7 +278,7 @@ func TestIngestAcceptDeclineAndDefer(t *testing.T) {
 	if got, _ := l.svc.Queue(l.ctx, l.staff, ListFilter{}); len(got) != 0 {
 		t.Fatal("staff saw a document they cannot read")
 	}
-	accepted, err := l.svc.Accept(l.ctx, l.attorney, hearing.ID, Edits{})
+	accepted, err := l.svc.Accept(l.ctx, l.attorney, hearing.ID, seen(deferred, Edits{}))
 	if err != nil || accepted.Status != StatusAccepted || accepted.ResultEventID.IsZero() {
 		t.Fatalf("accept: %v %+v", err, accepted)
 	}
@@ -283,7 +289,7 @@ func TestIngestAcceptDeclineAndDefer(t *testing.T) {
 	if err != nil || again.ResultEventID != accepted.ResultEventID || l.cal.creates != 1 {
 		t.Fatalf("second accept created another event: %v creates=%d", err, l.cal.creates)
 	}
-	declined, err := l.svc.Decline(l.ctx, l.attorney, deadline.ID)
+	declined, err := l.svc.Decline(l.ctx, l.attorney, deadline.ID, seen(deadline, Edits{}))
 	if err != nil || declined.Status != StatusDeclined {
 		t.Fatalf("decline: %v %+v", err, declined)
 	}
@@ -401,7 +407,7 @@ func TestUnmatchedClosedRelativeAndInvalid(t *testing.T) {
 		t.Fatal("accepted onto a closed matter")
 	}
 	l.svc.d.Matter = func(context.Context, domain.ID) (string, domain.ID, error) { return "open", l.attorney.UserID, nil }
-	ok, err := l.svc.Accept(l.ctx, l.attorney, hearing.ID, Edits{MatterID: &matter})
+	ok, err := l.svc.Accept(l.ctx, l.attorney, hearing.ID, seen(hearing, Edits{MatterID: &matter}))
 	if err != nil || ok.Status != StatusAccepted {
 		t.Fatalf("accept after choosing a matter: %v %+v", err, ok)
 	}
@@ -438,7 +444,7 @@ func TestRescheduleAndCancelNeedApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accepted, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, Edits{})
+	accepted, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, seen(rows[0], Edits{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +468,7 @@ func TestRescheduleAndCancelNeedApproval(t *testing.T) {
 	if l.cal.events[0].Start().In(l.svc.d.Zone()).Format("2006-01-02") == "2026-04-02" {
 		t.Fatal("reschedule changed the event before approval")
 	}
-	done, err := l.svc.Accept(l.ctx, l.attorney, moved.ID, Edits{})
+	done, err := l.svc.Accept(l.ctx, l.attorney, moved.ID, seen(moved, Edits{}))
 	if err != nil || done.Status != StatusAccepted {
 		t.Fatalf("approve reschedule: %v %+v", err, done)
 	}
@@ -480,7 +486,7 @@ func TestRescheduleAndCancelNeedApproval(t *testing.T) {
 	if len(l.cal.events) != 1 {
 		t.Fatal("cancellation removed the event before approval")
 	}
-	if _, err := l.svc.Accept(l.ctx, l.attorney, off[0].ID, Edits{}); err != nil {
+	if _, err := l.svc.Accept(l.ctx, l.attorney, off[0].ID, seen(off[0], Edits{})); err != nil {
 		t.Fatal(err)
 	}
 	if len(l.cal.events) != 0 {
@@ -507,7 +513,7 @@ func TestAmbiguousCancel(t *testing.T) {
 		t.Fatal("accepted an ambiguous cancellation")
 	}
 	target := l.cal.events[0].ID
-	if _, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, Edits{TargetEventID: &target}); err != nil {
+	if _, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, seen(rows[0], Edits{TargetEventID: &target})); err != nil {
 		t.Fatal(err)
 	}
 	if len(l.cal.events) != 1 || l.cal.events[0].ID == target {
@@ -529,7 +535,7 @@ func TestConcurrentAcceptAndRestart(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, Edits{})
+			_, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, seen(rows[0], Edits{}))
 			errs <- err
 		}()
 	}
@@ -654,7 +660,7 @@ func TestAcceptUsesCalendarRemindersAndAudit(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("ingest: %v %+v", err, rows)
 	}
-	got, err := svc.Accept(ctx, admin, rows[0].ID, Edits{})
+	got, err := svc.Accept(ctx, admin, rows[0].ID, seen(rows[0], Edits{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +679,7 @@ func TestAcceptUsesCalendarRemindersAndAudit(t *testing.T) {
 	if err != nil || len(hearing) != 1 {
 		t.Fatal(err, hearing)
 	}
-	accepted, err := svc.Accept(ctx, admin, hearing[0].ID, Edits{})
+	accepted, err := svc.Accept(ctx, admin, hearing[0].ID, seen(hearing[0], Edits{}))
 	if err != nil {
 		t.Fatal(err)
 	}

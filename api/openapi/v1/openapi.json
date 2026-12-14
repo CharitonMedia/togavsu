@@ -42526,12 +42526,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "events_on": "commit",
+          "event_exemption": "Records the decline on the proposal and its decision ledger. It writes no calendar row and emits no activity-stream event.",
           "events_on_failure": "none"
         },
-        "x-togavsu-events": [
-          "court_calendar.declined"
-        ],
+        "x-togavsu-events": [],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -42673,12 +42671,10 @@
           "client": "deny",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "events_on": "commit",
+          "event_exemption": "Leaves the proposal in the review queue. It writes no calendar row and emits no activity-stream event.",
           "events_on_failure": "none"
         },
-        "x-togavsu-events": [
-          "court_calendar.deferred"
-        ],
+        "x-togavsu-events": [],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -42890,6 +42886,13 @@
                       "accept",
                       "decline"
                     ]
+                  },
+                  "seen_updated_at": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "Map of proposal id to the seen_updated_at revision the reviewer opened."
                   }
                 }
               }
@@ -109307,12 +109310,6 @@
     "deadline.updated": [
       "deadlines:read"
     ],
-    "court_calendar.declined": [
-      "calendar:read"
-    ],
-    "court_calendar.deferred": [
-      "calendar:read"
-    ],
     "calendar_event.linked": [
       "calendar:read"
     ],
@@ -112721,8 +112718,6 @@
     "core.*",
     "county.created",
     "county.updated",
-    "court_calendar.declined",
-    "court_calendar.deferred",
     "court_profile.created",
     "court_profile.updated",
     "court_profile.verified",

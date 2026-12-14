@@ -584,7 +584,7 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 				matter = match.Keep
 			}
 			if err := s.d.OnPublished(ctx, Published{
-				FileID: w.file.ID, VersionID: w.version.ID, RenditionID: rendition.ID, MatterID: matter,
+				FileID: w.file.ID, VersionID: w.version.ID, RenditionID: rendition.ID, MatterID: matter, Category: resultCat,
 			}); err != nil {
 				return err
 			}

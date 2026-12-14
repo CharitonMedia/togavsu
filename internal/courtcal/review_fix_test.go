@@ -84,7 +84,7 @@ func TestNewVersionUpdatesTheReviewableSource(t *testing.T) {
 	if got.VersionID != next.VersionID {
 		t.Fatalf("review still cites %s", got.VersionID)
 	}
-	if _, err := l.svc.Accept(l.ctx, l.attorney, got.ID, Edits{}); err != nil {
+	if _, err := l.svc.Accept(l.ctx, l.attorney, got.ID, seen(got, Edits{})); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -99,7 +99,7 @@ func TestAttorneyOnlyCalendarTextStaysGeneric(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatal(err, rows)
 	}
-	accepted, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, Edits{})
+	accepted, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, seen(rows[0], Edits{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestRunOnceKeepsAttorneyOnly(t *testing.T) {
 	if len(rows) != 1 || !rows[0].AttorneyOnly {
 		t.Fatalf("automatic proposal: %+v", rows)
 	}
-	accepted, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, Edits{})
+	accepted, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, seen(rows[0], Edits{}))
 	if err != nil || accepted.ResultEventID.IsZero() {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestRenditionDuringARunIsNotMarkedDone(t *testing.T) {
 	if _, err := l.svc.Enqueue(l.ctx, Job{FileID: file, VersionID: version, RenditionID: rendition}); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.store.Finish(l.ctx, job.ID); err != nil {
+	if err := l.store.Finish(l.ctx, job.ID, job.LeaseOwner, job.ClaimToken); err != nil {
 		t.Fatal(err)
 	}
 	got, found, err := l.store.JobByVersion(l.ctx, file, version)
@@ -306,10 +306,10 @@ func TestDeclineDoesNotEraseAnAcceptedEvent(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatal(err, rows)
 	}
-	if _, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, Edits{}); err != nil {
+	if _, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, seen(rows[0], Edits{})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.svc.Decline(l.ctx, l.attorney, rows[0].ID); err == nil || len(l.cal.events) != 1 {
+	if _, err := l.svc.Decline(l.ctx, l.attorney, rows[0].ID, Edits{}); err == nil || len(l.cal.events) != 1 {
 		t.Fatalf("decline removed the event: %v %d", err, len(l.cal.events))
 	}
 }
@@ -322,7 +322,7 @@ func TestRescheduleTargetMustMatchTheOriginalSetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accepted, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, Edits{})
+	accepted, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, seen(rows[0], Edits{}))
 	if err != nil {
 		t.Fatal(err)
 	}

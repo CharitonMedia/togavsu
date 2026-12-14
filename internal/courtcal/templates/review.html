@@ -14,6 +14,7 @@
   {{if .Row.Resolution}}<p class="notice" role="status">This needs a decision before it can go on the calendar ({{.Row.Resolution}}).</p>{{end}}
   <form method="post" action="/calendar/court-proposals/{{.Row.ID}}">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="seen_updated_at" value="{{.Row.Seen}}">
     <label>Title <input name="title" value="{{.Row.Title}}" required></label>
     <label>Kind
       <select name="kind">

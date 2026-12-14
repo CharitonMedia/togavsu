@@ -37,7 +37,7 @@ func TestReviewPageAcceptsAndDeclines(t *testing.T) {
 	if !strings.Contains(page, "Open the cited version") || !strings.Contains(page, "Open the Markdown copy") || !strings.Contains(page, "Supporting passage") || !strings.Contains(page, "Review later") || !strings.Contains(page, "9:00 AM") {
 		t.Fatalf("review popup: %.500s", page)
 	}
-	postForm(t, srv, "/calendar/court-proposals/"+id, url.Values{"action": {"accept"}, "title": {"Hearing"}, "kind": {KindHearing}, "date": {"2026-03-03"}, "time": {"9:00 AM"}, "csrf": {"tok"}})
+	postForm(t, srv, "/calendar/court-proposals/"+id, url.Values{"action": {"accept"}, "title": {"Hearing"}, "kind": {KindHearing}, "date": {"2026-03-03"}, "time": {"9:00 AM"}, "csrf": {"tok"}, "seen_updated_at": {hiddenValue(page, "seen_updated_at")}})
 	if l.cal.creates != 1 {
 		t.Fatalf("accept from the page created %d events", l.cal.creates)
 	}
@@ -51,7 +51,7 @@ func TestReviewPageAcceptsAndDeclines(t *testing.T) {
 			deadline = row
 		}
 	}
-	postForm(t, srv, "/calendar/court-proposals/"+string(deadline.ID), url.Values{"action": {"decline"}, "csrf": {"tok"}})
+	postForm(t, srv, "/calendar/court-proposals/"+string(deadline.ID), url.Values{"action": {"decline"}, "csrf": {"tok"}, "seen_updated_at": {deadline.Seen()}})
 	if len(l.cal.deadlines) != 0 {
 		t.Fatal("declining from the page wrote a deadline")
 	}
@@ -144,7 +144,7 @@ func TestJSONEditsUseSnakeCase(t *testing.T) {
 	}
 	srv := httptest.NewServer(h.Routes())
 	defer srv.Close()
-	body := `{"confirm_calendar_text":true,"title":"Status conference","matter_id":"` + string(tid(8)) + `"}`
+	body := `{"confirm_calendar_text":true,"title":"Status conference","matter_id":"` + string(tid(8)) + `","seen_updated_at":"` + rows[0].Seen() + `"}`
 	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/calendar/court-proposals/"+string(rows[0].ID)+"/accept", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -223,6 +223,20 @@ func readAll(t *testing.T, res *http.Response) string {
 		t.Fatalf("status %d: %s", res.StatusCode, b)
 	}
 	return string(b)
+}
+
+func hiddenValue(page, name string) string {
+	mark := `name="` + name + `" value="`
+	i := strings.Index(page, mark)
+	if i < 0 {
+		return ""
+	}
+	rest := page[i+len(mark):]
+	j := strings.Index(rest, `"`)
+	if j < 0 {
+		return ""
+	}
+	return rest[:j]
 }
 
 func proposalID(t *testing.T, body, date string) string {

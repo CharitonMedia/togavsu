@@ -102,6 +102,13 @@ func TestModelDatesMustAppear(t *testing.T) {
 	}
 }
 
+func TestFilenameHeaderIsNotAHearing(t *testing.T) {
+	text := "---\nsource: hearing-on-2026-01-05.pdf\nsource_version: 1\nsource_sha256: abc\n---\n\nPlease find the enclosed invoice.\n"
+	if got := Extract(text, 2026); len(got) != 0 {
+		t.Fatalf("filename became a hearing: %+v", got)
+	}
+}
+
 func TestPretrialDueIsADeadline(t *testing.T) {
 	got := Extract("Pretrial motions are due on April 15, 2027.", 2027)
 	if len(got) != 1 || got[0].Kind != KindDeadline || got[0].Date != "2027-04-15" {

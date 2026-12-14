@@ -3250,8 +3250,8 @@ def _court_calendar(api: Contract) -> None:
     accept_events = ["calendar_event.created", "calendar_event.updated", "calendar_event.deleted", "deadline.created", "deadline.updated"]
     for action, operation_id, summary, scopes, events in (
         ("accept", "acceptCourtCalendarProposal", "Accept a court date proposal", ["calendar:write", "deadlines:write"], accept_events),
-        ("decline", "declineCourtCalendarProposal", "Decline a court date proposal", ["calendar:write"], ["court_calendar.declined"]),
-        ("defer", "deferCourtCalendarProposal", "Defer a court date proposal", ["calendar:write"], ["court_calendar.deferred"]),
+        ("decline", "declineCourtCalendarProposal", "Decline a court date proposal", ["calendar:write"], None),
+        ("defer", "deferCourtCalendarProposal", "Defer a court date proposal", ["calendar:write"], None),
     ):
         api.add(
             "post",
@@ -3272,7 +3272,7 @@ def _court_calendar(api: Contract) -> None:
         summary="Accept or decline several court date proposals",
         description="Each id is decided on its own. One failure does not undo the others. Uncertain cancellation targets are refused rather than applied to the wrong event. Accepting a deadline needs deadlines:write as well as calendar:write.",
         scopes=["calendar:write", "deadlines:write"],
-        body_schema={"type": "object", "additionalProperties": False, "required": ["ids", "action"], "properties": {"ids": {"type": "array", "items": {"type": "string"}}, "action": {"type": "string", "enum": ["accept", "decline"]}}},
+        body_schema={"type": "object", "additionalProperties": False, "required": ["ids", "action"], "properties": {"ids": {"type": "array", "items": {"type": "string"}}, "action": {"type": "string", "enum": ["accept", "decline"]}, "seen_updated_at": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Map of proposal id to the seen_updated_at revision the reviewer opened."}}},
         response_schema={"type": "object", "additionalProperties": True},
         events=accept_events,
         **common,

@@ -149,18 +149,26 @@ func courtIntSetting(ctx context.Context, reg *settings.Registry, key string) (i
 
 func enqueueCourtNotice(ctx context.Context, fsvc *files.Service, court *courtcal.Service, pub doctender.Published) error {
 	var b strings.Builder
+	unreadable := false
 	if f, err := fsvc.Get(ctx, systemPrincipal(), pub.FileID); err == nil {
 		b.WriteString(f.Name)
 		b.WriteByte('\n')
 	}
 	if !pub.RenditionID.IsZero() {
-		if dl, err := fsvc.OpenRendition(ctx, systemPrincipal(), pub.FileID, pub.RenditionID, true); err == nil {
-			buf, _ := io.ReadAll(io.LimitReader(dl.Body, 8192))
+		dl, err := fsvc.OpenRendition(ctx, systemPrincipal(), pub.FileID, pub.RenditionID, true)
+		if err != nil {
+			unreadable = true
+		} else {
+			buf, rerr := io.ReadAll(io.LimitReader(dl.Body, 8192))
 			dl.Close()
-			b.Write(buf)
+			if rerr != nil {
+				unreadable = true
+			} else {
+				b.Write(buf)
+			}
 		}
 	}
-	if !courtcal.LooksLikeNotice(b.String()) {
+	if !courtcal.ShouldQueuePublication(pub.Category, b.String(), unreadable) {
 		return nil
 	}
 	_, err := court.Enqueue(ctx, courtcal.Job{

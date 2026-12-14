@@ -270,9 +270,9 @@ func (h *Handler) apply(r *http.Request, p domain.Principal, id domain.ID) (Prop
 	case "accept":
 		return h.Svc.Accept(r.Context(), p, id, editsFrom(r))
 	case "decline":
-		return h.Svc.Decline(r.Context(), p, id)
+		return h.Svc.Decline(r.Context(), p, id, editsFrom(r))
 	case "defer":
-		return h.Svc.Defer(r.Context(), p, id)
+		return h.Svc.Defer(r.Context(), p, id, editsFrom(r))
 	default:
 		return Proposal{}, domain.Invalid("action", "action must be accept, decline, or defer")
 	}
@@ -286,7 +286,15 @@ func editsFrom(r *http.Request) Edits {
 		Title: &title, Kind: &kind, Date: &date, Time: &clock, EndTime: &end, Location: &loc, DueOn: &due,
 		MatterID: &matter, TargetEventID: &target, ConfirmSource: r.FormValue("confirm_source") == "on",
 		ConfirmCalendarText: r.FormValue("confirm_calendar_text") == "on",
+		SeenUpdatedAt:       formSeen(r.FormValue("seen_updated_at")),
 	}
+}
+
+func formSeen(raw string) *string {
+	if raw == "" {
+		return nil
+	}
+	return &raw
 }
 
 func (h *Handler) bulk(w http.ResponseWriter, r *http.Request) {
@@ -300,10 +308,12 @@ func (h *Handler) bulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var ids []domain.ID
+	seen := map[domain.ID]string{}
 	for _, id := range r.Form["id"] {
 		ids = append(ids, domain.ID(id))
+		seen[domain.ID(id)] = r.FormValue("seen_" + id)
 	}
-	if _, _, err := h.Svc.Bulk(r.Context(), p, ids, r.FormValue("action")); err != nil {
+	if _, _, err := h.Svc.Bulk(r.Context(), p, ids, r.FormValue("action"), seen); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -460,7 +470,7 @@ func (h *Handler) decideJSON(action string) http.HandlerFunc {
 			return
 		}
 		var ed Edits
-		if action == "accept" && r.ContentLength != 0 {
+		if r.ContentLength != 0 {
 			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&ed); err != nil && !errors.Is(err, io.EOF) {
 				writeErr(w, domain.Invalid("body", "the request was not valid JSON"))
 				return
@@ -472,9 +482,9 @@ func (h *Handler) decideJSON(action string) http.HandlerFunc {
 		case "accept":
 			row, err = h.Svc.Accept(r.Context(), p, id, ed)
 		case "decline":
-			row, err = h.Svc.Decline(r.Context(), p, id)
+			row, err = h.Svc.Decline(r.Context(), p, id, ed)
 		case "defer":
-			row, err = h.Svc.Defer(r.Context(), p, id)
+			row, err = h.Svc.Defer(r.Context(), p, id, ed)
 		default:
 			writeErr(w, domain.Invalid("action", "action must be accept, decline, or defer"))
 			return
@@ -494,14 +504,15 @@ func (h *Handler) bulkJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		IDs    []domain.ID `json:"ids"`
-		Action string      `json:"action"`
+		IDs    []domain.ID          `json:"ids"`
+		Action string               `json:"action"`
+		Seen   map[domain.ID]string `json:"seen_updated_at"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
 		writeErr(w, domain.Invalid("body", "the request was not valid JSON"))
 		return
 	}
-	done, failed, err := h.Svc.Bulk(r.Context(), p, body.IDs, body.Action)
+	done, failed, err := h.Svc.Bulk(r.Context(), p, body.IDs, body.Action, body.Seen)
 	if err != nil {
 		writeErr(w, err)
 		return

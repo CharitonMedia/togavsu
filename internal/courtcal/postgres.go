@@ -58,6 +58,11 @@ ON CONFLICT (file_id, version_id) DO UPDATE SET
       OR (EXCLUDED.matter_id <> '' AND EXCLUDED.matter_id <> court_calendar_jobs.matter_id)
     THEN ''
     ELSE court_calendar_jobs.lease_owner END,
+  claim_token = CASE
+    WHEN (EXCLUDED.rendition_id <> '' AND EXCLUDED.rendition_id <> court_calendar_jobs.rendition_id)
+      OR (EXCLUDED.matter_id <> '' AND EXCLUDED.matter_id <> court_calendar_jobs.matter_id)
+    THEN ''
+    ELSE court_calendar_jobs.claim_token END,
   lease_until = CASE
     WHEN (EXCLUDED.rendition_id <> '' AND EXCLUDED.rendition_id <> court_calendar_jobs.rendition_id)
       OR (EXCLUDED.matter_id <> '' AND EXCLUDED.matter_id <> court_calendar_jobs.matter_id)
@@ -80,14 +85,18 @@ func (p *Postgres) Claim(ctx context.Context, owner string, now time.Time, lease
 	at := domain.UnixMicroUTC(now)
 	until := domain.UnixMicroUTC(now.Add(lease))
 	var id string
-	err := p.q(ctx).QueryRowContext(ctx, `UPDATE court_calendar_jobs SET status = $1, lease_owner = $2, lease_until = $3, updated_at = $4, attempts = attempts + 1
+	token, err := domain.NewID()
+	if err != nil {
+		return Job{}, false, err
+	}
+	err = p.q(ctx).QueryRowContext(ctx, `UPDATE court_calendar_jobs SET status = $1, lease_owner = $2, lease_until = $3, claim_token = $4, updated_at = $5, attempts = attempts + 1
 WHERE id = (
   SELECT id FROM court_calendar_jobs
-  WHERE next_at <= $4 AND ((status = $5) OR (status = $1 AND lease_until < $4))
+  WHERE next_at <= $5 AND ((status = $6) OR (status = $1 AND lease_until < $5))
   ORDER BY next_at, created_at, id
   LIMIT 1
   FOR UPDATE SKIP LOCKED
-) RETURNING id`, jobRunning, owner, until, at, jobQueued).Scan(&id)
+) RETURNING id`, jobRunning, owner, until, string(token), at, jobQueued).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, false, nil
 	}
@@ -102,9 +111,9 @@ func (p *Postgres) job(ctx context.Context, id domain.ID) (Job, error) {
 	var j Job
 	var created, next, lease int64
 	var file, version, rendition, matter string
-	err := p.q(ctx).QueryRowContext(ctx, `SELECT id, created_at, file_id, version_id, rendition_id, matter_id, status, attempts, next_at, last_error, lease_owner, lease_until
+	err := p.q(ctx).QueryRowContext(ctx, `SELECT id, created_at, file_id, version_id, rendition_id, matter_id, status, attempts, next_at, last_error, lease_owner, lease_until, claim_token
 FROM court_calendar_jobs WHERE id = $1`, string(id)).Scan(
-		&j.ID, &created, &file, &version, &rendition, &matter, &j.Status, &j.Attempts, &next, &j.LastError, &j.LeaseOwner, &lease)
+		&j.ID, &created, &file, &version, &rendition, &matter, &j.Status, &j.Attempts, &next, &j.LastError, &j.LeaseOwner, &lease, &j.ClaimToken)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, domain.NotFound("court calendar job")
 	}
@@ -118,19 +127,21 @@ FROM court_calendar_jobs WHERE id = $1`, string(id)).Scan(
 	return j, nil
 }
 
-func (p *Postgres) Requeue(ctx context.Context, id domain.ID, status, errText string, next time.Time) error {
+func (p *Postgres) Requeue(ctx context.Context, id domain.ID, owner, token, status, errText string, next time.Time) error {
 	at := domain.UnixMicroUTC(time.Now().UTC())
-	_, err := p.q(ctx).ExecContext(ctx, `UPDATE court_calendar_jobs SET status = $2, last_error = $3, next_at = $4, updated_at = $5, lease_owner = '', lease_until = 0 WHERE id = $1`,
-		string(id), status, errText, domain.UnixMicroUTC(next), at)
+	_, err := p.q(ctx).ExecContext(ctx, `UPDATE court_calendar_jobs SET status = $2, last_error = $3, next_at = $4, updated_at = $5, lease_owner = '', lease_until = 0, claim_token = ''
+WHERE id = $1 AND lease_owner = $6 AND claim_token = $7 AND claim_token <> ''`,
+		string(id), status, errText, domain.UnixMicroUTC(next), at, owner, token)
 	return err
 }
 
-func (p *Postgres) Finish(ctx context.Context, id domain.ID) error {
+func (p *Postgres) Finish(ctx context.Context, id domain.ID, owner, token string) error {
 	at := domain.UnixMicroUTC(time.Now().UTC())
-	// A rendition that arrived after the claim requeues the job. Finish must not
-	// mark that job done, or the published Markdown is never read.
-	_, err := p.q(ctx).ExecContext(ctx, `UPDATE court_calendar_jobs SET status = $2, last_error = '', updated_at = $3, lease_owner = '', lease_until = 0 WHERE id = $1 AND status = $4`,
-		string(id), jobDone, at, jobRunning)
+	// Only this claim may finish the job. A newer rendition clears the token, and
+	// a later claim has its own, so the old worker updates nothing.
+	_, err := p.q(ctx).ExecContext(ctx, `UPDATE court_calendar_jobs SET status = $2, last_error = '', updated_at = $3, lease_owner = '', lease_until = 0, claim_token = ''
+WHERE id = $1 AND status = $4 AND lease_owner = $5 AND claim_token = $6 AND claim_token <> ''`,
+		string(id), jobDone, at, jobRunning, owner, token)
 	return err
 }
 
@@ -155,12 +166,12 @@ func (p *Postgres) Insert(ctx context.Context, prop Proposal) (Proposal, bool, e
 	_, err := p.q(ctx).ExecContext(ctx, `INSERT INTO court_calendar_proposals (
 id, created_at, updated_at, file_id, version_id, rendition_id, matter_id, fingerprint, kind, title,
 date_on, time_at, end_time, due_on, location, page_label, excerpt, anchor_text, status, resolution, conflict,
-attorney_only, calculated, target_event_id, result_event_id, result_deadline_id, decided_by, decided_at)
-VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+attorney_only, calculated, target_event_id, result_event_id, result_deadline_id, decided_by, decided_at, time_file_id)
+VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
 		string(prop.ID), now, string(prop.FileID), string(prop.VersionID), string(prop.RenditionID), string(prop.MatterID), prop.Fingerprint,
 		prop.Kind, prop.Title, prop.Date, prop.Time, prop.EndTime, prop.DueOn, prop.Location, prop.Page, prop.Excerpt, prop.Anchor,
 		prop.Status, prop.Resolution, prop.Conflict, bit(prop.AttorneyOnly), bit(prop.Calculated), string(prop.TargetEventID),
-		string(prop.ResultEventID), string(prop.ResultDeadlineID), string(prop.DecidedBy), domain.UnixMicroUTC(prop.DecidedAt))
+		string(prop.ResultEventID), string(prop.ResultDeadlineID), string(prop.DecidedBy), domain.UnixMicroUTC(prop.DecidedAt), string(prop.TimeFrom))
 	if unique(err) {
 		have, err := p.byFingerprint(ctx, prop.Fingerprint)
 		return have, false, err
@@ -223,7 +234,7 @@ func (p *Postgres) sources(ctx context.Context, id domain.ID) ([]SourceRef, erro
 
 const propCols = `id, created_at, updated_at, file_id, version_id, rendition_id, matter_id, fingerprint, kind, title,
 date_on, time_at, end_time, due_on, location, page_label, excerpt, anchor_text, status, resolution, conflict,
-attorney_only, calculated, target_event_id, result_event_id, result_deadline_id, decided_by, decided_at`
+attorney_only, calculated, target_event_id, result_event_id, result_deadline_id, decided_by, decided_at, time_file_id`
 
 func (p *Postgres) scanOne(ctx context.Context, query string, args ...any) (Proposal, error) {
 	rows, err := p.q(ctx).QueryContext(ctx, query, args...)
@@ -245,11 +256,11 @@ type scanner interface{ Scan(...any) error }
 func scanProp(rows scanner) (Proposal, error) {
 	var prop Proposal
 	var created, updated, decided int64
-	var file, version, rendition, matter, target, resultE, resultD, decidedBy string
+	var file, version, rendition, matter, target, resultE, resultD, decidedBy, timeFrom string
 	var attorney, calculated int
 	err := rows.Scan(&prop.ID, &created, &updated, &file, &version, &rendition, &matter, &prop.Fingerprint, &prop.Kind, &prop.Title,
 		&prop.Date, &prop.Time, &prop.EndTime, &prop.DueOn, &prop.Location, &prop.Page, &prop.Excerpt, &prop.Anchor, &prop.Status, &prop.Resolution,
-		&prop.Conflict, &attorney, &calculated, &target, &resultE, &resultD, &decidedBy, &decided)
+		&prop.Conflict, &attorney, &calculated, &target, &resultE, &resultD, &decidedBy, &decided, &timeFrom)
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -257,6 +268,7 @@ func scanProp(rows scanner) (Proposal, error) {
 	prop.UpdatedAt = domain.FromUnixMicro(updated)
 	prop.DecidedAt = domain.FromUnixMicro(decided)
 	prop.FileID, prop.VersionID, prop.RenditionID, prop.MatterID = domain.ID(file), domain.ID(version), domain.ID(rendition), domain.ID(matter)
+	prop.TimeFrom = domain.ID(timeFrom)
 	prop.TargetEventID, prop.ResultEventID, prop.ResultDeadlineID, prop.DecidedBy = domain.ID(target), domain.ID(resultE), domain.ID(resultD), domain.ID(decidedBy)
 	prop.AttorneyOnly, prop.Calculated = attorney == 1, calculated == 1
 	return prop, nil
@@ -331,11 +343,11 @@ func (p *Postgres) Update(ctx context.Context, id domain.ID, fn func(context.Con
 		_, err = p.q(ctx).ExecContext(ctx, `UPDATE court_calendar_proposals SET updated_at=$2, matter_id=$3, fingerprint=$4, kind=$5, title=$6,
 date_on=$7, time_at=$8, end_time=$9, due_on=$10, location=$11, page_label=$12, excerpt=$13, anchor_text=$14, status=$15, resolution=$16,
 conflict=$17, attorney_only=$18, calculated=$19, target_event_id=$20, result_event_id=$21, result_deadline_id=$22, decided_by=$23, decided_at=$24,
-version_id=$25, rendition_id=$26
+version_id=$25, rendition_id=$26, time_file_id=$27
 WHERE id=$1`, string(id), now, string(next.MatterID), next.Fingerprint, next.Kind, next.Title, next.Date, next.Time, next.EndTime, next.DueOn,
 			next.Location, next.Page, next.Excerpt, next.Anchor, next.Status, next.Resolution, next.Conflict, bit(next.AttorneyOnly), bit(next.Calculated),
 			string(next.TargetEventID), string(next.ResultEventID), string(next.ResultDeadlineID), string(next.DecidedBy), domain.UnixMicroUTC(next.DecidedAt),
-			string(next.VersionID), string(next.RenditionID))
+			string(next.VersionID), string(next.RenditionID), string(next.TimeFrom))
 		if err != nil {
 			return err
 		}
