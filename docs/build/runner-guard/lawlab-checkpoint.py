@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from itertools import count
 from pathlib import Path
 from urllib.error import HTTPError
@@ -195,7 +196,7 @@ def verdict_context(request):
     return f"LawLab Codex checkpoint/request {request}"
 
 
-def require_admission(run_id, request):
+def owner_binding(request):
     context = admission_context(request)
     endpoint = f"/commits/{ADMISSION_ANCHOR}/statuses"
     first_binding = None
@@ -206,7 +207,18 @@ def require_admission(run_id, request):
                 if first_binding is None or status["id"] < first_binding["id"]:
                     first_binding = status
         if len(statuses) < 100:
+            return first_binding
+
+
+def require_admission(run_id, request, *, wait_for_binding=False):
+    # An owner dispatch can start before the CLI receives its ID and records the binding.
+    attempts = 7 if wait_for_binding else 1
+    for attempt in range(attempts):
+        first_binding = owner_binding(request)
+        if first_binding is not None:
             break
+        if attempt + 1 < attempts:
+            time.sleep(5)
     if (first_binding is None or first_binding["state"] != "pending"
             or first_binding["description"] != "Owner-authorized LawLab run"
             or first_binding.get("target_url") != run_url(run_id)):
@@ -244,7 +256,9 @@ def main():
         request = os.environ["LAWLAB_REQUEST"]
         if latest_request(current) != request:
             raise SystemExit("This dispatch does not match the latest durable owner request")
-        require_admission(int(os.environ["GITHUB_RUN_ID"]), request)
+        require_admission(int(os.environ["GITHUB_RUN_ID"]), request, wait_for_binding=True)
+        if latest_request(current) != request:
+            raise SystemExit("A newer owner request supersedes this dispatch")
         snapshot = status_context(current)
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             output.write(f"snapshot={snapshot}\n")

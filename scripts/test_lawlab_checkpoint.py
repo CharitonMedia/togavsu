@@ -132,14 +132,18 @@ class LawLabTests(unittest.TestCase):
                    "GITHUB_OUTPUT": str(output)}
             for records in ([], [dict(self.admission, creator={"login": "github-actions[bot]"})]):
                 with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "admit"]):
-                    with patch.object(lawlab, "github", side_effect=[self.pr, records]):
+                    with patch.object(lawlab, "github", side_effect=[self.pr, *([records] * 7)]), \
+                            patch.object(lawlab.time, "sleep") as pause:
                         with self.assertRaisesRegex(SystemExit, "no matching owner authorization"):
                             lawlab.main()
+                        self.assertEqual(pause.call_count, 6)
                     self.assertFalse(output.exists())
             with patch.dict(os.environ, env), patch.object(sys, "argv", ["lawlab", "admit"]):
-                with patch.object(lawlab, "github", side_effect=[self.pr, [self.admission]]) as api:
+                with patch.object(lawlab, "github", side_effect=[self.pr, [], [self.admission]]) as api, \
+                        patch.object(lawlab.time, "sleep") as pause:
                     lawlab.main()
-                self.assertEqual(api.call_count, 2)
+                pause.assert_called_once_with(5)
+                self.assertEqual(api.call_count, 3)
                 self.assertEqual(output.read_text().strip(), "snapshot=" + lawlab.status_context(self.current))
             env["LAWLAB_SNAPSHOT"] = lawlab.status_context(self.current)
             updated = dict(self.pr, title="Edited after admission")
