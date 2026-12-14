@@ -2360,6 +2360,12 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("completed",self.record)
         self.assertIn("outside main",self.record["halted"])
 
+    def test_pr_head_other_than_the_credited_head_waits(self):
+        snapshot = dict(self.remote.agent(self.record), validated_head="f" * 40)
+        self.assertFalse(self.controller.process(SPEC, self.record, snapshot, BASE))
+        self.assertIn("not the head credited", self.record["waiting"])
+        self.assertFalse(any(c[1].endswith("/merge") for c in self.remote.calls))
+
     def test_tag_lane_behind_main_asks_cursor_to_merge_instead_of_updating_the_branch(self):
         self.remote.behind = 1
         self.controller.tag_lane = lambda record: True
@@ -3942,6 +3948,20 @@ class TagLaneTests(unittest.TestCase):
         # Cursor edits its acknowledgement into the run's summary.
         ack.update(body=text + ("\n\nRequest ID: " + (rid or self.rid()) if rid is not False else ""), updated_at=at)
 
+    def seen_ack(self):
+        # Cursor's acknowledgement, observed by a tick before Cursor edits it into a finish.
+        ack = self.remote.bot("Taking a look!")
+        self.remote.agent(self.record)
+        return ack
+
+    def test_finish_without_the_id_never_seen_as_an_acknowledgement_is_not_re_requested(self):
+        self.launch()
+        self.finish(self.remote.bot("Taking a look!"), "Done.", rid=False)  # Edited before any tick saw it.
+        comments = len(self.remote.comments)
+        self.remote.agent(self.record)
+        self.assertEqual(len(self.remote.comments), comments)  # Could be any Cursor comment: no guess.
+        self.assertNotIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
+
     def finished_run(self):
         # The first tag answered, its commit pushed and its summary up: published.
         self.launch()
@@ -4128,14 +4148,14 @@ class TagLaneTests(unittest.TestCase):
 
     def test_summary_without_the_id_gets_one_re_request_then_stops(self):
         self.launch()
-        self.finish(self.remote.bot("Taking a look!"), "Done.", rid=False)
+        self.finish(self.seen_ack(), "Done.", rid=False)
         self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")  # Never credited without the ID.
         rerequest = self.remote.comments[-1]
         self.assertTrue(rerequest["body"].startswith("@cursor Request ID: " + self.rid()))
         self.assertIn("<!-- togavsu-lane-rerequest: " + self.rid() + " -->", rerequest["body"])
         self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
         self.assertEqual(len([c for c in self.remote.comments if "rerequest" in c["body"]]), 1)  # Asked once.
-        self.finish(self.remote.bot("Taking a look!"), "Done again.", rid=False)
+        self.finish(self.seen_ack(), "Done again.", rid=False)
         with self.assertRaises(build_controller.ObservationError) as held:
             self.remote.agent(self.record)
         self.assertIn("without request ID", str(held.exception))
@@ -4143,7 +4163,7 @@ class TagLaneTests(unittest.TestCase):
     def test_re_requested_summary_with_the_id_finishes_the_run(self):
         self.launch()
         self.remote.push("Add one\n\nRequest ID: " + self.rid())
-        self.finish(self.remote.bot("Taking a look!"), "Done.", rid=False)
+        self.finish(self.seen_ack(), "Done.", rid=False)
         self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
         self.finish(self.remote.bot("Taking a look!"), "Done, it was this request's work.")
         self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
@@ -4186,7 +4206,7 @@ class TagLaneTests(unittest.TestCase):
 
     def test_unanswered_re_request_stops_for_the_operator(self):
         self.launch()
-        self.finish(self.remote.bot("Taking a look!"), "Done.", rid=False)
+        self.finish(self.seen_ack(), "Done.", rid=False)
         self.remote.agent(self.record)
         registry = self.remote.load()
         registry[LANE_AGENT]["runs"][0]["rerequested"]["time"] = "2026-12-13T00:00:00+00:00"
@@ -4319,7 +4339,7 @@ class TagLaneTests(unittest.TestCase):
 
     def test_generic_reply_does_not_answer_a_re_request(self):
         self.launch()
-        self.finish(self.remote.bot("Taking a look!"), "Done.", rid=False)
+        self.finish(self.seen_ack(), "Done.", rid=False)
         self.remote.agent(self.record)
         self.remote.bot("Bugbot review summary with no request ID.")
         registry = self.remote.load()
@@ -4369,6 +4389,21 @@ class TagLaneTests(unittest.TestCase):
         self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
         self.assertEqual(len(reads), 1)
         self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][-1]["base"], before)
+
+    def test_edited_bugbot_comment_does_not_trigger_a_re_request(self):
+        self.launch()
+        self.remote.bot("Taking a look!")
+        self.remote.agent(self.record)
+        self.remote.bot("Bugbot review summary with no request ID.", edited=True)
+        comments = len(self.remote.comments)
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertEqual(len(self.remote.comments), comments)
+        self.assertNotIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
+
+    def test_finished_snapshot_names_the_head_its_request_id_check_covered(self):
+        self.finished_run()
+        snapshot = self.remote.agent(self.record)
+        self.assertEqual(snapshot["validated_head"], self.remote.load()[LANE_AGENT]["runs"][0]["published"]["head"])
 
     def tag_controller(self):
         plan = {"worker_backend": "cursor-tag", "max_implementation_agents": 4, "tasks": [
@@ -4803,6 +4838,24 @@ class LanePackageScanTests(unittest.TestCase):
         tested = self.git("rev-parse", "HEAD")
         (self.repo / "docs" / "build" / "reports").mkdir(parents=True)
         self.commit("docs/build/reports/one.json", '{"tested": "' + tested + '"}\n')
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test evidence no longer matches", result.stderr)
+
+    def test_body_line_the_guard_removes_still_withholds_when_it_names_a_rewritten_commit(self):
+        self.commit("redact_test.go", "package x\nvar fake = \"" + self.FAKE + "\"\n")
+        tested = self.git("rev-parse", "HEAD")
+        (self.runner / "lane-out").mkdir()
+        (self.runner / "lane-out" / "pr-body.md").write_text("Tests pass on " + tested + " with " + self.FAKE + ".\n")
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test evidence no longer matches", result.stderr)
+
+    def test_report_line_the_guard_removes_still_withholds_when_it_names_a_rewritten_commit(self):
+        self.commit("redact_test.go", "package x\nvar fake = \"" + self.FAKE + "\"\n")
+        tested = self.git("rev-parse", "HEAD")
+        (self.repo / "docs" / "build" / "reports").mkdir(parents=True)
+        self.commit("docs/build/reports/one.json", '{"tested": "' + tested + '", "token": "' + self.FAKE + '"}\n')
         result = self.package()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("test evidence no longer matches", result.stderr)

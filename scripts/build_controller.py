@@ -1111,12 +1111,14 @@ class ActionsRemote(Remote):
         if entry.get("published"):
             # Seen finished and published: a confirmed end. Comments edited or deleted later never reopen it, but a
             # later push no request ID check has seen stops the lane before its head is reviewed or tagged again.
-            pushed = self.tag_unvalidated(agent, entry)
+            head = self.branch_head(agent["branch"])
+            pushed = self.tag_unvalidated(agent, entry, head)
             if pushed:
                 self.tag_stop(agent, entry, "Commit " + pushed[0]["sha"][:12] + " was pushed to lane branch "
                               + agent["branch"] + " after its run was published")
             return {"status": "FINISHED", "run_id": entry["id"], "git": {"branches": [branch]},
-                    "updated_at": entry["published"].get("time"), "created_at": entry["dispatched_at"]}
+                    "updated_at": entry["published"].get("time"), "created_at": entry["dispatched_at"],
+                    "validated_head": head}
         comments = self.tag_comments(agent["pr"]) if agent.get("pr") else []
         rid, clock = entry["id"], dt.datetime.now(dt.timezone.utc)
         changed = self.tag_own(comments, entry, "comment_id", "<!-- togavsu-lane-run: " + rid + " -->")
@@ -1150,9 +1152,9 @@ class ActionsRemote(Remote):
         if changed:
             self.store(registry)
         done = [c for c in fresh if ids(c) == {rid} and TAG_WORKING not in body(c)]  # One ID, and it is this run's.
-        # A finish is Cursor's acknowledgement edited past "Taking a look"; one seen only after its edit counts too.
-        edited = lambda c: c in window and c.get("updated_at") != c.get("created_at")
-        bare = [c for c in fresh if (c["id"] in acks or edited(c)) and TAG_WORKING not in body(c) and not ids(c)]
+        # A finish is Cursor's acknowledgement edited past "Taking a look". Only an acknowledgement the controller
+        # saw is this run's: any other edited Cursor comment, such as a Bugbot summary, may be anyone's.
+        bare = [c for c in fresh if c["id"] in acks and TAG_WORKING not in body(c) and not ids(c)]
         posted = entry.get("comment_id") or entry.get("tag_posted")
         late = (parse_time(entry["dispatched_at"]) or clock) < clock - LANE_DISPATCH_GRACE
         if done:
@@ -1222,8 +1224,11 @@ class ActionsRemote(Remote):
                                  "{pullRequest{isDraft}}}", {"id": pull["node_id"]})
                 entry["published"] = {"head": head, "time": now()}
             self.store(registry)
-        return {"status": status, "run_id": entry["id"], "git": {"branches": [branch]},
-                "updated_at": updated, "created_at": entry["dispatched_at"]}
+        snapshot = {"status": status, "run_id": entry["id"], "git": {"branches": [branch]},
+                    "updated_at": updated, "created_at": entry["dispatched_at"]}
+        if entry.get("published"):
+            snapshot["validated_head"] = entry["published"]["head"]  # The head every request ID check covered.
+        return snapshot
 
 
 def protection_enforces_checkpoints(protection):
@@ -1756,6 +1761,11 @@ class Controller:
             self.halt(task, record, "Unexpected PR repository or target branch")
             return False
         head, number = pr["head"]["sha"], pr["number"]
+        credited = (snapshot or {}).get("validated_head")
+        if credited and credited != head:
+            # A tag lane's head is reviewed and merged only as the head its request ID check covered.
+            record["waiting"] = "PR head " + head[:12] + " is not the head credited to its Cursor request"
+            return False
         if record.get("last_submission", {}).get("head") != head:
             if record.get("last_submission"):
                 self.reset_fixed_problems(task, record, FIXED_PROBLEMS, "new PR head")
