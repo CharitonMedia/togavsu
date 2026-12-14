@@ -39,34 +39,29 @@ def assignment(task_id="release"):
     return found[0]
 
 
+def configured_acceptance():
+    with open(os.path.join(ROOT, "docs", "release", "acceptance-evidence.json")) as f:
+        return json.load(f)
+
+
 def configured_gates():
     """Release gates that docs/release/acceptance-evidence.json requires of a full run."""
-    with open(os.path.join(ROOT, "docs", "release", "acceptance-evidence.json")) as f:
-        return list(json.load(f)["release_gates"])
+    return list(configured_acceptance()["release_gates"])
 
 
-def release_tag_from_run(run):
-    if "release_tag" in run:
-        return run["release_tag"]
-
-    # The published alpha records its verified tag in the signature check output.
-    signature = run["checks"].get("release-signature", {})
-    tail = signature.get("tail", [])
-    if signature.get("status") != "pass" or type(signature.get("exit_code")) is not int or signature["exit_code"] != 0 or not tail:
-        return None
-    verified = re.fullmatch(
-        r"release (v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?): all 18 images and 15 packages verify "
-        r"on the core and module releases; the supervisor ships the release key; the install zip is complete",
-        tail[-1],
-    )
-    if not verified:
-        return None
-    tag = verified[1]
-    revision = subprocess.run(
-        ["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"],
+def certification_tag_matches(tag, revision):
+    if not isinstance(tag, str) or not tag:
+        return False
+    tagged = subprocess.run(
+        ["git", "rev-parse", "--verify", "--end-of-options", f"refs/tags/{tag}^{{commit}}"],
         cwd=ROOT, capture_output=True, text=True,
     )
-    return tag if revision.returncode == 0 and revision.stdout.strip() == run["tested_revision"] else None
+    if tagged.returncode or tagged.stdout.strip() != revision:
+        return False
+    return subprocess.run(
+        ["git", "cat-file", "-e", f"{revision}:scripts/ci/run-tagged-acceptance.sh"],
+        cwd=ROOT, capture_output=True,
+    ).returncode == 0
 
 
 def desktop_platform_results(phase_dir, tag, revision):
@@ -158,6 +153,21 @@ def simplification_audit_passed(phase_dir, tag, revision, check):
     return {item["phase"] for item in phases} == set(range(1, 8))
 
 
+def updater_evidence_passed(run):
+    approved = configured_acceptance()
+    updater = approved["criteria"]["AC-016"]
+    if updater.get("gaps") or not updater["checks"]:
+        return False
+    tagged = run["criteria"].get("AC-016", {})
+    if not set(updater["checks"]) <= set(tagged.get("checks", [])):
+        return False
+    for check_id in updater["checks"]:
+        check = run["checks"].get(check_id, {})
+        if not check_passed(check) or check.get("command") != approved["checks"][check_id]["command"]:
+            return False
+    return True
+
+
 def require_certification_evidence(report, run, phase_dir):
     checks = run["checks"]
     guide = checks.get("go-ui", {})
@@ -165,7 +175,9 @@ def require_certification_evidence(report, run, phase_dir):
     audit_passed = simplification_audit_passed(
         phase_dir, report["release_tag"], report["tested_revision"], checks.get("debt-audit", {}),
     )
+    updater_passed = "AC-016" not in report["passed_acceptance_ids"] or updater_evidence_passed(run)
     required = (
+        ("AC-016", updater_passed, "missing approved tagged updater evidence for AC-016 rollback cases"),
         ("AC-032", guide_passed, "tagged guide coverage, help links and tutorial tests did not pass"),
         ("AC-034", audit_passed, "missing tagged whole-repository audit, phase reports or verified debt count"),
     )
@@ -241,12 +253,17 @@ def build(task, phase_dir):
     }
     if full:
         gates = main_run.get("release_gates", {})
-        report["release_tag"] = release_tag_from_run(main_run)
+        report["release_tag"] = main_run.get("release_tag")
         report["release_gates"] = gates
         missing = sorted(set(configured_gates()) - set(gates))
         if missing:
             report["missing_release_gates"] = missing
         if task["id"] == "release-certification":
+            report["certification_tag_matches"] = certification_tag_matches(
+                report["release_tag"], report["tested_revision"],
+            )
+            if not report["certification_tag_matches"]:
+                report["status"] = "pending"
             require_certification_evidence(report, main_run, phase_dir)
             report["desktop_platform_evidence"] = desktop_platform_results(
                 phase_dir, report["release_tag"], report["tested_revision"],
@@ -261,7 +278,8 @@ def build(task, phase_dir):
 def add_extra(report, extra):
     if not isinstance(extra, dict):
         raise SystemExit("supplemental report fields must be a JSON object")
-    reserved = set(report) | {"release_tag", "release_gates", "missing_release_gates", "desktop_platform_evidence"}
+    reserved = set(report) | {"release_tag", "release_gates", "missing_release_gates", "desktop_platform_evidence",
+                              "certification_tag_matches"}
     collisions = sorted(reserved & set(extra))
     if collisions:
         raise SystemExit("supplemental fields cannot replace computed evidence: " + ", ".join(collisions))

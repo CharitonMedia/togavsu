@@ -484,12 +484,27 @@ class FinalReleaseReport(unittest.TestCase):
             "acceptance_ids": ["AC-001", "AC-013", "AC-018", "AC-032", "AC-034"],
             "phase_acceptance": {"full-acceptance": ["AC-001", "AC-013", "AC-018", "AC-032", "AC-034"], "desktop-install": ["AC-001"],
                                  "signed-images-updater-load": ["AC-013"], "backup-restore": ["AC-018"]}}
-    REV = "c" * 40
-
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
         self.writer = _load_release_script("write_report")
+        self.repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.repo)
+        self.enterContext(patch.object(self.writer, "ROOT", self.repo))
+        self.git("init", "-q")
+        self.git("commit", "--allow-empty", "-qm", "pre-certification source")
+        self.git("tag", "v1.0.0-alpha.1")
+        for rel in ("docs/build/tasks.json", "docs/release/acceptance-evidence.json", "scripts/ci/run-tagged-acceptance.sh"):
+            target = Path(self.repo, rel)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(Path(ROOT, rel), target)
+        self.git("add", ".")
+        self.git("commit", "-qm", "certification tooling")
+        self.git("tag", "v1.0.0")
+        self.REV = self.git("rev-parse", "HEAD")
+
+    def git(self, *args):
+        return subprocess.check_output(GIT + ["-c", "tag.gpgsign=false", *args], cwd=self.repo, text=True).strip()
 
     def write_phase(self, phase, ids, failing=(), mode=None, gates=None, tag="v1.0.0"):
         whole = phase == "full-acceptance"
@@ -670,49 +685,52 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual(r["status"], "pending")
         self.assertIsNone(r["release_tag"])
 
-    def test_legacy_signature_output_is_bound_to_the_tested_commit(self):
-        tag = "v1.0.0-alpha.1"
-        with tempfile.TemporaryDirectory() as repo:
-            evidence = os.path.join("docs", "release", "acceptance-evidence.json")
-            os.makedirs(os.path.join(repo, os.path.dirname(evidence)))
-            shutil.copyfile(os.path.join(ROOT, evidence), os.path.join(repo, evidence))
-            subprocess.run(GIT + ["init", "-q"], cwd=repo, check=True)
-            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "legacy release"], cwd=repo, check=True)
-            self.REV = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=repo, text=True).strip()
-            subprocess.run(GIT + ["-c", "tag.gpgsign=false", "tag", "-a", tag, "-m", "alpha"], cwd=repo, check=True)
-            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "different revision"], cwd=repo, check=True)
-            subprocess.run(GIT + ["-c", "tag.gpgsign=false", "tag", "v1.0.1"], cwd=repo, check=True)
+    def test_a_run_without_a_recorded_tag_cannot_certify_a_release(self):
+        self.write_all()
+        path = Path(self.dir, "full-acceptance.json")
+        run = json.loads(path.read_text())
+        run.pop("release_tag")
+        path.write_text(json.dumps(run), encoding="utf-8")
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertIsNone(report["release_tag"])
 
-            self.write_all()
-            for platform in ("windows", "macos"):
-                self.write_desktop_evidence(platform, release_tag=tag)
-            self.write_audit(tag)
-            path = os.path.join(self.dir, "full-acceptance.json")
-            with open(path) as f:
-                legacy = json.load(f)
-            legacy.pop("release_tag")
-            with patch.object(self.writer, "ROOT", repo):
-                for name, status, code, expected in (
-                    (tag, "pass", 0, tag),
-                    ("v1.0.1", "pass", 0, None),
-                    ("v1.0.2", "pass", 0, None),
-                    (tag, "fail", 1, None),
-                ):
-                    with self.subTest(name=name, status=status):
-                        legacy["checks"]["release-signature"] = {
-                            "command": "sh scripts/release/verify-release.sh",
-                            "exit_code": code,
-                            "status": status,
-                            "tail": [
-                                f"release {name}: all 18 images and 15 packages verify on the core and module releases; "
-                                "the supervisor ships the release key; the install zip is complete",
-                            ],
-                        }
-                        with open(path, "w") as f:
-                            json.dump(legacy, f)
-                        report = self.writer.build(self.TASK, self.dir)
-                        self.assertEqual(report["release_tag"], expected)
-                        self.assertEqual(report["status"], "pass" if expected else "pending")
+    def test_report_requires_a_matching_tag_with_certification_tooling(self):
+        tag = "v1.0.0-alpha.1"
+        for revision in (self.REV, self.git("rev-parse", tag)):
+            with self.subTest(revision=revision):
+                self.REV = revision
+                self.write_all(**{"full-acceptance": {"tag": tag}})
+                for platform in ("windows", "macos"):
+                    self.write_desktop_evidence(platform, release_tag=tag)
+                self.write_audit(tag)
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertFalse(report["certification_tag_matches"])
+                self.assertEqual(report["status"], "pending")
+                self.assertEqual(report["pending_acceptance_ids"], [])
+                self.assertTrue(all(status == "pass" for status in report["release_gates"].values()))
+
+    def test_uncleared_rollback_gaps_keep_ac016_pending(self):
+        phases = dict(self.TASK["phase_acceptance"])
+        phases["full-acceptance"] = sorted(phases["full-acceptance"] + ["AC-016"])
+        phases["signed-images-updater-load"] = ["AC-013", "AC-016"]
+        self.TASK = dict(self.TASK, acceptance_ids=phases["full-acceptance"], phase_acceptance=phases)
+        self.write_all()
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertEqual(report["pending_acceptance_ids"], ["AC-016"])
+
+    def test_approved_rollback_checks_must_pass_at_the_tested_revision(self):
+        approved = self.writer.configured_acceptance()
+        approved["criteria"]["AC-016"] = {"checks": ["rollback-proof"], "gaps": []}
+        approved["checks"]["rollback-proof"] = {"command": "sh scripts/ci/check-rollback.sh"}
+        run = {"criteria": {"AC-016": {"checks": ["rollback-proof"]}}, "checks": {
+            "rollback-proof": {"command": "sh scripts/ci/check-rollback.sh", "status": "pass", "exit_code": 0},
+        }}
+        with patch.object(self.writer, "configured_acceptance", return_value=approved):
+            self.assertTrue(self.writer.updater_evidence_passed(run))
+            run["checks"]["rollback-proof"]["command"] = "true"
+            self.assertFalse(self.writer.updater_evidence_passed(run))
 
     def test_extra_cannot_replace_computed_evidence(self):
         self.write_all(**{"full-acceptance": {"gates": {"signed-release": "pending"}}})

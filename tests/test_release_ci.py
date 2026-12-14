@@ -57,40 +57,17 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
         self.assertLess(checkout, install)
         self.assertLess(install, run)
         self.assertIn('          echo "$COSIGN_SHA256_AMD64  $RUNNER_TEMP/cosign" | sha256sum -c -', job[install:run])
-        step = job[run:job.index('        run: sh "$RUNNER_TEMP/release-acceptance-helpers/run-tagged-acceptance.sh"', run) + 1]
+        step = job[run:job.index("        run: sh scripts/ci/run-tagged-acceptance.sh", run) + 1]
         self.assertIn("          COSIGN_BIN: ${{ runner.temp }}/cosign", step)
         self.assertIn("          GH_TOKEN: ${{ github.token }}", step)
         self.assertIn("          TOGAVSU_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}", step)
         self.assertNotIn("continue-on-error", "\n".join(step))
 
-    def test_legacy_tag_uses_ci_helpers_from_workflow_commit_without_editing_checkout(self):
-        step = self.workflow.split("      - name: Load CI helpers from the workflow commit\n", 1)[1]
-        env, run = step.split("        run: |\n", 1)
-        self.assertIn("WORKFLOW_SHA: ${{ github.workflow_sha }}", env)
-        command = "\n".join(line[10:] for line in run.split("      - name: Prepared transactions", 1)[0].splitlines())
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            repo = root / "repo"
-            repo.mkdir()
-            subprocess.run(GIT + ["init", "-q"], cwd=repo, check=True)
-            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "legacy tag"], cwd=repo, check=True)
-            legacy = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=repo, text=True).strip()
-            (repo / "scripts/ci").mkdir(parents=True)
-            helpers = {"pg-prepared-transactions.sh": "#!/bin/sh\n: prepared\n",
-                       "job-cleanup.sh": "#!/bin/bash\n: cleanup\n",
-                       "run-tagged-acceptance.sh": "#!/bin/sh\n: acceptance\n"}
-            for name, content in helpers.items():
-                (repo / "scripts/ci" / name).write_text(content)
-            subprocess.run(GIT + ["add", "."], cwd=repo, check=True)
-            subprocess.run(GIT + ["commit", "-qm", "workflow helpers"], cwd=repo, check=True)
-            workflow = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=repo, text=True).strip()
-            subprocess.run(GIT + ["checkout", "--detach", "-q", legacy], cwd=repo, check=True)
-            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command], cwd=repo, check=True,
-                           env=dict(os.environ, RUNNER_TEMP=str(root), WORKFLOW_SHA=workflow))
-            for name, content in helpers.items():
-                self.assertEqual((root / "release-acceptance-helpers" / name).read_text(), content)
-                self.assertFalse((repo / "scripts/ci" / name).exists())
-            self.assertEqual(subprocess.check_output(GIT + ["status", "--porcelain"], cwd=repo, text=True), "")
+    def test_only_tags_with_certification_tooling_are_selected(self):
+        gate = self.job.index("      - name: Check certification tooling is present at the selected tag")
+        setup = self.job.index("      - name: Prepared transactions on in Postgres")
+        self.assertIn("          git cat-file -e HEAD:scripts/ci/run-tagged-acceptance.sh || {", self.job[gate:setup])
+        self.assertLess(gate, setup)
 
     def test_cosign_pin_matches_the_release_workflow(self):
         release = _load(RELEASE)
@@ -131,6 +108,11 @@ class TaggedAcceptanceTools(unittest.TestCase):
             subprocess.run(GIT + ["init", "-q"], cwd=checkout, check=True)
             subprocess.run(GIT + ["add", "."], cwd=checkout, check=True)
             subprocess.run(GIT + ["commit", "-qm", "tagged source"], cwd=checkout, check=True)
+            subprocess.run(GIT + ["tag", "v1.0.0-alpha.1"], cwd=checkout, check=True)
+            helper = "scripts/ci/run-tagged-acceptance.sh"
+            shutil.copy(Path(ROOT, helper), checkout / helper)
+            subprocess.run(GIT + ["add", helper], cwd=checkout, check=True)
+            subprocess.run(GIT + ["commit", "-qm", "certification tooling"], cwd=checkout, check=True)
             subprocess.run(GIT + ["tag", "v1.0.0"], cwd=checkout, check=True)
             revision = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=checkout, text=True).strip()
             fake = root / "docker"
@@ -181,6 +163,14 @@ elif command != "rm":
             result = subprocess.run(command, cwd=checkout, env=env, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("requires a clean checkout", result.stderr)
+            self.assertEqual(log.read_text(), prior_log)
+
+            old_tag = "v1.0.0-alpha.1"
+            subprocess.run(GIT + ["checkout", "--detach", old_tag], cwd=checkout, check=True, capture_output=True)
+            result = subprocess.run(command, cwd=checkout, env=dict(env, TOGAVSU_RELEASE_TAG=old_tag),
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("contains the certification tooling", result.stderr)
             self.assertEqual(log.read_text(), prior_log)
 
 

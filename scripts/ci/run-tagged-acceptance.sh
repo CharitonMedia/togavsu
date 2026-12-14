@@ -1,5 +1,4 @@
 #!/bin/sh
-# The workflow and operators may run this from a tag older than this helper.
 # Build from the tested Git tree and give its acceptance runner the exact image's tools.
 set -eu
 
@@ -10,8 +9,12 @@ if [ "$revision" != "$tagged" ] || [ -n "$(git status --porcelain)" ]; then
   echo "Tagged acceptance requires a clean checkout of $tag" >&2
   exit 1
 fi
+if ! git cat-file -e "$revision:scripts/ci/run-tagged-acceptance.sh" 2>/dev/null; then
+  echo "Select a release tag that contains the certification tooling" >&2
+  exit 1
+fi
 
-# The legacy runner otherwise trusts these paths or an existing togavsu-core:local.
+# Clear inherited paths before building and extracting editor tools.
 unset TOGAVSU_ROOT TOGAVSU_WORDCRAFT_CLI TOGAVSU_CORE_TOOLS TOGAVSU_EDITOR_DIST TOGAVSU_REQUIRE_WORDCRAFT_CLI
 docker=${DOCKER:-docker}
 export DOCKER_DEFAULT_PLATFORM=linux/amd64
