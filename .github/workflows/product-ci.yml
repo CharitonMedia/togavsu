@@ -19,6 +19,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 jobs:
   scope:
+    name: Product test routing
     uses: ./.github/workflows/review-change-scope.yml
 
   supervisor-suite:

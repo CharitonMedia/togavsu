@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 import unittest
 
+from build_controller import PROTECTED
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("review_pr_scope", ROOT / "scripts/ci/review-pr-scope.py")
@@ -19,10 +21,12 @@ class ReviewScopeTests(unittest.TestCase):
     def test_review_automation_changes_use_focused_checks(self):
         self.assertTrue(scope.review_only(change(b"scripts/check_review.py")
                                           + change(b"docs/build/WORKFLOW.md")))
+        self.assertTrue({path.decode() for path in scope.PROTECTED_REVIEW_FILES} <= PROTECTED)
 
     def test_unknown_mixed_or_nonregular_changes_run_full_checks(self):
         for diff in (
             b"", b"incomplete", change(b"internal/core/main.go"),
+            change(b"docs/build/WORKFLOW.md"),
             change(b"scripts/build_controller.py") + change(b"go.mod"),
             change(b".github/workflows/product-ci.yml"),
             change(b"scripts/check_review.py", new_mode=b"120000"),
@@ -31,6 +35,17 @@ class ReviewScopeTests(unittest.TestCase):
         ):
             with self.subTest(diff=diff):
                 self.assertFalse(scope.review_only(diff))
+
+    def test_default_routing_succeeds_and_release_final_keeps_full_tests(self):
+        workflow = (ROOT / ".github/workflows/review-change-scope.yml").read_text()
+        job, steps = workflow.split("  classify:\n", 1)[1].split("    steps:\n", 1)
+        self.assertNotIn("if:", job)
+        default_step = steps.split("      - uses:", 1)[0]
+        self.assertIn("Default to full tests", default_step)
+        self.assertIn("run: echo", default_step)
+        self.assertNotIn("if:", default_step)
+        self.assertIn("!startsWith(github.head_ref, 'claude/togavsu-release-final-')", steps)
+        self.assertNotIn("labels", workflow)
 
     def test_product_and_release_jobs_use_the_same_scope(self):
         for name in ("product-ci.yml", "release-checks.yml"):

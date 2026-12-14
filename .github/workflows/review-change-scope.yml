@@ -8,21 +8,25 @@ permissions:
   contents: read
 jobs:
   classify:
-    if: >-
-      github.event_name == 'pull_request' && github.base_ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(github.event.pull_request.labels.*.name, 'togavsu-task:control')
     runs-on: ubuntu-latest
     outputs:
       review_only: ${{ steps.scope.outputs.review_only }}
     steps:
+      - name: Default to full tests
+        run: echo "Product tests apply unless the exact change qualifies for review-only tests."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: base
+        if: >-
+          github.event_name == 'pull_request' && github.base_ref == 'main' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          !startsWith(github.head_ref, 'claude/togavsu-release-final-')
         continue-on-error: true
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
+          sparse-checkout: scripts/ci/review-pr-scope.py
+          sparse-checkout-cone-mode: false
       - name: Check the exact PR changes using the base branch's policy
         id: scope
         if: steps.base.outcome == 'success'
@@ -33,7 +37,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           if [ -f scripts/ci/review-pr-scope.py ] &&
-             git fetch --no-tags origin "refs/pull/$PR_NUMBER/head" &&
+             git fetch --no-tags --filter=blob:none origin "refs/pull/$PR_NUMBER/head" &&
              [ "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA" ] &&
              scope=$(python3 scripts/ci/review-pr-scope.py "$BASE_SHA" "$HEAD_SHA") &&
              [ "$scope" = review-only ]; then

@@ -2,10 +2,8 @@
 import subprocess
 import sys
 
-REVIEW_FILES = {
+PROTECTED_REVIEW_FILES = {
     b"docs/build/AGENTS.md",
-    b"docs/build/AUTOMATION.md",
-    b"docs/build/WORKFLOW.md",
     b"docs/build/prompts/codex-review.md",
     b"docs/build/prompts/module-review.md",
     b"docs/build/review.schema.json",
@@ -14,6 +12,7 @@ REVIEW_FILES = {
     b"scripts/test_build_controller.py",
     b"scripts/test_review_gate.py",
 }
+REVIEW_FILES = PROTECTED_REVIEW_FILES | {b"docs/build/AUTOMATION.md", b"docs/build/WORKFLOW.md"}
 REGULAR_MODES = {b"100644", b"100755"}
 
 
@@ -22,6 +21,8 @@ def review_only(diff):
         return False
     fields = diff.split(b"\0")[:-1]
     if not fields or len(fields) % 2:
+        return False
+    if PROTECTED_REVIEW_FILES.isdisjoint(fields[1::2]):
         return False
     for metadata, path in zip(fields[::2], fields[1::2]):
         change = metadata.split()

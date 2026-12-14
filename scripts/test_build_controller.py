@@ -150,6 +150,15 @@ class ControllerTests(unittest.TestCase):
         self.process()
         self.assertFalse(self.record.get("completed"))
 
+    def test_full_product_routing_keeps_a_green_pr_mergeable(self):
+        self.remote.changed_files = lambda number: [{"filename": "internal/core/app.go"}]
+        for name in ("Product test routing / classify", "Release test routing / classify",
+                     "Core tests", "Supervisor tests", "Backup integration"):
+            self.remote.check_rows[name] = check(name)
+        self.process()
+        self.assertTrue(self.record["completed"])
+        self.assertEqual(self.posts(), [])
+
     def test_unvalidated_review_alerts_without_retry_and_clears_after_valid_review(self):
         for conclusion in ("success", "failure"):
             with self.subTest(conclusion=conclusion):
