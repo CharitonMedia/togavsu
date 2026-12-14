@@ -1087,6 +1087,12 @@ EVENT_EXEMPTIONS = {
         "Stores modules.staff_banner_order. The setting change is audited, and no activity-stream event is "
         "emitted."
     ),
+    "declineCourtCalendarProposal": (
+        "Records the decline on the proposal and its decision ledger. It writes no calendar row and emits no activity-stream event."
+    ),
+    "deferCourtCalendarProposal": (
+        "Leaves the proposal in the review queue. It writes no calendar row and emits no activity-stream event."
+    ),
 }
 
 TRUSTED_KEY_DESCRIPTION = (

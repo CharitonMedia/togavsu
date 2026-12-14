@@ -56,6 +56,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "module-data-backups", Min: 2380, Max: 2389},
 		{Task: "carry-over", Min: 2390, Max: 2399},
 		{Task: "module-isolation", Min: 2400, Max: 2409},
+		{Task: "court-calendaring", Min: 2410, Max: 2419},
 	}
 }
 

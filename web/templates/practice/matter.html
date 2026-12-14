@@ -19,11 +19,17 @@
     </div>
     <nav class="matter-actions" aria-label="Matter actions">
       <a class="button" href="/calendar?matter_id={{$m.ID}}" id="act-event">New event</a>
+      <a class="button" href="/calendar/court-proposals?matter={{$m.ID}}">Court dates</a>
       {{if .CanFiles}}<a class="button" href="/practice/matters/{{$m.ID}}/files" id="act-document">New document</a>{{end}}
       <a class="button" href="/practice/matters/{{$m.ID}}?tab=notes#note-form" id="act-note">Add note</a>
       <a class="button" href="/billing/time/log?matter_id={{$m.ID}}" data-popout="/billing/ui/log-time?matter_id={{$m.ID}}" id="act-time">Log time</a>
       {{if ne $m.Status "closed"}}<a class="button" href="/practice/matters/{{$m.ID}}/close" id="act-close">Close matter</a>{{end}}
     </nav>
+  <form method="post" action="/matters/{{$m.ID}}/court-proposals/import" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>Scheduling order <input type="file" name="file" required></label>
+    <button type="submit">Propose court dates</button>
+  </form>
   </div>
   {{if .CanReopen}}
   <form class="reopen inline" method="post" action="/practice/matters/{{$m.ID}}/reopen">

@@ -4704,7 +4704,7 @@ def _invoice_off_wall(item: dict, call: dict) -> bool:
 def bulk_privilege_expansions(spec: dict) -> list[str]:
     """Bulk roles or scopes that exceed the individual write. Empty means the bulk is no wider."""
     found = []
-    paired = {"bulkTrustEntry": "postTrustEntry", "bulkInvoice": "createInvoiceDrafts", "bulkFile": "publishFile", "bulkEvent": "createEvent"}
+    paired = {"bulkTrustEntry": "postTrustEntry", "bulkInvoice": "createInvoiceDrafts", "bulkFile": "publishFile", "bulkEvent": "createEvent", "bulkCourtCalendarProposal": "acceptCourtCalendarProposal"}
     for _method, _path, operation in iter_operations(spec):
         name = operation["operationId"]
         if not name.startswith("bulk"):
