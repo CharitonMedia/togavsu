@@ -244,10 +244,10 @@ class ControllerTests(unittest.TestCase):
 
     def test_refused_dispatch_that_a_retry_cannot_fix_halts_at_once(self):
         self.failed_review()
-        self.remote.fail_post = build_controller.DispatchRefused("Cursor never answered tag run-1", halt=True)
+        self.remote.fail_post = build_controller.DispatchRefused("Cursor never answered tag or finished its run run-1", halt=True)
         self.process()
         self.assertNotIn("intent", self.record)
-        self.assertIn("Cursor never answered tag run-1", self.record["halted"])
+        self.assertIn("Cursor never answered tag or finished its run run-1", self.record["halted"])
 
     def test_ambiguous_delivery_requires_verified_acknowledgement_without_replay(self):
         self.failed_review()
@@ -3920,6 +3920,33 @@ class TagLaneTests(unittest.TestCase):
         self.assertIn("closed without merge", controller.state["events"][-1]["message"])
         self.assertEqual(self.remote.pick(self.remote.load()), "cursor-tag")
 
+    def test_operator_retires_a_launch_refused_before_any_pull_request(self):
+        controller, spec = self.tag_controller()
+        self.remote.store({LANE_AGENT: {"task": "one", "branch": "cursor/togavsu-one-12345678", "starting_sha": self.base,
+                                        "assignment": "Implement Togavsu assignment one.", "runs": [],
+                                        "worker": "cursor-tag"}})
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "repair_count": 0,
+                                   "halted": "Launch refused, nothing was sent: gh: Forbidden (HTTP 403)"}
+        self.remote.pulls.append({"number": 41, "head": {"ref": "cursor/togavsu-one-12345678"}})
+        with self.assertRaises(ValueError):
+            controller.rehome("one", "integration lead")  # GitHub shows a pull request the record lacks.
+        self.remote.pulls.clear()
+        controller.rehome("one", "integration lead")
+        self.assertNotIn("one", controller.tasks)
+        self.assertEqual(self.remote.load()[LANE_AGENT]["retired"]["pr"], None)
+        self.assertIn("before any pull request or tag", controller.state["events"][-1]["message"])
+
+    def test_missing_acknowledgement_of_a_running_agent_blocks_a_second_tag(self):
+        self.launch()
+        self.remote.bot("Taking a look! https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        del self.remote.comments[1]  # The acknowledgement is gone while its agent may still be working.
+        self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "try again"}})
+        self.assertTrue(refused.exception.halt)
+        self.assertEqual([c for c in self.remote.comments if "try again" in c["body"]], [])
+
     def test_oversized_tag_sends_nothing(self):
         with self.assertRaises(ValueError):
             self.remote.cursor("POST", "/agents", {"agentId": LANE_AGENT, "name": "Togavsu one",
@@ -4050,6 +4077,41 @@ class LaneDispatchValidationTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(marker.exists())
             self.assertTrue((runner / "lane-out" / "prompt.md").read_text().endswith("Build it."))
+
+
+class CodexLaneCommitTests(unittest.TestCase):
+    """Runs the step that commits a Codex lane's work: code first, then reports naming that code commit."""
+
+    def test_reports_naming_the_tested_commit_go_in_a_report_only_commit_after_the_code(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        step = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        body = step[step.index("<<'PY'\n") + len("<<'PY'\n"):]
+        script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            repo, out = Path(temp) / "repo", Path(temp) / "code-sha.txt"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            run = lambda *a: subprocess.run(["git", "-C", str(repo)] + list(a), check=True, capture_output=True,
+                                            text=True).stdout.strip()
+            for key, value in (("user.email", "t@example.com"), ("user.name", "t")):
+                run("config", key, value)
+            (repo / "README").write_text("base\n")
+            run("add", "README")
+            run("commit", "-q", "-m", "base")
+            (repo / "code.go").write_text("package x\n")
+            (repo / "docs").mkdir()
+            (repo / "docs" / "report.json").write_text('{"tested": "LANE_COMMIT_SHA"}\n')
+            outside = Path(temp) / "outside.txt"
+            outside.write_text("LANE_COMMIT_SHA stays\n")
+            (repo / "link.txt").symlink_to(outside)
+            result = subprocess.run([sys.executable, "-I", "-c", script, str(out)], cwd=repo,
+                                    env=dict(os.environ, LANE_TASK="one"), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            code = out.read_text()
+            self.assertEqual(run("rev-parse", "HEAD~1"), code)
+            self.assertEqual(run("show", "--name-only", "--format=", code).split(), ["code.go", "link.txt"])
+            self.assertEqual(run("show", "--name-only", "--format=", "HEAD").split(), ["docs/report.json"])
+            self.assertEqual(json.loads((repo / "docs" / "report.json").read_text())["tested"], code)
+            self.assertEqual(outside.read_text(), "LANE_COMMIT_SHA stays\n")  # Links are never written through.
 
 
 class LanePackageScanTests(unittest.TestCase):

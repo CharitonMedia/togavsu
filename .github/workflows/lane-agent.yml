@@ -199,7 +199,8 @@ jobs:
           if os.environ["LANE_WORKER"] == "codex":
               # Codex cannot commit or reach GitHub from its sandbox: the workflow fetches the body and fills the SHA.
               current = f"{out}/pr-body-current.md, empty when there is none"
-              sha_rule = "write LANE_COMMIT_SHA; the workflow puts in the commit it makes."
+              sha_rule = ("write LANE_COMMIT_SHA, in the PR body and in any tracked report; the workflow commits your "
+                          "code first, writes that commit in place of LANE_COMMIT_SHA, then commits those reports alone.")
               environment = f"""You run headless in a sandbox on local branch `lane`, checked out at {os.environ['LANE_BASE']}.
           Go, Node and Python are available; Docker is not. Use the synthetic test database at
           $TOGAVSU_TEST_DATABASE_URL and synthetic data only. The repository's .git folder is read-only to you, so do
@@ -249,9 +250,41 @@ jobs:
             codex exec --strict-config --ephemeral --color never \
               -m "$LANE_MODEL" -C "$GITHUB_WORKSPACE" -o "$RUNNER_TEMP/lane-codex.txt" - \
               < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-codex.log" 2>&1 || status=$?
-            git -c core.hooksPath=/dev/null add -A
-            git -c core.hooksPath=/dev/null diff --cached --quiet \
-              || git -c core.hooksPath=/dev/null commit --quiet --no-verify -m "Togavsu $LANE_TASK: Codex lane work"
+            # Code first, then reports: files that name LANE_COMMIT_SHA get the code commit written in and go in a
+            # report-only commit after it, so a tracked report can name the revision it tested.
+            python3 -I - "$RUNNER_TEMP/lane-code-sha.txt" <<'PY'
+          import os, pathlib, subprocess, sys
+          def git(*args):
+              return subprocess.run(["git", "-c", "core.hooksPath=/dev/null"] + list(args), check=True,
+                                    capture_output=True).stdout
+          def commit(message):
+              if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode:
+                  git("commit", "--quiet", "--no-verify", "-m", message)
+          git("add", "-A")
+          root = os.path.realpath(".")
+          reports = []
+          for name in git("diff", "--cached", "--name-only", "--no-renames", "-z").split(b"\0"):
+              path = os.fsdecode(name)
+              # Only a regular file reached without links: Codex wrote the tree, and this step writes back into it.
+              if not name or os.path.realpath(path) != os.path.join(root, path) or not os.path.isfile(path) \
+                      or os.path.islink(path):
+                  continue
+              if b"LANE_COMMIT_SHA" in pathlib.Path(path).read_bytes():
+                  reports.append(path)
+          if reports:
+              git("reset", "--quiet", "--", *reports)
+          commit("Togavsu " + os.environ["LANE_TASK"] + ": Codex lane work")
+          code = git("rev-parse", "HEAD").decode().strip()
+          for path in reports:
+              data = pathlib.Path(path).read_bytes().replace(b"LANE_COMMIT_SHA", code.encode())
+              handle = os.open(path, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
+              with os.fdopen(handle, "wb") as stream:
+                  stream.write(data)
+          if reports:
+              git("add", "--", *reports)
+              commit("Togavsu " + os.environ["LANE_TASK"] + ": reports for " + code)
+          pathlib.Path(sys.argv[1]).write_text(code)
+          PY
             python3 -I -c 'import json, pathlib, sys; t = pathlib.Path(sys.argv[1]); print(json.dumps({"result": t.read_text(errors="replace") if t.exists() else "", "is_error": sys.argv[2] != "0", "subtype": "codex exit " + sys.argv[2]}))' \
               "$RUNNER_TEMP/lane-codex.txt" "$status" > "$RUNNER_TEMP/lane-claude.json"
             rm -f "$RUNNER_TEMP/lane-codex.txt"
@@ -309,7 +342,9 @@ jobs:
                   return stream.read(limit * 4).decode("utf-8", "replace")
           title, body = read("pr-title.txt", 200).strip()[:200], read("pr-body.md", 60000)[:60000]
           if os.environ.get("LANE_WORKER") == "codex":
-              body = body.replace("LANE_COMMIT_SHA", head)  # The workflow made the commit Codex reports on.
+              # The workflow made the code commit Codex reports on, before any report-only commit.
+              code = (temp / "lane-code-sha.txt").read_text().strip() if (temp / "lane-code-sha.txt").is_file() else head
+              body = body.replace("LANE_COMMIT_SHA", code)
           summary = ""
           try:
               summary = str(json.loads((temp / "lane-claude.json").read_text()).get("result", ""))[:4000]

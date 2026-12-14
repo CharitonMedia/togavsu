@@ -916,12 +916,13 @@ class ActionsRemote(Remote):
 
     @staticmethod
     def tag_unanswered(agent, before=None):
-        # The one test of whether Cursor may still owe an answer: a tag that may have been posted, found or not,
-        # with no answer of its own. Cursor's replies carry no reference to their tag, so while one is owed no
-        # later tag can be told apart from it, and none is posted.
+        # The one test of whether an earlier tag may still be in play: any tag that may have been posted, found or
+        # not, whose run the controller has not seen finish. That covers a tag Cursor never answered, whose late
+        # answer could pass for a new tag's, and an answered run whose acknowledgement went missing, whose agent
+        # may still be writing to the branch. While one is in play no later tag is posted.
         runs = agent["runs"] if before is None else agent["runs"][:agent["runs"].index(before)]
         return [r for r in runs if (r.get("comment_id") or r.get("tag_posted"))
-                and not r.get("ack_id") and not r.get("refused")]
+                and not r.get("published") and not r.get("refused")]
 
     def tag_dispatch(self, registry, agent_id, prompt):
         agent = registry[agent_id]
@@ -932,7 +933,7 @@ class ActionsRemote(Remote):
         # answered late, and that answer would look like one to a new tag. Never post a second tag past one.
         unanswered = [r["id"] for r in self.tag_unanswered(agent)]
         if unanswered:
-            raise DispatchRefused("Cursor never answered tag " + unanswered[-1] + " on pull request #" + str(agent.get("pr"))
+            raise DispatchRefused("Cursor never answered tag or finished its run " + unanswered[-1] + " on pull request #" + str(agent.get("pr"))
                                   + "; close that pull request, then retire the lane with --rehome", halt=True)
         lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
         # Only when Cursor has the first tag: a refused or unsent first tag means the retry carries it all again.
@@ -1422,7 +1423,25 @@ class Controller:
             raise ValueError("Task " + task + " has a merge in progress; finish it first")
         number = lane.get("pr") or record.get("pr")
         if not number:
-            raise ValueError("Lane " + lane["branch"] + " has no pull request to check; inspect it before retiring")
+            # A launch GitHub refused before any pull request existed: retire it only if no tag may have been
+            # posted and GitHub shows no pull request on the branch, so nothing of it can be running or land.
+            if any(r.get("comment_id") or r.get("tag_posted") for r in lane["runs"]):
+                raise ValueError("Lane " + lane["branch"] + " may have posted a tag; inspect it before retiring")
+            if self.remote.gh("pulls?state=all&head=CharitonMedia:" + urllib.parse.quote(lane["branch"], safe="")):
+                raise ValueError("Lane " + lane["branch"] + " has a pull request the controller did not record; inspect it")
+            if self.dry:
+                print("WOULD retire " + task + " Cursor lane " + lane["branch"] + " (no pull request, no tag)", flush=True)
+                return
+            lane["retired"] = {"time": now(), "operator": operator, "pr": None}
+            self.remote.store(registry)
+            self.state.setdefault("retired_records", {}).setdefault(task, []).append(
+                {"time": now(), "operator": operator, "reason": "Cursor lane retired; launch refused before any pull "
+                 "request or tag", "record": record})
+            del self.tasks[task]
+            self.event(task, "Operator " + operator + " retired Cursor lane " + lane["branch"]
+                       + " (launch refused before any pull request or tag) for a fresh launch")
+            self.save()
+            return
         pull = self.remote.gh("pulls/" + str(number))
         if pull.get("head", {}).get("ref") != lane["branch"]:
             raise ValueError("Pull request #" + str(number) + " is not on lane branch " + lane["branch"])
