@@ -34,5 +34,10 @@ def review_only(diff):
 
 if __name__ == "__main__":
     base, head = sys.argv[1:3]
-    diff = subprocess.check_output(["git", "diff", "--raw", "-z", "--no-renames", "--no-ext-diff", base + "..." + head, "--"])
-    print("review-only" if review_only(diff) else "full")
+    # A merge into a newer base can move an edit to a path outside the allowlist.
+    merge_base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
+    if merge_base != base:
+        print("full")
+    else:
+        diff = subprocess.check_output(["git", "diff", "--raw", "-z", "--no-renames", "--no-ext-diff", base, head, "--"])
+        print("review-only" if review_only(diff) else "full")

@@ -1,6 +1,9 @@
 import importlib.util
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from build_controller import PROTECTED
@@ -22,6 +25,36 @@ class ReviewScopeTests(unittest.TestCase):
         self.assertTrue(scope.review_only(change(b"scripts/check_review.py")
                                           + change(b"docs/build/WORKFLOW.md")))
         self.assertTrue({path.decode() for path in scope.PROTECTED_REVIEW_FILES} <= PROTECTED)
+
+    def test_main_rename_disqualifies_review_only_branch_based_on_old_path(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                command = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+                return subprocess.check_output(command + list(args), cwd=repo, text=True).strip()
+
+            def route(base, head):
+                command = [sys.executable, str(SPEC.origin), base, head]
+                return subprocess.check_output(command, cwd=repo, text=True).strip()
+
+            git("init", "-qb", "main")
+            review_file = Path(repo) / "scripts/check_review.py"
+            review_file.parent.mkdir()
+            review_file.write_text("# review helper\n" * 20)
+            git("add", "scripts/check_review.py")
+            git("commit", "-qm", "Add review helper")
+            base = git("rev-parse", "HEAD")
+
+            git("switch", "-qc", "review")
+            with review_file.open("a") as change:
+                change.write("# review change\n")
+            git("commit", "-qam", "Edit review helper")
+            head = git("rev-parse", "HEAD")
+            self.assertEqual(route(base, head), "review-only")
+
+            git("switch", "-q", "main")
+            git("mv", "scripts/check_review.py", "scripts/product.py")
+            git("commit", "-qm", "Move file outside review scope")
+            self.assertEqual(route(git("rev-parse", "HEAD"), head), "full")
 
     def test_unknown_mixed_or_nonregular_changes_run_full_checks(self):
         for diff in (
