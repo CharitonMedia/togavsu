@@ -1704,6 +1704,15 @@ class Controller:
         if any(c["user"]["login"] == TAG_BOT and TAG_WORKING in (c.get("body") or "") for c in comments):
             raise ValueError("Cursor still says it is taking a look on pull request #" + str(number)
                              + "; retire the lane once it finishes")
+        # A saved acknowledgement of an unpublished run counts as Cursor still working unless it is still on the
+        # pull request and edited past "Taking a look"; a deleted one can't show that Cursor stopped.
+        bodies = {c["id"]: c.get("body") or "" for c in comments if c["user"]["login"] == TAG_BOT}
+        live = [a for r in lane["runs"] if not r.get("published") for a in r.get("acks", [])
+                if a not in bodies or TAG_WORKING in bodies[a]]
+        if live:
+            raise ValueError("Cursor's acknowledgement " + str(live[0]) + " on pull request #" + str(number) + " is gone "
+                             "or still says it is taking a look, so Cursor may still be running; retire the lane "
+                             "once its agent has stopped")
         open_runs = {r["id"] for r in lane["runs"] if not r.get("published")}
         marks = [m for rid in open_runs for m in ("<!-- togavsu-lane-run: " + rid + " -->", TAG_REREQUEST_MARK.format(id=rid))]
         tags = [c for c in comments if c["user"]["login"] == TAG_AUTHOR and any(m in (c.get("body") or "") for m in marks)]

@@ -4616,6 +4616,20 @@ class TagLaneTests(unittest.TestCase):
         self.assertIn("closed without merge", controller.state["events"][-1]["message"])
         self.assertEqual(self.remote.pick(self.remote.load()), "cursor-tag")
 
+    def test_rehome_refuses_while_a_saved_acknowledgement_is_gone_or_still_looking(self):
+        controller, spec = self.tag_controller()
+        self.launch()
+        ack = self.seen_ack()  # Saved on the run: Cursor started an agent.
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "submitted": True, "halted": "Stopped"}
+        self.remote.pulls[0].update(head={"ref": "cursor/togavsu-one-12345678"}, state="closed", merged=False)
+        self.remote.comments.remove(ack)  # The acknowledgement vanished; Cursor may still be running.
+        with self.assertRaises(ValueError) as gone:
+            controller.rehome("one", "integration lead")
+        self.assertIn("may still be running", str(gone.exception))
+        self.remote.comments.append(dict(ack, body="Done."))  # Edited past "Taking a look": the agent stopped.
+        controller.rehome("one", "integration lead")
+        self.assertNotIn("one", controller.tasks)
+
     def test_operator_retires_a_launch_refused_before_any_pull_request(self):
         controller, spec = self.tag_controller()
         self.remote.store({LANE_AGENT: {"task": "one", "branch": "cursor/togavsu-one-12345678", "starting_sha": self.base,
