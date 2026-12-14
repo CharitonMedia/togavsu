@@ -250,7 +250,7 @@ func buildCarryLookupAs(rels map[string]carryRel, want []CarryLookup, role carry
 		s.WriteString("\\.\n")
 		col := ledgerseal.QuoteIdent(w.Column)
 		// The cast and its check can run a module's domain checks: they and the join run
-		// as the table's owner (carryAs), or in a session signed in as the module.
+		// as the table's owner (carryAsSQL), or in a session signed in as the module.
 		s.WriteString(role.as(r, raw))
 		fmt.Fprintf(&s, "CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT 0::integer AS carry_idx, carry_t.%s AS carry_v FROM %s AS carry_t WITH NO DATA;\n", typed, col, r.quoted())
 		fmt.Fprintf(&s, "SELECT format_type(a.atttypid, a.atttypmod) AS carry_type FROM pg_attribute a WHERE a.attrelid = 'pg_temp.%s'::regclass AND a.attname = 'carry_v' \\gset\n", typed)

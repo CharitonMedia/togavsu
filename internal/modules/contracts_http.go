@@ -26,11 +26,7 @@ func (h *Handler) listContractProviders(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	list, err := h.Svc.ListLinkedProviders(r.Context(), c.Principal, r.PathValue("contract"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": list, "page": map[string]any{"limit": len(list) + 1, "next_cursor": nil}})
+	writeList(w, list, err)
 }
 
 // callContract is POST /api/v1/modules/contracts/{contract}/{operation} (CORE-31).
@@ -152,11 +148,7 @@ func (h *Handler) pushContractEvent(w http.ResponseWriter, r *http.Request, c Ca
 // listContractLinks is GET /api/v1/modules/contract-links.
 func (h *Handler) listContractLinks(w http.ResponseWriter, r *http.Request, c Caller) {
 	list, err := h.Svc.ListContractLinks(r.Context(), c.Principal)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": list, "page": map[string]any{"limit": len(list) + 1, "next_cursor": nil}})
+	writeList(w, list, err)
 }
 
 // linkContract is POST /api/v1/modules/contract-links.
@@ -167,11 +159,7 @@ func (h *Handler) linkContract(w http.ResponseWriter, r *http.Request, c Caller)
 		return
 	}
 	out, err := h.Svc.LinkContract(r.Context(), c.Principal, in)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, out)
+	writeResult(w, http.StatusCreated, out, err)
 }
 
 // unlinkContract is DELETE /api/v1/modules/contract-links/{link_id}.

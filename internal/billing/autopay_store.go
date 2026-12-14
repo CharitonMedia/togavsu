@@ -127,9 +127,7 @@ const autopayColumns = `id, matter_id, contact_id, client_user_id, source_charge
 const chargeColumns = `id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, to_char(scheduled_for, 'YYYY-MM-DD'),
  status, lawpay_transaction_id, payment_id, failure_reason, created_at, updated_at, processor, attention, apply_pending`
 
-type autopayScanner interface{ Scan(dest ...any) error }
-
-func scanAutopay(r autopayScanner) (InvoiceAutopay, error) {
+func scanAutopay(r audit.RowScanner) (InvoiceAutopay, error) {
 	var a InvoiceAutopay
 	var stopped sql.NullTime
 	err := r.Scan(&a.ID, &a.MatterID, &a.ContactID, &a.ClientUserID, &a.SourceChargeID, &a.SourcePaymentID, &a.CapCents,
@@ -143,7 +141,7 @@ func scanAutopay(r autopayScanner) (InvoiceAutopay, error) {
 	return a, err
 }
 
-func scanCharge(r autopayScanner) (AutopayCharge, error) {
+func scanCharge(r audit.RowScanner) (AutopayCharge, error) {
 	var c AutopayCharge
 	err := r.Scan(&c.ID, &c.AutopayID, &c.InvoiceID, &c.MatterID, &c.ScheduledID, &c.AmountCents, &c.ScheduledFor,
 		&c.Status, &c.TransactionID, &c.PaymentID, &c.FailureReason, &c.CreatedAt, &c.UpdatedAt, &c.Processor, &c.AttentionCode, &c.ApplyPending)
@@ -152,37 +150,11 @@ func scanCharge(r autopayScanner) (AutopayCharge, error) {
 }
 
 func (s *Service) queryAutopay(ctx context.Context, where string, args ...any) ([]InvoiceAutopay, error) {
-	rows, err := s.apConn(ctx).QueryContext(ctx, `SELECT `+autopayColumns+` FROM invoice_autopay `+where, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []InvoiceAutopay
-	for rows.Next() {
-		a, err := scanAutopay(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
+	return audit.QueryRows(ctx, s.apConn(ctx), scanAutopay, `SELECT `+autopayColumns+` FROM invoice_autopay `+where, args...)
 }
 
 func (s *Service) queryCharges(ctx context.Context, where string, args ...any) ([]AutopayCharge, error) {
-	rows, err := s.apConn(ctx).QueryContext(ctx, `SELECT `+chargeColumns+` FROM invoice_autopay_charges `+where, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []AutopayCharge
-	for rows.Next() {
-		c, err := scanCharge(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return audit.QueryRows(ctx, s.apConn(ctx), scanCharge, `SELECT `+chargeColumns+` FROM invoice_autopay_charges `+where, args...)
 }
 
 func first[T any](rows []T, err error) (*T, error) {

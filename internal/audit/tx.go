@@ -100,3 +100,25 @@ func Conn(ctx context.Context, pool *sql.DB) Querier {
 func Detach(ctx context.Context) context.Context {
 	return context.WithValue(ctx, txKey{}, txValue{})
 }
+
+// RowScanner is shared by sql.Row and sql.Rows.
+type RowScanner interface{ Scan(...any) error }
+
+// QueryRows reads a list using the caller's connection or transaction.
+// An empty result returns a nil slice.
+func QueryRows[T any](ctx context.Context, conn Querier, scan func(RowScanner) (T, error), query string, args ...any) ([]T, error) {
+	rows, err := conn.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []T
+	for rows.Next() {
+		a, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}

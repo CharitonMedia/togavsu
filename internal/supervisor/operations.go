@@ -258,18 +258,9 @@ func (o *Operations) readPass() (string, error) {
 // requests return before this runs, so they cannot race a backup or restore
 // that is reading Store.Passphrase.
 func (o *Operations) snapshotPass() (string, error) {
-	var pass string
-	if o.Passphrase != nil {
-		got, err := o.Passphrase()
-		if err != nil {
-			return "", err
-		}
-		pass = got
-	} else if o.Store != nil {
-		pass = o.Store.Passphrase
-	}
-	if pass == "" {
-		return "", ErrPassphraseRequired
+	pass, err := o.readPass()
+	if err != nil {
+		return "", err
 	}
 	if o.Store != nil {
 		o.Store.Passphrase = pass
@@ -1797,12 +1788,6 @@ func upsertContainer(list []containerIntent, item containerIntent) []containerIn
 	return append(list, item)
 }
 
-func (o *Operations) restartConfirmed(cores []ContainerInfo) error {
-	ctx, cancel := context.WithTimeout(context.Background(), o.recoveryTimeout())
-	defer cancel()
-	return o.restart(ctx, cores)
-}
-
 // Recover reconciles incomplete restores before new destructive work is
 // admitted. It inspects live containers and, when a swap was intended, the
 // live database catalog. It does not start writers when that state is
@@ -2368,11 +2353,6 @@ func (o *Operations) leftUnobserved(ctx context.Context, item journalRecord) boo
 		return false
 	}
 	return o.reconcileWriters(ctx, item) != nil
-}
-
-func (o *Operations) persistRunning(rec RestoreRecord) {
-	rec.Status = "running"
-	_, _ = o.persist(rec, phaseRunning, nil)
 }
 
 func (o *Operations) current(id string, fallback RestoreRecord) RestoreRecord {

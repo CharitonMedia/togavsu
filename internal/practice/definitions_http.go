@@ -11,18 +11,18 @@ import (
 )
 
 func (h *Handler) definitionRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/party-roles", h.partyRolesJSON)
-	mux.HandleFunc("POST /api/v1/party-roles", h.createPartyRoleJSON)
-	mux.HandleFunc("GET /api/v1/party-roles/{party_role_id}", h.partyRoleJSON)
-	mux.HandleFunc("PATCH /api/v1/party-roles/{party_role_id}", h.updatePartyRoleJSON)
-	mux.HandleFunc("GET /api/v1/marker-definitions", h.markerDefsJSON)
-	mux.HandleFunc("POST /api/v1/marker-definitions", h.createMarkerDefJSON)
-	mux.HandleFunc("GET /api/v1/marker-definitions/{marker_id}", h.markerDefJSON)
-	mux.HandleFunc("PATCH /api/v1/marker-definitions/{marker_id}", h.updateMarkerDefJSON)
-	mux.HandleFunc("PATCH /api/v1/matter-markers/{matter_marker_id}", h.updateMatterMarkerJSON)
-	mux.HandleFunc("POST /api/v1/modules/{module_id}/markers", h.createModuleMarkerJSON)
-	mux.HandleFunc("PATCH /api/v1/modules/{module_id}/markers/{marker_id}", h.updateModuleMarkerJSON)
-	mux.HandleFunc("POST /api/v1/modules/{module_id}/markers/{marker_id}/revoke", h.revokeModuleMarkerJSON)
+	mux.HandleFunc("GET /api/v1/party-roles", h.readAPI(h.partyRolesJSON))
+	mux.HandleFunc("POST /api/v1/party-roles", h.writeAPI(h.createPartyRoleJSON))
+	mux.HandleFunc("GET /api/v1/party-roles/{party_role_id}", h.readAPI(h.partyRoleJSON))
+	mux.HandleFunc("PATCH /api/v1/party-roles/{party_role_id}", h.writeAPI(h.updatePartyRoleJSON))
+	mux.HandleFunc("GET /api/v1/marker-definitions", h.readAPI(h.markerDefsJSON))
+	mux.HandleFunc("POST /api/v1/marker-definitions", h.writeAPI(h.createMarkerDefJSON))
+	mux.HandleFunc("GET /api/v1/marker-definitions/{marker_id}", h.readAPI(h.markerDefJSON))
+	mux.HandleFunc("PATCH /api/v1/marker-definitions/{marker_id}", h.writeAPI(h.updateMarkerDefJSON))
+	mux.HandleFunc("PATCH /api/v1/matter-markers/{matter_marker_id}", h.writeAPI(h.updateMatterMarkerJSON))
+	mux.HandleFunc("POST /api/v1/modules/{module_id}/markers", h.writeAPI(h.createModuleMarkerJSON))
+	mux.HandleFunc("PATCH /api/v1/modules/{module_id}/markers/{marker_id}", h.writeAPI(h.updateModuleMarkerJSON))
+	mux.HandleFunc("POST /api/v1/modules/{module_id}/markers/{marker_id}/revoke", h.writeAPI(h.revokeModuleMarkerJSON))
 }
 
 func markerDefDoc(row MarkerDef) map[string]any {
@@ -150,12 +150,7 @@ func (h *Handler) idemWrite(w http.ResponseWriter, r *http.Request, p domain.Pri
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err := dec.Decode(dst); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
-		return false
-	}
-	return true
+	return decodeJSON(w, http.MaxBytesReader(w, r.Body, 1<<20), dst)
 }
 
 type partyRoleBody struct {
@@ -168,11 +163,7 @@ func (b partyRoleBody) write() PartyRoleWrite {
 	return PartyRoleWrite{Key: b.Key, Label: b.Label, Active: b.Active}
 }
 
-func (h *Handler) partyRolesJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) partyRolesJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	active, err := activeFilter(r)
 	if err != nil {
 		writeErr(w, err)
@@ -190,11 +181,7 @@ func (h *Handler) partyRolesJSON(w http.ResponseWriter, r *http.Request) {
 	h.page(w, r, items)
 }
 
-func (h *Handler) partyRoleJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) partyRoleJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetPartyRole(r.Context(), p, domain.ID(r.PathValue("party_role_id")))
 	if err != nil {
 		writeErr(w, err)
@@ -203,11 +190,7 @@ func (h *Handler) partyRoleJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, partyRoleDoc(row))
 }
 
-func (h *Handler) createPartyRoleJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createPartyRoleJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body partyRoleBody
 	if !decodeBody(w, r, &body) {
 		return
@@ -218,11 +201,7 @@ func (h *Handler) createPartyRoleJSON(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) updatePartyRoleJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updatePartyRoleJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body partyRoleBody
 	if !decodeBody(w, r, &body) {
 		return
@@ -245,11 +224,7 @@ func (b markerBody) write() MarkerWrite {
 	return MarkerWrite{Label: b.Label, Color: b.Color, Active: b.Active, Target: b.Target}
 }
 
-func (h *Handler) markerDefsJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) markerDefsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	active, err := activeFilter(r)
 	if err != nil {
 		writeErr(w, err)
@@ -267,11 +242,7 @@ func (h *Handler) markerDefsJSON(w http.ResponseWriter, r *http.Request) {
 	h.page(w, r, items)
 }
 
-func (h *Handler) markerDefJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) markerDefJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetMarkerDefinition(r.Context(), p, domain.ID(r.PathValue("marker_id")))
 	if err != nil {
 		writeErr(w, err)
@@ -280,11 +251,7 @@ func (h *Handler) markerDefJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, markerDefDoc(row))
 }
 
-func (h *Handler) createMarkerDefJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createMarkerDefJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body markerBody
 	if !decodeBody(w, r, &body) {
 		return
@@ -296,11 +263,7 @@ func (h *Handler) createMarkerDefJSON(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) updateMarkerDefJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateMarkerDefJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body markerBody
 	if !decodeBody(w, r, &body) {
 		return
@@ -313,11 +276,7 @@ func (h *Handler) updateMarkerDefJSON(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) updateMatterMarkerJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateMatterMarkerJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		MatterID       *domain.ID      `json:"matter_id"`
 		MarkerID       *domain.ID      `json:"marker_id"`
@@ -345,11 +304,7 @@ func (h *Handler) updateMatterMarkerJSON(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-func (h *Handler) createModuleMarkerJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createModuleMarkerJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body markerBody
 	if !decodeBody(w, r, &body) {
 		return
@@ -362,11 +317,7 @@ func (h *Handler) createModuleMarkerJSON(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-func (h *Handler) updateModuleMarkerJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateModuleMarkerJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body markerBody
 	if !decodeBody(w, r, &body) {
 		return
@@ -379,11 +330,7 @@ func (h *Handler) updateModuleMarkerJSON(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-func (h *Handler) revokeModuleMarkerJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) revokeModuleMarkerJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	module, id := r.PathValue("module_id"), r.PathValue("marker_id")
 	h.idemWrite(w, r, p, "revoke_module_marker", module+"/"+id, nil, http.StatusOK, func() (map[string]any, error) {
 		row, err := h.Svc.RevokeModuleMarker(r.Context(), p, module, domain.ID(id))

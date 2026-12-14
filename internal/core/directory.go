@@ -160,19 +160,7 @@ func (a *App) userDirectoryJSON(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, map[string]any{"id": u.ID, "name": u.Name, "roles": roleNames, "active": u.Active, "work_email": u.Email})
 	}
-	from, limit, err := a.directoryPageArgs(r.Context(), r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if from > len(rows) {
-		from = len(rows)
-	}
-	to := from + limit
-	if to > len(rows) {
-		to = len(rows)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": rows[from:to], "page": directoryPageInfo(limit, to, to < len(rows))})
+	writeDirectoryPage(a, w, r, rows)
 }
 
 // directoryRole allows every role for firm profile, or admin/attorney/staff/client for the directory.
@@ -265,6 +253,17 @@ func directoryActive(r *http.Request) (*bool, error) {
 		return nil, domain.Invalid("active", "active is true or false")
 	}
 	return &b, nil
+}
+
+func writeDirectoryPage[T any](a *App, w http.ResponseWriter, r *http.Request, rows []T) {
+	from, limit, err := a.directoryPageArgs(r.Context(), r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	from = min(from, len(rows))
+	to := min(from+limit, len(rows))
+	writeJSON(w, http.StatusOK, map[string]any{"data": rows[from:to], "page": directoryPageInfo(limit, to, to < len(rows))})
 }
 
 func (a *App) directoryPageArgs(ctx context.Context, r *http.Request) (from, limit int, err error) {

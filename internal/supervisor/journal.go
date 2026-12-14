@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"iter"
 	"os"
 	"path/filepath"
 	"sort"
@@ -136,7 +137,10 @@ func (r journalRecord) needsMaintenance() bool {
 // ponytail: recovery rereads the whole file, ceiling: linear scan, upgrade:
 // keep the latest record per id beside the log, trigger: a restart scan
 // exceeds 50ms or the file passes 50k records.
-type Journal struct {
+type Journal struct{ journalFile[journalRecord] }
+
+// journalFile serializes reads and durable appends for one lifecycle log.
+type journalFile[T journalEntry] struct {
 	path string
 	mu   sync.Mutex
 	now  func() time.Time
@@ -148,7 +152,7 @@ type Journal struct {
 }
 
 func OpenJournal(path string) *Journal {
-	return &Journal{path: path, now: time.Now}
+	return &Journal{journalFile[journalRecord]{path: path, now: time.Now}}
 }
 
 func (j *Journal) Put(rec journalRecord) error {
@@ -158,6 +162,10 @@ func (j *Journal) Put(rec journalRecord) error {
 	if rec.Record.Started.IsZero() && j.now != nil {
 		rec.Record.Started = j.now().UTC()
 	}
+	return j.appendRecord(rec, rec.Phase)
+}
+
+func (j *journalFile[T]) appendRecord(rec T, phase string) error {
 	line, err := json.Marshal(rec)
 	if err != nil {
 		return err
@@ -165,12 +173,12 @@ func (j *Journal) Put(rec journalRecord) error {
 	line = append(line, '\n')
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.failRemaining > 0 && (j.failPhase == "" || rec.Phase == j.failPhase) {
+	if j.failRemaining > 0 && (j.failPhase == "" || phase == j.failPhase) {
 		j.failRemaining--
 		return errors.New("journal persist failed")
 	}
 	return appendDurableLine(j.path, line, func(raw []byte) error {
-		_, err := parseCommitted(raw)
+		_, err := parseCommitted[T](raw)
 		return err
 	})
 }
@@ -373,45 +381,47 @@ func (j *Journal) read() (map[string]journalRecord, error) {
 	if j == nil || j.path == "" {
 		return map[string]journalRecord{}, nil
 	}
+	return j.readFile()
+}
+
+func (j *journalFile[T]) readFile() (map[string]T, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	raw, err := os.ReadFile(j.path)
 	if os.IsNotExist(err) {
-		return map[string]journalRecord{}, nil
+		return map[string]T{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return parseCommitted(raw)
+	return parseCommitted[T](raw)
 }
 
-// parseCommitted returns newline-terminated records. Bytes after the last
-// newline are an uncommitted tail: valid JSON without a newline is not a
-// committed record and is ignored here. A newline-terminated line that is
-// not valid JSON fails closed.
-func parseCommitted(raw []byte) (map[string]journalRecord, error) {
-	out := map[string]journalRecord{}
-	if len(raw) == 0 {
-		return out, nil
-	}
-	body := raw
-	if raw[len(raw)-1] != '\n' {
-		i := bytes.LastIndexByte(raw, '\n')
-		if i < 0 {
-			return out, nil
-		}
-		body = raw[:i+1]
-	}
-	parts := bytes.Split(body, []byte("\n"))
-	for _, part := range parts[:len(parts)-1] {
-		if len(bytes.TrimSpace(part)) == 0 {
+type journalEntry interface{ journalID() string }
+
+func (r journalRecord) journalID() string { return r.Record.ID }
+
+// The ledger and both journals commit a line by writing its final newline.
+// Ignore an unterminated tail even when it is valid JSON.
+func committedLines(raw []byte) iter.Seq[[]byte] {
+	return bytes.Lines(raw[:bytes.LastIndexByte(raw, '\n')+1])
+}
+
+func parseCommitted[T journalEntry](raw []byte) (map[string]T, error) {
+	out := make(map[string]T)
+	for line := range committedLines(raw) {
+		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		var rec journalRecord
-		if err := json.Unmarshal(part, &rec); err != nil || rec.Record.ID == "" {
+		var rec T
+		if err := json.Unmarshal(line, &rec); err != nil {
 			return nil, errJournalCorrupt
 		}
-		out[rec.Record.ID] = rec
+		id := rec.journalID()
+		if id == "" {
+			return nil, errJournalCorrupt
+		}
+		out[id] = rec
 	}
 	return out, nil
 }

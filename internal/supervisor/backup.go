@@ -927,10 +927,6 @@ func uncertainJoin(a, b error) error {
 	return b
 }
 
-func uncertainRemote(err error, destID, name string) bool {
-	return errors.Is(err, ErrRemoteUncertain) || ambiguousRemote(err) || remoteBusy(remoteKey(destID, name))
-}
-
 // remoteStatusError is a completed remote response with an explicit status.
 // A 4xx other than 408 refuses the write. A 408 or 5xx does not: a gateway
 // can return 504 while the storage write is still running.

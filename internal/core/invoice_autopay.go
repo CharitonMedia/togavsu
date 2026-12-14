@@ -27,9 +27,8 @@ func (a *App) autopayRoutes(m *http.ServeMux) {
 }
 
 func (a *App) listAutopayJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:read")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:read")
+	if !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -38,51 +37,33 @@ func (a *App) listAutopayJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	from, limit, err := a.directoryPageArgs(r.Context(), r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	from = min(from, len(rows))
-	to := min(from+limit, len(rows))
-	writeJSON(w, http.StatusOK, map[string]any{"data": rows[from:to], "page": directoryPageInfo(limit, to, to < len(rows))})
+	writeDirectoryPage(a, w, r, rows)
 }
 
 func (a *App) getAutopayJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:read")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:read")
+	if !ok {
 		return
 	}
 	v, err := a.Billing.GetAutopay(r.Context(), p, domain.ID(r.PathValue("autopay_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, v, err)
 }
 
 func (a *App) stopAutopayJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:write")
+	if !ok {
 		return
 	}
 	v, err := a.Billing.StopAutopay(r.Context(), p, domain.ID(r.PathValue("autopay_id")))
-	if err != nil {
-		writePaymentError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writePaymentResult(w, v, err)
 }
 
 // checkedAutopayChargeJSON records that staff checked a charge flagged for them, such as
 // one a payment module couldn't cancel (payment.plans.v1 not_found or outcome_unknown).
 // The body may be empty; a schedule_unknown charge needs its outcome.
 func (a *App) checkedAutopayChargeJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:write")
+	if !ok {
 		return
 	}
 	var in struct {
@@ -97,11 +78,7 @@ func (a *App) checkedAutopayChargeJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := a.Billing.MarkAutopayChargeChecked(r.Context(), p, domain.ID(r.PathValue("autopay_id")), domain.ID(r.PathValue("charge_id")), in.Outcome)
-	if err != nil {
-		writePaymentError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writePaymentResult(w, v, err)
 }
 
 var autopayScreens = template.Must(template.New("autopay").Funcs(template.FuncMap{

@@ -737,11 +737,7 @@ func (a *App) planCardPost(w http.ResponseWriter, r *http.Request, portal bool, 
 	rec := &planRecorder{header: http.Header{}}
 	a.idempotentCharge(rec, r, p, op, raw, func(w http.ResponseWriter) {
 		plan, err := call(r.Context(), p)
-		if err != nil {
-			writePaymentError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, plan)
+		writePaymentResult(w, plan, err)
 	})
 	if rec.code == http.StatusOK {
 		planOutcome(w, r, portal, title, done, nil, links...)

@@ -247,16 +247,12 @@ func keepMatters(rows []MatterView, keep func(bool) bool) []MatterView {
 }
 
 func (h *Handler) mergeRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/v1/matters/{matter_id}/archive", h.archiveMatterJSON)
+	mux.HandleFunc("POST /api/v1/matters/{matter_id}/archive", h.writeAPI(h.archiveMatterJSON))
 	mux.HandleFunc("POST /api/v1/matters/{matter_id}/merge", h.mergeJSON("matter_id", "merge_matter", h.Svc.MergeMatter))
 	mux.HandleFunc("POST /api/v1/contacts/{contact_id}/merge", h.mergeJSON("contact_id", "merge_contact", h.Svc.MergeContact))
 }
 
-func (h *Handler) archiveMatterJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) archiveMatterJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	id := domain.ID(r.PathValue("matter_id"))
 	var replay map[string]any
 	hit, hold, err := h.Svc.idemBegin(r.Context(), p, r.Header.Get("Idempotency-Key"), "archive_matter", string(id), nil, &replay)
