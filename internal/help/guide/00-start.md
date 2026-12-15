@@ -22,6 +22,8 @@ When Togavsu runs on a public domain it gets a public certificate, and browsers 
 
 The certificate lasts ten years. Trust it again only if Togavsu is reinstalled with new data.
 
+The nightly update replaces only the core, so an older install can show this topic before its own files have the script and [the certificate download](/togavsu-local-root.crt). If the download answers Not found, or the Togavsu folder has no deploy\trust folder, the admin brings the install files up to date with the steps under Certificates in the install guide. Until then, the admin copies the certificate on the computer that runs Togavsu, in the Togavsu folder: `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt togavsu-local-root.crt`. To read its values there, on Windows double-click the file and look at **Thumbprint** under **Details**; on Linux, `openssl x509 -in togavsu-local-root.crt -noout -fingerprint -sha1` prints the thumbprint, and the same with `-sha256` prints the fingerprint. Carry the file to each staff computer on a USB drive or a shared folder, and follow By hand from step 2.
+
 ### With the script
 
 The install folder has a script for Windows and one for Linux in deploy\trust. A staff computer downloads the certificate over plain HTTP, so the script trusts it only when its fingerprint matches the one printed on the computer that runs Togavsu.

@@ -85,6 +85,8 @@ powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address to
 
 On Linux, run `sudo sh trust-local-certificate.sh togavsu.lan <SHA-256 fingerprint>`. The script downloads the certificate from `http://<address>/togavsu-local-root.crt`. That download isn't protected, so the script trusts the certificate for every user on that computer only when its fingerprint matches; otherwise it changes nothing. To do it by hand instead, or on a Mac, follow Help & Training > Trust the local certificate (`/help/topics/trust-local-certificate`). Firefox on Linux keeps its own list; that topic covers it too. The certificate lasts ten years; trust it again only after a reinstall with new data.
 
+The nightly update replaces only the core, so an install set up before the trust scripts can show that help topic while its own files lack them. If the install folder has no `deploy/trust` folder, or `http://<address>/togavsu-local-root.crt` answers 404 on a local certificate, copy the new release's `deploy/caddy/Caddyfile` and `deploy/trust` folder from the install zip over the old ones, then run `docker compose restart caddy`. The full update under Module network limits on existing installs, below, covers these too. Until then, copy the certificate out with `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt` and carry it to each staff computer; the help topic has the steps.
+
 To force a mode, add the line `TOGAVSU_TLS=internal` or `TOGAVSU_TLS=public` to `.env`, then run `docker compose up -d --wait`. Remove the line, or set it to `auto`, to go back to picking by address. Public mode can't get a public certificate for a private name.
 
 ## A released install updates its core each night

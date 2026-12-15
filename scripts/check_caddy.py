@@ -82,6 +82,23 @@ def check_proxy_and_errors(config, secure):
     assert "http://" not in page["body"] and "https://" not in page["body"], "maintenance page loads an outside asset"
 
 
+def check_local_root_routes(config, mode):
+    """Only internal mode serves the local root. Public mode answers 404 on both
+    listeners, even when an install switched from internal keeps the old root."""
+    servers = list(config["apps"]["http"]["servers"].values())
+    assert len(servers) == 2, [server["listen"] for server in servers]
+    for server in servers:
+        text = json.dumps(server)
+        assert "/togavsu-local-root.crt" in text, (mode, server["listen"])
+        files = list(handlers(server, "file_server"))
+        if mode == "internal":
+            assert len(files) == 1, (server["listen"], files)
+            assert "pki/authorities/local" in text, server["listen"]
+        else:
+            assert not files and "pki/authorities" not in text, (server["listen"], files)
+            assert any(str(answer.get("status_code")) == "404" for answer in handlers(server, "static_response")), server["listen"]
+
+
 def check():
     caddy = os.environ.get("CADDY", "caddy")
     cases = {
@@ -124,10 +141,11 @@ def check():
         assert filters["request>uri"] == {"filter": "regexp", "regexp": r"^/share/f/[^?]*|\?.*"}, filters["request>uri"]
         assert filters["request>headers>Referer"]["filter"] == "delete"
         check_proxy_and_errors(config, secure)
+        check_local_root_routes(config, expected)
     invalid = subprocess.run(["sh", "-eu", "-c", '. "$1"', "sh", str(ROOT / "deploy/caddy/tls-mode.sh")],
                              env=dict(os.environ, TOGAVSU_TLS="invalid"), capture_output=True)
     assert invalid.returncode == 2
-    print("PASS: Caddy internal/public selection, overrides, IP default_sni and setup-code log redaction, one managed upstream and the maintenance answers (23 adaptations).")
+    print("PASS: Caddy internal/public selection, overrides, IP default_sni and setup-code log redaction, one managed upstream, the maintenance answers and the local root only in internal mode (23 adaptations).")
     check_live(caddy)
 
 

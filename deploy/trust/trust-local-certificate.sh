@@ -40,8 +40,15 @@ else
     wget -q -O "$file" "http://$host/togavsu-local-root.crt" || fail "Could not download http://$host/togavsu-local-root.crt"
   fi
 fi
-subject=$(openssl x509 -in "$file" -noout -subject -nameopt RFC2253 2>/dev/null) \
+[ "$(grep -c -e '-----BEGIN' "$file")" = 1 ] \
+  || fail "What came back is not exactly one certificate. Togavsu may be using a public certificate, which needs no trust step. Nothing was trusted."
+# Re-encode the one certificate and trust only that, never the file as it came:
+# update-ca-certificates copies the whole file, including anything else in it.
+checked=$work/checked.crt
+openssl x509 -in "$file" -out "$checked" 2>/dev/null \
   || fail "What came back is not a certificate. Togavsu may be using a public certificate, which needs no trust step."
+file=$checked
+subject=$(openssl x509 -in "$file" -noout -subject -nameopt RFC2253)
 issuer=$(openssl x509 -in "$file" -noout -issuer -nameopt RFC2253)
 case "$subject" in
   "subject=CN=Caddy Local Authority"*) ;;

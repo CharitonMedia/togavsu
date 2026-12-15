@@ -56,8 +56,14 @@ try {
             Stop-WithMessage ("Could not download the certificate from http://$host_/togavsu-local-root.crt : " + $_.Exception.Message)
         }
     }
+    # Exactly one PEM certificate, and only that certificate object goes into the
+    # store below, never the file as it came.
+    $text = [IO.File]::ReadAllText($file)
+    if (([regex]::Matches($text, '-----BEGIN')).Count -ne 1) {
+        Stop-WithMessage 'What came back is not exactly one certificate. Togavsu may be using a public certificate, which needs no trust step. Nothing was trusted.'
+    }
     try {
-        $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2($file)
+        $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2(,[IO.File]::ReadAllBytes($file))
     } catch {
         Stop-WithMessage 'What came back is not a certificate. Togavsu may be using a public certificate, which needs no trust step.'
     }
@@ -78,7 +84,9 @@ try {
     if ($existing) {
         Write-Host 'This computer already trusts the Togavsu certificate.'
     } else {
-        Import-Certificate -FilePath $file -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+        $store = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
+        $store.Open('ReadWrite')
+        try { $store.Add($cert) } finally { $store.Close() }
         Write-Host 'This computer now trusts the Togavsu certificate. Close and reopen the browser.'
     }
     Write-Host ('Certificate: ' + $cert.Subject + ', good until ' + $cert.NotAfter.ToString('yyyy-MM-dd'))

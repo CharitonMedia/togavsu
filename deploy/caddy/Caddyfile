@@ -29,11 +29,12 @@
 	}
 }
 
-(localroot) {
-	# The root of Caddy's local certificate authority, for staff computers to trust
-	# (help topic trust-local-certificate). The rewrite pins the one file: the
-	# authority's private key sits beside it and is never served. On a public
-	# certificate the file doesn't exist and this answers 404.
+# The root of Caddy's local certificate authority, for staff computers to trust
+# (help topic trust-local-certificate). Imported by TLS mode, like the tls snippets
+# above: only the internal mode serves it.
+(localroot-internal) {
+	# The rewrite pins the one file: the authority's private key sits beside it and
+	# is never served.
 	handle /togavsu-local-root.crt {
 		root * {$XDG_DATA_HOME:/data}/caddy/pki/authorities/local
 		rewrite * /root.crt
@@ -44,8 +45,16 @@
 	}
 }
 
+(localroot-public) {
+	# A public certificate needs no trust step. An install switched from internal
+	# keeps its old root in caddy_data; never hand that out.
+	handle /togavsu-local-root.crt {
+		respond 404
+	}
+}
+
 http:// {
-	import localroot
+	import localroot-{$TOGAVSU_TLS:internal}
 	handle /ready {
 		respond "ok" 200
 	}
@@ -56,7 +65,7 @@ http:// {
 
 https://{$TOGAVSU_DOMAIN:localhost} {
 	import {$TOGAVSU_TLS:internal}
-	import localroot
+	import localroot-{$TOGAVSU_TLS:internal}
 	handle /ready {
 		respond "ok" 200
 	}
