@@ -87,7 +87,10 @@ else
   # Keep the certificate already checked above: downloading it again would skip the
   # fingerprint check. It goes in a new folder of its own, never a fixed name in the
   # current folder, which someone else could have planted a link at.
+  # Once the file is in place, open the folder for reading so the staff member's
+  # browser, which doesn't run as root, can import it. Only root can change either.
   keep=$(mktemp -d "${TMPDIR:-/tmp}/togavsu-trust.XXXXXX") && cp "$file" "$keep/$name" \
+    && chmod 0644 "$keep/$name" && chmod 0755 "$keep" \
     || fail "This computer has neither update-ca-certificates nor update-ca-trust, and the checked certificate could not be saved. Nothing was trusted."
   fail "This computer has neither update-ca-certificates nor update-ca-trust. The checked certificate is saved as $keep/$name, with SHA-256 fingerprint $fingerprint. Add that file to this computer's certificate list by hand; don't download it again."
 fi
