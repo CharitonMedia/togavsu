@@ -55,7 +55,7 @@ class SyntheticRepo(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.repo)
         for rel in ("scripts/ci/full-acceptance.sh", "scripts/release/full_acceptance.py",
                     "scripts/release/record_desktop_install.py", "scripts/release/word_review_evidence.py",
-                    "scripts/release/verify_install_package.py"):
+                    "scripts/release/verify_install_package.py", "scripts/release/rollback_evidence.py"):
             os.makedirs(os.path.join(self.repo, os.path.dirname(rel)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, rel), os.path.join(self.repo, rel))
         for rel, data in (("docs/release/acceptance-evidence.json", EVIDENCE),
@@ -92,6 +92,28 @@ class SyntheticRepo(unittest.TestCase):
 
 
 class FullAcceptanceSubset(SyntheticRepo):
+    def test_updater_phase_needs_all_rollback_cases_even_without_recorded_gaps(self):
+        path = Path(self.repo, "docs/release/acceptance-evidence.json")
+        criteria_path = Path(self.repo, "docs/build/acceptance.json")
+        evidence = json.loads(path.read_text())
+        criteria = json.loads(criteria_path.read_text())
+        criteria.append({"id": "AC-016"})
+        criteria_path.write_text(json.dumps(criteria))
+        for f4 in ([], ["ok-b"], ["ok-a"]):
+            with self.subTest(f4=f4):
+                evidence["criteria"]["AC-016"] = {
+                    "checks": ["ok-a"], "gaps": [],
+                    "rollback_checks": {"F2": ["ok-a"], "F3": ["ok-a"], "F4": f4},
+                }
+                path.write_text(json.dumps(evidence))
+                subprocess.run(GIT + ["commit", "-qam", "configure synthetic updater evidence"],
+                               cwd=self.repo, check=True)
+                proc, result, _ = self.run_script("AC-016")
+                self.assertEqual(result["checks"]["ok-a"]["status"], "pass")
+                self.assertEqual(proc.returncode, 0 if f4 == ["ok-a"] else 1, proc.stdout + proc.stderr)
+                if proc.returncode:
+                    self.assertIn("F2, F3 and F4", result["criteria"]["AC-016"]["reasons"][0])
+
     def test_subset_runs_exactly_the_listed_criteria_and_passes(self):
         proc, res, ran = self.run_script(" AC-002,AC-001,AC-002 ")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

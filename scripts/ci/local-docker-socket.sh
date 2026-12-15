@@ -28,3 +28,18 @@ require_disposable_matter_clock() {
     return 1
   fi
 }
+
+# Docker reserves container names atomically on the selected daemon. The lock
+# container stays stopped, and its returned ID identifies the fixture to remove.
+reserve_matter_clock() {
+  require_disposable_matter_clock "$1" || return 1
+  if ! reservation=$("$1" create --name togavsu-release-matter-clock-lock --network none busybox:1.36 true); then
+    echo "Could not reserve the Docker engine for a Matter Clock acceptance check" >&2
+    return 1
+  fi
+  if ! require_disposable_matter_clock "$1"; then
+    "$1" rm "$reservation" >/dev/null
+    return 1
+  fi
+  printf '%s\n' "$reservation"
+}

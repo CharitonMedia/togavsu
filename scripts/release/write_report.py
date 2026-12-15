@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 
+from rollback_evidence import rollback_cases_mapped
 from word_review_evidence import word_evidence_is_bound, word_review_passed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -339,11 +340,8 @@ def updater_evidence_passed(run, approved):
     if approved is None:
         return False
     updater = approved["criteria"]["AC-016"]
-    cases = updater.get("rollback_checks")
     checks = updater["checks"]
-    if (updater.get("gaps") or not isinstance(cases, dict) or set(cases) != {"F2", "F3", "F4"}
-            or any(not isinstance(mapped, list) or not mapped or not set(mapped) <= set(checks)
-                   for mapped in cases.values())):
+    if updater.get("gaps") or not rollback_cases_mapped(updater):
         return False
     tagged = run["criteria"].get("AC-016", {})
     return (set(checks) <= set(tagged.get("checks", []))

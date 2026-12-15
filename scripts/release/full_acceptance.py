@@ -35,6 +35,7 @@ import sys
 import time
 from uuid import uuid4
 
+from rollback_evidence import rollback_cases_mapped
 from word_review_evidence import word_evidence_is_bound, word_review_passed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -371,6 +372,8 @@ def main():
             elif r["status"] != "pass":
                 why.append(ch + " " + r["status"])
         why += ["gap: " + g for g in c.get("gaps", [])]
+        if cid == "AC-016" and not c.get("gaps") and not rollback_cases_mapped(c):
+            why.append("AC-016 requires tagged checks for rollback cases F2, F3 and F4")
         notes = []
         if cid == "AC-041" and not word_evidence_is_bound(c.get("operator_evidence"), c["checks"]):
             why.append("Word evidence requires a recorded review for the DOCX used by its reproduction check")

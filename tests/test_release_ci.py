@@ -174,6 +174,26 @@ fi
                 self.assertIn("engine without an existing Matter Clock container", proc.stderr)
                 self.assertNotIn("unexpected Docker invocation", proc.stderr)
 
+    def test_both_module_checks_require_the_same_engine_reservation(self):
+        selected = self.directory / "desktop.sock"
+        listener = self.enterContext(socket.socket(socket.AF_UNIX))
+        listener.bind(str(selected))
+        self.env["DOCKER_HOST"] = f"unix://{selected}"
+        _exe(self.docker, """case "$*" in
+  'ps -aq --filter label=togavsu.module=matter-clock') exit 0;;
+  'container inspect togavsu-mod-matter-clock') exit 1;;
+  'create --name togavsu-release-matter-clock-lock --network none busybox:1.36 true')
+    echo "container name already in use" >&2; exit 1;;
+  *) echo "unexpected Docker invocation" >&2; exit 2;;
+esac
+""")
+        for script in ("test-module-container.sh", "test-module-stack.sh"):
+            with self.subTest(script=script):
+                proc = self.run_script(script)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("Could not reserve the Docker engine", proc.stderr)
+                self.assertNotIn("unexpected Docker invocation", proc.stderr)
+
 
 class TaggedAcceptanceTools(unittest.TestCase):
     def test_certification_runs_privileged_supervisor_tests_in_the_test_container(self):

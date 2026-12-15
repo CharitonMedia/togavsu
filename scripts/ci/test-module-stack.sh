@@ -10,9 +10,11 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 cd "$root"
 docker=${DOCKER:-docker}
+reservation=
 if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
   . "$root/scripts/ci/local-docker-socket.sh"
-  require_disposable_matter_clock "$docker"
+  reservation=$(reserve_matter_clock "$docker")
+  trap '"$docker" rm "$reservation" >/dev/null || true' EXIT
 fi
 project=${TOGAVSU_MODSTACK_PROJECT:-togavsu-modstack}
 # The default host ports (29443, and 29080 for HTTP) sit below Linux's ephemeral range
@@ -53,9 +55,14 @@ cleanup() {
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   "$docker" rm -f "$reg" >/dev/null 2>&1 || true
   rm -rf "$work"
+  if [ -n "$reservation" ]; then
+    "$docker" rm "$reservation" >/dev/null || true
+  fi
   exit "$status"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 "$docker" run -d --name "$reg" -p "127.0.0.1:$regport:5000" registry:2 >/dev/null
 "$docker" build -q -f examples/matter-clock/Dockerfile -t "$repo:stack" . >/dev/null
