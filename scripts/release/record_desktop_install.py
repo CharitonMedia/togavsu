@@ -154,7 +154,8 @@ def verify_and_start(checkout, directory, trusted_key, digests, tag, revision):
                 [docker, "image", "inspect", "--format", "{{.Id}}", ref], text=True,
             ).strip()
     try:
-        subprocess.run(compose + ["up", "-d", "--no-build", "--wait"], cwd=directory, env=env, check=True)
+        subprocess.run(compose + ["up", "-d", "--no-build", "--wait", "--wait-timeout", "300"],
+                       cwd=directory, env=env, check=True)
         core = subprocess.check_output(compose + ["ps", "-q", "core"], cwd=directory, env=env, text=True).strip()
         running_id = subprocess.check_output([docker, "inspect", "--format", "{{.Image}}", core], text=True).strip()
         if not core_image_id or running_id != core_image_id:

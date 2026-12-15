@@ -20,3 +20,11 @@ local_docker_socket() {
   echo "Release acceptance requires a reachable local Docker Unix socket" >&2
   return 1
 }
+
+require_disposable_matter_clock() {
+  installed=$("$1" ps -aq --filter label=togavsu.module=matter-clock) || return 1
+  if [ -n "$installed" ] || "$1" container inspect togavsu-mod-matter-clock >/dev/null 2>&1; then
+    echo "Release acceptance requires an engine without an existing Matter Clock container" >&2
+    return 1
+  fi
+}

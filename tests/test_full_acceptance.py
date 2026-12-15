@@ -940,6 +940,7 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual(report["status"], "pending")
         self.assertEqual(report["release_gates"]["docker-desktop"], "pending")
         self.assertEqual(report["release_gates"]["signed-release"], "pass")
+        self.assertIn("AC-001", report["pending_acceptance_ids"])
 
     def test_word_evidence_must_exist_in_the_tagged_tree_and_match_its_hash(self):
         record = "docs/release/evidence/AC-041-word.md"
@@ -1075,6 +1076,11 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual(report["release_gates"]["docker-desktop"], "pending")
         self.assertEqual(report["desktop_platform_evidence"]["windows"]["status"], "pass")
         self.assertEqual(report["desktop_platform_evidence"]["macos"]["status"], "pending")
+        self.assertEqual(report["pending_acceptance_ids"], ["AC-001"])
+        cases = {case["id"]: case for case in report["phase_cases"]}
+        for case in ("full-acceptance", "desktop-install"):
+            self.assertEqual(cases[case]["pending_acceptance_ids"], ["AC-001"])
+            self.assertEqual(cases[case]["status"], "fail")
 
     def test_desktop_evidence_must_match_platform_tag_and_tested_revision_and_pass(self):
         self.write_all()

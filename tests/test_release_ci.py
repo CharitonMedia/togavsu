@@ -154,6 +154,25 @@ esac
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("using a different Docker engine", proc.stderr)
 
+    def test_both_module_checks_refuse_existing_matter_clock_before_mutating_docker(self):
+        selected = self.directory / "desktop.sock"
+        listener = self.enterContext(socket.socket(socket.AF_UNIX))
+        listener.bind(str(selected))
+        self.env["DOCKER_HOST"] = f"unix://{selected}"
+        _exe(self.docker, """if [ "$*" = 'ps -aq --filter label=togavsu.module=matter-clock' ]; then
+  printf 'existing-container\\n'
+else
+  echo "unexpected Docker invocation" >&2
+  exit 2
+fi
+""")
+        for script in ("test-module-container.sh", "test-module-stack.sh"):
+            with self.subTest(script=script):
+                proc = self.run_script(script)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("engine without an existing Matter Clock container", proc.stderr)
+                self.assertNotIn("unexpected Docker invocation", proc.stderr)
+
 
 class TaggedAcceptanceTools(unittest.TestCase):
     def test_certification_runs_privileged_supervisor_tests_in_the_test_container(self):
@@ -333,6 +352,20 @@ class TaggedBackupImage(unittest.TestCase):
 
 
 class NonDemoHealth(unittest.TestCase):
+    def test_health_checks_retry_startup_errors_with_bounded_timeouts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            curl = Path(directory, "curl")
+            docker = Path(directory, "docker")
+            _exe(curl, 'test "$*" = "-skf --max-time 5 --retry 20 --retry-delay 1 --retry-max-time 90 --retry-all-errors '
+                       'https://localhost/api/v1/health" || exit 2\necho \'{"demo":false}\'\n')
+            _exe(docker, 'echo false\n')
+            proc = subprocess.run(
+                ["sh", str(Path(ROOT, "scripts/release/check-non-demo.sh")), "https://localhost", "synthetic-image"],
+                env=dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", DOCKER=str(docker)),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
     def test_optimized_python_still_refuses_demo_health(self):
         with tempfile.TemporaryDirectory() as directory:
             curl = Path(directory, "curl")

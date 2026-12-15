@@ -535,6 +535,10 @@ def build(task, phase_dir):
             report["windows_desktop_full_run"] = windows_desktop_full_run(main_run)
             if not report["windows_desktop_full_run"] or any(item["status"] != "pass" for item in platforms.values()):
                 gates["docker-desktop"] = "pending"
+                mark_criterion_pending(report, "AC-001", "missing fresh full-run or published installer evidence on Docker Desktop")
+                for case in cases:
+                    if "AC-001" in case["acceptance_ids"]:
+                        mark_phase_pending(case, "AC-001")
         report["release_gates"] = gates
         missing = sorted(set(gate_names) - set(main_run.get("release_gates", {})))
         if missing:

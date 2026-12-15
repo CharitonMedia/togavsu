@@ -10,6 +10,10 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 cd "$root"
 docker=${DOCKER:-docker}
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+  . "$root/scripts/ci/local-docker-socket.sh"
+  require_disposable_matter_clock "$docker"
+fi
 project=${TOGAVSU_MODSTACK_PROJECT:-togavsu-modstack}
 # The default host ports (29443, and 29080 for HTTP) sit below Linux's ephemeral range
 # (32768-60999). A port in that range can be held by any outbound socket; 38080 once

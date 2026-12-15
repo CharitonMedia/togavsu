@@ -6,7 +6,10 @@ set -eu
 base=${1:?installation URL required}
 image=${2:?shipped core image id required}
 docker=${DOCKER:-docker}
-curl -skf "$base/api/v1/health" | python3 -c '
+# Compose can report ready before the edge has started serving HTTPS.
+health=$(curl -skf --max-time 5 --retry 20 --retry-delay 1 --retry-max-time 90 --retry-all-errors \
+  "$base/api/v1/health")
+printf '%s\n' "$health" | python3 -c '
 import json
 import sys
 if json.load(sys.stdin).get("demo") is not False:
