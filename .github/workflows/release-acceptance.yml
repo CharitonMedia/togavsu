@@ -11,8 +11,45 @@ on:
 permissions:
   contents: read
 jobs:
+  eligible-tag:
+    name: Validate release tag on main
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      revision: ${{ steps.verify.outputs.revision }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Validate the selected release tag
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          PUSH_SHA: ${{ github.event_name == 'push' && github.sha || '' }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
+          revision=$(git rev-parse --verify --end-of-options "refs/tags/${RELEASE_TAG}^{commit}")
+          if [ -n "$PUSH_SHA" ]; then
+            pushed_commit=$(git rev-parse --verify --end-of-options "${PUSH_SHA}^{commit}")
+            test "$revision" = "$pushed_commit" || {
+              echo "::error::The public tag does not match the commit that triggered this run"
+              exit 1
+            }
+          fi
+          test "$(sh scripts/release/published-tag-revision.sh "$RELEASE_TAG")" = "$revision"
+          python3 scripts/release/integrated_release.py "$revision"
+          git cat-file -e "$revision:scripts/ci/run-tagged-acceptance.sh"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
   full-acceptance:
     name: Full acceptance
+    needs: eligible-tag
     runs-on: [self-hosted, linux, togavsu-lawlab]
     permissions:
       actions: read
@@ -52,31 +89,15 @@ jobs:
       TOGAVSU_PSQL: /usr/lib/postgresql/17/bin/psql
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
         with:
-          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          ref: ${{ needs.eligible-tag.outputs.revision }}
           persist-credentials: false
           fetch-depth: 0
           fetch-tags: true
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - name: Verify the pushed tag commit
-        if: github.event_name == 'push'
-        env:
-          PUSH_SHA: ${{ github.sha }}
-        run: |
-          pushed_commit=$(git rev-parse --verify --end-of-options "${PUSH_SHA}^{commit}")
-          test "$(git rev-parse --verify HEAD)" = "$pushed_commit" || {
-            echo "::error::The checked-out tag does not match the commit that triggered this run"
-            exit 1
-          }
-      - name: Check certification tooling is present at the selected tag
-        id: certification-tooling
-        run: |
-          git cat-file -e HEAD:scripts/ci/run-tagged-acceptance.sh || {
-            echo "::error::Select a release tag that contains the certification tooling"
-            exit 1
-          }
       - name: Prepared transactions on in Postgres
         run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }} ${{ job.services.postgres_b.id }}
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
@@ -93,10 +114,6 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update
           sudo apt-get install -y postgresql-client-17 jq gh
-      - name: Verify the reviewed release integration
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release/integrated_release.py "$(git rev-parse --verify HEAD)"
       - name: Install cosign
         env:
           COSIGN_VERSION: v2.4.1
@@ -116,12 +133,12 @@ jobs:
           unset TOGAVSU_ACCEPTANCE_IDS
           sh scripts/ci/run-tagged-acceptance.sh
       - name: Acceptance results
-        if: always() && steps.certification-tooling.outcome == 'success'
+        if: always() && steps.checkout.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: full-acceptance
           path: ${{ runner.temp }}/acceptance
       - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.certification-tooling.outcome == 'success'
+        if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh

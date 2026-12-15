@@ -49,8 +49,9 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
     def test_certification_checks_out_and_verifies_the_same_tag(self):
         job = self.job
         self.assertIn("    name: Full acceptance", job)
-        checkout = job.index("      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262")
-        self.assertIn("          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}", job[checkout:checkout + 8])
+        full = job.index("  full-acceptance:")
+        checkout = job.index("      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262", full)
+        self.assertIn("          ref: ${{ needs.eligible-tag.outputs.revision }}", job[checkout:checkout + 8])
         self.assertIn("          fetch-depth: 0", job[checkout:checkout + 8])
         self.assertIn("          fetch-tags: true", job[checkout:checkout + 8])
         install = job.index("      - name: Install cosign")
@@ -67,27 +68,31 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
         self.assertNotIn("continue-on-error", "\n".join(step))
 
     def test_tag_push_rejects_a_checkout_at_a_replacement_commit(self):
-        start = self.job.index("      - name: Verify the pushed tag commit")
-        end = self.job.index("      - name: Check certification tooling is present at the selected tag")
+        start = self.job.index("      - name: Validate the selected release tag")
+        end = self.job.index("  full-acceptance:")
         step = self.job[start:end]
-        self.assertIn("        if: github.event_name == 'push'", step)
-        self.assertIn("          PUSH_SHA: ${{ github.sha }}", step)
+        self.assertIn("          PUSH_SHA: ${{ github.event_name == 'push' && github.sha || '' }}", step)
         body = "\n".join(line[10:] for line in step[step.index("        run: |") + 1:])
         with tempfile.TemporaryDirectory() as checkout:
             subprocess.run(GIT + ["init", "-q"], cwd=checkout, check=True)
             subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "pushed"], cwd=checkout, check=True)
             pushed = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=checkout, text=True).strip()
             subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "replacement"], cwd=checkout, check=True)
-            proc = subprocess.run(["bash", "-ec", body], cwd=checkout, env=dict(os.environ, PUSH_SHA=pushed),
+            subprocess.run(GIT + ["tag", "v1.0.0"], cwd=checkout, check=True)
+            proc = subprocess.run(["bash", "-ec", body], cwd=checkout,
+                                  env=dict(os.environ, PUSH_SHA=pushed, RELEASE_TAG="v1.0.0"),
                                   capture_output=True, text=True)
             self.assertEqual(proc.returncode, 1)
             self.assertIn("does not match the commit that triggered this run", proc.stdout)
 
-    def test_only_tags_with_certification_tooling_are_selected(self):
-        gate = self.job.index("      - name: Check certification tooling is present at the selected tag")
-        setup = self.job.index("      - name: Prepared transactions on in Postgres")
-        self.assertIn("          git cat-file -e HEAD:scripts/ci/run-tagged-acceptance.sh || {", self.job[gate:setup])
-        self.assertLess(gate, setup)
+    def test_trusted_main_validates_tags_before_the_self_hosted_job(self):
+        full = self.job.index("  full-acceptance:")
+        self.assertIn("    runs-on: ubuntu-latest", self.job[:full])
+        self.assertIn("          ref: refs/heads/main", self.job[:full])
+        self.assertIn('          python3 scripts/release/integrated_release.py "$revision"', self.job[:full])
+        self.assertIn('          git cat-file -e "$revision:scripts/ci/run-tagged-acceptance.sh"', self.job[:full])
+        self.assertIn("    needs: eligible-tag", self.job[full:])
+        self.assertIn("      - name: Prepared transactions on in Postgres", self.job[full:])
 
     def test_cosign_pin_matches_the_release_workflow(self):
         release = _load(RELEASE)

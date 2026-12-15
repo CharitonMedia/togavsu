@@ -101,23 +101,22 @@ class FullAcceptanceSubset(SyntheticRepo):
         criteria_path.write_text(json.dumps(criteria))
         evidence = json.loads(path.read_text())
         evidence["criteria"]["AC-017"] = {"checks": ["perf-p95"], "gaps": []}
-        for expected in (True, False):
-            with self.subTest(expected=expected):
+        for samples in (200, 8):
+            with self.subTest(samples=samples):
                 command = ('test -z "${TOGAVSU_PERF_ONLY+x}" && test -z "${TOGAVSU_PERF_WARMUP+x}" && '
-                           'printf "AC-017 n=%s concurrency=%s\\n" "$TOGAVSU_PERF_N" "$TOGAVSU_PERF_CONCURRENCY"')
-                evidence["checks"]["perf-p95"] = {
-                    "command": command if expected else 'echo "AC-017 n=1 concurrency=1"',
-                }
+                           'printf "AC-017 n=%s concurrency=%s\\n" "$TOGAVSU_PERF_N" "$TOGAVSU_PERF_CONCURRENCY" && '
+                           f'echo "AC-017 measured min_samples={samples}"')
+                evidence["checks"]["perf-p95"] = {"command": command}
                 path.write_text(json.dumps(evidence))
                 subprocess.run(GIT + ["commit", "-qam", "configure synthetic performance check"],
                                cwd=self.repo, check=True)
                 with patch.dict(os.environ, {"TOGAVSU_PERF_N": "1", "TOGAVSU_PERF_CONCURRENCY": "1",
                                              "TOGAVSU_PERF_WARMUP": "1", "TOGAVSU_PERF_ONLY": "one page"}):
                     proc, result, _ = self.run_script("AC-017")
-                self.assertEqual(proc.returncode, 0 if expected else 1, proc.stdout + proc.stderr)
+                self.assertEqual(proc.returncode, 0 if samples == 200 else 1, proc.stdout + proc.stderr)
                 check = result["checks"]["perf-p95"]
                 self.assertEqual(check.get("perf_workload"), {"samples_per_endpoint": 200, "concurrency": 4}
-                                 if expected else None)
+                                 if samples == 200 else None)
 
     def test_updater_phase_needs_all_rollback_cases_even_without_recorded_gaps(self):
         path = Path(self.repo, "docs/release/acceptance-evidence.json")

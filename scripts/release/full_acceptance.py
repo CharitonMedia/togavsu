@@ -226,8 +226,9 @@ def run_check(cid, spec, logdir, release_tag=None):
         problems.append("the check reported PENDING")
     if cid == "perf-p95" and proc.returncode == 0:
         sizes = set(re.findall(r"^[ \t]*AC-017 n=(\d+) concurrency=(\d+)[ \t]*$", text, re.M))
+        measured = set(re.findall(r"^[ \t]*AC-017 measured min_samples=(\d+)[ \t]*$", text, re.M))
         expected = str(PERF_WORKLOAD["samples_per_endpoint"]), str(PERF_WORKLOAD["concurrency"])
-        if sizes == {expected}:
+        if sizes == {expected} and measured == {expected[0]}:
             result["perf_workload"] = PERF_WORKLOAD
         else:
             problems.append("AC-017 did not record the required sample size and concurrency")

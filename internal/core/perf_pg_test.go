@@ -148,6 +148,7 @@ func TestReleasePerfP95(t *testing.T) {
 	var all []time.Duration
 	var failed []string
 	var out strings.Builder
+	minSamples := n
 	fmt.Fprintf(&out, "\nAC-017 n=%d concurrency=%d\n%-8s %-26s %5s %9s %9s %9s %s\n", n, conc, "as", "endpoint", "n", "p50", "p95", "max", "result")
 	for _, who := range []struct {
 		name string
@@ -158,6 +159,7 @@ func TestReleasePerfP95(t *testing.T) {
 				continue
 			}
 			lat, status, err := perfRun(who.c, e.path, n, conc)
+			minSamples = min(minSamples, len(lat))
 			res := "ok"
 			switch {
 			case err != nil:
@@ -182,6 +184,7 @@ func TestReleasePerfP95(t *testing.T) {
 	fmt.Fprintf(&out, "overall  %-26s %5d %9s %9s %9s\n", "all requests", len(all), perfMs(perfPct(all, 50)), perfMs(overall), perfMs(perfPct(all, 100)))
 	t.Log(out.String())
 	fmt.Println(out.String())
+	fmt.Printf("AC-017 measured min_samples=%d\n", minSamples)
 	if only != "" {
 		failed = append(failed, "TOGAVSU_PERF_ONLY ran a subset; this is a diagnostic run, not an AC-017 result")
 	}
