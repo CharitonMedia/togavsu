@@ -18,7 +18,7 @@ Every staff screen has the sidebar on the left and the header across the top. Cl
 
 ## Trust the local certificate {#trust-local-certificate}
 <!-- where: Every staff computer > browser address bar | keywords: not secure, certificate, https warning, local certificate, private name, trusted root, caddy local authority, fingerprint -->
-When Togavsu runs on a public domain it gets a public certificate, and browsers trust it with no help. On a private name such as desk, an IP address, or localhost, Togavsu issues its certificate itself, and each computer has to trust it once. It does the same on a public domain when the admin set it to use its own certificate (`TOGAVSU_TLS=internal` in the install's .env file). Until it does, the browser shows Not secure.
+When Togavsu runs on a public domain it gets a public certificate, and browsers trust it with no help. On a private name such as desk, an IP address, or localhost, Togavsu issues its certificate itself, and each computer has to trust it once. It does the same on a public domain when the admin set it to use its own certificate (`TOGAVSU_TLS=internal` in the install's .env file, or set in the shell that starts Togavsu). Until it does, the browser shows Not secure.
 
 The certificate lasts ten years. Trust it again only if Togavsu is reinstalled with new data.
 

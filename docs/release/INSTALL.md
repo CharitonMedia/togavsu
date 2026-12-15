@@ -31,7 +31,7 @@ A public domain gets a real certificate on its own once its DNS points at this c
    ```
 
    A source build takes about ten minutes the first time.
-6. Skip this step for a public domain, unless `.env` sets `TOGAVSU_TLS=internal` (Certificates, below). On `localhost`, an IP address, a private name, or any address in internal mode, trust the local certificate on this computer so the browser doesn't show Not secure. In PowerShell opened as administrator, in the same folder:
+6. Do this step on every install; the script asks the running Togavsu which certificate it uses. On a public certificate it says so, trusts nothing, and you go on to step 7. On `localhost`, an IP address, a private name, or any address in internal mode (Certificates, below), trust the local certificate on this computer so the browser doesn't show Not secure. In PowerShell opened as administrator, in the same folder:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1
@@ -75,7 +75,7 @@ Open Help & Training > Getting started > Admin next. It walks through every admi
 
 ## Certificates
 
-Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate, and so does any address when `.env` sets `TOGAVSU_TLS=internal` (below). Browsers show Not secure on a local certificate until the computer trusts it.
+Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate, and so does any address when `TOGAVSU_TLS=internal` is set, in `.env` (below) or in the shell that starts Togavsu. Browsers show Not secure on a local certificate until the computer trusts it.
 
 Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certificate.ps1` (Windows) or `deploy/trust/trust-local-certificate.sh` (Mac and Linux) to the staff computer and run it as administrator with the address staff type and the SHA-256 fingerprint from install step 6. On Windows, in PowerShell opened as administrator:
 
