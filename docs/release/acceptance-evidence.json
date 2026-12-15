@@ -21,12 +21,18 @@
         "supervisor-suite",
         "backup-integration",
         "ui-qc",
-        "compose-first-run"
+        "compose-first-run",
+        "tagged-product-ci"
       ],
       "requirement": "Every product CI suite passes at the tested revision: Core tests, API contract tests, QA harness tests, Supervisor tests, Backup integration and the core image build with its cases, plus the UI QC and the Linux Compose first run."
     }
   },
   "checks": {
+    "tagged-product-ci": {
+      "command": "python3 scripts/release/product_ci_evidence.py",
+      "needs": [],
+      "about": "The exact published tag commit has a successful Product CI run and passing required jobs, including the Supervisor image and smoke checks."
+    },
     "core-suite": {
       "command": "sh scripts/ci/test-core.sh release",
       "needs": [

@@ -35,7 +35,10 @@ services:
       - "127.0.0.1:$port:443"
 YAML
 # TOGAVSU_CORE_IMAGE runs a core image built under another tag (default togavsu-core:local).
-if [ -n "${TOGAVSU_CORE_IMAGE:-}" ]; then
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RECEIPT:-}" ]; then
+  . "$root/scripts/ci/tagged-core-compose.sh"
+  tagged_core_compose_services "$docker" >> "$work/override.yaml"
+elif [ -n "${TOGAVSU_CORE_IMAGE:-}" ]; then
   cat >> "$work/override.yaml" <<YAML
   core:
     image: $TOGAVSU_CORE_IMAGE
@@ -84,6 +87,9 @@ until curl -skf "$base/api/v1/health" >/dev/null; do
   i=$((i + 1)); [ "$i" -lt 90 ] || { echo "core did not answer $base" >&2; exit 1; }; sleep 1
 done
 core=$(compose ps -q core)
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RECEIPT:-}" ]; then
+  verify_tagged_core_container "$docker" "$core"
+fi
 started=$("$docker" inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$core")
 compose exec -T core /usr/local/bin/core setup-code | python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
 python3 -m tests.e2e.module_stack "$base" "$work/state.json" "$work/matter-clock.signed.json" "$work/key.pem" &

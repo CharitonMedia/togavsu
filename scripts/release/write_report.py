@@ -26,6 +26,7 @@ import sys
 import tempfile
 
 from acceptance_requirements import PERF_WORKLOAD, rollback_cases_mapped
+from product_ci_evidence import verified_product_ci
 from word_review_evidence import word_evidence_is_bound, word_review_passed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -233,6 +234,11 @@ def certification_gates(run, approved, artifacts):
         if verified and name == "signed-release":
             verified = artifacts is not None and all(
                 run["checks"][cid].get("release_tag") == run["release_tag"] for cid in checks
+            )
+        if verified and name == "product-suites":
+            recorded = run["checks"].get("tagged-product-ci", {}).get("product_ci_run")
+            verified = isinstance(recorded, dict) and recorded == verified_product_ci(
+                run["release_tag"], run["tested_revision"],
             )
         if not verified:
             gates[name] = "pending"
@@ -460,7 +466,7 @@ def build(task, phase_dir):
     tests = []
     for cid, r in main_run["checks"].items():
         t = {"id": cid, "command": r["command"], "exit_code": r["exit_code"], "status": r["status"]}
-        for k in ("seconds", "problems", "reason", "perf_workload"):
+        for k in ("seconds", "problems", "reason", "perf_workload", "product_ci_run"):
             if k in r:
                 t[k] = r[k]
         tests.append(t)

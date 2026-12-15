@@ -231,6 +231,11 @@ def run_check(cid, spec, logdir, release_tag=None):
             result["perf_workload"] = PERF_WORKLOAD
         else:
             problems.append("AC-017 did not record the required sample size and concurrency")
+    if cid == "tagged-product-ci" and proc.returncode == 0:
+        try:
+            result["product_ci_run"] = json.loads(text)
+        except ValueError:
+            problems.append("Product CI did not record the tagged workflow run")
     result["status"] = "pass" if proc.returncode == 0 and not problems else "fail"
     if problems:
         result["problems"] = problems
@@ -343,7 +348,7 @@ def main():
             ["git", "describe", "--tags", "--exact-match", head], cwd=ROOT, capture_output=True, text=True
         ).stdout.strip()
     desktop_checks = ev["release_gates"].get("docker-desktop", {}).get("checks", [])
-    fresh_checks = set(signature_checks) | set(desktop_checks) | {"perf-p95"}
+    fresh_checks = set(signature_checks) | set(desktop_checks) | {"perf-p95", "tagged-product-ci"}
     results = {}
     if args.reuse:
         try:

@@ -35,6 +35,10 @@ services:
     volumes:
       - $work/marketplace-config.json:/etc/togavsu-marketplace/config.json:ro
 EOF
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RECEIPT:-}" ]; then
+  . "$root/scripts/ci/tagged-core-compose.sh"
+  tagged_core_compose_services "$docker" >> "$work/marketplace-ci.yaml"
+fi
 compose() { "$docker" compose -p "$project" -f "$root/compose.yaml" -f "$work/marketplace-ci.yaml" "$@"; }
 cleanup() {
   status=$?
@@ -74,6 +78,11 @@ while :; do
   sleep $((i * 20))
 done
 rm -f "$up_log"
+core_release_container=$(compose ps -q core)
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RECEIPT:-}" ]; then
+  verify_tagged_core_container "$docker" "$core_release_container"
+fi
+core_release_image=$("$docker" inspect --format '{{.Image}}' "$core_release_container")
 compose exec -T core /usr/local/bin/core setup-link
 
 # Startup check: GET /v1/listings answers 200 from inside the network (no published port).
@@ -101,8 +110,6 @@ wait_health() {
   done
 }
 wait_health
-core_release_container=$(compose ps -q core)
-core_release_image=$("$docker" inspect --format '{{.Image}}' "$core_release_container")
 sh "$root/scripts/release/check-non-demo.sh" "$base" "$core_release_image"
 cd "$root"
 compose exec -T core /usr/local/bin/core setup-code | python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
@@ -184,7 +191,7 @@ fi
 echo "the serving core cannot read the superuser URL and mounts its secrets read-only"
 # core migrate without the superuser volume fails instead of skipping the seal.
 set +e
-nomig=$("$docker" run --rm -v "${project}_appsecrets:/appsecrets:ro" togavsu-core:local migrate 2>&1)
+nomig=$("$docker" run --rm -v "${project}_appsecrets:/appsecrets:ro" "$core_release_image" migrate 2>&1)
 code=$?
 set -e
 if [ "$code" -eq 0 ] || ! printf '%s' "$nomig" | grep -q "migrate needs"; then
@@ -220,7 +227,7 @@ fi
 echo "dbinit handed a superuser-owned core schema to togavsu_app"
 # The ledgers are unsealed now; the serving core refuses to start on them.
 set +e
-refused=$(timeout 120 "$docker" compose -p "$project" -f "$root/compose.yaml" run --rm --no-deps -T core 2>&1)
+refused=$(timeout 120 "$docker" compose -p "$project" -f "$root/compose.yaml" -f "$work/marketplace-ci.yaml" run --rm --no-deps -T core 2>&1)
 code=$?
 set -e
 if [ "$code" -eq 0 ] || [ "$code" -eq 124 ] || ! printf '%s' "$refused" | grep -q "not sealed"; then

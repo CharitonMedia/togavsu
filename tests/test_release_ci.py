@@ -196,6 +196,23 @@ esac
 
 
 class TaggedAcceptanceTools(unittest.TestCase):
+    def test_tagged_compose_uses_the_verified_core_image_and_refuses_a_different_running_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            docker = Path(directory, "docker")
+            _exe(docker, 'case "$1" in image) echo sha256:tagged;; inspect) echo sha256:other;; esac\n')
+            env = dict(os.environ, TOGAVSU_EDITOR_BASE_IMAGE="togavsu-core:acceptance-test",
+                       TOGAVSU_EDITOR_BASE_IMAGE_ID="sha256:tagged")
+            proc = subprocess.run(
+                ["sh", "-ec", '. scripts/ci/tagged-core-compose.sh; tagged_core_compose_services "$1"; '
+                 'verify_tagged_core_container "$1" running-core', "tagged-core-test", str(docker)],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(proc.stdout.count("image: togavsu-core:acceptance-test"), 2)
+            self.assertEqual(proc.stdout.count("build: !reset null"), 2)
+            self.assertEqual(proc.stdout.count("pull_policy: never"), 2)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("running Compose core does not match", proc.stderr)
+
     def test_certification_runs_privileged_supervisor_tests_in_the_test_container(self):
         checks = json.loads(Path(ROOT, "docs/release/acceptance-evidence.json").read_text())["checks"]
         self.assertEqual(checks["supervisor-suite"]["command"], "sh scripts/ci/test-supervisor-container.sh")
@@ -286,7 +303,8 @@ elif command != "rm":
             self.assertIn(f"org.opencontainers.image.revision={revision}", log.read_text())
             self.assertIn("create sha256:tagged-image", log.read_text())
             backup_tag = next(line for line in log.read_text().splitlines() if line.startswith("togavsu-core:acceptance-"))
-            self.assertIn(f"-t togavsu-core:local -t {backup_tag}", log.read_text())
+            self.assertIn(f"-t {backup_tag}", log.read_text())
+            self.assertNotIn("-t togavsu-core:local", log.read_text())
             self.assertIn(f"image rm {backup_tag.replace('togavsu-core:', 'togavsu-core-test:')} {backup_tag}", log.read_text())
             self.assertNotIn("togavsu-core:stale", log.read_text())
 
@@ -407,6 +425,7 @@ class UpdaterAcceptanceImages(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tools = Path(directory)
             _exe(tools / "go", 'exit 0\n')
+            _exe(tools / "curl", 'exit 2\n')
             _exe(tools / "cosign", 'case "$1" in generate-key-pair) touch cosign.pub;; esac\n')
             _exe(tools / "docker", """printf '%s\\n' "$*" >> "$TEST_DOCKER_LOG"
 case "$1" in

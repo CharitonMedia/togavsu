@@ -727,6 +727,33 @@ class ReleaseReport(unittest.TestCase):
 
 
 class PublishedArtifacts(unittest.TestCase):
+    def test_product_ci_requires_the_latest_exact_tag_run_and_its_required_jobs(self):
+        product_ci = _load_release_script("product_ci_evidence")
+        revision = "a" * 40
+        tag = "v1.0.0"
+        run = {"head_sha": revision, "head_branch": tag, "event": "push", "id": 123, "run_attempt": 2,
+               "path": ".github/workflows/product-ci.yml", "status": "completed", "conclusion": "success"}
+        jobs = [{"id": i, "name": name, "conclusion": "success"}
+                for i, name in enumerate(sorted(product_ci.REQUIRED_JOBS), start=2)]
+        for defect in (None, "newer failed run", "failed image job", "different tag"):
+            with self.subTest(defect=defect):
+                runs = [run]
+                results = [dict(id=1, name="Supervisor image", conclusion="failure"), *jobs]
+                if defect == "newer failed run":
+                    runs = [dict(run, id=124, conclusion="failure"), run]
+                elif defect == "failed image job":
+                    results.append({"id": 99, "name": "Supervisor image", "conclusion": "failure"})
+                elif defect == "different tag":
+                    runs = [dict(run, head_branch="v2.0.0")]
+                with patch.object(product_ci, "github_api", side_effect=[
+                    {"workflow_runs": runs}, [{"jobs": results}],
+                ]):
+                    result = product_ci.verified_product_ci(tag, revision)
+                if defect is None:
+                    self.assertEqual(result, {"id": 123, "attempt": 2, "release_tag": tag, "tested_revision": revision})
+                else:
+                    self.assertIsNone(result)
+
     def test_live_release_reruns_the_tagged_signed_verifier_and_checks_its_artifacts(self):
         writer = _load_release_script("write_report")
         evidence = dict(release_tag="v1.0.0", tested_revision="a" * 40, install_zip_sha256="b" * 64,
@@ -772,6 +799,11 @@ class FinalReleaseReport(unittest.TestCase):
         self.enterContext(patch.object(self.writer, "ROOT", self.repo))
         self.live_release = self.enterContext(
             patch.object(self.writer, "live_published_release_matches", side_effect=lambda artifacts: artifacts is not None)
+        )
+        self.live_product_ci = self.enterContext(
+            patch.object(self.writer, "verified_product_ci", side_effect=lambda tag, revision: {
+                "id": 1234, "attempt": 1, "release_tag": tag, "tested_revision": revision,
+            })
         )
         tools = Path(self.enterContext(tempfile.TemporaryDirectory()))
         fake_git = tools / "git"
@@ -841,6 +873,9 @@ class FinalReleaseReport(unittest.TestCase):
                 },
             )
             res["checks"]["debt-audit"]["tail"] = ["ponytail markers: 3; ledger entries: 2"]
+            res["checks"]["tagged-product-ci"]["product_ci_run"] = {
+                "id": 1234, "attempt": 1, "release_tag": tag, "tested_revision": self.REV,
+            }
         with open(os.path.join(self.dir, phase + ".json"), "w") as f:
             json.dump(res, f)
         with open(os.path.join(self.dir, phase + ".exit"), "w") as f:
@@ -910,6 +945,14 @@ class FinalReleaseReport(unittest.TestCase):
         self.write_all(**{"full-acceptance": {"mode": "subset"}})
         with self.assertRaises(SystemExit):
             self.writer.build(self.TASK, self.dir)
+
+    def test_missing_live_tagged_product_ci_keeps_product_suites_pending(self):
+        self.write_all()
+        self.live_product_ci.side_effect = None
+        self.live_product_ci.return_value = None
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertEqual(report["release_gates"]["product-suites"], "pending")
 
     def test_pending_desktop_and_gates_keep_the_final_report_pending(self):
         self.write_all(**{"full-acceptance": {"failing": ["AC-001"], "gates": {"signed-release": "pending"}},

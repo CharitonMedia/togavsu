@@ -54,7 +54,7 @@ case "${TOGAVSU_ACCEPTANCE_OUT:-}" in
 esac
 cd "$checkout"
 git archive --format=tar "$revision" > "$work/source.tar"
-"$docker" build --platform linux/amd64 -f deploy/core.Dockerfile -t togavsu-core:local -t "$backup_image" \
+"$docker" build --platform linux/amd64 -f deploy/core.Dockerfile -t "$backup_image" \
   --label "org.opencontainers.image.revision=$revision" --iidfile "$work/core-image.id" - < "$work/source.tar"
 mkdir "$work/tools"
 image_id=$(cat "$work/core-image.id")
