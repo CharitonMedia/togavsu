@@ -134,6 +134,7 @@ def verify_and_start(checkout, directory, trusted_key, digests, tag, revision):
     image_revisions = {}
     for name, digest in digests.items():
         ref = f"{REGISTRY}/{name}@{digest}"
+        subprocess.run(["bash", str(checkout / "scripts/release/verify-public-image.sh"), ref], check=True)
         subprocess.run(
             [cosign, "verify", "--key", str(key),
              "--insecure-ignore-tlog=true", ref],

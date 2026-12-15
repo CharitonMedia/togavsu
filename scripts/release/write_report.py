@@ -534,6 +534,9 @@ def build(task, phase_dir):
                 if case["id"] in report["unverified_tagged_build_phases"]:
                     case["status"] = "fail"
                     report["status"] = "pending"
+                    for criterion in case["acceptance_ids"]:
+                        mark_phase_pending(case, criterion)
+                        mark_criterion_pending(report, criterion, f"{case['id']} lacks verified tagged build provenance")
             report["signed_release_artifacts"] = artifacts
             platforms = desktop_platform_results(phase_dir, tag, revision)
             for item in platforms.values():

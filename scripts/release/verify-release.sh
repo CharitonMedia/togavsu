@@ -36,15 +36,15 @@ if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 || -z ${LOCAL_RELEASES_DIR:-} ]]; th
   tagged_revision=$(git -C "$release_root" rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) \
     || release_fail "release tag does not match tested revision"
   [[ $tagged_revision == "$tested_revision" ]] || release_fail "release tag does not match tested revision"
+  published_revision=$(sh "$release_root/scripts/release/published-tag-revision.sh" "$tag") \
+    || release_fail "could not resolve the public GitHub tag $tag"
+  [[ $published_revision == "$tested_revision" ]] || release_fail "the public GitHub tag does not match the tested revision"
 fi
 if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
   ORG=CharitonMedia
   REGISTRY=ghcr.io/charitonmedia
   export GH_HOST=github.com
   unset COSIGN_REPOSITORY
-  published_revision=$(sh "$release_root/scripts/release/published-tag-revision.sh" "$tag") \
-    || release_fail "could not resolve the published GitHub tag $tag"
-  [[ $published_revision == "$tested_revision" ]] || release_fail "the published GitHub tag does not match the tested revision"
   [[ ${TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK:-0} != 1 && -z ${LOCAL_RELEASES_DIR:-} ]] \
     || release_fail "release acceptance does not allow local dry-run settings"
   [[ -z ${COSIGN_REGISTRY_FLAGS:-} ]] || release_fail "release acceptance does not allow Cosign flag overrides"
@@ -184,6 +184,10 @@ if [[ -z ${LOCAL_RELEASES_DIR:-} ]]; then
   platform=(--platform linux/amd64)
 fi
 while read -r image ref _; do
+  if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+    sh "$release_root/scripts/release/verify-public-image.sh" "$ref" \
+      || release_fail "core release image is not publicly pullable at its recorded digest: $ref"
+  fi
   release_verify_image "$ref"
   if [[ -z ${LOCAL_RELEASES_DIR:-} ]]; then
     "$docker" pull --platform linux/amd64 "$ref" >/dev/null
@@ -201,28 +205,17 @@ release_data index "$work/core/modules.json" "$tag" "$ORG" "$REGISTRY"
 jq -r '.modules[] | [.id,.repo,.tag,.version,.image,.digest,.package,.package_sha256,.package_url] | @tsv' \
   "$work/core/modules.json" > "$work/modules"
 verify_public_module() {
-  local ref=$1 digest=$2 url=$3 sha=$4 image scope token
-  image=${ref#ghcr.io/}
-  image=${image%@*}
-  scope=repository:$image:pull
+  local ref=$1 url=$2 sha=$3
   curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 90 \
     --output "$work/public-package" "$url" || release_fail "module package is not publicly downloadable: $url"
   [[ $(release_data sha256 "$work/public-package") == "$sha" ]] \
     || release_fail "public module package SHA-256 mismatch: $url"
-  token=$(curl --disable --fail --silent --show-error --proto '=https' --max-time 30 \
-    --get --data-urlencode service=ghcr.io --data-urlencode "scope=$scope" https://ghcr.io/token \
-    | jq -er '.token | strings | select(length > 0)') || release_fail "module image has no anonymous pull token: $ref"
-  curl --disable --fail --silent --show-error --proto '=https' --max-time 60 \
-    --header "Authorization: Bearer $token" \
-    --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json' \
-    --output "$work/public-manifest" "https://ghcr.io/v2/$image/manifests/$digest" \
-    || release_fail "module image is not publicly pullable: $ref"
-  [[ sha256:$(release_data sha256 "$work/public-manifest") == "$digest" ]] \
-    || release_fail "public module manifest digest mismatch: $ref"
+  sh "$release_root/scripts/release/verify-public-image.sh" "$ref" \
+    || release_fail "module image is not publicly pullable at its recorded digest: $ref"
 }
 while IFS=$'\t' read -r id repo module_tag version ref digest package sha package_url; do
   if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
-    verify_public_module "$ref" "$digest" "$package_url" "$sha"
+    verify_public_module "$ref" "$package_url" "$sha"
   fi
   release_verify_image "$ref"
   release_download "$repo" "$module_tag" "$package" "$work/$id"

@@ -499,7 +499,7 @@ class VerifyRelease(unittest.TestCase):
         os.makedirs(os.path.join(self.repo, "scripts", "release"))
         os.makedirs(os.path.join(self.repo, "deploy", "release"))
         for script in ("verify-release.sh", "lib-release.sh", "published-tag-revision.sh", "package-skill.sh",
-                       "verify_install_package.py", "render-compose.sh", "package-install.sh"):
+                       "verify_install_package.py", "verify-public-image.sh", "render-compose.sh", "package-install.sh"):
             shutil.copy(os.path.join(ROOT, "scripts", "release", script),
                         os.path.join(self.repo, "scripts", "release"))
         # Signature-verifier plumbing here runs in a synthetic checkout.
@@ -562,8 +562,13 @@ elif url.netloc == "ghcr.io" and url.path == "/token":
     print(json.dumps({"token": "anonymous-fixture"}))
 elif url.netloc == "ghcr.io":
     assert "Authorization: Bearer anonymous-fixture" in args
-    image = url.path.split("/")[3].removeprefix("togavsu-")
-    output.write_text(image if os.environ.get("TEST_PUBLIC_MODULE_FAILURE") != "manifest" else "mismatch")
+    image = url.path.split("/")[3]
+    if image in ("togavsu-core", "togavsu-supervisor", "togavsu-laya"):
+        if os.environ.get("TEST_PUBLIC_MODULE_FAILURE") == "core":
+            sys.exit(22)
+        output.write_text(image)
+    else:
+        output.write_text(image.removeprefix("togavsu-") if os.environ.get("TEST_PUBLIC_MODULE_FAILURE") != "manifest" else "mismatch")
 else:
     sys.exit(22)
 """)
@@ -809,7 +814,7 @@ else:
         self.tag()
         r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TEST_PUBLIC_REVISION="f" * 40)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("published GitHub tag does not match", r.stderr)
+        self.assertIn("public GitHub tag does not match", r.stderr)
         self.assertEqual(self.cosign_calls(), [])
 
     def test_acceptance_refuses_tag_from_another_revision(self):
@@ -838,6 +843,13 @@ else:
         self.assertIn("release tag does not match tested revision", proc.stderr)
         self.assertEqual(self.cosign_calls(), [])
 
+    def test_signing_machine_refuses_when_the_public_tag_has_moved(self):
+        self.tag()
+        proc = self.run_verify(TOGAVSU_RELEASE_TAG="v1.0.0", TEST_PUBLIC_REVISION="f" * 40)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("public GitHub tag does not match", proc.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
     def test_valid_installer_cannot_hide_a_mismatched_standalone_compose_asset(self):
         self.tag()
         self.standalone_compose.write_text(self.standalone_compose.read_text() + "# altered asset\n")
@@ -850,7 +862,8 @@ else:
 
     def test_certification_refuses_modules_without_public_immutable_assets(self):
         self.tag()
-        for failure, message in (("package", "not publicly downloadable"), ("manifest", "public module manifest digest mismatch")):
+        for failure, message in (("package", "not publicly downloadable"), ("manifest", "public image manifest digest mismatch"),
+                                 ("core", "core release image is not publicly pullable")):
             with self.subTest(failure=failure):
                 proc = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TEST_PUBLIC_MODULE_FAILURE=failure)
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)

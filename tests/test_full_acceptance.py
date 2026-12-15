@@ -552,6 +552,9 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             start = next(i for i, command in enumerate(commands) if "up" in command)
             verified = [command[-1] for command in commands[:start] if command[0] == "cosign"]
             self.assertCountEqual(verified, [f"{recorder.REGISTRY}/{name}@{digest}" for name, digest in digests.items()])
+            anonymous = [command[-1] for command in commands[:start]
+                         if command[0] == "bash" and command[1].endswith("verify-public-image.sh")]
+            self.assertCountEqual(anonymous, verified)
             self.assertIn("--no-build", commands[start])
             check_setup_page.assert_called_once_with("https://localhost/setup?code=synthetic")
 
@@ -1062,6 +1065,21 @@ class FinalReleaseReport(unittest.TestCase):
         report = self.writer.build(self.TASK, self.dir)
         self.assertEqual(report["status"], "pending")
         self.assertEqual(report["unverified_tagged_build_phases"], ["backup-restore"])
+        self.assertEqual(report["pending_acceptance_ids"], ["AC-018"])
+        backup = next(case for case in report["phase_cases"] if case["id"] == "backup-restore")
+        self.assertEqual(backup["pending_acceptance_ids"], ["AC-018"])
+
+    def test_word_result_remains_pending_without_tagged_editor_provenance(self):
+        self.write_all()
+        path = Path(self.dir, "full-acceptance.json")
+        run = json.loads(path.read_text())
+        run.pop("tagged_editor_tools")
+        path.write_text(json.dumps(run))
+        report = self.writer.build(self.TASK, self.dir)
+        full = next(case for case in report["phase_cases"] if case["id"] == "full-acceptance")
+        self.assertIn("AC-041", report["pending_acceptance_ids"])
+        self.assertIn("AC-041", full["pending_acceptance_ids"])
+        self.assertNotIn("AC-041", full["passed_acceptance_ids"])
 
     def test_a_full_summary_does_not_prove_an_unrecorded_word_check(self):
         self.write_all()
