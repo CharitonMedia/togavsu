@@ -37,7 +37,7 @@ A public domain gets a real certificate on its own once its DNS points at this c
    powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1
    ```
 
-   On Linux, run `sudo sh deploy/trust/trust-local-certificate.sh`. Either one prints the certificate's SHA-256 fingerprint and SHA-1 thumbprint; keep both for staff computers. Then close and reopen the browser. Certificates, below, covers staff computers.
+   On Linux, run `sh deploy/trust/trust-local-certificate.sh` the way you ran `docker compose up`: without `sudo` if you started Togavsu without it. It asks Docker as you, so it reaches the same Togavsu, and uses `sudo` only to add the certificate, which can ask for your password. Either one prints the certificate's SHA-256 fingerprint and SHA-1 thumbprint; keep both for staff computers. Then close and reopen the browser. Certificates, below, covers staff computers.
 7. Open the setup link. The setup code is already in it.
 
 The first start writes the database passwords, the supervisor's token, and the field encryption key into Docker volumes. A one-time `migrate` step then sets up the database and locks the trust ledger and the audit log. From then on the app can add entries to either one but can't change or delete them. The core refuses to start on a database whose ledgers aren't locked. It never gets the database administrator's password; only the `migrate` step and the supervisor can read that (the `adminsecrets` volume).

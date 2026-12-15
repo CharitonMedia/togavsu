@@ -20,7 +20,7 @@ BASE=https://<address>
 C="--fail-with-body -sS --cacert ./togavsu-local-root.crt --capath /dev/null"   # drop --cacert and --capath for a public certificate
 ```
 
-In PowerShell, use `curl.exe` with the same arguments, adding `--ssl-revoke-best-effort` on a local certificate. `Invoke-RestMethod -Method <M> -Uri $BASE/... -Headers @{Authorization="Bearer $T"} -ContentType application/json -Body (ConvertTo-Json -Compress $obj)` works only when Windows itself trusts the certificate: a public one, or a local one after the trust script has run on this computer. Build JSON bodies with `jq -n` or `ConvertTo-Json`, never by pasting a secret into a string by hand.
+In PowerShell, use `curl.exe` with the same arguments, adding `--ssl-revoke-best-effort` on a local certificate. `Invoke-RestMethod -Method <M> -Uri $BASE/... -Headers @{Authorization="Bearer $T"} -ContentType application/json -Body (ConvertTo-Json -Compress $obj)` is only for a public certificate. On a local certificate use `curl.exe` with the copied file, even after the trust script has run: Windows' own list also trusts every public authority, so it would accept another server with a public certificate for the same name. Build JSON bodies with `jq -n` or `ConvertTo-Json`, never by pasting a secret into a string by hand.
 
 ## Health and setup state
 

@@ -26,7 +26,7 @@ The certificate lasts ten years. Trust it again only if Togavsu is reinstalled w
 
 The install folder has a script for Windows and one for Mac and Linux in deploy\trust. A staff computer downloads the certificate over plain HTTP, so the script trusts it only when it is exactly one certificate and its fingerprint matches the one printed on the computer that runs Togavsu.
 
-1. On the computer that runs Togavsu, open PowerShell as administrator in the Togavsu folder and run `powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1`. On Linux, run `sudo sh deploy/trust/trust-local-certificate.sh` in the Togavsu folder. Copy the SHA-256 fingerprint and the SHA-1 thumbprint it prints.
+1. On the computer that runs Togavsu, open PowerShell as administrator in the Togavsu folder and run `powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1`. On Linux, run `sh deploy/trust/trust-local-certificate.sh` in the Togavsu folder, the way Togavsu was started: without sudo if it was started without it. The script asks for sudo itself when it adds the certificate. Copy the SHA-256 fingerprint and the SHA-1 thumbprint it prints.
 2. Copy the script to each staff computer. On Windows, open PowerShell as administrator and run `powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address desk -Fingerprint <SHA-256 fingerprint>`, with the address staff type in place of desk. On a Mac or Linux, open Terminal and run `sudo sh trust-local-certificate.sh desk <SHA-256 fingerprint>`. On a Mac, macOS can ask for an administrator password in a window; allow it. If the fingerprint doesn't match, nothing changes.
 3. Close and reopen the browser.
 

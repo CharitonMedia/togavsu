@@ -4,11 +4,13 @@
 # name such as "desk" or "togavsu.lan", or when .env sets TOGAVSU_TLS=internal. A public
 # domain otherwise gets a public certificate and needs none of this.
 #
-# Run it as root:
-#   On the computer that runs Togavsu, in the Togavsu folder (the one with compose.yaml):
-#     sudo sh deploy/trust/trust-local-certificate.sh
-#   On a staff computer, with the address staff type and the SHA-256 fingerprint the
-#   first run printed:
+#   On the computer that runs Togavsu, in the Togavsu folder (the one with compose.yaml),
+#   run it the way you run docker compose there: without sudo if you start Togavsu
+#   without it. It asks Docker as that user, so it reaches the same Togavsu, and uses
+#   sudo itself only to add the certificate, which can ask for your password:
+#     sh deploy/trust/trust-local-certificate.sh
+#   On a staff computer, as root, with the address staff type and the SHA-256
+#   fingerprint the first run printed:
 #     sudo sh trust-local-certificate.sh desk AB:CD:...
 #
 # A staff computer downloads the certificate over plain HTTP, which anyone on the
@@ -22,7 +24,18 @@
 # still warn.
 set -eu
 fail() { echo "$*" >&2; exit 1; }
-[ "$(id -u)" = 0 ] || fail "Run this as root (sudo). Trusting a certificate for every user on this computer needs it."
+# Adding a certificate for every user needs root. On the computer that runs Togavsu,
+# only that step runs as root: docker compose run as root could reach another Docker
+# context or project than the one that started Togavsu.
+if [ "$(id -u)" = 0 ]; then
+  as_root() { "$@"; }
+elif [ $# -eq 0 ] && command -v sudo >/dev/null 2>&1; then
+  as_root() { sudo "$@"; }
+elif [ $# -eq 0 ]; then
+  fail "Adding the certificate needs root, and this computer has no sudo. Run this as root, from the account that starts Togavsu."
+else
+  fail "Run this as root (sudo). Trusting a certificate for every user on this computer needs it."
+fi
 command -v openssl >/dev/null 2>&1 || fail "This needs openssl. Install it and run this again."
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -101,21 +114,24 @@ if [ $# -gt 0 ]; then
 fi
 if [ "$(uname -s)" = Darwin ]; then
   # -d: the admin trust settings, for every user on this Mac.
-  security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$file" \
+  as_root security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$file" \
     || fail "macOS didn't add the certificate. If it asked for a password in a window, run this again and allow it. Nothing was trusted."
 elif [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
-  install -m 0644 "$file" /usr/local/share/ca-certificates/$name
-  update-ca-certificates >/dev/null
+  as_root install -m 0644 "$file" /usr/local/share/ca-certificates/$name \
+    && as_root update-ca-certificates >/dev/null \
+    || fail "Could not add the certificate to this computer's list. Nothing was trusted."
 elif [ -d /etc/pki/ca-trust/source/anchors ] && command -v update-ca-trust >/dev/null 2>&1; then
-  install -m 0644 "$file" /etc/pki/ca-trust/source/anchors/$name
-  update-ca-trust extract
+  as_root install -m 0644 "$file" /etc/pki/ca-trust/source/anchors/$name \
+    && as_root update-ca-trust extract \
+    || fail "Could not add the certificate to this computer's list. Nothing was trusted."
 else
   # Keep the certificate already checked above: downloading it again would skip the
   # fingerprint check. It goes in a new folder of its own, never a fixed name in the
   # current folder, which someone else could have planted a link at.
   # Once the file is in place, open the folder for reading so the staff member's
-  # browser, which doesn't run as root, can import it. Only root can change either.
-  # /tmp, not $TMPDIR: every user can reach /tmp, and root's TMPDIR may not be.
+  # browser can import it. Only the account that ran this (root, on a staff computer)
+  # can change either. /tmp, not $TMPDIR: every user can reach /tmp, and root's TMPDIR
+  # may not be.
   keep=$(mktemp -d /tmp/togavsu-trust.XXXXXX) && cp "$file" "$keep/$name" \
     && chmod 0644 "$keep/$name" && chmod 0755 "$keep" \
     || fail "This computer has neither update-ca-certificates nor update-ca-trust, and the checked certificate could not be saved. Nothing was trusted."
