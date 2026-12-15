@@ -38,11 +38,12 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
         self.workflow = _load(ACCEPTANCE)
         self.job = self.workflow.splitlines()
 
-    def test_certification_runs_only_for_tag_pushes_and_manual_tag_selection(self):
+    def test_certification_runs_only_after_product_ci_or_manual_tag_selection(self):
         triggers = self.workflow.split("on:\n", 1)[1].split("permissions:", 1)[0]
         self.assertEqual([line.strip() for line in triggers.splitlines() if re.match(r"^  \S", line)],
-                         ["push:", "workflow_dispatch:"])
-        self.assertIn("    tags: ['v*']", triggers)
+                         ["workflow_run:", "workflow_dispatch:"])
+        self.assertIn("    workflows: [Product CI]", triggers)
+        self.assertIn("    types: [completed]", triggers)
         self.assertIn("      release_tag:\n        description: Release tag to verify\n        required: true", triggers)
         self.assertNotIn("  full-acceptance:", _load(PRODUCT))
 
@@ -63,7 +64,7 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
         step = job[run:job.index("          sh scripts/ci/run-tagged-acceptance.sh", run) + 1]
         self.assertIn("          COSIGN_BIN: ${{ runner.temp }}/cosign", step)
         self.assertIn("          GH_TOKEN: ${{ github.token }}", step)
-        self.assertIn("          TOGAVSU_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}", step)
+        self.assertIn("          TOGAVSU_RELEASE_TAG: ${{ inputs.release_tag || github.event.workflow_run.head_branch }}", step)
         self.assertIn("          unset TOGAVSU_ACCEPTANCE_IDS", step)
         self.assertNotIn("continue-on-error", "\n".join(step))
 
@@ -71,7 +72,7 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
         start = self.job.index("      - name: Validate the selected release tag")
         end = self.job.index("  full-acceptance:")
         step = self.job[start:end]
-        self.assertIn("          PUSH_SHA: ${{ github.event_name == 'push' && github.sha || '' }}", step)
+        self.assertIn("          PUSH_SHA: ${{ github.event.workflow_run.head_sha || '' }}", step)
         body = "\n".join(line[10:] for line in step[step.index("        run: |") + 1:])
         with tempfile.TemporaryDirectory() as checkout:
             subprocess.run(GIT + ["init", "-q"], cwd=checkout, check=True)
@@ -83,11 +84,13 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
                                   env=dict(os.environ, PUSH_SHA=pushed, RELEASE_TAG="v1.0.0"),
                                   capture_output=True, text=True)
             self.assertEqual(proc.returncode, 1)
-            self.assertIn("does not match the commit that triggered this run", proc.stdout)
+            self.assertIn("does not match the commit tested by Product CI", proc.stdout)
 
     def test_trusted_main_validates_tags_before_the_self_hosted_job(self):
         full = self.job.index("  full-acceptance:")
         self.assertIn("    runs-on: ubuntu-latest", self.job[:full])
+        self.assertIn("      github.ref == 'refs/heads/main' &&", self.job[:full])
+        self.assertIn("        (github.event.workflow_run.event == 'push' &&", self.job[:full])
         self.assertIn("          ref: refs/heads/main", self.job[:full])
         self.assertIn('          python3 scripts/release/integrated_release.py "$revision"', self.job[:full])
         self.assertIn('          git cat-file -e "$revision:scripts/ci/run-tagged-acceptance.sh"', self.job[:full])
@@ -198,6 +201,28 @@ esac
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn("Could not reserve the Docker engine", proc.stderr)
                 self.assertNotIn("unexpected Docker invocation", proc.stderr)
+
+    def test_module_stack_checks_the_mounted_socket_before_starting_compose(self):
+        selected = self.directory / "desktop.sock"
+        listener = self.enterContext(socket.socket(socket.AF_UNIX))
+        listener.bind(str(selected))
+        self.env["DOCKER_HOST"] = f"unix://{selected}"
+        self.env["SELECTED_SOCKET"] = str(selected)
+        _exe(self.docker, """case "$*" in
+  'ps -aq --filter label=togavsu.module=matter-clock') exit 0;;
+  'container inspect togavsu-mod-matter-clock') exit 1;;
+  'create --name togavsu-release-matter-clock-lock --network none busybox:1.36 true') echo fixture-id;;
+  'info --format {{.ID}}') echo selected-engine;;
+  *"source=$SELECTED_SOCKET,target=/var/run/docker.sock,readonly"*) echo other-engine;;
+  'rm fixture-id') echo released-reservation >&2;;
+  *) echo "unexpected Docker invocation" >&2; exit 2;;
+esac
+""")
+        proc = self.run_script("test-module-stack.sh")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("The mounted Docker socket does not reach the selected engine", proc.stderr)
+        self.assertIn("released-reservation", proc.stderr)
+        self.assertNotIn("unexpected Docker invocation", proc.stderr)
 
 
 class TaggedAcceptanceTools(unittest.TestCase):
@@ -562,6 +587,8 @@ class VerifyRelease(unittest.TestCase):
         rendered.write_bytes(subprocess.check_output(
             ["sh", "scripts/release/render-compose.sh", self.core_digests], cwd=self.repo,
         ))
+        self.standalone_compose = Path(core, "compose.yaml")
+        shutil.copyfile(rendered, self.standalone_compose)
         self.install_zip = os.path.join(core, "togavsu-install-v1.0.0.zip")
         subprocess.run(
             ["sh", "scripts/release/package-install.sh", self.revision, str(rendered), self.install_zip],
@@ -761,7 +788,7 @@ class VerifyRelease(unittest.TestCase):
         subprocess.run(GIT + ["-C", self.repo, "commit", "--allow-empty", "-qm", "different revision"], check=True)
         r = self.run_verify(TOGAVSU_RELEASE_TAG="v1.0.0", TOGAVSU_RELEASE_ACCEPTANCE="1")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("release acceptance tag does not match tested revision", r.stderr)
+        self.assertIn("release tag does not match tested revision", r.stderr)
         self.assertEqual(self.cosign_calls(), [])
 
     def test_an_unsigned_image_fails(self):
@@ -772,6 +799,25 @@ class VerifyRelease(unittest.TestCase):
         self.assertNotEqual(r.returncode, 3)
         self.assertNotIn("all 18 images and 15 packages verify", r.stdout)
         self.assertEqual(len(self.cosign_calls()), 1)
+        self.assertTrue(self.cosign_calls()[0].endswith(self.core_refs["togavsu-core"]))
+
+    def test_signing_machine_refuses_an_explicit_tag_at_a_different_commit(self):
+        self.tag()
+        subprocess.run(GIT + ["-C", self.repo, "commit", "--allow-empty", "-qm", "move HEAD"], check=True)
+        proc = self.run_verify(TOGAVSU_RELEASE_TAG="v1.0.0")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("release tag does not match tested revision", proc.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_valid_installer_cannot_hide_a_mismatched_standalone_compose_asset(self):
+        self.tag()
+        self.standalone_compose.write_text(self.standalone_compose.read_text() + "# altered asset\n")
+        for certification in ("0", "1"):
+            with self.subTest(certification=certification):
+                proc = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE=certification)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("standalone Compose asset does not match", proc.stderr)
+                self.assertEqual(self.cosign_calls(), [])
 
     def test_supervisor_shipping_a_different_key_fails(self):
         self.tag()

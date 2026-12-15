@@ -13,8 +13,10 @@ docker=${DOCKER:-docker}
 reservation=
 if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
   . "$root/scripts/ci/local-docker-socket.sh"
+  selected_socket=$(local_docker_socket "$docker")
   reservation=$(reserve_matter_clock "$docker")
   trap '"$docker" rm "$reservation" >/dev/null || true' EXIT
+  verify_mounted_docker_socket "$docker" "$selected_socket"
 fi
 project=${TOGAVSU_MODSTACK_PROJECT:-togavsu-modstack}
 # The default host ports (29443, and 29080 for HTTP) sit below Linux's ephemeral range
@@ -34,6 +36,17 @@ services:
       - "127.0.0.1:$((port - 363)):80"
       - "127.0.0.1:$port:443"
 YAML
+if [ -n "$reservation" ]; then
+  cat >> "$work/override.yaml" <<YAML
+  supervisor:
+    volumes:
+      - type: bind
+        source: $(python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$selected_socket")
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+YAML
+fi
 # TOGAVSU_CORE_IMAGE runs a core image built under another tag (default togavsu-core:local).
 if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RECEIPT:-}" ]; then
   . "$root/scripts/ci/tagged-core-compose.sh"

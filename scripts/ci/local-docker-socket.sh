@@ -21,6 +21,17 @@ local_docker_socket() {
   return 1
 }
 
+verify_mounted_docker_socket() {
+  expected_engine=$("$1" info --format '{{.ID}}') || return 1
+  mounted_engine=$("$1" run --rm --network none --entrypoint docker \
+    --mount "type=bind,source=$2,target=/var/run/docker.sock,readonly" docker:27.5.1-cli \
+    --host unix:///var/run/docker.sock info --format '{{.ID}}') || return 1
+  if [ -z "$expected_engine" ] || [ "$expected_engine" != "$mounted_engine" ]; then
+    echo "The mounted Docker socket does not reach the selected engine" >&2
+    return 1
+  fi
+}
+
 require_disposable_matter_clock() {
   installed=$("$1" ps -aq --filter label=togavsu.module=matter-clock) || return 1
   if [ -n "$installed" ] || "$1" container inspect togavsu-mod-matter-clock >/dev/null 2>&1; then

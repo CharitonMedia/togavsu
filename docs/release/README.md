@@ -35,7 +35,7 @@ For `release-certification` (`--task release-certification`, a `full_acceptance`
 
 ## Code acceptance versus release evidence (owner decision, 2026-12-13)
 
-Code PRs run the required product and release checks and receive independent review. The [Release acceptance workflow](../../.github/workflows/release-acceptance.yml) runs on a release tag push or by manual dispatch with `release_tag` set. The workflow validates the tag from public main on a GitHub-hosted runner before the eligibility check hands the exact commit to LawLab. Dispatch the workflow from main. The selected tag must contain the integrated certification tooling. The published `v1.0.0-alpha.1` predates this procedure. The job runs the PostgreSQL preparation, acceptance suite and cleanup from the selected tag. It uploads the acceptance results even when a check fails. Diagnostic runs that reuse same-revision results rerun signature verification and the Docker Desktop check. The historical `release-final.json` records the pending result at its named revision.
+Code PRs run the required product and release checks and receive independent review. The [Release acceptance workflow](../../.github/workflows/release-acceptance.yml) runs from main after Product CI passes on a release tag, or by manual dispatch from main with `release_tag` set. The workflow validates the tag from public main on a GitHub-hosted runner before the eligibility check hands the exact commit to LawLab. Dispatch the workflow from main. The selected tag must contain the integrated certification tooling. The published `v1.0.0-alpha.1` predates this procedure. The job runs the PostgreSQL preparation, acceptance suite and cleanup from the selected tag. It uploads the acceptance results even when a check fails. Diagnostic runs that reuse same-revision results rerun signature verification and the Docker Desktop check. The historical `release-final.json` records the pending result at its named revision.
 
 ### Capture the four certification phases
 
@@ -115,7 +115,7 @@ The full release-verification run evaluates every gate. The signed-release gate 
 | docker-desktop | AC-001 subset and `scripts/release/record_desktop_install.py` | The source acceptance check passes. Certification additionally requires the same signed, published install ZIP to reach first-run setup on both Windows and macOS Docker Desktop. Until both platform records and the full Desktop run verify, AC-001 and the desktop-install phase stay pending. |
 | product-suites | the Core, API contract, QA harness, Supervisor, Backup integration, UI QC and Compose first-run scripts | Every product CI suite passes at the tested revision, not only the checks a criterion names. |
 
-The verification workflow uses public keys and read access to published artifacts. The integration lead runs the clean Docker Desktop installs and records the platform evidence for the tagged revision.
+The verification workflow uses public keys and read access to published artifacts. Run signing-machine verification from the exact tag checkout. Both verification paths check the standalone Compose asset and the install ZIP against the signed image digests. The integration lead runs the clean Docker Desktop installs and records the platform evidence for the tagged revision.
 
 ## Release signing
 

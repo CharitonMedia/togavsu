@@ -27,14 +27,17 @@ if [[ -z $tag ]]; then
   exit 3
 fi
 release_tag "$tag" || release_fail "not a release tag: $tag"
+tested_revision=$(git -C "$release_root" rev-parse --verify HEAD) || release_fail "cannot identify tested revision"
+if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 || -z ${LOCAL_RELEASES_DIR:-} ]]; then
+  tagged_revision=$(git -C "$release_root" rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) \
+    || release_fail "release tag does not match tested revision"
+  [[ $tagged_revision == "$tested_revision" ]] || release_fail "release tag does not match tested revision"
+fi
 if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
   ORG=CharitonMedia
   REGISTRY=ghcr.io/charitonmedia
   export GH_HOST=github.com
   unset COSIGN_REPOSITORY
-  tested_revision=$(git -C "$release_root" rev-parse --verify HEAD) || release_fail "cannot identify tested revision"
-  tagged_revision=$(git -C "$release_root" rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) || release_fail "release acceptance tag does not match tested revision"
-  [[ $tagged_revision == "$tested_revision" ]] || release_fail "release acceptance tag does not match tested revision"
   published_revision=$(sh "$release_root/scripts/release/published-tag-revision.sh" "$tag") \
     || release_fail "could not resolve the published GitHub tag $tag"
   [[ $published_revision == "$tested_revision" ]] || release_fail "the published GitHub tag does not match the tested revision"
@@ -68,11 +71,11 @@ if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
   release_gh release view "$tag" --repo "github.com/$ORG/togavsu" --json tagName,isDraft,publishedAt > "$work/release.json"
   jq -e --arg tag "$tag" '.tagName == $tag and .isDraft == false and (.publishedAt | strings | length > 0)' \
     "$work/release.json" >/dev/null || release_fail "the $tag release must be published"
-  release_download "$ORG/togavsu" "$tag" digests.json "$work/core"
-  jq -e --arg revision "$tested_revision" '.revision == $revision' "$work/core/digests.json" >/dev/null \
-    || release_fail "published digests record a different source revision"
-  release_data digests "$work/core/digests.json" "$tag" "$REGISTRY" '' > "$work/core/images"
 fi
+release_download "$ORG/togavsu" "$tag" digests.json "$work/core"
+jq -e --arg revision "$tested_revision" '.revision == $revision' "$work/core/digests.json" >/dev/null \
+  || release_fail "published digests record a different source revision"
+release_data digests "$work/core/digests.json" "$tag" "$REGISTRY" '' > "$work/core/images"
 [[ -s $RELEASE_PUBLIC_KEY ]] || release_fail "deploy/release/cosign.pub (the Togavsu release public key) is missing"
 [[ -s $MODULE_PUBLIC_KEY ]] || release_fail "deploy/release/module-key.pub is missing"
 # Certification uses the verifier built from the same committed tree as the release keys.
@@ -127,9 +130,10 @@ fi
 # every ./deploy file that compose.yaml mounts, plus both release public keys.
 install_zip=togavsu-install-$tag.zip
 release_download "$ORG/togavsu" "$tag" "$install_zip" "$work/core"
-if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+if [[ -z ${LOCAL_RELEASES_DIR:-} ]]; then
+  release_download "$ORG/togavsu" "$tag" compose.yaml "$work/core"
   python3 "$release_root/scripts/release/verify_install_package.py" \
-    "$release_root" "$tested_revision" "$work/core" "$work/core/$install_zip"
+    "$release_root" "$tested_revision" "$work/core" "$work/core/$install_zip" "$work/core/compose.yaml"
 fi
 python3 - "$work/core/$install_zip" "$install_zip" <<'PY'
 import re
@@ -171,25 +175,20 @@ except (OSError, UnicodeDecodeError, zipfile.BadZipFile) as error:
     refuse('is not a readable zip: ' + str(error))
 print('verified ' + name + ' holds compose.yaml and its ' + str(len(mounts)) + ' mounted deploy files and both release keys')
 PY
-if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
-  while read -r image ref _; do
-    release_verify_image "$ref"
+platform=()
+if [[ -z ${LOCAL_RELEASES_DIR:-} ]]; then
+  platform=(--platform linux/amd64)
+fi
+while read -r image ref _; do
+  release_verify_image "$ref"
+  if [[ -z ${LOCAL_RELEASES_DIR:-} ]]; then
     "$docker" pull --platform linux/amd64 "$ref" >/dev/null
     image_revision=$("$docker" image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$ref")
     [[ $image_revision == "$tested_revision" ]] || release_fail "signed image $image does not record the tested revision"
-    if [[ $image == togavsu-supervisor ]]; then supervisor_ref=$ref; fi
-    echo "verified $ref"
-  done < "$work/core/images"
-  platform=(--platform linux/amd64)
-else
-  for image in togavsu-core togavsu-supervisor togavsu-laya; do
-    ref=$REGISTRY/$image:$tag
-    release_verify_image "$ref"
-    echo "verified $ref"
-  done
-  supervisor_ref=$REGISTRY/togavsu-supervisor:$tag
-  platform=()
-fi
+  fi
+  if [[ $image == togavsu-supervisor ]]; then supervisor_ref=$ref; fi
+  echo "verified $ref"
+done < "$work/core/images"
 "$docker" run --rm "${platform[@]}" --entrypoint cat --name "${RELEASE_CONTAINER_PREFIX:-togavsu-release}-verify-$$" \
   "$supervisor_ref" /usr/share/togavsu/cosign.pub > "$work/shipped.pub"
 cmp -s "$work/shipped.pub" "$RELEASE_PUBLIC_KEY" || release_fail "the $tag supervisor image ships a different cosign.pub"

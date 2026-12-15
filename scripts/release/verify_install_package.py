@@ -6,14 +6,17 @@ import sys
 import zipfile
 
 
-def check_tagged_install(checkout, revision, directory, downloaded):
+def check_tagged_install(checkout, revision, directory, downloaded, standalone_compose=None):
     """Render the trusted tagged package and compare its entries before using the download."""
     expected_compose = directory / "tagged-compose.yaml"
     compose_bytes = subprocess.check_output(
         ["bash", str(checkout / "scripts/release/render-compose.sh"), str(directory / "digests.json")],
         cwd=checkout,
     )
-    expected_compose.write_bytes(compose_bytes.replace(b"\r\n", b"\n"))
+    compose_bytes = compose_bytes.replace(b"\r\n", b"\n")
+    if standalone_compose is not None and standalone_compose.read_bytes() != compose_bytes:
+        raise ValueError("The standalone Compose asset does not match the tagged digest-pinned configuration")
+    expected_compose.write_bytes(compose_bytes)
     expected_zip = directory / "tagged-install.zip"
     subprocess.run(
         ["bash", str(checkout / "scripts/release/package-install.sh"), revision, str(expected_compose), str(expected_zip)],
@@ -31,8 +34,8 @@ def check_tagged_install(checkout, revision, directory, downloaded):
 
 
 if __name__ == "__main__":
-    checkout, revision, directory, downloaded = sys.argv[1:]
+    checkout, revision, directory, downloaded, standalone_compose = sys.argv[1:]
     try:
-        check_tagged_install(Path(checkout), revision, Path(directory), Path(downloaded))
+        check_tagged_install(Path(checkout), revision, Path(directory), Path(downloaded), Path(standalone_compose))
     except (OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
         sys.exit(str(error))
