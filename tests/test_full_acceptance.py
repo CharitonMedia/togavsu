@@ -186,6 +186,20 @@ class FullAcceptanceSubset(SyntheticRepo):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("were not recorded at this clean revision", proc.stderr)
 
+    def test_tagged_checks_ignore_inherited_go_configuration(self):
+        manifest = Path(self.repo, "docs/release/acceptance-evidence.json")
+        evidence = json.loads(manifest.read_text())
+        evidence["checks"]["ok-a"]["command"] = (
+            'test -z "$GOFLAGS" && test "$GOWORK" = off && test "$GOENV" = off && test "$GOTOOLCHAIN" = local'
+        )
+        manifest.write_text(json.dumps(evidence))
+        subprocess.run(GIT + ["commit", "-qam", "check sanitized Go environment"], cwd=self.repo, check=True)
+        with patch.dict(os.environ, {"GOFLAGS": "-overlay=local.json", "GOWORK": "/tmp/elsewhere/go.work",
+                                     "GOENV": "/tmp/elsewhere/goenv", "GOTOOLCHAIN": "auto"}):
+            proc, res, _ = self.run_script("AC-001")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(res["checks"]["ok-a"]["status"], "pass")
+
     def test_git_status_error_cannot_be_reported_as_a_clean_phase(self):
         tools = Path(self.enterContext(tempfile.TemporaryDirectory()))
         git = tools / "git"

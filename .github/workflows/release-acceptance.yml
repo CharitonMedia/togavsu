@@ -56,6 +56,16 @@ jobs:
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Verify the pushed tag commit
+        if: github.event_name == 'push'
+        env:
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          pushed_commit=$(git rev-parse --verify --end-of-options "${PUSH_SHA}^{commit}")
+          test "$(git rev-parse --verify HEAD)" = "$pushed_commit" || {
+            echo "::error::The checked-out tag does not match the commit that triggered this run"
+            exit 1
+          }
       - name: Check certification tooling is present at the selected tag
         id: certification-tooling
         run: |

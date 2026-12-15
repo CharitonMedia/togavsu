@@ -64,6 +64,23 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
         self.assertIn("          unset TOGAVSU_ACCEPTANCE_IDS", step)
         self.assertNotIn("continue-on-error", "\n".join(step))
 
+    def test_tag_push_rejects_a_checkout_at_a_replacement_commit(self):
+        start = self.job.index("      - name: Verify the pushed tag commit")
+        end = self.job.index("      - name: Check certification tooling is present at the selected tag")
+        step = self.job[start:end]
+        self.assertIn("        if: github.event_name == 'push'", step)
+        self.assertIn("          PUSH_SHA: ${{ github.sha }}", step)
+        body = "\n".join(line[10:] for line in step[step.index("        run: |") + 1:])
+        with tempfile.TemporaryDirectory() as checkout:
+            subprocess.run(GIT + ["init", "-q"], cwd=checkout, check=True)
+            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "pushed"], cwd=checkout, check=True)
+            pushed = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=checkout, text=True).strip()
+            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "replacement"], cwd=checkout, check=True)
+            proc = subprocess.run(["bash", "-ec", body], cwd=checkout, env=dict(os.environ, PUSH_SHA=pushed),
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("does not match the commit that triggered this run", proc.stdout)
+
     def test_only_tags_with_certification_tooling_are_selected(self):
         gate = self.job.index("      - name: Check certification tooling is present at the selected tag")
         setup = self.job.index("      - name: Prepared transactions on in Postgres")
@@ -239,6 +256,41 @@ class TaggedBackupImage(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             self.assertIn("does not match the tagged acceptance build", proc.stderr)
+
+
+    def test_backup_never_builds_a_replacement_or_accepts_a_different_running_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory, "docker")
+            log = Path(directory, "docker.log")
+            _exe(str(fake), 'echo "$@" >> "$TEST_DOCKER_LOG"\n'
+                 'case "$1" in image) echo sha256:tagged-image;; inspect) echo sha256:running-other;; '
+                 'compose) case "$*" in *" ps -q core") echo core-container;; esac;; esac\n')
+            proc = subprocess.run(
+                ["sh", str(Path(ROOT, "scripts/ci/test-backup-e2e.sh"))],
+                env=dict(os.environ, DOCKER=str(fake), TEST_DOCKER_LOG=str(log), KEEP="0",
+                         TOGAVSU_BACKUP_CORE_IMAGE="togavsu-core:acceptance-synthetic",
+                         TOGAVSU_BACKUP_CORE_IMAGE_ID="sha256:tagged-image"),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("running backup core does not match", proc.stderr)
+            self.assertIn(" up -d --no-build ", log.read_text())
+
+
+class NonDemoHealth(unittest.TestCase):
+    def test_optimized_python_still_refuses_demo_health(self):
+        with tempfile.TemporaryDirectory() as directory:
+            curl = Path(directory, "curl")
+            docker = Path(directory, "docker")
+            _exe(str(curl), 'echo \'{"demo":true}\'\n')
+            _exe(str(docker), 'echo false\n')
+            proc = subprocess.run(
+                ["sh", str(Path(ROOT, "scripts/release/check-non-demo.sh")), "https://localhost", "synthetic-image"],
+                env=dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", DOCKER=str(docker), PYTHONOPTIMIZE="1"),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("release health must report demo false", proc.stderr)
 
 
 class VerifyRelease(unittest.TestCase):

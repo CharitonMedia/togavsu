@@ -174,7 +174,7 @@ def run_check(cid, spec, logdir, release_tag=None):
     command = verbose(spec["command"])
     log = os.path.join(logdir, cid + ".log")
     start = time.time()
-    env = dict(os.environ, TOGAVSU_RELEASE_ACCEPTANCE="1")
+    env = dict(os.environ, TOGAVSU_RELEASE_ACCEPTANCE="1", GOFLAGS="", GOENV="off", GOWORK="off", GOTOOLCHAIN="local")
     env.pop("TOGAVSU_RELEASE_VERIFICATION_RESULT", None)
     evidence_path = None
     if release_tag is not None:
