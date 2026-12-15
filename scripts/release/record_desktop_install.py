@@ -218,6 +218,11 @@ def record(checkout, tag, phase_dir):
         ).strip())
         if evidence["working_tree_dirty"]:
             raise SystemExit("Run from an unedited tagged checkout")
+        published_revision = subprocess.check_output(
+            ["bash", str(checkout / "scripts/release/published-tag-revision.sh"), tag], text=True,
+        ).strip()
+        if published_revision != revision:
+            raise ValueError("The published GitHub tag does not match the tested revision")
         require_local_docker()
         archive_name = f"togavsu-install-{tag}.zip"
         gh = os.environ.get("GH", "gh")

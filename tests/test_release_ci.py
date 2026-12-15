@@ -249,7 +249,7 @@ class VerifyRelease(unittest.TestCase):
         self.repo = os.path.join(self.tmp, "repo")
         os.makedirs(os.path.join(self.repo, "scripts", "release"))
         os.makedirs(os.path.join(self.repo, "deploy", "release"))
-        for script in ("verify-release.sh", "lib-release.sh"):
+        for script in ("verify-release.sh", "lib-release.sh", "published-tag-revision.sh"):
             shutil.copy(os.path.join(ROOT, "scripts", "release", script),
                         os.path.join(self.repo, "scripts", "release"))
         self.key = os.path.join(self.repo, "deploy", "release", "cosign.pub")
@@ -266,6 +266,9 @@ class VerifyRelease(unittest.TestCase):
         subprocess.run(GIT + ["-C", self.repo, "commit", "-qm", "synthetic"], check=True)
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
+        _exe(os.path.join(self.bin, "git"), 'if [ "$1" = ls-remote ]; then shift 3; '
+             'if [ -n "${TEST_PUBLIC_REVISION:-}" ]; then printf "%s\\t%s\\n" "$TEST_PUBLIC_REVISION" "$1"; exit; fi; '
+             'exec "$REAL_GIT" ls-remote --exit-code "$TEST_TAG_REMOTE" "$@"; fi\nexec "$REAL_GIT" "$@"\n')
         self.log = os.path.join(self.tmp, "cosign.log")
         self.docker_log = os.path.join(self.tmp, "docker.log")
         self.revision = subprocess.check_output(GIT + ["-C", self.repo, "rev-parse", "HEAD"], text=True).strip()
@@ -357,6 +360,7 @@ class VerifyRelease(unittest.TestCase):
             env.pop(key, None)
         env.update(PATH=f"{self.bin}:{os.environ['PATH']}", TEST_COMPILED_MODULE=self.compiled_module,
                    TEST_MODULE_LOG=self.module_log, TEST_IMAGE_REVISION=self.revision, TEST_DOCKER_LOG=self.docker_log,
+                   REAL_GIT=shutil.which("git"), TEST_TAG_REMOTE=self.repo,
                    TEST_RELEASE=json.dumps(dict(tagName="v1.0.0", isDraft=False, publishedAt="2026-12-01T00:00:00Z")))
         env.update(extra)
         return subprocess.run(["sh", os.path.join(self.repo, "scripts", "release", "verify-release.sh")],
@@ -447,6 +451,13 @@ class VerifyRelease(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("signed image togavsu-core does not record the tested revision", r.stderr)
         self.assertFalse(any(line.startswith("run ") for line in _load(self.docker_log).splitlines()))
+
+    def test_acceptance_refuses_a_moved_public_tag_even_when_the_local_tag_matches(self):
+        self.tag()
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TEST_PUBLIC_REVISION="f" * 40)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("published GitHub tag does not match", r.stderr)
+        self.assertEqual(self.cosign_calls(), [])
 
     def test_acceptance_refuses_tag_from_another_revision(self):
         self.tag()

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -53,7 +54,7 @@ class SyntheticRepo(unittest.TestCase):
         self.repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.repo)
         for rel in ("scripts/ci/full-acceptance.sh", "scripts/release/full_acceptance.py",
-                    "scripts/release/record_desktop_install.py"):
+                    "scripts/release/record_desktop_install.py", "scripts/release/word_review_evidence.py"):
             os.makedirs(os.path.join(self.repo, os.path.dirname(rel)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, rel), os.path.join(self.repo, rel))
         for rel, data in (("docs/release/acceptance-evidence.json", EVIDENCE),
@@ -325,7 +326,8 @@ class OperatorEvidence(SyntheticRepo):
 def _load_release_script(name):
     spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "scripts", "release", name + ".py"))
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    with patch.object(sys, "path", [os.path.join(ROOT, "scripts", "release"), *sys.path]):
+        spec.loader.exec_module(mod)
     return mod
 
 
@@ -341,6 +343,7 @@ class DesktopEvidenceRecorder(SyntheticRepo):
         subprocess.run(GIT + ["-c", "tag.gpgsign=false", "tag", "-a", "v1.0.0", "-m", "test"], cwd=checkout, check=True)
         revision = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=checkout, text=True).strip()
         published_revision = revision
+        public_tag_revision = revision
         publication = {"tagName": "v1.0.0", "isDraft": False, "publishedAt": "2026-12-01T00:00:00Z"}
         destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
         images = sorted(set(recorder.SERVICES.values()))
@@ -379,6 +382,8 @@ class DesktopEvidenceRecorder(SyntheticRepo):
                     {"name": name, "digest": digest, "ref": f"{recorder.REGISTRY}/{name}@{digest}"}
                     for name, digest in digests.items()
                 ]}))
+            elif command[0] == "bash" and command[1].endswith("published-tag-revision.sh"):
+                output = public_tag_revision
             elif command[0] == "bash" and command[1].endswith("render-compose.sh"):
                 output = compose_content.encode()
             elif command[0] == "bash" and command[1].endswith("package-install.sh"):
@@ -434,6 +439,14 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             check_setup_page.assert_called_once_with("https://localhost/setup?code=synthetic")
 
             commands.clear()
+            public_tag_revision = "f" * 40
+            with self.assertRaisesRegex(ValueError, "published GitHub tag does not match"):
+                recorder.record(checkout, "v1.0.0", destination)
+            self.assertFalse(any(command[0] == "docker" for command in commands))
+            self.assertEqual(json.loads(path.read_text())["status"], "pending")
+            public_tag_revision = revision
+
+            commands.clear()
             core_demo_label = "true"
             with self.assertRaisesRegex(ValueError, "not labeled as a non-demo release"):
                 recorder.record(checkout, "v1.0.0", destination)
@@ -461,7 +474,7 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             publication["isDraft"] = True
             with self.assertRaisesRegex(ValueError, "GitHub release must be published"):
                 recorder.record(checkout, "v1.0.0", destination)
-            self.assertEqual([command[2] for command in commands], ["view"])
+            self.assertEqual([command[2] for command in commands if command[0] == "gh"], ["view"])
             self.assertEqual(json.loads(path.read_text())["status"], "pending")
             publication["isDraft"] = False
 
@@ -607,11 +620,22 @@ class FinalReleaseReport(unittest.TestCase):
         self.repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.repo)
         self.enterContext(patch.object(self.writer, "ROOT", self.repo))
+        tools = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        fake_git = tools / "git"
+        fake_git.write_text(
+            '#!/bin/sh\nif [ "$1" = ls-remote ]; then shift 3; '
+            'if [ -n "${TEST_PUBLIC_REVISION:-}" ]; then printf "%s\\t%s\\n" "$TEST_PUBLIC_REVISION" "$1"; exit; fi; '
+            'exec "$REAL_GIT" ls-remote --exit-code "$TEST_TAG_REMOTE" "$@"; fi\nexec "$REAL_GIT" "$@"\n'
+        )
+        fake_git.chmod(0o755)
+        self.enterContext(patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}",
+                                                "REAL_GIT": shutil.which("git"), "TEST_TAG_REMOTE": self.repo}))
         self.git("init", "-q")
         self.git("commit", "--allow-empty", "-qm", "pre-certification source")
         self.git("tag", "v1.0.0-alpha.1")
         for rel in ("docs/build/tasks.json", "docs/release/acceptance-evidence.json", "scripts/ci/run-tagged-acceptance.sh",
-                    "docs/release/evidence/AC-041-word.md", "docs/release/evidence/AC-041-word.docx"):
+                    "docs/release/evidence/AC-041-word.md", "docs/release/evidence/AC-041-word.docx",
+                    "scripts/release/published-tag-revision.sh"):
             target = Path(self.repo, rel)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(Path(ROOT, rel), target)
@@ -693,7 +717,8 @@ class FinalReleaseReport(unittest.TestCase):
                     "sha256": hashlib.sha256(Path(self.dir, name).read_bytes()).hexdigest()}
 
         Path(self.dir, "release-audit.md").write_text(
-            f"# Whole-repository simplification audit\nDebt ledger entries: {count}\nReview: pass\n\n"
+            f"# Whole-repository simplification audit\nDebt ledger entries: {count}\nReview: pass\n"
+            f"Tested revision: {self.REV}\n\n"
             "Completed the repository audit.\n"
         )
         for phase in phases:
@@ -828,6 +853,26 @@ class FinalReleaseReport(unittest.TestCase):
                 self.assertEqual(report["status"], "pending")
                 self.assertEqual(report["pending_acceptance_ids"], ["AC-041"])
 
+    def test_word_review_must_record_a_successful_open_in_word(self):
+        name = "docs/release/evidence/AC-041-word.md"
+        note = Path(self.repo, name)
+        note.write_text(note.read_text().replace("alerts on: opened with no repair and no prompt:", "alerts on: repair prompt:"))
+        self.git("commit", "-qam", "Word requested repair")
+        self.git("tag", "-f", "v1.0.0")
+        self.REV = self.git("rev-parse", "HEAD")
+        self.write_all()
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertEqual(report["pending_acceptance_ids"], ["AC-041"])
+
+    def test_a_moved_public_tag_invalidates_otherwise_matching_local_evidence(self):
+        self.write_all()
+        with patch.dict(os.environ, {"TEST_PUBLIC_REVISION": "f" * 40}):
+            report = self.writer.build(self.TASK, self.dir)
+        self.assertFalse(report["certification_tag_matches"])
+        self.assertEqual(report["status"], "pending")
+        self.assertEqual(report["release_gates"]["signed-release"], "pending")
+
     def test_installer_evidence_requires_a_verified_non_demo_core(self):
         self.write_all()
         self.write_desktop_evidence("windows", core_non_demo=False)
@@ -960,6 +1005,17 @@ class FinalReleaseReport(unittest.TestCase):
                 report = self.writer.build(self.TASK, self.dir)
                 self.assertEqual(report["status"], "pending")
                 self.assertEqual(report["pending_acceptance_ids"], ["AC-034"])
+
+    def test_whole_repository_review_must_name_the_tested_revision(self):
+        self.write_all()
+        whole = Path(self.dir, "release-audit.md")
+        whole.write_text(whole.read_text().replace(self.REV, "f" * 40))
+        index = Path(self.dir, "simplification-audit.json")
+        audit = json.loads(index.read_text())
+        audit["whole_repository_review"]["sha256"] = hashlib.sha256(whole.read_bytes()).hexdigest()
+        index.write_text(json.dumps(audit))
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["pending_acceptance_ids"], ["AC-034"])
 
     def test_phase_review_must_cover_its_own_phase_and_debt_count(self):
         for replacement in ("copied file", "copied body", "wrong debt"):

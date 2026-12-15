@@ -34,6 +34,8 @@ import subprocess
 import sys
 import time
 
+from word_review_evidence import word_review_passed
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EVIDENCE = os.path.join(ROOT, "docs", "release", "acceptance-evidence.json")
 CRITERIA = os.path.join(ROOT, "docs", "build", "acceptance.json")
@@ -103,7 +105,7 @@ def operator_shape(oe):
     return out
 
 
-def operator_reasons(oe, results=None, notes=None):
+def operator_reasons(oe, results=None, notes=None, criterion=None):
     """Why operator evidence does not hold at HEAD; empty when it does. Anything unproven is a reason.
 
     A change under the watched paths makes the evidence stale unless the entry's reproduction
@@ -118,6 +120,10 @@ def operator_reasons(oe, results=None, notes=None):
         got = hashlib.sha256(art.stdout).hexdigest()
         if got != oe["sha256"]:
             why.append("operator evidence artifact " + oe["artifact"] + " has sha256 " + got + ", not the recorded one")
+        if criterion == "AC-041":
+            record = subprocess.run(["git", "show", "HEAD:" + oe["record"]], cwd=ROOT, capture_output=True)
+            if record.returncode or not word_review_passed(record.stdout, oe, len(art.stdout)):
+                why.append("operator evidence does not record a passing Word run for the committed DOCX")
     rev = oe["tested_revision"]
     anc = subprocess.run(["git", "merge-base", "--is-ancestor", rev, "HEAD"], cwd=ROOT, capture_output=True)
     if anc.returncode != 0:
@@ -340,7 +346,7 @@ def main():
         why += ["gap: " + g for g in c.get("gaps", [])]
         notes = []
         if "operator_evidence" in c:
-            why += operator_reasons(c["operator_evidence"], results, notes)
+            why += operator_reasons(c["operator_evidence"], results, notes, cid)
         decided[cid] = {"status": "pass" if not why else "pending", "checks": c["checks"], "reasons": why}
         if "operator_evidence" in c and not why:
             decided[cid]["operator_evidence"] = c["operator_evidence"]

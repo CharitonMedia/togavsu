@@ -24,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 
+from word_review_evidence import word_review_passed
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DESKTOP_PLATFORMS = ("windows", "macos")
 INSTALL_IMAGES = {"togavsu-core", "togavsu-supervisor", "togavsu-laya"}
@@ -59,10 +61,16 @@ def certification_tag_matches(tag, revision):
     )
     if tagged.returncode or tagged.stdout.strip() != revision:
         return False
-    return subprocess.run(
+    if subprocess.run(
         ["git", "cat-file", "-e", f"{revision}:scripts/ci/run-tagged-acceptance.sh"],
         cwd=ROOT, capture_output=True,
-    ).returncode == 0
+    ).returncode != 0:
+        return False
+    public = subprocess.run(
+        ["sh", os.path.join(ROOT, "scripts", "release", "published-tag-revision.sh"), tag],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    return public.returncode == 0 and public.stdout.strip() == revision
 
 
 def published_for_tag(release, tag):
@@ -142,7 +150,8 @@ def configured_check_passed(run, approved, cid):
             and check.get("command") == approved["checks"][cid]["command"])
 
 
-def tagged_operator_artifacts_match(operator, revision):
+def tagged_operator_artifacts_match(operator, revision, criterion):
+    files = {}
     for name in ("record", "artifact"):
         path = operator[name]
         if not path.startswith("docs/release/evidence/") or ".." in Path(path).parts:
@@ -150,9 +159,12 @@ def tagged_operator_artifacts_match(operator, revision):
         result = subprocess.run(["git", "show", f"{revision}:{path}"], cwd=ROOT, capture_output=True)
         if result.returncode or not result.stdout:
             return False
-        if name == "artifact" and hashlib.sha256(result.stdout).hexdigest() != operator["sha256"]:
-            return False
-    return True
+        files[name] = result.stdout
+    if hashlib.sha256(files["artifact"]).hexdigest() != operator["sha256"]:
+        return False
+    if criterion != "AC-041":
+        return True
+    return word_review_passed(files["record"], operator, len(files["artifact"]))
 
 
 def certification_criterion_passed(run, approved, criterion):
@@ -164,7 +176,7 @@ def certification_criterion_passed(run, approved, criterion):
         checks = checks + [operator["reproduced_by"]]
     return (decision.get("status") == "pass" and decision.get("checks") == spec["checks"]
             and decision.get("reasons") == [] and decision.get("operator_evidence") == operator
-            and (operator is None or tagged_operator_artifacts_match(operator, run["tested_revision"]))
+            and (operator is None or tagged_operator_artifacts_match(operator, run["tested_revision"], criterion))
             and not spec.get("gaps") and bool(checks)
             and all(configured_check_passed(run, approved, cid) for cid in checks))
 
@@ -218,7 +230,7 @@ def windows_desktop_full_run(run):
             and "Docker Desktop" in str(host.get("local_docker_engine", "")))
 
 
-def verified_review_artifact(directory, entry, heading, debt_count):
+def verified_review_artifact(directory, entry, heading, debt_count, revision=None):
     if not isinstance(entry, dict) or entry.get("review") != "pass":
         return None
     name, expected = entry.get("report"), entry.get("sha256")
@@ -235,9 +247,12 @@ def verified_review_artifact(directory, entry, heading, debt_count):
         if hashlib.sha256(data).hexdigest() != expected:
             return None
         lines = data.decode("utf-8").strip().splitlines()
-        if lines[:3] != [heading, f"Debt ledger entries: {debt_count}", "Review: pass"]:
+        header = [heading, f"Debt ledger entries: {debt_count}", "Review: pass"]
+        if revision is not None:
+            header.append(f"Tested revision: {revision}")
+        if lines[:len(header)] != header:
             return None
-        body = "\n".join(lines[3:]).strip()
+        body = "\n".join(lines[len(header):]).strip()
         return hashlib.sha256(body.encode()).hexdigest() if body else None
     except (OSError, RuntimeError, UnicodeError):
         return None
@@ -261,7 +276,7 @@ def simplification_audit_passed(phase_dir, tag, revision, check):
         return False
     directory = Path(phase_dir).resolve()
     whole_review = verified_review_artifact(
-        directory, audit.get("whole_repository_review"), "# Whole-repository simplification audit", count,
+        directory, audit.get("whole_repository_review"), "# Whole-repository simplification audit", count, revision,
     )
     phases = audit.get("phases")
     if not whole_review or not isinstance(phases, list) or len(phases) != 7:
