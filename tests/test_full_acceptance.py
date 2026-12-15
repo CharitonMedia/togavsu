@@ -55,7 +55,9 @@ class SyntheticRepo(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.repo)
         for rel in ("scripts/ci/full-acceptance.sh", "scripts/release/full_acceptance.py",
                     "scripts/release/record_desktop_install.py", "scripts/release/word_review_evidence.py",
-                    "scripts/release/verify_install_package.py", "scripts/release/acceptance_requirements.py"):
+                    "scripts/release/verify_install_package.py", "scripts/release/acceptance_requirements.py",
+                    "scripts/release/integrated_release.py", "scripts/release/pinned_cosign.py",
+                    "scripts/release/product_ci_evidence.py"):
             os.makedirs(os.path.join(self.repo, os.path.dirname(rel)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, rel), os.path.join(self.repo, rel))
         for rel, data in (("docs/release/acceptance-evidence.json", EVIDENCE),
@@ -524,6 +526,8 @@ class DesktopEvidenceRecorder(SyntheticRepo):
 
         with (
             patch.object(recorder, "host_platform", return_value="windows"),
+            patch.object(recorder, "integrated_release", return_value=True),
+            patch.object(recorder, "pinned_cosign", return_value="cosign"),
             patch.dict(os.environ, {"DOCKER_CONTEXT": "", "DOCKER_HOST": "npipe:////./pipe/docker_engine",
                                     "DOCKER": "docker", "GH": "gh", "COSIGN_BIN": "cosign",
                                     "COMPOSE_ENV_FILES": "/untrusted.env", "COMPOSE_PROFILES": "extra",
@@ -727,6 +731,46 @@ class ReleaseReport(unittest.TestCase):
 
 
 class PublishedArtifacts(unittest.TestCase):
+    def test_unmerged_or_off_main_tags_cannot_enter_certification(self):
+        integration = _load_release_script("integrated_release")
+        with tempfile.TemporaryDirectory() as checkout:
+            def git(*args):
+                return subprocess.check_output(GIT + list(args), cwd=checkout, text=True).strip()
+
+            git("init", "-q", "-b", "main")
+            git("commit", "--allow-empty", "-qm", "before release-final")
+            old = git("rev-parse", "HEAD")
+            git("commit", "--allow-empty", "-qm", "merge release-final")
+            merged = git("rev-parse", "HEAD")
+            git("commit", "--allow-empty", "-qm", "main release")
+            release = git("rev-parse", "HEAD")
+            git("switch", "-qc", "unmerged")
+            git("commit", "--allow-empty", "-qm", "branch release")
+            branch = git("rev-parse", "HEAD")
+            pr = {"merged": True, "merge_commit_sha": merged,
+                  "base": {"ref": "main", "repo": {"full_name": integration.REPO}}}
+            for revision, pr_merged, expected in (
+                (release, True, True), (old, True, False), (branch, True, False), (release, False, False),
+            ):
+                with self.subTest(revision=revision, merged=pr_merged), patch.object(
+                    integration, "github_api", side_effect=[dict(pr, merged=pr_merged), {"object": {"sha": release}}],
+                ):
+                    self.assertIs(integration.integrated_release(revision, checkout), expected)
+
+    def test_cosign_pin_rejects_a_successful_test_double(self):
+        pin = _load_release_script("pinned_cosign")
+        with tempfile.TemporaryDirectory() as directory:
+            cosign = Path(directory, "cosign")
+            cosign.write_text("#!/bin/sh\nexit 0\n")
+            cosign.chmod(0o755)
+            with patch.object(pin.platform, "system", return_value="Linux"), patch.object(
+                pin.platform, "machine", return_value="x86_64",
+            ):
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    pin.pinned_cosign(str(cosign))
+                with patch.dict(pin.CHECKSUMS, {("Linux", "amd64"): hashlib.sha256(cosign.read_bytes()).hexdigest()}):
+                    self.assertEqual(pin.pinned_cosign(str(cosign)), str(cosign))
+
     def test_product_ci_requires_the_latest_exact_tag_run_and_its_required_jobs(self):
         product_ci = _load_release_script("product_ci_evidence")
         revision = "a" * 40
@@ -797,6 +841,7 @@ class FinalReleaseReport(unittest.TestCase):
         self.repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.repo)
         self.enterContext(patch.object(self.writer, "ROOT", self.repo))
+        self.enterContext(patch.object(self.writer, "integrated_release", return_value=True))
         self.live_release = self.enterContext(
             patch.object(self.writer, "live_published_release_matches", side_effect=lambda artifacts: artifacts is not None)
         )

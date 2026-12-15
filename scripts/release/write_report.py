@@ -26,6 +26,7 @@ import sys
 import tempfile
 
 from acceptance_requirements import PERF_WORKLOAD, rollback_cases_mapped
+from integrated_release import integrated_release
 from product_ci_evidence import verified_product_ci
 from word_review_evidence import word_evidence_is_bound, word_review_passed
 
@@ -73,7 +74,7 @@ def certification_tag_matches(tag, revision):
         ["sh", os.path.join(ROOT, "scripts", "release", "published-tag-revision.sh"), tag],
         cwd=ROOT, capture_output=True, text=True,
     )
-    return public.returncode == 0 and public.stdout.strip() == revision
+    return public.returncode == 0 and public.stdout.strip() == revision and integrated_release(revision, ROOT)
 
 
 def published_for_tag(release, tag):

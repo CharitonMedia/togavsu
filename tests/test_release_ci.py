@@ -472,6 +472,10 @@ class VerifyRelease(unittest.TestCase):
                        "verify_install_package.py", "render-compose.sh", "package-install.sh"):
             shutil.copy(os.path.join(ROOT, "scripts", "release", script),
                         os.path.join(self.repo, "scripts", "release"))
+        # Signature-verifier plumbing here runs in a synthetic checkout.
+        # Separate tests cover the integration and executable trust checks.
+        Path(self.repo, "scripts/release/integrated_release.py").write_text("pass\n")
+        Path(self.repo, "scripts/release/pinned_cosign.py").write_text("import sys\nprint(sys.argv[1])\n")
         self.key = os.path.join(self.repo, "deploy", "release", "cosign.pub")
         with open(self.key, "w", encoding="utf-8") as f:
             f.write("-----BEGIN PUBLIC KEY-----\nsynthetic\n-----END PUBLIC KEY-----\n")

@@ -17,6 +17,8 @@ import uuid
 import zipfile
 
 from verify_install_package import check_tagged_install
+from integrated_release import integrated_release
+from pinned_cosign import pinned_cosign
 
 
 REGISTRY = "ghcr.io/charitonmedia"
@@ -107,6 +109,7 @@ def verify_and_start(checkout, directory, trusted_key, digests, tag, revision):
     key = directory / "deploy/release/cosign.pub"
     if key.read_bytes() != trusted_key:
         raise ValueError("The install ZIP's public key does not match the checked-out release key")
+    cosign = pinned_cosign(os.environ.get("COSIGN_BIN", "cosign"))
     docker = os.environ.get("DOCKER", "docker")
     engine = subprocess.check_output([docker, "info", "--format", "{{.OperatingSystem}}"], text=True)
     if "Docker Desktop" not in engine:
@@ -132,7 +135,7 @@ def verify_and_start(checkout, directory, trusted_key, digests, tag, revision):
     for name, digest in digests.items():
         ref = f"{REGISTRY}/{name}@{digest}"
         subprocess.run(
-            [os.environ.get("COSIGN_BIN", "cosign"), "verify", "--key", str(key),
+            [cosign, "verify", "--key", str(key),
              "--insecure-ignore-tlog=true", ref],
             env=cosign_env, check=True, stdout=subprocess.DEVNULL,
         )
@@ -212,6 +215,8 @@ def record(checkout, tag, phase_dir):
         ).strip()
         if published_revision != revision:
             raise ValueError("The published GitHub tag does not match the tested revision")
+        if not integrated_release(revision, checkout):
+            raise ValueError("The release tag must be on public main and contain merged PR #60")
         require_local_docker()
         archive_name = f"togavsu-install-{tag}.zip"
         gh = os.environ.get("GH", "gh")

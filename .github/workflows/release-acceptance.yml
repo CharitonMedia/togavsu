@@ -17,6 +17,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     services:
       postgres:
         image: postgres:17
@@ -92,6 +93,10 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update
           sudo apt-get install -y postgresql-client-17 jq gh
+      - name: Verify the reviewed release integration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release/integrated_release.py "$(git rev-parse --verify HEAD)"
       - name: Install cosign
         env:
           COSIGN_VERSION: v2.4.1
