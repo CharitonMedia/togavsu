@@ -122,7 +122,8 @@ def desktop_platform_results(phase_dir, tag, revision):
 
 
 def check_passed(check):
-    return check.get("status") == "pass" and type(check.get("exit_code")) is int and check["exit_code"] == 0
+    return (check.get("status") == "pass" and type(check.get("exit_code")) is int and check["exit_code"] == 0
+            and check.get("problems", []) == [] and not check.get("reason"))
 
 
 def tagged_acceptance(revision):

@@ -64,8 +64,15 @@ if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
 fi
 [[ -s $RELEASE_PUBLIC_KEY ]] || release_fail "deploy/release/cosign.pub (the Togavsu release public key) is missing"
 [[ -s $MODULE_PUBLIC_KEY ]] || release_fail "deploy/release/module-key.pub is missing"
-# Build the module checker from this revision when it is not installed.
-if ! command -v "$TOGAVSU_MODULE_BIN" >/dev/null; then
+# Certification uses the verifier built from the same committed tree as the release keys.
+if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+  release_require go tar
+  mkdir -- "$work/tagged-source" "$work/bin"
+  git -C "$release_root" archive "$tested_revision" | tar -x -C "$work/tagged-source"
+  TOGAVSU_MODULE_BIN=$work/bin/togavsu-module
+  (cd "$work/tagged-source" && GOFLAGS= GOENV=off GOWORK=off GOTOOLCHAIN=local \
+    go build -o "$TOGAVSU_MODULE_BIN" ./cmd/togavsu-module) || release_fail "cannot build the tagged togavsu-module verifier"
+elif ! command -v "$TOGAVSU_MODULE_BIN" >/dev/null; then
   release_require go
   (cd "$release_root" && go build -o "$work/bin/togavsu-module" ./cmd/togavsu-module) || release_fail "cannot build togavsu-module"
   TOGAVSU_MODULE_BIN=$work/bin/togavsu-module

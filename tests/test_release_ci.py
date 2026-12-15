@@ -258,6 +258,9 @@ class VerifyRelease(unittest.TestCase):
         self.module_key = os.path.join(self.repo, "deploy", "release", "module-key.pub")
         with open(self.module_key, "w", encoding="utf-8") as f:
             f.write("synthetic module public key\n")
+        module = Path(self.repo, "cmd", "togavsu-module")
+        module.mkdir(parents=True)
+        (module / "main.go").write_text("package main\n// tagged verifier fixture\n")
         subprocess.run(["git", "init", "-q", self.repo], check=True)
         subprocess.run(GIT + ["-C", self.repo, "add", "-A"], check=True)
         subprocess.run(GIT + ["-C", self.repo, "commit", "-qm", "synthetic"], check=True)
@@ -275,6 +278,14 @@ class VerifyRelease(unittest.TestCase):
         self.assets = os.path.join(self.tmp, "assets")
         os.makedirs(self.assets)
         _exe(self.module, 'test "$1" = verify\n')
+        self.module_log = os.path.join(self.tmp, "module.log")
+        compiled = os.path.join(self.bin, "compiled-module")
+        _exe(compiled, 'test "$1" = verify && test "$2" = -pub && test -s "$3" || exit 1\n'
+             'echo "$@" >> "$TEST_MODULE_LOG"\n')
+        _exe(os.path.join(self.bin, "go"), 'test "$1" = build && test "$2" = -o && '
+             'test "$4" = ./cmd/togavsu-module && grep -q "tagged verifier fixture" cmd/togavsu-module/main.go || exit 1\n'
+             'cp "$TEST_COMPILED_MODULE" "$3"\n')
+        self.compiled_module = compiled
         _exe(self.gh, 'if [ "$1" = release ] && [ "$2" = view ]; then printf "%s\\n" "$TEST_RELEASE"; exit; fi\n'
              'test "$1" = release && test "$2" = download || exit 1\n'
              'shift 3\nwhile [ "$#" -gt 0 ]; do\n'
@@ -344,7 +355,8 @@ class VerifyRelease(unittest.TestCase):
         env.update({"COSIGN_BIN": self.cosign, "DOCKER": self.docker, "REGISTRY": "registry.invalid/synthetic", "ORG": "CharitonMedia", "GH": self.gh, "TOGAVSU_MODULE_BIN": self.module, "RELEASE_PUBLIC_KEY": self.key, "MODULE_PUBLIC_KEY": self.module_key, "TEST_ASSETS": self.assets})
         for key in ("WORKDIR", "LOCAL_RELEASES_DIR", "TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK"):
             env.pop(key, None)
-        env.update(TEST_IMAGE_REVISION=self.revision, TEST_DOCKER_LOG=self.docker_log,
+        env.update(PATH=f"{self.bin}:{os.environ['PATH']}", TEST_COMPILED_MODULE=self.compiled_module,
+                   TEST_MODULE_LOG=self.module_log, TEST_IMAGE_REVISION=self.revision, TEST_DOCKER_LOG=self.docker_log,
                    TEST_RELEASE=json.dumps(dict(tagName="v1.0.0", isDraft=False, publishedAt="2026-12-01T00:00:00Z")))
         env.update(extra)
         return subprocess.run(["sh", os.path.join(self.repo, "scripts", "release", "verify-release.sh")],
@@ -400,9 +412,13 @@ class VerifyRelease(unittest.TestCase):
         self.tag()
         proof_path = os.path.join(self.tmp, "proof.json")
         r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TOGAVSU_RELEASE_VERIFICATION_RESULT=proof_path,
-                            RELEASE_PUBLIC_KEY="/nonexistent/test-cosign.pub", MODULE_PUBLIC_KEY="/nonexistent/test-module.pub")
+                            RELEASE_PUBLIC_KEY="/nonexistent/test-cosign.pub", MODULE_PUBLIC_KEY="/nonexistent/test-module.pub",
+                            TOGAVSU_MODULE_BIN="/bin/false")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("test-cosign.pub", _load(self.log))
+        module_checks = _load(self.module_log).splitlines()
+        self.assertEqual(len(module_checks), 15)
+        self.assertTrue(all(line.startswith("verify -pub ") and "test-module.pub" not in line for line in module_checks))
         proof = json.loads(_load(proof_path))
         self.assertEqual(proof["tested_revision"], self.revision)
         self.assertEqual(proof["release_tag"], "v1.0.0")

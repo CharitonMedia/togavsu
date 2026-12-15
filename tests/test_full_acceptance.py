@@ -774,6 +774,21 @@ class FinalReleaseReport(unittest.TestCase):
                 self.assertEqual(report["release_gates"]["signed-release"], "pending")
                 self.assertEqual(report["unverified_release_gates"], ["signed-release"])
 
+    def test_zero_exit_does_not_overrule_recorded_test_problems(self):
+        for check_id, criterion in (("release-signature", None), ("word-evidence", "AC-041")):
+            with self.subTest(check=check_id):
+                self.write_all()
+                path = Path(self.dir, "full-acceptance.json")
+                run = json.loads(path.read_text())
+                run["checks"][check_id]["problems"] = ["a test was skipped"]
+                path.write_text(json.dumps(run))
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertEqual(report["status"], "pending")
+                if criterion:
+                    self.assertIn(criterion, report["pending_acceptance_ids"])
+                else:
+                    self.assertEqual(report["release_gates"]["signed-release"], "pending")
+
     def test_a_linux_or_reused_full_run_cannot_certify(self):
         for change in ({"full_run_host": {"system": "linux", "kernel": "6.8.0", "architecture": "x86_64"}},
                        {"reused_checks": ["core-suite"]}):
