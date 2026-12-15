@@ -57,10 +57,11 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
         self.assertLess(checkout, install)
         self.assertLess(install, run)
         self.assertIn('          echo "$COSIGN_SHA256_AMD64  $RUNNER_TEMP/cosign" | sha256sum -c -', job[install:run])
-        step = job[run:job.index("        run: sh scripts/ci/run-tagged-acceptance.sh", run) + 1]
+        step = job[run:job.index("          sh scripts/ci/run-tagged-acceptance.sh", run) + 1]
         self.assertIn("          COSIGN_BIN: ${{ runner.temp }}/cosign", step)
         self.assertIn("          GH_TOKEN: ${{ github.token }}", step)
         self.assertIn("          TOGAVSU_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}", step)
+        self.assertIn("          unset TOGAVSU_ACCEPTANCE_IDS", step)
         self.assertNotIn("continue-on-error", "\n".join(step))
 
     def test_only_tags_with_certification_tooling_are_selected(self):
@@ -182,6 +183,16 @@ elif command != "rm":
             result = subprocess.run(command, cwd=checkout, env=env, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("requires a clean checkout", result.stderr)
+            self.assertEqual(log.read_text(), prior_log)
+
+            subprocess.run(GIT + ["checkout", "--detach", "v1.0.0"], cwd=checkout, check=True, capture_output=True)
+            git_dir = root / "fake-git-bin"
+            git_dir.mkdir()
+            _exe(git_dir / "git", 'if [ "$1" = status ]; then exit 128; fi\nexec "$REAL_GIT" "$@"\n')
+            result = subprocess.run(command, cwd=checkout, capture_output=True, text=True,
+                                    env=dict(env, PATH=f"{git_dir}:{os.environ['PATH']}", REAL_GIT=shutil.which("git")))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Cannot establish a clean checkout", result.stderr)
             self.assertEqual(log.read_text(), prior_log)
 
             old_tag = "v1.0.0-alpha.1"

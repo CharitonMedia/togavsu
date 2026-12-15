@@ -167,6 +167,18 @@ class FullAcceptanceSubset(SyntheticRepo):
         self.assertNotIn("desktop-check", res["reused_checks"])
         self.assertIn("system", res["full_run_host"])
 
+    def test_git_status_error_cannot_be_reported_as_a_clean_phase(self):
+        tools = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        git = tools / "git"
+        git.write_text('#!/bin/sh\nif [ "$1" = status ]; then exit 128; fi\nexec "$REAL_GIT" "$@"\n')
+        git.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}", "REAL_GIT": shutil.which("git")}):
+            proc, result, ran = self.run_script("AC-001")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("Could not establish the tested revision and working-tree status", proc.stderr)
+        self.assertIsNone(result)
+        self.assertEqual(ran, [])
+
     def test_subset_on_a_dirty_tree_does_not_pass(self):
         with open(os.path.join(self.repo, "docs", "build", "acceptance.json"), "a") as f:
             f.write("\n")
@@ -339,16 +351,21 @@ class DesktopEvidenceRecorder(SyntheticRepo):
         commands = []
         real_run = subprocess.run
         installer_modified = False
+        compose_content = "synthetic compose with ${INSTALL_OVERRIDE:-default}"
 
         def write_installer(path, modified=False):
             with zipfile.ZipFile(path, "w") as zipped:
-                zipped.writestr("togavsu/compose.yaml", "untrusted extra service" if modified else "synthetic compose")
+                zipped.writestr("togavsu/compose.yaml", "untrusted extra service" if modified else compose_content)
                 zipped.writestr("togavsu/deploy/release/cosign.pub", "synthetic public key")
 
         def run(command, **kwargs):
             if command[0] == "git":
                 return real_run(command, **kwargs)
             commands.append(command)
+            if command[:2] == ["docker", "compose"]:
+                for override in ("COMPOSE_ENV_FILES", "COMPOSE_PROFILES", "TOGAVSU_TLS", "INSTALL_OVERRIDE"):
+                    self.assertNotIn(override, kwargs["env"])
+                self.assertEqual(Path(command[command.index("--env-file") + 1]).read_bytes(), b"")
             output = ""
             if command[:3] == ["gh", "release", "view"]:
                 output = json.dumps(publication)
@@ -360,7 +377,7 @@ class DesktopEvidenceRecorder(SyntheticRepo):
                     for name, digest in digests.items()
                 ]}))
             elif command[0] == "bash" and command[1].endswith("render-compose.sh"):
-                output = b"synthetic compose"
+                output = compose_content.encode()
             elif command[0] == "bash" and command[1].endswith("package-install.sh"):
                 write_installer(command[-1])
             elif command[1] == "info":
@@ -377,7 +394,9 @@ class DesktopEvidenceRecorder(SyntheticRepo):
         with (
             patch.object(recorder, "host_platform", return_value="windows"),
             patch.dict(os.environ, {"DOCKER_CONTEXT": "", "DOCKER_HOST": "npipe:////./pipe/docker_engine",
-                                    "DOCKER": "docker", "GH": "gh", "COSIGN_BIN": "cosign"}),
+                                    "DOCKER": "docker", "GH": "gh", "COSIGN_BIN": "cosign",
+                                    "COMPOSE_ENV_FILES": "/untrusted.env", "COMPOSE_PROFILES": "extra",
+                                    "TOGAVSU_TLS": "off", "INSTALL_OVERRIDE": "changed"}),
             patch.object(recorder.subprocess, "run", side_effect=run),
             patch.object(recorder, "check_setup_page") as check_setup_page,
         ):
@@ -698,6 +717,18 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual(report["status"], "pending")
         self.assertEqual(next(case["status"] for case in report["phase_cases"] if case["id"] == "backup-restore"), "fail")
 
+    def test_a_subset_with_missing_check_evidence_is_pending_in_its_own_phase(self):
+        self.write_all()
+        path = Path(self.dir, "backup-restore.json")
+        run = json.loads(path.read_text())
+        del run["checks"]["backup-e2e"]
+        path.write_text(json.dumps(run))
+        report = self.writer.build(self.TASK, self.dir)
+        case = next(case for case in report["phase_cases"] if case["id"] == "backup-restore")
+        self.assertEqual(case["status"], "fail")
+        self.assertEqual(case["pending_acceptance_ids"], ["AC-018"])
+        self.assertEqual(report["status"], "pending")
+
     def test_certification_requires_the_tagged_editor_build_for_every_phase(self):
         self.write_all()
         path = Path(self.dir, "backup-restore.json")
@@ -808,6 +839,9 @@ class FinalReleaseReport(unittest.TestCase):
         report = self.writer.build(self.TASK, self.dir)
         self.assertEqual(report["status"], "pending")
         self.assertCountEqual(report["pending_acceptance_ids"], ["AC-032", "AC-034"])
+        full = next(case for case in report["phase_cases"] if case["id"] == "full-acceptance")
+        self.assertEqual(full["status"], "fail")
+        self.assertCountEqual(full["pending_acceptance_ids"], ["AC-032", "AC-034"])
 
     def test_missing_phase_review_or_mismatched_debt_count_keeps_audit_pending(self):
         self.write_all()

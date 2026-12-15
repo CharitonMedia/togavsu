@@ -94,7 +94,9 @@ jobs:
           COSIGN_BIN: ${{ runner.temp }}/cosign
           GH_TOKEN: ${{ github.token }}
           TOGAVSU_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-        run: sh scripts/ci/run-tagged-acceptance.sh
+        run: |
+          unset TOGAVSU_ACCEPTANCE_IDS
+          sh scripts/ci/run-tagged-acceptance.sh
       - name: Acceptance results
         if: always() && steps.certification-tooling.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

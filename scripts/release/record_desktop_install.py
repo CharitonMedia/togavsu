@@ -117,6 +117,13 @@ def check_setup_page(link):
         connection.close()
 
 
+def clean_compose_environment(compose_file):
+    # Compose supports $NAME and ${NAME}; compare and run with neither host overrides nor env files.
+    inputs = {name.upper() for name in re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", compose_file.read_text())}
+    return {key: value for key, value in os.environ.items()
+            if key.upper() not in inputs and not key.upper().startswith(("COMPOSE_", "TOGAVSU_"))}
+
+
 def verify_and_start(directory, trusted_key, digests, tag, revision):
     key = directory / "deploy/release/cosign.pub"
     if key.read_bytes() != trusted_key:
@@ -128,9 +135,10 @@ def verify_and_start(directory, trusted_key, digests, tag, revision):
 
     # A new project gives the smoke test fresh volumes and confines cleanup to this run.
     project = "togavsu-certification-" + uuid.uuid4().hex[:12]
-    compose = [docker, "compose", "--project-name", project, "-f", "compose.yaml"]
-    env = dict(os.environ)
-    env.pop("COMPOSE_PROFILES", None)
+    env_file = directory.parent / "empty-compose.env"
+    env_file.write_bytes(b"")
+    compose = [docker, "compose", "--project-name", project, "--env-file", str(env_file), "-f", "compose.yaml"]
+    env = clean_compose_environment(directory / "compose.yaml")
     config = json.loads(subprocess.check_output(
         compose + ["--profile", "*", "config", "--format", "json"], cwd=directory, env=env, text=True,
     ))

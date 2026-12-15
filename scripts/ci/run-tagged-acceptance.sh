@@ -5,7 +5,11 @@ set -eu
 tag=${TOGAVSU_RELEASE_TAG:?set TOGAVSU_RELEASE_TAG to the checked-out release tag}
 revision=$(git rev-parse --verify HEAD)
 tagged=$(git rev-parse --verify "refs/tags/$tag^{commit}")
-if [ "$revision" != "$tagged" ] || [ -n "$(git status --porcelain)" ]; then
+if ! status=$(git status --porcelain); then
+  echo "Cannot establish a clean checkout of $tag" >&2
+  exit 1
+fi
+if [ "$revision" != "$tagged" ] || [ -n "$status" ]; then
   echo "Tagged acceptance requires a clean checkout of $tag" >&2
   exit 1
 fi

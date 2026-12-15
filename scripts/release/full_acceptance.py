@@ -211,10 +211,11 @@ def run_check(cid, spec, logdir, release_tag=None):
 
 
 def revision():
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
-                           capture_output=True, text=True).stdout.strip()
-    return head, bool(dirty)
+    head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=ROOT, text=True).strip()
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT, text=True,
+    ).strip()
+    return head, bool(status)
 
 
 def tagged_editor_tools(head):
@@ -295,7 +296,11 @@ def main():
     if args.check:
         checks = [c for c in checks if c in args.check]
     os.makedirs(args.out, exist_ok=True)
-    head, dirty = revision()
+    try:
+        head, dirty = revision()
+    except (OSError, subprocess.CalledProcessError):
+        print("Could not establish the tested revision and working-tree status", file=sys.stderr)
+        return 2
     release_tag = None
     signature_checks = ev["release_gates"]["signed-release"]["checks"] if "signed-release" in want_gates else []
     if signature_checks:

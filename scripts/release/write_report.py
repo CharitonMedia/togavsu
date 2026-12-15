@@ -333,6 +333,13 @@ def validate_certification_run(run, phase, mapped):
             raise ValueError(f"{phase} has an invalid result for {cid}")
 
 
+def mark_phase_pending(case, criterion):
+    if criterion in case["passed_acceptance_ids"]:
+        case["passed_acceptance_ids"].remove(criterion)
+        case["pending_acceptance_ids"].append(criterion)
+    case["status"] = "fail"
+
+
 def build(task, phase_dir):
     assigned = task["acceptance_ids"]
     full = bool(task.get("full_acceptance"))
@@ -361,8 +368,8 @@ def build(task, phase_dir):
             "status": "pass" if code == 0 and res["status"] == "pass" and not res["pending_acceptance_ids"] else "fail",
             "command": command,
             "exit_code": code, "revision": res["tested_revision"],
-            "passed_acceptance_ids": res["passed_acceptance_ids"],
-            "pending_acceptance_ids": res["pending_acceptance_ids"],
+            "passed_acceptance_ids": list(res["passed_acceptance_ids"]),
+            "pending_acceptance_ids": list(res["pending_acceptance_ids"]),
         })
     if not cases:
         raise SystemExit(task["id"] + " has no acceptance report phases")
@@ -374,7 +381,8 @@ def build(task, phase_dir):
         raise SystemExit("exactly one phase must cover every assigned criterion")
     main_case = next(c for c in cases if c["id"] == whole[0])
     main_run = runs[whole[0]]
-    passed, pending = main_run["passed_acceptance_ids"], main_run["pending_acceptance_ids"]
+    passed = list(main_run["passed_acceptance_ids"])
+    pending = list(main_run["pending_acceptance_ids"])
     if sorted(passed + pending) != sorted(assigned) or set(passed) & set(pending):
         raise SystemExit("results do not partition the assigned criteria")
     tests = []
@@ -413,9 +421,12 @@ def build(task, phase_dir):
             if approved is not None:
                 gate_names = approved["release_gates"]
                 gates, unverified = certification_gates(main_run, approved, artifacts)
-                for phase, run in runs.items():
+                for case in cases:
+                    phase = case["id"]
+                    run = runs[phase]
                     for criterion in run["acceptance_ids"]:
                         if not certification_criterion_passed(run, approved, criterion):
+                            mark_phase_pending(case, criterion)
                             mark_criterion_pending(report, criterion, f"{phase} lacks passing tagged check evidence")
                 if unverified:
                     report["unverified_release_gates"] = unverified
@@ -426,8 +437,10 @@ def build(task, phase_dir):
             report["unverified_tagged_build_phases"] = [
                 phase for phase, run in runs.items() if not tagged_build_passed(run, tag, revision)
             ]
-            if report["unverified_tagged_build_phases"]:
-                report["status"] = "pending"
+            for case in cases:
+                if case["id"] in report["unverified_tagged_build_phases"]:
+                    case["status"] = "fail"
+                    report["status"] = "pending"
             report["signed_release_artifacts"] = artifacts
             platforms = desktop_platform_results(phase_dir, tag, revision)
             for item in platforms.values():
@@ -445,6 +458,12 @@ def build(task, phase_dir):
             report["missing_release_gates"] = missing
         if not report["release_tag"] or missing or any(v != "pass" for v in report["release_gates"].values()):
             report["status"] = "pending"
+        if task["id"] == "release-certification":
+            for criterion in report["pending_acceptance_ids"]:
+                mark_phase_pending(main_case, criterion)
+            if (missing or any(result != "pass" for result in gates.values())
+                    or not report["certification_tag_matches"]):
+                main_case["status"] = "fail"
     return report
 
 
