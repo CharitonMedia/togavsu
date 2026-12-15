@@ -7,7 +7,7 @@ Every call goes to `https://<address>`, the address the stack was started with, 
 Pick one way and use it for every call.
 
 - Public certificate: plain `curl https://<address>/...`.
-- Local certificate on Linux: `curl --cacert ./togavsu-local-root.crt https://<address>/...` (copy it out with `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt`).
+- Local certificate on Linux: `curl --cacert ./togavsu-local-root.crt https://<address>/...` (copy it out as Local certificate in step 5 of the setup skill says: delete any old copy, check the running mode is `internal`, and stop if either copy command fails).
 - Local certificate on Windows: `curl.exe -k` against this install's own address only, or `Invoke-RestMethod -SkipCertificateCheck` in PowerShell 7. Never skip certificate checks for any other host.
 - A public domain whose DNS doesn't point here yet: add `--resolve <address>:443:127.0.0.1` so the call reaches this computer.
 
