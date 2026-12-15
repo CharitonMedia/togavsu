@@ -32,8 +32,10 @@ release_work() {
   fi
 }
 release_download() { # repo, tag, asset, destination directory
+  local repo=$1
+  if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then repo=github.com/$repo; fi
   mkdir -p -- "$4"
-  release_gh release download "$2" --repo "$1" --pattern "$3" --dir "$4"
+  release_gh release download "$2" --repo "$repo" --pattern "$3" --dir "$4"
   [[ -s $4/$3 ]] || release_fail "missing $1 $2 asset $3"
 }
 release_upload() { # repo, tag, file: never clobber a recorded release asset

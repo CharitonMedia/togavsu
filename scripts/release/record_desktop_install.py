@@ -235,9 +235,10 @@ def record(checkout, tag, phase_dir):
         require_local_docker()
         archive_name = f"togavsu-install-{tag}.zip"
         gh = os.environ.get("GH", "gh")
-        repo = "CharitonMedia/togavsu"
+        repo = "github.com/CharitonMedia/togavsu"
+        gh_env = dict(os.environ, GH_HOST="github.com")
         release = json.loads(subprocess.check_output(
-            [gh, "release", "view", tag, "--repo", repo, "--json", "tagName,isDraft,publishedAt"], text=True,
+            [gh, "release", "view", tag, "--repo", repo, "--json", "tagName,isDraft,publishedAt"], env=gh_env, text=True,
         ))
         if release.get("tagName") != tag or release.get("isDraft") is not False or not release.get("publishedAt"):
             raise ValueError("The tagged GitHub release must be published")
@@ -245,7 +246,7 @@ def record(checkout, tag, phase_dir):
             directory = Path(output)
             subprocess.run(
                 [gh, "release", "download", tag, "--repo", repo,
-                 "--pattern", archive_name, "--pattern", "digests.json", "--dir", output], check=True,
+                 "--pattern", archive_name, "--pattern", "digests.json", "--dir", output], env=gh_env, check=True,
             )
             archive = directory / archive_name
             digests = published_digests(directory / "digests.json", tag, revision)

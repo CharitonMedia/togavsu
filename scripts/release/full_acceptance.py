@@ -216,6 +216,12 @@ def run_check(cid, spec, logdir, release_tag=None):
     return result
 
 
+def reusable_pass(check, cid, command):
+    return (isinstance(check, dict) and check.get("id") == cid and check.get("command") == command
+            and check.get("status") == "pass" and type(check.get("exit_code")) is int and check["exit_code"] == 0
+            and check.get("problems", []) == [] and not check.get("reason"))
+
+
 def revision():
     head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=ROOT, text=True).strip()
     status = subprocess.check_output(
@@ -317,13 +323,23 @@ def main():
     fresh_checks = set(signature_checks) | set(desktop_checks)
     results = {}
     if args.reuse:
-        with open(args.reuse) as f:
-            prior = json.load(f)
-        if prior.get("tested_revision") != head or prior.get("working_tree_dirty") or dirty:
+        try:
+            with open(args.reuse) as f:
+                prior = json.load(f)
+        except (OSError, ValueError):
+            print("--reuse results could not be read", file=sys.stderr)
+            return 2
+        if (not isinstance(prior, dict) or prior.get("tested_revision") != head
+                or prior.get("working_tree_dirty") is not False or dirty):
             print("--reuse results were not recorded at this clean revision", file=sys.stderr)
             return 2
+        previous_checks = prior.get("checks")
+        if not isinstance(previous_checks, dict):
+            print("--reuse results are missing check records", file=sys.stderr)
+            return 2
         # Signatures and assets can change at a tag. Desktop evidence depends on this host.
-        results = {c: prior["checks"][c] for c in checks if c in prior.get("checks", {}) and c not in fresh_checks}
+        results = {cid: previous_checks[cid] for cid in checks
+                   if cid not in fresh_checks and reusable_pass(previous_checks.get(cid), cid, ev["checks"][cid]["command"])}
     reused_checks = sorted(results)
     editor_tools = tagged_editor_tools(head)
     for cid in [c for c in checks if c not in results]:

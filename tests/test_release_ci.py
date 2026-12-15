@@ -293,11 +293,14 @@ class VerifyRelease(unittest.TestCase):
              'test "$4" = ./cmd/togavsu-module && grep -q "tagged verifier fixture" cmd/togavsu-module/main.go || exit 1\n'
              'cp "$TEST_COMPILED_MODULE" "$3"\n')
         self.compiled_module = compiled
-        _exe(self.gh, 'if [ "$1" = release ] && [ "$2" = view ]; then printf "%s\\n" "$TEST_RELEASE"; exit; fi\n'
+        _exe(self.gh, 'if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-}" = 1 ]; then\n'
+             '  test "$GH_HOST" = github.com || exit 1\n'
+             '  case "$*" in *"--repo github.com/CharitonMedia/"*) ;; *) exit 1;; esac\nfi\n'
+             'if [ "$1" = release ] && [ "$2" = view ]; then printf "%s\\n" "$TEST_RELEASE"; exit; fi\n'
              'test "$1" = release && test "$2" = download || exit 1\n'
              'shift 3\nwhile [ "$#" -gt 0 ]; do\n'
              'case "$1" in --repo) repo=$2;; --pattern) asset=$2;; --dir) dest=$2;; *) exit 1;; esac\nshift 2\ndone\n'
-             'cp "$TEST_ASSETS/$repo/$asset" "$dest/$asset"\n')
+             'cp "$TEST_ASSETS/${repo#github.com/}/$asset" "$dest/$asset"\n')
         self.make_assets()
 
     def make_assets(self):
@@ -442,7 +445,7 @@ class VerifyRelease(unittest.TestCase):
         self.tag()
         r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", ORG="inherited-org",
                             REGISTRY="registry.invalid/test", TOGAVSU_RELEASE_REGISTRY="registry.invalid/other",
-                            COSIGN_REPOSITORY="registry.invalid/signature-test")
+                            COSIGN_REPOSITORY="registry.invalid/signature-test", GH_HOST="github.example.invalid")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(len(self.cosign_calls()), 18)
         self.assertTrue(all("ghcr.io/charitonmedia/" in call for call in self.cosign_calls()))

@@ -30,6 +30,7 @@ release_tag "$tag" || release_fail "not a release tag: $tag"
 if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
   ORG=CharitonMedia
   REGISTRY=ghcr.io/charitonmedia
+  export GH_HOST=github.com
   unset COSIGN_REPOSITORY
   tested_revision=$(git -C "$release_root" rev-parse --verify HEAD) || release_fail "cannot identify tested revision"
   tagged_revision=$(git -C "$release_root" rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) || release_fail "release acceptance tag does not match tested revision"
@@ -60,7 +61,7 @@ if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
   MODULE_PUBLIC_KEY=$work/module-key.pub
   git -C "$release_root" show "$tested_revision:deploy/release/cosign.pub" > "$RELEASE_PUBLIC_KEY"
   git -C "$release_root" show "$tested_revision:deploy/release/module-key.pub" > "$MODULE_PUBLIC_KEY"
-  release_gh release view "$tag" --repo "$ORG/togavsu" --json tagName,isDraft,publishedAt > "$work/release.json"
+  release_gh release view "$tag" --repo "github.com/$ORG/togavsu" --json tagName,isDraft,publishedAt > "$work/release.json"
   jq -e --arg tag "$tag" '.tagName == $tag and .isDraft == false and (.publishedAt | strings | length > 0)' \
     "$work/release.json" >/dev/null || release_fail "the $tag release must be published"
   release_download "$ORG/togavsu" "$tag" digests.json "$work/core"

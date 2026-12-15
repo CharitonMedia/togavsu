@@ -168,6 +168,24 @@ class FullAcceptanceSubset(SyntheticRepo):
         self.assertNotIn("desktop-check", res["reused_checks"])
         self.assertIn("system", res["full_run_host"])
 
+    def test_reuse_rejects_missing_clean_status_and_reruns_invalid_passes(self):
+        _, original, _ = self.run_script("AC-001")
+        path = Path(self.repo, "out", "prior.json")
+        for change in ({"exit_code": 1}, {"problems": ["a test was skipped"]}, {"command": "true"}):
+            with self.subTest(change=change):
+                prior = dict(original, checks={"ok-a": dict(original["checks"]["ok-a"], **change)})
+                path.write_text(json.dumps(prior))
+                Path(self.repo, "ran-ok-a").unlink()
+                proc, res, ran = self.run_script("AC-001", "--reuse", str(path))
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(ran, ["ok-a"])
+                self.assertEqual(res["reused_checks"], [])
+        no_clean_status = {key: value for key, value in original.items() if key != "working_tree_dirty"}
+        path.write_text(json.dumps(no_clean_status))
+        proc, _, _ = self.run_script("AC-001", "--reuse", str(path))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("were not recorded at this clean revision", proc.stderr)
+
     def test_git_status_error_cannot_be_reported_as_a_clean_phase(self):
         tools = Path(self.enterContext(tempfile.TemporaryDirectory()))
         git = tools / "git"
@@ -375,6 +393,9 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             output = ""
             if command[0] == "cosign":
                 self.assertNotIn("COSIGN_REPOSITORY", kwargs["env"])
+            if command[0] == "gh":
+                self.assertEqual(kwargs["env"]["GH_HOST"], "github.com")
+                self.assertEqual(command[command.index("--repo") + 1], "github.com/CharitonMedia/togavsu")
             if command[:3] == ["gh", "release", "view"]:
                 output = json.dumps(publication)
             elif command[0] == "gh":
@@ -419,7 +440,8 @@ class DesktopEvidenceRecorder(SyntheticRepo):
                                     "DOCKER": "docker", "GH": "gh", "COSIGN_BIN": "cosign",
                                     "COMPOSE_ENV_FILES": "/untrusted.env", "COMPOSE_PROFILES": "extra",
                                     "TOGAVSU_TLS": "off", "INSTALL_OVERRIDE": "changed",
-                                    "COSIGN_REPOSITORY": "registry.invalid/signature-test"}),
+                                    "COSIGN_REPOSITORY": "registry.invalid/signature-test",
+                                    "GH_HOST": "github.example.invalid"}),
             patch.object(recorder.subprocess, "run", side_effect=run),
             patch.object(recorder, "check_setup_page") as check_setup_page,
         ):
