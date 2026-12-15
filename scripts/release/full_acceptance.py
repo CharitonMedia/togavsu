@@ -180,8 +180,12 @@ def run_check(cid, spec, logdir, release_tag=None):
     env = {key: value for key, value in os.environ.items() if key not in compose_inputs and not key.startswith("COMPOSE_")}
     env.update(TOGAVSU_RELEASE_ACCEPTANCE="1", GOFLAGS="", GOENV="off", GOWORK="off", GOTOOLCHAIN="local")
     env.pop("TOGAVSU_CI_BASE", None)
-    env["TOGAVSU_CI_PROJECT"] = f"togavsu-acceptance-{uuid4().hex}"
-    env["TOGAVSU_UPD_PROJECT"] = f"togavsu-update-{uuid4().hex}"
+    project_suffix = uuid4().hex
+    # The backup test refuses to run unless its project starts with "bk-".
+    ci_prefix = "bk" if cid == "backup-e2e" else "togavsu"
+    env["TOGAVSU_CI_PROJECT"] = f"{ci_prefix}-acceptance-{project_suffix}"
+    env["TOGAVSU_UPD_PROJECT"] = f"togavsu-update-{project_suffix}"
+    env["TOGAVSU_MODSTACK_PROJECT"] = f"togavsu-module-{project_suffix}"
     env.pop("TOGAVSU_RELEASE_VERIFICATION_RESULT", None)
     evidence_path = None
     if release_tag is not None:
