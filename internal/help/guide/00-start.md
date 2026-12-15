@@ -24,20 +24,22 @@ The certificate lasts ten years. Trust it again only if Togavsu is reinstalled w
 
 ### With the script
 
-The install folder has a script for Windows and one for Linux in deploy\trust. Each one prints the certificate's SHA-256 fingerprint. Run it first on the computer that runs Togavsu, then on each staff computer, and check that the fingerprints match.
+The install folder has a script for Windows and one for Linux in deploy\trust. A staff computer downloads the certificate over plain HTTP, so the script trusts it only when its fingerprint matches the one printed on the computer that runs Togavsu.
 
-1. On the computer that runs Togavsu, open PowerShell as administrator in the Togavsu folder and run `powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1`. On Linux, run `sudo sh deploy/trust/trust-local-certificate.sh` in the Togavsu folder.
-2. Copy the script to each staff computer. On Windows, open PowerShell as administrator and run `powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address desk`, with the address staff type in place of desk. On Linux, run `sudo sh trust-local-certificate.sh desk`.
+1. On the computer that runs Togavsu, open PowerShell as administrator in the Togavsu folder and run `powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1`. On Linux, run `sudo sh deploy/trust/trust-local-certificate.sh` in the Togavsu folder. Copy the SHA-256 fingerprint and the SHA-1 thumbprint it prints.
+2. Copy the script to each staff computer. On Windows, open PowerShell as administrator and run `powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address desk -Fingerprint <SHA-256 fingerprint>`, with the address staff type in place of desk. On Linux, run `sudo sh trust-local-certificate.sh desk <SHA-256 fingerprint>`. If the fingerprint doesn't match, nothing changes.
 3. Close and reopen the browser.
 
 ### By hand
 
+Get the SHA-1 thumbprint and SHA-256 fingerprint from the admin first; step 1 under With the script prints both.
+
 1. On the staff computer, open [the certificate download](/togavsu-local-root.crt). It saves a file named togavsu-local-root.crt.
-2. On Windows, double-click the file and click **Install Certificate**. Pick **Local Machine**, then **Place all certificates in the following store**, then **Browse**, and pick **Trusted Root Certification Authorities**. Click **Next**, then **Finish**.
-3. On a Mac, double-click the file and add it to the System keychain. In Keychain Access, double-click Caddy Local Authority, open **Trust**, and set **When using this certificate** to **Always Trust**.
+2. On Windows, double-click the file, open **Details**, and check that **Thumbprint** matches the SHA-1 thumbprint. If it doesn't, stop. Otherwise go back to **General** and click **Install Certificate**. Pick **Local Machine**, then **Place all certificates in the following store**, then **Browse**, and pick **Trusted Root Certification Authorities**. Click **Next**, then **Finish**.
+3. On a Mac, double-click the file and add it to the System keychain. In Keychain Access, double-click Caddy Local Authority and check that the SHA-256 fingerprint matches. If it doesn't, delete it. Otherwise open **Trust** and set **When using this certificate** to **Always Trust**.
 4. Close and reopen the browser.
 
-Firefox on Linux keeps its own list. Add the file under Settings > Privacy & Security > Certificates > **View Certificates** > Authorities > **Import**, and tick the box to trust it for websites.
+Firefox on Linux keeps its own list. Add the file under Settings > Privacy & Security > Certificates > **View Certificates** > Authorities > **Import**, and tick the box to trust it for websites. Check the SHA-256 fingerprint under **View** first.
 
 ## Getting started as an attorney {#tutorial-attorney}
 <!-- tutorial: attorney | where: Help & Training > Getting started > Attorney | path: /help/topics/tutorial-attorney | keywords: first day, approve invoices, trust withdrawals, conflicts -->

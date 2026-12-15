@@ -37,7 +37,7 @@ A public domain gets a real certificate on its own once its DNS points at this c
    powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1
    ```
 
-   On Linux, run `sudo sh deploy/trust/trust-local-certificate.sh`. Either one prints the certificate's SHA-256 fingerprint; keep it to check staff computers against. Then close and reopen the browser. Certificates, below, covers staff computers.
+   On Linux, run `sudo sh deploy/trust/trust-local-certificate.sh`. Either one prints the certificate's SHA-256 fingerprint and SHA-1 thumbprint; keep both for staff computers. Then close and reopen the browser. Certificates, below, covers staff computers.
 7. Open the setup link. The setup code is already in it.
 
 The first start writes the database passwords, the supervisor's token, and the field encryption key into Docker volumes. A one-time `migrate` step then sets up the database and locks the trust ledger and the audit log. From then on the app can add entries to either one but can't change or delete them. The core refuses to start on a database whose ledgers aren't locked. It never gets the database administrator's password; only the `migrate` step and the supervisor can read that (the `adminsecrets` volume).
@@ -77,13 +77,13 @@ Open Help & Training > Getting started > Admin next. It walks through every admi
 
 Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate. Browsers show Not secure on a local certificate until the computer trusts it.
 
-Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certificate.ps1` (Windows) or `deploy/trust/trust-local-certificate.sh` (Linux) to the staff computer and run it as administrator with the address staff type:
+Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certificate.ps1` (Windows) or `deploy/trust/trust-local-certificate.sh` (Linux) to the staff computer and run it as administrator with the address staff type and the SHA-256 fingerprint from install step 6:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address togavsu.lan
+powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address togavsu.lan -Fingerprint <SHA-256 fingerprint>
 ```
 
-On Linux, run `sudo sh trust-local-certificate.sh togavsu.lan`. The script downloads the certificate from `http://<address>/togavsu-local-root.crt`, trusts it for every user on that computer, and prints its SHA-256 fingerprint. Check that the fingerprint matches the one printed on the computer that runs Togavsu. To do it by hand instead, or on a Mac, follow Help & Training > Trust the local certificate (`/help/topics/trust-local-certificate`). Firefox on Linux keeps its own list; that topic covers it too. The certificate lasts ten years; trust it again only after a reinstall with new data.
+On Linux, run `sudo sh trust-local-certificate.sh togavsu.lan <SHA-256 fingerprint>`. The script downloads the certificate from `http://<address>/togavsu-local-root.crt`. That download isn't protected, so the script trusts the certificate for every user on that computer only when its fingerprint matches; otherwise it changes nothing. To do it by hand instead, or on a Mac, follow Help & Training > Trust the local certificate (`/help/topics/trust-local-certificate`). Firefox on Linux keeps its own list; that topic covers it too. The certificate lasts ten years; trust it again only after a reinstall with new data.
 
 To force a mode, add the line `TOGAVSU_TLS=internal` or `TOGAVSU_TLS=public` to `.env`, then run `docker compose up -d --wait`. Remove the line, or set it to `auto`, to go back to picking by address. Public mode can't get a public certificate for a private name.
 

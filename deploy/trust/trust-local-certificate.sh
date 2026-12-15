@@ -7,11 +7,13 @@
 # Run it as root:
 #   On the computer that runs Togavsu, in the Togavsu folder (the one with compose.yaml):
 #     sudo sh deploy/trust/trust-local-certificate.sh
-#   On a staff computer, with the address staff type:
-#     sudo sh trust-local-certificate.sh desk
+#   On a staff computer, with the address staff type and the SHA-256 fingerprint the
+#   first run printed:
+#     sudo sh trust-local-certificate.sh desk AB:CD:...
 #
-# On a staff computer, compare the fingerprint it prints with the one printed on the
-# computer that runs Togavsu. They must match.
+# A staff computer downloads the certificate over plain HTTP, which anyone on the
+# network could tamper with, so it trusts nothing until the fingerprint matches. Run
+# without the fingerprint, it only prints what it downloaded.
 #
 # This adds the certificate to the system's list (Debian, Ubuntu, Fedora, RHEL and the
 # like). Chrome and Firefox on Linux can keep a list of their own; see the help topic
@@ -29,6 +31,7 @@ if [ $# -eq 0 ]; then
     || fail "Could not copy the certificate out of Togavsu. Check that it is running (docker compose ps) and that it uses a local certificate."
 else
   host=$(printf '%s' "$1" | sed -e 's#^https\{0,1\}://##' -e 's#/.*$##')
+  expected=$(printf '%s' "${2:-}" | tr -d ': ' | tr 'a-f' 'A-F')
   # Plain HTTP: this computer doesn't trust the HTTPS certificate yet. The fingerprint
   # check below is what proves it's the right one.
   if command -v curl >/dev/null 2>&1; then
@@ -47,6 +50,14 @@ esac
 [ "${subject#subject=}" = "${issuer#issuer=}" ] || fail "That is not a root certificate: $subject"
 fingerprint=$(openssl x509 -in "$file" -noout -fingerprint -sha256 | sed 's/^.*=//')
 until=$(openssl x509 -in "$file" -noout -enddate | sed 's/^notAfter=//')
+if [ $# -gt 0 ]; then
+  if [ -z "$expected" ]; then
+    echo "Downloaded: ${subject#subject=}, SHA-256 fingerprint $fingerprint"
+    fail "Nothing trusted yet. Run this again with the fingerprint printed on the computer that runs Togavsu: sudo sh $0 $1 <fingerprint>"
+  fi
+  [ "$(printf '%s' "$fingerprint" | tr -d ':')" = "$expected" ] \
+    || fail "The certificate from $host has fingerprint $fingerprint, not the one you gave. Nothing was trusted. Check the address and the fingerprint."
+fi
 if [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
   install -m 0644 "$file" /usr/local/share/ca-certificates/togavsu-local-root.crt
   update-ca-certificates >/dev/null
@@ -59,3 +70,4 @@ fi
 echo "This computer now trusts the Togavsu certificate. Close and reopen the browser."
 echo "Certificate: ${subject#subject=}, good until $until"
 echo "SHA-256 fingerprint: $fingerprint"
+echo "SHA-1 thumbprint (shown by the Windows certificate window): $(openssl x509 -in "$file" -noout -fingerprint -sha1 | sed -e 's/^.*=//' -e 's/://g')"

@@ -6,13 +6,16 @@
 # Run it in PowerShell opened as administrator:
 #   On the computer that runs Togavsu, in the Togavsu folder (the one with compose.yaml):
 #     powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1
-#   On a staff computer, with the address staff type:
-#     powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address desk
+#   On a staff computer, with the address staff type and the SHA-256 fingerprint the
+#   first run printed:
+#     powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address desk -Fingerprint AB:CD:...
 #
-# On a staff computer, compare the fingerprint it prints with the one printed on the
-# computer that runs Togavsu. They must match.
+# A staff computer downloads the certificate over plain HTTP, which anyone on the
+# network could tamper with, so it trusts nothing until the fingerprint matches. Run
+# without -Fingerprint, it only prints what it downloaded.
 param(
-    [string]$Address = ''
+    [string]$Address = '',
+    [string]$Fingerprint = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -62,6 +65,15 @@ try {
         Stop-WithMessage ('That is not a Togavsu local root certificate: ' + $cert.Subject)
     }
     $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($cert.RawData)) -replace '-', ':'
+    if ($Address -ne '') {
+        if ($Fingerprint -eq '') {
+            Write-Host ('Downloaded: ' + $cert.Subject + ', SHA-256 fingerprint ' + $sha)
+            Stop-WithMessage 'Nothing trusted yet. Run this again with -Fingerprint and the fingerprint printed on the computer that runs Togavsu.'
+        }
+        if (($Fingerprint -replace '[:\s]', '').ToUpperInvariant() -ne ($sha -replace ':', '')) {
+            Stop-WithMessage ('The certificate from ' + $host_ + ' has fingerprint ' + $sha + ', not the one you gave. Nothing was trusted. Check the address and the fingerprint.')
+        }
+    }
     $existing = Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $cert.Thumbprint
     if ($existing) {
         Write-Host 'This computer already trusts the Togavsu certificate.'
@@ -71,6 +83,7 @@ try {
     }
     Write-Host ('Certificate: ' + $cert.Subject + ', good until ' + $cert.NotAfter.ToString('yyyy-MM-dd'))
     Write-Host ('SHA-256 fingerprint: ' + $sha)
+    Write-Host ('SHA-1 thumbprint (shown by the Windows certificate window): ' + $cert.Thumbprint)
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -146,7 +146,7 @@ docker compose logs bootstrap migrate core supervisor | grep -v 'TOGAVSU SETUP C
 
 In PowerShell, end that with `| Select-String -NotMatch 'TOGAVSU SETUP CODE:'`. If a setup code shows in your output anyway, run `setup-code` again before setup; the exposed code stops working. Then read Troubleshooting in the install guide.
 
-Local certificate: `localhost`, IP addresses, and private names (`.local`, `.lan`, `.internal`, and the like) use Caddy's local certificate authority, and the browser warns until the person trusts it. Copy the root out once for your own API calls: `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt`. [reference/api.md](reference/api.md) shows how to use it. Then trust it on this computer so the browser stops showing Not secure: from the Togavsu folder, run `powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1` in PowerShell as administrator on Windows, or `sudo sh deploy/trust/trust-local-certificate.sh` on Linux. If this session can't run as administrator, give the person that command. Keep the SHA-256 fingerprint it prints for the report.
+Local certificate: `localhost`, IP addresses, and private names (`.local`, `.lan`, `.internal`, and the like) use Caddy's local certificate authority, and the browser warns until the person trusts it. Copy the root out once for your own API calls: `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt`. [reference/api.md](reference/api.md) shows how to use it. Then trust it on this computer so the browser stops showing Not secure: from the Togavsu folder, run `powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1` in PowerShell as administrator on Windows, or `sudo sh deploy/trust/trust-local-certificate.sh` on Linux. If this session can't run as administrator, give the person that command. Keep the SHA-256 fingerprint and SHA-1 thumbprint it prints for the report.
 
 ## 6. First-run setup
 
@@ -232,7 +232,7 @@ End with a short report in plain words:
 - The backup made, the test restore result, the nightly time, and where backups are kept.
 - If `.env` already existed and you passed the domain on the command line, say that every later `docker compose` command needs `TOGAVSU_DOMAIN` set the same way.
 - What the person still has to do:
-  - on a local certificate, trust it on each staff computer: copy the script from `deploy/trust` and run it with the address (`-Address <address>` on Windows), or follow Help & Training > Trust the local certificate. Give the fingerprint to check against;
+  - on a local certificate, trust it on each staff computer: copy the script from `deploy/trust` and run it with the address and the SHA-256 fingerprint (`-Address <address> -Fingerprint <fingerprint>` on Windows), or follow Help & Training > Trust the local certificate. Give both the fingerprint and the thumbprint;
   - keep the backup passphrase safe;
   - add a backup destination off this computer;
   - finish anything left from the steps above.
