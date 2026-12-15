@@ -75,14 +75,22 @@ try {
     }
     # Exactly one PEM certificate, and only that certificate object goes into the
     # store below, never the file as it came.
+    $notOne = 'What came back is not exactly one certificate. Togavsu may be using a public certificate, which needs no trust step. Nothing was trusted.'
     $text = [IO.File]::ReadAllText($file)
-    if (([regex]::Matches($text, '-----BEGIN')).Count -ne 1) {
-        Stop-WithMessage 'What came back is not exactly one certificate. Togavsu may be using a public certificate, which needs no trust step. Nothing was trusted.'
+    $pem = [regex]::Matches($text, '-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+)-----END CERTIFICATE-----')
+    if (([regex]::Matches($text, '-----BEGIN')).Count -ne 1 -or $pem.Count -ne 1) {
+        Stop-WithMessage $notOne
     }
     try {
-        $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2(,[IO.File]::ReadAllBytes($file))
+        $der = [Convert]::FromBase64String(($pem[0].Groups[1].Value -replace '\s', ''))
+        $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2(,$der)
     } catch {
         Stop-WithMessage 'What came back is not a certificate. Togavsu may be using a public certificate, which needs no trust step.'
+    }
+    # The constructor also reads collections such as PKCS#7 and picks one certificate
+    # out of them. Only a lone certificate comes back as exactly the bytes it was given.
+    if ([Convert]::ToBase64String($cert.RawData) -cne [Convert]::ToBase64String($der)) {
+        Stop-WithMessage $notOne
     }
     if ($cert.Subject -notlike 'CN=Caddy Local Authority*' -or $cert.Subject -ne $cert.Issuer) {
         Stop-WithMessage ('That is not a Togavsu local root certificate: ' + $cert.Subject)
