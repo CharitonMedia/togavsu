@@ -294,6 +294,17 @@ def atomic(path, obj):
         os.close(directory)
 
 
+def github_rows(fetch):
+    """Read every page of a GitHub list requested with per_page=100."""
+    page = 1
+    while True:
+        rows = fetch(page)
+        yield from rows
+        if len(rows) < 100:
+            return
+        page += 1
+
+
 def latest_checks(checks):
     result = {}
     for check in checks:
@@ -475,14 +486,10 @@ class Remote:
             raise
 
     def checks(self, head):
-        checks, page = [], 1
-        while True:
-            rows = self.gh("commits/" + head + "/check-runs?per_page=100&page=" + str(page))["check_runs"]
-            checks.extend(rows)
-            if len(rows) < 100:
-                native = [self.native_check(c) for c in checks]
-                return latest_checks([c for c in native if c is not None])
-            page += 1
+        checks = list(github_rows(lambda page: self.gh(
+            f"commits/{head}/check-runs?per_page=100&page={page}")["check_runs"]))
+        native = [self.native_check(c) for c in checks]
+        return latest_checks([c for c in native if c is not None])
 
     def authentic_checkpoint(self, check):
         return check.get("name") == "Codex checkpoint" and self.native_check(check) is not None
@@ -523,17 +530,12 @@ class Remote:
         count = pr.get("changed_files")
         if type(count) is not int or not 0 <= count < 3000:
             raise ValueError("PR file inventory is missing or reaches GitHub's 3000-file cap")
-        files, page = [], 1
-        while True:
-            rows = self.gh("pulls/" + str(number) + "/files?per_page=100&page=" + str(page))
-            files.extend(rows)
-            if len(rows) < 100:
-                fresh = self.gh("pulls/" + str(number))
-                if (len(files) != count or len({f["filename"] for f in files}) != count
-                        or fresh.get("changed_files") != count or fresh["head"]["sha"] != pr["head"]["sha"]):
-                    raise ValueError("Incomplete or changed PR file inventory; protected-file scan unavailable")
-                return files
-            page += 1
+        files = list(github_rows(lambda page: self.gh(f"pulls/{number}/files?per_page=100&page={page}")))
+        fresh = self.gh("pulls/" + str(number))
+        if (len(files) != count or len({f["filename"] for f in files}) != count
+                or fresh.get("changed_files") != count or fresh["head"]["sha"] != pr["head"]["sha"]):
+            raise ValueError("Incomplete or changed PR file inventory; protected-file scan unavailable")
+        return files
 
     def test_failures(self, checks):
         return [{"name": c["name"], "conclusion": c.get("conclusion"), "url": c.get("details_url")}
@@ -1393,16 +1395,12 @@ class Controller:
             if reviews_rule.get(flag):
                 gaps.append("the " + flag.replace("_", " ") + " rule")
         needed = int(reviews_rule.get("required_approving_review_count") or 0)
-        latest, page = {}, 1
-        while True:
-            batch = self.remote.gh("pulls/" + str(number) + "/reviews?per_page=100&page=" + str(page)) or []
-            for review in batch:
-                user = (review.get("user") or {}).get("login")
-                if user and review.get("state") in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
-                    latest[user] = review
-            if len(batch) < 100:
-                break
-            page += 1
+        latest = {}
+        reviews = github_rows(lambda page: self.remote.gh(f"pulls/{number}/reviews?per_page=100&page={page}") or [])
+        for review in reviews:
+            user = (review.get("user") or {}).get("login")
+            if user and review.get("state") in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+                latest[user] = review
         # Only an approval of the exact head by someone with write access counts, which is never looser than GitHub.
         approvals = sum(1 for review in latest.values() if review["state"] == "APPROVED"
                         and review.get("commit_id") == head
@@ -1471,6 +1469,18 @@ class Controller:
             print("WOULD " + label, flush=True)
             return None
         return function()
+
+    def dispatch_refused(self, task, record, kind, error):
+        key = kind + "_refusals"
+        record[key] = record.get(key, 0) + 1
+        message = kind.capitalize() + " refused, nothing was sent"
+        detail = ": " + str(error)[-200:]
+        if error.halt or record[key] >= 3:
+            self.halt(task, record, message + detail)
+        else:
+            record["waiting"] = message + "; retrying next tick"
+            self.event(task, record["waiting"] + detail)
+            self.save()
 
     def followup(self, task, record, snapshot, key, prompt, repair=True, problem=None):
         # Persist intent BEFORE non-idempotent POST; ambiguous replies never cause a replay.
@@ -1560,14 +1570,7 @@ class Controller:
             # GitHub refused it, so nothing was sent: no uncertain delivery to hold for. Retry, up to three times.
             record.pop("intent", None)
             self.occupied -= 1
-            refusals = record["dispatch_refusals"] = record.get("dispatch_refusals", 0) + 1
-            if error.halt or refusals >= 3:
-                self.halt(task, record, "Dispatch refused, nothing was sent: " + str(error)[-200:])
-            else:
-                record["waiting"] = "Dispatch refused, nothing was sent; retrying next tick"
-                self.event(task, record["waiting"] + ": " + str(error)[-200:])
-                self.save()
-            return
+            return self.dispatch_refused(task, record, "dispatch", error)
         except Exception:
             self.event(task, "Delivery uncertain; integration lead must verify the dispatched run before reconciliation")
             raise
@@ -2321,14 +2324,7 @@ class Controller:
             # the record as known unsent, so later ticks hold no worker slot for it.
             self.occupied -= 1
             record["launch_refused"] = True
-            refusals = record["launch_refusals"] = record.get("launch_refusals", 0) + 1
-            if error.halt or refusals >= 3:
-                self.halt(task, record, "Launch refused, nothing was sent: " + str(error)[-200:])
-            else:
-                record["waiting"] = "Launch refused, nothing was sent; retrying next tick"
-                self.event(task, record["waiting"] + ": " + str(error)[-200:])
-                self.save()
-            return
+            return self.dispatch_refused(task, record, "launch", error)
         except urllib.error.HTTPError as error:
             if error.code != 409:
                 raise

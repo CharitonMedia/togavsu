@@ -667,18 +667,6 @@ func (a *App) requirePublicStepRouteScopes(r *http.Request, c identity.Caller) e
 	return nil
 }
 
-// enforcePublicStep restricts a public-page step token to manifest public_operations (CORE-32).
-func (a *App) enforcePublicStep(r *http.Request, p domain.Principal, op string) error {
-	step := r.Header.Get(modules.PublicStepHeader)
-	if step == "" || a.ext == nil || a.ext.Modules == nil {
-		return nil
-	}
-	if op == "" {
-		return &domain.APIError{Code: "scope_denied", Message: "operation is not in public_operations"}
-	}
-	return a.ext.Modules.CheckPublicStep(r.Context(), p.ModuleID, step, op)
-}
-
 // enforceServiceCallLimit applies modules.service_call_limit.<operation> when that
 // setting exists (CORE-30). Operations without a dedicated setting are unlimited
 // here; the firm-wide security.api_rate_per_minute still applies. A defined limit
@@ -771,6 +759,14 @@ func writeProblem(w http.ResponseWriter, code int, api *domain.APIError) {
 		*domain.APIError
 		Status int `json:"status"`
 	}{api, code})
+}
+
+func writeResult(w http.ResponseWriter, result any, err error) {
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {

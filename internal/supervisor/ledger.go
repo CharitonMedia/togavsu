@@ -85,20 +85,8 @@ func validateLedger(raw []byte) error {
 }
 
 func readLedger(raw []byte) ([]Event, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	body := raw
-	if raw[len(raw)-1] != '\n' {
-		i := bytes.LastIndexByte(raw, '\n')
-		if i < 0 {
-			return nil, nil
-		}
-		body = raw[:i+1]
-	}
-	parts := bytes.Split(body, []byte("\n"))
 	var out []Event
-	for _, part := range parts[:len(parts)-1] {
+	for part := range committedLines(raw) {
 		if len(bytes.TrimSpace(part)) == 0 {
 			continue
 		}

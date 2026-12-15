@@ -775,7 +775,7 @@ func buildCarryRowsAs(rels map[string]carryRel, items []CarryItem, role carryRol
 		idx := carryTempName(cols, "carry_item")
 		tmp := fmt.Sprintf("carry_rows_%d", gi)
 		// The keys are typed like the live columns, so loading them can run a module's
-		// domain checks: that and the read run as the table's owner (carryAs), or in a
+		// domain checks: that and the read run as the table's owner (carryAsSQL), or in a
 		// session signed in as the module that owns it.
 		s.WriteString(role.as(g.rel))
 		fmt.Fprintf(&s, "CREATE TEMP TABLE %s ON COMMIT DROP AS SELECT 0::integer AS %s, %s FROM %s WITH NO DATA;\n",
@@ -959,7 +959,7 @@ type carryWriteGroup struct {
 // holds the live row the admin chose to replace, by item key; any other item must read
 // as the restore left it. Before a delete it checks that no row still points at a row
 // being deleted (carryRefCheck). Each write runs as the role that owns its table
-// (carryAs; app for a sealed ledger table), so a trigger a module defines in its schema
+// (carryAsSQL; app for a sealed ledger table), so a trigger a module defines in its schema
 // runs with the module's rights, never the superuser's. Every statement that reads or
 // locks a table runs as that table's owner too, so the script needs no right of its
 // session role on a table, and Apply runs it logged in as the core's role.
@@ -1145,7 +1145,7 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 	}
 	sort.Strings(locked)
 	s.mark("")
-	// Each table is locked as its owner (carryAs), the role its writes run as, one at a
+	// Each table is locked as its owner (carryAsSQL), the role its writes run as, one at a
 	// time in name order. NOWAIT: a module holding one of these tables in an open
 	// transaction fails the write at once (nothing written) instead of keeping the cores
 	// stopped behind it.
@@ -1272,16 +1272,11 @@ func carryRaise(cond, msg string) string {
 	return carryDo(fmt.Sprintf("BEGIN IF %s THEN RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = %s; END IF; END", cond, carryLiteral(msg)))
 }
 
-// carryAs switches the session, for the rest of the transaction or until RESET ROLE, to
+// carryAsSQL switches the session, for the rest of the transaction or until RESET ROLE, to
 // the role that owns r, and lets that role read the named temp tables. For a table
 // ledgerseal.Owner owns it switches to ledger instead ("" keeps the session role). A
 // superuser keeps the session role. The owner is read from the catalog inside the
 // transaction when the statement runs; every statement after the locks reads it again.
-func carryAs(s *carryScript, r carryRel, ledger string, temps ...string) {
-	s.add(carryAsSQL(r, ledger, temps...))
-}
-
-// carryAsSQL is the statement carryAs adds.
 func carryAsSQL(r carryRel, ledger string, temps ...string) string {
 	var grants strings.Builder
 	for _, t := range temps {
@@ -1307,7 +1302,7 @@ func carryOwnerSQL(alias, ledger string) string {
 }
 
 // carryRole is how a script's session takes on a table's owner. A core session switches
-// with carryAs (ledger is the role a sealed ledger table is written as). A module
+// with carryAsSQL (ledger is the role a sealed ledger table is written as). A module
 // session is signed in as the module, which owns every table it writes, so it never
 // switches and never resets: there is no other role to go back to.
 type carryRole struct {
@@ -1684,7 +1679,7 @@ func carryLiteral(v string) string {
 }
 
 // carryUpsert writes an upsert group as the table's owner (app for a sealed ledger table;
-// carryAs): the rows go into a temp table typed like the live columns, so even that load
+// carryAsSQL): the rows go into a temp table typed like the live columns, so even that load
 // runs a module's domain checks with the module's rights; then the insert and what
 // follows it, and the role is reset.
 func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string, role carryRole) error {
@@ -1763,7 +1758,7 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string, rol
 }
 
 // carryDelete writes a delete group: the keys go into a temp table as the table's owner
-// (carryAs, or the module's session; the load can run a module's domain checks), the
+// (carryAsSQL, or the module's session; the load can run a module's domain checks), the
 // check that no row of a table the session owns points at a row being deleted runs
 // (carryRefCheck), and the deletes run as the owner again, and the role is reset.
 func carryDelete(s *carryScript, rels map[string]carryRel, r carryRel, g *carryWriteGroup, tmp string, sess carryPart) error {

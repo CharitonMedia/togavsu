@@ -89,11 +89,7 @@ func (a *App) booksMatterJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := a.Practice.BooksMatter(r.Context(), p, domain.ID(r.PathValue("matter_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeResult(w, out, err)
 }
 
 func (a *App) booksContactJSON(w http.ResponseWriter, r *http.Request) {
@@ -113,11 +109,7 @@ func (a *App) booksContactJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := a.Practice.BooksContact(r.Context(), id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeResult(w, out, err)
 }
 
 // booksContactReadable is whether getBooksContact would return the contact (CORE-02).

@@ -14,10 +14,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
-// maxBody bounds a request body at 1 MiB, the same guard the core handlers use. A
-// Google service account key is a few kilobytes.
-const maxBody = 1 << 20
-
 // Idem runs one write once per caller, operation and Idempotency-Key, in one
 // transaction (the core's idempotentTx). Nil runs fn as it is.
 type Idem func(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(ctx context.Context) (int, any, error)) (int, any, error)
@@ -88,24 +84,11 @@ func (h *Handler) writeCaller(r *http.Request) (domain.Principal, error) {
 	return p, nil
 }
 
-func readBody(r *http.Request) ([]byte, error) {
-	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxBody))
-	if err != nil {
-		return nil, domain.Invalid("body", "request body is too large or unreadable")
-	}
-	return body, nil
-}
-
 func decodeStrict(body []byte, dst any) error {
 	if len(bytes.TrimSpace(body)) == 0 {
 		body = []byte("{}")
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return domain.Invalid("body", "request body must be a JSON object with known fields: "+err.Error())
-	}
-	return nil
+	return calendar.DecodeStrict(body, dst)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
@@ -134,7 +117,7 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, op string, run f
 		writeErr(w, err)
 		return
 	}
-	body, err := readBody(r)
+	body, err := calendar.ReadBody(r)
 	if err != nil {
 		writeErr(w, err)
 		return

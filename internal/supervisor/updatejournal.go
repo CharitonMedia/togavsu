@@ -1,11 +1,7 @@
 package supervisor
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
-	"os"
-	"sync"
 	"time"
 )
 
@@ -91,18 +87,12 @@ func (r updateIntent) terminal() bool {
 }
 
 // UpdateJournal is the append-only update lifecycle beside the restore journal.
-type UpdateJournal struct {
-	path string
-	now  func() time.Time
-	mu   sync.Mutex
-	// failRemaining, when set by tests, fails that many later Put calls
-	// before they write. failPhase limits those failures to one phase.
-	failRemaining int
-	failPhase     string
-}
+type UpdateJournal struct{ journalFile[updateIntent] }
+
+func (r updateIntent) journalID() string { return r.ID }
 
 func OpenUpdateJournal(path string) *UpdateJournal {
-	return &UpdateJournal{path: path, now: time.Now}
+	return &UpdateJournal{journalFile[updateIntent]{path: path, now: time.Now}}
 }
 
 func (j *UpdateJournal) Put(rec updateIntent) error {
@@ -112,50 +102,7 @@ func (j *UpdateJournal) Put(rec updateIntent) error {
 	if rec.Started.IsZero() && j.now != nil {
 		rec.Started = j.now().UTC()
 	}
-	line, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	line = append(line, '\n')
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.failRemaining > 0 && (j.failPhase == "" || rec.Phase == j.failPhase) {
-		j.failRemaining--
-		return errors.New("journal persist failed")
-	}
-	return appendDurableLine(j.path, line, validateUpdateJournal)
-}
-
-func validateUpdateJournal(raw []byte) error {
-	_, err := parseUpdateCommitted(raw)
-	return err
-}
-
-func parseUpdateCommitted(raw []byte) (map[string]updateIntent, error) {
-	out := map[string]updateIntent{}
-	if len(raw) == 0 {
-		return out, nil
-	}
-	body := raw
-	if raw[len(raw)-1] != '\n' {
-		i := bytes.LastIndexByte(raw, '\n')
-		if i < 0 {
-			return out, nil
-		}
-		body = raw[:i+1]
-	}
-	parts := bytes.Split(body, []byte("\n"))
-	for _, part := range parts[:len(parts)-1] {
-		if len(bytes.TrimSpace(part)) == 0 {
-			continue
-		}
-		var rec updateIntent
-		if err := json.Unmarshal(part, &rec); err != nil || rec.ID == "" {
-			return nil, errJournalCorrupt
-		}
-		out[rec.ID] = rec
-	}
-	return out, nil
+	return j.appendRecord(rec, rec.Phase)
 }
 
 func (j *UpdateJournal) Latest(id string) (updateIntent, bool, error) {
@@ -185,14 +132,5 @@ func (j *UpdateJournal) read() (map[string]updateIntent, error) {
 	if j == nil || j.path == "" {
 		return map[string]updateIntent{}, nil
 	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	raw, err := os.ReadFile(j.path)
-	if os.IsNotExist(err) {
-		return map[string]updateIntent{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return parseUpdateCommitted(raw)
+	return j.readFile()
 }
