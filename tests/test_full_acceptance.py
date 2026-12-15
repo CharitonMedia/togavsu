@@ -54,7 +54,8 @@ class SyntheticRepo(unittest.TestCase):
         self.repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.repo)
         for rel in ("scripts/ci/full-acceptance.sh", "scripts/release/full_acceptance.py",
-                    "scripts/release/record_desktop_install.py", "scripts/release/word_review_evidence.py"):
+                    "scripts/release/record_desktop_install.py", "scripts/release/word_review_evidence.py",
+                    "scripts/release/verify_install_package.py"):
             os.makedirs(os.path.join(self.repo, os.path.dirname(rel)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, rel), os.path.join(self.repo, rel))
         for rel, data in (("docs/release/acceptance-evidence.json", EVIDENCE),

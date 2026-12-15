@@ -123,6 +123,10 @@ fi
 # every ./deploy file that compose.yaml mounts, plus both release public keys.
 install_zip=togavsu-install-$tag.zip
 release_download "$ORG/togavsu" "$tag" "$install_zip" "$work/core"
+if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+  python3 "$release_root/scripts/release/verify_install_package.py" \
+    "$release_root" "$tested_revision" "$work/core" "$work/core/$install_zip"
+fi
 python3 - "$work/core/$install_zip" "$install_zip" <<'PY'
 import re
 import sys

@@ -43,6 +43,16 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+checkout=$work/checkout
+git clone --quiet --shared --no-checkout -- "$(pwd)" "$checkout"
+git -C "$checkout" checkout --quiet --detach "$revision"
+
+# Preserve a caller's relative output path before entering the fresh checkout.
+case "${TOGAVSU_ACCEPTANCE_OUT:-}" in
+  ""|/*) ;;
+  *) export TOGAVSU_ACCEPTANCE_OUT="$(pwd)/$TOGAVSU_ACCEPTANCE_OUT" ;;
+esac
+cd "$checkout"
 git archive --format=tar "$revision" > "$work/source.tar"
 "$docker" build --platform linux/amd64 -f deploy/core.Dockerfile -t togavsu-core:local -t "$backup_image" \
   --label "org.opencontainers.image.revision=$revision" --iidfile "$work/core-image.id" - < "$work/source.tar"

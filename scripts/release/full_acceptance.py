@@ -174,7 +174,10 @@ def run_check(cid, spec, logdir, release_tag=None):
     command = verbose(spec["command"])
     log = os.path.join(logdir, cid + ".log")
     start = time.time()
-    env = dict(os.environ, TOGAVSU_RELEASE_ACCEPTANCE="1", GOFLAGS="", GOENV="off", GOWORK="off", GOTOOLCHAIN="local")
+    compose = Path(ROOT, "compose.yaml")
+    compose_inputs = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", compose.read_text())) if compose.is_file() else set()
+    env = {key: value for key, value in os.environ.items() if key not in compose_inputs and not key.startswith("COMPOSE_")}
+    env.update(TOGAVSU_RELEASE_ACCEPTANCE="1", GOFLAGS="", GOENV="off", GOWORK="off", GOTOOLCHAIN="local")
     env.pop("TOGAVSU_RELEASE_VERIFICATION_RESULT", None)
     evidence_path = None
     if release_tag is not None:

@@ -118,6 +118,7 @@ class TaggedAcceptanceTools(unittest.TestCase):
             (checkout / "scripts/ci").mkdir(parents=True)
             (checkout / "deploy").mkdir()
             (checkout / "deploy/core.Dockerfile").write_text("tagged sources\n")
+            (checkout / ".gitignore").write_text(".env\nignored-model\n")
             (checkout / "scripts/ci/full-acceptance.sh").write_text(
                 'set -eu\n'
                 'test -z "${TOGAVSU_ROOT+x}"\n'
@@ -127,6 +128,7 @@ class TaggedAcceptanceTools(unittest.TestCase):
                 'test "$(cat "$TOGAVSU_WORDCRAFT_CLI")" = tagged-cli\n'
                 'test "$(cat "$TOGAVSU_EDITOR_DIST/index.html")" = tagged-editor\n'
                 'test "$DOCKER_DEFAULT_PLATFORM" = linux/amd64\n'
+                'test ! -e .env && test ! -e ignored-model\n'
                 'case "$TOGAVSU_BACKUP_CORE_IMAGE" in togavsu-core:acceptance-*) ;; *) exit 8;; esac\n'
                 'test -z "${TOGAVSU_CORE_IMAGE+x}"\n'
                 'test "$TOGAVSU_BACKUP_CORE_IMAGE_ID" = sha256:tagged-image\n'
@@ -147,6 +149,8 @@ class TaggedAcceptanceTools(unittest.TestCase):
             subprocess.run(GIT + ["add", helper], cwd=checkout, check=True)
             subprocess.run(GIT + ["commit", "-qm", "certification tooling"], cwd=checkout, check=True)
             subprocess.run(GIT + ["tag", "v1.0.0"], cwd=checkout, check=True)
+            (checkout / ".env").write_text("TOGAVSU_TLS=unexpected\n")
+            (checkout / "ignored-model").write_text("must not reach the tagged suite")
             revision = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=checkout, text=True).strip()
             fake = root / "docker"
             fake.write_text(r"""#!/usr/bin/env python3
@@ -301,7 +305,8 @@ class VerifyRelease(unittest.TestCase):
         self.repo = os.path.join(self.tmp, "repo")
         os.makedirs(os.path.join(self.repo, "scripts", "release"))
         os.makedirs(os.path.join(self.repo, "deploy", "release"))
-        for script in ("verify-release.sh", "lib-release.sh", "published-tag-revision.sh", "package-skill.sh"):
+        for script in ("verify-release.sh", "lib-release.sh", "published-tag-revision.sh", "package-skill.sh",
+                       "verify_install_package.py", "render-compose.sh", "package-install.sh"):
             shutil.copy(os.path.join(ROOT, "scripts", "release", script),
                         os.path.join(self.repo, "scripts", "release"))
         self.key = os.path.join(self.repo, "deploy", "release", "cosign.pub")
@@ -317,6 +322,13 @@ class VerifyRelease(unittest.TestCase):
         skill.mkdir(parents=True)
         (skill / "SKILL.md").write_text("synthetic fixture")
         (skill / "instructions.md").write_text("synthetic instructions")
+        compose = Path(ROOT, "compose.yaml").read_text()
+        Path(self.repo, "compose.yaml").write_text(compose)
+        for mount in re.findall(r"^\s*-\s*(\./[^:\s]+):", compose, re.M):
+            mounted = Path(self.repo, mount)
+            if not mounted.exists():
+                mounted.parent.mkdir(parents=True, exist_ok=True)
+                mounted.write_text("synthetic deploy fixture")
         subprocess.run(["git", "init", "-q", self.repo], check=True)
         subprocess.run(GIT + ["-C", self.repo, "add", "-A"], check=True)
         subprocess.run(GIT + ["-C", self.repo, "commit", "-qm", "synthetic"], check=True)
@@ -369,10 +381,15 @@ class VerifyRelease(unittest.TestCase):
             ]), f)
         self.setup_zip = os.path.join(core, "togavsu-setup-skill.zip")
         subprocess.run(["sh", "scripts/release/package-skill.sh", "HEAD", self.setup_zip], cwd=self.repo, check=True)
-        with zipfile.ZipFile(os.path.join(core, "togavsu-install-v1.0.0.zip"), "w") as z:
-            z.writestr("togavsu/compose.yaml", "services:\n  core:\n    volumes:\n      - ./deploy/config:/config:ro\n")
-            for path in ("deploy/config", "deploy/release/cosign.pub", "deploy/release/module-key.pub"):
-                z.writestr("togavsu/" + path, "synthetic fixture")
+        rendered = Path(self.tmp, "compose.yaml")
+        rendered.write_bytes(subprocess.check_output(
+            ["sh", "scripts/release/render-compose.sh", self.core_digests], cwd=self.repo,
+        ))
+        self.install_zip = os.path.join(core, "togavsu-install-v1.0.0.zip")
+        subprocess.run(
+            ["sh", "scripts/release/package-install.sh", self.revision, str(rendered), self.install_zip],
+            cwd=self.repo, check=True, stdout=subprocess.DEVNULL,
+        )
         rows = []
         self.module_refs = []
         for ident in "documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki quick-notes todays-docket mileage-log".split():
@@ -508,6 +525,20 @@ class VerifyRelease(unittest.TestCase):
                                  LOCAL_RELEASES_DIR=self.assets)
         self.assertEqual(result.returncode, 1)
         self.assertIn("does not allow local dry-run settings", result.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_acceptance_rejects_an_installer_with_a_replaced_release_key(self):
+        self.tag()
+        with zipfile.ZipFile(self.install_zip) as original:
+            entries = [(info, original.read(info)) for info in original.infolist()]
+        with zipfile.ZipFile(self.install_zip, "w") as archive:
+            for info, data in entries:
+                if info.filename == "togavsu/deploy/release/cosign.pub":
+                    data = b"wrong public key"
+                archive.writestr(info, data)
+        proc = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("installer does not match the tagged Compose and deploy files", proc.stderr)
         self.assertEqual(self.cosign_calls(), [])
 
     def test_acceptance_rejects_an_altered_setup_skill_with_a_readable_skill_file(self):
