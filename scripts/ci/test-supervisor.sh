@@ -6,6 +6,14 @@ set -eu
 # (docs/decisions/2026-12-12-supervisor-test-time-limit.md).
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+  engine_id=$(docker info --format '{{.ID}}')
+  if [ -z "$engine_id" ] || [ "$engine_id" != "${TOGAVSU_TEST_DOCKER_ID:-}" ]; then
+    echo "The supervisor test container is using a different Docker engine" >&2
+    exit 1
+  fi
+fi
+
 compile_arm64_supervisor() {
   out=$(mktemp)
   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o "$out" ./internal/supervisor/
@@ -35,6 +43,7 @@ if [ -f "$root/go.mod" ]; then
     sh "$root/scripts/ci/test-module-container.sh"
   else
     echo "Docker engine unavailable: TestModuleContainerOnDocker NOT run" >&2
+    [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" != 1 ] || exit 1
   fi
   exit 0
 fi

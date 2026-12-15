@@ -3,6 +3,7 @@ package supervisor
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -454,7 +455,9 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 	if _, err := os.Stat(compose); err != nil {
 		t.Fatal(err)
 	}
-	for _, project := range []string{"firma", "firmb"} {
+	suffix := strings.ToLower(rand.Text())
+	projects := []string{"togavsu-test-a-" + suffix, "togavsu-test-b-" + suffix}
+	for _, project := range projects {
 		out, err := exec.Command("sudo", "docker", "compose", "-p", project, "-f", compose, "config").CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s config: %v %s", project, err, out)
@@ -502,34 +505,42 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 			t.Fatalf("binds %v", got)
 		}
 	}
-	for _, project := range []string{"firma", "firmb"} {
-		_ = exec.Command("sudo", "docker", "rm", "-f", project+"-core").Run()
-		if out, err := exec.Command("sudo", "docker", "network", "create", project+"_default").CombinedOutput(); err != nil && !strings.Contains(string(out), "already exists") {
+	containers := make([]string, 0, len(projects))
+	for _, project := range projects {
+		network := project + "_default"
+		if out, err := exec.Command("sudo", "docker", "network", "create", network).CombinedOutput(); err != nil {
 			t.Fatalf("network %s: %v %s", project, err, out)
 		}
-		if out, err := exec.Command("sudo", "docker", "volume", "create", project+"_appsecrets").CombinedOutput(); err != nil {
+		t.Cleanup(func() { _ = exec.Command("sudo", "docker", "network", "rm", network).Run() })
+
+		volume := project + "_appsecrets"
+		if err := exec.Command("sudo", "docker", "volume", "inspect", volume).Run(); err == nil {
+			t.Fatalf("test volume already exists: %s", volume)
+		}
+		if out, err := exec.Command("sudo", "docker", "volume", "create", volume).CombinedOutput(); err != nil {
 			t.Fatalf("volume %s: %v %s", project, err, out)
 		}
-		out, err := exec.Command("sudo", "docker", "run", "-d", "--name", project+"-core", "--network", project+"_default", "--label", "togavsu.role=core", "--entrypoint", "/bin/sleep", "caddy:2-alpine", "90").CombinedOutput()
+		t.Cleanup(func() { _ = exec.Command("sudo", "docker", "volume", "rm", volume).Run() })
+
+		var stderr bytes.Buffer
+		cmd := exec.Command("sudo", "docker", "run", "-d", "--name", project+"-core", "--network", network, "--label", "togavsu.role=core", "--entrypoint", "/bin/sleep", "caddy:2-alpine", "90")
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("container %s: %v %s", project, err, out)
+			t.Fatalf("container %s: %v %s", project, err, stderr.String())
 		}
+		id := strings.TrimSpace(string(out))
+		containers = append(containers, id)
+		t.Cleanup(func() { _ = exec.Command("sudo", "docker", "rm", "-f", id).Run() })
 	}
-	t.Cleanup(func() {
-		for _, project := range []string{"firma", "firmb"} {
-			_ = exec.Command("sudo", "docker", "rm", "-f", project+"-core").Run()
-			_ = exec.Command("sudo", "docker", "network", "rm", project+"_default").Run()
-			_ = exec.Command("sudo", "docker", "volume", "rm", project+"_appsecrets").Run()
-		}
-	})
-	if out, err := exec.Command("sudo", "docker", "stop", "firma-core").CombinedOutput(); err != nil {
-		t.Fatalf("stop firma: %v %s", err, out)
+	if out, err := exec.Command("sudo", "docker", "stop", containers[0]).CombinedOutput(); err != nil {
+		t.Fatalf("stop %s: %v %s", projects[0], err, out)
 	}
-	out, err := exec.Command("sudo", "docker", "inspect", "-f", "{{.State.Running}}", "firmb-core").CombinedOutput()
+	out, err := exec.Command("sudo", "docker", "inspect", "-f", "{{.State.Running}}", containers[1]).CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
 		t.Fatalf("other firm's core was affected: %v %s", err, out)
 	}
-	out, err = exec.Command("sudo", "docker", "inspect", "-f", "{{.State.Running}}", "firma-core").CombinedOutput()
+	out, err = exec.Command("sudo", "docker", "inspect", "-f", "{{.State.Running}}", containers[0]).CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "false" {
 		t.Fatalf("this installation's core was not stopped: %v %s", err, out)
 	}

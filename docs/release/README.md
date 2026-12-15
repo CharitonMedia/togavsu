@@ -9,9 +9,10 @@ Patrick approved splitting the core release on 2026-11-13 (control PR #50):
 - `release` (the release candidate) merges the integrated core with its 48 assigned criteria passing: every PRD 12 criterion except AC-001, AC-002, AC-017 and AC-041. Its phase cases are `candidate-acceptance` (the 48), `signed-images-updater-load` (AC-013, AC-016) and `backup-restore` (AC-018, AC-040), each run in subset mode. It does not tag, sign or publish anything.
 - `release-api-coverage`: AC-002 (every contract operation mounted).
 - `release-perf`: AC-017 (p95 performance).
-- `release-final`: AC-001 (clean Docker Desktop install), AC-041 (Word opens editor files with no repair prompt), the release gates, and the signed release. It runs all 52 criteria and every gate.
+- `release-final` integrates the release tooling through review and product CI.
+- `release-certification` is the operator-run check of a specific release tag. It covers all 52 criteria and every release gate.
 
-- [acceptance-evidence.json](acceptance-evidence.json): each of the 52 PRD 12 criteria, the executable checks that prove it, and any gap no check proves yet. Two release gates sit beside them.
+- [acceptance-evidence.json](acceptance-evidence.json): each of the 52 PRD 12 criteria, the executable checks that prove it, and any gap no check proves yet. Three release gates sit beside them.
 - [INSTALL.md](INSTALL.md): the firm's install and operations guide (Docker Desktop install, first-run, updates, backups, restore, removal).
 - [simplification-audit.md](simplification-audit.md): the whole-repository simplification review before the release tag.
 - [LICENSE](../../LICENSE): the license for Togavsu. [License summary](../../LICENSE-SUMMARY.md) explains its terms.
@@ -26,9 +27,70 @@ Patrick approved splitting the core release on 2026-11-13 (control PR #50):
 - A check that prints `PENDING`, or whose prerequisites (Docker, the two Postgres databases, the Postgres 17 client, the core image's wordcraft-cli) are missing, is not a pass.
 - The release passes only when all 52 criteria pass, every gate passes, and the working tree is clean. Otherwise the script exits 1.
 
-Subset mode: `TOGAVSU_ACCEPTANCE_IDS=AC-013,AC-016 sh scripts/ci/full-acceptance.sh` (it passes `--ids` to the runner) runs the checks of exactly the listed criteria and decides only those. It decides no release gate, since the gates belong to the full run on release-final. It exits 0 only when every listed criterion passes on a clean tree, 1 otherwise, and 2 when the list is empty or names an id that is not in docs/build/acceptance.json. With the variable unset the script runs all 52 criteria and every gate, as before. `tests/test_full_acceptance.py` covers both modes. `--check ID` runs single checks; `--list` prints them.
+Subset mode: `TOGAVSU_ACCEPTANCE_IDS=AC-013,AC-016 sh scripts/ci/full-acceptance.sh` (it passes `--ids` to the runner) runs the checks of exactly the listed criteria and decides only those. It decides no release gate, since the gates belong to full release certification. It exits 0 only when every listed criterion passes on a clean tree, 1 otherwise, and 2 when the list is empty or names an id that is not in docs/build/acceptance.json. With the variable unset the script runs all 52 criteria and every gate, as before. `tests/test_full_acceptance.py` covers both modes. `--check ID` runs single checks; `--list` prints them.
 
-`scripts/release/write_report.py PHASE_DIR` writes the report from one subset run per phase case of the release assignment in docs/build/tasks.json. It refuses runs that aren't exact subset runs of the mapped ids, ran on a dirty tree, or ran at different revisions.
+`scripts/release/write_report.py PHASE_DIR [--task ID]` writes the report from one subset run per phase case of a release assignment in docs/build/tasks.json (default `release`) to its `report_path`. It refuses runs that aren't exact subset runs of the mapped ids, ran on a dirty tree, or ran at different revisions.
+
+For `release-certification` (`--task release-certification`, a `full_acceptance` assignment) the `full-acceptance` phase must be the full run (`sh scripts/ci/full-acceptance.sh`, all 52 criteria and every gate), not a subset; its other phases (`desktop-install`, `signed-images-updater-load`, `backup-restore`) are subset runs at the same clean revision. The report records the release tag, tested revision and gate results in `docs/build/reports/release-certification.json`. It passes only when a tag is recorded, every phase exited 0, all criteria passed and every configured gate passed. `tests/test_full_acceptance.py` (`FinalReleaseReport`) covers it.
+
+## Code acceptance versus release evidence (owner decision, 2026-12-13)
+
+Code PRs run the required product and release checks and receive independent review. The [Release acceptance workflow](../../.github/workflows/release-acceptance.yml) runs from main after Product CI passes on a release tag, or by manual dispatch from main with `release_tag` set. The workflow validates the tag from public main on a GitHub-hosted runner before the eligibility check hands the exact commit to LawLab. Dispatch the workflow from main. The selected tag must contain the integrated certification tooling. The published `v1.0.0-alpha.1` predates this procedure. The job runs the PostgreSQL preparation, acceptance suite and cleanup from the selected tag. It uploads the acceptance results even when a check fails. Diagnostic runs that reuse same-revision results rerun signature verification and the Docker Desktop check. The historical `release-final.json` records the pending result at its named revision.
+
+### Capture the four certification phases
+
+LawLab's Linux workflow provides automated evidence. Its Docker Engine leaves AC-001 and the Docker Desktop gate pending. The certification report needs a fresh full run from x86-64 WSL 2 against the local Docker Desktop engine. The report checks the run's recorded host, verifies every gate's check results against the tagged evidence map and checks each criterion against its executed tests and operator evidence from the tagged map. Run the full certification phase without `--reuse`. Passing subset runs and published-installer checks cannot change the full run's exit code or gate results.
+
+Run all four phases from an x86-64 WSL 2 Linux distro on a Windows Docker Desktop test host. Enable Docker Desktop's WSL integration and host networking for that distro and confirm `uname -m` reports `x86_64` and `docker info --format '{{.OperatingSystem}}'` reports Docker Desktop. The suite executes the Linux WordCraft binary copied from the core image. Check out the exact release tag in the distro's filesystem with a clean working tree. Install Python 3.11 or later, Go 1.27, GitHub CLI and jq. Use the upstream Cosign v2.4.1 binary for the host platform. Certification checks its pinned SHA-256 before execution. Put it on `PATH` or point `COSIGN_BIN` to that binary. Install Node.js with npm and Chrome or Chromium inside WSL for UI QC. Prepare two disposable Postgres 17 databases with `max_connections=100` and `max_prepared_transactions=100`, the Postgres 17 client, and access to the registry and release assets. Set `TOGAVSU_TEST_DATABASE_URL`, `TOGAVSU_TEST_DATABASE_URL_B`, `TOGAVSU_PG_DUMP` and `TOGAVSU_PSQL` for those databases and tools. The tagged acceptance helper runs in a fresh detached checkout, starts Compose with tagged defaults, and builds an amd64 test image from the tag's Git tree and extracts WordCraft and the editor from that build's image ID. It clears inherited tool paths before running the tagged suite and each phase records its source image ID and editor tool hashes. Wait for Product CI to pass on the selected release tag before recording a passing product-suites gate. The acceptance result and report record the verified workflow run and attempt. The two disposable databases must be reachable from the host-network containers used by the suite. The backup, browser and Word evidence checks require the tagged image ID. Certification runs the supervisor suite in the same test container as Product CI and verifies that the mounted local Docker socket reaches the host's engine. Use a test engine without an installed Matter Clock container. Tagged Matter Clock checks reserve that engine with a stopped container until their fixtures are cleaned up. Compose checks use fresh project names for their disposable stacks, and the updater uses that project's image references. AC-017 records 200 timed requests per endpoint at concurrency four.
+
+From the tagged checkout, run the following in the WSL 2 Linux shell. Set `TAG` to the checked-out release containing the tagged acceptance helper. The phase directory is outside the checkout, and each phase retains its own logs, results and actual process exit code.
+
+```sh
+TAG=v1.0.1-rc.1
+PHASE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/togavsu-certification.XXXXXX")
+
+capture_phase() (
+  phase=$1
+  if [ "$#" -eq 2 ]; then
+    export TOGAVSU_ACCEPTANCE_IDS="$2"
+  else
+    unset TOGAVSU_ACCEPTANCE_IDS
+  fi
+  out="$PHASE_DIR/$phase-run"
+  mkdir -p "$out"
+  code=0
+  TOGAVSU_RELEASE_TAG="$TAG" TOGAVSU_ACCEPTANCE_OUT="$out" \
+    sh scripts/ci/run-tagged-acceptance.sh || code=$?
+  printf '%s\n' "$code" > "$PHASE_DIR/$phase.exit"
+  cp "$out/results.json" "$PHASE_DIR/$phase.json"
+)
+
+capture_phase full-acceptance
+capture_phase desktop-install AC-001
+capture_phase signed-images-updater-load AC-013,AC-016
+capture_phase backup-restore AC-018,AC-040
+printf 'Certification phase files are in %s\n' "$PHASE_DIR"
+```
+
+If the full run reports a pending criterion or exits nonzero, keep its evidence pending and address the reported cause before rerunning. Use the resulting `full-acceptance.json` and `full-acceptance.exit` from the Desktop host in the certification report.
+
+### Collect the published installer and operator evidence
+
+Run the published installer recorder from the integrated tooling on each Docker Desktop host, with Bash, curl, Python 3.11 or later, a clean checkout of the release tag and access to the GitHub assets and the images:
+
+```sh
+python3 scripts/release/record_desktop_install.py /path/to/tag-checkout v1.0.1-rc.1 /path/to/phase-results
+```
+
+The recorder checks that GitHub lists the exact tag as a published release, then downloads its install ZIP and `digests.json`. It recreates the expected install package using the tagged Compose and deploy files and checks every downloaded ZIP entry against it before starting Docker. It checks the recorded source revision and compares the ZIP's Compose pins with the published digests. It verifies all three signatures with the tagged public key and checks that each signed image embeds the tested commit in its `org.opencontainers.image.revision` label. It starts a fresh Compose project with builds disabled, published defaults and an empty environment file, verifies the running core matches the signed image and that both its label and health response report non-demo mode, opens the localhost first-run setup page without recording its code, and removes that test project. Keep both `desktop-install-windows.json` and `desktop-install-macos.json` in the phase directory. The tag, tested commit, ZIP checksum and three verified digests must agree with each other and with the artifacts recorded by the signed-release check. A missing, failed or mismatched record leaves the Docker Desktop certification gate pending.
+
+For AC-016, the tagged suite must pass the approved checks for rollback cases F2, F3 and F4. The tagged evidence map must list at least one passing check for each case in AC-016's `rollback_checks` mapping. AC-016 stays pending until all three mappings have evidence and its rollback gaps are closed.
+
+For AC-032, keep the passing `go-ui` result from the tagged full run. It must cover the screen and admin-tab inventory, help icon links and role tutorials.
+
+For AC-034, place the completed whole-repository review and all seven phase reports in the phase directory, with an index named `simplification-audit.json`. The index has `release_tag`, `tested_revision`, `debt_count`, a `whole_repository_review` object and a `phases` list with one entry for each phase from 1 through 7. The whole-repository entry and each phase entry have a `report` path relative to the phase directory, the file's hexadecimal `sha256`, and an explicit `review` result. Each phase entry also records its integer `phase` and `debt_count`. A completed passing review records `review` as `pass` only after the operator checks the corresponding report. Start each Markdown report with three lines. Use `# Whole-repository simplification audit` or `# Phase N simplification review` as its heading, followed by `Debt ledger entries: N` and `Review: pass`. For the whole-repository audit, the fourth line is `Tested revision: <commit SHA>` for the same revision as the tag. Include the substantive review below the header. The writer matches each header and debt count to the index, checks the file hashes, and requires eight different review bodies. The overall count must match the tagged run's passing debt audit. The certification report records the verified review paths, SHA-256 hashes and debt counts. Retain the indexed Markdown reviews with the certification results so the report's hashes can be checked after the phase directory is removed. Missing files, changed files, and failed or pending reviews keep AC-034 pending.
+
+Run `python3 scripts/release/write_report.py /path/to/phase-results --task release-certification` from the integration checkout with public main and release tags fetched. The tag must be on public main and include the merged release-final PR #60. The full results must record the verified tag explicitly. The writer checks that both the local and published GitHub tag resolve to the revision tested by all four phases and contain the certification tooling. It reruns signed-release verification from a temporary checkout of the tagged commit. The current images, setup skill and module packages must verify. The verifier downloads each module package and its immutable manifest without release credentials, and the installer checksum and core digests must match the earlier run. Run the writer on a host with Bash, git, Go, GitHub CLI, Docker, Cosign, jq and Python 3.11 or later, and access to the release assets and registry.
 
 ### Operator evidence
 
@@ -44,16 +106,16 @@ The runner refuses an entry missing any of the first five, or one whose `reprodu
 
 ## Release gates
 
-The gates are decided only by the full run (release-final and main). The first two can't pass from a lane runner (below); the third is the product CI suites.
+The full release-verification run evaluates every gate. The signed-release gate needs access to the release artifacts. The Docker Desktop gate needs an operator run on Docker Desktop. The product-suites gate runs the executable suites.
 
 
 | Gate | Check | Passes when |
 | --- | --- | --- |
 | signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, all 18 release images (core, supervisor, the Laya category model `togavsu-laya` and the 15 modules) and 15 signed module packages verify against the committed keys and `modules.json`, the supervisor ships that same cosign key at `/usr/share/togavsu/cosign.pub`, the core release's `togavsu-setup-skill.zip` contains `togavsu-setup/SKILL.md`, and its `togavsu-install-<tag>.zip` holds `togavsu/compose.yaml`, every `./deploy` file that compose.yaml mounts and both release public keys. |
-| docker-desktop | `scripts/release/desktop-install.sh` | It runs on Docker Desktop (Windows or macOS) and a clean install of the tested revision passes the first-run checks. It refuses any other engine. |
+| docker-desktop | AC-001 subset and `scripts/release/record_desktop_install.py` | The source acceptance check passes. Certification additionally requires the same signed, published install ZIP to reach first-run setup on both Windows and macOS Docker Desktop. Until both platform records and the full Desktop run verify, AC-001 and the desktop-install phase stay pending. |
 | product-suites | the Core, API contract, QA harness, Supervisor, Backup integration, UI QC and Compose first-run scripts | Every product CI suite passes at the tested revision, not only the checks a criterion names. |
 
-The signed-release and docker-desktop gates can't pass from a lane runner: the release private key is kept off GitHub by design, nothing here can push images or tags, and GitHub's Linux runners have Docker Engine, not Docker Desktop.
+The verification workflow uses public keys and read access to published artifacts. Run signing-machine verification from the exact tag checkout. Both verification paths check the standalone Compose asset and the install ZIP against the signed image digests. The integration lead runs the clean Docker Desktop installs and records the platform evidence for the tagged revision.
 
 ## Release signing
 
@@ -127,8 +189,8 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    the supervisor must ship the committed cosign key, and the core release must hold
    `togavsu-setup-skill.zip` with `togavsu-setup/SKILL.md` and `togavsu-install-<tag>.zip`
    with `togavsu/compose.yaml`, every `./deploy` file it mounts and both release keys
-   (checked with Python's `zipfile`, without `unzip`). Rerun full acceptance on the
-   tag, collect clean Windows/Mac Docker Desktop evidence, then publish the drafts.
+   (checked with Python's `zipfile`, without `unzip`). After publication, run the
+   tagged certification procedure and collect the Windows and macOS Docker Desktop records.
 6. For v1.0.0-alpha.1, publish only on Patrick's yes (REL-13). Mark the core release
    as a prerelease and keep the notes the publish job wrote: they open with
    [alpha-notice.md](alpha-notice.md), Patrick's Dec 5, 2026 early alpha notice, say the
@@ -194,8 +256,6 @@ editing and removing local keys write `signing_key.added`, `.updated` and `.remo
 PATCH of the built-in row is forbidden. Marketplace-published keys and local keys remain
 independent sources of trust.
 
-## Proposed CI change
+## Release verification tests
 
-The Full acceptance job is in `.github/workflows/product-ci.yml` (control PRs #46 and #50). It runs all 52 criteria and every gate on release-final and on main, and reports not applicable on the release candidate, which is proven by its subset runs instead. The release candidate proposes no product-ci.yml change. The earlier full-acceptance patch is removed because it is obsolete.
-
-The release workflow is live at `.github/workflows/release.yml` (control PR #61), which also added the `v*` tag trigger, the tag-fetching checkout and the pinned cosign install to Product CI's Full acceptance job. The earlier proposal copy under `docs/release/proposed-ci/` is removed.
+`tests/test_release_ci.py` checks that Release acceptance selects the same tag at checkout and verification, uses a checksum-pinned cosign, and has read-only repository access. It runs `verify-release.sh` with synthetic artifacts and exercises verification of all 18 image references, untagged and mismatched revisions, invalid signatures, and missing or mismatched public keys.

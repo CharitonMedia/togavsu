@@ -14,13 +14,25 @@ reg=togavsu-it-registry-$$
 net=togavsu-it-net-$$
 pg=togavsu-it-pg-$$
 repo=localhost:$port/togavsu-matter-clock
+reservation=
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+  . "$root/scripts/ci/local-docker-socket.sh"
+  DOCKER_SOCKET=$(local_docker_socket docker)
+  export DOCKER_SOCKET
+  reservation=$(reserve_matter_clock docker)
+fi
 cleanup() {
-  docker ps -aq --filter label=togavsu.module=matter-clock | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker ps -aq --filter "network=$net" --filter label=togavsu.module=matter-clock | xargs -r docker rm -f >/dev/null 2>&1 || true
   docker rm -f "$reg" >/dev/null 2>&1 || true
   docker rm -f "$pg" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
+  if [ -n "$reservation" ]; then
+    docker rm "$reservation" >/dev/null || true
+  fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 docker network create "$net" >/dev/null
 docker run -d --name "$reg" -p "127.0.0.1:$port:5000" registry:2 >/dev/null
 docker pull -q busybox:1.36 >/dev/null

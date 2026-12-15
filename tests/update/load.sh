@@ -19,7 +19,9 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 docker=${DOCKER:-docker}
-project=${TOGAVSU_UPD_PROJECT:-upd-load}
+project=${TOGAVSU_UPD_PROJECT:-upd-load-$$}
+core_repo=$project-core
+supervisor_image=$project-supervisor:local
 fail() {
   echo "FAIL AC-016: $*" >&2
   exit 1
@@ -38,6 +40,7 @@ idx_port=${TOGAVSU_UPD_INDEX_PORT:-15001}
 base="https://localhost:$https_port"
 sup="http://127.0.0.1:$sup_port"
 reg="127.0.0.1:$reg_port"
+registry_repo=$reg/$core_repo
 cosign_version=v2.4.1
 cosign_sha256_amd64=8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
 cosign_sha256_arm64=3b2e2e3854d0356c45fe6607047526ccd04742d20bd44afb5be91fa2a6e7cb4a
@@ -71,7 +74,6 @@ cleanup() {
   if [ -f "$work/override.yaml" ]; then
     compose down -v --remove-orphans >/dev/null 2>&1 || true
   fi
-  "$docker" rm -f upd-keyinstall >/dev/null 2>&1 || true
   if [ "${TOGAVSU_UPD_KEEP_IMAGES:-0}" != "1" ]; then
     for img in $images; do
       "$docker" image rm -f "$img" >/dev/null 2>&1 || true
@@ -105,31 +107,31 @@ echo "cosign: $("$cosign" version 2>/dev/null | sed -n 's/^GitVersion:[[:space:]
 
 # --- images. 1.0.0 and 2.0.0 are real builds of deploy/core.Dockerfile.
 echo "building core 1.0.0, core 2.0.0 and the supervisor image"
-"$docker" build -q -f "$root/deploy/core.Dockerfile" --build-arg TOGAVSU_VERSION=1.0.0 -t upd-core:1.0.0 "$root" >/dev/null
-images="$images upd-core:1.0.0"
-"$docker" build -q -f "$root/deploy/core.Dockerfile" --build-arg TOGAVSU_VERSION=2.0.0 -t upd-core:2.0.0 "$root" >/dev/null
-images="$images upd-core:2.0.0"
-"$docker" build -q -f "$root/Dockerfile" -t upd-supervisor:local "$root" >/dev/null
-images="$images upd-supervisor:local"
+"$docker" build -q -f "$root/deploy/core.Dockerfile" --build-arg TOGAVSU_VERSION=1.0.0 -t "$core_repo:1.0.0" "$root" >/dev/null
+images="$images $core_repo:1.0.0"
+"$docker" build -q -f "$root/deploy/core.Dockerfile" --build-arg TOGAVSU_VERSION=2.0.0 -t "$core_repo:2.0.0" "$root" >/dev/null
+images="$images $core_repo:2.0.0"
+"$docker" build -q -f "$root/Dockerfile" -t "$supervisor_image" "$root" >/dev/null
+images="$images $supervisor_image"
 # The image carries the release public key at compose.yaml's default COSIGN_KEY.
-"$docker" run --rm --entrypoint cat upd-supervisor:local /usr/share/togavsu/cosign.pub > "$work/image-cosign.pub" \
+"$docker" run --rm --entrypoint cat "$supervisor_image" /usr/share/togavsu/cosign.pub > "$work/image-cosign.pub" \
   || fail "the supervisor image has no /usr/share/togavsu/cosign.pub"
 cmp -s "$work/image-cosign.pub" "$root/deploy/release/cosign.pub" \
   || fail "the supervisor image's cosign.pub is not deploy/release/cosign.pub"
 # CORE-05: image pre-creates /var/lib/togavsu-mail as CoreUID so a fresh named volume is drainable.
-mail_stat=$("$docker" run --rm --entrypoint /bin/sh upd-supervisor:local -c "stat -c '%u:%g %a' /var/lib/togavsu-mail") \
+mail_stat=$("$docker" run --rm --entrypoint /bin/sh "$supervisor_image" -c "stat -c '%u:%g %a' /var/lib/togavsu-mail") \
   || fail "supervisor image missing /var/lib/togavsu-mail"
 [ "$mail_stat" = "65532:65532 770" ] || fail "supervisor mail dir in image is '$mail_stat', want 65532:65532 770"
 echo "CORE-05 supervisor image mail dir: $mail_stat"
-thin() { # tag, then Dockerfile lines after FROM upd-core:2.0.0
+thin() { # tag, then Dockerfile lines after FROM the test's core image
   tag=$1
   shift
-  printf 'FROM upd-core:2.0.0\n%s\n' "$*" | "$docker" build -q -t "$tag" - >/dev/null
+  printf 'FROM %s\n%s\n' "$core_repo:2.0.0" "$*" | "$docker" build -q -t "$tag" - >/dev/null
   images="$images $tag"
 }
-thin upd-core:3.0.0-unsigned 'LABEL togavsu.version=3.0.0'
-thin upd-core:3.0.1-wrongkey 'LABEL togavsu.version=3.0.1'
-thin upd-core:3.0.2-badhealth 'LABEL togavsu.version=3.0.2
+thin "$core_repo:3.0.0-unsigned" 'LABEL togavsu.version=3.0.0'
+thin "$core_repo:3.0.1-wrongkey" 'LABEL togavsu.version=3.0.1'
+thin "$core_repo:3.0.2-badhealth" 'LABEL togavsu.version=3.0.2
 HEALTHCHECK --interval=1s --timeout=2s --start-period=0s --retries=2 CMD ["/bin/sh", "-c", "exit 1"]'
 
 # --- throwaway keys. They live only in $work; the supervisor mounts the public half in
@@ -149,11 +151,11 @@ services:
       - "127.0.0.1:$http_port:80"
       - "127.0.0.1:$https_port:443"
   core:
-    image: upd-core:1.0.0
+    image: $core_repo:1.0.0
   migrate:
-    image: upd-core:1.0.0
+    image: $core_repo:1.0.0
   supervisor:
-    image: upd-supervisor:local
+    image: $supervisor_image
     ports:
       - "127.0.0.1:$sup_port:8081"
       - "127.0.0.1:$reg_port:$reg_port"
@@ -210,20 +212,20 @@ v_before=$(version)
 # --- push, sign.
 
 push() { # local tag, repository tag -> prints name@digest
-  "$docker" tag "$1" "$reg/togavsu-core:$2"
-  images="$images $reg/togavsu-core:$2"
-  digest=$("$docker" push "$reg/togavsu-core:$2" | sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' | tail -n 1)
+  "$docker" tag "$1" "$registry_repo:$2"
+  digest=$("$docker" push "$registry_repo:$2" | sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' | tail -n 1)
   [ -n "$digest" ] || fail "push of $2 printed no digest"
-  echo "$reg/togavsu-core@$digest"
+  echo "$registry_repo@$digest"
 }
 sign() { # key file, image
   COSIGN_PASSWORD=$pass "$cosign" sign --yes --key "$1" --tlog-upload=false --allow-http-registry=true "$2" >/dev/null 2>&1 \
     || fail "cosign sign $2"
 }
-img_v2=$(push upd-core:2.0.0 2.0.0)
-img_unsigned=$(push upd-core:3.0.0-unsigned 3.0.0)
-img_wrongkey=$(push upd-core:3.0.1-wrongkey 3.0.1)
-img_badhealth=$(push upd-core:3.0.2-badhealth 3.0.2)
+images="$images $registry_repo:2.0.0 $registry_repo:3.0.0 $registry_repo:3.0.1 $registry_repo:3.0.2"
+img_v2=$(push "$core_repo:2.0.0" 2.0.0)
+img_unsigned=$(push "$core_repo:3.0.0-unsigned" 3.0.0)
+img_wrongkey=$(push "$core_repo:3.0.1-wrongkey" 3.0.1)
+img_badhealth=$(push "$core_repo:3.0.2-badhealth" 3.0.2)
 sign "$work/keys/cosign.key" "$img_v2"
 sign "$work/keys/wrong.key" "$img_wrongkey"
 sign "$work/keys/cosign.key" "$img_badhealth"

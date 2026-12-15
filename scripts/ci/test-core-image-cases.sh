@@ -12,10 +12,7 @@ if [ -z "${TOGAVSU_TEST_DATABASE_URL:-}" ]; then
   echo "TOGAVSU_TEST_DATABASE_URL is required" >&2
   exit 1
 fi
-if ! "$docker" image inspect togavsu-core:local >/dev/null 2>&1; then
-  sh "$root/scripts/ci/build-core-image.sh"
-fi
-"$docker" build -q -f "$root/deploy/core-test.Dockerfile" -t togavsu-core-test:local "$root" >/dev/null
+test_image=$(sh "$root/scripts/release/build-editor-test-image.sh")
 work=$(mktemp -d)
 log=$work/cases.log
 qc=$work/qc
@@ -23,7 +20,7 @@ mkdir -p "$qc"
 chmod 777 "$work" "$qc"
 trap 'rm -rf "$work"' EXIT
 # The tools the cases rely on are the image's own.
-"$docker" run --rm togavsu-core-test:local sh -c 'tesseract --version 2>&1 | head -1; command -v wordcraft-cli; test -f /usr/share/togavsu/editor/index.html'
+"$docker" run --rm "$test_image" sh -c 'tesseract --version 2>&1 | head -1; command -v wordcraft-cli; test -f /usr/share/togavsu/editor/index.html'
 uid=$(id -u)
 gid=$(id -g)
 run() {
@@ -36,7 +33,7 @@ run() {
     -e TOGAVSU_BROWSER_E2E=1 -e CHROME=/usr/bin/chromium -e PUPPETEER_CORE=/opt/e2e/node_modules/puppeteer-core \
     -e TOGAVSU_UI_QC_NODE_MODULES=/opt/e2e/node_modules \
     -e TOGAVSU_QC_DIR=/qc -e DOCTENDER_CORPUS_DIR=/tmp/corpus \
-    togavsu-core-test:local "$@"
+    "$test_image" "$@"
 }
 cases='^(TestDocumentsLawCraftEditor|TestDocumentsDocTenderCorpus|TestDocumentsDocTenderTokensAndMCP|TestDocumentsScreens|TestModuleCardAccessAndBrowser)$'
 if ! run go test -count=1 -timeout 0 -v -run "$cases" ./internal/core/ >"$log" 2>&1 \

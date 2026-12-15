@@ -21,6 +21,7 @@
 #
 # Env: TOGAVSU_CORE_IMAGE (default togavsu-core:bk; built when absent),
 # TOGAVSU_BK_HTTPS_PORT (28443), TOGAVSU_BK_HTTP_PORT (28080), KEEP=1 keeps the stack.
+# Tagged acceptance supplies a backup-only image reference and its expected image ID.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 docker=${DOCKER:-docker}
@@ -29,6 +30,16 @@ case "$project" in bk-*) ;; *) echo "project name must start with bk-" >&2; exit
 https_port=${TOGAVSU_BK_HTTPS_PORT:-28443}
 http_port=${TOGAVSU_BK_HTTP_PORT:-28080}
 core_image=${TOGAVSU_CORE_IMAGE:-togavsu-core:bk}
+expected_id=
+if [ -n "${TOGAVSU_BACKUP_CORE_IMAGE:-}" ]; then
+  core_image=$TOGAVSU_BACKUP_CORE_IMAGE
+  expected_id=${TOGAVSU_BACKUP_CORE_IMAGE_ID:?missing tagged backup image ID}
+  actual_id=$("$docker" image inspect --format '{{.Id}}' "$core_image")
+  if [ "$actual_id" != "$expected_id" ]; then
+    echo "the backup image does not match the tagged acceptance build" >&2
+    exit 1
+  fi
+fi
 supervisor_image=${TOGAVSU_SUPERVISOR_IMAGE:-togavsu-supervisor:bk-e2e}
 base=https://localhost:$https_port
 work=$(mktemp -d "${TMPDIR:-/tmp}/bk-e2e.XXXXXX")
@@ -88,13 +99,29 @@ trap cleanup EXIT INT TERM
 
 cd "$root"
 build=--build
-if "$docker" image inspect "$core_image" >/dev/null 2>&1; then
+if [ -n "$expected_id" ] || "$docker" image inspect "$core_image" >/dev/null 2>&1; then
   build=--no-build
-  # The supervisor image is small; build it so it carries this tree's code.
-  compose build supervisor >/dev/null
+  # These services need this tree's code, including Laya on a clean acceptance engine.
+  set -- supervisor
+  if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+    set -- "$@" laya
+  fi
+  compose build "$@" >/dev/null
 fi
 step="compose up"
 compose up -d $build --wait --wait-timeout 300
+
+verify_running_core() {
+  if [ -n "$expected_id" ]; then
+    container=$(compose ps -q core)
+    running_id=$("$docker" inspect --format '{{.Image}}' "$container")
+    if [ "$running_id" != "$expected_id" ]; then
+      echo "the running backup core does not match the tagged acceptance build" >&2
+      exit 1
+    fi
+  fi
+}
+verify_running_core
 
 wait_health() {
   i=0
@@ -262,6 +289,7 @@ while :; do
   sleep 2
 done
 kept=$(cat "$work/restore-audit-db.json.count")
+verify_running_core
 step=counts-after; counts > "$work/counts-after.txt"
 # The core audits a backup's request before the supervisor dumps (Codex PR #41 finding 4),
 # so the archive holds that one intent row; its outcome row is written after the dump.

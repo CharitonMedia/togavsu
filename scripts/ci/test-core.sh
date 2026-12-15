@@ -6,6 +6,7 @@
 #
 # With no argument this runs every part below in order, in one process. CI runs the same
 # parts as parallel jobs (Product CI, "Core tests"), each against its own Postgres:
+#   release              full core checks, with supervisor tests in the separate container gate
 #   lint                 gofmt and go vet
 #   go SHARD TOTAL       one shard of the full run of every package
 #   race SHARD TOTAL     one shard of the -race -short run of core and practice
@@ -71,7 +72,12 @@ full() {
     echo "package listing is missing the supervisor or the other packages" >&2
     exit 1
   fi
-  if ! { go test -count=1 -timeout 0 $rest && go test -count=1 -timeout 30m $supervisor; } >"$log" 2>&1; then
+  if ! (
+    go test -count=1 -timeout 0 $rest || exit "$?"
+    if [ "$mode" != release ]; then
+      go test -count=1 -timeout 30m $supervisor
+    fi
+  ) >"$log" 2>&1; then
     cat "$log"
     echo "core tests failed" >&2
     exit 1
@@ -109,7 +115,7 @@ shard_args() {
 }
 
 case "$mode" in
-  all)
+  all|release)
     need_db
     lint
     tools
@@ -144,7 +150,7 @@ case "$mode" in
     sh scripts/ci/test-core-image-cases.sh
     ;;
   *)
-    echo "usage: test-core.sh [all | lint | go SHARD TOTAL | race SHARD TOTAL | strict | image-cases]" >&2
+    echo "usage: test-core.sh [all | release | lint | go SHARD TOTAL | race SHARD TOTAL | strict | image-cases]" >&2
     exit 2
     ;;
 esac

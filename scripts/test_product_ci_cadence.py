@@ -28,11 +28,8 @@ class ProductCICadence(unittest.TestCase):
             self.assertIn("if: ${{ always() && needs.scope.outputs.review_only != 'true' }}", block)
             self.assertIn('run: sh scripts/ci/needs-gate.sh', block)
 
-    def test_release_scope_and_main_smoke_remain(self):
-        self.assertIn('push:*|workflow_dispatch:*|pull_request:claude/togavsu-release-final-*|pull_request:cursor/togavsu-release-final-*)', self.workflow)
-        self.assertIn('run: sh scripts/ci/full-acceptance.sh', self.workflow)
-        job = self.workflow.split('\n  full-acceptance:\n', 1)[1]
-        self.assertRegex(job.split('    runs-on:', 1)[0], r"(?m)^    if: .* && github.event_name != 'schedule' }}$")
+    def test_main_smoke_remains_and_product_ci_has_no_certification_job(self):
+        self.assertNotIn("  full-acceptance:", self.workflow)
         for name in ('setup-checks', 'core-settings', 'qa-bootstrap', 'release-checks'):
             trigger = (ROOT / ('.github/workflows/'+name+'.yml')).read_text().split('on:\n',1)[1].split('\npermissions:',1)[0]
             self.assertRegex(trigger, r'(?m)^  push:\n    branches: \[(?:main, batch2|batch2, main)\]$')
