@@ -1,0 +1,76 @@
+# Trusts this Togavsu install's local certificate on a Windows computer, so Chrome and
+# Edge stop showing "Not secure". Only needed when Togavsu runs on localhost, an IP
+# address or a private name such as "desk" or "togavsu.lan"; a public domain gets a
+# public certificate and needs none of this.
+#
+# Run it in PowerShell opened as administrator:
+#   On the computer that runs Togavsu, in the Togavsu folder (the one with compose.yaml):
+#     powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1
+#   On a staff computer, with the address staff type:
+#     powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address desk
+#
+# On a staff computer, compare the fingerprint it prints with the one printed on the
+# computer that runs Togavsu. They must match.
+param(
+    [string]$Address = ''
+)
+$ErrorActionPreference = 'Stop'
+
+function Stop-WithMessage([string]$Message) {
+    Write-Host $Message -ForegroundColor Red
+    exit 1
+}
+
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Stop-WithMessage 'Open PowerShell as administrator and run this again. Trusting a certificate for every user on this computer needs it.'
+}
+
+$work = Join-Path ([IO.Path]::GetTempPath()) ('togavsu-trust-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $work | Out-Null
+$file = Join-Path $work 'togavsu-local-root.crt'
+try {
+    if ($Address -eq '') {
+        if (-not (Test-Path -LiteralPath 'compose.yaml')) {
+            Stop-WithMessage 'Run this in the Togavsu folder (the one with compose.yaml), or give the address staff type: -Address desk'
+        }
+        # docker writes its progress to stderr, which Windows PowerShell turns into an
+        # error under 'Stop'; the exit code and the file are what count here.
+        $ErrorActionPreference = 'Continue'
+        docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt $file 2>&1 | Out-Null
+        $copied = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($copied -ne 0 -or -not (Test-Path -LiteralPath $file)) {
+            Stop-WithMessage 'Could not copy the certificate out of Togavsu. Check that it is running (docker compose ps) and that it uses a local certificate.'
+        }
+    } else {
+        $host_ = $Address -replace '^https?://', '' -replace '/.*$', ''
+        # Plain HTTP: this computer doesn't trust the HTTPS certificate yet. The
+        # fingerprint check below is what proves it's the right one.
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri ("http://$host_/togavsu-local-root.crt") -OutFile $file
+        } catch {
+            Stop-WithMessage ("Could not download the certificate from http://$host_/togavsu-local-root.crt : " + $_.Exception.Message)
+        }
+    }
+    try {
+        $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2($file)
+    } catch {
+        Stop-WithMessage 'What came back is not a certificate. Togavsu may be using a public certificate, which needs no trust step.'
+    }
+    if ($cert.Subject -notlike 'CN=Caddy Local Authority*' -or $cert.Subject -ne $cert.Issuer) {
+        Stop-WithMessage ('That is not a Togavsu local root certificate: ' + $cert.Subject)
+    }
+    $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($cert.RawData)) -replace '-', ':'
+    $existing = Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $cert.Thumbprint
+    if ($existing) {
+        Write-Host 'This computer already trusts the Togavsu certificate.'
+    } else {
+        Import-Certificate -FilePath $file -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+        Write-Host 'This computer now trusts the Togavsu certificate. Close and reopen the browser.'
+    }
+    Write-Host ('Certificate: ' + $cert.Subject + ', good until ' + $cert.NotAfter.ToString('yyyy-MM-dd'))
+    Write-Host ('SHA-256 fingerprint: ' + $sha)
+} finally {
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}

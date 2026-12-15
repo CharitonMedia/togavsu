@@ -1,0 +1,61 @@
+#!/bin/sh
+# Trusts this Togavsu install's local certificate on a Linux computer, so the browser
+# stops warning. Only needed when Togavsu runs on localhost, an IP address or a private
+# name such as "desk" or "togavsu.lan"; a public domain gets a public certificate and
+# needs none of this.
+#
+# Run it as root:
+#   On the computer that runs Togavsu, in the Togavsu folder (the one with compose.yaml):
+#     sudo sh deploy/trust/trust-local-certificate.sh
+#   On a staff computer, with the address staff type:
+#     sudo sh trust-local-certificate.sh desk
+#
+# On a staff computer, compare the fingerprint it prints with the one printed on the
+# computer that runs Togavsu. They must match.
+#
+# This adds the certificate to the system's list (Debian, Ubuntu, Fedora, RHEL and the
+# like). Chrome and Firefox on Linux can keep a list of their own; see the help topic
+# trust-local-certificate if they still warn.
+set -eu
+fail() { echo "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || fail "Run this as root (sudo). Trusting a certificate for every user on this computer needs it."
+command -v openssl >/dev/null 2>&1 || fail "This needs openssl. Install it and run this again."
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+file=$work/togavsu-local-root.crt
+if [ $# -eq 0 ]; then
+  [ -f compose.yaml ] || fail "Run this in the Togavsu folder (the one with compose.yaml), or give the address staff type: sh $0 desk"
+  docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$file" >/dev/null 2>&1 \
+    || fail "Could not copy the certificate out of Togavsu. Check that it is running (docker compose ps) and that it uses a local certificate."
+else
+  host=$(printf '%s' "$1" | sed -e 's#^https\{0,1\}://##' -e 's#/.*$##')
+  # Plain HTTP: this computer doesn't trust the HTTPS certificate yet. The fingerprint
+  # check below is what proves it's the right one.
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS -o "$file" "http://$host/togavsu-local-root.crt" || fail "Could not download http://$host/togavsu-local-root.crt"
+  else
+    wget -q -O "$file" "http://$host/togavsu-local-root.crt" || fail "Could not download http://$host/togavsu-local-root.crt"
+  fi
+fi
+subject=$(openssl x509 -in "$file" -noout -subject -nameopt RFC2253 2>/dev/null) \
+  || fail "What came back is not a certificate. Togavsu may be using a public certificate, which needs no trust step."
+issuer=$(openssl x509 -in "$file" -noout -issuer -nameopt RFC2253)
+case "$subject" in
+  "subject=CN=Caddy Local Authority"*) ;;
+  *) fail "That is not a Togavsu local root certificate: $subject" ;;
+esac
+[ "${subject#subject=}" = "${issuer#issuer=}" ] || fail "That is not a root certificate: $subject"
+fingerprint=$(openssl x509 -in "$file" -noout -fingerprint -sha256 | sed 's/^.*=//')
+until=$(openssl x509 -in "$file" -noout -enddate | sed 's/^notAfter=//')
+if [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
+  install -m 0644 "$file" /usr/local/share/ca-certificates/togavsu-local-root.crt
+  update-ca-certificates >/dev/null
+elif [ -d /etc/pki/ca-trust/source/anchors ] && command -v update-ca-trust >/dev/null 2>&1; then
+  install -m 0644 "$file" /etc/pki/ca-trust/source/anchors/togavsu-local-root.crt
+  update-ca-trust extract
+else
+  fail "This computer has neither update-ca-certificates nor update-ca-trust. Download the certificate from the address's /togavsu-local-root.crt and add it to this computer's certificate list by hand."
+fi
+echo "This computer now trusts the Togavsu certificate. Close and reopen the browser."
+echo "Certificate: ${subject#subject=}, good until $until"
+echo "SHA-256 fingerprint: $fingerprint"

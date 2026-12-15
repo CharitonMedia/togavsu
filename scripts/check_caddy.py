@@ -155,6 +155,46 @@ def fetch(port, request):
     return lines[0], headers, body
 
 
+def fetch_plain(port, request):
+    """Plain HTTP on the redirect listener, as a staff computer that trusts nothing yet."""
+    with socket.create_connection(("127.0.0.1", port)) as tcp:
+        tcp.sendall(request.encode())
+        response = b""
+        while part := tcp.recv(65536):
+            response += part
+    head, _, body = response.partition(b"\r\n\r\n")
+    lines = head.decode().split("\r\n")
+    headers = {}
+    for line in lines[1:]:
+        key, _, value = line.partition(":")
+        headers[key.strip().lower()] = value.strip()
+    return lines[0], headers, body
+
+
+def check_local_root(port, http_port, temp):
+    """Both listeners hand out the local root, and only the root: never its private key."""
+    authority = Path(temp) / "caddy" / "pki" / "authorities" / "local"
+    root = (authority / "root.crt").read_bytes()
+    assert root.startswith(b"-----BEGIN CERTIFICATE-----"), root[:40]
+    assert (authority / "root.key").exists(), "test setup: Caddy wrote no root key to guard"
+    request = "GET /togavsu-local-root.crt HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+    for name, answer in (("https", fetch(port, request)), ("http", fetch_plain(http_port, request))):
+        status, headers, body = answer
+        assert status.endswith("200 OK"), (name, status, body)
+        assert body == root, (name, body[:80])
+        assert headers.get("content-type") == "application/x-x509-ca-cert", (name, headers)
+        assert headers.get("content-disposition") == "attachment; filename=togavsu-local-root.crt", (name, headers)
+    for path in ("/root.key", "/root.crt", "/togavsu-local-root.crt/../root.key", "/togavsu-local-root.crt%2f..%2froot.key",
+                 "/togavsu-local-root.key", "/intermediate.key"):
+        req = f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+        for name, (status, _, body) in (("https", fetch(port, req)), ("http", fetch_plain(http_port, req))):
+            assert b"PRIVATE KEY" not in body, (name, path, status)
+            assert body != root, (name, path, status)
+    # Everything else on plain HTTP still redirects to HTTPS.
+    status, headers, _ = fetch_plain(http_port, "GET /home HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+    assert status.endswith("308 Permanent Redirect") and headers.get("location") == "https://127.0.0.1/home", (status, headers)
+
+
 def check_live(caddy):
     with tempfile.TemporaryDirectory(prefix="togavsu-edge-") as temp:
         port, http_port = free_port(), free_port()
@@ -202,6 +242,7 @@ def check_live(caddy):
                 assert headers.get("content-type") == "application/problem+json", (path, headers)
                 assert headers.get("retry-after") == "10" and headers.get("cache-control") == "no-store", (path, headers)
                 assert json.loads(body) == {"code": "unavailable", "message": API_TEXT}, (path, body)
+            check_local_root(port, http_port, temp)
             # /api with no slash is a page path, not an API one.
             status, headers, _ = fetch(port, "GET /apiary HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
             assert headers.get("content-type") == "text/html; charset=utf-8", headers
@@ -213,7 +254,8 @@ def check_live(caddy):
         assert "keep=yes" not in "".join(logs), "Setup query string appeared in proxy error log"
         assert '"uri":"/setup"' in "".join(logs), "Proxy error path did not log the setup path"
         print("PASS: IP TLS without SNI serves /ready; a down core gets the maintenance page (HTML) and problem JSON "
-              "(/api/, /mcp); proxy error logs omit query strings and Referer.")
+              "(/api/, /mcp); proxy error logs omit query strings and Referer; "
+              "both listeners serve the local root and never its key.")
 
 
 if __name__ == "__main__":

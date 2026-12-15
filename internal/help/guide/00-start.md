@@ -11,9 +11,33 @@ Every staff screen has the sidebar on the left and the header across the top. Cl
 5. You land on Home, which shows the admin role's default widgets. Click a widget's title to open the full page behind it.
 6. Open Administrative > Firm profile. Check the firm name and time zone you typed at setup. Fill in the short name that shows at the top of the sidebar, plus the address and phone.
 7. Add each attorney, staff member, and accountant on Administrative > Users and roles. Each one needs a starting password of 12 characters or more. Two-factor is optional for them unless you require it for their role.
-8. Enter the SMTP settings on Administrative > Notifications and mail. Until you do, Togavsu can't email trust flags, reminders, invoices, or problem reports.
-9. Set the layout each role starts with on Administrative > Home screen.
-10. Go through the rest of the tabs under Administrative, from Firm profile down to System. Change what you need on a tab, then click **Save changes** at the bottom. A change takes effect on the next request, with no restart.
+8. If Togavsu runs on a private name such as desk, an IP address, or localhost, have each computer staff use trust its local certificate, or the browser keeps showing Not secure. [Trust the local certificate](/help/topics/trust-local-certificate) has the steps.
+9. Enter the SMTP settings on Administrative > Notifications and mail. Until you do, Togavsu can't email trust flags, reminders, invoices, or problem reports.
+10. Set the layout each role starts with on Administrative > Home screen.
+11. Go through the rest of the tabs under Administrative, from Firm profile down to System. Change what you need on a tab, then click **Save changes** at the bottom. A change takes effect on the next request, with no restart.
+
+## Trust the local certificate {#trust-local-certificate}
+<!-- where: Every staff computer > browser address bar | keywords: not secure, certificate, https warning, local certificate, private name, trusted root, caddy local authority, fingerprint -->
+When Togavsu runs on a public domain it gets a public certificate, and browsers trust it with no help. On a private name such as desk, an IP address, or localhost, Togavsu issues its certificate itself, and each computer has to trust it once. Until it does, the browser shows Not secure.
+
+The certificate lasts ten years. Trust it again only if Togavsu is reinstalled with new data.
+
+### With the script
+
+The install folder has a script for Windows and one for Linux in deploy\trust. Each one prints the certificate's SHA-256 fingerprint. Run it first on the computer that runs Togavsu, then on each staff computer, and check that the fingerprints match.
+
+1. On the computer that runs Togavsu, open PowerShell as administrator in the Togavsu folder and run `powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1`. On Linux, run `sudo sh deploy/trust/trust-local-certificate.sh` in the Togavsu folder.
+2. Copy the script to each staff computer. On Windows, open PowerShell as administrator and run `powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address desk`, with the address staff type in place of desk. On Linux, run `sudo sh trust-local-certificate.sh desk`.
+3. Close and reopen the browser.
+
+### By hand
+
+1. On the staff computer, open [the certificate download](/togavsu-local-root.crt). It saves a file named togavsu-local-root.crt.
+2. On Windows, double-click the file and click **Install Certificate**. Pick **Local Machine**, then **Place all certificates in the following store**, then **Browse**, and pick **Trusted Root Certification Authorities**. Click **Next**, then **Finish**.
+3. On a Mac, double-click the file and add it to the System keychain. In Keychain Access, double-click Caddy Local Authority, open **Trust**, and set **When using this certificate** to **Always Trust**.
+4. Close and reopen the browser.
+
+Firefox on Linux keeps its own list. Add the file under Settings > Privacy & Security > Certificates > **View Certificates** > Authorities > **Import**, and tick the box to trust it for websites.
 
 ## Getting started as an attorney {#tutorial-attorney}
 <!-- tutorial: attorney | where: Help & Training > Getting started > Attorney | path: /help/topics/tutorial-attorney | keywords: first day, approve invoices, trust withdrawals, conflicts -->
