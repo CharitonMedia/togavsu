@@ -29,26 +29,38 @@ if [ $# -eq 0 ]; then
   [ -f compose.yaml ] || fail "Run this in the Togavsu folder (the one with compose.yaml), or give the address staff type: sh $0 desk"
   # Ask the running Caddy which certificate it uses, with the same script its
   # entrypoint ran. An install switched to public mode keeps its old root in the data
-  # volume; never trust that one.
-  mode=$(docker compose exec -T caddy sh -c '. /etc/caddy/tls-mode.sh && printf %s $TOGAVSU_TLS' 2>/dev/null) \
-    || fail "Could not ask Togavsu which certificate it uses. Check that it is running (docker compose ps)."
+  # volume; never trust that one. The same command stages the root in that
+  # container's own /tmp only when it answers internal, and the copy takes it from
+  # there: a Caddy replaced in between has no staged file, so the copy fails rather
+  # than reading a container that was never asked.
+  ask='rm -f /tmp/togavsu-local-root.crt && . /etc/caddy/tls-mode.sh && printf %s $TOGAVSU_TLS && test $TOGAVSU_TLS = internal && cp /data/caddy/pki/authorities/local/root.crt /tmp/togavsu-local-root.crt'
+  asked=0
+  mode=$(docker compose exec -T caddy sh -c "$ask" 2>/dev/null) || asked=$?
   case "$mode" in
-    internal) ;;
+    internal) [ "$asked" = 0 ] || fail "Could not copy the certificate out of Togavsu. Nothing was trusted." ;;
     public) fail "Togavsu uses a public certificate, which browsers already trust. Nothing was trusted." ;;
+    '') fail "Could not ask Togavsu which certificate it uses. Check that it is running (docker compose ps)." ;;
     *) fail "Could not tell which certificate Togavsu uses (got: $mode). Nothing was trusted." ;;
   esac
-  docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$file" >/dev/null 2>&1 \
-    || fail "Could not copy the certificate out of Togavsu. Check that it is running (docker compose ps) and that it uses a local certificate."
+  docker compose cp caddy:/tmp/togavsu-local-root.crt "$file" >/dev/null 2>&1 \
+    || fail "Could not copy the certificate out of Togavsu. Check that it is running (docker compose ps), then run this again. Nothing was trusted."
 else
   host=$(printf '%s' "$1" | sed -e 's#^https\{0,1\}://##' -e 's#/.*$##')
   expected=$(printf '%s' "${2:-}" | tr -d ': ' | tr 'a-f' 'A-F')
   # Plain HTTP: this computer doesn't trust the HTTPS certificate yet. The fingerprint
-  # check below is what proves it's the right one.
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsS -o "$file" "http://$host/togavsu-local-root.crt" || fail "Could not download http://$host/togavsu-local-root.crt"
-  else
-    wget -q -O "$file" "http://$host/togavsu-local-root.crt" || fail "Could not download http://$host/togavsu-local-root.crt"
-  fi
+  # check below is what proves it's the right one. A root is about 1 KB: stop after
+  # 30 seconds, and keep at most 64 KB plus one byte, so an oversized answer is
+  # refused instead of filling the disk.
+  url="http://$host/togavsu-local-root.crt"
+  { if command -v curl >/dev/null 2>&1; then
+      curl -fs --max-time 30 "$url" || echo failed > "$work/download-failed"
+    else
+      # wget's -T limits each wait, not the whole download; timeout limits that.
+      limit=; command -v timeout >/dev/null 2>&1 && limit="timeout 30"
+      $limit wget -q -T 30 -O - "$url" || echo failed > "$work/download-failed"
+    fi; } | head -c 65537 > "$file"
+  [ "$(wc -c < "$file")" -le 65536 ] || fail "What came back from $url is far too big for a certificate. Nothing was trusted."
+  [ ! -e "$work/download-failed" ] || fail "Could not download $url"
 fi
 # One plain PEM certificate block and nothing else that openssl could read, such as
 # a TRUSTED CERTIFICATE block.

@@ -43,35 +43,69 @@ try {
         $ErrorActionPreference = 'Continue'
         # Ask the running Caddy which certificate it uses, with the same script its
         # entrypoint ran. An install switched to public mode keeps its old root in the
-        # data volume; never trust that one.
-        $mode = (docker compose exec -T caddy sh -c '. /etc/caddy/tls-mode.sh && printf %s $TOGAVSU_TLS' 2>$null) -join ''
+        # data volume; never trust that one. The same command stages the root in that
+        # container's own /tmp only when it answers internal, and the copy takes it
+        # from there: a Caddy replaced in between has no staged file, so the copy fails
+        # rather than reading a container that was never asked.
+        $ask = 'rm -f /tmp/togavsu-local-root.crt && . /etc/caddy/tls-mode.sh && printf %s $TOGAVSU_TLS && test $TOGAVSU_TLS = internal && cp /data/caddy/pki/authorities/local/root.crt /tmp/togavsu-local-root.crt'
+        $mode = (docker compose exec -T caddy sh -c $ask 2>$null) -join ''
         $asked = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
-        if ($asked -ne 0) {
-            Stop-WithMessage 'Could not ask Togavsu which certificate it uses. Check that it is running (docker compose ps).'
-        }
         if ($mode -eq 'public') {
             Stop-WithMessage 'Togavsu uses a public certificate, which browsers already trust. Nothing was trusted.'
+        }
+        if ($mode -eq '') {
+            Stop-WithMessage 'Could not ask Togavsu which certificate it uses. Check that it is running (docker compose ps).'
         }
         if ($mode -ne 'internal') {
             Stop-WithMessage ('Could not tell which certificate Togavsu uses (got: ' + $mode + '). Nothing was trusted.')
         }
+        if ($asked -ne 0) {
+            Stop-WithMessage 'Could not copy the certificate out of Togavsu. Nothing was trusted.'
+        }
         $ErrorActionPreference = 'Continue'
-        docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt $file 2>&1 | Out-Null
+        docker compose cp caddy:/tmp/togavsu-local-root.crt $file 2>&1 | Out-Null
         $copied = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
         if ($copied -ne 0 -or -not (Test-Path -LiteralPath $file)) {
-            Stop-WithMessage 'Could not copy the certificate out of Togavsu. Check that it is running (docker compose ps) and that it uses a local certificate.'
+            Stop-WithMessage 'Could not copy the certificate out of Togavsu. Check that it is running (docker compose ps), then run this again. Nothing was trusted.'
         }
     } else {
         $host_ = $Address -replace '^https?://', '' -replace '/.*$', ''
         # Plain HTTP: this computer doesn't trust the HTTPS certificate yet. The
-        # fingerprint check below is what proves it's the right one.
+        # fingerprint check below is what proves it's the right one. A root is about
+        # 1 KB: stop after 30 seconds in all, and read at most 64 KB plus one byte, so
+        # an oversized or endless answer is refused.
+        $url = "http://$host_/togavsu-local-root.crt"
+        $limit = 65536
+        $buffer = New-Object byte[] ($limit + 1)
+        $total = 0
+        $clock = [Diagnostics.Stopwatch]::StartNew()
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri ("http://$host_/togavsu-local-root.crt") -OutFile $file
+            $request = [Net.HttpWebRequest]::Create($url)
+            $request.Timeout = 30000
+            $request.ReadWriteTimeout = 30000
+            $response = $request.GetResponse()
+            try {
+                $stream = $response.GetResponseStream()
+                while ($total -le $limit) {
+                    if ($clock.Elapsed.TotalSeconds -gt 30) { throw 'it took more than 30 seconds' }
+                    $read = $stream.Read($buffer, $total, $buffer.Length - $total)
+                    if ($read -le 0) { break }
+                    $total += $read
+                }
+            } finally {
+                $response.Close()
+            }
         } catch {
-            Stop-WithMessage ("Could not download the certificate from http://$host_/togavsu-local-root.crt : " + $_.Exception.Message)
+            Stop-WithMessage ("Could not download the certificate from $url : " + $_.Exception.Message)
         }
+        if ($total -gt $limit) {
+            Stop-WithMessage ("What came back from $url is far too big for a certificate. Nothing was trusted.")
+        }
+        $bytes = New-Object byte[] $total
+        [Array]::Copy($buffer, $bytes, $total)
+        [IO.File]::WriteAllBytes($file, $bytes)
     }
     # Exactly one PEM certificate, and only that certificate object goes into the
     # store below, never the file as it came.
