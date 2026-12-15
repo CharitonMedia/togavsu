@@ -57,6 +57,7 @@ class ReleaseAcceptanceWorkflow(unittest.TestCase):
         run = job.index("      - name: Full acceptance (all 52 criteria and every release gate)")
         self.assertLess(checkout, install)
         self.assertLess(install, run)
+        self.assertIn("          sudo apt-get install -y postgresql-client-17 jq gh", job[checkout:install])
         self.assertIn('          echo "$COSIGN_SHA256_AMD64  $RUNNER_TEMP/cosign" | sha256sum -c -', job[install:run])
         step = job[run:job.index("          sh scripts/ci/run-tagged-acceptance.sh", run) + 1]
         self.assertIn("          COSIGN_BIN: ${{ runner.temp }}/cosign", step)
@@ -418,7 +419,12 @@ class VerifyRelease(unittest.TestCase):
         subprocess.run(GIT + ["-C", self.repo, "commit", "-qm", "synthetic"], check=True)
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
-        _exe(os.path.join(self.bin, "git"), 'if [ "$1" = ls-remote ]; then shift 3; '
+        _exe(os.path.join(self.bin, "git"), 'if [ "$1" = ls-remote ]; then\n'
+             'test "$3" = https://github.com/CharitonMedia/togavsu.git || exit 5\n'
+             'test "$GIT_CONFIG_NOSYSTEM" = 1 && test "$GIT_CONFIG_GLOBAL" = /dev/null || exit 5\n'
+             'test -z "${GIT_CONFIG_COUNT+x}${GIT_CONFIG_PARAMETERS+x}${GIT_SSL_NO_VERIFY+x}" || exit 5\n'
+             'if "$REAL_GIT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then exit 5; fi\n'
+             'shift 3; '
              'if [ -n "${TEST_PUBLIC_REVISION:-}" ]; then printf "%s\\t%s\\n" "$TEST_PUBLIC_REVISION" "$1"; exit; fi; '
              'exec "$REAL_GIT" ls-remote --exit-code "$TEST_TAG_REMOTE" "$@"; fi\nexec "$REAL_GIT" "$@"\n')
         self.log = os.path.join(self.tmp, "cosign.log")
@@ -602,6 +608,13 @@ class VerifyRelease(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(len(self.cosign_calls()), 18)
         self.assertTrue(all("ghcr.io/charitonmedia/" in call for call in self.cosign_calls()))
+
+    def test_certification_ignores_git_tag_url_rewrites(self):
+        self.tag()
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TMPDIR=self.repo,
+                            GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="url.file:///stale-mirror.insteadOf",
+                            GIT_CONFIG_VALUE_0="https://github.com/CharitonMedia/togavsu.git", GIT_SSL_NO_VERIFY="true")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_acceptance_rejects_dry_run_settings(self):
         self.tag()

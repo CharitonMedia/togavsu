@@ -88,7 +88,7 @@ jobs:
           . /etc/os-release
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update
-          sudo apt-get install -y postgresql-client-17 jq
+          sudo apt-get install -y postgresql-client-17 jq gh
       - name: Install cosign
         env:
           COSIGN_VERSION: v2.4.1
