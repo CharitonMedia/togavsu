@@ -87,6 +87,12 @@ def _exe(path, body):
 
 
 class TaggedAcceptanceTools(unittest.TestCase):
+    def test_certification_runs_privileged_supervisor_tests_in_the_test_container(self):
+        checks = json.loads(Path(ROOT, "docs/release/acceptance-evidence.json").read_text())["checks"]
+        self.assertEqual(checks["supervisor-suite"]["command"], "sh scripts/ci/test-supervisor-container.sh")
+        self.assertIn("docker", checks["supervisor-suite"]["needs"])
+        self.assertEqual(checks["core-suite"]["command"], "sh scripts/ci/test-core.sh release")
+
     def test_extracts_fresh_tools_from_tagged_image_id_and_preserves_suite_exit(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -103,6 +109,8 @@ class TaggedAcceptanceTools(unittest.TestCase):
                 'test "$(cat "$TOGAVSU_WORDCRAFT_CLI")" = tagged-cli\n'
                 'test "$(cat "$TOGAVSU_EDITOR_DIST/index.html")" = tagged-editor\n'
                 'test "$DOCKER_DEFAULT_PLATFORM" = linux/amd64\n'
+                'case "$TOGAVSU_CORE_IMAGE" in togavsu-core:acceptance-*) ;; *) exit 8;; esac\n'
+                'printf "%s\\n" "$TOGAVSU_CORE_IMAGE" >> "$TOGAVSU_FAKE_LOG"\n'
                 'test "$(sed -n 1p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = v1.0.0\n'
                 'test "$(sed -n 2p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = "$(git rev-parse HEAD)"\n'
                 'test "$(sed -n 3p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = sha256:tagged-image\n'
@@ -155,11 +163,15 @@ elif command != "rm":
             env = dict(os.environ, DOCKER=str(fake), TOGAVSU_FAKE_LOG=str(log), TOGAVSU_RELEASE_TAG="v1.0.0",
                        TOGAVSU_ROOT="inherited", TOGAVSU_CORE_TOOLS="inherited", TOGAVSU_EDITOR_DIST="inherited",
                        TOGAVSU_WORDCRAFT_CLI="inherited", TOGAVSU_REQUIRE_WORDCRAFT_CLI="0",
-                       DOCKER_DEFAULT_PLATFORM="linux/arm64")
+                       DOCKER_DEFAULT_PLATFORM="linux/arm64", TOGAVSU_CORE_IMAGE="togavsu-core:stale")
             result = subprocess.run(command, cwd=checkout, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
             self.assertIn(f"org.opencontainers.image.revision={revision}", log.read_text())
             self.assertIn("create sha256:tagged-image", log.read_text())
+            backup_tag = next(line for line in log.read_text().splitlines() if line.startswith("togavsu-core:acceptance-"))
+            self.assertIn(f"-t togavsu-core:local -t {backup_tag}", log.read_text())
+            self.assertIn(f"image rm {backup_tag}", log.read_text())
+            self.assertNotIn("togavsu-core:stale", log.read_text())
 
             subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "different revision"], cwd=checkout, check=True)
             prior_log = log.read_text()

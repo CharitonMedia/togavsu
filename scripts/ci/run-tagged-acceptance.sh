@@ -16,15 +16,17 @@ fi
 
 # Clear inherited paths before building and extracting editor tools.
 unset TOGAVSU_ROOT TOGAVSU_WORDCRAFT_CLI TOGAVSU_CORE_TOOLS TOGAVSU_EDITOR_DIST TOGAVSU_REQUIRE_WORDCRAFT_CLI
-unset TOGAVSU_TAGGED_IMAGE_RECEIPT
+unset TOGAVSU_TAGGED_IMAGE_RECEIPT TOGAVSU_CORE_IMAGE
 docker=${DOCKER:-docker}
 export DOCKER_DEFAULT_PLATFORM=linux/amd64
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/togavsu-acceptance.XXXXXXXX")
+backup_image=togavsu-core:acceptance-${work##*.}
 container=
 cleanup() {
   if [ -n "$container" ]; then
     "$docker" rm "$container" >/dev/null || true
   fi
+  "$docker" image rm "$backup_image" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -32,7 +34,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 git archive --format=tar "$revision" > "$work/source.tar"
-"$docker" build --platform linux/amd64 -f deploy/core.Dockerfile -t togavsu-core:local \
+"$docker" build --platform linux/amd64 -f deploy/core.Dockerfile -t togavsu-core:local -t "$backup_image" \
   --label "org.opencontainers.image.revision=$revision" --iidfile "$work/core-image.id" - < "$work/source.tar"
 mkdir "$work/tools"
 image_id=$(cat "$work/core-image.id")
@@ -46,7 +48,7 @@ test -f "$work/tools/editor/index.html"
 
 export TOGAVSU_TAGGED_IMAGE_RECEIPT="$work/tagged-image"
 printf '%s\n' "$tag" "$revision" "$image_id" > "$TOGAVSU_TAGGED_IMAGE_RECEIPT"
-export TOGAVSU_CORE_TOOLS="$work/tools"
+export TOGAVSU_CORE_TOOLS="$work/tools" TOGAVSU_CORE_IMAGE="$backup_image"
 export TOGAVSU_WORDCRAFT_CLI="$work/tools/wordcraft-cli" TOGAVSU_EDITOR_DIST="$work/tools/editor"
 export TOGAVSU_REQUIRE_WORDCRAFT_CLI=1
 sh scripts/ci/full-acceptance.sh "$@"

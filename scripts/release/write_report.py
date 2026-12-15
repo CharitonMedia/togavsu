@@ -82,8 +82,14 @@ def desktop_platform_results(phase_dir, tag, revision):
         if not os.path.isfile(path):
             results[platform] = {"status": "pending", "reason": f"missing {filename}"}
             continue
-        with open(path, encoding="utf-8") as f:
-            run = json.load(f)
+        try:
+            with open(path, encoding="utf-8") as f:
+                run = json.load(f)
+        except (OSError, ValueError):
+            run = None
+        if not isinstance(run, dict):
+            results[platform] = {"status": "pending", "reason": f"invalid {filename}"}
+            continue
         if (not tag or run.get("release_tag") != tag or run.get("tested_revision") != revision
                 or run.get("desktop_platform") != platform or run.get("working_tree_dirty") is not False):
             results[platform] = {"status": "pending", "reason": "evidence does not match platform, tag and clean revision"}
@@ -218,8 +224,11 @@ def simplification_audit_passed(phase_dir, tag, revision, check):
         return False
     counts = [re.fullmatch(r"ponytail markers: \d+; ledger entries: (\d+)", line) for line in check.get("tail", [])]
     count = next((int(match[1]) for match in counts if match), None)
-    with open(path, encoding="utf-8") as f:
-        audit = json.load(f)
+    try:
+        with open(path, encoding="utf-8") as f:
+            audit = json.load(f)
+    except (OSError, ValueError):
+        return False
     if not isinstance(audit, dict):
         return False
     if (audit.get("release_tag") != tag or audit.get("tested_revision") != revision
@@ -242,8 +251,9 @@ def simplification_audit_passed(phase_dir, tag, revision, check):
     return {item["phase"] for item in phases} == set(range(1, 8))
 
 
-def updater_evidence_passed(run):
-    approved = configured_acceptance()
+def updater_evidence_passed(run, approved):
+    if approved is None:
+        return False
     updater = approved["criteria"]["AC-016"]
     if updater.get("gaps") or not updater["checks"]:
         return False
@@ -257,14 +267,14 @@ def updater_evidence_passed(run):
     return True
 
 
-def require_certification_evidence(report, run, phase_dir):
+def require_certification_evidence(report, run, phase_dir, approved):
     checks = run["checks"]
     guide = checks.get("go-ui", {})
     guide_passed = check_passed(guide) and GUIDE_TESTS <= set(re.findall(r"\bTest[A-Za-z0-9_]+\b", guide["command"]))
     audit_passed = simplification_audit_passed(
         phase_dir, report["release_tag"], report["tested_revision"], checks.get("debt-audit", {}),
     )
-    updater_passed = "AC-016" not in report["passed_acceptance_ids"] or updater_evidence_passed(run)
+    updater_passed = "AC-016" not in report["passed_acceptance_ids"] or updater_evidence_passed(run, approved)
     required = (
         ("AC-016", updater_passed, "missing approved tagged updater evidence for AC-016 rollback cases"),
         ("AC-032", guide_passed, "tagged guide coverage, help links and tutorial tests did not pass"),
@@ -356,9 +366,9 @@ def build(task, phase_dir):
             report["certification_tag_matches"] = certification_tag_matches(
                 tag, revision,
             )
-            require_certification_evidence(report, main_run, phase_dir)
-            if report["certification_tag_matches"]:
-                approved = tagged_acceptance(report["tested_revision"])
+            approved = tagged_acceptance(revision) if report["certification_tag_matches"] else None
+            require_certification_evidence(report, main_run, phase_dir, approved)
+            if approved is not None:
                 gate_names = approved["release_gates"]
                 gates, unverified = certification_gates(main_run, approved, artifacts)
                 for phase, run in runs.items():

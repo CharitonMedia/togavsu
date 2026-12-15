@@ -867,10 +867,41 @@ class FinalReleaseReport(unittest.TestCase):
         run = {"criteria": {"AC-016": {"checks": ["rollback-proof"]}}, "checks": {
             "rollback-proof": {"command": "sh scripts/ci/check-rollback.sh", "status": "pass", "exit_code": 0},
         }}
-        with patch.object(self.writer, "configured_acceptance", return_value=approved):
-            self.assertTrue(self.writer.updater_evidence_passed(run))
-            run["checks"]["rollback-proof"]["command"] = "true"
-            self.assertFalse(self.writer.updater_evidence_passed(run))
+        self.assertTrue(self.writer.updater_evidence_passed(run, approved))
+        run["checks"]["rollback-proof"]["command"] = "true"
+        self.assertFalse(self.writer.updater_evidence_passed(run, approved))
+
+    def test_rollback_report_uses_tagged_commands_when_current_map_has_changed(self):
+        phases = dict(self.TASK["phase_acceptance"])
+        phases["full-acceptance"] = sorted(phases["full-acceptance"] + ["AC-016"])
+        phases["signed-images-updater-load"] = ["AC-013", "AC-016"]
+        self.TASK = dict(self.TASK, acceptance_ids=phases["full-acceptance"], phase_acceptance=phases)
+        evidence_path = Path(self.repo, "docs/release/acceptance-evidence.json")
+        approved = self.writer.configured_acceptance()
+        approved["criteria"]["AC-016"] = {"checks": ["rollback-proof"], "gaps": []}
+        approved["checks"]["rollback-proof"] = {"command": "sh scripts/ci/check-rollback.sh"}
+        evidence_path.write_text(json.dumps(approved))
+        self.git("commit", "-qam", "accept rollback proof")
+        self.git("tag", "-f", "v1.0.0")
+        self.REV = self.git("rev-parse", "HEAD")
+        self.write_all()
+        approved["checks"]["rollback-proof"]["command"] = "sh scripts/ci/new-rollback-check.sh"
+        evidence_path.write_text(json.dumps(approved))
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pass")
+        self.assertIn("AC-016", report["passed_acceptance_ids"])
+
+    def test_truncated_platform_or_audit_evidence_replaces_a_passing_report(self):
+        task = dict(self.TASK, report_path="certification.json")
+        output = Path(self.repo, task["report_path"])
+        for filename in ("desktop-install-windows.json", "simplification-audit.json"):
+            with self.subTest(filename=filename):
+                self.write_all()
+                output.write_text('{"status":"pass"}')
+                Path(self.dir, filename).write_text('{"status":')
+                with patch.object(self.writer, "assignment", return_value=task):
+                    self.writer.main(["write_report.py", self.dir, "--task", "release-certification"])
+                self.assertEqual(json.loads(output.read_text())["status"], "pending")
 
     def test_extra_cannot_replace_computed_evidence(self):
         self.write_all(**{"full-acceptance": {"gates": {"signed-release": "pending"}}})

@@ -28,12 +28,12 @@
   },
   "checks": {
     "core-suite": {
-      "command": "sh scripts/ci/test-core.sh",
+      "command": "sh scripts/ci/test-core.sh release",
       "needs": [
         "db",
         "docker"
       ],
-      "about": "Product CI Core tests: gofmt, vet, every Go package against Postgres, the strict no-skip run and the phase 4 cases inside the core image."
+      "about": "Product CI Core tests: gofmt, vet, every non-supervisor Go package against Postgres, the strict no-skip run and the phase 4 cases inside the core image. The supervisor suite runs in its designated container."
     },
     "api-contract": {
       "command": "sh scripts/ci/test-api.sh",
@@ -50,8 +50,10 @@
       "about": "Product CI QA harness tests in the QA image."
     },
     "supervisor-suite": {
-      "command": "sh scripts/ci/test-supervisor.sh",
-      "needs": [],
+      "command": "sh scripts/ci/test-supervisor-container.sh",
+      "needs": [
+        "docker"
+      ],
       "about": "Product CI Supervisor tests: the supervisor's Go suite (updater, backups, destinations, restore engine, modules)."
     },
     "backup-integration": {

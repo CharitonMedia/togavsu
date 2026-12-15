@@ -90,8 +90,12 @@ cd "$root"
 build=--build
 if "$docker" image inspect "$core_image" >/dev/null 2>&1; then
   build=--no-build
-  # The supervisor image is small; build it so it carries this tree's code.
-  compose build supervisor >/dev/null
+  # These services need this tree's code, including Laya on a clean acceptance engine.
+  set -- supervisor
+  if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+    set -- "$@" laya
+  fi
+  compose build "$@" >/dev/null
 fi
 step="compose up"
 compose up -d $build --wait --wait-timeout 300
