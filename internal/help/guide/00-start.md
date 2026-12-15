@@ -11,14 +11,14 @@ Every staff screen has the sidebar on the left and the header across the top. Cl
 5. You land on Home, which shows the admin role's default widgets. Click a widget's title to open the full page behind it.
 6. Open Administrative > Firm profile. Check the firm name and time zone you typed at setup. Fill in the short name that shows at the top of the sidebar, plus the address and phone.
 7. Add each attorney, staff member, and accountant on Administrative > Users and roles. Each one needs a starting password of 12 characters or more. Two-factor is optional for them unless you require it for their role.
-8. If Togavsu runs on a private name such as desk, an IP address, or localhost, have each computer staff use trust its local certificate, or the browser keeps showing Not secure. [Trust the local certificate](/help/topics/trust-local-certificate) has the steps.
+8. If Togavsu runs on a private name such as desk, an IP address, or localhost, or is set to use its own certificate, have each computer staff use trust its local certificate, or the browser keeps showing Not secure. [Trust the local certificate](/help/topics/trust-local-certificate) has the steps.
 9. Enter the SMTP settings on Administrative > Notifications and mail. Until you do, Togavsu can't email trust flags, reminders, invoices, or problem reports.
 10. Set the layout each role starts with on Administrative > Home screen.
 11. Go through the rest of the tabs under Administrative, from Firm profile down to System. Change what you need on a tab, then click **Save changes** at the bottom. A change takes effect on the next request, with no restart.
 
 ## Trust the local certificate {#trust-local-certificate}
 <!-- where: Every staff computer > browser address bar | keywords: not secure, certificate, https warning, local certificate, private name, trusted root, caddy local authority, fingerprint -->
-When Togavsu runs on a public domain it gets a public certificate, and browsers trust it with no help. On a private name such as desk, an IP address, or localhost, Togavsu issues its certificate itself, and each computer has to trust it once. Until it does, the browser shows Not secure.
+When Togavsu runs on a public domain it gets a public certificate, and browsers trust it with no help. On a private name such as desk, an IP address, or localhost, Togavsu issues its certificate itself, and each computer has to trust it once. It does the same on a public domain when the admin set it to use its own certificate (`TOGAVSU_TLS=internal` in the install's .env file). Until it does, the browser shows Not secure.
 
 The certificate lasts ten years. Trust it again only if Togavsu is reinstalled with new data.
 
@@ -41,7 +41,7 @@ Get the SHA-1 thumbprint and SHA-256 fingerprint from the admin first; step 1 un
 3. On a Mac, double-click the file and add it to the System keychain. In Keychain Access, double-click Caddy Local Authority and check that the SHA-256 fingerprint matches. If it doesn't, delete it. Otherwise open **Trust** and set **When using this certificate** to **Always Trust**.
 4. Close and reopen the browser.
 
-Firefox on Linux keeps its own list. Add the file under Settings > Privacy & Security > Certificates > **View Certificates** > Authorities > **Import**, and tick the box to trust it for websites. Check the SHA-256 fingerprint under **View** first.
+Firefox on Linux keeps its own list. Add the file under Settings > Privacy & Security > Certificates > **View Certificates** > Authorities > **Import**, and tick the box to trust it for websites. Check the SHA-256 fingerprint under **View** first. If Chrome on Linux still shows Not secure after the script or the steps above, import the file under Chrome's Settings > Privacy and security > Security > **Manage certificates**, as an authority trusted for websites, after the same fingerprint check.
 
 ## Getting started as an attorney {#tutorial-attorney}
 <!-- tutorial: attorney | where: Help & Training > Getting started > Attorney | path: /help/topics/tutorial-attorney | keywords: first day, approve invoices, trust withdrawals, conflicts -->

@@ -31,7 +31,7 @@ A public domain gets a real certificate on its own once its DNS points at this c
    ```
 
    A source build takes about ten minutes the first time.
-6. Skip this step for a public domain. On `localhost`, an IP address, or a private name, trust the local certificate on this computer so the browser doesn't show Not secure. In PowerShell opened as administrator, in the same folder:
+6. Skip this step for a public domain, unless `.env` sets `TOGAVSU_TLS=internal` (Certificates, below). On `localhost`, an IP address, a private name, or any address in internal mode, trust the local certificate on this computer so the browser doesn't show Not secure. In PowerShell opened as administrator, in the same folder:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1

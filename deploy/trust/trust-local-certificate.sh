@@ -1,8 +1,8 @@
 #!/bin/sh
 # Trusts this Togavsu install's local certificate on a Linux computer, so the browser
 # stops warning. Only needed when Togavsu runs on localhost, an IP address or a private
-# name such as "desk" or "togavsu.lan"; a public domain gets a public certificate and
-# needs none of this.
+# name such as "desk" or "togavsu.lan", or when .env sets TOGAVSU_TLS=internal. A public
+# domain otherwise gets a public certificate and needs none of this.
 #
 # Run it as root:
 #   On the computer that runs Togavsu, in the Togavsu folder (the one with compose.yaml):
@@ -57,6 +57,8 @@ esac
 [ "${subject#subject=}" = "${issuer#issuer=}" ] || fail "That is not a root certificate: $subject"
 fingerprint=$(openssl x509 -in "$file" -noout -fingerprint -sha256 | sed 's/^.*=//')
 until=$(openssl x509 -in "$file" -noout -enddate | sed 's/^notAfter=//')
+# Named by fingerprint: a computer that uses two Togavsu installs keeps both roots.
+name=togavsu-local-root-$(printf '%s' "$fingerprint" | tr -d ':' | cut -c1-16 | tr 'A-F' 'a-f').crt
 if [ $# -gt 0 ]; then
   if [ -z "$expected" ]; then
     echo "Downloaded: ${subject#subject=}, SHA-256 fingerprint $fingerprint"
@@ -66,10 +68,10 @@ if [ $# -gt 0 ]; then
     || fail "The certificate from $host has fingerprint $fingerprint, not the one you gave. Nothing was trusted. Check the address and the fingerprint."
 fi
 if [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
-  install -m 0644 "$file" /usr/local/share/ca-certificates/togavsu-local-root.crt
+  install -m 0644 "$file" /usr/local/share/ca-certificates/$name
   update-ca-certificates >/dev/null
 elif [ -d /etc/pki/ca-trust/source/anchors ] && command -v update-ca-trust >/dev/null 2>&1; then
-  install -m 0644 "$file" /etc/pki/ca-trust/source/anchors/togavsu-local-root.crt
+  install -m 0644 "$file" /etc/pki/ca-trust/source/anchors/$name
   update-ca-trust extract
 else
   fail "This computer has neither update-ca-certificates nor update-ca-trust. Download the certificate from the address's /togavsu-local-root.crt and add it to this computer's certificate list by hand."

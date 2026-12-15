@@ -1,7 +1,8 @@
 # Trusts this Togavsu install's local certificate on a Windows computer, so Chrome and
 # Edge stop showing "Not secure". Only needed when Togavsu runs on localhost, an IP
-# address or a private name such as "desk" or "togavsu.lan"; a public domain gets a
-# public certificate and needs none of this.
+# address or a private name such as "desk" or "togavsu.lan", or when .env sets
+# TOGAVSU_TLS=internal. A public domain otherwise gets a public certificate and needs
+# none of this.
 #
 # Run it in PowerShell opened as administrator:
 #   On the computer that runs Togavsu, in the Togavsu folder (the one with compose.yaml):
