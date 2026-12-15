@@ -675,7 +675,15 @@ class ActionsRemote(Remote):
             registry = self.load()
             if parts[1] not in registry:
                 raise self.missing(path, "lane agent unknown")
-            return {"run": {"id": self.dispatch(registry, parts[1], body["prompt"]["text"])}}
+            prompt = body["prompt"]["text"]
+            agent = registry[parts[1]]
+            if agent.get("worker") == TAG_WORKER:
+                # Tag lanes link their assignment comment and resend it if deleted. The correction
+                # includes the current approved scope, which takes precedence over that launch record.
+                prompt = ("Your original assignment follows, then the controller's new instruction for the same "
+                          "assignment, branch and pull request.\n\n## Original assignment\n\n" + agent["assignment"]
+                          + "\n\n## New instruction\n\n" + prompt)
+            return {"run": {"id": self.dispatch(registry, parts[1], prompt)}}
         raise ValueError("Unsupported lane control request: " + method + " " + path)
 
     def pick(self, registry):
