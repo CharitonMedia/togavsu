@@ -148,13 +148,14 @@ def verify_and_start(checkout, directory, trusted_key, digests, tag, revision):
         for service, name in SERVICES.items()
     ):
         raise ValueError("Published Compose must use the recorded image digests and contain no builds")
+    cosign_env = {key: value for key, value in os.environ.items() if key.upper() != "COSIGN_REPOSITORY"}
     image_revisions = {}
     for name, digest in digests.items():
         ref = f"{REGISTRY}/{name}@{digest}"
         subprocess.run(
             [os.environ.get("COSIGN_BIN", "cosign"), "verify", "--key", str(key),
              "--insecure-ignore-tlog=true", ref],
-            check=True, stdout=subprocess.DEVNULL,
+            env=cosign_env, check=True, stdout=subprocess.DEVNULL,
         )
         subprocess.run([docker, "pull", "--platform", "linux/amd64", ref], check=True)
         label = subprocess.check_output(
@@ -193,6 +194,13 @@ def verify_and_start(checkout, directory, trusted_key, digests, tag, revision):
     return image_revisions
 
 
+def save_platform_evidence(destination, evidence):
+    with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+        temporary = Path(directory, destination.name)
+        temporary.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+        temporary.replace(destination)
+
+
 def record(checkout, tag, phase_dir):
     checkout = checkout.resolve()
     host = host_platform()
@@ -200,6 +208,7 @@ def record(checkout, tag, phase_dir):
     destination = phase_dir / f"desktop-install-{host}.json"
     evidence = {"desktop_platform": host, "release_tag": tag, "tested_revision": None,
                 "working_tree_dirty": None, "status": "pending"}
+    save_platform_evidence(destination, evidence)
     try:
         if sys.version_info < (3, 11):
             raise SystemExit("The installer recorder requires Python 3.11 or later")
@@ -250,10 +259,7 @@ def record(checkout, tag, phase_dir):
                         published_digest_revision=revision, verified_image_digests=digests,
                         verified_image_revisions=image_revisions, core_non_demo=True)
     finally:
-        with tempfile.TemporaryDirectory(dir=phase_dir) as directory:
-            pending = Path(directory, destination.name)
-            pending.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-            pending.replace(destination)
+        save_platform_evidence(destination, evidence)
     print(f"Desktop evidence: {destination}")
     return 0
 

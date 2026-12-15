@@ -28,6 +28,9 @@ if [[ -z $tag ]]; then
 fi
 release_tag "$tag" || release_fail "not a release tag: $tag"
 if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+  ORG=CharitonMedia
+  REGISTRY=ghcr.io/charitonmedia
+  unset COSIGN_REPOSITORY
   tested_revision=$(git -C "$release_root" rev-parse --verify HEAD) || release_fail "cannot identify tested revision"
   tagged_revision=$(git -C "$release_root" rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) || release_fail "release acceptance tag does not match tested revision"
   [[ $tagged_revision == "$tested_revision" ]] || release_fail "release acceptance tag does not match tested revision"

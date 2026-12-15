@@ -305,7 +305,7 @@ class VerifyRelease(unittest.TestCase):
         os.makedirs(core)
         self.core_digests = os.path.join(core, "digests.json")
         self.core_refs = {
-            name: "registry.invalid/synthetic/" + name + "@sha256:" + hashlib.sha256(name.encode()).hexdigest()
+            name: "ghcr.io/charitonmedia/" + name + "@sha256:" + hashlib.sha256(name.encode()).hexdigest()
             for name in ("togavsu-core", "togavsu-supervisor", "togavsu-laya")
         }
         with open(self.core_digests, "w", encoding="utf-8") as f:
@@ -322,7 +322,7 @@ class VerifyRelease(unittest.TestCase):
         self.module_refs = []
         for ident in "documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki quick-notes todays-docket mileage-log".split():
             repo = "CharitonMedia/togavsu-" + ident
-            image = "registry.invalid/synthetic/togavsu-" + ident
+            image = "ghcr.io/charitonmedia/togavsu-" + ident
             digest = "sha256:" + hashlib.sha256(ident.encode()).hexdigest()
             manifest = (f"id: {ident}\nversion: 1.0.0\ncontainer:\n  image: {image}\n  digest: {digest}\n").encode()
             raw = io.BytesIO()
@@ -347,7 +347,8 @@ class VerifyRelease(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def fake_cosign(self, code):
-        _exe(self.cosign, 'echo "$@" >> "%s"\nexit %d\n' % (self.log, code))
+        _exe(self.cosign, 'if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-}" = 1 ]; then test -z "${COSIGN_REPOSITORY+x}" || exit 2; fi\n'
+             'echo "$@" >> "%s"\nexit %d\n' % (self.log, code))
 
     def fake_docker(self, shipped):
         _exe(self.docker, 'echo "$@" >> "$TEST_DOCKER_LOG"\n'
@@ -359,7 +360,7 @@ class VerifyRelease(unittest.TestCase):
 
     def run_verify(self, **extra):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TOGAVSU_RELEASE_", "COSIGN_"))}
-        env.update({"COSIGN_BIN": self.cosign, "DOCKER": self.docker, "REGISTRY": "registry.invalid/synthetic", "ORG": "CharitonMedia", "GH": self.gh, "TOGAVSU_MODULE_BIN": self.module, "RELEASE_PUBLIC_KEY": self.key, "MODULE_PUBLIC_KEY": self.module_key, "TEST_ASSETS": self.assets})
+        env.update({"COSIGN_BIN": self.cosign, "DOCKER": self.docker, "REGISTRY": "ghcr.io/charitonmedia", "ORG": "CharitonMedia", "GH": self.gh, "TOGAVSU_MODULE_BIN": self.module, "RELEASE_PUBLIC_KEY": self.key, "MODULE_PUBLIC_KEY": self.module_key, "TEST_ASSETS": self.assets})
         for key in ("WORKDIR", "LOCAL_RELEASES_DIR", "TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK"):
             env.pop(key, None)
         env.update(PATH=f"{self.bin}:{os.environ['PATH']}", TEST_COMPILED_MODULE=self.compiled_module,
@@ -436,6 +437,15 @@ class VerifyRelease(unittest.TestCase):
         self.assertEqual(proof["setup_skill_sha256"], hashlib.sha256(Path(self.setup_zip).read_bytes()).hexdigest())
         modules_path = Path(self.assets, "CharitonMedia", "togavsu", "modules.json")
         self.assertEqual(proof["module_index_sha256"], hashlib.sha256(modules_path.read_bytes()).hexdigest())
+
+    def test_certification_ignores_inherited_release_and_signature_repositories(self):
+        self.tag()
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", ORG="inherited-org",
+                            REGISTRY="registry.invalid/test", TOGAVSU_RELEASE_REGISTRY="registry.invalid/other",
+                            COSIGN_REPOSITORY="registry.invalid/signature-test")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.cosign_calls()), 18)
+        self.assertTrue(all("ghcr.io/charitonmedia/" in call for call in self.cosign_calls()))
 
     def test_acceptance_rejects_dry_run_settings(self):
         self.tag()

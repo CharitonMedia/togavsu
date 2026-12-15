@@ -373,6 +373,8 @@ class DesktopEvidenceRecorder(SyntheticRepo):
                     self.assertNotIn(override, kwargs["env"])
                 self.assertEqual(Path(command[command.index("--env-file") + 1]).read_bytes(), b"")
             output = ""
+            if command[0] == "cosign":
+                self.assertNotIn("COSIGN_REPOSITORY", kwargs["env"])
             if command[:3] == ["gh", "release", "view"]:
                 output = json.dumps(publication)
             elif command[0] == "gh":
@@ -416,7 +418,8 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             patch.dict(os.environ, {"DOCKER_CONTEXT": "", "DOCKER_HOST": "npipe:////./pipe/docker_engine",
                                     "DOCKER": "docker", "GH": "gh", "COSIGN_BIN": "cosign",
                                     "COMPOSE_ENV_FILES": "/untrusted.env", "COMPOSE_PROFILES": "extra",
-                                    "TOGAVSU_TLS": "off", "INSTALL_OVERRIDE": "changed"}),
+                                    "TOGAVSU_TLS": "off", "INSTALL_OVERRIDE": "changed",
+                                    "COSIGN_REPOSITORY": "registry.invalid/signature-test"}),
             patch.object(recorder.subprocess, "run", side_effect=run),
             patch.object(recorder, "check_setup_page") as check_setup_page,
         ):
@@ -504,7 +507,12 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             self.assertEqual(json.loads(path.read_text())["status"], "pending")
 
             path.write_text(json.dumps(result))
-            with patch.object(recorder, "require_local_docker", side_effect=SystemExit("remote Docker endpoint")):
+
+            def refuse_remote_docker():
+                self.assertEqual(json.loads(path.read_text())["status"], "pending")
+                raise SystemExit("remote Docker endpoint")
+
+            with patch.object(recorder, "require_local_docker", side_effect=refuse_remote_docker):
                 with self.assertRaisesRegex(SystemExit, "remote Docker endpoint"):
                     recorder.record(checkout, "v1.0.0", destination)
             self.assertEqual(json.loads(path.read_text())["status"], "pending")
