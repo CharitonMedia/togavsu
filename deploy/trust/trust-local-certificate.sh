@@ -84,10 +84,12 @@ elif [ -d /etc/pki/ca-trust/source/anchors ] && command -v update-ca-trust >/dev
   install -m 0644 "$file" /etc/pki/ca-trust/source/anchors/$name
   update-ca-trust extract
 else
-  # Keep the certificate already checked above. Downloading it again would skip the
-  # fingerprint check.
-  cp "$file" "./$name" || fail "This computer has neither update-ca-certificates nor update-ca-trust, and the checked certificate could not be saved here. Nothing was trusted."
-  fail "This computer has neither update-ca-certificates nor update-ca-trust. The checked certificate is saved as $(pwd)/$name, with SHA-256 fingerprint $fingerprint. Add that file to this computer's certificate list by hand; don't download it again."
+  # Keep the certificate already checked above: downloading it again would skip the
+  # fingerprint check. It goes in a new folder of its own, never a fixed name in the
+  # current folder, which someone else could have planted a link at.
+  keep=$(mktemp -d "${TMPDIR:-/tmp}/togavsu-trust.XXXXXX") && cp "$file" "$keep/$name" \
+    || fail "This computer has neither update-ca-certificates nor update-ca-trust, and the checked certificate could not be saved. Nothing was trusted."
+  fail "This computer has neither update-ca-certificates nor update-ca-trust. The checked certificate is saved as $keep/$name, with SHA-256 fingerprint $fingerprint. Add that file to this computer's certificate list by hand; don't download it again."
 fi
 echo "This computer now trusts the Togavsu certificate. Close and reopen the browser."
 echo "Certificate: ${subject#subject=}, good until $until"
