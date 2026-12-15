@@ -101,6 +101,9 @@ def desktop_platform_results(phase_dir, tag, revision):
                 or not re.fullmatch(r"[0-9a-f]{64}", str(archive)) or not image_digests_match_shape(digests)):
             results[platform] = {"status": "pending", "reason": "published ZIP and signed digest first run did not pass"}
             continue
+        if run.get("core_non_demo") is not True:
+            results[platform] = {"status": "pending", "reason": "published non-demo core was not verified"}
+            continue
         release = run.get("published_release")
         if not published_for_tag(release, tag):
             results[platform] = {"status": "pending", "reason": "published GitHub release was not verified"}
@@ -139,6 +142,19 @@ def configured_check_passed(run, approved, cid):
             and check.get("command") == approved["checks"][cid]["command"])
 
 
+def tagged_operator_artifacts_match(operator, revision):
+    for name in ("record", "artifact"):
+        path = operator[name]
+        if not path.startswith("docs/release/evidence/") or ".." in Path(path).parts:
+            return False
+        result = subprocess.run(["git", "show", f"{revision}:{path}"], cwd=ROOT, capture_output=True)
+        if result.returncode or not result.stdout:
+            return False
+        if name == "artifact" and hashlib.sha256(result.stdout).hexdigest() != operator["sha256"]:
+            return False
+    return True
+
+
 def certification_criterion_passed(run, approved, criterion):
     spec = approved["criteria"][criterion]
     decision = run["criteria"].get(criterion, {})
@@ -148,6 +164,7 @@ def certification_criterion_passed(run, approved, criterion):
         checks = checks + [operator["reproduced_by"]]
     return (decision.get("status") == "pass" and decision.get("checks") == spec["checks"]
             and decision.get("reasons") == [] and decision.get("operator_evidence") == operator
+            and (operator is None or tagged_operator_artifacts_match(operator, run["tested_revision"]))
             and not spec.get("gaps") and bool(checks)
             and all(configured_check_passed(run, approved, cid) for cid in checks))
 

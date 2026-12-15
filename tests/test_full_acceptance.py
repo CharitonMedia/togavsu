@@ -351,6 +351,9 @@ class DesktopEvidenceRecorder(SyntheticRepo):
         commands = []
         real_run = subprocess.run
         installer_modified = False
+        core_demo_label = "false"
+        core_image_id = "sha256:published-core"
+        running_core_id = core_image_id
         compose_content = "synthetic compose with ${INSTALL_OVERRIDE:-default}"
 
         def write_installer(path, modified=False):
@@ -382,9 +385,21 @@ class DesktopEvidenceRecorder(SyntheticRepo):
                 write_installer(command[-1])
             elif command[1] == "info":
                 output = "Docker Desktop"
+            elif command[0] == "bash" and command[1].endswith("check-non-demo.sh"):
+                self.assertEqual(command[-2:], ["https://localhost", core_image_id])
             elif command[1:3] == ["image", "inspect"]:
-                self.assertIn("org.opencontainers.image.revision", command[-2])
-                output = image_revisions[command[-1].rsplit("/", 1)[-1].split("@", 1)[0]]
+                if "togavsu.demo" in command[-2]:
+                    output = core_demo_label
+                elif command[-2] == "{{.Id}}":
+                    output = core_image_id
+                else:
+                    self.assertIn("org.opencontainers.image.revision", command[-2])
+                    output = image_revisions[command[-1].rsplit("/", 1)[-1].split("@", 1)[0]]
+            elif command[1] == "inspect":
+                self.assertEqual(command[-1], "synthetic-core-container")
+                output = running_core_id
+            elif "ps" in command:
+                output = "synthetic-core-container"
             elif "config" in command:
                 output = json.dumps(config)
             elif "setup-link" in command:
@@ -410,12 +425,29 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             self.assertEqual(result["published_digest_revision"], revision)
             self.assertEqual(result["published_release"], publication)
             self.assertEqual(result["verified_image_revisions"], image_revisions)
+            self.assertIs(result["core_non_demo"], True)
             self.assertNotIn("code=synthetic", path.read_text())
             start = next(i for i, command in enumerate(commands) if "up" in command)
             verified = [command[-1] for command in commands[:start] if command[0] == "cosign"]
             self.assertCountEqual(verified, [f"{recorder.REGISTRY}/{name}@{digest}" for name, digest in digests.items()])
             self.assertIn("--no-build", commands[start])
             check_setup_page.assert_called_once_with("https://localhost/setup?code=synthetic")
+
+            commands.clear()
+            core_demo_label = "true"
+            with self.assertRaisesRegex(ValueError, "not labeled as a non-demo release"):
+                recorder.record(checkout, "v1.0.0", destination)
+            self.assertFalse(any("up" in command for command in commands))
+            self.assertEqual(json.loads(path.read_text())["status"], "pending")
+            core_demo_label = "false"
+
+            commands.clear()
+            running_core_id = "sha256:another-core"
+            with self.assertRaisesRegex(ValueError, "not the verified published image"):
+                recorder.record(checkout, "v1.0.0", destination)
+            self.assertFalse(any("check-non-demo.sh" in part for command in commands for part in command))
+            self.assertEqual(json.loads(path.read_text())["status"], "pending")
+            running_core_id = core_image_id
 
             commands.clear()
             installer_modified = True
@@ -578,7 +610,8 @@ class FinalReleaseReport(unittest.TestCase):
         self.git("init", "-q")
         self.git("commit", "--allow-empty", "-qm", "pre-certification source")
         self.git("tag", "v1.0.0-alpha.1")
-        for rel in ("docs/build/tasks.json", "docs/release/acceptance-evidence.json", "scripts/ci/run-tagged-acceptance.sh"):
+        for rel in ("docs/build/tasks.json", "docs/release/acceptance-evidence.json", "scripts/ci/run-tagged-acceptance.sh",
+                    "docs/release/evidence/AC-041-word.md", "docs/release/evidence/AC-041-word.docx"):
             target = Path(self.repo, rel)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(Path(ROOT, rel), target)
@@ -644,6 +677,7 @@ class FinalReleaseReport(unittest.TestCase):
             "verified_image_digests": {name: "sha256:" + "b" * 64 for name in
                                        ("togavsu-core", "togavsu-supervisor", "togavsu-laya")},
             "published_digest_revision": self.REV,
+            "core_non_demo": True,
             "published_release": {"tagName": overrides.get("release_tag", "v1.0.0"),
                                   "isDraft": False, "publishedAt": "2026-12-01T00:00:00Z"},
             "verified_image_revisions": dict.fromkeys(("togavsu-core", "togavsu-supervisor", "togavsu-laya"), self.REV),
@@ -773,6 +807,32 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual(report["status"], "pending")
         self.assertEqual(report["release_gates"]["docker-desktop"], "pending")
         self.assertEqual(report["release_gates"]["signed-release"], "pass")
+
+    def test_word_evidence_must_exist_in_the_tagged_tree_and_match_its_hash(self):
+        record = "docs/release/evidence/AC-041-word.md"
+        artifact = "docs/release/evidence/AC-041-word.docx"
+        for problem in ("missing record", "missing artifact", "changed artifact"):
+            with self.subTest(problem=problem):
+                for name in (record, artifact):
+                    shutil.copy(Path(ROOT, name), Path(self.repo, name))
+                if problem == "changed artifact":
+                    Path(self.repo, artifact).write_bytes(b"replace expected Word evidence")
+                else:
+                    Path(self.repo, record if problem == "missing record" else artifact).unlink()
+                self.git("add", ".")
+                self.git("commit", "-qm", problem)
+                self.git("tag", "-f", "v1.0.0")
+                self.REV = self.git("rev-parse", "HEAD")
+                self.write_all()
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertEqual(report["status"], "pending")
+                self.assertEqual(report["pending_acceptance_ids"], ["AC-041"])
+
+    def test_installer_evidence_requires_a_verified_non_demo_core(self):
+        self.write_all()
+        self.write_desktop_evidence("windows", core_non_demo=False)
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["release_gates"]["docker-desktop"], "pending")
 
     def test_a_gate_requires_check_level_evidence_from_the_tested_tag(self):
         for change in ({}, {"command": "true"}, {"release_tag": "v2.0.0"}, {"exit_code": 1}):

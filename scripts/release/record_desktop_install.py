@@ -124,7 +124,7 @@ def clean_compose_environment(compose_file):
             if key.upper() not in inputs and not key.upper().startswith(("COMPOSE_", "TOGAVSU_"))}
 
 
-def verify_and_start(directory, trusted_key, digests, tag, revision):
+def verify_and_start(checkout, directory, trusted_key, digests, tag, revision):
     key = directory / "deploy/release/cosign.pub"
     if key.read_bytes() != trusted_key:
         raise ValueError("The install ZIP's public key does not match the checked-out release key")
@@ -164,8 +164,25 @@ def verify_and_start(directory, trusted_key, digests, tag, revision):
         if label != revision:
             raise ValueError(f"Signed image {name} does not record the tested revision")
         image_revisions[name] = label
+        if name == "togavsu-core":
+            demo_label = subprocess.check_output(
+                [docker, "image", "inspect", "--format", '{{ index .Config.Labels "togavsu.demo" }}', ref], text=True,
+            ).strip()
+            if demo_label != "false":
+                raise ValueError("The published core image is not labeled as a non-demo release")
+            core_image_id = subprocess.check_output(
+                [docker, "image", "inspect", "--format", "{{.Id}}", ref], text=True,
+            ).strip()
     try:
         subprocess.run(compose + ["up", "-d", "--no-build", "--wait"], cwd=directory, env=env, check=True)
+        core = subprocess.check_output(compose + ["ps", "-q", "core"], cwd=directory, env=env, text=True).strip()
+        running_id = subprocess.check_output([docker, "inspect", "--format", "{{.Image}}", core], text=True).strip()
+        if not core_image_id or running_id != core_image_id:
+            raise ValueError("The running core is not the verified published image")
+        subprocess.run(
+            ["bash", str(checkout / "scripts/release/check-non-demo.sh"), "https://localhost", core_image_id],
+            check=True,
+        )
         # The first-run link includes a setup secret, so keep its output out of the evidence.
         link = subprocess.check_output(
             compose + ["exec", "-T", "core", "/usr/local/bin/core", "setup-link"], cwd=directory, env=env, text=True,
@@ -184,6 +201,8 @@ def record(checkout, tag, phase_dir):
     evidence = {"desktop_platform": host, "release_tag": tag, "tested_revision": None,
                 "working_tree_dirty": None, "status": "pending"}
     try:
+        if sys.version_info < (3, 11):
+            raise SystemExit("The installer recorder requires Python 3.11 or later")
         if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?", tag):
             raise SystemExit("Expected a release tag")
         revision = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=checkout, text=True).strip()
@@ -221,10 +240,10 @@ def record(checkout, tag, phase_dir):
             check_tagged_install(checkout, revision, directory, archive)
             install = unpack_install(archive, directory)
             trusted_key = (checkout / "deploy/release/cosign.pub").read_bytes()
-            image_revisions = verify_and_start(install, trusted_key, digests, tag, revision)
+            image_revisions = verify_and_start(checkout, install, trusted_key, digests, tag, revision)
         evidence.update(status="pass", published_release=release, install_zip=archive_name, install_zip_sha256=archive_digest,
                         published_digest_revision=revision, verified_image_digests=digests,
-                        verified_image_revisions=image_revisions)
+                        verified_image_revisions=image_revisions, core_non_demo=True)
     finally:
         with tempfile.TemporaryDirectory(dir=phase_dir) as directory:
             pending = Path(directory, destination.name)

@@ -18,6 +18,11 @@ if ! git cat-file -e "$revision:scripts/ci/run-tagged-acceptance.sh" 2>/dev/null
   exit 1
 fi
 
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+  echo "Tagged acceptance requires Python 3.11 or later" >&2
+  exit 1
+fi
+
 # Clear inherited paths before building and extracting editor tools.
 unset TOGAVSU_ROOT TOGAVSU_WORDCRAFT_CLI TOGAVSU_CORE_TOOLS TOGAVSU_EDITOR_DIST TOGAVSU_REQUIRE_WORDCRAFT_CLI
 unset TOGAVSU_TAGGED_IMAGE_RECEIPT TOGAVSU_CORE_IMAGE TOGAVSU_BACKUP_CORE_IMAGE TOGAVSU_BACKUP_CORE_IMAGE_ID
