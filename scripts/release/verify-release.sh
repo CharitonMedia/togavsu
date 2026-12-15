@@ -46,6 +46,15 @@ release_work
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+  release_gh release view "$tag" --repo "$ORG/togavsu" --json tagName,isDraft,publishedAt > "$work/release.json"
+  jq -e --arg tag "$tag" '.tagName == $tag and .isDraft == false and (.publishedAt | strings | length > 0)' \
+    "$work/release.json" >/dev/null || release_fail "the $tag release must be published"
+  release_download "$ORG/togavsu" "$tag" digests.json "$work/core"
+  jq -e --arg revision "$tested_revision" '.revision == $revision' "$work/core/digests.json" >/dev/null \
+    || release_fail "published digests record a different source revision"
+  release_data digests "$work/core/digests.json" "$tag" "$REGISTRY" '' > "$work/core/images"
+fi
 # Build the module checker from this revision when it is not installed.
 if ! command -v "$TOGAVSU_MODULE_BIN" >/dev/null; then
   release_require go
@@ -117,13 +126,27 @@ except (OSError, UnicodeDecodeError, zipfile.BadZipFile) as error:
     refuse('is not a readable zip: ' + str(error))
 print('verified ' + name + ' holds compose.yaml and its ' + str(len(mounts)) + ' mounted deploy files and both release keys')
 PY
-for image in togavsu-core togavsu-supervisor togavsu-laya; do
-  ref=$REGISTRY/$image:$tag
-  release_verify_image "$ref"
-  echo "verified $ref"
-done
-"$docker" run --rm --entrypoint cat --name "${RELEASE_CONTAINER_PREFIX:-togavsu-release}-verify-$$" \
-  "$REGISTRY/togavsu-supervisor:$tag" /usr/share/togavsu/cosign.pub > "$work/shipped.pub"
+if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+  while read -r image ref _; do
+    release_verify_image "$ref"
+    "$docker" pull --platform linux/amd64 "$ref" >/dev/null
+    image_revision=$("$docker" image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$ref")
+    [[ $image_revision == "$tested_revision" ]] || release_fail "signed image $image does not record the tested revision"
+    if [[ $image == togavsu-supervisor ]]; then supervisor_ref=$ref; fi
+    echo "verified $ref"
+  done < "$work/core/images"
+  platform=(--platform linux/amd64)
+else
+  for image in togavsu-core togavsu-supervisor togavsu-laya; do
+    ref=$REGISTRY/$image:$tag
+    release_verify_image "$ref"
+    echo "verified $ref"
+  done
+  supervisor_ref=$REGISTRY/togavsu-supervisor:$tag
+  platform=()
+fi
+"$docker" run --rm "${platform[@]}" --entrypoint cat --name "${RELEASE_CONTAINER_PREFIX:-togavsu-release}-verify-$$" \
+  "$supervisor_ref" /usr/share/togavsu/cosign.pub > "$work/shipped.pub"
 cmp -s "$work/shipped.pub" "$RELEASE_PUBLIC_KEY" || release_fail "the $tag supervisor image ships a different cosign.pub"
 release_download "$ORG/togavsu" "$tag" modules.json "$work/core"
 release_data index "$work/core/modules.json" "$tag" "$ORG" "$REGISTRY"

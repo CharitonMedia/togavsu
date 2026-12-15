@@ -32,7 +32,7 @@ def host_platform():
     raise SystemExit("Run on Windows (including WSL) or macOS with local Docker Desktop")
 
 
-def require_local_docker():
+def local_docker():
     context = os.environ.get("DOCKER_CONTEXT")
     endpoint = None if context else os.environ.get("DOCKER_HOST")
     if not endpoint:
@@ -40,7 +40,11 @@ def require_local_docker():
         if context:
             command.append(context)
         endpoint = subprocess.check_output(command, text=True).strip()
-    if not endpoint.startswith(("unix://", "npipe://")):
+    return endpoint.startswith(("unix://", "npipe://"))
+
+
+def require_local_docker():
+    if not local_docker():
         raise SystemExit("Use a local Docker Desktop socket to record platform evidence")
 
 
@@ -162,10 +166,17 @@ def record(checkout, tag, phase_dir):
                 "working_tree_dirty": False, "status": "pending"}
     archive_name = f"togavsu-install-{tag}.zip"
     try:
+        gh = os.environ.get("GH", "gh")
+        repo = "CharitonMedia/togavsu"
+        release = json.loads(subprocess.check_output(
+            [gh, "release", "view", tag, "--repo", repo, "--json", "tagName,isDraft,publishedAt"], text=True,
+        ))
+        if release.get("tagName") != tag or release.get("isDraft") is not False or not release.get("publishedAt"):
+            raise ValueError("The tagged GitHub release must be published")
         with tempfile.TemporaryDirectory(prefix="togavsu-desktop-") as output:
             directory = Path(output)
             subprocess.run(
-                [os.environ.get("GH", "gh"), "release", "download", tag, "--repo", "CharitonMedia/togavsu",
+                [gh, "release", "download", tag, "--repo", repo,
                  "--pattern", archive_name, "--pattern", "digests.json", "--dir", output], check=True,
             )
             archive = directory / archive_name
@@ -175,7 +186,7 @@ def record(checkout, tag, phase_dir):
             install = unpack_install(archive, directory)
             trusted_key = (checkout / "deploy/release/cosign.pub").read_bytes()
             image_revisions = verify_and_start(install, trusted_key, digests, tag, revision)
-        evidence.update(status="pass", install_zip=archive_name, install_zip_sha256=archive_digest,
+        evidence.update(status="pass", published_release=release, install_zip=archive_name, install_zip_sha256=archive_digest,
                         published_digest_revision=revision, verified_image_digests=digests,
                         verified_image_revisions=image_revisions)
     finally:

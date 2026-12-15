@@ -85,15 +85,21 @@ def desktop_platform_results(phase_dir, tag, revision):
                 or any(not re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in digests.values())):
             results[platform] = {"status": "pending", "reason": "published ZIP and signed digest first run did not pass"}
             continue
+        release = run.get("published_release")
+        if (not isinstance(release, dict) or release.get("tagName") != tag or release.get("isDraft") is not False
+                or not isinstance(release.get("publishedAt"), str) or not release["publishedAt"]):
+            results[platform] = {"status": "pending", "reason": "published GitHub release was not verified"}
+            continue
         revisions = run.get("verified_image_revisions")
         if run.get("published_digest_revision") != revision or revisions != dict.fromkeys(INSTALL_IMAGES, revision):
             results[platform] = {"status": "pending", "reason": "published digests or signed image revisions do not match"}
             continue
         results[platform] = {"status": "pass", "evidence": filename, "install_zip_sha256": archive,
-                             "verified_image_digests": digests, "verified_image_revisions": revisions}
+                             "verified_image_digests": digests, "verified_image_revisions": revisions,
+                             "published_release": release}
     windows, macos = (results[platform] for platform in DESKTOP_PLATFORMS)
     if all(item["status"] == "pass" for item in results.values()) and any(
-        windows[key] != macos[key] for key in ("install_zip_sha256", "verified_image_digests")
+        windows[key] != macos[key] for key in ("install_zip_sha256", "verified_image_digests", "published_release")
     ):
         for item in results.values():
             item.update(status="pending", reason="Windows and macOS tested different published artifacts")
@@ -102,6 +108,43 @@ def desktop_platform_results(phase_dir, tag, revision):
 
 def check_passed(check):
     return check.get("status") == "pass" and type(check.get("exit_code")) is int and check["exit_code"] == 0
+
+
+def tagged_acceptance(revision):
+    source = subprocess.check_output(
+        ["git", "show", f"{revision}:docs/release/acceptance-evidence.json"], cwd=ROOT, text=True,
+    )
+    return json.loads(source)
+
+
+def certification_gates(run, approved):
+    gates = dict(run.get("release_gates", {}))
+    unverified = []
+    for name, spec in approved["release_gates"].items():
+        if gates.get(name) != "pass":
+            continue
+        verified = bool(spec["checks"])
+        for cid in spec["checks"]:
+            check = run["checks"].get(cid, {})
+            verified &= (
+                isinstance(check, dict) and check.get("id") == cid and check_passed(check)
+                and check.get("command") == approved["checks"][cid]["command"]
+                and (name != "signed-release" or check.get("release_tag") == run["release_tag"])
+            )
+        if not verified:
+            gates[name] = "pending"
+            unverified.append(name)
+    return gates, sorted(unverified)
+
+
+def windows_desktop_full_run(run):
+    host = run.get("full_run_host")
+    if not isinstance(host, dict):
+        return False
+    kernel = str(host.get("kernel", "")).lower()
+    return (run.get("reused_checks") == [] and host.get("system") == "linux"
+            and host.get("architecture") == "x86_64" and "microsoft" in kernel and "wsl2" in kernel
+            and "Docker Desktop" in str(host.get("local_docker_engine", "")))
 
 
 def verified_review_artifact(directory, entry):
@@ -254,22 +297,32 @@ def build(task, phase_dir):
     if full:
         gates = main_run.get("release_gates", {})
         report["release_tag"] = main_run.get("release_tag")
-        report["release_gates"] = gates
-        missing = sorted(set(configured_gates()) - set(gates))
-        if missing:
-            report["missing_release_gates"] = missing
+        gate_names = configured_gates()
         if task["id"] == "release-certification":
             report["certification_tag_matches"] = certification_tag_matches(
                 report["release_tag"], report["tested_revision"],
             )
-            if not report["certification_tag_matches"]:
+            if report["certification_tag_matches"]:
+                approved = tagged_acceptance(report["tested_revision"])
+                gate_names = approved["release_gates"]
+                gates, unverified = certification_gates(main_run, approved)
+                if unverified:
+                    report["unverified_release_gates"] = unverified
+            else:
                 report["status"] = "pending"
             require_certification_evidence(report, main_run, phase_dir)
             report["desktop_platform_evidence"] = desktop_platform_results(
                 phase_dir, report["release_tag"], report["tested_revision"],
             )
-            if any(item["status"] != "pass" for item in report["desktop_platform_evidence"].values()):
-                report["release_gates"] = {**gates, "docker-desktop": "pending"}
+            report["windows_desktop_full_run"] = windows_desktop_full_run(main_run)
+            if not report["windows_desktop_full_run"] or any(
+                item["status"] != "pass" for item in report["desktop_platform_evidence"].values()
+            ):
+                gates["docker-desktop"] = "pending"
+        report["release_gates"] = gates
+        missing = sorted(set(gate_names) - set(main_run.get("release_gates", {})))
+        if missing:
+            report["missing_release_gates"] = missing
         if not report["release_tag"] or missing or any(v != "pass" for v in report["release_gates"].values()):
             report["status"] = "pending"
     return report
@@ -279,7 +332,7 @@ def add_extra(report, extra):
     if not isinstance(extra, dict):
         raise SystemExit("supplemental report fields must be a JSON object")
     reserved = set(report) | {"release_tag", "release_gates", "missing_release_gates", "desktop_platform_evidence",
-                              "certification_tag_matches"}
+                              "certification_tag_matches", "unverified_release_gates", "windows_desktop_full_run"}
     collisions = sorted(reserved & set(extra))
     if collisions:
         raise SystemExit("supplemental fields cannot replace computed evidence: " + ", ".join(collisions))

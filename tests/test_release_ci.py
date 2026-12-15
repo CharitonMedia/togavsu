@@ -197,6 +197,8 @@ class VerifyRelease(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
         self.log = os.path.join(self.tmp, "cosign.log")
+        self.docker_log = os.path.join(self.tmp, "docker.log")
+        self.revision = subprocess.check_output(GIT + ["-C", self.repo, "rev-parse", "HEAD"], text=True).strip()
         self.cosign = os.path.join(self.bin, "fake-cosign")
         self.docker = os.path.join(self.bin, "fake-docker")
         self.fake_cosign(0)
@@ -206,7 +208,8 @@ class VerifyRelease(unittest.TestCase):
         self.assets = os.path.join(self.tmp, "assets")
         os.makedirs(self.assets)
         _exe(self.module, 'test "$1" = verify\n')
-        _exe(self.gh, 'test "$1" = release && test "$2" = download || exit 1\n'
+        _exe(self.gh, 'if [ "$1" = release ] && [ "$2" = view ]; then printf "%s\\n" "$TEST_RELEASE"; exit; fi\n'
+             'test "$1" = release && test "$2" = download || exit 1\n'
              'shift 3\nwhile [ "$#" -gt 0 ]; do\n'
              'case "$1" in --repo) repo=$2;; --pattern) asset=$2;; --dir) dest=$2;; *) exit 1;; esac\nshift 2\ndone\n'
              'cp "$TEST_ASSETS/$repo/$asset" "$dest/$asset"\n')
@@ -215,6 +218,15 @@ class VerifyRelease(unittest.TestCase):
     def make_assets(self):
         core = os.path.join(self.assets, "CharitonMedia", "togavsu")
         os.makedirs(core)
+        self.core_digests = os.path.join(core, "digests.json")
+        self.core_refs = {
+            name: "registry.invalid/synthetic/" + name + "@sha256:" + hashlib.sha256(name.encode()).hexdigest()
+            for name in ("togavsu-core", "togavsu-supervisor", "togavsu-laya")
+        }
+        with open(self.core_digests, "w", encoding="utf-8") as f:
+            json.dump(dict(tag="v1.0.0", signed=False, transparency_log=False, revision=self.revision, images=[
+                dict(name=name, ref=ref, digest=ref.split("@")[1]) for name, ref in self.core_refs.items()
+            ]), f)
         with zipfile.ZipFile(os.path.join(core, "togavsu-setup-skill.zip"), "w") as z:
             z.writestr("togavsu-setup/SKILL.md", "synthetic fixture")
         with zipfile.ZipFile(os.path.join(core, "togavsu-install-v1.0.0.zip"), "w") as z:
@@ -253,7 +265,9 @@ class VerifyRelease(unittest.TestCase):
         _exe(self.cosign, 'echo "$@" >> "%s"\nexit %d\n' % (self.log, code))
 
     def fake_docker(self, shipped):
-        _exe(self.docker, 'cat "%s"\n' % shipped)
+        _exe(self.docker, 'echo "$@" >> "$TEST_DOCKER_LOG"\n'
+             'case "$1" in pull) exit 0;; image) echo "$TEST_IMAGE_REVISION";; '
+             'run) cat "%s";; *) exit 1;; esac\n' % shipped)
 
     def tag(self, name="v1.0.0"):
         subprocess.run(GIT + ["-C", self.repo, "tag", name], check=True)
@@ -263,6 +277,8 @@ class VerifyRelease(unittest.TestCase):
         env.update({"COSIGN_BIN": self.cosign, "DOCKER": self.docker, "REGISTRY": "registry.invalid/synthetic", "ORG": "CharitonMedia", "GH": self.gh, "TOGAVSU_MODULE_BIN": self.module, "RELEASE_PUBLIC_KEY": self.key, "MODULE_PUBLIC_KEY": self.module_key, "TEST_ASSETS": self.assets})
         for key in ("WORKDIR", "LOCAL_RELEASES_DIR", "TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK"):
             env.pop(key, None)
+        env.update(TEST_IMAGE_REVISION=self.revision, TEST_DOCKER_LOG=self.docker_log,
+                   TEST_RELEASE=json.dumps(dict(tagName="v1.0.0", isDraft=False, publishedAt="2026-12-01T00:00:00Z")))
         env.update(extra)
         return subprocess.run(["sh", os.path.join(self.repo, "scripts", "release", "verify-release.sh")],
                               env=env, capture_output=True, text=True)
@@ -284,9 +300,38 @@ class VerifyRelease(unittest.TestCase):
         r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         calls = self.cosign_calls()
-        refs = ["registry.invalid/synthetic/" + image + ":v1.0.0" for image in ("togavsu-core", "togavsu-supervisor", "togavsu-laya")] + self.module_refs
+        refs = list(self.core_refs.values()) + self.module_refs
         self.assertEqual(calls, ["verify --key %s --insecure-ignore-tlog=true %s" % (self.key, ref) for ref in refs])
         self.assertIn("release v1.0.0: all 18 images and 15 packages verify", r.stdout)
+
+        docker_calls = _load(self.docker_log)
+        for ref in self.core_refs.values():
+            self.assertIn("pull --platform linux/amd64 " + ref, docker_calls)
+        supervisor = next(line for line in docker_calls.splitlines() if line.startswith("run "))
+        self.assertIn(self.core_refs["togavsu-supervisor"], supervisor)
+        self.assertNotIn(":v1.0.0", docker_calls)
+
+    def test_acceptance_rejects_a_draft_and_mismatched_digest_revision(self):
+        self.tag()
+        draft = json.dumps(dict(tagName="v1.0.0", isDraft=True, publishedAt=None))
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TEST_RELEASE=draft)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("release must be published", r.stderr)
+        record = json.loads(_load(self.core_digests))
+        record["revision"] = "f" * 40
+        with open(self.core_digests, "w", encoding="utf-8") as f:
+            json.dump(record, f)
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("different source revision", r.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_acceptance_rejects_a_signed_image_from_another_revision(self):
+        self.tag()
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TEST_IMAGE_REVISION="f" * 40)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("signed image togavsu-core does not record the tested revision", r.stderr)
+        self.assertFalse(any(line.startswith("run ") for line in _load(self.docker_log).splitlines()))
 
     def test_acceptance_refuses_tag_from_another_revision(self):
         self.tag()

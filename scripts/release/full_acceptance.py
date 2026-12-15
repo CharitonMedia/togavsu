@@ -27,6 +27,7 @@ import datetime
 import hashlib
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -205,6 +206,23 @@ def revision():
     return head, bool(dirty)
 
 
+def full_run_host():
+    host = {"system": sys.platform, "kernel": platform.release(), "architecture": platform.machine()}
+    if (host["system"] == "linux" and host["architecture"] == "x86_64"
+            and "microsoft" in host["kernel"].lower() and "wsl2" in host["kernel"].lower()):
+        from record_desktop_install import local_docker
+
+        docker = os.environ.get("DOCKER", "docker")
+        try:
+            if local_docker():
+                host["local_docker_engine"] = subprocess.check_output(
+                    [docker, "info", "--format", "{{.OperatingSystem}}"], text=True,
+                ).strip()
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    return host
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(os.environ.get("TMPDIR", "/tmp"), "togavsu-acceptance"))
@@ -250,6 +268,8 @@ def main():
         release_tag = os.environ.get("TOGAVSU_RELEASE_TAG") or subprocess.run(
             ["git", "describe", "--tags", "--exact-match", head], cwd=ROOT, capture_output=True, text=True
         ).stdout.strip()
+    desktop_checks = ev["release_gates"].get("docker-desktop", {}).get("checks", [])
+    fresh_checks = set(signature_checks) | set(desktop_checks)
     results = {}
     if args.reuse:
         with open(args.reuse) as f:
@@ -257,12 +277,15 @@ def main():
         if prior.get("tested_revision") != head or prior.get("working_tree_dirty") or dirty:
             print("--reuse results were not recorded at this clean revision", file=sys.stderr)
             return 2
-        # Signatures and assets belong to a tag and may change without a source commit.
-        results = {c: prior["checks"][c] for c in checks if c in prior.get("checks", {}) and c not in signature_checks}
+        # Signatures and assets can change at a tag. Desktop evidence depends on this host.
+        results = {c: prior["checks"][c] for c in checks if c in prior.get("checks", {}) and c not in fresh_checks}
+    reused_checks = sorted(results)
     for cid in [c for c in checks if c not in results]:
         print("== " + cid + ": " + ev["checks"][cid]["command"], flush=True)
         results[cid] = run_check(cid, ev["checks"][cid], args.out, release_tag if cid in signature_checks else None)
         r = results[cid]
+        if cid in signature_checks:
+            r["release_tag"] = release_tag or None
         print("   " + r["status"] + " exit=" + str(r["exit_code"]) + " " + "; ".join(r.get("problems", [])) + r.get("reason", ""), flush=True)
     passed, pending, decided = [], [], {}
     for cid in want_ids:
@@ -295,6 +318,8 @@ def main():
         "passed_acceptance_ids": passed, "pending_acceptance_ids": pending,
         "release_gates": gates, "criteria": decided, "checks": results,
     }
+    if args.ids is None:
+        summary.update(full_run_host=full_run_host(), reused_checks=reused_checks)
     if signature_checks:
         summary["release_tag"] = release_tag or None
     with open(os.path.join(args.out, "results.json"), "w") as f:

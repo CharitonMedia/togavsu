@@ -35,11 +35,11 @@ For `release-certification` (`--task release-certification`, a `full_acceptance`
 
 ## Code acceptance versus release evidence (owner decision, 2026-12-13)
 
-Code PRs run the required product and release checks and receive independent review. The [Release acceptance workflow](../../.github/workflows/release-acceptance.yml) runs on a release tag push or by manual dispatch with `release_tag` set. The selected tag must contain the integrated certification tooling. The published `v1.0.0-alpha.1` predates this procedure. The job runs the PostgreSQL preparation, acceptance suite and cleanup from the selected tag. It uploads the acceptance results even when a check fails. Reusing same-revision test results still reruns signature verification. The historical `release-final.json` records the pending result at its named revision.
+Code PRs run the required product and release checks and receive independent review. The [Release acceptance workflow](../../.github/workflows/release-acceptance.yml) runs on a release tag push or by manual dispatch with `release_tag` set. The selected tag must contain the integrated certification tooling. The published `v1.0.0-alpha.1` predates this procedure. The job runs the PostgreSQL preparation, acceptance suite and cleanup from the selected tag. It uploads the acceptance results even when a check fails. Diagnostic runs that reuse same-revision results rerun signature verification and the Docker Desktop check. The historical `release-final.json` records the pending result at its named revision.
 
 ### Capture the four certification phases
 
-LawLab's Linux workflow provides automated evidence. Its Docker Engine leaves AC-001 and the Docker Desktop gate pending. The certification report needs a separate full run on a Docker Desktop host. Passing subset runs and published-installer checks cannot change the full run's exit code or gate results.
+LawLab's Linux workflow provides automated evidence. Its Docker Engine leaves AC-001 and the Docker Desktop gate pending. The certification report needs a fresh full run from x86-64 WSL 2 against the local Docker Desktop engine. The report checks the run's recorded host, verifies every gate's check results against the tagged evidence map and requires a recorded check for the exact release tag. Run the full certification phase without `--reuse`. Passing subset runs and published-installer checks cannot change the full run's exit code or gate results.
 
 Run all four phases from an x86-64 WSL 2 Linux distro on a Windows Docker Desktop test host. Enable Docker Desktop's WSL integration for that distro and confirm `uname -m` reports `x86_64` and `docker info --format '{{.OperatingSystem}}'` reports Docker Desktop. The suite executes the Linux WordCraft binary copied from the core image. Check out the exact release tag in the distro's filesystem with a clean working tree. Prepare two disposable Postgres 17 databases with `max_connections=100` and `max_prepared_transactions=100`, the Postgres 17 client, and access to the registry and release assets. Set `TOGAVSU_TEST_DATABASE_URL`, `TOGAVSU_TEST_DATABASE_URL_B`, `TOGAVSU_PG_DUMP` and `TOGAVSU_PSQL` for those databases and tools. The tagged acceptance helper builds an amd64 test image from the clean tag's Git tree and extracts WordCraft and the editor from that build's image ID. It clears inherited tool paths before running the tagged suite.
 
@@ -82,7 +82,7 @@ Run the published installer recorder from the integrated tooling on each Docker 
 python3 scripts/release/record_desktop_install.py /path/to/tag-checkout v1.0.1-rc.1 /path/to/phase-results
 ```
 
-The recorder downloads the published install ZIP and `digests.json`, checks the recorded source revision, and compares the ZIP's Compose pins with those digests. It verifies all three signatures with the tagged public key and checks that each signed image embeds the tested commit in its `org.opencontainers.image.revision` label. It starts a fresh Compose project with builds disabled, opens the localhost first-run setup page without recording its code, and removes that test project. Keep both `desktop-install-windows.json` and `desktop-install-macos.json` in the phase directory. The tag, tested commit, ZIP checksum and three verified digests must agree. A missing, failed or mismatched record leaves the Docker Desktop certification gate pending.
+The recorder checks that GitHub lists the exact tag as a published release, then downloads its install ZIP and `digests.json`. It checks the recorded source revision and compares the ZIP's Compose pins with those digests. It verifies all three signatures with the tagged public key and checks that each signed image embeds the tested commit in its `org.opencontainers.image.revision` label. It starts a fresh Compose project with builds disabled, opens the localhost first-run setup page without recording its code, and removes that test project. Keep both `desktop-install-windows.json` and `desktop-install-macos.json` in the phase directory. The tag, tested commit, ZIP checksum and three verified digests must agree. A missing, failed or mismatched record leaves the Docker Desktop certification gate pending.
 
 For AC-016, the tagged suite must pass the approved checks for rollback cases F2, F3 and F4. The approved evidence map keeps AC-016 pending until those cases have passing checks and its rollback gaps are closed.
 
@@ -189,8 +189,8 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    the supervisor must ship the committed cosign key, and the core release must hold
    `togavsu-setup-skill.zip` with `togavsu-setup/SKILL.md` and `togavsu-install-<tag>.zip`
    with `togavsu/compose.yaml`, every `./deploy` file it mounts and both release keys
-   (checked with Python's `zipfile`, without `unzip`). Rerun full acceptance on the
-   tag, collect clean Windows/Mac Docker Desktop evidence, then publish the drafts.
+   (checked with Python's `zipfile`, without `unzip`). After publication, run the
+   tagged certification procedure and collect the Windows and macOS Docker Desktop records.
 6. For v1.0.0-alpha.1, publish only on Patrick's yes (REL-13). Mark the core release
    as a prerelease and keep the notes the publish job wrote: they open with
    [alpha-notice.md](alpha-notice.md), Patrick's Dec 5, 2026 early alpha notice, say the

@@ -52,7 +52,8 @@ class SyntheticRepo(unittest.TestCase):
     def setUp(self):
         self.repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.repo)
-        for rel in ("scripts/ci/full-acceptance.sh", "scripts/release/full_acceptance.py"):
+        for rel in ("scripts/ci/full-acceptance.sh", "scripts/release/full_acceptance.py",
+                    "scripts/release/record_desktop_install.py"):
             os.makedirs(os.path.join(self.repo, os.path.dirname(rel)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, rel), os.path.join(self.repo, rel))
         for rel, data in (("docs/release/acceptance-evidence.json", EVIDENCE),
@@ -145,6 +146,26 @@ class FullAcceptanceSubset(SyntheticRepo):
         self.assertIn("gate-check", ran)
         self.assertEqual(res["release_tag"], "v1.0.0")
         self.assertEqual(res["release_gates"], {"signed-release": "pending"})
+
+    def test_reuse_reruns_docker_desktop_and_records_which_checks_were_reused(self):
+        manifest = Path(self.repo, "docs/release/acceptance-evidence.json")
+        evidence = json.loads(manifest.read_text())
+        evidence["checks"]["desktop-check"] = _check("desktop-check", 3, "echo PENDING;")
+        evidence["release_gates"]["docker-desktop"] = {"checks": ["desktop-check"]}
+        manifest.write_text(json.dumps(evidence))
+        subprocess.run(GIT + ["commit", "-qam", "add desktop gate"], cwd=self.repo, check=True)
+        _, prior, _ = self.run_script(release_tag="v1.0.0")
+        prior["checks"]["desktop-check"].update(status="pass", exit_code=0)
+        prior_file = Path(self.repo, "out/prior.json")
+        prior_file.write_text(json.dumps(prior))
+        Path(self.repo, "ran-desktop-check").unlink()
+        proc, res, ran = self.run_script(None, "--reuse", str(prior_file), release_tag="v1.0.0")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("desktop-check", ran)
+        self.assertEqual(res["release_gates"]["docker-desktop"], "pending")
+        self.assertIn("ok-a", res["reused_checks"])
+        self.assertNotIn("desktop-check", res["reused_checks"])
+        self.assertIn("system", res["full_run_host"])
 
     def test_subset_on_a_dirty_tree_does_not_pass(self):
         with open(os.path.join(self.repo, "docs", "build", "acceptance.json"), "a") as f:
@@ -308,6 +329,7 @@ class DesktopEvidenceRecorder(SyntheticRepo):
         subprocess.run(GIT + ["-c", "tag.gpgsign=false", "tag", "-a", "v1.0.0", "-m", "test"], cwd=checkout, check=True)
         revision = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=checkout, text=True).strip()
         published_revision = revision
+        publication = {"tagName": "v1.0.0", "isDraft": False, "publishedAt": "2026-12-01T00:00:00Z"}
         destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
         images = sorted(set(recorder.SERVICES.values()))
         image_revisions = dict.fromkeys(images, revision)
@@ -322,7 +344,9 @@ class DesktopEvidenceRecorder(SyntheticRepo):
                 return real_run(command, **kwargs)
             commands.append(command)
             output = ""
-            if command[0] == "gh":
+            if command[:3] == ["gh", "release", "view"]:
+                output = json.dumps(publication)
+            elif command[0] == "gh":
                 assets = Path(command[-1])
                 with zipfile.ZipFile(assets / "togavsu-install-v1.0.0.zip", "w") as zipped:
                     zipped.writestr("togavsu/compose.yaml", "synthetic compose")
@@ -357,6 +381,7 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             self.assertEqual(result["release_tag"], "v1.0.0")
             self.assertEqual(result["verified_image_digests"], digests)
             self.assertEqual(result["published_digest_revision"], revision)
+            self.assertEqual(result["published_release"], publication)
             self.assertEqual(result["verified_image_revisions"], image_revisions)
             self.assertNotIn("code=synthetic", path.read_text())
             start = next(i for i, command in enumerate(commands) if "up" in command)
@@ -364,6 +389,14 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             self.assertCountEqual(verified, [f"{recorder.REGISTRY}/{name}@{digest}" for name, digest in digests.items()])
             self.assertIn("--no-build", commands[start])
             check_setup_page.assert_called_once_with("https://localhost/setup?code=synthetic")
+
+            commands.clear()
+            publication["isDraft"] = True
+            with self.assertRaisesRegex(ValueError, "GitHub release must be published"):
+                recorder.record(checkout, "v1.0.0", destination)
+            self.assertEqual([command[2] for command in commands], ["view"])
+            self.assertEqual(json.loads(path.read_text())["status"], "pending")
+            publication["isDraft"] = False
 
             commands.clear()
             published_revision = "f" * 40
@@ -519,6 +552,15 @@ class FinalReleaseReport(unittest.TestCase):
                "criteria": {i: {"reasons": ["chk fail"] if i in failing else []} for i in ids},
                "checks": {"chk": {"command": "true", "exit_code": 0, "status": "pass"}}}
         if whole:
+            res.update(full_run_host={"system": "linux", "kernel": "6.6.87.2-microsoft-standard-WSL2",
+                                      "architecture": "x86_64", "local_docker_engine": "Docker Desktop"},
+                       reused_checks=[])
+            approved = self.writer.configured_acceptance()
+            for spec in approved["release_gates"].values():
+                for cid in spec["checks"]:
+                    res["checks"][cid] = {"id": cid, "command": approved["checks"][cid]["command"],
+                                          "exit_code": 0, "status": "pass"}
+            res["checks"]["release-signature"]["release_tag"] = tag
             res["checks"].update({
                 "go-ui": {"command": "go test -run '^(TestEveryScreenAndAdminTabHasAGuideTopic|"
                           "TestHelpIconTopicForEachScreenPath|TestUIHelp)$'", "exit_code": 0, "status": "pass"},
@@ -539,6 +581,8 @@ class FinalReleaseReport(unittest.TestCase):
             "verified_image_digests": {name: "sha256:" + "b" * 64 for name in
                                        ("togavsu-core", "togavsu-supervisor", "togavsu-laya")},
             "published_digest_revision": self.REV,
+            "published_release": {"tagName": overrides.get("release_tag", "v1.0.0"),
+                                  "isDraft": False, "publishedAt": "2026-12-01T00:00:00Z"},
             "verified_image_revisions": dict.fromkeys(("togavsu-core", "togavsu-supervisor", "togavsu-laya"), self.REV),
         }
         path = os.path.join(self.dir, f"desktop-install-{platform}.json")
@@ -608,6 +652,45 @@ class FinalReleaseReport(unittest.TestCase):
         r = self.writer.build(self.TASK, self.dir)
         self.assertEqual(r["status"], "pending")
         self.assertEqual(r["missing_release_gates"], ["docker-desktop"])
+
+    def test_a_gate_requires_check_level_evidence_from_the_tested_tag(self):
+        for change in ({}, {"command": "true"}, {"release_tag": "v2.0.0"}, {"exit_code": 1}):
+            with self.subTest(change=change):
+                self.write_all()
+                path = Path(self.dir, "full-acceptance.json")
+                run = json.loads(path.read_text())
+                if change:
+                    run["checks"]["release-signature"].update(change)
+                else:
+                    del run["checks"]["release-signature"]
+                path.write_text(json.dumps(run))
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertEqual(report["status"], "pending")
+                self.assertEqual(report["release_gates"]["signed-release"], "pending")
+                self.assertEqual(report["unverified_release_gates"], ["signed-release"])
+
+    def test_a_linux_or_reused_full_run_cannot_certify(self):
+        for change in ({"full_run_host": {"system": "linux", "kernel": "6.8.0", "architecture": "x86_64"}},
+                       {"reused_checks": ["core-suite"]}):
+            with self.subTest(change=change):
+                self.write_all()
+                path = Path(self.dir, "full-acceptance.json")
+                run = json.loads(path.read_text())
+                run.update(change)
+                path.write_text(json.dumps(run))
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertEqual(report["status"], "pending")
+                self.assertFalse(report["windows_desktop_full_run"])
+                self.assertEqual(report["release_gates"]["docker-desktop"], "pending")
+
+    def test_desktop_evidence_from_a_draft_or_without_publication_stays_pending(self):
+        for release in (None, {"tagName": "v1.0.0", "isDraft": True, "publishedAt": None}):
+            with self.subTest(release=release):
+                self.write_all()
+                self.write_desktop_evidence("windows", published_release=release)
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertEqual(report["status"], "pending")
+                self.assertEqual(report["desktop_platform_evidence"]["windows"]["status"], "pending")
 
     def test_a_single_desktop_platform_keeps_certification_pending(self):
         self.write_all()
