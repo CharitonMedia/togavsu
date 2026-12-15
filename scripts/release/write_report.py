@@ -13,6 +13,7 @@ assigned ids must be the full run (`sh scripts/ci/full-acceptance.sh`, every cri
 every release gate). The phase covering all assigned ids decides the partition of the
 assigned ids into passed_acceptance_ids and pending_acceptance_ids; the report's status is
 pass only when every phase run exited 0 with status pass and nothing is pending.
+Release certification runs each phase through scripts/ci/run-tagged-acceptance.sh.
 --extra adds supplemental fields (notes, CI links), never computed evidence.
 """
 import hashlib
@@ -285,41 +286,53 @@ def verified_review_artifact(directory, entry, heading, debt_count, revision=Non
         return None
 
 
-def simplification_audit_passed(phase_dir, tag, revision, check):
+def validated_simplification_audit(phase_dir, tag, revision, check):
     path = os.path.join(phase_dir, "simplification-audit.json")
     if not tag or not check_passed(check) or not os.path.isfile(path):
-        return False
+        return None
     counts = [re.fullmatch(r"ponytail markers: \d+; ledger entries: (\d+)", line) for line in check.get("tail", [])]
     count = next((int(match[1]) for match in counts if match), None)
     try:
         with open(path, encoding="utf-8") as f:
             audit = json.load(f)
     except (OSError, ValueError):
-        return False
+        return None
     if not isinstance(audit, dict):
-        return False
+        return None
     if (audit.get("release_tag") != tag or audit.get("tested_revision") != revision
             or count is None or type(audit.get("debt_count")) is not int or audit["debt_count"] != count):
-        return False
+        return None
     directory = Path(phase_dir).resolve()
     whole_review = verified_review_artifact(
         directory, audit.get("whole_repository_review"), "# Whole-repository simplification audit", count, revision,
     )
     phases = audit.get("phases")
     if not whole_review or not isinstance(phases, list) or len(phases) != 7:
-        return False
+        return None
     artifacts = {whole_review}
     for item in phases:
         if (not isinstance(item, dict) or type(item.get("phase")) is not int
                 or type(item.get("debt_count")) is not int or item["debt_count"] < 0):
-            return False
+            return None
         artifact = verified_review_artifact(
             directory, item, f"# Phase {item['phase']} simplification review", item["debt_count"],
         )
         if not artifact or artifact in artifacts:
-            return False
+            return None
         artifacts.add(artifact)
-    return {item["phase"] for item in phases} == set(range(1, 8))
+    if {item["phase"] for item in phases} != set(range(1, 8)):
+        return None
+    review_keys = ("report", "sha256", "review")
+    return {
+        "release_tag": tag,
+        "tested_revision": revision,
+        "debt_count": count,
+        "whole_repository_review": {key: audit["whole_repository_review"][key] for key in review_keys},
+        "phases": [
+            {key: item[key] for key in (*review_keys, "phase", "debt_count")}
+            for item in sorted(phases, key=lambda item: item["phase"])
+        ],
+    }
 
 
 def updater_evidence_passed(run, approved):
@@ -341,14 +354,15 @@ def require_certification_evidence(report, run, phase_dir, approved):
     checks = run["checks"]
     guide = checks.get("go-ui", {})
     guide_passed = check_passed(guide) and GUIDE_TESTS <= set(re.findall(r"\bTest[A-Za-z0-9_]+\b", guide["command"]))
-    audit_passed = simplification_audit_passed(
+    audit = validated_simplification_audit(
         phase_dir, report["release_tag"], report["tested_revision"], checks.get("debt-audit", {}),
     )
+    report["simplification_audit"] = audit
     updater_passed = "AC-016" not in report["passed_acceptance_ids"] or updater_evidence_passed(run, approved)
     required = (
         ("AC-016", updater_passed, "missing approved tagged updater evidence for AC-016 rollback cases"),
         ("AC-032", guide_passed, "tagged guide coverage, help links and tutorial tests did not pass"),
-        ("AC-034", audit_passed, "missing tagged whole-repository audit, phase reports or verified debt count"),
+        ("AC-034", audit is not None, "missing tagged whole-repository audit, phase reports or verified debt count"),
     )
     for criterion, proved, reason in required:
         if not proved:
@@ -403,11 +417,13 @@ def mark_phase_pending(case, criterion):
 def build(task, phase_dir):
     assigned = task["acceptance_ids"]
     full = bool(task.get("full_acceptance"))
+    certification = task["id"] == "release-certification"
+    runner = "sh scripts/ci/run-tagged-acceptance.sh" if certification else "sh scripts/ci/full-acceptance.sh"
     cases, runs = [], {}
     for phase, mapped in task.get("phase_acceptance", {}).items():
         with open(os.path.join(phase_dir, phase + ".json")) as f:
             res = json.load(f)
-        if task["id"] == "release-certification":
+        if certification:
             validate_certification_run(res, phase, mapped)
         with open(os.path.join(phase_dir, phase + ".exit")) as f:
             code = int(f.read().strip())
@@ -415,11 +431,11 @@ def build(task, phase_dir):
         if whole_run:
             if res.get("mode") != "full" or sorted(res.get("acceptance_ids", [])) != sorted(mapped):
                 raise SystemExit(phase + " must be the full run of every criterion and release gate")
-            command = "sh scripts/ci/full-acceptance.sh"
+            command = runner
         else:
             if res.get("mode") != "subset" or res.get("acceptance_ids") != mapped:
                 raise SystemExit(phase + " did not run exactly its mapped criteria in subset mode")
-            command = "TOGAVSU_ACCEPTANCE_IDS=" + ",".join(mapped) + " sh scripts/ci/full-acceptance.sh"
+            command = "TOGAVSU_ACCEPTANCE_IDS=" + ",".join(mapped) + " " + runner
         if res["working_tree_dirty"]:
             raise SystemExit(phase + " ran on a dirty working tree")
         runs[phase] = res
@@ -470,7 +486,7 @@ def build(task, phase_dir):
         report["release_tag"] = main_run.get("release_tag")
         gate_names = configured_gates()
 
-        if task["id"] == "release-certification":
+        if certification:
             tag, revision = report["release_tag"], report["tested_revision"]
             report["certification_tag_matches"] = certification_tag_matches(
                 tag, revision,
@@ -525,7 +541,7 @@ def build(task, phase_dir):
             report["missing_release_gates"] = missing
         if not report["release_tag"] or missing or any(v != "pass" for v in report["release_gates"].values()):
             report["status"] = "pending"
-        if task["id"] == "release-certification":
+        if certification:
             for criterion in report["pending_acceptance_ids"]:
                 mark_phase_pending(main_case, criterion)
             if (missing or any(result != "pass" for result in gates.values())
@@ -539,7 +555,8 @@ def add_extra(report, extra):
         raise SystemExit("supplemental report fields must be a JSON object")
     reserved = set(report) | {"release_tag", "release_gates", "missing_release_gates", "desktop_platform_evidence",
                               "certification_tag_matches", "unverified_release_gates", "windows_desktop_full_run",
-                              "unverified_tagged_build_phases", "signed_release_artifacts", "live_published_release_matches"}
+                              "unverified_tagged_build_phases", "signed_release_artifacts", "live_published_release_matches",
+                              "simplification_audit"}
     collisions = sorted(reserved & set(extra))
     if collisions:
         raise SystemExit("supplemental fields cannot replace computed evidence: " + ", ".join(collisions))

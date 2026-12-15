@@ -849,7 +849,7 @@ class FinalReleaseReport(unittest.TestCase):
         self.write_all()
         r = self.writer.build(self.TASK, self.dir)
         self.assertEqual((r["task_id"], r["status"], r["exit_code"]), ("release-certification", "pass", 0))
-        self.assertEqual(r["command"], "sh scripts/ci/full-acceptance.sh")
+        self.assertEqual(r["command"], "sh scripts/ci/run-tagged-acceptance.sh")
         self.assertEqual(r["release_tag"], "v1.0.0")
         self.assertEqual(r["pending_acceptance_ids"], [])
         self.assertEqual(r["release_gates"], dict.fromkeys(self.writer.configured_gates(), "pass"))
@@ -857,6 +857,7 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual({name: item["status"] for name, item in r["desktop_platform_evidence"].items()},
                          {"windows": "pass", "macos": "pass"})
         self.assertEqual([c["id"] for c in r["phase_cases"]], list(self.TASK["phase_acceptance"]))
+        self.assertEqual(r["simplification_audit"], json.loads(Path(self.dir, "simplification-audit.json").read_text()))
 
     def test_the_whole_phase_must_be_the_full_run_not_a_subset(self):
         self.write_all(**{"full-acceptance": {"mode": "subset"}})
@@ -1120,6 +1121,7 @@ class FinalReleaseReport(unittest.TestCase):
                 report = self.writer.build(self.TASK, self.dir)
                 self.assertEqual(report["status"], "pending")
                 self.assertEqual(report["pending_acceptance_ids"], ["AC-034"])
+                self.assertIsNone(report["simplification_audit"])
 
     def test_failed_pending_or_missing_review_artifacts_keep_certification_pending(self):
         for field, value, whole in (
