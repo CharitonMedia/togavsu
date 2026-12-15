@@ -1257,6 +1257,21 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual(report["status"], "pass")
         self.assertIn("AC-016", report["passed_acceptance_ids"])
 
+        # An otherwise passing phase cannot claim coverage for an unmapped rollback case.
+        approved["checks"]["rollback-proof"]["command"] = "sh scripts/ci/check-rollback.sh"
+        approved["criteria"]["AC-016"]["rollback_checks"]["F4"] = []
+        evidence_path.write_text(json.dumps(approved))
+        self.git("commit", "-qam", "leave F4 unmapped")
+        self.git("tag", "-f", "v1.0.0")
+        self.REV = self.git("rev-parse", "HEAD")
+        self.write_all()
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["pending_acceptance_ids"], ["AC-016"])
+        for case in report["phase_cases"]:
+            if "AC-016" in case["acceptance_ids"]:
+                self.assertEqual(case["pending_acceptance_ids"], ["AC-016"])
+                self.assertEqual(case["status"], "fail")
+
     def test_truncated_platform_or_audit_evidence_replaces_a_passing_report(self):
         task = dict(self.TASK, report_path="certification.json")
         output = Path(self.repo, task["report_path"])

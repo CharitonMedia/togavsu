@@ -350,7 +350,7 @@ def updater_evidence_passed(run, approved):
             and all(configured_check_passed(run, approved, check_id) for check_id in checks))
 
 
-def require_certification_evidence(report, run, phase_dir, approved):
+def require_certification_evidence(report, run, phase_dir):
     checks = run["checks"]
     guide = checks.get("go-ui", {})
     guide_passed = check_passed(guide) and GUIDE_TESTS <= set(re.findall(r"\bTest[A-Za-z0-9_]+\b", guide["command"]))
@@ -358,9 +358,7 @@ def require_certification_evidence(report, run, phase_dir, approved):
         phase_dir, report["release_tag"], report["tested_revision"], checks.get("debt-audit", {}),
     )
     report["simplification_audit"] = audit
-    updater_passed = "AC-016" not in report["passed_acceptance_ids"] or updater_evidence_passed(run, approved)
     required = (
-        ("AC-016", updater_passed, "missing approved tagged updater evidence for AC-016 rollback cases"),
         ("AC-032", guide_passed, "tagged guide coverage, help links and tutorial tests did not pass"),
         ("AC-034", audit is not None, "missing tagged whole-repository audit, phase reports or verified debt count"),
     )
@@ -493,7 +491,7 @@ def build(task, phase_dir):
             )
             approved = tagged_acceptance(revision) if report["certification_tag_matches"] else None
             artifacts = signed_release_artifacts(main_run) if approved is not None else None
-            require_certification_evidence(report, main_run, phase_dir, approved)
+            require_certification_evidence(report, main_run, phase_dir)
             report["live_published_release_matches"] = live_published_release_matches(artifacts)
             if approved is not None:
                 gate_names = approved["release_gates"]
@@ -503,9 +501,14 @@ def build(task, phase_dir):
                     phase = case["id"]
                     run = runs[phase]
                     for criterion in run["acceptance_ids"]:
-                        if not certification_criterion_passed(run, approved, criterion):
-                            mark_phase_pending(case, criterion)
-                            mark_criterion_pending(report, criterion, f"{phase} lacks passing tagged check evidence")
+                        if criterion == "AC-016" and not updater_evidence_passed(run, approved):
+                            reason = f"{phase} lacks approved tagged updater evidence for AC-016 rollback cases"
+                        elif not certification_criterion_passed(run, approved, criterion):
+                            reason = f"{phase} lacks passing tagged check evidence"
+                        else:
+                            continue
+                        mark_phase_pending(case, criterion)
+                        mark_criterion_pending(report, criterion, reason)
                 if unverified:
                     report["unverified_release_gates"] = unverified
             else:
