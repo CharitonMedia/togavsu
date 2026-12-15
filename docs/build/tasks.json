@@ -3906,14 +3906,8 @@
         "8.19",
         "9.9"
       ],
-      "acceptance_ids": [
-        "AC-003",
-        "AC-006",
-        "AC-036",
-        "AC-038",
-        "AC-039"
-      ],
-      "prompt": "Review and land only the portable archive and native MyCase migration design extracted from PR 223, leaving that PR open for implementation. Apply the listed core acceptance criteria as design constraints on access, ledgers, module isolation, retained data and files. Core must authorize module rows, fields and nested references before publication and recheck stored downloads. Discover disabled and retained module data and report unavailable export coverage without disclosing protected data. Specify how a partial shared payment from a matter-scoped archive is staged without posting and reconciled with a later complete archive, with a synthetic acceptance scenario for replay and conflicts. Keep all implementation and executable acceptance work pending in PR 223. This held documentation assignment claims no product acceptance results."
+      "acceptance_ids": [],
+      "prompt": "Review and land only the portable archive and native MyCase migration design extracted from PR 223, leaving that PR open for implementation. Use AC-003, AC-006, AC-036, AC-038 and AC-039 as design constraints on access, ledgers, module isolation, retained data and files. Core must authorize module rows, fields and nested references before publication and recheck stored downloads. Discover disabled and retained module data and report unavailable export coverage without disclosing protected data. Specify how a partial shared payment from a matter-scoped archive is staged without posting and reconciled with a later complete archive, with a synthetic acceptance scenario for replay and conflicts. Keep all implementation and executable acceptance work pending in PR 223. This held documentation assignment claims no product acceptance results."
     }
   ],
   "max_repairs": 3
