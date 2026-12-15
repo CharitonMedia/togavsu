@@ -199,8 +199,11 @@ done < "$work/modules"
 if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 && -n ${TOGAVSU_RELEASE_VERIFICATION_RESULT:-} ]]; then
   jq -n --arg tag "$tag" --arg revision "$tested_revision" \
     --arg archive "$(release_data sha256 "$work/core/$install_zip")" \
+    --arg skill "$(release_data sha256 "$work/core/togavsu-setup-skill.zip")" \
+    --arg modules "$(release_data sha256 "$work/core/modules.json")" \
     --slurpfile release "$work/release.json" --slurpfile digests "$work/core/digests.json" \
     '{release_tag: $tag, tested_revision: $revision, install_zip_sha256: $archive,
+      setup_skill_sha256: $skill, module_index_sha256: $modules,
       published_release: $release[0], verified_image_digests: ($digests[0].images | map({key: .name, value: .digest}) | from_entries)}' \
     > "$TOGAVSU_RELEASE_VERIFICATION_RESULT"
 fi

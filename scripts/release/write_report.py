@@ -188,7 +188,8 @@ def signed_release_artifacts(run):
     tag = run.get("release_tag")
     if (isinstance(proof, dict) and proof.get("release_tag") == tag
             and proof.get("tested_revision") == run["tested_revision"]
-            and re.fullmatch(r"[0-9a-f]{64}", str(proof.get("install_zip_sha256")))
+            and all(re.fullmatch(r"[0-9a-f]{64}", str(proof.get(field)))
+                    for field in ("install_zip_sha256", "setup_skill_sha256", "module_index_sha256"))
             and image_digests_match_shape(proof.get("verified_image_digests"))
             and published_for_tag(proof.get("published_release"), tag)):
         return proof
@@ -198,31 +199,24 @@ def signed_release_artifacts(run):
 def live_published_release_matches(artifacts):
     if artifacts is None:
         return False
-    tag = artifacts["release_tag"]
-    gh = os.environ.get("GH", "gh")
-    repo = "CharitonMedia/togavsu"
-    installer = f"togavsu-install-{tag}.zip"
     try:
-        release = json.loads(subprocess.check_output(
-            [gh, "release", "view", tag, "--repo", repo, "--json", "tagName,isDraft,publishedAt"], text=True,
-        ))
-        if release != artifacts["published_release"] or not published_for_tag(release, tag):
-            return False
-        with tempfile.TemporaryDirectory() as output:
+        with tempfile.TemporaryDirectory(prefix="togavsu-release-report-") as directory:
+            checkout = Path(directory, "checkout")
+            current = Path(directory, "verified-release.json")
             subprocess.run(
-                [gh, "release", "download", tag, "--repo", repo, "--pattern", installer,
-                 "--pattern", "digests.json", "--dir", output], check=True,
+                ["git", "clone", "--quiet", "--shared", "--no-checkout", "--", ROOT, str(checkout)], check=True,
             )
-            with Path(output, installer).open("rb") as f:
-                if hashlib.file_digest(f, "sha256").hexdigest() != artifacts["install_zip_sha256"]:
-                    return False
-            digests = json.loads(Path(output, "digests.json").read_text())
-            images = digests["images"]
-            return (digests["tag"] == tag and digests["revision"] == artifacts["tested_revision"]
-                    and len(images) == len(INSTALL_IMAGES)
-                    and {item["name"]: item["digest"] for item in images} == artifacts["verified_image_digests"]
-                    and all(item["ref"] == f"ghcr.io/charitonmedia/{item['name']}@{item['digest']}" for item in images))
-    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+            subprocess.run(
+                ["git", "checkout", "--quiet", "--detach", artifacts["tested_revision"]], cwd=checkout, check=True,
+            )
+            env = dict(os.environ, TOGAVSU_RELEASE_ACCEPTANCE="1", TOGAVSU_RELEASE_TAG=artifacts["release_tag"],
+                       TOGAVSU_RELEASE_VERIFICATION_RESULT=str(current))
+            env.pop("WORKDIR", None)
+            subprocess.run(
+                ["bash", str(checkout / "scripts/release/verify-release.sh")], cwd=checkout, env=env, check=True,
+            )
+            return json.loads(current.read_text()) == artifacts
+    except (OSError, ValueError, subprocess.CalledProcessError):
         return False
 
 

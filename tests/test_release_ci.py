@@ -433,6 +433,9 @@ class VerifyRelease(unittest.TestCase):
         self.assertFalse(proof["published_release"]["isDraft"])
         self.assertEqual(proof["verified_image_digests"], {name: ref.split("@")[1] for name, ref in self.core_refs.items()})
         self.assertRegex(proof["install_zip_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(proof["setup_skill_sha256"], hashlib.sha256(Path(self.setup_zip).read_bytes()).hexdigest())
+        modules_path = Path(self.assets, "CharitonMedia", "togavsu", "modules.json")
+        self.assertEqual(proof["module_index_sha256"], hashlib.sha256(modules_path.read_bytes()).hexdigest())
 
     def test_acceptance_rejects_dry_run_settings(self):
         self.tag()

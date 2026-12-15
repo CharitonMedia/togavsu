@@ -609,36 +609,35 @@ class ReleaseReport(unittest.TestCase):
 
 
 class PublishedArtifacts(unittest.TestCase):
-    def test_live_release_requires_publication_and_matching_installer_and_digest_record(self):
+    def test_live_release_reruns_the_tagged_signed_verifier_and_checks_its_artifacts(self):
         writer = _load_release_script("write_report")
-        tag, revision = "v1.0.0", "a" * 40
-        archive = b"synthetic installer"
-        publication = dict(tagName=tag, isDraft=False, publishedAt="2026-12-01T00:00:00Z")
-        images = dict.fromkeys(writer.INSTALL_IMAGES, "sha256:" + "b" * 64)
-        evidence = dict(
-            release_tag=tag, tested_revision=revision, published_release=publication,
-            install_zip_sha256=hashlib.sha256(archive).hexdigest(), verified_image_digests=images,
-        )
-        for defect in (None, "draft", "installer", "digests"):
+        evidence = dict(release_tag="v1.0.0", tested_revision="a" * 40, install_zip_sha256="b" * 64,
+                        setup_skill_sha256="c" * 64, module_index_sha256="d" * 64)
+        for defect in (None, "unpublished", "missing setup skill", "invalid module signature", "replaced installer", "replaced module index"):
             with self.subTest(defect=defect):
-                release = dict(publication, isDraft=defect == "draft")
+                def run(command, **kwargs):
+                    if command[0] != "bash":
+                        return subprocess.CompletedProcess(command, 0)
+                    checkout = kwargs["cwd"]
+                    self.assertEqual(command, ["bash", str(checkout / "scripts/release/verify-release.sh")])
+                    env = kwargs["env"]
+                    self.assertEqual(env["TOGAVSU_RELEASE_ACCEPTANCE"], "1")
+                    self.assertEqual(env["TOGAVSU_RELEASE_TAG"], "v1.0.0")
+                    self.assertNotIn("WORKDIR", env)
+                    if defect in ("unpublished", "missing setup skill", "invalid module signature"):
+                        raise subprocess.CalledProcessError(1, command)
+                    artifacts = dict(evidence)
+                    if defect == "replaced installer":
+                        artifacts["install_zip_sha256"] = "f" * 64
+                    if defect == "replaced module index":
+                        artifacts["module_index_sha256"] = "f" * 64
+                    Path(env["TOGAVSU_RELEASE_VERIFICATION_RESULT"]).write_text(json.dumps(artifacts))
+                    return subprocess.CompletedProcess(command, 0)
 
-                def download(command, **kwargs):
-                    output = Path(command[-1])
-                    (output / f"togavsu-install-{tag}.zip").write_bytes(
-                        b"replacement installer" if defect == "installer" else archive
-                    )
-                    (output / "digests.json").write_text(json.dumps({
-                        "tag": tag, "revision": "f" * 40 if defect == "digests" else revision, "images": [
-                            dict(name=name, digest=digest, ref=f"ghcr.io/charitonmedia/{name}@{digest}")
-                            for name, digest in images.items()
-                        ],
-                    }))
-
-                with patch.object(writer.subprocess, "check_output", return_value=json.dumps(release)), patch.object(
-                    writer.subprocess, "run", side_effect=download
-                ):
+                with patch.object(writer.subprocess, "run", side_effect=run) as execution:
                     self.assertEqual(writer.live_published_release_matches(evidence), defect is None)
+                    self.assertIn("--no-checkout", execution.call_args_list[0].args[0])
+                    self.assertEqual(execution.call_args_list[1].args[0][-2:], ["--detach", evidence["tested_revision"]])
 
 
 class FinalReleaseReport(unittest.TestCase):
@@ -718,6 +717,7 @@ class FinalReleaseReport(unittest.TestCase):
             res["checks"]["release-signature"].update(
                 release_tag=tag, verified_release={
                     "release_tag": tag, "tested_revision": self.REV, "install_zip_sha256": "a" * 64,
+                    "setup_skill_sha256": "f" * 64, "module_index_sha256": "e" * 64,
                     "verified_image_digests": dict.fromkeys(self.writer.INSTALL_IMAGES, "sha256:" + "b" * 64),
                     "published_release": {"tagName": tag, "isDraft": False, "publishedAt": "2026-12-01T00:00:00Z"},
                 },
