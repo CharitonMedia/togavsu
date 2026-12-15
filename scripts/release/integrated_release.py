@@ -15,11 +15,17 @@ def integrated_release(revision, checkout):
         if (pr["merged"] is not True or pr["base"]["ref"] != "main" or pr["base"]["repo"]["full_name"] != REPO
                 or not all(re.fullmatch(r"[0-9a-f]{40}", sha or "") for sha in (merged, revision, main))):
             return False
-        for ancestor, descendant in ((merged, revision), (revision, main)):
-            if subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, descendant], cwd=checkout,
-                              env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1"), capture_output=True).returncode:
-                return False
-        return True
+        git_env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")
+        if subprocess.run(["git", "merge-base", "--is-ancestor", merged, revision],
+                          cwd=checkout, env=git_env, capture_output=True).returncode:
+            return False
+        if subprocess.run(["git", "cat-file", "-e", f"{main}^{{commit}}"],
+                          cwd=checkout, env=git_env, capture_output=True).returncode == 0:
+            return subprocess.run(["git", "merge-base", "--is-ancestor", revision, main],
+                                  cwd=checkout, env=git_env, capture_output=True).returncode == 0
+        comparison = github_api(f"repos/{REPO}/compare/{revision}...{main}?per_page=1")
+        return (comparison["status"] in ("ahead", "identical")
+                and comparison["merge_base_commit"]["sha"] == revision)
     except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
         return False
 

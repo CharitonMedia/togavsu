@@ -128,9 +128,10 @@ expect_refusal '15 alpha modules' bash "$signer" "$tag" "$test_work/incomplete"
 
 # Generate workflow-shaped assets and GitHub-shaped source tarballs for all 15
 # unmodified reference packages. Patch tests compare every byte outside two lines.
-python3 - "$modules_dir" "$test_work" "$tag" <<'PY'
+python3 - "$modules_dir" "$test_work" "$tag" "$(git -C "$root" rev-parse HEAD)" <<'PY'
 import hashlib, json, pathlib, re, sys, tarfile, zipfile
 sources, work, tag = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+revision = sys.argv[4]
 ids = (work / 'ids').read_text().splitlines()
 registry, org = 'ghcr.io/charitonmedia', 'CharitonMedia'
 def image(name):
@@ -139,7 +140,7 @@ def image(name):
 def write(repo, tag, images, extra):
     directory = work / 'releases/assets' / repo / tag
     directory.mkdir(parents=True)
-    record = dict(tag=tag, revision='a' * 40, signed=False, transparency_log=False, images=images, **extra)
+    record = dict(tag=tag, revision=revision, signed=False, transparency_log=False, images=images, **extra)
     (directory / 'digests.json').write_text(json.dumps(record))
 write(org + '/togavsu', tag, [image('togavsu-core'), image('togavsu-supervisor'), image('togavsu-laya')], {})
 with zipfile.ZipFile(work / 'releases/assets' / org / 'togavsu' / tag / 'togavsu-setup-skill.zip', 'w') as archive:
@@ -404,7 +405,8 @@ expect_refusal 'is not a readable zip' env TOGAVSU_RELEASE_TAG="$tag" sh "$verif
 mv "$test_work/install.good.zip" "$install"
 echo "PASS install zip required, missing compose/mount/key, builds, outside-deploy and bad ZIP refusals"
 for name in togavsu-core togavsu-supervisor togavsu-laya; do
-  expect_refusal 'unsigned image:' env TOGAVSU_RELEASE_TAG="$tag" FAKE_FAIL_REF="$REGISTRY/$name:$tag" sh "$verifier"
+  ref=$(jq -r --arg name "$name" '.images[] | select(.name == $name) | .ref' "$core_digests")
+  expect_refusal 'unsigned image:' env TOGAVSU_RELEASE_TAG="$tag" FAKE_FAIL_REF="$ref" sh "$verifier"
 done
 expect_refusal 'supervisor image ships a different cosign.pub' env TOGAVSU_RELEASE_TAG="$tag" FAKE_SHIPPED_KEY="$MODULE_PUBLIC_KEY" sh "$verifier"
 first_ref=$(jq -r '.modules[0].image' "$index")

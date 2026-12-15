@@ -442,6 +442,8 @@ class DesktopEvidenceRecorder(SyntheticRepo):
     def test_records_verified_published_zip_without_building_on_the_tagged_host(self):
         recorder = _load_release_script("record_desktop_install")
         checkout = Path(self.repo)
+        compose_content = "synthetic compose with ${INSTALL_OVERRIDE:-default}"
+        (checkout / "compose.yaml").write_text(compose_content)
         public_key = checkout / "deploy/release/cosign.pub"
         public_key.parent.mkdir(parents=True)
         public_key.write_text("synthetic public key")
@@ -464,7 +466,6 @@ class DesktopEvidenceRecorder(SyntheticRepo):
         core_demo_label = "false"
         core_image_id = "sha256:published-core"
         running_core_id = core_image_id
-        compose_content = "synthetic compose with ${INSTALL_OVERRIDE:-default}"
 
         def write_installer(path, modified=False):
             with zipfile.ZipFile(path, "w") as zipped:
@@ -755,6 +756,12 @@ class PublishedArtifacts(unittest.TestCase):
                     integration, "github_api", side_effect=[dict(pr, merged=pr_merged), {"object": {"sha": release}}],
                 ):
                     self.assertIs(integration.integrated_release(revision, checkout), expected)
+            newer_main = "b" * 40
+            for status in ("ahead", "diverged"):
+                with self.subTest(status=status), patch.object(integration, "github_api", side_effect=[
+                    pr, {"object": {"sha": newer_main}}, {"status": status, "merge_base_commit": {"sha": release}},
+                ]):
+                    self.assertIs(integration.integrated_release(release, checkout), status == "ahead")
 
     def test_cosign_pin_rejects_a_successful_test_double(self):
         pin = _load_release_script("pinned_cosign")

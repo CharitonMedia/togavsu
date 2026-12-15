@@ -539,6 +539,35 @@ class VerifyRelease(unittest.TestCase):
              'shift 3; '
              'if [ -n "${TEST_PUBLIC_REVISION:-}" ]; then printf "%s\\t%s\\n" "$TEST_PUBLIC_REVISION" "$1"; exit; fi; '
              'exec "$REAL_GIT" ls-remote --exit-code "$TEST_TAG_REMOTE" "$@"; fi\nexec "$REAL_GIT" "$@"\n')
+        curl = Path(self.bin, "curl")
+        curl.write_text("""#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+from urllib.parse import urlsplit
+
+args = sys.argv[1:]
+assert args[0] == "--disable"
+url = urlsplit(args[-1])
+output = Path(args[args.index("--output") + 1]) if "--output" in args else None
+if url.netloc == "github.com":
+    if os.environ.get("TEST_PUBLIC_MODULE_FAILURE") == "package":
+        sys.exit(22)
+    assert "--header" not in args
+    owner, repo, _, _, _, package = url.path.strip("/").split("/")
+    output.write_bytes(Path(os.environ["TEST_ASSETS"], owner, repo, package).read_bytes())
+elif url.netloc == "ghcr.io" and url.path == "/token":
+    assert "--header" not in args
+    print(json.dumps({"token": "anonymous-fixture"}))
+elif url.netloc == "ghcr.io":
+    assert "Authorization: Bearer anonymous-fixture" in args
+    image = url.path.split("/")[3].removeprefix("togavsu-")
+    output.write_text(image if os.environ.get("TEST_PUBLIC_MODULE_FAILURE") != "manifest" else "mismatch")
+else:
+    sys.exit(22)
+""")
+        curl.chmod(0o755)
         self.log = os.path.join(self.tmp, "cosign.log")
         self.docker_log = os.path.join(self.tmp, "docker.log")
         self.revision = subprocess.check_output(GIT + ["-C", self.repo, "rev-parse", "HEAD"], text=True).strip()
@@ -818,6 +847,14 @@ class VerifyRelease(unittest.TestCase):
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 self.assertIn("standalone Compose asset does not match", proc.stderr)
                 self.assertEqual(self.cosign_calls(), [])
+
+    def test_certification_refuses_modules_without_public_immutable_assets(self):
+        self.tag()
+        for failure, message in (("package", "not publicly downloadable"), ("manifest", "public module manifest digest mismatch")):
+            with self.subTest(failure=failure):
+                proc = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TEST_PUBLIC_MODULE_FAILURE=failure)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(message, proc.stderr)
 
     def test_supervisor_shipping_a_different_key_fails(self):
         self.tag()

@@ -20,6 +20,7 @@
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 source "$(dirname -- "$0")/lib-release.sh"
+export GIT_NO_REPLACE_OBJECTS=1
 [[ $# == 0 ]] || release_fail "usage: TOGAVSU_RELEASE_TAG=<tag> verify-release.sh"
 tag=${TOGAVSU_RELEASE_TAG:-$(git -C "$release_root" describe --tags --exact-match HEAD 2>/dev/null || true)}
 if [[ -z $tag ]]; then
@@ -27,6 +28,9 @@ if [[ -z $tag ]]; then
   exit 3
 fi
 release_tag "$tag" || release_fail "not a release tag: $tag"
+if [[ ${TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK:-0} == 1 && -z ${LOCAL_RELEASES_DIR:-} ]]; then
+  release_fail "skill check may only be skipped for a local dry run"
+fi
 tested_revision=$(git -C "$release_root" rev-parse --verify HEAD) || release_fail "cannot identify tested revision"
 if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 || -z ${LOCAL_RELEASES_DIR:-} ]]; then
   tagged_revision=$(git -C "$release_root" rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) \
@@ -48,6 +52,7 @@ if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
     || release_fail "release acceptance requires the integrated release on public main"
   COSIGN_BIN=$(python3 -I "$release_root/scripts/release/pinned_cosign.py" "$COSIGN_BIN") \
     || release_fail "release acceptance requires the checksum-pinned Cosign binary"
+  release_require curl
 else
   [[ -s $RELEASE_PUBLIC_KEY ]] || release_fail "deploy/release/cosign.pub (the Togavsu release public key) is missing"
 fi
@@ -93,7 +98,6 @@ elif ! command -v "$TOGAVSU_MODULE_BIN" >/dev/null; then
 fi
 # Only the local dry run may omit the skill before its source PR is merged.
 if [[ ${TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK:-0} == 1 ]]; then
-  [[ -n ${LOCAL_RELEASES_DIR:-} ]] || release_fail "skill check may only be skipped for a local dry run"
   echo "SKIP setup skill check: local dry run has no skills/togavsu-setup tree"
 else
   release_download "$ORG/togavsu" "$tag" togavsu-setup-skill.zip "$work/core"
@@ -194,9 +198,32 @@ done < "$work/core/images"
 cmp -s "$work/shipped.pub" "$RELEASE_PUBLIC_KEY" || release_fail "the $tag supervisor image ships a different cosign.pub"
 release_download "$ORG/togavsu" "$tag" modules.json "$work/core"
 release_data index "$work/core/modules.json" "$tag" "$ORG" "$REGISTRY"
-jq -r '.modules[] | [.id,.repo,.tag,.version,.image,.digest,.package,.package_sha256] | @tsv' \
+jq -r '.modules[] | [.id,.repo,.tag,.version,.image,.digest,.package,.package_sha256,.package_url] | @tsv' \
   "$work/core/modules.json" > "$work/modules"
-while IFS=$'\t' read -r id repo module_tag version ref digest package sha; do
+verify_public_module() {
+  local ref=$1 digest=$2 url=$3 sha=$4 image scope token
+  image=${ref#ghcr.io/}
+  image=${image%@*}
+  scope=repository:$image:pull
+  curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 90 \
+    --output "$work/public-package" "$url" || release_fail "module package is not publicly downloadable: $url"
+  [[ $(release_data sha256 "$work/public-package") == "$sha" ]] \
+    || release_fail "public module package SHA-256 mismatch: $url"
+  token=$(curl --disable --fail --silent --show-error --proto '=https' --max-time 30 \
+    --get --data-urlencode service=ghcr.io --data-urlencode "scope=$scope" https://ghcr.io/token \
+    | jq -er '.token | strings | select(length > 0)') || release_fail "module image has no anonymous pull token: $ref"
+  curl --disable --fail --silent --show-error --proto '=https' --max-time 60 \
+    --header "Authorization: Bearer $token" \
+    --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+    --output "$work/public-manifest" "https://ghcr.io/v2/$image/manifests/$digest" \
+    || release_fail "module image is not publicly pullable: $ref"
+  [[ sha256:$(release_data sha256 "$work/public-manifest") == "$digest" ]] \
+    || release_fail "public module manifest digest mismatch: $ref"
+}
+while IFS=$'\t' read -r id repo module_tag version ref digest package sha package_url; do
+  if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+    verify_public_module "$ref" "$digest" "$package_url" "$sha"
+  fi
   release_verify_image "$ref"
   release_download "$repo" "$module_tag" "$package" "$work/$id"
   file=$work/$id/$package
