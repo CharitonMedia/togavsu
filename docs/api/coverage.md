@@ -89,6 +89,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | contact-channels | `GET` | `/api/v1/contact-tags/{tag_id}` | `getContactTag` | required:getContactTag | admin, attorney, staff | contacts:read |
 | contact-channels | `PATCH` | `/api/v1/contact-tags/{tag_id}` | `updateContactTag` | required:updateContactTag | admin, attorney, staff | contacts:write |
 | contact-channels, bulk | `POST` | `/api/v1/contact-tags:bulk` | `bulkContactTag` | required:bulkContactTag | admin, attorney, staff | contacts:write |
+| contacts | `POST` | `/api/v1/contacts/capture` | `captureContact` | required:captureContact | admin, attorney, staff | contacts:read, contacts:write |
 | contacts, contact-channels | `GET` | `/api/v1/contacts/lookup-phone` | `lookupContactPhone` | required:lookupContactPhone | admin, attorney, staff | contacts:read |
 | contacts, merge | `POST` | `/api/v1/contacts/{contact_id}/merge` | `mergeContact` | required:mergeContact | admin, attorney | contacts:write |
 | matters, matter-glance, include-extensions | `GET` | `/api/v1/matters` | `listMatter` | required:listMatter | admin, attorney, staff, client | matters:read |
@@ -288,6 +289,11 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | calendar | `PATCH` | `/api/v1/calendar-events/{calendar_event_id}` | `updateCalendarEvent` | required:updateCalendarEvent | admin, attorney, staff | calendar:write |
 | calendar | `DELETE` | `/api/v1/calendar-events/{calendar_event_id}` | `deleteCalendarEvent` | required:deleteCalendarEvent | admin, attorney, staff | calendar:write |
 | calendar, bulk | `POST` | `/api/v1/calendar-events:bulk` | `bulkCalendarEvent` | required:bulkCalendarEvent | admin, attorney, staff | calendar:write |
+| calendar | `GET` | `/api/v1/calendar/court-proposals` | `listCourtCalendarProposal` | required:listCourtCalendarProposal | admin, attorney, staff | calendar:read |
+| calendar | `POST` | `/api/v1/calendar/court-proposals/{proposal_id}/accept` | `acceptCourtCalendarProposal` | required:acceptCourtCalendarProposal | admin, attorney, staff | calendar:write, deadlines:write |
+| calendar | `POST` | `/api/v1/calendar/court-proposals/{proposal_id}/decline` | `declineCourtCalendarProposal` | required:declineCourtCalendarProposal | admin, attorney, staff | calendar:write |
+| calendar | `POST` | `/api/v1/calendar/court-proposals/{proposal_id}/defer` | `deferCourtCalendarProposal` | required:deferCourtCalendarProposal | admin, attorney, staff | calendar:write |
+| calendar | `POST` | `/api/v1/calendar/court-proposals:bulk` | `bulkCourtCalendarProposal` | required:bulkCourtCalendarProposal | admin, attorney, staff | calendar:write, deadlines:write |
 | deadlines | `GET` | `/api/v1/deadlines` | `listDeadline` | required:listDeadline | admin, attorney, staff | deadlines:read |
 | deadlines | `POST` | `/api/v1/deadlines` | `createDeadline` | required:createDeadline | admin, attorney, staff | deadlines:write |
 | deadlines | `GET` | `/api/v1/deadlines/{deadline_id}` | `getDeadline` | required:getDeadline | admin, attorney, staff | deadlines:read |
@@ -562,4 +568,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 556.
+Operations: 562.

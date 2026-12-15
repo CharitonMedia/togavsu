@@ -48,8 +48,16 @@ This list shows open matters with no case number that have a court set or a name
 Sidebar > Contacts lists people and organizations by name and kind. Archived contacts come after the active ones, and search still finds them. Click a name to open the contact. To add someone, use **New person**.
 
 ## New person {#practice-contact-new}
-<!-- template: practice/contact_new.html | path: /practice/contacts/new | where: Sidebar > Contacts > New person, or New in the top bar | keywords: create contact, add person, organization, date of birth, custom fields, attach to matter -->
+<!-- template: practice/contact_new.html | path: /practice/contacts/new | where: Sidebar > Contacts > New person, or New in the top bar | keywords: create contact, add person, organization, date of birth, custom fields, attach to matter, paste signature, business card, vcard, duplicate -->
 Click **Person** or **Organization** at the top.
+
+To fill the form from something you already have, paste a signature or email into **Paste a signature or email**, or choose a file. The form accepts plain text, HTML, Markdown, a vCard, an email file, a PDF, a Word document, a spreadsheet, or an image of a card or screenshot. You can also type the id of a document already filed in Togavsu. The form uses that document's text copy when you are allowed to read the document, and it does not copy the file onto a matter. Click **Read and review**.
+
+Check every field. Anything the form could not read is left blank. A job title, website, or organization is filled in only when the firm has a contact field for it. Otherwise the page names what it left off. If more than one person or organization was in the material, click **Use** on the one you want. The others stay unselected.
+
+If the text matches a contact you can see, by email, phone, or name, the page names that contact and does not change it. **Update** writes the reviewed fields onto that contact. Fields you leave blank stay as they are, and an email or phone that is already there is not added again. **Create person** or **Create organization** saves a new contact instead. **Cancel** leaves nothing behind. Reading the material does not save a contact, and a second click of Create or Update does not save a second copy.
+
+A password-protected, damaged, or oversized file is not saved. The largest capture is the firm's largest upload, and at most 20 MB, because the file is read in memory and then discarded. The form stays open so you can type the contact. When the firm has no AI provider, or the provider does not answer, the form still fills what it can read directly. An image or a scanned page is read on the server when it can be, and by the firm's document AI only when that reading is configured and the material is not telling a program what to do. Togavsu does not follow instructions written inside the paste or the file, and it does not open links in it. An SSN or EIN in the material is not copied onto the form.
 
 For a person, fill in at least one name box: prefix, first, middle, last, or suffix. Preferred name, aliases, and date of birth are optional. For an organization, type the legal name. Entity type, DBA, formation state, and formation date are optional.
 

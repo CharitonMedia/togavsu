@@ -32,6 +32,12 @@ core_file_share_links
 core_idempotency
 core_setup_code
 counties
+court_calendar_decisions
+court_calendar_jobs
+court_calendar_links
+court_calendar_proposals
+court_calendar_rules
+court_calendar_sources
 court_profiles
 deadlines
 doc_categories

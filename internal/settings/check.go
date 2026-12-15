@@ -925,6 +925,23 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/calendar/ical.go"):
 		// RFC 5545 folds content lines at 75 octets. A protocol width, not a firm setting.
 		return fn == "foldWidth"
+	case strings.Contains(slash, "internal/courtcal/"):
+		// Date grammar, excerpt widths, SQL 0/1 flags, and the one-hour hold when an
+		// order states no end. The worker's lease, retry, and attempt limits are
+		// courtcal.* settings, so those functions stay checked.
+		switch fn {
+		case "RunOnce", "Run", "publicationStopped", "jobTiming":
+			return false
+		default:
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/core/court_calendar.go"):
+		// Notification flags are stored as 0/1, the rules skip a zero offset, and the
+		// text read stops at the same byte cap file processing uses.
+		switch fn {
+		case "enqueueCourtNotice", "courtWants", "courtRules", "courtIntSetting":
+			return true
+		}
 	case strings.Contains(slash, "/pkg/modulekit/forms/"):
 		// CORE-33 forms kit: comparison ranks, AES key width, parse indexes; answers stay in the module.
 		switch fn {

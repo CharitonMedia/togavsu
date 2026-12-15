@@ -120,6 +120,22 @@ type Deps struct {
 	// Worker names this process's leases.
 	Worker string
 	Now    func() time.Time
+	// OnPublished runs inside the publish transaction after the result row is written.
+	// VersionID and RenditionID are the version and Markdown copy this publication
+	// committed, not a later current version. A nil hook changes nothing. The hook
+	// enqueues work; it does not extract, so an extraction failure cannot roll back
+	// publication. An enqueue error does, and Doc Tender retries the job.
+	OnPublished func(ctx context.Context, pub Published) error
+}
+
+// Published is one committed Doc Tender result.
+type Published struct {
+	FileID      domain.ID
+	VersionID   domain.ID
+	RenditionID domain.ID
+	MatterID    domain.ID
+	// Category is Doc Tender's classification for this publication, such as court_notice.
+	Category string
 }
 
 // Service is Doc Tender.
@@ -348,10 +364,11 @@ func (s *Service) logCall(ctx context.Context, task string, resp Response, fallb
 		return err
 	}
 	cost := prices.costCents(resp.Model, resp.PromptTokens, resp.CompletionTokens)
+	userID, moduleID := aiLogActor(ctx)
 	_, err = s.d.Pool.ExecContext(ctx, db.Rebind(`INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens,
-cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,'',?,?)`, s.d.Dialect),
+cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.d.Dialect),
 		id, at, at, string(s.d.System.UserID), task, resp.Provider, resp.Model, resp.PromptTokens, resp.CompletionTokens,
-		cost, fell, fallback.Provider, fallback.Model, nullID(matterID), nullID(fileID))
+		cost, fell, fallback.Provider, fallback.Model, userID, moduleID, nullID(matterID), nullID(fileID))
 	if err != nil {
 		return err
 	}
@@ -360,3 +377,17 @@ cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, ma
 
 // CallLog returns the function a Router logs through.
 func (s *Service) CallLog() CallLog { return s.logCall }
+
+// aiLogActor is the user and module on this request, for the AI call log.
+// A call with no actor keeps the previous empty values.
+func aiLogActor(ctx context.Context) (any, string) {
+	p, ok := domain.AIActor(ctx)
+	if !ok {
+		return nil, ""
+	}
+	var user any
+	if !p.UserID.IsZero() {
+		user = string(p.UserID)
+	}
+	return user, p.ModuleID
+}
