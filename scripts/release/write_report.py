@@ -200,7 +200,7 @@ def windows_desktop_full_run(run):
             and "Docker Desktop" in str(host.get("local_docker_engine", "")))
 
 
-def verified_review_artifact(directory, entry):
+def verified_review_artifact(directory, entry, heading, debt_count):
     if not isinstance(entry, dict) or entry.get("review") != "pass":
         return None
     name, expected = entry.get("report"), entry.get("sha256")
@@ -213,9 +213,15 @@ def verified_review_artifact(directory, entry):
         path = (directory / relative).resolve()
         if not path.is_relative_to(directory) or not path.is_file() or path.stat().st_size == 0:
             return None
-        with path.open("rb") as f:
-            return path if hashlib.file_digest(f, "sha256").hexdigest() == expected else None
-    except (OSError, RuntimeError):
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            return None
+        lines = data.decode("utf-8").strip().splitlines()
+        if lines[:3] != [heading, f"Debt ledger entries: {debt_count}", "Review: pass"]:
+            return None
+        body = "\n".join(lines[3:]).strip()
+        return hashlib.sha256(body.encode()).hexdigest() if body else None
+    except (OSError, RuntimeError, UnicodeError):
         return None
 
 
@@ -236,7 +242,9 @@ def simplification_audit_passed(phase_dir, tag, revision, check):
             or count is None or type(audit.get("debt_count")) is not int or audit["debt_count"] != count):
         return False
     directory = Path(phase_dir).resolve()
-    whole_review = verified_review_artifact(directory, audit.get("whole_repository_review"))
+    whole_review = verified_review_artifact(
+        directory, audit.get("whole_repository_review"), "# Whole-repository simplification audit", count,
+    )
     phases = audit.get("phases")
     if not whole_review or not isinstance(phases, list) or len(phases) != 7:
         return False
@@ -245,7 +253,9 @@ def simplification_audit_passed(phase_dir, tag, revision, check):
         if (not isinstance(item, dict) or type(item.get("phase")) is not int
                 or type(item.get("debt_count")) is not int or item["debt_count"] < 0):
             return False
-        artifact = verified_review_artifact(directory, item)
+        artifact = verified_review_artifact(
+            directory, item, f"# Phase {item['phase']} simplification review", item["debt_count"],
+        )
         if not artifact or artifact in artifacts:
             return False
         artifacts.add(artifact)
@@ -293,6 +303,36 @@ def mark_criterion_pending(report, criterion, reason):
         report["status"] = "pending"
 
 
+def validate_certification_run(run, phase, mapped):
+    if not isinstance(run, dict):
+        raise ValueError(f"{phase} must contain an acceptance result object")
+    if run.get("working_tree_dirty") is not False:
+        raise ValueError(f"{phase} did not record a clean working tree")
+    if not re.fullmatch(r"[0-9a-f]{40}", str(run.get("tested_revision"))):
+        raise ValueError(f"{phase} did not record a tested revision")
+    if run.get("status") not in ("pass", "pending"):
+        raise ValueError(f"{phase} did not record its acceptance status")
+    for field in ("criteria", "checks", "release_gates"):
+        if not isinstance(run.get(field), dict):
+            raise ValueError(f"{phase} has an invalid {field} result")
+    for field in ("passed_acceptance_ids", "pending_acceptance_ids"):
+        ids = run.get(field)
+        if not isinstance(ids, list) or any(not isinstance(cid, str) or cid not in mapped for cid in ids):
+            raise ValueError(f"{phase} has an invalid {field} result")
+    partition = run["passed_acceptance_ids"] + run["pending_acceptance_ids"]
+    if sorted(partition) != sorted(mapped):
+        raise ValueError(f"{phase} does not partition its mapped criteria")
+    for cid, decision in run["criteria"].items():
+        if not isinstance(decision, dict) or not isinstance(decision.get("reasons"), list):
+            raise ValueError(f"{phase} has an invalid result for {cid}")
+    for cid, check in run["checks"].items():
+        if (not isinstance(check, dict) or not isinstance(check.get("command"), str)
+                or check.get("status") not in ("pass", "fail", "not_run")
+                or (type(check.get("exit_code")) is not int
+                    and (check.get("status") != "not_run" or check.get("exit_code") is not None))):
+            raise ValueError(f"{phase} has an invalid result for {cid}")
+
+
 def build(task, phase_dir):
     assigned = task["acceptance_ids"]
     full = bool(task.get("full_acceptance"))
@@ -300,6 +340,8 @@ def build(task, phase_dir):
     for phase, mapped in task.get("phase_acceptance", {}).items():
         with open(os.path.join(phase_dir, phase + ".json")) as f:
             res = json.load(f)
+        if task["id"] == "release-certification":
+            validate_certification_run(res, phase, mapped)
         with open(os.path.join(phase_dir, phase + ".exit")) as f:
             code = int(f.read().strip())
         whole_run = full and sorted(mapped) == sorted(assigned)
@@ -434,7 +476,10 @@ def main(argv):
     out = os.path.join(ROOT, task.get("report_path", "docs/build/reports/" + task["id"] + ".json"))
     try:
         report = build(task, argv[1])
-    except (OSError, ValueError, TypeError, KeyError, SystemExit, subprocess.SubprocessError) as error:
+        if "--extra" in argv:
+            with open(argv[argv.index("--extra") + 1]) as f:
+                report = add_extra(report, json.load(f))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, SystemExit, subprocess.SubprocessError) as error:
         if task["id"] != "release-certification":
             raise
         reason = str(error)
@@ -446,9 +491,6 @@ def main(argv):
         }
         write_json_report(out, report)
         raise SystemExit("certification evidence is incomplete: " + reason) from error
-    if "--extra" in argv:
-        with open(argv[argv.index("--extra") + 1]) as f:
-            report = add_extra(report, json.load(f))
     write_json_report(out, report)
     print("wrote %s: status %s, %d passed, %d pending" % (
         os.path.relpath(out, ROOT), report["status"], len(report["passed_acceptance_ids"]),

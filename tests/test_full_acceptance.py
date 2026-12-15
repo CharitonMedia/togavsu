@@ -623,11 +623,17 @@ class FinalReleaseReport(unittest.TestCase):
             return {"report": name, "review": "pass",
                     "sha256": hashlib.sha256(Path(self.dir, name).read_bytes()).hexdigest()}
 
-        names = ["release-audit.md", *(f"phase-{phase}.md" for phase in phases)]
-        for name in names:
-            Path(self.dir, name).write_text(f"Completed simplification review for {name}. Debt count: 2.\n")
+        Path(self.dir, "release-audit.md").write_text(
+            f"# Whole-repository simplification audit\nDebt ledger entries: {count}\nReview: pass\n\n"
+            "Completed the repository audit.\n"
+        )
+        for phase in phases:
+            Path(self.dir, f"phase-{phase}.md").write_text(
+                f"# Phase {phase} simplification review\nDebt ledger entries: 2\nReview: pass\n\n"
+                f"Completed the review for phase {phase}.\n"
+            )
         audit = {"release_tag": tag, "tested_revision": self.REV, "debt_count": count,
-                 "whole_repository_review": review(names[0]),
+                 "whole_repository_review": review("release-audit.md"),
                  "phases": [dict(review(f"phase-{phase}.md"), phase=phase, debt_count=2) for phase in phases]}
         Path(self.dir, "simplification-audit.json").write_text(json.dumps(audit), encoding="utf-8")
 
@@ -819,6 +825,25 @@ class FinalReleaseReport(unittest.TestCase):
                 self.assertEqual(report["status"], "pending")
                 self.assertEqual(report["pending_acceptance_ids"], ["AC-034"])
 
+    def test_phase_review_must_cover_its_own_phase_and_debt_count(self):
+        for replacement in ("copied file", "copied body", "wrong debt"):
+            with self.subTest(replacement=replacement):
+                self.write_all()
+                first = Path(self.dir, "phase-1.md").read_text()
+                second = Path(self.dir, "phase-2.md")
+                if replacement == "copied file":
+                    second.write_text(first)
+                elif replacement == "copied body":
+                    second.write_text(first.replace("# Phase 1", "# Phase 2"))
+                else:
+                    second.write_text(second.read_text().replace("Debt ledger entries: 2", "Debt ledger entries: 5"))
+                index = Path(self.dir, "simplification-audit.json")
+                audit = json.loads(index.read_text())
+                audit["phases"][1]["sha256"] = hashlib.sha256(second.read_bytes()).hexdigest()
+                index.write_text(json.dumps(audit))
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertEqual(report["pending_acceptance_ids"], ["AC-034"])
+
     def test_untagged_full_run_cannot_certify_a_release(self):
         self.write_all(**{"full-acceptance": {"tag": None}})
         r = self.writer.build(self.TASK, self.dir)
@@ -926,6 +951,24 @@ class FinalReleaseReport(unittest.TestCase):
                 self.assertEqual(report["status"], "pending")
                 self.assertIn(filename, report["evidence_error"])
                 self.assertEqual(report["passed_acceptance_ids"], [])
+
+    def test_malformed_phase_data_cannot_keep_a_passing_certification_report(self):
+        task = dict(self.TASK, report_path="certification.json")
+        output = Path(self.repo, task["report_path"])
+        for field, value in (("working_tree_dirty", None), ("working_tree_dirty", 0),
+                             ("criteria", {"AC-041": None}), ("checks", {"release-signature": None})):
+            with self.subTest(field=field, value=value):
+                self.write_all()
+                output.write_text('{"status":"pass"}')
+                path = Path(self.dir, "full-acceptance.json")
+                run = json.loads(path.read_text())
+                run[field] = value
+                path.write_text(json.dumps(run))
+                with patch.object(self.writer, "assignment", return_value=task), self.assertRaisesRegex(
+                    SystemExit, "certification evidence is incomplete",
+                ):
+                    self.writer.main(["write_report.py", self.dir, "--task", "release-certification"])
+                self.assertEqual(json.loads(output.read_text())["status"], "pending")
 
     def test_extra_cannot_replace_computed_evidence(self):
         self.write_all(**{"full-acceptance": {"gates": {"signed-release": "pending"}}})
