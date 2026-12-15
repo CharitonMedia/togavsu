@@ -50,12 +50,15 @@ else
     wget -q -O "$file" "http://$host/togavsu-local-root.crt" || fail "Could not download http://$host/togavsu-local-root.crt"
   fi
 fi
+# One plain PEM certificate block and nothing else that openssl could read, such as
+# a TRUSTED CERTIFICATE block.
 [ "$(grep -c -e '-----BEGIN' "$file")" = 1 ] \
+  && [ "$(tr -d '\r' < "$file" | grep -c -x -e '-----BEGIN CERTIFICATE-----')" = 1 ] \
   || fail "What came back is not exactly one certificate. Togavsu may be using a public certificate, which needs no trust step. Nothing was trusted."
 # Re-encode the one certificate and trust only that, never the file as it came:
 # update-ca-certificates copies the whole file, including anything else in it.
 checked=$work/checked.crt
-openssl x509 -in "$file" -out "$checked" 2>/dev/null \
+openssl x509 -inform PEM -in "$file" -out "$checked" 2>/dev/null \
   || fail "What came back is not a certificate. Togavsu may be using a public certificate, which needs no trust step."
 file=$checked
 subject=$(openssl x509 -in "$file" -noout -subject -nameopt RFC2253)
@@ -89,7 +92,8 @@ else
   # current folder, which someone else could have planted a link at.
   # Once the file is in place, open the folder for reading so the staff member's
   # browser, which doesn't run as root, can import it. Only root can change either.
-  keep=$(mktemp -d "${TMPDIR:-/tmp}/togavsu-trust.XXXXXX") && cp "$file" "$keep/$name" \
+  # /tmp, not $TMPDIR: every user can reach /tmp, and root's TMPDIR may not be.
+  keep=$(mktemp -d /tmp/togavsu-trust.XXXXXX) && cp "$file" "$keep/$name" \
     && chmod 0644 "$keep/$name" && chmod 0755 "$keep" \
     || fail "This computer has neither update-ca-certificates nor update-ca-trust, and the checked certificate could not be saved. Nothing was trusted."
   fail "This computer has neither update-ca-certificates nor update-ca-trust. The checked certificate is saved as $keep/$name, with SHA-256 fingerprint $fingerprint. Add that file to this computer's certificate list by hand; don't download it again."
