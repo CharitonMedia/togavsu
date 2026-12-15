@@ -1,6 +1,6 @@
 #!/bin/sh
-# Trusts this Togavsu install's local certificate on a Linux computer, so the browser
-# stops warning. Only needed when Togavsu runs on localhost, an IP address or a private
+# Trusts this Togavsu install's local certificate on a Mac or a Linux computer, so the
+# browser stops warning. Only needed when Togavsu runs on localhost, an IP address or a private
 # name such as "desk" or "togavsu.lan", or when .env sets TOGAVSU_TLS=internal. A public
 # domain otherwise gets a public certificate and needs none of this.
 #
@@ -15,9 +15,11 @@
 # network could tamper with, so it trusts nothing until the fingerprint matches. Run
 # without the fingerprint, it only prints what it downloaded.
 #
-# This adds the certificate to the system's list (Debian, Ubuntu, Fedora, RHEL and the
-# like). Chrome and Firefox on Linux can keep a list of their own; see the help topic
-# trust-local-certificate if they still warn.
+# This adds the certificate to the system's list: the System keychain on a Mac, or the
+# system certificates on Debian, Ubuntu, Fedora, RHEL and the like. On a Mac, macOS can
+# ask for an administrator password in a window; allow it. Firefox, and Chrome on Linux,
+# can keep a list of their own; see the help topic trust-local-certificate if they
+# still warn.
 set -eu
 fail() { echo "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || fail "Run this as root (sudo). Trusting a certificate for every user on this computer needs it."
@@ -52,14 +54,17 @@ else
   # 30 seconds, and keep at most 64 KB plus one byte, so an oversized answer is
   # refused instead of filling the disk.
   url="http://$host/togavsu-local-root.crt"
-  { if command -v curl >/dev/null 2>&1; then
-      curl -fs --max-time 30 "$url" || echo failed > "$work/download-failed"
-    else
-      # wget's -T limits each wait, not the whole download; timeout limits that.
-      limit=; command -v timeout >/dev/null 2>&1 && limit="timeout 30"
-      $limit wget -q -T 30 -O - "$url" || echo failed > "$work/download-failed"
-    fi; } | head -c 65537 > "$file"
-  [ "$(wc -c < "$file")" -le 65536 ] || fail "What came back from $url is far too big for a certificate. Nothing was trusted."
+  # wget's -T limits each wait, not the whole download, so wget needs timeout too.
+  if command -v curl >/dev/null 2>&1; then
+    get() { curl -fs --max-time 30 "$url"; }
+  elif command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+    get() { timeout 30 wget -q -T 30 -O - "$url"; }
+  else
+    fail "This needs curl, or wget and timeout, to download the certificate. Install curl and run this again."
+  fi
+  { get || echo failed > "$work/download-failed"; } | head -c 65537 > "$file"
+  # macOS's wc pads the count with spaces.
+  [ "$(wc -c < "$file" | tr -d ' ')" -le 65536 ] || fail "What came back from $url is far too big for a certificate. Nothing was trusted."
   [ ! -e "$work/download-failed" ] || fail "Could not download $url"
 fi
 # One plain PEM certificate block and nothing else that openssl could read, such as
@@ -73,13 +78,14 @@ checked=$work/checked.crt
 openssl x509 -inform PEM -in "$file" -out "$checked" 2>/dev/null \
   || fail "What came back is not a certificate. Togavsu may be using a public certificate, which needs no trust step."
 file=$checked
-subject=$(openssl x509 -in "$file" -noout -subject -nameopt RFC2253)
-issuer=$(openssl x509 -in "$file" -noout -issuer -nameopt RFC2253)
+# macOS's LibreSSL can put a space after "subject="; drop the label either way.
+subject=$(openssl x509 -in "$file" -noout -subject -nameopt RFC2253 | sed 's/^subject= *//')
+issuer=$(openssl x509 -in "$file" -noout -issuer -nameopt RFC2253 | sed 's/^issuer= *//')
 case "$subject" in
-  "subject=CN=Caddy Local Authority"*) ;;
+  "CN=Caddy Local Authority"*) ;;
   *) fail "That is not a Togavsu local root certificate: $subject" ;;
 esac
-[ "${subject#subject=}" = "${issuer#issuer=}" ] || fail "That is not a root certificate: $subject"
+[ "$subject" = "$issuer" ] || fail "That is not a root certificate: $subject"
 fingerprint=$(openssl x509 -in "$file" -noout -fingerprint -sha256 | sed 's/^.*=//')
 thumbprint=$(openssl x509 -in "$file" -noout -fingerprint -sha1 | sed -e 's/^.*=//' -e 's/://g')
 until=$(openssl x509 -in "$file" -noout -enddate | sed 's/^notAfter=//')
@@ -87,13 +93,17 @@ until=$(openssl x509 -in "$file" -noout -enddate | sed 's/^notAfter=//')
 name=togavsu-local-root-$(printf '%s' "$fingerprint" | tr -d ':' | cut -c1-16 | tr 'A-F' 'a-f').crt
 if [ $# -gt 0 ]; then
   if [ -z "$expected" ]; then
-    echo "Downloaded: ${subject#subject=}, SHA-256 fingerprint $fingerprint"
+    echo "Downloaded: $subject, SHA-256 fingerprint $fingerprint"
     fail "Nothing trusted yet. Run this again with the fingerprint printed on the computer that runs Togavsu: sudo sh $0 $1 <fingerprint>"
   fi
   [ "$(printf '%s' "$fingerprint" | tr -d ':')" = "$expected" ] \
     || fail "The certificate from $host has fingerprint $fingerprint, not the one you gave. Nothing was trusted. Check the address and the fingerprint."
 fi
-if [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
+if [ "$(uname -s)" = Darwin ]; then
+  # -d: the admin trust settings, for every user on this Mac.
+  security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$file" \
+    || fail "macOS didn't add the certificate. If it asked for a password in a window, run this again and allow it. Nothing was trusted."
+elif [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
   install -m 0644 "$file" /usr/local/share/ca-certificates/$name
   update-ca-certificates >/dev/null
 elif [ -d /etc/pki/ca-trust/source/anchors ] && command -v update-ca-trust >/dev/null 2>&1; then
@@ -112,6 +122,6 @@ else
   fail "This computer has neither update-ca-certificates nor update-ca-trust. The checked certificate is saved as $keep/$name, with SHA-256 fingerprint $fingerprint and SHA-1 thumbprint (shown by the Windows certificate window) $thumbprint. Add that file to this computer's certificate list by hand; don't download it again."
 fi
 echo "This computer now trusts the Togavsu certificate. Close and reopen the browser."
-echo "Certificate: ${subject#subject=}, good until $until"
+echo "Certificate: $subject, good until $until"
 echo "SHA-256 fingerprint: $fingerprint"
 echo "SHA-1 thumbprint (shown by the Windows certificate window): $thumbprint"

@@ -80,25 +80,32 @@ try {
         $limit = 65536
         $buffer = New-Object byte[] ($limit + 1)
         $total = 0
-        $clock = [Diagnostics.Stopwatch]::StartNew()
+        # One deadline for the whole download: every wait gets only the time left.
+        $deadline = [DateTime]::UtcNow.AddSeconds(30)
+        $late = 'it took more than 30 seconds'
         try {
             $request = [Net.HttpWebRequest]::Create($url)
-            $request.Timeout = 30000
-            $request.ReadWriteTimeout = 30000
-            $response = $request.GetResponse()
+            $pending = $request.GetResponseAsync()
+            $left = [int][Math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+            if (-not $pending.Wait($left)) { $request.Abort(); throw $late }
+            $response = $pending.Result
             try {
                 $stream = $response.GetResponseStream()
                 while ($total -le $limit) {
-                    if ($clock.Elapsed.TotalSeconds -gt 30) { throw 'it took more than 30 seconds' }
-                    $read = $stream.Read($buffer, $total, $buffer.Length - $total)
-                    if ($read -le 0) { break }
-                    $total += $read
+                    $reading = $stream.ReadAsync($buffer, $total, $buffer.Length - $total)
+                    $left = [int][Math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+                    if (-not $reading.Wait($left)) { $request.Abort(); throw $late }
+                    if ($reading.Result -le 0) { break }
+                    $total += $reading.Result
                 }
             } finally {
                 $response.Close()
             }
+            if ([DateTime]::UtcNow -gt $deadline) { throw $late }
         } catch {
-            Stop-WithMessage ("Could not download the certificate from $url : " + $_.Exception.Message)
+            $reason = $_.Exception
+            while ($reason.InnerException) { $reason = $reason.InnerException }
+            Stop-WithMessage ("Could not download the certificate from $url : " + $reason.Message)
         }
         if ($total -gt $limit) {
             Stop-WithMessage ("What came back from $url is far too big for a certificate. Nothing was trusted.")
