@@ -295,13 +295,6 @@ func sanitizeNote(body string, source domain.ActorSource) string {
 	return strings.TrimSpace(b.String())
 }
 
-// sortNotes is a stable sort, like the quadratic insertion sort it replaced.
-func sortNotes(rows []domain.Note) {
-	sort.SliceStable(rows, func(i, j int) bool { return noteLess(rows[i], rows[j]) })
-}
-
-func noteLess(a, b domain.Note) bool { return noteOrder(&a, &b) }
-
 // noteOrder is pinned first, newest first, then id, so notes created together keep one
 // order from page to page.
 func noteOrder(a, b *domain.Note) bool {

@@ -578,6 +578,17 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 		if applied.File.Name != "" {
 			summary = "Doc Tender published " + applied.File.Name
 		}
+		if s.d.OnPublished != nil {
+			matter := j.MatterID
+			if matter.IsZero() {
+				matter = match.Keep
+			}
+			if err := s.d.OnPublished(ctx, Published{
+				FileID: w.file.ID, VersionID: w.version.ID, RenditionID: rendition.ID, MatterID: matter, Category: resultCat,
+			}); err != nil {
+				return err
+			}
+		}
 		return s.appendEvent(ctx, "doc_tender.published", "file", w.file.ID, j.MatterID, summary)
 	})
 	if err != nil {
@@ -660,16 +671,4 @@ func (s *Service) safePlan(ctx context.Context, w *work) (specs []unitSpec, pre 
 		}
 	}()
 	return s.plan(ctx, w)
-}
-
-// withField copies an item's best answer and adds one field to it; an empty key adds none.
-func withField(best map[string]any, key string, value any) map[string]any {
-	out := make(map[string]any, len(best))
-	for k, v := range best {
-		out[k] = v
-	}
-	if key != "" {
-		out[key] = value
-	}
-	return out
 }

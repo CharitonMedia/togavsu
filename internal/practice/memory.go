@@ -3,6 +3,8 @@ package practice
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -166,14 +168,15 @@ func (m *Memory) Contact(_ context.Context, id domain.ID) (domain.Contact, error
 	return row, nil
 }
 
+// allValues preserves a non-nil empty slice for lists serialized as JSON arrays.
+func allValues[T any](rows map[domain.ID]T) []T {
+	return slices.AppendSeq(make([]T, 0, len(rows)), maps.Values(rows))
+}
+
 func (m *Memory) Contacts() []domain.Contact {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]domain.Contact, 0, len(m.contacts))
-	for _, row := range m.contacts {
-		out = append(out, row)
-	}
-	return out
+	return allValues(m.contacts)
 }
 
 func (m *Memory) InsertAddress(ctx context.Context, row domain.ContactAddress) error {
@@ -207,13 +210,7 @@ func (m *Memory) Addresses(contact domain.ID) []domain.ContactAddress {
 	if !contact.IsZero() {
 		return pick(m.addresses, m.children().addresses[contact])
 	}
-	var out []domain.ContactAddress
-	for _, row := range m.addresses {
-		if contact.IsZero() || row.ContactID == contact {
-			out = append(out, row)
-		}
-	}
-	return out
+	return slices.Collect(maps.Values(m.addresses))
 }
 
 func (m *Memory) InsertEmail(ctx context.Context, row domain.ContactEmail) error {
@@ -247,13 +244,7 @@ func (m *Memory) Emails(contact domain.ID) []domain.ContactEmail {
 	if !contact.IsZero() {
 		return pick(m.emails, m.children().emails[contact])
 	}
-	var out []domain.ContactEmail
-	for _, row := range m.emails {
-		if contact.IsZero() || row.ContactID == contact {
-			out = append(out, row)
-		}
-	}
-	return out
+	return slices.Collect(maps.Values(m.emails))
 }
 
 func (m *Memory) InsertPhone(ctx context.Context, row domain.ContactPhone) error {
@@ -297,13 +288,7 @@ func (m *Memory) Phones(contact domain.ID) []domain.ContactPhone {
 	if !contact.IsZero() {
 		return pick(m.phones, m.children().phones[contact])
 	}
-	var out []domain.ContactPhone
-	for _, row := range m.phones {
-		if contact.IsZero() || row.ContactID == contact {
-			out = append(out, row)
-		}
-	}
-	return out
+	return slices.Collect(maps.Values(m.phones))
 }
 
 func (m *Memory) InsertTag(ctx context.Context, row domain.ContactTag) error {
@@ -351,13 +336,7 @@ func (m *Memory) Tags(contact domain.ID) []domain.ContactTag {
 	if !contact.IsZero() {
 		return pick(m.tags, m.children().tags[contact])
 	}
-	var out []domain.ContactTag
-	for _, row := range m.tags {
-		if contact.IsZero() || row.ContactID == contact {
-			out = append(out, row)
-		}
-	}
-	return out
+	return slices.Collect(maps.Values(m.tags))
 }
 
 func (m *Memory) InsertMatter(ctx context.Context, row domain.Matter, assign func([]string) (string, error)) (domain.Matter, error) {
@@ -538,11 +517,7 @@ func (m *Memory) WallMembers(user domain.ID) (walled, allows map[domain.ID]bool)
 func (m *Memory) Matters() []domain.Matter {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]domain.Matter, 0, len(m.matters))
-	for _, row := range m.matters {
-		out = append(out, row)
-	}
-	return out
+	return allValues(m.matters)
 }
 
 func (m *Memory) InsertParty(ctx context.Context, row domain.MatterParty) error {
@@ -664,11 +639,7 @@ func (m *Memory) Area(_ context.Context, id domain.ID) (domain.PracticeArea, err
 func (m *Memory) Areas() []domain.PracticeArea {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]domain.PracticeArea, 0, len(m.areas))
-	for _, row := range m.areas {
-		out = append(out, row)
-	}
-	return out
+	return allValues(m.areas)
 }
 
 func (m *Memory) InsertCounty(ctx context.Context, row domain.County) error {
@@ -697,11 +668,7 @@ func (m *Memory) UpdateCounty(ctx context.Context, row domain.County) error {
 func (m *Memory) Counties() []domain.County {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]domain.County, 0, len(m.counties))
-	for _, row := range m.counties {
-		out = append(out, row)
-	}
-	return out
+	return allValues(m.counties)
 }
 
 func (m *Memory) County(_ context.Context, id domain.ID) (domain.County, error) {
@@ -740,11 +707,7 @@ func (m *Memory) UpdateReferral(ctx context.Context, row domain.ReferralSource) 
 func (m *Memory) Referrals() []domain.ReferralSource {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]domain.ReferralSource, 0, len(m.referrals))
-	for _, row := range m.referrals {
-		out = append(out, row)
-	}
-	return out
+	return allValues(m.referrals)
 }
 
 func (m *Memory) Referral(_ context.Context, id domain.ID) (domain.ReferralSource, error) {
@@ -793,11 +756,7 @@ func (m *Memory) Note(_ context.Context, id domain.ID) (domain.Note, error) {
 func (m *Memory) Notes() []domain.Note {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]domain.Note, 0, len(m.notes))
-	for _, row := range m.notes {
-		out = append(out, row)
-	}
-	return out
+	return allValues(m.notes)
 }
 
 func (m *Memory) InsertNoteTag(ctx context.Context, row domain.NoteTag) error {
@@ -888,11 +847,7 @@ func (m *Memory) Conflict(_ context.Context, id domain.ID) (domain.ConflictRecor
 func (m *Memory) ConflictRecords() []domain.ConflictRecord {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]domain.ConflictRecord, 0, len(m.conflicts))
-	for _, row := range m.conflicts {
-		out = append(out, row)
-	}
-	return out
+	return allValues(m.conflicts)
 }
 
 func (m *Memory) InsertReview(ctx context.Context, row domain.ConflictReview) error {
@@ -934,11 +889,7 @@ func (m *Memory) PutInvoice(ctx context.Context, row domain.Invoice) error {
 func (m *Memory) Invoices() []domain.Invoice {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]domain.Invoice, 0, len(m.invoices))
-	for _, row := range m.invoices {
-		out = append(out, row)
-	}
-	return out
+	return allValues(m.invoices)
 }
 
 func (m *Memory) PutTrust(ctx context.Context, row domain.TrustBalance) error {
@@ -955,11 +906,7 @@ func (m *Memory) PutTrust(ctx context.Context, row domain.TrustBalance) error {
 func (m *Memory) TrustBalances() []domain.TrustBalance {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]domain.TrustBalance, 0, len(m.trust))
-	for _, row := range m.trust {
-		out = append(out, row)
-	}
-	return out
+	return allValues(m.trust)
 }
 
 func (m *Memory) PutTime(ctx context.Context, row domain.TimeEntry) error {
@@ -976,11 +923,7 @@ func (m *Memory) PutTime(ctx context.Context, row domain.TimeEntry) error {
 func (m *Memory) TimeEntries() []domain.TimeEntry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]domain.TimeEntry, 0, len(m.times))
-	for _, row := range m.times {
-		out = append(out, row)
-	}
-	return out
+	return allValues(m.times)
 }
 
 func (m *Memory) AppendAudit(ctx context.Context, rows []storedAudit, events []domain.Event) error {

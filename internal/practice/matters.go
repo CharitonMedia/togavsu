@@ -988,14 +988,6 @@ func matterChanges(prev, next domain.Matter, reason, action, summary string) []c
 	return out
 }
 
-// sortMatters is a stable sort, as the insertion sort it replaced was; that one was
-// quadratic and took over a minute on 20,000 matters.
-func sortMatters(rows []MatterView) {
-	sort.SliceStable(rows, func(i, j int) bool { return matterLess(rows[i], rows[j]) })
-}
-
-func matterLess(a, b MatterView) bool { return matterOrder(&a.Matter, &b.Matter) }
-
 // matterOrder is matterRowLess on pointers, with the id last so ties are stable.
 func matterOrder(a, b *domain.Matter) bool {
 	if openRank(a.Status) != openRank(b.Status) {

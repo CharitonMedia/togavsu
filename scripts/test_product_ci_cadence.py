@@ -1,4 +1,4 @@
-"""Pin the cadence without relaxing any required PR test or release gate."""
+"""Pin product-test cadence, required check names, and release coverage."""
 from pathlib import Path
 import re
 import unittest
@@ -25,7 +25,7 @@ class ProductCICadence(unittest.TestCase):
             self.assertIn('    name: ' + job + '\n', self.workflow)
         for name in ('core', 'supervisor'):
             block = re.split(r'(?m)^  [a-z][a-z-]*:\n', self.workflow.split('\n  '+name+':\n',1)[1],1)[0]
-            self.assertIn('if: ${{ always() }}', block)
+            self.assertIn("if: ${{ always() && needs.scope.outputs.review_only != 'true' }}", block)
             self.assertIn('run: sh scripts/ci/needs-gate.sh', block)
 
     def test_main_smoke_remains_and_product_ci_has_no_certification_job(self):

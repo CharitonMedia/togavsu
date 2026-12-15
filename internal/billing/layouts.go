@@ -188,15 +188,12 @@ func (h *Handler) arrange(r *http.Request, p domain.Principal, pg *page, tpl str
 
 // panelCell is one panel and the screen it sits on, for the billing-panel template.
 type panelCell struct {
-	P    pagelayout.Placed
-	Pg   *page
-	Top  bool
-	End  bool
+	P  pagelayout.Placed
+	Pg *page
+	pagelayout.Controls
 	Fold bool
 	// Class is the panel's extra card class, such as warn.
 	Class string
-	// Prev and Next are the shown panels above and below in the same column.
-	Prev, Next string
 }
 
 // Key names the panel's body template branch: the screen's layout id and the panel id.
@@ -205,44 +202,5 @@ func (c panelCell) Key() string { return c.Pg.LayoutID + "/" + c.P.ID }
 // Cell pairs a panel with the screen data for the billing-panel template; col is the
 // panel's column (or the hidden list) and i its place there.
 func (pg *page) Cell(p pagelayout.Placed, i int, col []pagelayout.Placed) panelCell {
-	c := panelCell{P: p, Pg: pg, Top: isZero(int64(i)), End: isZero(int64(len(col) - i - 1)), Fold: pg.fold[p.ID] && !pg.Layout.Editing, Class: pg.class[p.ID]}
-	if !c.Top {
-		c.Prev = col[i-1].ID
-	}
-	if !c.End {
-		c.Next = col[i+1].ID
-	}
-	return c
-}
-
-// panelOp is one Customize button on a panel.
-type panelOp struct {
-	Base, CSRF, Back, ID, Title, Op, Label, Past string
-}
-
-func (c panelCell) op(op, label string) panelOp {
-	return panelOp{Base: c.Pg.Layout.Base, CSRF: c.Pg.CSRF, Back: c.Pg.Layout.Back, ID: c.P.ID, Title: c.P.Title, Op: op, Label: label}
-}
-
-// Up, Down, Move, Hide and Show are the panel's Customize buttons, as on the matter page.
-// Up and Down name the shown panel they pass, so panels this screen leaves out are
-// skipped.
-func (c panelCell) Up() panelOp {
-	o := c.op("up", "Move up")
-	o.Past = c.Prev
-	return o
-}
-
-func (c panelCell) Down() panelOp {
-	o := c.op("down", "Move down")
-	o.Past = c.Next
-	return o
-}
-func (c panelCell) Hide() panelOp { return c.op("hide", "Hide") }
-func (c panelCell) Show() panelOp { return c.op("show", "Show") }
-func (c panelCell) Move() panelOp {
-	if c.P.Side {
-		return c.op("main", "Move to main column")
-	}
-	return c.op("side", "Move to side column")
+	return panelCell{P: p, Pg: pg, Controls: pg.Layout.Controls(p, i, col, pg.CSRF), Fold: pg.fold[p.ID] && !pg.Layout.Editing, Class: pg.class[p.ID]}
 }

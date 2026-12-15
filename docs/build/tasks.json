@@ -1009,7 +1009,7 @@
         "AC-051",
         "AC-052"
       ],
-      "prompt": "Release candidate. On 2026-11-13 the integration lead, with Patrick's approval, split this assignment: merge the integrated core with every assigned criterion passing, so focused lanes finish the rest from main. AC-002 (all contract operations mounted) moved to release-api-coverage, AC-017 (performance p95) to release-perf after it, and AC-001 (clean Docker Desktop install), AC-041 (Word opens editor files with no repair) and the signed release to release-final. None of those is assigned here; do not work on them. Add a subset mode to scripts/ci/full-acceptance.sh (TOGAVSU_ACCEPTANCE_IDS, a comma-separated list) that runs exactly the listed criteria and exits 0 only when every one passes; with the variable unset it still runs all 52. The Full acceptance CI job reports not applicable on this PR; it runs all 52 on release-final and on main. Fix docs/platform/README.md and docs/platform/interfaces.md so they match this branch: the backup passphrase at /backupkey/backup_passphrase, the superuser URL at /adminsecrets/admin_database_url mounted only by migrate, the supervisor and its update migrator, and /appsecrets read-only in every core. Provide docs/build/reports/release.json with task_id release, status pass only when the subset run of the assigned criteria exits 0, actual tests/exit_code, and an exhaustive disjoint partition of the assigned acceptance_ids into passed_acceptance_ids and pending_acceptance_ids. Include phase_cases: one entry for every key in this assignment phase_acceptance map, with id, exactly mapped acceptance_ids, status pass, actual command and integer exit_code 0. Set tested_revision to the full 40-character commit SHA actually tested; then commit ONLY docs/build/reports files after it. Any code change requires rerunning tests and a new tested_revision. Do not tag, sign or publish anything. Schema migrations: use versions 1200-1239 of the release range in internal/db/ranges.go (1200 and 1201 are taken); 1240-1299 belong to the lanes after you. Protected controller and review-gate files remain forbidden.",
+      "prompt": "Release candidate. On 2026-11-13 the integration lead, with Patrick's approval, split this assignment: merge the integrated core with every assigned criterion passing, so focused lanes finish the rest from main. AC-002 (all contract operations mounted) moved to release-api-coverage, AC-017 (performance p95) to release-perf after it, and AC-001 (clean Docker Desktop install), AC-041 (Word opens editor files with no repair) and the signed release to release-certification. None of those is assigned here; do not work on them. Add a subset mode to scripts/ci/full-acceptance.sh (TOGAVSU_ACCEPTANCE_IDS, a comma-separated list) that runs exactly the listed criteria and exits 0 only when every one passes; with the variable unset it still runs all 52. The Full acceptance workflow runs all 52 criteria for tagged release certification. Fix docs/platform/README.md and docs/platform/interfaces.md so they match this branch: the backup passphrase at /backupkey/backup_passphrase, the superuser URL at /adminsecrets/admin_database_url mounted only by migrate, the supervisor and its update migrator, and /appsecrets read-only in every core. Provide docs/build/reports/release.json with task_id release, status pass only when the subset run of the assigned criteria exits 0, actual tests/exit_code, and an exhaustive disjoint partition of the assigned acceptance_ids into passed_acceptance_ids and pending_acceptance_ids. Include phase_cases: one entry for every key in this assignment phase_acceptance map, with id, exactly mapped acceptance_ids, status pass, actual command and integer exit_code 0. Set tested_revision to the full 40-character commit SHA actually tested; then commit ONLY docs/build/reports files after it. Any code change requires rerunning tests and a new tested_revision. Do not tag, sign or publish anything. Schema migrations: use versions 1200-1239 of the release range in internal/db/ranges.go (1200 and 1201 are taken); 1240-1299 belong to the lanes after you. Protected controller and review-gate files remain forbidden.",
       "report_path": "docs/build/reports/release.json",
       "required_checks": [
         "Core tests",
@@ -1171,19 +1171,43 @@
         "docs/release/",
         "docs/build/reports/release-final.json",
         "scripts/release/",
+        "scripts/ci/qa-image/Dockerfile",
+        "scripts/ci/run-tagged-acceptance.sh",
         ".github/workflows/product-ci.yml",
-        "cmd/core/",
-        "cmd/togavsu-module/",
-        "pkg/",
-        "internal/",
-        "web/",
-        "api/",
-        "tests/",
-        "go.mod",
-        "go.sum",
-        "compose.yaml",
-        "deploy/",
-        "scripts/ci/"
+        ".github/workflows/release-acceptance.yml",
+        "scripts/test_product_ci_cadence.py",
+        "tests/test_full_acceptance.py",
+        "tests/test_release_ci.py"
+      ],
+      "prd_sections": [
+        "6",
+        "11",
+        "12"
+      ],
+      "acceptance_ids": [
+        "REL-11",
+        "REL-12"
+      ],
+      "prompt": "Integrate the release tooling in PR #60. The integration lead owns workflow changes on this PR; the lane proposes workflow fixes there for the lead to review and apply. Preserve every required product PR check and the independent Codex checkpoint. Run the focused acceptance-runner, report-writer, release-verifier and workflow tests, and record actual results in the PR. Keep full certification on tagged or operator-dispatched runs, where missing criteria, gates or signature evidence still block a passing result. Require the verification tag to identify the revision under test. Preserve the historical pending release-final.json as evidence for its named revision. The integration merge records only review and CI for the tooling. release-certification tracks evidence for a specific release separately.",
+      "required_checks": [
+        "Core tests",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests",
+        "Backup integration",
+        "Supervisor image",
+        "release-checks"
+      ]
+    },
+    {
+      "id": "release-certification",
+      "wave": "release",
+      "phase": 7,
+      "depends_on": [
+        "release-final"
+      ],
+      "owned_paths": [
+        "docs/build/reports/release-certification.json"
       ],
       "prd_sections": [
         "6",
@@ -1244,17 +1268,8 @@
         "AC-051",
         "AC-052"
       ],
-      "prompt": "Final core release, split on 2026-11-13: it starts after the release candidate, release-api-coverage and then release-perf merged, so all 52 criteria should already pass on main except AC-001, AC-041 and the signed release, whose evidence the integration lead supplies by operator note (clean Docker Desktop installs on Windows and macOS, the Word check, and the off-GitHub signatures attached through the release workflow). Fix any regression the full run finds. Integrate full seven-phase acceptance, signed images, zero-downtime updater/load tests, verified encrypted backups/restore, clean Docker Desktop test, complete guide and whole-repo simplification audit. Coordinate shared platform changes through lead; do not release until every acceptance criterion passes. Add a Full acceptance CI job that actually executes all 52 criteria and clean Docker Desktop validation; never turn unexecuted acceptance into a passing job. Provide docs/build/reports/release-final.json with task_id release-final, status pass only after full acceptance, actual tests/exit_code and acceptance results. External blockers remain pending; never claim a signed release from scaffolding. The JSON report must exhaustively partition every assigned acceptance_id into disjoint passed_acceptance_ids and pending_acceptance_ids; partial phase evidence is not global criterion acceptance. Include phase_cases: one entry for every key in this assignment phase_acceptance map, with id, exactly mapped acceptance_ids, status pass, actual command and integer exit_code 0. Every assigned phase case must pass. Set tested_revision to the full 40-character commit SHA actually tested; then commit ONLY docs/build/reports files after it. Any code change requires rerunning tests and a new tested_revision. Full release acceptance permits no pending acceptance IDs. You are the final integration lead, authorized to reconcile shared implementation and product CI in these owned paths, including the Full acceptance job. Schema migrations: use versions 1280-1299 only. They sit in the release block of internal/db/ranges.go; do not edit ranges.go or renumber an existing migration. Protected controller and review-gate files remain forbidden.",
-      "report_path": "docs/build/reports/release-final.json",
-      "required_checks": [
-        "Core tests",
-        "API contract tests",
-        "QA harness tests",
-        "Supervisor tests",
-        "Backup integration",
-        "Supervisor image",
-        "Full acceptance"
-      ],
+      "prompt": "Operator-run certification of one exact future published release tag whose commit contains the integrated release-final tooling. The published v1.0.0-alpha.1 predates this procedure and is outside this assignment. Run all 52 core acceptance criteria and every configured release gate from the clean tagged checkout in an x86-64 WSL 2 Linux distro with Windows Docker Desktop integration. Use the integrated tagged acceptance helper to build the test image from the selected Git tree, clear inherited WordCraft and editor paths, and extract both tools from that build's image ID. Save the complete results.json and actual command exit code as full-acceptance.json and full-acceptance.exit. The LawLab Linux workflow provides diagnostic evidence and leaves its Docker Desktop gate pending. Require separate clean Windows and macOS Docker Desktop first runs from the same published install ZIP at the tested tag and revision. Use the recorder delivered by release-final to verify the recorded core, supervisor and Laya digests and their signatures. Require both the source revision in digests.json and each signed image's OCI revision label to match the tested commit before either host starts the digest-pinned Compose stack. Missing or mismatched platform evidence leaves certification pending. Require passing tagged tests for guide topics, help links and role tutorials for AC-032. For AC-034 require the completed passing whole-repository review and all seven passing phase reviews, with each report present and verified against its recorded SHA-256. Record the phase debt counts and reconcile the overall count with the tagged debt ledger check. Keep either criterion pending if its evidence is missing or invalid. Collect the Word open-without-repair evidence for AC-041 and verify the published artifacts and signatures for the same tag. Run the full-acceptance, desktop-install, signed-images-updater-load and backup-restore phases at the same revision. After release-final merges, use the certification report procedure in docs/release/README.md to record actual results, the tested revision and the complete disjoint acceptance inventory. Use the tag explicitly recorded in the full run and require it to resolve to the tested revision. For AC-016, require passing tagged checks covering rollback cases F2, F3 and F4 from the approved acceptance map. Keep AC-016 pending while any of those gaps remain. Missing, failed or stale evidence keeps the report pending. Certification does not tag, sign, publish or change any release.",
+      "report_path": "docs/build/reports/release-certification.json",
       "phase_acceptance": {
         "full-acceptance": [
           "AC-001",
@@ -1322,10 +1337,7 @@
           "AC-040"
         ]
       },
-      "full_acceptance": true,
-      "excluded_paths": [
-        "internal/frame/frame_test.go"
-      ]
+      "full_acceptance": true
     },
     {
       "id": "module-core",

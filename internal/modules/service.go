@@ -307,6 +307,13 @@ func (s *Service) open(sealed string) (string, error) {
 
 // --- access ---
 
+func requireModuleAdmin(p domain.Principal, id string) error {
+	if demo.Enabled && !demo.VisitorInstallable(id) {
+		return domain.Forbidden(demo.Unavailable)
+	}
+	return requireAdmin(p)
+}
+
 func requireAdmin(p domain.Principal) error {
 	if p.Source == domain.SourceModule || p.ModuleID != "" {
 		return domain.Forbidden("modules can't manage modules")
@@ -339,7 +346,7 @@ const modCols = `id, name, version, status, enabled, source, package_id, pending
 
 func (s *Service) q(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.d.DB) }
 
-func scanMod(sc interface{ Scan(...any) error }) (modRow, error) {
+func scanMod(sc audit.RowScanner) (modRow, error) {
 	var r modRow
 	var enabled int
 	err := sc.Scan(&r.ID, &r.Name, &r.Version, &r.Status, &enabled, &r.Source, &r.PackageID, &r.PendingPackageID, &r.TokenID,
@@ -353,6 +360,14 @@ func (s *Service) row(ctx context.Context, id string) (modRow, error) {
 	r, err := scanMod(s.q(ctx).QueryRowContext(ctx, `SELECT `+modCols+` FROM core.modules WHERE id = $1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return modRow{}, domain.NotFound("module")
+	}
+	return r, err
+}
+
+func (s *Service) installedRow(ctx context.Context, id string) (modRow, error) {
+	r, err := s.row(ctx, id)
+	if err == nil && r.Status != StatusInstalled && r.Status != StatusDisabled {
+		return modRow{}, domain.Conflict("module " + id + " isn't installed")
 	}
 	return r, err
 }
@@ -786,10 +801,7 @@ func (s *Service) Install(ctx context.Context, p domain.Principal, file []byte) 
 // can't be downloaded; the firm can still install it from a local file (PRD 10.4).
 func (s *Service) InstallFromMarketplace(ctx context.Context, p domain.Principal, listing, version string) (View, error) {
 	// The public demo installs only the one listing a visitor may try (demo.VisitorInstallable).
-	if demo.Enabled && !demo.VisitorInstallable(listing) {
-		return View{}, domain.Forbidden(demo.Unavailable)
-	}
-	if err := requireAdmin(p); err != nil {
+	if err := requireModuleAdmin(p, listing); err != nil {
 		return View{}, err
 	}
 	v, err := s.download(ctx, p, listing, version)
@@ -1372,20 +1384,14 @@ func (s *Service) bringDown(ctx context.Context, module string, remove bool) []s
 
 // Enable turns an installed, disabled module back on with a fresh token.
 func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (View, error) {
-	if demo.Enabled && !demo.VisitorInstallable(id) {
-		return View{}, domain.Forbidden(demo.Unavailable)
-	}
-	if err := requireAdmin(p); err != nil {
+	if err := requireModuleAdmin(p, id); err != nil {
 		return View{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, err := s.row(ctx, id)
+	r, err := s.installedRow(ctx, id)
 	if err != nil {
 		return View{}, err
-	}
-	if r.Status != StatusDisabled && r.Status != StatusInstalled {
-		return View{}, domain.Conflict("module " + id + " isn't installed")
 	}
 	state, err := s.preparation(ctx, id)
 	if err != nil {
@@ -1443,20 +1449,14 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 
 // Disable stops the module and revokes its token; its schema and data stay (PRD 9.9).
 func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (View, error) {
-	if demo.Enabled && !demo.VisitorInstallable(id) {
-		return View{}, domain.Forbidden(demo.Unavailable)
-	}
-	if err := requireAdmin(p); err != nil {
+	if err := requireModuleAdmin(p, id); err != nil {
 		return View{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, err := s.row(ctx, id)
+	r, err := s.installedRow(ctx, id)
 	if err != nil {
 		return View{}, err
-	}
-	if r.Status != StatusInstalled && r.Status != StatusDisabled {
-		return View{}, domain.Conflict("module " + id + " isn't installed")
 	}
 	if d, err := s.replacing(ctx, id); err != nil {
 		return View{}, err
@@ -1611,12 +1611,9 @@ func (s *Service) update(ctx context.Context, p domain.Principal, id string, v m
 	raw := v.Package
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, err := s.row(ctx, id)
+	r, err := s.installedRow(ctx, id)
 	if err != nil {
 		return UpdateResult{}, err
-	}
-	if r.Status != StatusInstalled && r.Status != StatusDisabled {
-		return UpdateResult{}, domain.Conflict("module " + id + " isn't installed")
 	}
 	if err := s.twoPhaseCheck(ctx); err != nil {
 		return UpdateResult{}, err
@@ -2119,10 +2116,7 @@ type UninstallInput struct {
 // reinstall; Delete data drops the schema and its login, only after the typed
 // confirmation (the module id) and a backup that includes the schema (PRD 9.9).
 func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, in UninstallInput) (View, error) {
-	if demo.Enabled && !demo.VisitorInstallable(id) {
-		return View{}, domain.Forbidden(demo.Unavailable)
-	}
-	if err := requireAdmin(p); err != nil {
+	if err := requireModuleAdmin(p, id); err != nil {
 		return View{}, err
 	}
 	if in.Data != "keep" && in.Data != "delete" {
@@ -2516,21 +2510,8 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 // login to what the module's record says (matchLogin). The core does it before it
 // reports healthy; a module a restore stopped stays stopped until an admin starts it.
 func (s *Service) reclaimSchemas(ctx context.Context) error {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+modCols+` FROM core.modules ORDER BY id`)
+	mods, err := audit.QueryRows(ctx, s.q(ctx), scanMod, `SELECT `+modCols+` FROM core.modules ORDER BY id`)
 	if err != nil {
-		return err
-	}
-	var mods []modRow
-	for rows.Next() {
-		r, err := scanMod(rows)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		mods = append(mods, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, r := range mods {

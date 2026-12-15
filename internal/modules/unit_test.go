@@ -288,6 +288,7 @@ func TestSubscriptionsAndDomains(t *testing.T) {
 	}
 	for path, want := range map[string]string{
 		"/api/v1/calendar-events": "calendar", "/api/v1/calendar-events/x": "calendar", "/api/v1/deadlines:bulk": "calendar",
+		"/api/v1/calendar/court-proposals": "calendar", "/calendar/court-proposals": "calendar",
 		"/calendar": "calendar", "/calendar/deadlines": "calendar", "/api/v1/trust-entries": "trust", "/trust/ledger": "trust",
 		"/api/v1/time-entries": "time", "/api/v1/matters": "", "/calendarx": "", "/api/v1/modules": "",
 	} {

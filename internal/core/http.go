@@ -257,7 +257,7 @@ func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
 		in.CSRF = r.Header.Get("X-CSRF-Token")
 		// Receipt forms reach the password-change gate before billing can parse them.
 		// Probe only a small prefix; billing parses the complete body after auth.
-		if in.CSRF == "" && (receiptFormPath(r.URL.Path) || bankImportFormPath(r.URL.Path)) && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		if in.CSRF == "" && (receiptFormPath(r.URL.Path) || bankImportFormPath(r.URL.Path) || captureFormPath(r.URL.Path) || courtImportFormPath(r.URL.Path)) && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 			in.CSRF = receiptFormCSRF(r)
 		}
 		if in.CSRF == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
@@ -389,6 +389,26 @@ func bankImportFormPath(path string) bool {
 	}
 	id, suffix, ok := strings.Cut(rest, "/")
 	return ok && id != "" && suffix == "import"
+}
+
+// captureFormPath is the new-contact paste and drop form, and the same read on
+// the versioned API. Both post multipart. The csrf field is read here so the
+// session check runs before the handler parses the file.
+func captureFormPath(path string) bool {
+	return path == "/practice/contacts/capture" || path == "/api/v1/contacts/capture"
+}
+
+// courtImportFormPath is the court-date drop, on the calendar and on a matter.
+func courtImportFormPath(path string) bool {
+	if path == "/calendar/court-proposals/import" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, "/matters/")
+	if !ok {
+		return false
+	}
+	_, suffix, ok := strings.Cut(rest, "/")
+	return ok && suffix == "court-proposals/import"
 }
 
 func receiptFormPath(path string) bool {
@@ -647,18 +667,6 @@ func (a *App) requirePublicStepRouteScopes(r *http.Request, c identity.Caller) e
 	return nil
 }
 
-// enforcePublicStep restricts a public-page step token to manifest public_operations (CORE-32).
-func (a *App) enforcePublicStep(r *http.Request, p domain.Principal, op string) error {
-	step := r.Header.Get(modules.PublicStepHeader)
-	if step == "" || a.ext == nil || a.ext.Modules == nil {
-		return nil
-	}
-	if op == "" {
-		return &domain.APIError{Code: "scope_denied", Message: "operation is not in public_operations"}
-	}
-	return a.ext.Modules.CheckPublicStep(r.Context(), p.ModuleID, step, op)
-}
-
 // enforceServiceCallLimit applies modules.service_call_limit.<operation> when that
 // setting exists (CORE-30). Operations without a dedicated setting are unlimited
 // here; the firm-wide security.api_rate_per_minute still applies. A defined limit
@@ -751,6 +759,14 @@ func writeProblem(w http.ResponseWriter, code int, api *domain.APIError) {
 		*domain.APIError
 		Status int `json:"status"`
 	}{api, code})
+}
+
+func writeResult(w http.ResponseWriter, result any, err error) {
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {

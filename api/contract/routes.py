@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contract.model import Contract, _attach_mcp_transfer, _batch
+from contract.model import Contract, _attach_mcp_transfer, _batch, _batch_result, _page
 from contract.schemas import QUERY
 from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, TRUSTED_KEY_DESCRIPTION, finalize, version_publication
 
@@ -255,7 +255,6 @@ def _platform(api: Contract) -> None:
         scopes=[],
         public=True,
         response_schema={"type": "object", "additionalProperties": True},
-        writes=False,
     )
     api.add(
         "get",
@@ -273,7 +272,6 @@ def _platform(api: Contract) -> None:
         scopes=[],
         public=True,
         response_content={"text/markdown": {"schema": {"type": "string"}}},
-        writes=False,
     )
     api.add(
         "get",
@@ -287,7 +285,6 @@ def _platform(api: Contract) -> None:
         scopes=[],
         public=True,
         response_content={"text/markdown": {"schema": {"type": "string"}}},
-        writes=False,
         mcp="alias",
         canonical="getLlmsTxt",
     )
@@ -303,7 +300,6 @@ def _platform(api: Contract) -> None:
         scopes=[],
         public=True,
         response="Health",
-        writes=False,
     )
     api.add(
         "get",
@@ -317,7 +313,6 @@ def _platform(api: Contract) -> None:
         scopes=[],
         public=True,
         response="Health",
-        writes=False,
         mcp="alias",
         canonical="getHealthz",
     )
@@ -369,7 +364,6 @@ def _platform(api: Contract) -> None:
         scopes=[],
         public=True,
         response="SetupStatus",
-        writes=False,
     )
     api.add(
         "post",
@@ -548,7 +542,6 @@ def _identity(api: Contract) -> None:
         roles=ANY,
         scopes=["profile:read"],
         response="User",
-        writes=False,
         include=True,
         extra_access={**OWN, "include_scope_pattern": "views:{module_id}.{view}:read"},
     )
@@ -593,7 +586,6 @@ def _identity(api: Contract) -> None:
         scopes=["calendar:read"],
         response_schema=_page("ClientAppointment"),
         paginate=True,
-        writes=False,
         extra_access={**VIEWER, "client": "own"},
     )
     api.add(
@@ -621,7 +613,6 @@ def _identity(api: Contract) -> None:
                 }
             },
         },
-        writes=False,
         extra_access={**VIEWER, "client": "own"},
     )
     api.add(
@@ -641,7 +632,6 @@ def _identity(api: Contract) -> None:
         query=["matter_id"],
         response_schema=_page("ClientTrustLedgerEntry"),
         paginate=True,
-        writes=False,
         extra_access={**VIEWER, "client": "own", "matter_wall": True},
     )
     api.add(
@@ -658,7 +648,6 @@ def _identity(api: Contract) -> None:
         roles=CLIENT,
         scopes=["profile:read"],
         response="MeContact",
-        writes=False,
         extra_access={**VIEWER, "client": "own"},
     )
     api.add(
@@ -809,7 +798,6 @@ def _identity(api: Contract) -> None:
         roles=ANY,
         scopes=["profile:read"],
         response="MeSettings",
-        writes=False,
         extra_access=OWN,
     )
     api.add(
@@ -837,7 +825,6 @@ def _identity(api: Contract) -> None:
         roles=FIRM,
         scopes=["notifications:read"],
         response="NotificationPreferences",
-        writes=False,
     )
     api.add(
         "put",
@@ -864,7 +851,6 @@ def _identity(api: Contract) -> None:
         roles=FIRM,
         scopes=["profile:read"],
         response="SidebarState",
-        writes=False,
     )
     api.add(
         "put",
@@ -892,7 +878,6 @@ def _identity(api: Contract) -> None:
         response_schema=_page("Session"),
         paginate=True,
         query=["user_id"],
-        writes=False,
         extra_access=SESSION_OWNERSHIP,
     )
     api.add(
@@ -955,7 +940,6 @@ def _identity(api: Contract) -> None:
         roles=ANY,
         scopes=["firm:read"],
         response="FirmProfile",
-        writes=False,
         extra_access={**VIEWER, "client": "own"},
     )
     api.add(
@@ -972,7 +956,6 @@ def _identity(api: Contract) -> None:
         roles=BILLING,
         scopes=["books:read"],
         response="BooksProfile",
-        writes=False,
         extra_access=BOOKS_SERVICE,
     )
     api.add(
@@ -989,7 +972,6 @@ def _identity(api: Contract) -> None:
         roles=BILLING,
         scopes=["books:read"],
         response="BooksMatter",
-        writes=False,
         extra_access={**BOOKS_SERVICE, **WALL},
     )
     api.add(
@@ -1009,13 +991,12 @@ def _identity(api: Contract) -> None:
         roles=BILLING,
         scopes=["books:read"],
         response="BooksContact",
-        writes=False,
         extra_access=BOOKS_SERVICE,
     )
     api.add("get", "/api/v1/modules/contact-phone-items", operation_id="listContactPhoneItems",
         summary="List module actions for a contact phone", description="Click-to-call items from enabled modules with approved contacts:read, for a signed-in viewer only. The core checks the phone and the contact's walls before it returns any item.",
         tag="Modules", features=["modules"], roles=STAFF, scopes=["contacts:read"], query=["phone_id"], paginate=True,
-        response_schema={"type":"object","properties":{"data":{"type":"array","items":{"type":"object"}},"page":{"$ref":"#/components/schemas/Page"}},"required":["data","page"]}, writes=False, extra_access=VIEWER)
+        response_schema={"type":"object","properties":{"data":{"type":"array","items":{"type":"object"}},"page":{"$ref":"#/components/schemas/Page"}},"required":["data","page"]}, extra_access=VIEWER)
     api.add(
         "get",
         "/api/v1/user-directory",
@@ -1034,7 +1015,6 @@ def _identity(api: Contract) -> None:
         response_schema=_page("UserDirectoryEntry"),
         paginate=True,
         query=["ids", "role", "active", "matter_id"],
-        writes=False,
         extra_access={**VIEWER, "client": "own", "client_schema": "UserDirectoryClient"},
     )
     api.add(
@@ -1054,7 +1034,6 @@ def _identity(api: Contract) -> None:
         scopes=["client_access:read"],
         response="ClientAccess",
         query=["contact_id"],
-        writes=False,
         error_codes=["not_found", "conflict", "forbidden", "scope_denied", "validation_failed"],
         extra_access=VIEWER,
     )
@@ -1135,7 +1114,6 @@ def _identity(api: Contract) -> None:
     api.resource(
         collection="/api/v1/api-tokens",
         schema="ApiToken",
-        write="ApiTokenWrite",
         id_param="token_id",
         tag="Identity",
         feature="api-tokens",
@@ -1190,7 +1168,6 @@ def _practice(api: Contract) -> None:
     api.resource(
         collection="/api/v1/contacts",
         schema="Contact",
-        write="ContactWrite",
         id_param="contact_id",
         tag="Contacts",
         feature="contacts",
@@ -1217,7 +1194,6 @@ def _practice(api: Contract) -> None:
         api.resource(
             collection=f"/api/v1/contact-{_slug(schema)}",
             schema=schema,
-            write=schema + "Write",
             id_param=f"{_slug(schema)[:-1]}_id" if schema != "ContactAddress" else "address_id",
             tag="Contacts",
             feature=feature,
@@ -1231,6 +1207,64 @@ def _practice(api: Contract) -> None:
             filters=["contact_id"],
             events={"created": "contact.updated", "updated": "contact.updated"},
         )
+    api.add(
+        "post",
+        "/api/v1/contacts/capture",
+        operation_id="captureContact",
+        summary="Read a contact from pasted text or a filed document",
+        description=(
+            "Reads a signature, vCard, email, uploaded file, or a document this person can already read, and returns "
+            "contact candidates and possible duplicates. It does not create or change a contact. "
+            "The caller needs contacts:read and contacts:write. A file_id also needs files:read. "
+            "A missing or uncertain field stays blank. Text that tries to instruct a program is not followed. "
+            "A filed document is read from its Markdown copy, and a quarantined version is not returned."
+        ),
+        tag="Contacts",
+        features=["contacts"],
+        roles=STAFF,
+        scopes=["contacts:read", "contacts:write"],
+        writes=False,
+        request_content={
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "text": {"type": "string", "description": "Pasted signature, vCard, or email."},
+                        "file_id": {"type": "string", "description": "A document already on file. Requires files:read."},
+                    },
+                }
+            },
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "text": {"type": "string", "description": "Pasted signature, vCard, or email."},
+                        "file_id": {"type": "string", "description": "A document already on file. Requires files:read."},
+                        "file": {
+                            "type": "string",
+                            "contentMediaType": "application/octet-stream",
+                            "description": "A card, scan, email, vCard, PDF, or other supported file.",
+                        },
+                    },
+                }
+            },
+        },
+        response_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "notice": {"type": "string"},
+                "error": {"type": "string"},
+                "ai_note": {"type": "string"},
+                "candidates": {"type": "array", "items": {"type": "object"}},
+                "duplicates": {"type": "array", "items": {"type": "object"}},
+            },
+        },
+        error_codes=["forbidden", "scope_denied", "validation", "not_found"],
+        extra_access={"module_delegation": "delegated_viewer_or_service_principal"},
+    )
     api.add(
         "get",
         "/api/v1/contacts/lookup-phone",
@@ -1251,7 +1285,6 @@ def _practice(api: Contract) -> None:
         query=["e164"],
         required_query=["e164"],
         response="PhoneLookupResult",
-        writes=False,
         error_codes=["forbidden", "scope_denied", "validation"],
         extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
     )
@@ -1274,7 +1307,6 @@ def _practice(api: Contract) -> None:
     api.resource(
         collection="/api/v1/matters",
         schema="Matter",
-        write="MatterWrite",
         id_param="matter_id",
         tag="Matters",
         feature="matters",
@@ -1331,7 +1363,6 @@ def _practice(api: Contract) -> None:
         scopes=["matters:read"],
         query=["q", "pickable"],
         response="MatterLookupResult",
-        writes=False,
         error_codes=["forbidden", "scope_denied", "validation"],
         extra_access=WALL,
     )
@@ -1346,7 +1377,6 @@ def _practice(api: Contract) -> None:
         roles=STAFF,
         scopes=["matters:read"],
         response="CloseResult",
-        writes=False,
         extra_access=WALL,
     )
     api.add(
@@ -1412,7 +1442,6 @@ def _practice(api: Contract) -> None:
         scopes=["matters:read"],
         response_schema=_page("Matter"),
         paginate=True,
-        writes=False,
         include=True,
         extra_access={**WALL, "include_scope_pattern": "views:{module_id}.{view}:read"},
     )
@@ -1428,13 +1457,11 @@ def _practice(api: Contract) -> None:
         scopes=["events:read"],
         response_schema=_page("Event"),
         paginate=True,
-        writes=False,
         extra_access=WALL,
     )
     api.resource(
         collection="/api/v1/matter-parties",
         schema="MatterParty",
-        write="MatterPartyWrite",
         id_param="party_id",
         tag="Matters",
         feature="matter-parties",
@@ -1488,13 +1515,11 @@ def _practice(api: Contract) -> None:
         roles=ADMIN,
         scopes=["matters:read"],
         response="MatterWall",
-        writes=False,
         extra_access=WALL,
     )
     api.resource(
         collection="/api/v1/matter-markers",
         schema="MatterMarker",
-        write="MatterMarkerWrite",
         id_param="matter_marker_id",
         tag="Matters",
         feature="matter-markers",
@@ -1513,7 +1538,6 @@ def _practice(api: Contract) -> None:
     api.resource(
         collection="/api/v1/marker-definitions",
         schema="MarkerDefinition",
-        write="MarkerDefinitionWrite",
         id_param="marker_id",
         tag="Matters",
         feature="matter-markers",
@@ -1595,7 +1619,6 @@ def _practice(api: Contract) -> None:
     api.resource(
         collection="/api/v1/fee-agreements",
         schema="FeeAgreement",
-        write="FeeAgreementWrite",
         id_param="fee_agreement_id",
         tag="Matters",
         feature="fee-agreements",
@@ -1614,7 +1637,6 @@ def _practice(api: Contract) -> None:
     api.resource(
         collection="/api/v1/notes",
         schema="Note",
-        write="NoteWrite",
         id_param="note_id",
         tag="Notes",
         feature="notes",
@@ -1637,7 +1659,6 @@ def _practice(api: Contract) -> None:
     api.resource(
         collection="/api/v1/conflict-records",
         schema="ConflictRecord",
-        write="ConflictRecordWrite",
         id_param="conflict_record_id",
         tag="Conflicts",
         feature="conflicts",
@@ -1683,7 +1704,6 @@ def _practice(api: Contract) -> None:
         paginate=True,
         include=True,
         query=["matter_id"],
-        writes=False,
         extra_access=WALL,
     )
     api.add(
@@ -1698,7 +1718,6 @@ def _practice(api: Contract) -> None:
         scopes=["conflicts:read"],
         response="ConflictCheck",
         include=True,
-        writes=False,
         extra_access={**WALL, "attorney_only": ["reason"]},
     )
     api.add(
@@ -1857,7 +1876,6 @@ def _admin_lists(api: Contract) -> None:
         api.resource(
             collection=f"/api/v1/{feature}" if feature != "custom-fields" else "/api/v1/custom-field-definitions",
             schema=schema,
-            write=schema + "Write",
             id_param=id_param,
             tag="Admin lists",
             feature=feature,
@@ -1930,7 +1948,6 @@ def _billing(api: Contract) -> None:
     api.resource(
         collection="/api/v1/time-entries",
         schema="TimeEntry",
-        write="TimeEntryWrite",
         id_param="time_entry_id",
         tag="Billing",
         feature="time-entries",
@@ -1953,7 +1970,6 @@ def _billing(api: Contract) -> None:
     api.resource(
         collection="/api/v1/timers",
         schema="Timer",
-        write="TimerWrite",
         id_param="timer_id",
         tag="Billing",
         feature="timers",
@@ -2051,7 +2067,6 @@ def _billing(api: Contract) -> None:
     api.resource(
         collection="/api/v1/expenses",
         schema="Expense",
-        write="ExpenseWrite",
         id_param="expense_id",
         tag="Billing",
         feature="expenses",
@@ -2298,7 +2313,6 @@ def _billing(api: Contract) -> None:
         roles=BILLING + ["client"],
         scopes=["invoices:read"],
         response_content={"application/pdf": {"schema": {"type": "string", "contentMediaType": "application/pdf"}}},
-        writes=False,
         replaceable="time",
         extra_access={**SHARED, "client": "shared"},
     )
@@ -2376,7 +2390,6 @@ def _billing(api: Contract) -> None:
     api.resource(
         collection="/api/v1/payments",
         schema="Payment",
-        write="PaymentWrite",
         id_param="payment_id",
         tag="Billing",
         feature="payments",
@@ -2541,7 +2554,6 @@ def _billing(api: Contract) -> None:
         response_schema=_page("PaymentRefund"),
         paginate=True,
         include=True,
-        writes=False,
         replaceable="time",
         extra_access={**WALL, "include_scope_pattern": "views:{module_id}.{view}:read"},
     )
@@ -2627,7 +2639,6 @@ def _billing(api: Contract) -> None:
         roles=BILLING,
         scopes=["invoices:read"],
         response="BillingWorklist",
-        writes=False,
         replaceable="time",
         extra_access=WALL,
     )
@@ -2686,7 +2697,6 @@ def _billing(api: Contract) -> None:
             required_query=required,
             csv=True,
             response="ReportTable",
-            writes=False,
             replaceable=replaceable,
             extra_access=WALL,
         )
@@ -2696,7 +2706,6 @@ def _trust(api: Contract) -> None:
     api.resource(
         collection="/api/v1/trust-accounts",
         schema="TrustAccount",
-        write="TrustAccountWrite",
         id_param="trust_account_id",
         tag="Trust",
         feature="trust-accounts",
@@ -2713,7 +2722,6 @@ def _trust(api: Contract) -> None:
     api.resource(
         collection="/api/v1/trust-ledger",
         schema="TrustEntry",
-        write="TrustEntryWrite",
         id_param="trust_entry_id",
         tag="Trust",
         feature="trust-ledger",
@@ -2823,7 +2831,6 @@ def _trust(api: Contract) -> None:
         query=["matter_id", "client_id", "trust_account_id"],
         response_schema=_page("TrustBalanceRow"),
         paginate=True,
-        writes=False,
         replaceable="trust",
         extra_access=WALL,
     )
@@ -2865,7 +2872,6 @@ def _trust(api: Contract) -> None:
     api.resource(
         collection="/api/v1/trust-replenishment-requests",
         schema="TrustReplenishment",
-        write="TrustReplenishmentWrite",
         id_param="replenishment_id",
         tag="Trust",
         feature="trust-replenishment",
@@ -2916,7 +2922,6 @@ def _trust(api: Contract) -> None:
     api.resource(
         collection="/api/v1/trust-reconciliations",
         schema="TrustReconciliation",
-        write="TrustReconciliationWrite",
         id_param="reconciliation_id",
         tag="Trust",
         feature="trust-reconciliation",
@@ -3208,7 +3213,6 @@ def _trust_signoff(api: Contract, wall_note: str) -> None:
             "application/pdf": {"schema": {"type": "string", "contentMediaType": "application/pdf"}},
             "text/csv": {"schema": {"type": "string"}},
         },
-        writes=False,
         extra_parameters=[
             {"name": "format", "in": "query", "required": False, "schema": {"type": "string", "enum": ["pdf", "csv"]}, "description": "pdf is the default."},
             {"name": "section", "in": "query", "required": False,
@@ -3219,11 +3223,69 @@ def _trust_signoff(api: Contract, wall_note: str) -> None:
     )
 
 
+def _court_calendar(api: Contract) -> None:
+    """Court-date proposals. Paths sit under /api/v1/calendar/ so a module that
+    replaces the calendar receives them instead of the core writing its own calendar."""
+    proposal = {
+        "type": "object",
+        "additionalProperties": True,
+        "description": "One proposed hearing or deadline still waiting for a person, or the decision already recorded.",
+    }
+    common = dict(
+        tag="Calendar",
+        features=["calendar"],
+        roles=STAFF,
+        replaceable="calendar",
+        extra_access=WALL,
+    )
+    api.add(
+        "get",
+        "/api/v1/calendar/court-proposals",
+        operation_id="listCourtCalendarProposal",
+        summary="List court date proposals",
+        description="Unresolved court-date proposals the caller may read. Each source file is checked. A source the caller cannot open is omitted. Nothing here is on the calendar until it is accepted.",
+        scopes=["calendar:read"],
+        response_schema={"type": "object", "additionalProperties": True, "properties": {"proposals": {"type": "array", "items": proposal}}},
+        paginate=True,
+        **common,
+    )
+    body = {"type": "object", "additionalProperties": True, "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar. matter_id, due_on, and target_event_id resolve a proposal that is not ready."}
+    accept_events = ["calendar_event.created", "calendar_event.updated", "calendar_event.deleted", "deadline.created", "deadline.updated"]
+    for action, operation_id, summary, scopes, events in (
+        ("accept", "acceptCourtCalendarProposal", "Accept a court date proposal", ["calendar:write", "deadlines:write"], accept_events),
+        ("decline", "declineCourtCalendarProposal", "Decline a court date proposal", ["calendar:write"], None),
+        ("defer", "deferCourtCalendarProposal", "Defer a court date proposal", ["calendar:write"], None),
+    ):
+        api.add(
+            "post",
+            "/api/v1/calendar/court-proposals/{proposal_id}/" + action,
+            operation_id=operation_id,
+            summary=summary,
+            description=summary + ". The decision and any calendar change commit together. A repeat accept returns the existing calendar row. Accepting a deadline needs deadlines:write as well as calendar:write. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set. Decline does not remove an event that was already accepted.",
+            scopes=scopes,
+            body_schema=body,
+            response_schema=proposal,
+            events=events,
+            **common,
+        )
+    api.add(
+        "post",
+        "/api/v1/calendar/court-proposals:bulk",
+        operation_id="bulkCourtCalendarProposal",
+        summary="Accept or decline several court date proposals",
+        description="Each id is decided on its own. One failure does not undo the others. Uncertain cancellation targets are refused rather than applied to the wrong event. Accepting a deadline needs deadlines:write as well as calendar:write.",
+        scopes=["calendar:write", "deadlines:write"],
+        body_schema={"type": "object", "additionalProperties": False, "required": ["ids", "action"], "properties": {"ids": {"type": "array", "items": {"type": "string"}}, "action": {"type": "string", "enum": ["accept", "decline"]}, "seen_updated_at": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Map of proposal id to the seen_updated_at revision the reviewer opened."}}},
+        response_schema={"type": "object", "additionalProperties": True},
+        events=accept_events,
+        **common,
+    )
+
+
 def _calendar(api: Contract) -> None:
     api.resource(
         collection="/api/v1/calendar-events",
         schema="CalendarEvent",
-        write="CalendarEventWrite",
         id_param="calendar_event_id",
         tag="Calendar",
         feature="calendar",
@@ -3249,10 +3311,10 @@ def _calendar(api: Contract) -> None:
     busy_read["description"] += " origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
     busy_read["responses"]["200"]["content"]["application/json"]["schema"] = {"anyOf": [_page("CalendarEvent"), _page("CalendarBusyBlock"), _page("CalendarOccupancyBlock")]}
     busy_read["x-togavsu-mcp"]["description"] = busy_read["description"]
+    _court_calendar(api)
     api.resource(
         collection="/api/v1/deadlines",
         schema="Deadline",
-        write="DeadlineWrite",
         id_param="deadline_id",
         tag="Calendar",
         feature="deadlines",
@@ -3289,7 +3351,6 @@ def _calendar(api: Contract) -> None:
     api.resource(
         collection="/api/v1/ical-feeds",
         schema="IcalFeed",
-        write="IcalFeedWrite",
         id_param="feed_id",
         tag="Calendar",
         feature="ical",
@@ -3353,7 +3414,6 @@ def _calendar(api: Contract) -> None:
         scopes=[],
         public=True,
         response_content={"text/calendar": {"schema": {"type": "string"}}},
-        writes=False,
         replaceable="calendar",
         extra_access=ICAL_POLICY,
     )
@@ -3424,7 +3484,6 @@ def _files(api: Contract) -> None:
         roles=STAFF,
         scopes=["files:read"],
         response="File",
-        writes=False,
         include=True,
         extra_access={
             **FILE_WALL,
@@ -3543,7 +3602,6 @@ def _files(api: Contract) -> None:
         response_schema=_page("FileVersion"),
         paginate=True,
         include=True,
-        writes=False,
         extra_access={**SHARED, "include_scope_pattern": "views:{module_id}.{view}:read"},
     )
     api.add(
@@ -3579,7 +3637,6 @@ def _files(api: Contract) -> None:
         scopes=["files:read"],
         response_schema=_page("FileHistoryEntry"),
         paginate=True,
-        writes=False,
         extra_access=SHARED,
     )
     api.add(
@@ -3595,7 +3652,6 @@ def _files(api: Contract) -> None:
         response_schema=_page("FileLink"),
         paginate=True,
         include=True,
-        writes=False,
         extra_access=SHARED,
     )
     api.add(
@@ -3652,7 +3708,6 @@ def _files(api: Contract) -> None:
         scopes=["files:read"],
         query=["disposition", "confirm"],
         response_content={"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
-        writes=False,
         events=["file.downloaded"],
         error_codes=["quarantine_confirmation_required"],
         extra_access={**SHARED, **FILE_DOWNLOAD},
@@ -3677,7 +3732,6 @@ def _files(api: Contract) -> None:
         roles=STAFF,
         scopes=["files:read", "files:share"],
         response="FileShareLink",
-        writes=False,
         error_codes=["validation"],
         extra_access={**FILE_WALL, "module_delegation": "delegated_viewer_or_service_principal"},
     )
@@ -3703,7 +3757,6 @@ def _files(api: Contract) -> None:
         scopes=[],
         public=True,
         response_content={"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
-        writes=False,
         events=["file.downloaded"],
         error_codes=["gone"],
     )
@@ -3756,7 +3809,6 @@ def _files(api: Contract) -> None:
         response_schema=_page("FileRendition"),
         paginate=True,
         include=True,
-        writes=False,
         extra_access=SHARED,
     )
     api.add(
@@ -3776,7 +3828,6 @@ def _files(api: Contract) -> None:
         scopes=["files:read"],
         query=["confirm"],
         response_content={"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
-        writes=False,
         events=["file.downloaded"],
         error_codes=["quarantine_confirmation_required"],
         extra_access={**SHARED, **FILE_DOWNLOAD},
@@ -3818,7 +3869,6 @@ def _files(api: Contract) -> None:
         roles=STAFF + ["client"],
         scopes=["files:write"],
         response="FileUpload",
-        writes=False,
         extra_access={
             "client": "own",
             "owner": "self",
@@ -3963,7 +4013,6 @@ def _files(api: Contract) -> None:
     api.resource(
         collection="/api/v1/folders",
         schema="Folder",
-        write="FolderWrite",
         id_param="folder_id",
         tag="Files",
         feature="folders",
@@ -4036,7 +4085,6 @@ def _files(api: Contract) -> None:
         roles=FIRM,
         scopes=["files:read"],
         response="EditorInfo",
-        writes=False,
     )
     api.add(
         "get",
@@ -4050,7 +4098,6 @@ def _files(api: Contract) -> None:
         scopes=["editor:run"],
         response_schema=_page("EditorCommand"),
         paginate=True,
-        writes=False,
     )
     api.add(
         "post",
@@ -4118,7 +4165,6 @@ def _files(api: Contract) -> None:
     api.resource(
         collection="/api/v1/court-profiles",
         schema="CourtProfile",
-        write="CourtProfileWrite",
         id_param="court_profile_id",
         tag="Editor",
         feature="court-profiles",
@@ -4146,7 +4192,6 @@ def _files(api: Contract) -> None:
     api.resource(
         collection="/api/v1/storage-backends",
         schema="StorageBackend",
-        write="StorageBackendWrite",
         id_param="storage_backend_id",
         tag="Storage",
         feature="storage-backends",
@@ -4172,7 +4217,6 @@ def _files(api: Contract) -> None:
     api.resource(
         collection="/api/v1/storage-moves",
         schema="StorageMove",
-        write="StorageMoveWrite",
         id_param="storage_move_id",
         tag="Storage",
         feature="storage-moves",
@@ -4243,7 +4287,6 @@ def _doc_tender(api: Contract) -> None:
         paginate=True,
         include=True,
         query=["matter_id", "status"],
-        writes=False,
         extra_access=FILE_WALL,
     )
     api.add(
@@ -4258,7 +4301,6 @@ def _doc_tender(api: Contract) -> None:
         scopes=["doc_tender:read"],
         response="DocTenderJob",
         include=True,
-        writes=False,
         extra_access=FILE_WALL,
     )
     api.add(
@@ -4336,7 +4378,6 @@ def _doc_tender(api: Contract) -> None:
         scopes=["doc_tender:read"],
         response="DocTenderResult",
         include=True,
-        writes=False,
         extra_access=FILE_WALL,
     )
     api.add(
@@ -4354,7 +4395,6 @@ def _doc_tender(api: Contract) -> None:
         roles=STAFF,
         scopes=["doc_tender:read"],
         response="DocTenderFileStatus",
-        writes=False,
         extra_access=FILE_WALL,
     )
     api.add(
@@ -4402,7 +4442,6 @@ def _doc_tender(api: Contract) -> None:
                 "description": "File ids, repeated or comma separated; at most api.max_page_size (default 200).",
             }
         ],
-        writes=False,
         extra_access=FILE_WALL,
     )
     api.add(
@@ -4460,12 +4499,10 @@ def _doc_tender(api: Contract) -> None:
         roles=ADMIN,
         scopes=["doc_tender:read"],
         response="DocTenderModelChoices",
-        writes=False,
     )
     api.resource(
         collection="/api/v1/doc-tender/categories",
         schema="DocCategory",
-        write="DocCategoryWrite",
         id_param="category_id",
         tag="Doc Tender",
         feature="doc-tender",
@@ -4490,7 +4527,6 @@ def _doc_tender(api: Contract) -> None:
         roles=STAFF,
         scopes=["doc_tender:read"],
         response="NamingPattern",
-        writes=False,
     )
     api.add(
         "put",
@@ -4535,7 +4571,6 @@ def _shell(api: Contract) -> None:
         query=["q", "scope"],
         required_query=["q"],
         response="SearchResponse",
-        writes=False,
         extra_access={**WALL, "client": "deny"},
     )
     api.add(
@@ -4552,7 +4587,6 @@ def _shell(api: Contract) -> None:
         roles=["client"],
         scopes=["profile:read"],
         response="ClientNavContext",
-        writes=False,
         extra_access={**VIEWER, "client": "own"},
     )
     api.add(
@@ -4594,7 +4628,6 @@ def _shell(api: Contract) -> None:
                 "url": {"type": "string", "format": "uri", "description": "Absolute https address on the firm's host."},
             },
         },
-        writes=False,
         error_codes=["forbidden", "scope_denied", "not_found", "validation", "conflict"],
         extra_parameters=[
             {"name": "kind", "in": "query", "required": True, "schema": {"type": "string", "enum": ["invoice", "plan", "payment_method", "signature"]}, "description": "The record the address is for."},
@@ -4618,7 +4651,6 @@ def _shell(api: Contract) -> None:
         roles=FIRM,
         scopes=["profile:read"],
         response="NavContext",
-        writes=False,
         extra_access={
             "matter_wall": True,
             "admin_bypasses_wall": True,
@@ -4635,7 +4667,6 @@ def _shell(api: Contract) -> None:
     api.resource(
         collection="/api/v1/notifications",
         schema="Notification",
-        write="NotificationWrite",
         id_param="notification_id",
         tag="Shell",
         feature="notifications",
@@ -4701,7 +4732,6 @@ def _shell(api: Contract) -> None:
         scopes=["layouts:read"],
         response_schema=_page("WidgetCatalogItem"),
         paginate=True,
-        writes=False,
     )
     for widget_id, roles, scope, feature in (
         ("my-time", STAFF, "time:read", "time-entries"),
@@ -4733,7 +4763,6 @@ def _shell(api: Contract) -> None:
             scopes=[scope],
             query=["from_date", "to_date", "matter_id"],
             response="Widget",
-            writes=False,
             extra_access=WALL,
         )
     api.add(
@@ -4748,7 +4777,6 @@ def _shell(api: Contract) -> None:
         roles=FIRM,
         scopes=["layouts:read"],
         response="HomeLayout",
-        writes=False,
     )
     api.add(
         "put",
@@ -4767,7 +4795,6 @@ def _shell(api: Contract) -> None:
     api.resource(
         collection="/api/v1/me/layouts",
         schema="HomeLayout",
-        write="HomeLayoutWrite",
         id_param="layout_id",
         tag="Shell",
         feature="layouts",
@@ -4827,7 +4854,6 @@ def _shell(api: Contract) -> None:
         scopes=["layouts:read"],
         response_schema=_page("LayoutPage"),
         paginate=True,
-        writes=False,
     )
     api.add(
         "get",
@@ -4842,7 +4868,6 @@ def _shell(api: Contract) -> None:
         scopes=["layouts:read"],
         response_schema=_page("HomeLayout"),
         paginate=True,
-        writes=False,
         extra_access=OWN,
     )
     api.add(
@@ -4856,7 +4881,6 @@ def _shell(api: Contract) -> None:
         roles=ADMIN,
         scopes=["layouts:read"],
         response="RoleLayout",
-        writes=False,
     )
     api.add(
         "put",
@@ -4875,7 +4899,6 @@ def _shell(api: Contract) -> None:
     api.resource(
         collection="/api/v1/help/sections",
         schema="HelpSection",
-        write="HelpSectionWrite",
         id_param="section_id",
         tag="Help",
         feature="help",
@@ -4890,7 +4913,6 @@ def _shell(api: Contract) -> None:
     api.resource(
         collection="/api/v1/help/items",
         schema="HelpItem",
-        write="HelpItemWrite",
         id_param="item_id",
         tag="Help",
         feature="help",
@@ -4916,7 +4938,6 @@ def _shell(api: Contract) -> None:
         query=["q", "screen"],
         response_schema=_page("HelpTopic"),
         paginate=True,
-        writes=False,
     )
     api.add(
         "get",
@@ -4929,7 +4950,6 @@ def _shell(api: Contract) -> None:
         roles=FIRM + ["client"],
         scopes=["help:read"],
         response_content={"text/html": {"schema": {"type": "string"}}, "text/markdown": {"schema": {"type": "string"}}},
-        writes=False,
         extra_access=dict(MODULE_GUIDE),
     )
     api.add(
@@ -4943,7 +4963,6 @@ def _shell(api: Contract) -> None:
         roles=FIRM + ["client"],
         scopes=["help:read"],
         response_content={"application/pdf": {"schema": {"type": "string", "contentMediaType": "application/pdf"}}},
-        writes=False,
         extra_access=dict(MODULE_GUIDE),
     )
     api.add(
@@ -4957,7 +4976,6 @@ def _shell(api: Contract) -> None:
         roles=FIRM + ["client"],
         scopes=["help:read"],
         response_content={"text/html": {"schema": {"type": "string"}}},
-        writes=False,
         mcp="alias",
         canonical="getHelpGuide",
         extra_access=dict(MODULE_GUIDE),
@@ -4973,7 +4991,6 @@ def _shell(api: Contract) -> None:
         roles=FIRM + ["client"],
         scopes=["help:read"],
         response_content={"application/pdf": {"schema": {"type": "string", "contentMediaType": "application/pdf"}}},
-        writes=False,
         mcp="alias",
         canonical="getHelpGuidePdf",
         extra_access=dict(MODULE_GUIDE),
@@ -4990,7 +5007,6 @@ def _shell(api: Contract) -> None:
         scopes=["help:read"],
         response_schema=_page("HelpPage"),
         paginate=True,
-        writes=False,
         extra_access=dict(MODULE_GUIDE),
     )
     api.add(
@@ -5058,7 +5074,6 @@ def _shell(api: Contract) -> None:
         query=["actor_kind", "actor_id", "matter_id", "from_time", "to_time"],
         response_schema=_page("Event"),
         paginate=True,
-        writes=False,
         extra_access=WALL,
     )
     api.add(
@@ -5115,7 +5130,6 @@ def _shell(api: Contract) -> None:
         query=["entity_type", "entity_id", "actor_id", "from_time", "to_time"],
         response_schema=_page("AuditEntry"),
         paginate=True,
-        writes=False,
     )
     api.add(
         "get",
@@ -5134,7 +5148,6 @@ def _shell(api: Contract) -> None:
         scopes=["webhooks:read"],
         response_schema=_page("WebhookEvent"),
         paginate=True,
-        writes=False,
     )
 
 
@@ -5152,7 +5165,6 @@ def _admin(api: Contract) -> None:
         response_schema=_page("Setting"),
         paginate=True,
         query=["tab"],
-        writes=False,
     )
     api.add(
         "get",
@@ -5165,7 +5177,6 @@ def _admin(api: Contract) -> None:
         roles=ADMIN,
         scopes=["settings:read"],
         response="Setting",
-        writes=False,
     )
     api.add(
         "patch",
@@ -5207,7 +5218,6 @@ def _admin(api: Contract) -> None:
         roles=FIRM,
         scopes=["settings:read"],
         response="Appearance",
-        writes=False,
     )
     api.add(
         "put",
@@ -5235,7 +5245,6 @@ def _admin(api: Contract) -> None:
         scopes=["ai:admin"],
         response_schema=_page("AiProvider"),
         paginate=True,
-        writes=False,
     )
     api.add(
         "put",
@@ -5308,7 +5317,6 @@ def _admin(api: Contract) -> None:
         query=["from_time", "to_time", "matter_id", "ai_task", "ai_provider", "ai_module_id"],
         response_schema=_page("AiCall"),
         paginate=True,
-        writes=False,
     )
     api.add(
         "put",
@@ -5416,7 +5424,6 @@ def _admin(api: Contract) -> None:
     api.resource(
         collection="/api/v1/problem-reports",
         schema="ProblemReport",
-        write="ProblemReportWrite",
         id_param="problem_report_id",
         tag="Mail",
         feature="problem-reports",
@@ -5439,7 +5446,6 @@ def _admin(api: Contract) -> None:
         roles=ADMIN,
         scopes=["settings:read"],
         response="SeatCount",
-        writes=False,
     )
     api.resource(
         collection="/api/v1/backups",
@@ -5490,7 +5496,6 @@ def _admin(api: Contract) -> None:
         roles=ADMIN,
         scopes=["backups:admin"],
         response_content={"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
-        writes=False,
         extra_parameters=[
             {
                 "name": "Range",
@@ -5521,7 +5526,6 @@ def _admin(api: Contract) -> None:
     api.resource(
         collection="/api/v1/backup-destinations",
         schema="BackupDestination",
-        write="BackupDestinationWrite",
         id_param="destination_id",
         tag="Backups",
         feature="backup-destinations",
@@ -5548,7 +5552,6 @@ def _admin(api: Contract) -> None:
     api.resource(
         collection="/api/v1/restores",
         schema="Restore",
-        write="RestoreWrite",
         id_param="restore_id",
         tag="Backups",
         feature="restores",
@@ -5592,7 +5595,6 @@ def _admin(api: Contract) -> None:
         roles=ADMIN,
         scopes=["backups:admin"],
         response="ScheduledRestore",
-        writes=False,
         extra_access={"matter_wall": False, "client": "deny"},
     )
     api.add(
@@ -5634,7 +5636,6 @@ def _admin(api: Contract) -> None:
         roles=ANY,
         scopes=["profile:read"],
         response="RestoreNotice",
-        writes=False,
         extra_access=OWN,
     )
     # Backup and restore ids are the supervisor's names, not UUIDs.
@@ -5719,7 +5720,6 @@ def _admin(api: Contract) -> None:
         scopes=["updates:admin"],
         response_schema=_page("UpdateRecord"),
         paginate=True,
-        writes=False,
     )
     api.add(
         "post",
@@ -5816,7 +5816,6 @@ def _carryovers(api: Contract) -> None:
         roles=ADMIN,
         scopes=["backups:admin"],
         response="CarryoverJob",
-        writes=False,
     )
     api.add(
         "post",
@@ -5871,7 +5870,6 @@ def _modules(api: Contract) -> None:
         scopes=["modules:read"],
         response_schema=_page("Module"),
         paginate=True,
-        writes=False,
     )
     api.add(
         "post",
@@ -5913,7 +5911,6 @@ def _modules(api: Contract) -> None:
         roles=ADMIN,
         scopes=["modules:read"],
         response="Module",
-        writes=False,
     )
     api.add(
         "post", "/api/v1/modules/{module_id}/report",
@@ -6021,7 +6018,6 @@ def _modules(api: Contract) -> None:
         roles=ADMIN,
         scopes=["modules:read"],
         response_schema={"type":"array","items":{"type":"object","additionalProperties":True}},
-        writes=False,
     )
     api.add(
         "put",
@@ -6088,7 +6084,6 @@ def _modules(api: Contract) -> None:
         scopes=["profile:read"],
         response_schema=_page("ModuleDevice"),
         paginate=True,
-        writes=False,
         extra_access=DEVICE_GRANT_OWNERSHIP,
     )
     api.add(
@@ -6177,7 +6172,6 @@ def _modules(api: Contract) -> None:
         roles=[],
         scopes=["module_secrets:write"],
         response="ModuleSecret",
-        writes=False,
         error_codes=["forbidden", "scope_denied", "not_found"],
         extra_access=MODULE_SECRET,
     )
@@ -6266,7 +6260,6 @@ def _modules(api: Contract) -> None:
         scopes=["modules:read"],
         response="ModuleContractLink",
         paginate=True,
-        writes=False,
     )
     api.add(
         "post",
@@ -6334,7 +6327,6 @@ def _modules(api: Contract) -> None:
             },
         },
         paginate=True,
-        writes=False,
         error_codes=["scope_denied", "not_found", "forbidden"],
         extra_access={"module_delegation": "service_principal"},
     )
@@ -6434,7 +6426,6 @@ def _modules(api: Contract) -> None:
         scopes=["modules:read"],
         response="ModuleStaffBanner",
         paginate=True,
-        writes=False,
     )
     api.add(
         "put",
@@ -6468,7 +6459,6 @@ def _modules(api: Contract) -> None:
         query=["q"],
         response_schema=_page("MarketplaceListing"),
         paginate=True,
-        writes=False,
         error_codes=["marketplace_unconfigured"],
     )
     api.add(
@@ -6482,7 +6472,6 @@ def _modules(api: Contract) -> None:
         roles=ADMIN,
         scopes=["modules:read"],
         response="MarketplaceListing",
-        writes=False,
     )
     api.resource(
         collection="/api/v1/module-alerts",
@@ -6502,7 +6491,6 @@ def _modules(api: Contract) -> None:
     api.resource(
         collection="/api/v1/trusted-signing-keys",
         schema="TrustedKey",
-        write="TrustedKeyWrite",
         id_param="key_id",
         tag="Modules",
         feature="modules",
@@ -6544,7 +6532,6 @@ def _modules(api: Contract) -> None:
         scopes=["modules:read"],
         response_schema=_page("DomainHandler"),
         paginate=True,
-        writes=False,
     )
     api.add(
         "put",
@@ -6732,7 +6719,6 @@ def _calendar_sync(api: Contract) -> None:
         scopes=["calendar:read"],
         response="CalendarAccountList",
         paginate=True,
-        writes=False,
         **sync,
     )
     api.add(
@@ -6771,7 +6757,6 @@ def _calendar_sync(api: Contract) -> None:
         scopes=["calendar:read"],
         response="CalendarLinkList",
         paginate=True,
-        writes=False,
         **sync,
     )
     api.add(
@@ -6849,7 +6834,6 @@ def _calendar_sync(api: Contract) -> None:
         scopes=["calendar:read"],
         response="DeletedCalendarEventList",
         paginate=True,
-        writes=False,
         extra_access=WALL,
         **sync,
     )
@@ -6881,27 +6865,6 @@ def _calendar_sync(api: Contract) -> None:
     ):
         operation = api.spec["paths"][path][method]
         operation["x-togavsu-mcp"]["description"] = operation["description"]
-
-
-def _page(schema: str) -> dict:
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["data", "page"],
-        "properties": {
-            "data": {"type": "array", "items": {"$ref": f"#/components/schemas/{schema}"}},
-            "page": {"$ref": "#/components/schemas/Page"},
-        },
-    }
-
-
-def _batch_result(schema: str) -> dict:
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["data"],
-        "properties": {"data": {"type": "array", "items": {"$ref": f"#/components/schemas/{schema}"}}},
-    }
 
 
 def _report_description(report_id: str) -> str:

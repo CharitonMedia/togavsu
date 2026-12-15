@@ -32,12 +32,14 @@ type NewPhone struct {
 // values ride on Contact.Custom; CreateContact checks them before the contact exists and
 // saves them with it.
 type NewContact struct {
-	Contact  ContactInput
-	Phones   []NewPhone
-	Email    string
-	Address  domain.ContactAddress
-	MatterID domain.ID
-	Role     string
+	Contact       ContactInput
+	Phones        []NewPhone
+	Email         string
+	MoreEmails    []string
+	Address       domain.ContactAddress
+	MoreAddresses []domain.ContactAddress
+	MatterID      domain.ID
+	Role          string
 }
 
 // CreateContactWith stores the contact and everything the form gave in one unit, so a
@@ -45,6 +47,20 @@ type NewContact struct {
 func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in NewContact) (_ domain.Contact, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
+	// The form's idempotency key covers the contact and its phones, email and address.
+	// CreateContact would claim the same key for the contact row alone, and a second
+	// submit would then add those rows again.
+	key := in.Contact.IdempotencyKey
+	in.Contact.IdempotencyKey = ""
+	var replay domain.Contact
+	hit, hold, err := s.idemBegin(ctx, p, key, "create_contact_form", "", in, &replay)
+	if err != nil {
+		return domain.Contact{}, err
+	}
+	defer hold.abort()
+	if hit {
+		return replay, nil
+	}
 	// Check every part before the contact exists, so a refused value leaves nothing
 	// behind even where the store has no transaction to roll back.
 	var phones []NewPhone
@@ -67,6 +83,17 @@ func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in 
 	email := strings.TrimSpace(in.Email)
 	if email != "" && !validEmail(email) {
 		return domain.Contact{}, domain.Invalid("email", "enter a full email address, like name@example.com")
+	}
+	var moreEmails []string
+	for _, extra := range in.MoreEmails {
+		extra = strings.TrimSpace(extra)
+		if extra == "" {
+			continue
+		}
+		if !validEmail(extra) {
+			return domain.Contact{}, domain.Invalid("email", "enter a full email address, like name@example.com")
+		}
+		moreEmails = append(moreEmails, extra)
 	}
 	if !in.MatterID.IsZero() {
 		if err := s.gateMatter(ctx, p, in.MatterID, domain.ActionWrite); err != nil {
@@ -91,6 +118,11 @@ func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in 
 			return domain.Contact{}, err
 		}
 	}
+	for _, extra := range moreEmails {
+		if _, err := s.AddEmail(ctx, p, row.ID, "", extra, today, false); err != nil {
+			return domain.Contact{}, err
+		}
+	}
 	if addressGiven(in.Address) {
 		addr := in.Address
 		addr.ContactID, addr.Primary, addr.EffectiveFrom = row.ID, true, today
@@ -101,10 +133,25 @@ func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in 
 			return domain.Contact{}, err
 		}
 	}
+	for _, extra := range in.MoreAddresses {
+		if !addressGiven(extra) {
+			continue
+		}
+		extra.ContactID, extra.Primary, extra.EffectiveFrom = row.ID, false, today
+		if extra.Country == "" {
+			extra.Country = "US"
+		}
+		if _, err := s.AddAddress(ctx, p, extra); err != nil {
+			return domain.Contact{}, err
+		}
+	}
 	if !in.MatterID.IsZero() {
 		if _, err := s.AddParty(ctx, p, in.MatterID, PartyInput{ContactID: row.ID, Role: in.Role}); err != nil {
 			return domain.Contact{}, err
 		}
+	}
+	if err := hold.finish(ctx, row); err != nil {
+		return domain.Contact{}, err
 	}
 	return row, nil
 }

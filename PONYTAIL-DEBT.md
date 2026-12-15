@@ -63,7 +63,7 @@ ponytail: since 2026-11-16 new assignments run Cursor's CLI in the lane job with
 2. `internal/practice/service.go` — `New` without a key seals SSN and EIN with a process-local AES-256-GCM key. Ceiling: only tests and `NewWithSettings` use it; the core calls `NewWithKey` with the installer field key, so sealed values survive restarts there. Upgrade path: remove the keyless constructors. Trigger: a production caller other than the core constructs `practice.Service`.
 3. `internal/practice/contact_hub.go` `MatterChoices` — the contact page and the new contact form suggest at most `api.max_page_size` (200 by default) open matters the user can write, newest opened first, and only to a user who may write contacts. Ceiling: an older matter is not in the suggestions; `MatchMatter` still finds it on submit when its full number or name is typed. Upgrade path: a writable filter on `LookupMatters` (`GET /api/v1/matters/lookup`) and the shared `web/static/matter-pick.js` search behind this picker, as the other matter pickers have. Trigger: a firm reports a matter it cannot find in the picker, or the contact page's p95 passes 300 ms with the cap in place.
 
-Debt count: 72.
+Debt count: 73.
 
 ## Integration ceilings
 
@@ -125,6 +125,10 @@ Recorded by the documents integration (phase 4).
 ## Calendar sync ceilings
 
 1. `internal/calsync/google/googlefake/fake.go` `expand`: with no timeMax (an incremental list, or a list with no window) an open-ended recurring series lists at most 730 instances; Google's reference gives no stopping point for that case. Recurrence the fake can't expand (BYDAY, BYMONTHDAY, WKST, YEARLY, EXDATE, RDATE and the like) is refused on write rather than listed wrong. Ceiling: open-ended series past 730 instances without a window. Upgrade: match Google's own limit once it is measured. Trigger: a sync test needs an open-ended series listed without timeMax past 730 instances.
+
+## Court calendar ceilings
+
+1. `internal/courtcal/service.go` `span` — a hearing whose order states a start time and no end time is stored as a one-hour hold, and the event note says the court did not state the end. Ceiling: the hour is a calendar-row requirement, not a time the order gave. Upgrade path: store a start with no end once calendar events allow it. Trigger: calendar events accept a start time with no end time.
 
 ## Carry-over ceilings
 

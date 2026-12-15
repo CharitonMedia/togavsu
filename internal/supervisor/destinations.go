@@ -1221,23 +1221,6 @@ func renameNoReplaceAt(oldDir int, oldName string, newDir int, newName string) e
 	return nil
 }
 
-// acknowledgeTempGone syncs the directory and checks the name again. A sync
-// failure or a name that is still present keeps the caller from forgetting it.
-func (p *PathDestination) acknowledgeTempGone(dir *os.File, name string) error {
-	if err := p.syncDirectory(dir, "delete"); err != nil {
-		return fmt.Errorf("%w: directory sync after temp delete: %v", ErrRemoteUncertain, err)
-	}
-	fd, err := syscall.Openat(int(dir.Fd()), name, syscall.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err == syscall.ENOENT {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	syscall.Close(fd)
-	return errTempIdentity
-}
-
 func (p *PathDestination) Delete(ctx context.Context, name string) error {
 	if err := ctx.Err(); err != nil {
 		return err

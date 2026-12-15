@@ -14,20 +14,20 @@ import (
 // JSON endpoints for bank import, matching and the worksheet (PRD batch 3 section 7.10).
 
 func (h *Handler) bankRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/trust/accounts/{trust_account_id}/statements", h.listStatements)
-	mux.HandleFunc("POST /api/v1/trust/accounts/{trust_account_id}/statements", h.importStatement)
-	mux.HandleFunc("POST /api/v1/trust/accounts/{trust_account_id}/statements:preview", h.previewStatement)
-	mux.HandleFunc("GET /api/v1/trust/accounts/{trust_account_id}/bank-lines", h.listBankLines)
-	mux.HandleFunc("GET /api/v1/trust/accounts/{trust_account_id}/unmatched-entries", h.listUnmatched)
-	mux.HandleFunc("GET /api/v1/trust/accounts/{trust_account_id}/worksheet", h.worksheet)
-	mux.HandleFunc("POST /api/v1/trust/matches", h.createMatch)
-	mux.HandleFunc("GET /api/v1/trust/matches/{match_id}", h.getMatch)
-	mux.HandleFunc("POST /api/v1/trust/matches/{match_id}/unmatch", h.unmatch)
-	mux.HandleFunc("GET /api/v1/trust/match-suggestions", h.listSuggestions)
-	mux.HandleFunc("POST /api/v1/trust/reconciliations/{reconciliation_id}/signoff", h.signRecon)
-	mux.HandleFunc("GET /api/v1/trust/reconciliations/{reconciliation_id}/signoff", h.getSignoff)
-	mux.HandleFunc("POST /api/v1/trust/reconciliations/{reconciliation_id}/reopen", h.reopenRecon)
-	mux.HandleFunc("GET /api/v1/trust/reconciliations/{reconciliation_id}/report", h.signoffReport)
+	mux.HandleFunc("GET /api/v1/trust/accounts/{trust_account_id}/statements", h.api(h.listStatements))
+	mux.HandleFunc("POST /api/v1/trust/accounts/{trust_account_id}/statements", h.api(h.importStatement))
+	mux.HandleFunc("POST /api/v1/trust/accounts/{trust_account_id}/statements:preview", h.api(h.previewStatement))
+	mux.HandleFunc("GET /api/v1/trust/accounts/{trust_account_id}/bank-lines", h.api(h.listBankLines))
+	mux.HandleFunc("GET /api/v1/trust/accounts/{trust_account_id}/unmatched-entries", h.api(h.listUnmatched))
+	mux.HandleFunc("GET /api/v1/trust/accounts/{trust_account_id}/worksheet", h.api(h.worksheet))
+	mux.HandleFunc("POST /api/v1/trust/matches", h.api(h.createMatch))
+	mux.HandleFunc("GET /api/v1/trust/matches/{match_id}", h.api(h.getMatch))
+	mux.HandleFunc("POST /api/v1/trust/matches/{match_id}/unmatch", h.api(h.unmatch))
+	mux.HandleFunc("GET /api/v1/trust/match-suggestions", h.api(h.listSuggestions))
+	mux.HandleFunc("POST /api/v1/trust/reconciliations/{reconciliation_id}/signoff", h.api(h.signRecon))
+	mux.HandleFunc("GET /api/v1/trust/reconciliations/{reconciliation_id}/signoff", h.api(h.getSignoff))
+	mux.HandleFunc("POST /api/v1/trust/reconciliations/{reconciliation_id}/reopen", h.api(h.reopenRecon))
+	mux.HandleFunc("GET /api/v1/trust/reconciliations/{reconciliation_id}/report", h.api(h.signoffReport))
 	h.bankPageRoutes(mux)
 }
 
@@ -55,65 +55,37 @@ func (h *Handler) decodeImport(w http.ResponseWriter, r *http.Request, dst *Impo
 	return nil
 }
 
-func (h *Handler) listStatements(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) listStatements(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	limit, err := limitOf(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	page, err := h.Svc.Statements(r.Context(), p, pathID(r, "trust_account_id"), r.URL.Query().Get("cursor"), limit)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	listJSON(w, page)
+	writePage(w, page, err)
 }
 
-func (h *Handler) importStatement(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) importStatement(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var in ImportInput
 	if err := h.decodeImport(w, r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
 	res, err := h.Svc.ImportStatement(r.Context(), p, pathID(r, "trust_account_id"), in, idKey(r))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, res)
+	writeResult(w, http.StatusCreated, res, err)
 }
 
-func (h *Handler) previewStatement(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) previewStatement(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var in ImportInput
 	if err := h.decodeImport(w, r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
 	res, err := h.Svc.PreviewStatement(r.Context(), p, pathID(r, "trust_account_id"), in)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
+	writeResult(w, http.StatusOK, res, err)
 }
 
-func (h *Handler) listBankLines(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) listBankLines(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	limit, err := limitOf(r)
 	if err != nil {
 		writeErr(w, err)
@@ -122,29 +94,17 @@ func (h *Handler) listBankLines(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	page, err := h.Svc.BankLines(r.Context(), p, pathID(r, "trust_account_id"), BankLineFilter{Status: q.Get("status"), FromDate: q.Get("from_date"),
 		ToDate: q.Get("to_date"), Cursor: q.Get("cursor"), Limit: limit})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	listJSON(w, page)
+	writePage(w, page, err)
 }
 
-func (h *Handler) listUnmatched(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) listUnmatched(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	limit, err := limitOf(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	page, err := h.Svc.UnmatchedEntries(r.Context(), p, pathID(r, "trust_account_id"), r.URL.Query().Get("cursor"), limit)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	listJSON(w, page)
+	writePage(w, page, err)
 }
 
 // typedBalance reads statement_balance_cents from the query, nil when absent.
@@ -160,141 +120,70 @@ func typedBalance(r *http.Request) (*int64, error) {
 	return &n, nil
 }
 
-func (h *Handler) worksheet(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) worksheet(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	bal, err := typedBalance(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	ws, err := h.Svc.Worksheet(r.Context(), p, pathID(r, "trust_account_id"), r.URL.Query().Get("end"), bal)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, ws)
+	writeResult(w, http.StatusOK, ws, err)
 }
 
-func (h *Handler) createMatch(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) createMatch(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var in MatchInput
-	if err := decode(r, &in); err != nil {
-		writeErr(w, err)
+	if !decode(w, r, &in) {
 		return
 	}
 	m, err := h.Svc.Match(r.Context(), p, in, idKey(r))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, m)
+	writeResult(w, http.StatusCreated, m, err)
 }
 
-func (h *Handler) getMatch(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) getMatch(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	m, err := h.Svc.MatchGroup(r.Context(), p, pathID(r, "match_id"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, m)
+	writeResult(w, http.StatusOK, m, err)
 }
 
-func (h *Handler) unmatch(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) unmatch(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	m, err := h.Svc.Unmatch(r.Context(), p, pathID(r, "match_id"), idKey(r))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, m)
+	writeResult(w, http.StatusOK, m, err)
 }
 
-func (h *Handler) listSuggestions(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) listSuggestions(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	limit, err := limitOf(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	page, err := h.Svc.Suggestions(r.Context(), p, qID(r, "trust_account_id"), r.URL.Query().Get("cursor"), limit)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	listJSON(w, page)
+	writePage(w, page, err)
 }
 
-func (h *Handler) signRecon(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) signRecon(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var in SignoffInput
-	if err := decode(r, &in); err != nil {
-		writeErr(w, err)
+	if !decode(w, r, &in) {
 		return
 	}
 	so, err := h.Svc.SignReconciliation(r.Context(), p, pathID(r, "reconciliation_id"), in, idKey(r))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, so)
+	writeResult(w, http.StatusCreated, so, err)
 }
 
-func (h *Handler) getSignoff(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) getSignoff(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	so, err := h.Svc.ReconciliationSignoff(r.Context(), p, pathID(r, "reconciliation_id"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, so)
+	writeResult(w, http.StatusOK, so, err)
 }
 
-func (h *Handler) reopenRecon(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) reopenRecon(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var in ReopenInput
-	if err := decode(r, &in); err != nil {
-		writeErr(w, err)
+	if !decode(w, r, &in) {
 		return
 	}
 	res, err := h.Svc.ReopenReconciliation(r.Context(), p, pathID(r, "reconciliation_id"), in, idKey(r))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
+	writeResult(w, http.StatusOK, res, err)
 }
 
 // signoffReport answers the saved PDF, or one section as CSV with format=csv.
-func (h *Handler) signoffReport(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.who(w, r)
-	if !ok {
-		return
-	}
+func (h *Handler) signoffReport(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	h.writeSignoffReport(w, r, p, pathID(r, "reconciliation_id"), writeErr)
 }
 

@@ -493,6 +493,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.Calendar, app.Files, app.Editor, app.DocTender = docs.Calendar, docs.Files, docs.Editor, docs.DocTender
+	ph.SetSource(app.DocTender.ContactSource())
 	app.CalSync = docs.CalSync
 	docs.calSyncH.Idem = app.calSyncIdem
 	docs.editorH.Idem = app.editorIdem

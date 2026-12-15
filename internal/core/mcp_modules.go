@@ -1243,12 +1243,12 @@ func safePathArg(v string) bool {
 func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq, t moduleTool, deploys uint64, rawArgs json.RawMessage) {
 	var args moduleArgs
 	if len(rawArgs) > 0 && decodeNumbers(rawArgs, &args) != nil {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		req.invalidParams(w, "invalid tool arguments")
 		return
 	}
 	// The call must be for the tool as the caller's list showed it.
 	if args.ToolRevision == "" {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing tool_revision; copy it from tools/list"})
+		req.invalidParams(w, "missing tool_revision; copy it from tools/list")
 		return
 	}
 	if args.ToolRevision != t.Revision {
@@ -1268,15 +1268,15 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 			v = strconv.FormatBool(x)
 		case nil:
 		default:
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "path argument {" + p.Name + "} must be one string, number or boolean"})
+			req.invalidParams(w, "path argument {"+p.Name+"} must be one string, number or boolean")
 			return
 		}
 		if v == "" {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing path argument {" + p.Name + "}"})
+			req.invalidParams(w, "missing path argument {"+p.Name+"}")
 			return
 		}
 		if !safePathArg(v) {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "path argument {" + p.Name + "} can't hold a slash, a backslash, ? or #, or be . or .."})
+			req.invalidParams(w, "path argument {"+p.Name+"} can't hold a slash, a backslash, ? or #, or be . or ..")
 			return
 		}
 		path = strings.ReplaceAll(path, "{"+p.Name+"}", url.PathEscape(v))
@@ -1288,18 +1288,18 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	// write, so it would promise protection the module never gets.
 	idemKey := strings.TrimSpace(args.IdempotencyKey)
 	if idemKey != "" && !t.Idempotent {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is not allowed for this operation"})
+		req.invalidParams(w, "idempotency_key is not allowed for this operation")
 		return
 	}
 	if idemKey == "" && t.Idempotent {
 		idemKey = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	}
 	if idemKey == "" && t.IdempotencyRequired {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing idempotency_key; this operation needs one, as the argument or an Idempotency-Key header"})
+		req.invalidParams(w, "missing idempotency_key; this operation needs one, as the argument or an Idempotency-Key header")
 		return
 	}
 	if len(idemKey) > domain.IdempotencyKeyMaxChars {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is too long"})
+		req.invalidParams(w, "idempotency_key is too long")
 		return
 	}
 	// Only the conditional headers the operation declares are sent, each once. A
@@ -1311,16 +1311,16 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	for key, value := range args.Headers {
 		name := http.CanonicalHeaderKey(key)
 		if !slices.ContainsFunc(t.Headers, func(h toolParam) bool { return h.Name == name }) {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "header " + key + " is not allowed for this operation"})
+			req.invalidParams(w, "header "+key+" is not allowed for this operation")
 			return
 		}
 		if givenHeaders[name] {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "header " + name + " is given more than once"})
+			req.invalidParams(w, "header "+name+" is given more than once")
 			return
 		}
 		givenHeaders[name] = true
 		if strings.ContainsFunc(value, unicode.IsControl) {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "header " + name + " can't hold a line break or other control character"})
+			req.invalidParams(w, "header "+name+" can't hold a line break or other control character")
 			return
 		}
 		if value = strings.TrimSpace(value); value != "" {
@@ -1329,7 +1329,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	for _, h := range t.Headers {
 		if h.Required && sendHeaders.Get(h.Name) == "" {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing header " + h.Name})
+			req.invalidParams(w, "missing header "+h.Name)
 			return
 		}
 	}
@@ -1337,7 +1337,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		// A JSON content value may be null on purpose, as a JSON body may; only a
 		// missing key is missing there.
 		if v, has := args.Query[qp.Name]; qp.Required && (!has || (v == nil && qp.Content == "")) {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing query argument " + qp.Name})
+			req.invalidParams(w, "missing query argument "+qp.Name)
 			return
 		}
 	}
@@ -1358,14 +1358,14 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 			}
 		}
 		if err := addQuery(part, param, v); err != nil {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: err.Error()})
+			req.invalidParams(w, err.Error())
 			return
 		}
 		for key, vals := range part {
 			if other, taken := sentBy[key]; taken {
 				names := []string{other, k}
 				sort.Strings(names)
-				rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "query arguments " + strings.Join(names, " and ") + " would both send " + strconv.Quote(key) + ", so the module couldn't tell them apart"})
+				req.invalidParams(w, "query arguments "+strings.Join(names, " and ")+" would both send "+strconv.Quote(key)+", so the module couldn't tell them apart")
 				return
 			}
 			sentBy[key] = k
@@ -1377,7 +1377,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	// A JSON body may be null on purpose. Only a missing argument is no body.
 	hasBody := len(args.Body) > 0 && (t.Body == "json" || string(args.Body) != "null")
 	if t.BodyRequired && !hasBody {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing body"})
+		req.invalidParams(w, "missing body")
 		return
 	}
 	if t.Body != "" && hasBody {
@@ -1390,12 +1390,12 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		case "form":
 			var fields map[string]any
 			if decodeNumbers(args.Body, &fields) != nil {
-				rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "body must be an object of form fields"})
+				req.invalidParams(w, "body must be an object of form fields")
 				return
 			}
 			form, err := t.formBody(fields)
 			if err != nil {
-				rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: err.Error()})
+				req.invalidParams(w, err.Error())
 				return
 			}
 			body, ctype = []byte(form.Encode()), "application/x-www-form-urlencoded"
@@ -1412,7 +1412,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	issue, err := http.NewRequestWithContext(context.WithValue(r.Context(), callerKey{}, memo), http.MethodPost,
 		"/api/v1/modules/"+url.PathEscape(t.Module)+"/context-tokens", bytes.NewReader(raw))
 	if err != nil {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		req.invalidParams(w, "invalid tool arguments")
 		return
 	}
 	// The /mcp request's sign-in is already checked and counted toward
@@ -1494,7 +1494,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 	}
 	call, err := http.NewRequestWithContext(callCtx, t.Method, target, bytes.NewReader(body))
 	if err != nil {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		req.invalidParams(w, "invalid tool arguments")
 		return
 	}
 	call.Header.Set(modules.ContextHeader, tok.Token)

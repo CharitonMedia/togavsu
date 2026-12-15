@@ -72,7 +72,7 @@ A fresh install reaches the first-run setup (firm name, first admin, optional tw
 Phases in scope: 1, 7.
 Full behavior phase: 1.
 Recheck phases: 7.
-Responsible domains: contracts, platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-final, alpha-first-run.
+Responsible domains: contracts, platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-certification, alpha-first-run.
 Implementing domains: contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-first-run.
 Pending dependencies: contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-first-run.
 Legacy Doc Tender failures: none.
@@ -127,7 +127,7 @@ Every core feature is reachable through /api/v1 and through /mcp, and the OpenAP
 Phases in scope: 1, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-final, module-core, intake-consult-fees, intake-portal-invite.
+Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-certification, module-core, intake-consult-fees, intake-portal-invite.
 Implementing domains: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite.
 Pending dependencies: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite, contracts, platform, identity, practice, billing, trust, calendar, files, editor, doc-tender, ui, modules, marketplace.
 Legacy Doc Tender failures: none.
@@ -206,7 +206,7 @@ A staff user can't see a walled matter anywhere: list, search, widget, report or
 Phases in scope: 1, 2, 3, 5, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, module-core, intake-consult-fees, intake-portal-invite.
+Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification, module-core, intake-consult-fees, intake-portal-invite.
 Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite.
 Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite, billing, trust, ui, files, modules.
 Legacy Doc Tender failures: none.
@@ -321,7 +321,7 @@ An accountant can read billing and trust and can't write anything.
 Phases in scope: 1, 2, 3, 4, 5, 6, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: qa, identity, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, identity, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: identity, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: identity, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions, files, ui, modules, calendar, editor, doc-tender.
 Legacy Doc Tender failures: none.
@@ -448,7 +448,7 @@ A trust withdrawal that takes a client below zero posts, raises a flag, and send
 Phases in scope: 3, 7.
 Full behavior phase: 3.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -515,7 +515,7 @@ Trust ledger entries can't be edited or deleted through any path; reversals work
 Phases in scope: 3, 7.
 Full behavior phase: 3.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -618,7 +618,7 @@ Reconciliation shows a zero difference on seeded data and the right difference w
 Phases in scope: 3, 7.
 Full behavior phase: 3.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -685,7 +685,7 @@ Invoices draft from unbilled time, approve, send by system mail, accept payment,
 Phases in scope: 3, 7.
 Full behavior phase: 3.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -812,7 +812,7 @@ A matter with an unpaid invoice or a leftover trust balance closes after a warni
 Phases in scope: 2, 3, 7.
 Full behavior phase: 3.
 Recheck phases: 7.
-Responsible domains: qa, practice, integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, practice, integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: practice, integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: practice, integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -891,7 +891,7 @@ Home-screen layouts save per user; a user saves a named layout and marks it defa
 Phases in scope: 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -970,7 +970,7 @@ Clicking the upcoming deadlines widget opens the deadlines page with the same da
 Phases in scope: 4, 5, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, calendar, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, calendar, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, calendar, integrate-finance, integrate-documents, ui, integrate-extensions.
 Pending dependencies: integrate-practice, calendar, integrate-finance, integrate-documents, ui, integrate-extensions, modules.
 Legacy Doc Tender failures: none.
@@ -1049,7 +1049,7 @@ The sample module installs from a local file, asks for its permissions, shows it
 Phases in scope: 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-final, module-core.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-certification, module-core.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, module-core.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, module-core.
 Legacy Doc Tender failures: none.
@@ -1116,7 +1116,7 @@ An unsigned or tampered module is refused.
 Phases in scope: 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-final, module-core.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-certification, module-core.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, module-core.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, module-core.
 Legacy Doc Tender failures: none.
@@ -1171,7 +1171,7 @@ A module switched in for calendar takes over calendar screens and API; switching
 Phases in scope: 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, calendar.
 Legacy Doc Tender failures: none.
@@ -1238,7 +1238,7 @@ A flagged module shows the warning on its listing and alerts installed firms by 
 Phases in scope: 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, marketplace, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, marketplace, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, marketplace, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, marketplace, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -1317,7 +1317,7 @@ An overnight update swaps the core with no failed requests during a load test; a
 Phases in scope: 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: platform, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, release-module-api, update-rollback.
+Responsible domains: platform, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification, release-module-api, update-rollback.
 Implementing domains: platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api, update-rollback.
 Pending dependencies: platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api, update-rollback.
 Legacy Doc Tender failures: none.
@@ -1396,7 +1396,7 @@ p95 page and API response under 300 ms on seed data of 50 users, 20,000 matters 
 Phases in scope: 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-perf, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-perf, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-perf.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-perf, contracts, platform.
 Legacy Doc Tender failures: none.
@@ -1451,7 +1451,7 @@ Audit log records every write with actor and source. A backup downloads to the a
 Phases in scope: 1, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, restore-warning.
+Responsible domains: platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification, restore-warning.
 Implementing domains: platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, restore-warning.
 Pending dependencies: platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, restore-warning.
 Legacy Doc Tender failures: none.
@@ -1542,7 +1542,7 @@ The sidebar shows only the entries a user's role and installed modules allow, wi
 Phases in scope: 5, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, modules.
 Legacy Doc Tender failures: none.
@@ -1633,7 +1633,7 @@ Search finds a matter by number, a person by phone and an invoice by number in e
 Phases in scope: 2, 3, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: qa, practice, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final.
+Responsible domains: qa, practice, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-certification.
 Implementing domains: practice, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
 Pending dependencies: practice, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, billing.
 Legacy Doc Tender failures: none.
@@ -1724,7 +1724,7 @@ A new trust flag raises the responsible attorney's notification count; Mark all 
 Phases in scope: 3, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, trust, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, trust, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, trust, integrate-finance, integrate-documents, ui, integrate-extensions.
 Pending dependencies: integrate-practice, trust, integrate-finance, integrate-documents, ui, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -1791,7 +1791,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 Phases in scope: 5, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -1858,7 +1858,7 @@ Reopening a closed matter requires a reason, restores its earlier status and sho
 Phases in scope: 2, 3, 7.
 Full behavior phase: 3.
 Recheck phases: 7.
-Responsible domains: qa, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, billing.
 Legacy Doc Tender failures: none.
@@ -1925,7 +1925,7 @@ The edit history card shows every change to a matter with old and new values; at
 Phases in scope: 1, 2, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, ui.
 Legacy Doc Tender failures: none.
@@ -2016,7 +2016,7 @@ A custom field limited to one practice area shows only on that area's matters, s
 Phases in scope: 2, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: qa, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, ui.
 Legacy Doc Tender failures: none.
@@ -2095,7 +2095,7 @@ A flat-fee matter with the fee in trust shows Ready to apply; applying it posts 
 Phases in scope: 3, 7.
 Full behavior phase: 3.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -2150,7 +2150,7 @@ Available dates lists only days with no court date, block or all-day event betwe
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -2229,7 +2229,7 @@ An Appearance change shows on the next page load with no restart; a module's AI 
 Phases in scope: 1, 5, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -2320,7 +2320,7 @@ Every default named in this PRD is a setting on its admin page tab with that def
 Phases in scope: 1, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final, intake-consult-fees, intake-portal-invite, restore-warning.
+Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-certification, intake-consult-fees, intake-portal-invite, restore-warning.
 Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees, intake-portal-invite, restore-warning.
 Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees, intake-portal-invite, restore-warning.
 Legacy Doc Tender failures: none.
@@ -7151,7 +7151,7 @@ A CI check fails the build when core code reads an environment variable outside 
 Phases in scope: 1, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, platform.
 Legacy Doc Tender failures: none.
@@ -7254,7 +7254,7 @@ With the primary AI provider unreachable, a module's AI call falls back to the s
 Phases in scope: 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -7321,7 +7321,7 @@ Every screen and every admin tab has a guide topic, opened from its ? icon, that
 Phases in scope: 5, 6, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, modules.
 Legacy Doc Tender failures: none.
@@ -7412,7 +7412,7 @@ The sample module's guide appears in the help center under its own heading and i
 Phases in scope: 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -7491,7 +7491,7 @@ Every phase report gives the explicit simplification review result and the debt 
 Phases in scope: 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release.
 Legacy Doc Tender failures: none.
@@ -7546,7 +7546,7 @@ Every record in section 5 exists after a fresh install, and the seed data fills 
 Phases in scope: 1, 7.
 Full behavior phase: 1.
 Recheck phases: 7.
-Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -7625,7 +7625,7 @@ The sample module's migration creates matter\_targets in its own schema, linked 
 Phases in scope: 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -7716,7 +7716,7 @@ A module package whose migration creates its own contacts table, writes outside 
 Phases in scope: 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -7807,7 +7807,7 @@ Uninstall with Delete data drops the schema only after a backup and the typed co
 Phases in scope: 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -7874,7 +7874,7 @@ A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a fi
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -7953,7 +7953,7 @@ Moving all files from local disk to S3-compatible storage and then to Dropbox ke
 Phases in scope: 4, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: qa, integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions.
 Pending dependencies: integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions, platform.
 Legacy Doc Tender failures: none.
@@ -8020,7 +8020,7 @@ A DOCX opens in the editor, saves as a new version and opens in Word with no rep
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions, release-certification.
 Implementing domains: integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -8123,7 +8123,7 @@ An editor run fills a document's merge fields and saves a new version; a run tha
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions, release, release-final.
+Responsible domains: qa, integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions, release, release-certification.
 Implementing domains: integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions.
 Pending dependencies: integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
@@ -8190,7 +8190,7 @@ A staff upload, a client upload, a file written by the sample module and a drop-
 Phases in scope: 4, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-certification, alpha-doc-tender.
 Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender, modules.
 Legacy Doc Tender failures: old_doc.
@@ -8293,7 +8293,7 @@ A 120-page PDF with scanned pages processes page by page, and a failure injected
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-certification, alpha-doc-tender.
 Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: scanned_pdf_page_49.
@@ -8348,7 +8348,7 @@ Eight photos of a three-page letter and a five-page lease, uploaded together, co
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-certification, alpha-doc-tender.
 Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: merged_then_split.
@@ -8415,7 +8415,7 @@ An audio file and a video come out with Markdown transcripts with timestamps, an
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-certification, alpha-doc-tender.
 Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.
@@ -8482,7 +8482,7 @@ A file on a closed matter makes no model call, and reopening the matter processe
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-certification, alpha-doc-tender.
 Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender, practice.
 Legacy Doc Tender failures: none.
@@ -8549,7 +8549,7 @@ A password-protected PDF, a damaged file and a file whose matter can't be matche
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-certification, alpha-doc-tender.
 Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: password_pdf.
@@ -8616,7 +8616,7 @@ A name, category or matter a person set is never changed by a later reprocess; r
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-certification, alpha-doc-tender.
 Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.
@@ -8695,7 +8695,7 @@ The Markdown copy has the original's base name with .md, follows the original's 
 Phases in scope: 4, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: qa, integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Responsible domains: qa, integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-certification, alpha-doc-tender.
 Implementing domains: integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Pending dependencies: integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender, platform.
 Legacy Doc Tender failures: none.
@@ -8774,7 +8774,7 @@ A naming pattern edited on the Doc Tender tab names the next file, and a pattern
 Phases in scope: 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-certification, alpha-doc-tender.
 Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.
@@ -8841,7 +8841,7 @@ With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI t
 Phases in scope: 4, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-certification, alpha-doc-tender.
 Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.

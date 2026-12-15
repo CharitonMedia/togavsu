@@ -4,7 +4,9 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import runpy
+import shutil
 import stat
 import subprocess
 import sys
@@ -99,7 +101,7 @@ class FakeRemote:
     def cursor(self, method, path, body=None):
         self.calls.append((method, path, body))
         if self.fail_post:
-            raise TimeoutError("ambiguous delivery")
+            raise self.fail_post if isinstance(self.fail_post, Exception) else TimeoutError("ambiguous delivery")
         count = len([c for c in self.calls if c[0] == "POST" and c[1].endswith("/runs")])
         return {"run": {"id": "run-new" + ("-" + str(count) if count > 1 else "")}, "agent": {"id": "bc-one"}}
 
@@ -137,6 +139,80 @@ class ControllerTests(unittest.TestCase):
     def failed_review(self):
         self.remote.report.update(verdict="fail", findings=[{"detail": "concrete defect"}])
         self.remote.check_rows["Codex checkpoint"]["conclusion"] = "failure"
+
+    def test_advisory_notes_do_not_start_corrections_or_hold_merge(self):
+        self.remote.report.update(review_complete=True, advisories=["Add a duplicate handoff note."])
+        self.process()
+        self.assertTrue(self.record["completed"])
+        self.assertEqual(self.posts(), [])
+
+    def test_advisory_notes_do_not_override_failed_product_tests(self):
+        self.remote.report.update(review_complete=True, advisories=["Add a duplicate handoff note."])
+        self.remote.check_rows["API contract tests"] = check("API contract tests", "failure")
+        self.process()
+        self.assertFalse(self.record.get("completed"))
+
+    def test_full_product_routing_keeps_a_green_pr_mergeable(self):
+        self.remote.changed_files = lambda number: [{"filename": "internal/core/app.go"}]
+        for name in ("Product test routing / classify", "Core tests", "Supervisor tests", "Backup integration"):
+            self.remote.check_rows[name] = check(name)
+        self.process()
+        self.assertTrue(self.record["completed"])
+        self.assertEqual(self.posts(), [])
+
+    def test_unvalidated_review_alerts_without_retry_and_clears_after_valid_review(self):
+        for conclusion in ("success", "failure"):
+            with self.subTest(conclusion=conclusion):
+                self.setUp()
+                self.remote.check_rows["Codex checkpoint"]["conclusion"] = conclusion
+                for error in (ValueError("Review artifact unavailable"), RuntimeError("HTTP 410"),
+                              zipfile.BadZipFile("Invalid review archive")):
+                    with patch.object(self.remote, "review", side_effect=error):
+                        self.process()
+                self.assertFalse(any(c[1].endswith("/rerun") for c in self.remote.calls))
+                self.assertEqual(self.posts(), [])
+                self.assertNotIn("halted", self.record)
+                alert = self.controller.alert_conditions()["review_hold:one:" + HEAD]
+                self.assertIn("without rerunning", alert[3])
+                self.remote.check_rows["Codex checkpoint"]["conclusion"] = "success"
+                self.process()
+                self.assertNotIn("review_hold", self.record)
+                self.assertTrue(self.record["completed"])
+
+    def test_unvalidated_review_keeps_an_existing_merge_hold_resumable(self):
+        self.remote.pr["mergeable_state"] = "blocked"
+        existing_hold = {"kind": "merge_blocked", "head": HEAD, "reason": "GitHub refused the merge"}
+        self.record.update(last_submission={"head": HEAD}, stalled=existing_hold,
+                           merge_blocked={"head": HEAD, "held": True, "held_on": ["blocked", None]})
+        self.controller.plan["alert_email"] = "lead@example.invalid"
+        self.controller.mailer = FakeMailer()
+        self.controller.alert()
+        self.assertIn("GitHub refused the merge", self.controller.mailer.sent[0][2])
+        self.failed_review()
+        with patch.object(self.remote, "review", side_effect=build_controller.ReviewUnvalidated):
+            self.process()
+            self.controller.alert()
+            self.controller.alert()
+        self.assertEqual(len(self.controller.mailer.sent), 2)
+        self.assertIn("Codex review needs inspection", self.controller.mailer.sent[1][2])
+        self.assertNotIn("GitHub refused the merge", self.controller.mailer.sent[1][2])
+        alerts = self.controller.alert_conditions()
+        self.assertIn("review_hold:one:" + HEAD, alerts)
+        self.assertIn("stalled:one:merge_blocked:" + HEAD, alerts)
+        published = self.controller.write_status()["tasks"]["one"]
+        self.assertEqual(published["review_hold"]["head"], HEAD)
+        self.controller.publish()
+        body = [call[2]["body"] for call in self.remote.calls if call[1] == "issues/1/comments"][-1]
+        self.assertIn("GitHub refused the merge", body)
+        self.assertIn("Could not verify the Codex review", body)
+        self.remote.report.update(verdict="pass", findings=[])
+        self.remote.check_rows["Codex checkpoint"]["conclusion"] = "success"
+        self.process()
+        self.assertEqual(self.record["stalled"], existing_hold)
+        self.assertNotIn("review_hold", self.record)
+        self.assertIn("Merge held", self.record["waiting"])
+        self.controller.resume("one", "Integration lead")
+        self.assertNotIn("merge_blocked", self.record)
 
     def assert_ci_ownership(self, prompt):
         self.assertEqual(prompt.count("The controller and integration lead own GitHub CI monitoring, review feedback, and future dispatch."), 1)
@@ -181,6 +257,21 @@ class ControllerTests(unittest.TestCase):
             self.assert_ci_ownership(post[2]["prompt"]["text"])
         self.assertIn("Diagnose why the prior approach", self.posts()[1][2]["prompt"]["text"])
 
+    def test_correction_uses_current_assignment_for_existing_lane(self):
+        assignment = dict(SPEC, prompt="Current release tooling scope", owned_paths=["scripts/release/"],
+                          module_prd_sections=["4"])
+        self.controller.plan["tasks"] = [assignment]
+        self.failed_review()
+        self.process()
+        prompt = self.posts()[0][2]["prompt"]["text"]
+        self.assertIn("supersedes any launch-time scope", prompt)
+        self.assertIn("also read the full togavsu-initial-modules-prd.md", prompt)
+        approved, correction = prompt.split("## Current assignment\n\n", 1)[1].split("\n\n## Correction\n\n", 1)
+        self.assertEqual(json.loads(approved), assignment)
+        self.assertNotIn(SPEC["prompt"], prompt)
+        self.assertIn("concrete defect", correction)
+        self.assert_ci_ownership(prompt)
+
     def test_conflict_followup_prompt_keeps_ci_ownership(self):
         self.remote.behind = 1
         self.remote.pr["mergeable"] = False
@@ -223,6 +314,29 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(len(self.posts()), 1)
         saved = json.loads((Path(self.temp.name) / "controller.json").read_text())
         self.assertTrue(saved["tasks"]["one"]["intent"])
+
+    def test_refused_dispatch_clears_intent_and_retries_then_halts(self):
+        self.failed_review()
+        self.remote.fail_post = build_controller.DispatchRefused("gh: Forbidden (HTTP 403)")
+        self.process()
+        self.assertNotIn("intent", self.record)  # Nothing was sent, so nothing to reconcile.
+        self.assertNotIn("halted", self.record)
+        self.assertIn("retrying", self.record["waiting"])
+        self.process()
+        self.process()
+        self.assertIn("Dispatch refused, nothing was sent", self.record["halted"])
+        self.remote.fail_post = False
+        self.record.pop("halted")
+        self.process()
+        self.assertNotIn("dispatch_refusals", self.record)
+        self.assertEqual(len(self.posts()), 4)
+
+    def test_refused_dispatch_that_a_retry_cannot_fix_halts_at_once(self):
+        self.failed_review()
+        self.remote.fail_post = build_controller.DispatchRefused("Cursor never answered tag or finished its run run-1", halt=True)
+        self.process()
+        self.assertNotIn("intent", self.record)
+        self.assertIn("Cursor never answered tag or finished its run run-1", self.record["halted"])
 
     def test_ambiguous_delivery_requires_verified_acknowledgement_without_replay(self):
         self.failed_review()
@@ -468,14 +582,25 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(self.posts())
         self.assertTrue(self.record["halted"])
 
-    def test_unavailable_review_has_one_retry_across_check_id_changes(self):
+    def test_stale_review_holds_across_check_id_changes_until_current(self):
         self.remote.context["base"] = NEW
         self.process()
         self.remote.check_rows["Codex checkpoint"]["id"] = 99
         self.process()
         retries = [c for c in self.remote.calls if c[1].endswith("/rerun")]
-        self.assertEqual(len(retries), 1)
-        self.assertIn("unavailable", self.record["halted"])
+        self.assertEqual(retries, [])
+        self.assertNotIn("halted", self.record)
+        self.assertIn("review_hold:one:" + HEAD, self.controller.alert_conditions())
+        self.remote.context["base"] = BASE
+        self.process()
+        self.assertTrue(self.record["completed"])
+
+    def test_legacy_review_halt_resumes_when_a_valid_review_exists(self):
+        reason = "Review unavailable after retry: Review artifact unavailable"
+        self.record["halted"] = reason
+        self.process()
+        self.assertEqual(self.record["recovered_halts"][0]["reason"], reason)
+        self.assertTrue(self.record["completed"])
 
     def test_pause_file_prevents_all_remote_operations(self):
         (Path(self.temp.name) / "STOP").touch()
@@ -2121,12 +2246,33 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(launches[0][2]["agentId"], "bc-existing")
         self.assertTrue(self.controller.tasks["one"]["submitted"])
 
-    def test_malformed_verdict_uses_one_retry_then_stops(self):
+    def test_halted_refused_launch_holds_no_worker_slot_on_later_ticks(self):
+        self.controller.tasks.clear()
+        self.controller.tasks["one"] = {"agent_id": "bc-existing", "starting_sha": BASE, "launch_refused": True,
+                                        "launch_refusals": 3, "halted": "Launch refused, nothing was sent: too long"}
+        def absent(record):
+            raise AgentNotFound("Cursor agent endpoint returned HTTP 404")
+        self.remote.agent = absent
+        self.controller.tick()
+        self.controller.tick()
+        record = self.controller.tasks["one"]
+        self.assertEqual(self.controller.occupied, 0)  # Known unsent: nothing is running to hold a slot for.
+        self.assertNotIn("launch_uncertain", record)
+        self.assertNotIn("last_error", record)
+        self.assertEqual([c for c in self.remote.calls if c[1] == "/agents"], [])  # Still halted: no relaunch.
+        record.pop("halted")  # The operator shortens the assignment and clears the halt.
+        self.controller.tick()
+        self.assertEqual([c for c in self.remote.calls if c[1] == "/agents"][0][2]["agentId"],
+                         "bc-existing")
+        self.assertNotIn("launch_refused", self.controller.tasks["one"])
+
+    def test_malformed_verdict_alerts_and_keeps_checking(self):
         self.remote.report["verdict"] = []
         self.process()
         self.process()
-        self.assertEqual(len([c for c in self.remote.calls if c[1].endswith("/rerun")]), 1)
-        self.assertTrue(self.record["halted"])
+        self.assertFalse(any(c[1].endswith("/rerun") for c in self.remote.calls))
+        self.assertNotIn("halted", self.record)
+        self.assertIn("review_hold:one:" + HEAD, self.controller.alert_conditions())
 
     def test_queued_rerun_does_not_consume_another_retry_or_halt(self):
         def pending(check):
@@ -2236,6 +2382,39 @@ class ControllerTests(unittest.TestCase):
         self.process()
         self.assertNotIn("completed",self.record)
         self.assertIn("outside main",self.record["halted"])
+
+    def test_codex_lane_conflict_halts_instead_of_asking_for_a_merge(self):
+        self.remote.behind = 1
+        self.remote.pr["mergeable"] = False
+        self.controller.lane_worker = lambda record: "codex"
+        self.process()
+        self.assertEqual(self.posts(), [])
+        self.assertIn("cannot publish a merge", self.record["halted"])
+
+    def test_pr_head_other_than_the_credited_head_waits(self):
+        snapshot = dict(self.remote.agent(self.record), validated_head="f" * 40)
+        self.assertFalse(self.controller.process(SPEC, self.record, snapshot, BASE))
+        self.assertIn("not the head credited", self.record["waiting"])
+        self.assertFalse(any(c[1].endswith("/merge") for c in self.remote.calls))
+
+    def test_tag_lane_catch_up_merges_do_not_spend_the_conflict_tries(self):
+        self.remote.behind = 1
+        self.controller.tag_lane = lambda record: True
+        self.record["sync_count"] = 3
+        self.process()
+        self.assertNotIn("halted", self.record)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(self.record["sync_count"], 3)
+
+    def test_tag_lane_behind_main_asks_cursor_to_merge_instead_of_updating_the_branch(self):
+        self.remote.behind = 1
+        self.controller.tag_lane = lambda record: True
+        self.process()
+        self.assertFalse(any(c[1].endswith("/update-branch") for c in self.remote.calls))
+        self.assertEqual(len(self.posts()), 1)
+        self.assertIn("Merge origin/main into your existing PR branch", self.posts()[0][2]["prompt"]["text"])
+        self.process()
+        self.assertEqual(len(self.posts()), 1)  # Asked once per head and target.
 
     def test_accepted_branch_update_without_progress_stops_after_deadline(self):
         self.remote.behind=1
@@ -2377,9 +2556,10 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("completed", self.record)
 
 
-    def test_cancelled_event_waits_for_replacement_with_a_bounded_deadline(self):
+    def test_cancelled_event_alerts_after_deadline_and_still_accepts_replacement(self):
         def review(check):
             raise ReviewSuperseded("Cancelled checkpoint; await the replacement review event")
+        original_review = self.remote.review
         self.remote.review = review
         self.remote.check_rows["Codex checkpoint"]["conclusion"] = "cancelled"
         self.process()
@@ -2388,13 +2568,18 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(any(c[1].endswith("/rerun") for c in self.remote.calls))
         self.record["evidence_wait"]["since"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=91)).isoformat()
         self.process()
-        self.assertIn("90 minutes", self.record["halted"])
+        self.assertNotIn("halted", self.record)
+        self.assertIn("90 minutes", self.record["review_hold"]["reason"])
         self.assertFalse(self.posts())
+        self.remote.review = original_review
+        self.remote.check_rows["Codex checkpoint"]["conclusion"] = "success"
+        self.process()
+        self.assertTrue(self.record["completed"])
 
     def test_each_title_edit_restarts_the_review_wait(self):
-        self.controller.wait_for_review("one", self.record, dict(self.remote.pr, title="First"), "Title changed")
+        self.controller.wait_for_review(self.record, dict(self.remote.pr, title="First"), "Title changed")
         self.record["evidence_wait"]["since"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=80)).isoformat()
-        self.controller.wait_for_review("one", self.record, dict(self.remote.pr, title="Second"), "Title changed")
+        self.controller.wait_for_review(self.record, dict(self.remote.pr, title="Second"), "Title changed")
         self.assertNotIn("halted", self.record)
         self.assertLess((dt.datetime.now(dt.timezone.utc)
                          - dt.datetime.fromisoformat(self.record["evidence_wait"]["since"])).total_seconds(), 60)
@@ -2665,7 +2850,7 @@ class StallAlertTests(unittest.TestCase):
                 "--note", "one", "Fix the ledger exposure", "--operator", "Integration lead"]
         with patch.object(sys, "argv", argv), patch.object(build_controller.Controller, "note") as note:
             build_controller.main()
-        note.assert_called_once_with("one", "Integration lead", "Fix the ledger exposure")
+        note.assert_called_once_with("one", "Integration lead", "Fix the ledger exposure", public=False)
 
     def test_resume_never_clears_a_halt(self):
         self.record["halted"] = "Delivery outcome uncertain; no automatic replay"
@@ -3014,8 +3199,12 @@ class ReviewDataTests(unittest.TestCase):
             remote.review(check("Codex checkpoint", conclusion="cancelled"))
         self.assertFalse(any("artifacts" in path or "rerun" in path for path in fetched))
 
-    def review_on(self, runner):
+    def review_on(self, runner, conclusion="success", validated=False, artifacts_available=True):
         r = FakeRemote()
+        if conclusion == "failure":
+            r.report.update(verdict="fail", findings=[{"detail": "concrete defect"}])
+        if validated:
+            r.context["validated_verdict"] = r.report["verdict"]
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w") as archive:
             archive.writestr("review-result.json", json.dumps(r.report))
@@ -3024,16 +3213,40 @@ class ReviewDataTests(unittest.TestCase):
         def gh(path, **kwargs):
             fetched.append(path)
             if path == "actions/jobs/456":
-                return {"id":456,"run_id":123,"check_run_url":"https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1","head_sha":HEAD,"name":"Codex checkpoint","status":"completed","conclusion":"success","runner_name":runner}
+                return {"id":456,"run_id":123,"check_run_url":"https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1","head_sha":HEAD,"name":"Codex checkpoint","status":"completed","conclusion":conclusion,"runner_name":runner}
             if path == "actions/runs/123":
-                return {"path": ".github/workflows/codex-checkpoint.yml", "head_sha": HEAD, "event": "pull_request", "status": "completed", "conclusion":"success", "run_attempt": 2}
+                return {"path": ".github/workflows/codex-checkpoint.yml", "head_sha": HEAD, "event": "pull_request", "status": "completed", "conclusion":conclusion, "run_attempt": 2}
             if path.endswith("/artifacts?per_page=100"):
-                return {"artifacts": [{"name": "codex-review-" + HEAD + "-attempt-" + str(n), "id": n, "expired": False} for n in [1,2]]}
+                attempts = [1, 2] if artifacts_available else []
+                return {"artifacts": [{"name": "codex-review-" + HEAD + "-attempt-" + str(n), "id": n, "expired": False} for n in attempts]}
             if path == "actions/artifacts/2/zip":
                 return output.getvalue()
             raise AssertionError(path)
         remote.gh = gh
-        return remote.review(check("Codex checkpoint")), fetched
+        return remote.review(check("Codex checkpoint", conclusion=conclusion)), fetched
+
+    def test_failed_review_requires_the_validators_context_record(self):
+        with self.assertRaises(build_controller.ReviewUnvalidated):
+            self.review_on("render-1-codex", conclusion="failure")
+        (report, context), _ = self.review_on("render-1-codex", conclusion="failure", validated=True)
+        self.assertEqual((report["verdict"], context["validated_verdict"]), ("fail", "fail"))
+
+    def test_failed_check_without_any_artifact_needs_inspection(self):
+        with self.assertRaises(build_controller.ReviewUnvalidated):
+            self.review_on("render-1-codex", conclusion="failure", artifacts_available=False)
+
+    def test_failed_report_left_by_live_pr_check_is_never_read(self):
+        read = zipfile.ZipFile.read
+        files_read = []
+
+        def record_read(archive, member):
+            files_read.append(member.filename)
+            return read(archive, member)
+
+        with patch.object(zipfile.ZipFile, "read", record_read):
+            with self.assertRaises(build_controller.ReviewUnvalidated):
+                self.review_on("render-1-codex", conclusion="failure")
+        self.assertEqual(files_read, ["review-context.json"])
 
     def test_retry_selects_attempt_two_artifact_over_existing_attempt_one(self):
         (report, context), fetched = self.review_on("render-1-codex")
@@ -3086,19 +3299,21 @@ class ReviewDataTests(unittest.TestCase):
         self.assertEqual(selected["conclusion"],"failure")
 
     def test_release_check_requires_its_own_workflow_and_native_outcome(self):
-        remote = Remote()
-        native = check("Release checks")
-        job = {"id": 456, "run_id": 123,
-               "check_run_url": "https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1",
-               "head_sha": HEAD, "name": "Release checks", "status": "completed", "conclusion": "failure"}
-        run = {"path": ".github/workflows/release-checks.yml", "head_sha": HEAD,
-               "status": "completed", "conclusion": "failure"}
-        remote.gh = lambda path: job if path == "actions/jobs/456" else run
-        self.assertEqual(remote.native_check(native)["conclusion"], "failure")
-        job["conclusion"] = run["conclusion"] = "success"
-        self.assertEqual(remote.native_check(native)["conclusion"], "success")
-        run["path"] = ".github/workflows/product-ci.yml"
-        self.assertIsNone(remote.native_check(native))
+        for name in ("Release checks", "release-checks"):
+            with self.subTest(name=name):
+                remote = Remote()
+                native = check(name)
+                job = {"id": 456, "run_id": 123,
+                       "check_run_url": "https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1",
+                       "head_sha": HEAD, "name": name, "status": "completed", "conclusion": "failure"}
+                run = {"path": ".github/workflows/release-checks.yml", "head_sha": HEAD,
+                       "status": "completed", "conclusion": "failure"}
+                remote.gh = lambda path: job if path == "actions/jobs/456" else run
+                self.assertEqual(remote.native_check(native)["conclusion"], "failure")
+                job["conclusion"] = run["conclusion"] = "success"
+                self.assertEqual(remote.native_check(native)["conclusion"], "success")
+                run["path"] = ".github/workflows/product-ci.yml"
+                self.assertIsNone(remote.native_check(native))
 
     def test_null_review_or_context_is_rejected(self):
         r = FakeRemote()
@@ -3310,17 +3525,18 @@ class LaneBackendTests(unittest.TestCase):
         dispatch = [c for c in self.remote.calls if c[1].endswith("/dispatches")]
         self.assertEqual(dispatch[0][2]["ref"], "main")
 
-    def test_followup_starts_from_branch_head_and_carries_assignment(self):
+    def test_followup_starts_from_branch_head_with_current_assignment(self):
         run_id = self.launch("Original assignment text")["run"]["id"]
         head, bundle = self.lane_commit(self.base, "first")
         self.finish(run_id, self.base, head, bundle)
         self.remote.agent(self.record)
-        second = self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix finding A"}})["run"]["id"]
+        instruction = "Current release tooling assignment. Fix finding A."
+        second = self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs",
+                                   {"prompt": {"text": instruction}})["run"]["id"]
         inputs = [c for c in self.remote.calls if c[1].endswith("/dispatches")][-1][2]["inputs"]
         self.assertEqual(inputs["base"], head)
         prompt = zlib.decompress(base64.b64decode(inputs["prompt_z"])).decode()
-        self.assertIn("Original assignment text", prompt)
-        self.assertIn("Fix finding A", prompt)
+        self.assertEqual(prompt, instruction)
         newer, bundle = self.lane_commit(head, "second")
         self.finish(second, head, newer, bundle, pr_body="Updated evidence")
         self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
@@ -3363,10 +3579,13 @@ class LaneBackendTests(unittest.TestCase):
         self.assertIsNone(dry.branch_head("claude/togavsu-one-12345678"))
 
     def test_oversized_prompt_is_refused_before_dispatch(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
             self.launch(os.urandom(60_000).hex())
+        self.assertTrue(refused.exception.halt)  # Known unsent: the operator shortens it, nothing to reconcile.
+        self.assertIn("shorten", str(refused.exception))
         self.assertFalse([c for c in self.remote.calls if c[1].endswith("/dispatches")])
-        self.assertFalse((self.state / "lane-agents.json").exists())
+        lane = json.loads((self.state / "lane-agents.json").read_text())[LANE_AGENT]
+        self.assertEqual(lane["runs"], [])  # Saved with no run, so --rehome can retire it.
 
     def test_base_missing_from_control_checkout_is_fetched_before_verify(self):
         # Main advanced by an API squash merge that the control checkout never fetched.
@@ -3469,6 +3688,17 @@ class LaneBackendTests(unittest.TestCase):
         sent = self.dispatched_inputs() + [c[2]["inputs"] for c in later.calls if c[1].endswith("/dispatches")]
         self.assertEqual([(i["worker"], i["model"]) for i in sent], [("cursor", "auto")] * 3)
 
+    def test_codex_lane_dispatches_the_codex_worker_with_its_model(self):
+        self.remote = FakeLaneRemote(self.state, self.control, self.bare, worker="codex", shares={"codex": 1},
+                                     codex_model="gpt-6.2-sol")
+        self.launch()
+        agent = self.remote.load()[LANE_AGENT]
+        self.assertEqual((agent["worker"], agent["branch"][:15]), ("codex", "claude/togavsu-"))
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        self.assertEqual([(i["worker"], i["model"]) for i in self.dispatched_inputs()], [("codex", "gpt-6.2-sol")] * 2)
+        with self.assertRaises(ValueError):
+            FakeLaneRemote(self.state, self.control, self.bare, worker="codex", shares={"codex": 1})  # No model.
+
     def test_claude_lanes_keep_running_claude_after_the_switch(self):
         self.launch()  # A claude-actions lane, as release-final was before the switch.
         registry = json.loads((self.state / "lane-agents.json").read_text())
@@ -3531,17 +3761,22 @@ class LaneBackendTests(unittest.TestCase):
         self.remote.dispatch_error = "gh: No ref found for: main (HTTP 422)"
         with self.assertRaises(RuntimeError):
             self.launch()
-        with self.assertRaises(AgentNotFound):
+        with self.assertRaises(AgentNotFound):  # Nothing was sent, so the controller retries the launch.
             self.remote.agent(self.record)
+        kept = self.remote.load()[LANE_AGENT]
+        self.assertEqual(kept["runs"], [])  # Kept unsent, with the worker and branch it was given.
         self.remote.dispatch_error = None
         self.assertTrue(self.launch()["run"]["id"])
+        self.assertEqual(self.remote.load()[LANE_AGENT]["branch"], kept["branch"])
 
     def test_refused_or_lost_followup_reports_error_not_creating(self):
-        self.launch()
+        first = self.launch()["run"]["id"]
         self.remote.dispatch_error = "gh: Server Error (HTTP 422)"
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(build_controller.DispatchRefused):
             self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
-        self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
+        # Nothing was sent, so the run that really ran stays latest and the same instruction is retried.
+        self.assertEqual(self.remote.agent(self.record)["run_id"], first)
+        self.assertEqual([r["id"] for r in self.remote.load()[LANE_AGENT]["runs"]], [first])
         self.remote.dispatch_error = "gh: connection reset"  # Ambiguous: maybe created, so wait, then give up.
         with self.assertRaises(RuntimeError):
             self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix again"}})
@@ -3592,6 +3827,1143 @@ class LaneBackendTests(unittest.TestCase):
                     controller.rehome("one", "integration lead")
 
 
+class FakeTagRemote(build_controller.ActionsRemote):
+    """ActionsRemote whose GitHub is memory: refs, commits, pull requests and issue comments."""
+
+    def __init__(self, state_dir, **backend):
+        backend.setdefault("worker", "cursor-tag")
+        super().__init__(state_dir, state_dir.parent, **backend)
+        self.calls, self.refs, self.pulls, self.comments, self.mutations = [], {}, [], [], []
+        self.comment_error, self.log, self.main = None, {}, set()
+
+    def push(self, message, merge=None, branch="cursor/togavsu-one-12345678", main=False):
+        # A commit on the lane branch (MERGE adds a second parent), or with MAIN a commit on the target branch.
+        sha = "%040x" % (0xc0ffee + len(self.log))
+        if main:
+            self.log[sha] = {"message": message, "parents": ["a" * 40]}
+            self.main.add(sha)
+            return sha
+        self.log[sha] = {"message": message, "parents": [self.refs[branch]] + ([merge] if merge else [])}
+        self.refs[branch] = sha
+        return sha
+
+    def bot(self, body, edited=False):
+        stamp = "2026-12-14T00:14:15Z"
+        self.comments.append({"id": 1000 + len(self.comments), "user": {"login": "cursor[bot]"}, "body": body,
+                              "created_at": stamp, "updated_at": "2026-12-14T00:40:00Z" if edited else stamp})
+        return self.comments[-1]
+
+    def gh(self, path, method="GET", payload=None, binary=False):
+        self.calls.append((method, path, payload))
+        if path.startswith("git/ref/heads/"):
+            branch = urllib.parse.unquote(path[len("git/ref/heads/"):])
+            if branch not in self.refs:
+                raise RuntimeError("gh: Not Found (HTTP 404)")
+            return {"object": {"sha": self.refs[branch]}}
+        if path.startswith("compare/"):
+            # Commits reachable from head and not from base; base "main" stops at the target branch's commits.
+            base, head = urllib.parse.unquote(path[len("compare/"):]).split("...")
+            stop = (lambda sha: sha in self.main) if base == "main" else (lambda sha: sha == base)
+            listed, stack, seen, reached = [], [head], set(), base == "main"
+            while stack:
+                sha = stack.pop()
+                if sha in seen:
+                    continue
+                seen.add(sha)
+                if stop(sha):
+                    reached = True
+                    continue
+                if sha not in self.log:
+                    continue
+                listed.insert(0, {"sha": sha, "parents": [{"sha": p} for p in self.log[sha]["parents"]],
+                                  "commit": {"message": self.log[sha]["message"]}})
+                stack += self.log[sha]["parents"]
+            return {"status": "ahead" if reached else "diverged", "total_commits": len(listed), "commits": listed}
+        if path.startswith("git/commits/") and method == "GET":
+            return {"sha": path.rsplit("/", 1)[1], "tree": {"sha": "t" * 40}}
+        if path == "git/commits" and method == "POST":
+            return {"sha": "e" * 40}
+        if path == "git/refs" and method == "POST":
+            self.refs[payload["ref"].removeprefix("refs/heads/")] = payload["sha"]
+            return {}
+        if path.startswith("pulls?state=all"):
+            return list(self.pulls)
+        if path == "pulls" and method == "POST":
+            pr = dict(payload, number=41, html_url="https://github.com/CharitonMedia/togavsu/pull/41", state="open",
+                      node_id="PR_41")
+            self.pulls.append(pr)
+            return pr
+        if path == "pulls/41":
+            return self.pulls[0]
+        if path == "issues/41/comments" and method == "POST":
+            if self.comment_error:
+                raise RuntimeError(self.comment_error)
+            self.comments.append({"id": 1000 + len(self.comments), "user": {"login": "pattalkslaw-del"},
+                                  "body": payload["body"], "created_at": "2026-12-14T00:14:08Z", "updated_at": "2026-12-14T00:14:08Z"})
+            return self.comments[-1]
+        if path.startswith("issues/41/comments?"):
+            return list(self.comments) if "page=1" in path else []
+        if path.startswith("issues/comments/") and method == "DELETE":
+            self.comments = [c for c in self.comments if str(c["id"]) != path.rsplit("/", 1)[1]]
+            return {}
+        if path.startswith("issues/comments/") and method == "GET":
+            found = next((c for c in self.comments if str(c["id"]) == path.rsplit("/", 1)[1]), None)
+            if not found:
+                raise RuntimeError("gh: Not Found (HTTP 404)")
+            return dict(found, html_url="https://github.com/CharitonMedia/togavsu/pull/41#issuecomment-" + str(found["id"]))
+        raise AssertionError("unexpected gh call " + method + " " + path)
+
+    def graphql(self, query, variables):
+        self.mutations.append(variables)
+        self.pulls[0]["draft"] = False
+        return {}
+
+
+class TagLaneTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name) / ".build-state"
+        self.state.mkdir()
+        self.remote = FakeTagRemote(self.state)
+        self.record = {"agent_id": LANE_AGENT}
+        self.base = "a" * 40
+
+    def age_finish(self):
+        # The grace period after a finish with no commits has passed.
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][-1]["finished_seen"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+
+    def launch(self, remote=None, agent=LANE_AGENT, task="one"):
+        return (remote or self.remote).cursor("POST", "/agents", {"agentId": agent, "name": "Togavsu " + task,
+            "prompt": {"text": "Implement Togavsu assignment " + task + "."},
+            "repos": [{"url": "https://github.com/CharitonMedia/togavsu", "startingRef": self.base}]})
+
+    def test_launch_opens_draft_pr_on_empty_commit_and_tags_cursor(self):
+        run_id = self.launch()["run"]["id"]
+        agent = self.remote.load()[LANE_AGENT]
+        self.assertEqual(agent["branch"], "cursor/togavsu-one-12345678")
+        self.assertEqual(self.remote.refs[agent["branch"]], "e" * 40)
+        commit = next(c for c in self.remote.calls if c[:2] == ("POST", "git/commits"))[2]
+        self.assertEqual((commit["parents"], commit["tree"]), ([self.base], "t" * 40))
+        self.assertTrue(self.remote.pulls[0]["draft"])
+        self.assertEqual(self.remote.pulls[0]["base"], "main")
+        tag = self.remote.comments[0]["body"]
+        self.assertTrue(tag.startswith("@cursor "))
+        self.assertIn("Implement Togavsu assignment one.", tag)
+        self.assertIn("<!-- togavsu-lane-run: " + run_id + " -->", tag)
+        self.assertIn("cursor/togavsu-one-12345678", tag)
+        self.assertEqual(agent["runs"][0]["comment_id"], self.remote.comments[0]["id"])
+        self.assertNotIn("/dispatches", " ".join(c[1] for c in self.remote.calls))  # No lane workflow, no key.
+        snapshot = self.remote.agent(self.record)
+        self.assertEqual(snapshot["status"], "CREATING")
+        self.assertEqual(snapshot["git"]["branches"][0]["prUrl"], "https://github.com/CharitonMedia/togavsu/pull/41")
+        build_controller.validate_snapshot(snapshot)
+
+    def test_oversized_first_tag_leaves_a_lane_rehome_can_retire(self):
+        controller, spec = self.tag_controller()
+        with self.assertRaises(build_controller.DispatchRefused):
+            self.remote.cursor("POST", "/agents", {"agentId": LANE_AGENT, "name": "Togavsu one",
+                "prompt": {"text": "x" * 70_000},
+                "repos": [{"url": "https://github.com/CharitonMedia/togavsu", "startingRef": self.base}]})
+        lane = self.remote.load()[LANE_AGENT]
+        self.assertEqual((lane["worker"], lane["runs"], self.remote.comments), ("cursor-tag", [], []))
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "repair_count": 0,
+                                   "halted": "Launch refused, nothing was sent: too long"}
+        controller.rehome("one", "integration lead")
+        self.assertNotIn("one", controller.tasks)
+        self.assertIn("retired", self.remote.load()[LANE_AGENT])
+
+    def test_lost_tag_is_recovered_only_from_the_controllers_own_comment(self):
+        self.remote.comment_error = "gh: connection reset"
+        with self.assertRaises(RuntimeError):
+            self.launch()
+        self.remote.comment_error = None
+        entry = self.remote.load()[LANE_AGENT]["runs"][0]
+        marker = "<!-- togavsu-lane-run: " + entry["id"] + " -->"
+        self.remote.comments.append({"id": 1000, "user": {"login": "someone-else"}, "created_at": "2026-12-14T00:14:08Z",
+            "updated_at": "2026-12-14T00:14:08Z", "body": "@cursor quoted " + marker})
+        self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
+        self.assertNotIn("comment_id", self.remote.load()[LANE_AGENT]["runs"][0])
+        for number in (1001, 1002):
+            self.remote.comments.append({"id": number, "user": {"login": "pattalkslaw-del"},
+                "created_at": "2026-12-14T00:14:08Z", "updated_at": "2026-12-14T00:14:08Z", "body": "@cursor x\n\n" + marker})
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)
+
+    def rid(self, index=-1):
+        return self.remote.load()[LANE_AGENT]["runs"][index]["id"]
+
+    def finish(self, ack, text="Done.", rid=None, at="2026-12-14T00:50:00Z"):
+        # Cursor edits its acknowledgement into the run's summary.
+        ack.update(body=text + ("\n\nRequest ID: " + (rid or self.rid()) if rid is not False else ""), updated_at=at)
+
+    def seen_ack(self):
+        # Cursor's acknowledgement, observed by a tick before Cursor edits it into a finish.
+        ack = self.remote.bot("Taking a look!")
+        self.remote.agent(self.record)
+        return ack
+
+    def test_a_stopped_run_stays_stopped_when_a_late_finish_arrives(self):
+        self.launch()
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)  # Never answered: stopped.
+        ack = self.remote.bot("Taking a look!")
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack)
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("never answered the tag", str(held.exception))
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][0])
+
+    def test_finish_without_the_id_never_seen_as_an_acknowledgement_is_not_re_requested(self):
+        self.launch()
+        self.finish(self.remote.bot("Taking a look!"), "Done.", rid=False)  # Edited before any tick saw it.
+        comments = len(self.remote.comments)
+        self.remote.agent(self.record)
+        self.assertEqual(len(self.remote.comments), comments)  # Could be any Cursor comment: no guess.
+        self.assertNotIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
+
+    def test_finish_with_the_id_counts_after_the_tag_was_deleted(self):
+        self.launch()
+        ack = self.seen_ack()
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.remote.comments.pop(0)  # Someone deleted the controller's tag mid-run.
+        self.finish(ack)
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+
+    def test_a_finish_on_a_deleted_branch_stops_instead_of_publishing_no_head(self):
+        self.launch()
+        ack = self.seen_ack()
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        del self.remote.refs["cursor/togavsu-one-12345678"]  # The lane branch vanished while its pull request is open.
+        self.finish(ack)
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)
+        run = self.remote.load()[LANE_AGENT]["runs"][0]
+        self.assertNotIn("published", run)
+        self.assertIn("is gone", run["stopped"]["reason"])
+
+    def test_a_recreated_branch_after_publishing_is_not_credited(self):
+        self.finished_run()
+        published = self.remote.load()[LANE_AGENT]["runs"][0]["published"]["head"]
+        del self.remote.refs["cursor/togavsu-one-12345678"]
+        with self.assertRaises(build_controller.ObservationError):  # Open pull request, branch gone: stop.
+            self.remote.agent(self.record)
+        self.assertIn("is gone", self.remote.load()[LANE_AGENT]["runs"][0]["stopped"]["reason"])
+        self.assertTrue(published)
+
+    def test_a_branch_deleted_after_its_pull_request_closed_keeps_the_published_head(self):
+        self.finished_run()
+        published = self.remote.load()[LANE_AGENT]["runs"][0]["published"]["head"]
+        self.remote.pulls[0]["state"] = "closed"
+        del self.remote.refs["cursor/togavsu-one-12345678"]
+        snapshot = self.remote.agent(self.record)
+        self.assertEqual(snapshot["status"], "FINISHED")
+        self.assertEqual(snapshot["validated_head"], published)
+
+    def test_an_acknowledgement_finished_under_another_request_id_stops_the_run(self):
+        self.launch()
+        ack = self.seen_ack()
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack, rid="run-00000000-0000-4000-8000-000000000000")
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)
+        self.assertIn("another request's ID", self.remote.load()[LANE_AGENT]["runs"][0]["stopped"]["reason"])
+
+    def test_unseen_finish_without_the_id_is_re_requested_when_commits_carry_the_id(self):
+        self.launch()
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        link = '\n\n<a href="https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa">Open</a>'
+        self.finish(self.remote.bot("Taking a look!" + link), "Done." + link, rid=False)  # Edited before any tick saw it.
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
+        self.assertIn("does not carry this request's ID", self.remote.comments[-1]["body"])
+
+    def test_unseen_bugbot_comment_is_not_taken_for_a_finish_after_a_partial_push(self):
+        self.launch()
+        self.remote.push("Start\n\nRequest ID: " + self.rid())  # Work started, not finished.
+        self.remote.bot("Bugbot found 1 potential issue.", edited=True)  # No agent link: not an acknowledgement.
+        comments = len(self.remote.comments)
+        self.remote.agent(self.record)
+        self.assertEqual(len(self.remote.comments), comments)
+        self.assertNotIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
+
+    def test_a_stop_saves_into_the_stored_registry_not_an_older_copy(self):
+        self.launch()
+        registry = self.remote.load()
+        stale = registry[LANE_AGENT]
+        fresh = self.remote.load()
+        fresh["other-lane"] = {"runs": [{"id": "run-other"}]}
+        self.remote.store(fresh)  # Another lane dispatched after the snapshot was taken.
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.tag_stop(stale, stale["runs"][0], "Test stop")
+        saved = self.remote.load()
+        self.assertIn("other-lane", saved)
+        self.assertIn("stopped", saved[LANE_AGENT]["runs"][0])
+
+    def finished_run(self):
+        # The first tag answered, its commit pushed and its summary up: published.
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack)
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+
+    def test_tag_carries_its_request_id_and_asks_cursor_to_echo_it(self):
+        run_id = self.launch()["run"]["id"]
+        tag = self.remote.comments[0]["body"]
+        self.assertTrue(tag.startswith("@cursor Request ID: " + run_id + "\n\n"))
+        self.assertIn("make it the last line of every commit message", tag)
+        self.assertIn("`Request ID: " + run_id + "`", tag)
+        self.assertEqual(build_controller.TAG_REQUEST.findall(tag), [run_id, run_id])
+
+    def test_cursor_reply_drives_status_and_finish_marks_pr_ready(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!\n\n<a href=\"https://cursor.com/agents/bc-de24b109-16ff-4651-812b-7aac77c6b7fa\">Open</a>")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        head = self.remote.push("Add the feature\n\nRequest ID: " + self.rid() + "\n\nCo-authored-by: Cursor <c@cursor.com>")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")  # Pushed, summary not up yet.
+        self.finish(ack, "Done. Added the feature.\n\nRequest ID: `" + self.rid() + "`", rid=False)
+        snapshot = self.remote.agent(self.record)
+        self.assertEqual(snapshot["status"], "FINISHED")
+        build_controller.validate_snapshot(snapshot)
+        self.assertEqual(self.remote.mutations, [{"id": "PR_41"}])
+        self.assertFalse(self.remote.pulls[0]["draft"])
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][0]["published"]["head"], head)
+
+    def test_finish_without_new_commits_leaves_draft_for_the_controller(self):
+        self.launch()
+        self.finish(self.remote.bot("Taking a look!"), "I could not finish.")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")  # Its push may still be on the way.
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][0])
+        self.age_finish()
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertTrue(self.remote.load()[LANE_AGENT]["runs"][0]["published"]["no_commits"])
+        self.assertEqual(self.remote.mutations, [])
+        self.assertTrue(self.remote.pulls[0]["draft"])  # The controller's draft follow-up tags Cursor again.
+
+    def test_main_commits_brought_in_by_a_merge_need_no_request_id(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        upstream = self.remote.push("Someone's work on main", main=True)  # No request ID: never Cursor's.
+        self.remote.push("Merge main into the branch\n\nRequest ID: " + self.rid(), merge=upstream)
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack)
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+
+    def test_merge_commit_without_the_request_id_is_not_credited(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        upstream = self.remote.push("Someone's work on main", main=True)
+        merge = self.remote.push("Merge main into the branch", merge=upstream)  # A merge can change code too.
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack)
+        self.remote.agent(self.record)
+        self.age_finish()
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertIn(merge, self.remote.comments[-1]["body"])  # Re-requested by the merge's hash.
+
+    def test_reply_without_an_ack_or_id_is_kept_and_the_tag_is_held_until_the_operator_acts(self):
+        self.launch()
+        self.remote.bot("Unable to authenticate your request. Please make sure to connect your GitHub account to Cursor.")
+        self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
+        entry = self.remote.load()[LANE_AGENT]["runs"][0]
+        self.assertIn("Unable to authenticate", entry["unlinked_reply"]["reply"])
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)  # The tag is on the pull request: the worker slot stays held.
+        self.assertIn("--rehome", str(held.exception))
+        self.assertTrue(self.remote.load()[LANE_AGENT]["runs"][0]["lost"])
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Try again."}})
+        self.assertTrue(refused.exception.halt)
+
+    def test_reply_carrying_an_earlier_requests_id_does_not_answer_a_new_tag(self):
+        self.finished_run()
+        first = self.rid()
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.remote.bot("One more note on the earlier work.\n\nRequest ID: " + first)
+        self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
+        self.assertNotIn("answered", self.remote.load()[LANE_AGENT]["runs"][-1])
+        self.remote.bot("Taking a look!")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+
+    def test_summary_carrying_another_requests_id_does_not_finish_this_run(self):
+        self.launch()
+        self.remote.bot("Taking a look!")
+        self.remote.bot("Finished.\n\nRequest ID: run-11111111-2222-4333-8444-555555555555", edited=True)
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertNotIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
+
+    def test_commit_carrying_another_requests_id_stops_for_the_operator(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        self.remote.push("Late work\n\nRequest ID: run-11111111-2222-4333-8444-555555555555")
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack)
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("another request's ID", str(held.exception))
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][0])
+
+    def test_unanswered_tag_holds_its_slot_after_the_grace_period(self):
+        self.launch()
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)
+        self.assertTrue(self.remote.load()[LANE_AGENT]["runs"][0]["lost"])
+
+    def test_tag_never_posted_is_an_error_that_frees_its_slot(self):
+        self.launch()
+        registry = self.remote.load()
+        run = registry[LANE_AGENT]["runs"][0]
+        for key in ("comment_id", "tag_posted"):
+            run.pop(key)
+        run.update(state="dispatch_failed")
+        self.remote.store(registry)
+        self.remote.comments.clear()
+        self.assertEqual(self.remote.agent(self.record)["status"], "ERROR")
+
+    def test_follow_up_tags_only_the_new_instruction(self):
+        self.finished_run()
+        run_id = self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})["run"]["id"]
+        tag = self.remote.comments[-1]["body"]
+        self.assertIn("Fix the failing test.", tag)
+        self.assertNotIn("Implement Togavsu assignment one.", tag)
+        self.assertTrue(tag.startswith("@cursor Request ID: " + run_id))
+        self.assertEqual(len(self.remote.pulls), 1)  # Same pull request, no second branch.
+        self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
+        self.assertEqual(self.remote.agent(self.record)["run_id"], run_id)
+
+    def test_retried_first_tag_refuses_a_branch_moved_off_the_start_commit(self):
+        self.remote.comment_error = "gh: Forbidden (HTTP 403)"
+        with self.assertRaises(build_controller.DispatchRefused):
+            self.launch()  # The tag was refused: nothing posted, the draft pull request and start commit remain.
+        self.remote.comment_error = None
+        self.remote.push("Pushed before any tag\n\nRequest ID: run-00000000-0000-4000-8000-000000000000")
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.launch()
+        self.assertTrue(refused.exception.halt)
+        self.assertIn("no request ID check covered", str(refused.exception))
+        self.assertFalse([c for c in self.remote.comments if c["body"].startswith("@cursor")])
+
+    def test_retried_first_tag_refuses_a_closed_pull_request(self):
+        self.remote.comment_error = "gh: Forbidden (HTTP 403)"
+        with self.assertRaises(build_controller.DispatchRefused):
+            self.launch()
+        self.remote.comment_error = None
+        self.remote.pulls[0]["state"] = "closed"  # The integration lead closed the draft before retiring the lane.
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.launch()
+        self.assertTrue(refused.exception.halt)
+        self.assertIn("is closed", str(refused.exception))
+        self.assertFalse([c for c in self.remote.comments if c["body"].startswith("@cursor")])
+
+    def test_a_fresh_summary_waits_for_a_final_push_before_publishing(self):
+        self.launch()
+        ack = self.seen_ack()
+        self.remote.push("Part one\n\nRequest ID: " + self.rid())
+        fresh = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.finish(ack, at=fresh)  # Summary up between pushes.
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][0])
+        self.remote.push("Part two\n\nRequest ID: " + self.rid())
+        ack["updated_at"] = "2026-12-14T00:50:00Z"  # Fifteen minutes on.
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][0]["published"]["head"], self.remote.refs["cursor/togavsu-one-12345678"])
+
+    def test_follow_up_links_the_assignment_tag_it_points_to(self):
+        self.finished_run()
+        first = self.remote.comments[0]["id"]
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.assertIn("#issuecomment-" + str(first), self.remote.comments[-1]["body"])
+
+    def test_follow_up_resends_the_assignment_when_its_tag_was_deleted(self):
+        self.finished_run()
+        self.remote.comments.pop(0)  # The tag that carried the assignment is gone.
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        tag = self.remote.comments[-1]["body"]
+        self.assertIn("Implement Togavsu assignment one.", tag)
+        self.assertIn("Fix the failing test.", tag)
+        self.assertTrue(self.remote.load()[LANE_AGENT]["runs"][-1]["full"])
+
+    def test_follow_ups_after_a_resent_assignment_link_the_resent_tag(self):
+        self.finished_run()
+        self.remote.comments.pop(0)  # The first assignment tag is gone, so the next tag carries it all again.
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        resent = self.remote.comments[-1]
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][-1]["published"] = {"head": self.remote.refs["cursor/togavsu-one-12345678"], "time": "x"}
+        self.remote.store(registry)
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the lint."}})
+        tag = self.remote.comments[-1]["body"]
+        self.assertIn("#issuecomment-" + str(resent["id"]), tag)
+        self.assertNotIn("Implement Togavsu assignment one.", tag)
+        self.assertFalse(self.remote.load()[LANE_AGENT]["runs"][-1]["full"])
+
+    def test_one_re_request_asks_for_the_summary_and_the_commit_ids_together(self):
+        self.launch()
+        ack = self.seen_ack()
+        sha = self.remote.push("Add one")  # No request ID on the commit either.
+        self.finish(ack, rid=False)
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        ask = self.remote.comments[-1]["body"]
+        self.assertIn("does not carry this request's ID", ask)
+        self.assertIn(sha, ask)
+        self.assertIn("Covers:", ask)
+        self.remote.push("Cover\n\nCovers: " + sha + "\n\nRequest ID: " + self.rid())
+        self.remote.bot("Done.\n\nRequest ID: " + self.rid(), edited=True)
+        self.age_finish()
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+
+    def test_lost_comment_response_is_found_by_its_marker(self):
+        self.remote.comment_error = "gh: connection reset"
+        with self.assertRaises(RuntimeError):
+            self.launch()
+        self.remote.comment_error = None
+        entry = self.remote.load()[LANE_AGENT]["runs"][0]
+        self.remote.comments.append({"id": 1000, "user": {"login": "pattalkslaw-del"}, "created_at": "2026-12-14T00:14:08Z",
+            "updated_at": "2026-12-14T00:14:08Z", "body": "@cursor x\n\n<!-- togavsu-lane-run: " + entry["id"] + " -->"})
+        self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][0]["comment_id"], 1000)
+        self.assertEqual(entry["base"], "e" * 40)  # Saved before the comment POST.
+        self.remote.bot("Done, nothing to change.\n\nRequest ID: " + entry["id"], edited=True)
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.age_finish()
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertEqual(self.remote.mutations, [])  # No commits, so the draft stays for the controller's follow-up.
+        self.assertTrue(self.remote.pulls[0]["draft"])
+
+    def test_refused_first_tag_leaves_no_agent_and_the_retry_sends_the_current_assignment(self):
+        self.remote.comment_error = "gh: Forbidden (HTTP 403)"
+        with self.assertRaises(build_controller.DispatchRefused):
+            self.launch()
+        with self.assertRaises(AgentNotFound):  # Nothing was sent, so the launch is retried.
+            self.remote.agent(self.record)
+        kept = self.remote.load()[LANE_AGENT]
+        self.assertEqual((kept["runs"], kept["worker"], kept["pr"]), ([], "cursor-tag", 41))
+
+        self.remote.comment_error = None
+        self.remote.cursor("POST", "/agents", {"agentId": LANE_AGENT, "name": "Togavsu one",
+            "prompt": {"text": "Implement the shortened assignment one."},
+            "repos": [{"url": "https://github.com/CharitonMedia/togavsu", "startingRef": self.base}]})
+        self.assertIn("Implement the shortened assignment one.", self.remote.comments[-1]["body"])
+        self.assertNotIn("Implement Togavsu assignment one.", self.remote.comments[-1]["body"])
+        self.assertEqual(self.remote.load()[LANE_AGENT]["assignment"], "Implement the shortened assignment one.")
+        self.assertEqual(len(self.remote.pulls), 1)  # Same branch and pull request as the refused attempt.
+        self.assertEqual(len([c for c in self.remote.calls if c[:2] == ("POST", "git/refs")]), 1)
+
+    def test_bot_comment_without_an_id_after_the_ack_does_not_fail_the_run(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        self.remote.bot("Bugbot review summary with no request ID.")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack)
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+
+    def test_summary_without_the_id_gets_one_re_request_then_stops(self):
+        self.launch()
+        self.finish(self.seen_ack(), "Done.", rid=False)
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")  # Never credited without the ID.
+        rerequest = self.remote.comments[-1]
+        self.assertTrue(rerequest["body"].startswith("@cursor Request ID: " + self.rid()))
+        self.assertIn("<!-- togavsu-lane-rerequest: " + self.rid() + " -->", rerequest["body"])
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertEqual(len([c for c in self.remote.comments if "rerequest" in c["body"]]), 1)  # Asked once.
+        self.finish(self.seen_ack(), "Done again.", rid=False)
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("without request ID", str(held.exception))
+
+    def test_re_requested_summary_with_the_id_finishes_the_run(self):
+        self.launch()
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(self.seen_ack(), "Done.", rid=False)
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.finish(self.remote.bot("Taking a look!"), "Done, it was this request's work.")
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertFalse(self.remote.pulls[0]["draft"])
+
+    def test_commit_without_the_id_gets_one_re_request_and_a_covering_commit_finishes(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        bare = self.remote.push("Add one")
+        self.finish(ack)
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")  # Its tagged commit may still come.
+        self.assertNotIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
+        self.age_finish()
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        rerequest = self.remote.comments[-1]["body"]
+        self.assertIn(bare, rerequest)
+        self.assertIn("Do not rewrite history", rerequest)
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")  # The earlier summary no longer counts.
+        ack = self.remote.bot("Taking a look!")
+        self.remote.push("Cover the earlier commit\n\nCovers: " + bare + "\n\nRequest ID: " + self.rid())
+        self.finish(ack)
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertFalse(self.remote.pulls[0]["draft"])
+
+    def test_commit_still_without_the_id_after_its_re_request_stops(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        self.remote.push("Add one")
+        self.finish(ack)
+        self.remote.agent(self.record)
+        self.age_finish()
+        self.remote.agent(self.record)  # Re-requested.
+        self.finish(self.remote.bot("Taking a look!"), "Nothing more to add.")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.age_finish()
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("still lacks request ID", str(held.exception))
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][0])
+
+    def test_unanswered_re_request_stops_for_the_operator(self):
+        self.launch()
+        self.finish(self.seen_ack(), "Done.", rid=False)
+        self.remote.agent(self.record)
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["rerequested"]["time"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("never answered the re-request", str(held.exception))
+
+    def test_branch_that_no_longer_builds_on_the_runs_base_stops(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        self.remote.refs["cursor/togavsu-one-12345678"] = "f" * 40  # Rewritten: not a descendant of the base.
+        self.finish(ack)
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("no longer builds on", str(held.exception))
+
+    def test_published_run_stays_finished_when_its_comments_disappear(self):
+        self.finished_run()
+        self.remote.comments.clear()  # Tag and summary deleted after the run was published.
+        snapshot = self.remote.agent(self.record)
+        self.assertEqual(snapshot["status"], "FINISHED")
+        build_controller.validate_snapshot(snapshot)
+
+    def test_no_tag_is_posted_past_an_unanswered_one(self):
+        self.launch()
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)  # Lost: Cursor never answered, and the slot stays held.
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Try again."}})
+        self.assertTrue(refused.exception.halt)
+        self.assertEqual(len(self.remote.comments), 1)
+        self.assertEqual(len(self.remote.load()[LANE_AGENT]["runs"]), 1)
+
+    def test_running_tag_whose_ack_is_gone_still_blocks_a_second_tag(self):
+        self.launch()
+        self.remote.bot("Taking a look!")
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        del self.remote.comments[1]  # The acknowledgement is gone while its agent may still be working.
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")  # Answered stays answered.
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "try again"}})
+        self.assertTrue(refused.exception.halt)
+        self.assertEqual([c for c in self.remote.comments if "try again" in c["body"]], [])
+
+    def test_oversized_correction_is_a_known_refusal_with_no_run_recorded(self):
+        self.finished_run()
+        comments = len(self.remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "x" * 70_000}})
+        self.assertTrue(refused.exception.halt)  # The follow-up clears its intent and stops: nothing to reconcile.
+        self.assertIn("shorten the instruction", str(refused.exception))
+        self.assertEqual(len(self.remote.load()[LANE_AGENT]["runs"]), 1)
+        self.assertEqual(len(self.remote.comments), comments)
+
+    def test_finish_posted_before_a_correction_push_on_a_ready_pr_waits_for_the_push(self):
+        self.finished_run()
+        self.assertFalse(self.remote.pulls[0]["draft"])  # Ready for review from here on.
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.finish(self.remote.bot("Taking a look!"), at="2026-12-14T00:59:00Z")
+        # The summary is up but the correction push has not landed: the old head is not the run's result.
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][-1])
+        head = self.remote.push("Fix the test\n\nRequest ID: " + self.rid())  # The push lands.
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][-1]["published"]["head"], head)
+
+    def test_tag_whose_post_response_was_lost_holds_its_slot_and_blocks_a_second_tag(self):
+        self.remote.comment_error = "gh: connection reset"  # Ambiguous: GitHub may have taken the tag.
+        with self.assertRaises(RuntimeError):
+            self.launch()
+        self.remote.comment_error = None
+        registry = self.remote.load()
+        self.assertTrue(registry[LANE_AGENT]["runs"][-1]["tag_posted"])
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        with self.assertRaises(build_controller.ObservationError):
+            self.remote.agent(self.record)  # Lost: no marker, no answer, yet the tag may be on the pull request.
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "try again"}})
+        self.assertTrue(refused.exception.halt)
+        self.assertEqual([c for c in self.remote.comments if "try again" in c["body"]], [])
+
+    def test_operator_retires_an_empty_lane_on_any_worker(self):
+        controller, spec = self.tag_controller()
+        self.remote.store({LANE_AGENT: {"task": "one", "branch": "claude/togavsu-one-12345678", "starting_sha": self.base,
+                                        "assignment": "Implement Togavsu assignment one.", "runs": [], "worker": "claude"}})
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "repair_count": 0,
+                                   "halted": "Launch refused, nothing was sent: gh: Forbidden (HTTP 403)"}
+        controller.rehome("one", "integration lead")
+        self.assertNotIn("one", controller.tasks)
+        self.assertIn("retired", self.remote.load()[LANE_AGENT])
+
+    def test_tag_lane_notes_must_be_public_and_only_public_notes_are_posted(self):
+        controller, spec = self.tag_controller()
+        self.launch()
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "repair_count": 0}
+        with self.assertRaises(ValueError) as private:
+            controller.note("one", "integration lead", "Use the client's ledger at the firm")
+        self.assertIn("--public", str(private.exception))
+        controller.note("one", "integration lead", "Keep the migration reversible", public=True)
+        record = controller.tasks["one"]
+        record["operator_notes"].append({"time": "x", "operator": "lead", "text": "Private detail"})  # From before.
+        prompt = build_controller.with_operator_notes(record, "Fix it.", public_only=controller.tag_lane(record))
+        self.assertIn("Keep the migration reversible", prompt)
+        self.assertNotIn("Private detail", prompt)
+        self.assertIn("Private detail", build_controller.with_operator_notes(record, "Fix it."))
+
+    def test_summary_naming_two_request_ids_does_not_finish_this_run(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        self.remote.push("Add one\n\nRequest ID: " + self.rid())
+        self.finish(ack, "Done for both.\n\nRequest ID: run-11111111-2222-4333-8444-555555555555")
+        self.assertNotEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.assertNotIn("published", self.remote.load()[LANE_AGENT]["runs"][0])
+        self.assertNotIn("answered", self.remote.load()[LANE_AGENT]["runs"][0])  # A two-ID reply answers nothing.
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["dispatched_at"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)  # Its deadline still runs.
+        self.assertIn("never answered the tag", str(held.exception))
+
+    def test_hash_mentioned_outside_a_covers_line_does_not_credit_a_commit(self):
+        self.launch()
+        ack = self.remote.bot("Taking a look!")
+        bare = self.remote.push("Add one")
+        self.remote.push("Follow-up to " + bare + "\n\nRequest ID: " + self.rid())
+        self.finish(ack)
+        self.remote.agent(self.record)
+        self.age_finish()
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertIn(bare, self.remote.comments[-1]["body"])  # Re-requested: the mention is not a Covers: line.
+
+    def test_generic_reply_does_not_answer_a_re_request(self):
+        self.launch()
+        self.finish(self.seen_ack(), "Done.", rid=False)
+        self.remote.agent(self.record)
+        self.remote.bot("Bugbot review summary with no request ID.")
+        registry = self.remote.load()
+        registry[LANE_AGENT]["runs"][0]["rerequested"]["time"] = "2026-12-13T00:00:00+00:00"
+        self.remote.store(registry)
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("never answered the re-request", str(held.exception))
+
+    def test_push_after_publish_stops_the_lane_and_refuses_another_tag(self):
+        self.finished_run()
+        self.remote.push("Unrequested change")
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("after its run was published", str(held.exception))
+        comments = len(self.remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.assertTrue(refused.exception.halt)
+        self.assertEqual((len(self.remote.comments), len(self.remote.load()[LANE_AGENT]["runs"])), (comments, 1))
+
+    def test_merge_after_publish_stops_the_lane(self):
+        self.finished_run()
+        upstream = self.remote.push("Someone's work on main", main=True)
+        self.remote.push("Merge branch 'main' into the lane branch", merge=upstream)  # GitHub's update-branch merge.
+        with self.assertRaises(build_controller.ObservationError) as held:
+            self.remote.agent(self.record)
+        self.assertIn("after its run was published", str(held.exception))
+
+    def test_main_commits_alone_after_publish_keep_the_run_finished(self):
+        self.finished_run()
+        self.remote.push("Someone's work on main", main=True)
+        self.assertEqual(self.remote.agent(self.record)["status"], "FINISHED")
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.assertEqual(self.remote.agent(self.record)["status"], "CREATING")
+
+    def test_tag_reads_the_branch_once_for_its_check_and_its_base(self):
+        self.finished_run()
+        reads, original = [], self.remote.branch_head
+        def head(branch):
+            reads.append(branch)
+            if len(reads) == 2:  # A second read would see a push the check never saw.
+                self.remote.push("Late unrequested change")
+            return original(branch)
+        self.remote.branch_head = head
+        before = original(self.remote.load()[LANE_AGENT]["branch"])
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "Fix the failing test."}})
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(self.remote.load()[LANE_AGENT]["runs"][-1]["base"], before)
+
+    def test_edited_bugbot_comment_does_not_trigger_a_re_request(self):
+        self.launch()
+        self.remote.bot("Taking a look!")
+        self.remote.agent(self.record)
+        self.remote.bot("Bugbot review summary with no request ID.", edited=True)
+        comments = len(self.remote.comments)
+        self.assertEqual(self.remote.agent(self.record)["status"], "RUNNING")
+        self.assertEqual(len(self.remote.comments), comments)
+        self.assertNotIn("rerequested", self.remote.load()[LANE_AGENT]["runs"][0])
+
+    def test_finished_snapshot_names_the_head_its_request_id_check_covered(self):
+        self.finished_run()
+        snapshot = self.remote.agent(self.record)
+        self.assertEqual(snapshot["validated_head"], self.remote.load()[LANE_AGENT]["runs"][0]["published"]["head"])
+
+    def tag_controller(self):
+        plan = {"worker_backend": "cursor-tag", "max_implementation_agents": 4, "tasks": [
+            {"id": "one", "depends_on": [], "owned_paths": ["internal/one/"]}]}
+        controller = Controller(self.remote, plan, self.state)
+        controller.occupied = 0
+        return controller, plan["tasks"][0]
+
+    def test_refused_launch_is_retried_then_halts_after_three(self):
+        controller, spec = self.tag_controller()
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "repair_count": 0}
+        self.remote.comment_error = "gh: Forbidden (HTTP 403)"
+        controller.launch(spec, self.base)
+        record = controller.tasks["one"]
+        self.assertNotIn("submitted", record)
+        self.assertIn("retrying", record["waiting"])
+        self.assertEqual(controller.occupied, 0)
+        controller.launch(spec, self.base)
+        controller.launch(spec, self.base)
+        self.assertIn("Launch refused, nothing was sent", record["halted"])
+        self.assertEqual(len(self.remote.pulls), 1)  # Every retry reused the one pull request.
+
+    def test_operator_retires_an_unanswered_tag_lane_only_once_its_pr_is_closed(self):
+        controller, spec = self.tag_controller()
+        self.launch()
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "submitted": True,
+                                   "halted": "Dispatch refused, nothing was sent: Cursor never answered tag"}
+        self.remote.pulls[0]["head"] = {"ref": "cursor/togavsu-one-12345678"}
+        with self.assertRaises(ValueError) as still_open:
+            controller.rehome("one", "integration lead")
+        self.assertIn("Close pull request #41", str(still_open.exception))
+        self.remote.pulls[0].update(state="closed", merged=True)
+        with self.assertRaises(ValueError):
+            controller.rehome("one", "integration lead")  # Merged work is never retired.
+        self.remote.pulls[0].update(merged=False)
+        working = self.remote.bot("Taking a look!")
+        with self.assertRaises(ValueError) as live:
+            controller.rehome("one", "integration lead")  # Closing the pull request does not stop Cursor.
+        self.assertIn("still says it is taking a look", str(live.exception))
+        self.remote.comments.remove(working)
+        with self.assertRaises(ValueError) as gone:
+            controller.rehome("one", "integration lead")  # The refusal saved it: its disappearance proves nothing.
+        self.assertIn("may still be running", str(gone.exception))
+        self.remote.comments.append(dict(working, body="Done."))  # Edited past "Taking a look": the agent stopped.
+        controller.rehome("one", "integration lead")
+        self.assertFalse([c for c in self.remote.comments if c["body"].startswith("@cursor")])  # Its open tag is gone.
+        self.assertNotIn("one", controller.tasks)
+        lane = self.remote.load()[LANE_AGENT]
+        self.assertEqual((lane["retired"]["operator"], lane["retired"]["pr"]), ("integration lead", 41))
+        self.assertIn("closed without merge", controller.state["events"][-1]["message"])
+        self.assertEqual(self.remote.pick(self.remote.load()), "cursor-tag")
+
+    def test_rehome_refuses_while_a_saved_acknowledgement_is_gone_or_still_looking(self):
+        controller, spec = self.tag_controller()
+        self.launch()
+        ack = self.seen_ack()  # Saved on the run: Cursor started an agent.
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "submitted": True, "halted": "Stopped"}
+        self.remote.pulls[0].update(head={"ref": "cursor/togavsu-one-12345678"}, state="closed", merged=False)
+        self.remote.comments.remove(ack)  # The acknowledgement vanished; Cursor may still be running.
+        with self.assertRaises(ValueError) as gone:
+            controller.rehome("one", "integration lead")
+        self.assertIn("may still be running", str(gone.exception))
+        self.remote.comments.append(dict(ack, body="Done."))  # Edited past "Taking a look": the agent stopped.
+        controller.rehome("one", "integration lead")
+        self.assertNotIn("one", controller.tasks)
+
+    def test_operator_retires_a_launch_refused_before_any_pull_request(self):
+        controller, spec = self.tag_controller()
+        self.remote.store({LANE_AGENT: {"task": "one", "branch": "cursor/togavsu-one-12345678", "starting_sha": self.base,
+                                        "assignment": "Implement Togavsu assignment one.", "runs": [],
+                                        "worker": "cursor-tag"}})
+        controller.tasks["one"] = {"agent_id": LANE_AGENT, "starting_sha": self.base, "repair_count": 0,
+                                   "halted": "Launch refused, nothing was sent: gh: Forbidden (HTTP 403)"}
+        self.remote.pulls.append({"number": 41, "head": {"ref": "cursor/togavsu-one-12345678"}})
+        with self.assertRaises(ValueError):
+            controller.rehome("one", "integration lead")  # GitHub shows a pull request the record lacks.
+        self.remote.pulls.clear()
+        controller.rehome("one", "integration lead")
+        self.assertNotIn("one", controller.tasks)
+        self.assertEqual(self.remote.load()[LANE_AGENT]["retired"]["pr"], None)
+        self.assertIn("before any pull request or tag", controller.state["events"][-1]["message"])
+
+    def test_oversized_tag_sends_nothing(self):
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            self.remote.cursor("POST", "/agents", {"agentId": LANE_AGENT, "name": "Togavsu one",
+                "prompt": {"text": "x" * 70_000},
+                "repos": [{"url": "https://github.com/CharitonMedia/togavsu", "startingRef": self.base}]})
+        self.assertTrue(refused.exception.halt)
+        self.assertEqual([c for c in self.remote.calls if c[0] == "POST"], [])
+
+    def test_shares_split_new_lanes_by_weight(self):
+        remote = FakeTagRemote(self.state, shares={"cursor-tag": 3, "claude": 1})
+        remote.dispatch = lambda registry, agent_id, prompt: (remote.store(registry), "run-x")[1]
+        picks = []
+        for number in range(8):
+            agent = "bc-%08d-1234-4234-8234-123456789abc" % number
+            self.launch(remote, agent=agent, task="t" + str(number))
+            picks.append(remote.load()[agent]["worker"])
+        self.assertEqual(picks.count("cursor-tag"), 6)
+        self.assertEqual(picks.count("claude"), 2)
+        self.assertEqual(picks[0], "cursor-tag")
+        self.assertTrue(remote.load()["bc-00000001-1234-4234-8234-123456789abc"]["branch"].startswith(
+            ("cursor/togavsu-", "claude/togavsu-")))
+
+    def test_refused_first_tag_keeps_its_worker_while_another_lane_launches(self):
+        remote = FakeTagRemote(self.state, shares={"cursor-tag": 1, "claude": 1})
+        remote.comment_error = "gh: Forbidden (HTTP 403)"
+        with self.assertRaises(build_controller.DispatchRefused):
+            self.launch(remote)
+        remote.comment_error = None
+        other = "bc-00000002-1234-4234-8234-123456789abc"
+        real = remote.dispatch
+        remote.dispatch = lambda registry, agent_id, prompt: (remote.store(registry), "run-x")[1]
+        self.launch(remote, agent=other, task="two")
+        self.assertEqual(remote.load()[other]["worker"], "claude")  # The kept Cursor lane still counts.
+        remote.dispatch = real
+        self.launch(remote)
+        kept = remote.load()[LANE_AGENT]
+        self.assertEqual((kept["worker"], kept["pr"], len(kept["runs"])), ("cursor-tag", 41, 1))
+        self.assertEqual(len(remote.pulls), 1)  # No second draft or branch for the same assignment.
+
+    def test_older_lanes_do_not_count_toward_shares(self):
+        (self.state / "lane-agents.json").write_text(json.dumps({"bc-old": {"worker": "claude", "runs": []}}))
+        remote = FakeTagRemote(self.state, shares={"cursor-tag": 1, "claude": 1})
+        self.assertEqual(remote.pick(remote.load()), "cursor-tag")
+
+    def test_plan_selects_cursor_tag_with_shares(self):
+        select = build_controller.select_remote
+        tag = select({"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 3, "claude": 1}}, self.state)
+        self.assertEqual((tag.worker, tag.shares, tag.model), ("cursor-tag", {"cursor-tag": 3, "claude": 1}, None))
+        self.assertEqual(select({"worker_backend": "cursor-tag"}, self.state).shares, {"cursor-tag": 1})
+        mixed = select({"worker_backend": "cursor-tag", "codex_model": "gpt-6.2-sol",
+                        "worker_shares": {"cursor-tag": 3, "claude": 1, "codex": 1}}, self.state)
+        self.assertEqual((mixed.codex_model, mixed.model), ("gpt-6.2-sol", None))
+        for plan in ({"worker_backend": "cursor-tag", "worker_shares": {"claude": 1}},
+                     {"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 0}},
+                     {"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 1, "codex": 1}},
+                     {"worker_backend": "cursor-cloud", "worker_shares": {"cursor-tag": 1}}):
+            with self.subTest(plan=plan), self.assertRaises(ValueError):
+                select(plan, self.state)
+
+
+class LaneDispatchValidationTests(unittest.TestCase):
+    """Runs the Validate dispatch step of the protected lane workflow."""
+
+    def validate(self, worker):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        step = text[text.index("- name: Validate dispatch"):]
+        body = step[step.index("<<'PY'\n") + len("<<'PY'\n"):]
+        lines = body[:body.index("\n          PY\n")].splitlines()
+        script = "\n".join(l[10:] for l in lines)
+        env = dict(os.environ, LANE_AGENT=LANE_AGENT, LANE_RUN="run-12345678-1234-4234-8234-123456789abc",
+                   LANE_TASK="one", LANE_BRANCH="claude/togavsu-one-12345678", LANE_BASE="a" * 40,
+                   LANE_WORKER=worker, LANE_MODEL="gpt-6.2-sol", GITHUB_ACTOR="pattalkslaw-del")
+        return subprocess.run([sys.executable, "-I", "-c", script], env=env, capture_output=True, text=True)
+
+    def test_codex_lanes_run_inside_codex_sandbox_with_the_sign_in_hidden(self):
+        self.assertEqual(self.validate("claude").returncode, 0)
+        self.assertEqual(self.validate("codex").returncode, 0)
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", text)
+        check = text[text.index("- name: Check Codex sign-in"):text.index("- name: Start Postgres for Codex")]
+        profile = check[check.index("cat > \"$CODEX_HOME/config.toml\" <<EOF"):check.index("\n          EOF\n")]
+        self.assertIn('default_permissions = "lane"', profile)
+        self.assertIn('approval_policy = "never"', profile)
+        for feature in ("apps", "plugins", "remote_plugin", "browser_use"):
+            self.assertIn(feature + " = false", profile)  # No ChatGPT connectors or plugins inside a lane.
+        self.assertIn('":minimal" = "read"', profile)
+        self.assertNotIn("CODEX_HOME", profile.split("\n", 1)[1])  # The sign-in is never a sandbox path.
+        self.assertNotIn('"$RUNNER_TEMP" =', profile)  # Only its scratch and output folders are.
+        self.assertIn("No MCP servers configured", check)
+        run = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        self.assertIn("codex exec --strict-config", run)
+        self.assertNotIn("--ignore-user-config", run)  # It would drop the lane profile and run read-only, unsandboxed.
+        self.assertIn("GH_TOKEN: ${{ inputs.worker != 'codex' && github.token || '' }}", run)
+
+
+    def test_every_workflow_python_runs_isolated_so_a_checked_out_module_cannot_load(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        for match in re.finditer(r"python3(?= )(?! -I )", text):
+            self.fail("non-isolated python3 at offset %d" % match.start())
+        step = text[text.index("- name: Prepare assignment"):text.index("- name: Run assignment")]
+        body = step[step.rindex("<<'PY'\n") + len("<<'PY'\n"):]
+        script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            checkout, runner = Path(temp) / "checkout", Path(temp) / "runner"
+            checkout.mkdir()
+            (runner / "lane-out").mkdir(parents=True)
+            marker = Path(temp) / "shadowed"
+            # A follow-up checks out the worker's earlier head, which could carry a module named like a standard one.
+            (checkout / "base64.py").write_text("import pathlib\npathlib.Path(%r).write_text('ran')\n" % str(marker))
+            env = dict(os.environ, RUNNER_TEMP=str(runner), LANE_TASK="one", LANE_BRANCH="codex/togavsu-one-12345678",
+                       LANE_BASE="a" * 40, LANE_WORKER="codex",
+                       PROMPT_Z=base64.b64encode(zlib.compress(b"Build it.")).decode())
+            result = subprocess.run([sys.executable, "-I", "-c", script], cwd=checkout, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertTrue((runner / "lane-out" / "prompt.md").read_text().endswith("Build it."))
+
+
+class CodexLaneCommitTests(unittest.TestCase):
+    """Runs the step that commits a Codex lane's work: code first, then reports naming that code commit."""
+
+    @staticmethod
+    def fingerprint_script(temp):
+        # The tree fingerprint helper as the Prepare assignment step writes it.
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        body = text[text.index("<<'FP'\n") + len("<<'FP'\n"):]
+        path = Path(temp) / "lane-tree-fingerprint.py"
+        path.write_text("\n".join(l[10:] for l in body[:body.index("\n          FP\n")].splitlines()) + "\n")
+        return path
+
+    def commit_env(self, temp):
+        runner = Path(temp) / "runner"
+        (runner / "lane-out").mkdir(parents=True, exist_ok=True)
+        return dict(os.environ, LANE_TASK="one", RUNNER_TEMP=str(runner), LANE_TREE_FP=str(self.fingerprint_script(temp)))
+
+    def tree_line(self, temp, repo):
+        result = subprocess.run([sys.executable, "-I", str(self.fingerprint_script(temp))], cwd=repo, check=True,
+                                capture_output=True, text=True)
+        return result.stdout.strip()
+
+    def test_reports_naming_the_tested_commit_go_in_a_report_only_commit_after_the_code(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        step = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        body = step[step.index("<<'PY'\n") + len("<<'PY'\n"):]
+        script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            repo, out = Path(temp) / "repo", Path(temp) / "code-sha.txt"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            run = lambda *a: subprocess.run(["git", "-C", str(repo)] + list(a), check=True, capture_output=True,
+                                            text=True).stdout.strip()
+            for key, value in (("user.email", "t@example.com"), ("user.name", "t")):
+                run("config", key, value)
+            (repo / "README").write_text("base\n")
+            run("add", "README")
+            run("commit", "-q", "-m", "base")
+            (repo / "code.go").write_text("package x\n")
+            fixture = 'const placeholder = "LANE_COMMIT_SHA"\n'
+            (repo / "fixture_test.go").write_text(fixture)  # Source naming the literal is code, kept byte for byte.
+            reports = repo / "docs" / "build" / "reports"
+            reports.mkdir(parents=True)
+            outside = Path(temp) / "outside.txt"
+            outside.write_text("LANE_COMMIT_SHA stays\n")
+            (repo / "link.txt").symlink_to(outside)
+            line = self.tree_line(temp, repo)  # Taken after the tests, before the reports are written.
+            (reports / "report.json").write_text('{"tested": "LANE_COMMIT_SHA", "tree": "' + line + '"}\n')
+            result = subprocess.run([sys.executable, "-I", "-c", script, str(out)], cwd=repo,
+                                    env=self.commit_env(temp), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            code = out.read_text()
+            self.assertEqual(run("rev-parse", "HEAD~1"), code)
+            self.assertEqual(run("show", "--name-only", "--format=", code).split(),
+                             ["code.go", "fixture_test.go", "link.txt"])
+            self.assertEqual(run("show", "--name-only", "--format=", "HEAD").split(), ["docs/build/reports/report.json"])
+            self.assertEqual(json.loads((reports / "report.json").read_text())["tested"], code)
+            self.assertEqual((repo / "fixture_test.go").read_text(), fixture)
+            self.assertEqual(run("show", code + ":fixture_test.go") + "\n", fixture)
+            self.assertEqual(outside.read_text(), "LANE_COMMIT_SHA stays\n")  # Links are never written through.
+
+
+    def test_a_result_edited_after_its_tested_tree_is_withheld(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        step = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        body = step[step.index("<<'PY'\n") + len("<<'PY'\n"):]
+        script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            repo, out = Path(temp) / "repo", Path(temp) / "code-sha.txt"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            run = lambda *a: subprocess.run(["git", "-C", str(repo)] + list(a), check=True, capture_output=True,
+                                            text=True).stdout.strip()
+            for key, value in (("user.email", "t@example.com"), ("user.name", "t")):
+                run("config", key, value)
+            (repo / "README").write_text("base\n")
+            run("add", "README")
+            run("commit", "-q", "-m", "base")
+            (repo / "code.go").write_text("package x\n")
+            env = self.commit_env(temp)
+            line = self.tree_line(temp, repo)
+            (Path(env["RUNNER_TEMP"]) / "lane-out" / "pr-body.md").write_text("Tested LANE_COMMIT_SHA.\n" + line + "\n")
+            (repo / "code.go").write_text("package x\n\nfunc Untested() {}\n")  # Edited after the tests ran.
+            result = subprocess.run([sys.executable, "-I", "-c", script, str(out)], cwd=repo, env=env,
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("tested tree does not match", result.stderr)
+            self.assertEqual(run("ls-files"), "README")
+            self.assertFalse(out.exists())
+            (Path(env["RUNNER_TEMP"]) / "lane-out" / "pr-body.md").write_text("Tested LANE_COMMIT_SHA.\n" + self.tree_line(temp, repo) + "\n")
+            result = subprocess.run([sys.executable, "-I", "-c", script, str(out)], cwd=repo, env=env,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_an_embedded_repository_is_refused_before_anything_is_staged(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        step = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        body = step[step.index("<<'PY'\n") + len("<<'PY'\n"):]
+        script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            repo, out = Path(temp) / "repo", Path(temp) / "code-sha.txt"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            run = lambda *a: subprocess.run(["git", "-C", str(repo)] + list(a), check=True, capture_output=True,
+                                            text=True).stdout.strip()
+            for key, value in (("user.email", "t@example.com"), ("user.name", "t")):
+                run("config", key, value)
+            (repo / "README").write_text("base\n")
+            run("add", "README")
+            run("commit", "-q", "-m", "base")
+            subprocess.run(["git", "init", "-q", str(repo / "vendor" / "nested")], check=True)
+            result = subprocess.run([sys.executable, "-I", "-c", script, str(out)], cwd=repo,
+                                    env=self.commit_env(temp), capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("embedded repository", result.stderr)
+            self.assertEqual(run("ls-files"), "README")  # Nothing staged or committed.
+            self.assertFalse(out.exists())
+        self.assertIn('"--ignore-submodules=all"', text[text.index("- name: Package result"):])
+
+
+class LaneWorkflowCacheTests(unittest.TestCase):
+    def test_lane_jobs_save_no_shared_go_cache(self):
+        # The worker writes the Go caches; a saved Actions cache would hand its content to trusted CI runs.
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+        steps = re.findall(r"- uses: actions/setup-go@[0-9a-f]+\n((?:\s{8,}.*\n)+)", text)
+        self.assertTrue(steps)
+        for step in steps:
+            self.assertRegex(step, r"\n\s+cache: false\n")
+        self.assertNotIn("actions/cache", text)
+
+
 class LanePackageScanTests(unittest.TestCase):
     """Runs the Package result step of the protected lane workflow against a local repository."""
 
@@ -3604,7 +4976,7 @@ class LanePackageScanTests(unittest.TestCase):
         step = text[text.index("- name: Package result"):]
         # The scanner runs isolated, and holds only the credential of the worker that ran.
         self.assertIn("python3 -I - <<'PY'\n", step)
-        self.assertIn("SECRET_OAUTH: ${{ inputs.worker != 'cursor' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}", step)
+        self.assertIn("SECRET_OAUTH: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}", step)
         self.assertIn("SECRET_CURSOR: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}", step)
         start = step.index("python3 -I - <<'PY'\n") + len("python3 -I - <<'PY'\n")
         lines = []
@@ -3639,10 +5011,11 @@ class LanePackageScanTests(unittest.TestCase):
             self.git("add", name)
         self.git("commit", "-q", "-m", "change " + name)
 
-    def package(self):
+    def package(self, **extra):
         env = dict(os.environ, RUNNER_TEMP=str(self.runner), LANE_BASE=self.base, LANE_AGENT=LANE_AGENT,
                    LANE_RUN="run-1", LANE_TASK="one", LANE_BRANCH="claude/togavsu-one-12345678",
                    CLAUDE_OUTCOME="success", SECRET_OAUTH=self.TOKEN, SECRET_CURSOR=self.CURSOR, SECRET_GITHUB="")
+        env.update(extra)
         return subprocess.run([sys.executable, "-I", "-c", self.script], cwd=self.repo, env=env, capture_output=True, text=True)
 
     def test_token_added_then_removed_is_withheld(self):
@@ -3653,6 +5026,57 @@ class LanePackageScanTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("credential", result.stderr)
         self.assertFalse((self.runner / "lane-pack" / "lane.bundle").exists())
+
+    def test_codex_sign_in_in_history_is_withheld(self):
+        home = Path(self.temp.name) / "codex-home"
+        home.mkdir()
+        refresh = "rt_" + "Zq7" * 20  # Not shaped like any token the scanner strips: only the sign-in file finds it.
+        # The run replaced the sign-in after copying it: the scan still knows the token from before the run.
+        (self.runner / "codex-signin-start.json").write_text(json.dumps([refresh]))
+        (home / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {"refresh_token": "rt_" + "Wv4" * 20}}))
+        self.commit("notes.txt", "saved " + refresh[::-1] + "\n")
+        result = self.package(LANE_WORKER="codex", CODEX_HOME=str(home), SECRET_OAUTH="", SECRET_CURSOR="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("credential", result.stderr)
+        self.assertFalse((self.runner / "lane-pack" / "lane.bundle").exists())
+        shutil.rmtree(self.runner / "lane-pack")
+        missing = self.package(LANE_WORKER="codex", CODEX_HOME=str(home / "gone"), SECRET_OAUTH="", SECRET_CURSOR="")
+        self.assertIn("Cannot read the Codex sign-in", missing.stderr)
+        shutil.rmtree(self.runner / "lane-pack")
+        (self.runner / "codex-signin-start.json").unlink()
+        unsaved = self.package(LANE_WORKER="codex", CODEX_HOME=str(home), SECRET_OAUTH="", SECRET_CURSOR="")
+        self.assertIn("Cannot read the Codex sign-in", unsaved.stderr)
+
+    def test_codex_pr_body_gets_the_commit_the_workflow_made(self):
+        home = Path(self.temp.name) / "codex-home"
+        home.mkdir()
+        (self.runner / "codex-signin-start.json").write_text(json.dumps(["rt_" + "Zq7" * 20]))
+        (home / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {"refresh_token": "rt_" + "Zq7" * 20}}))
+        self.commit("feature.txt", "done\n")
+        (self.runner / "lane-out").mkdir()
+        (self.runner / "lane-out" / "pr-body.md").write_text("Tested revision LANE_COMMIT_SHA.\n")
+        result = self.package(LANE_WORKER="codex", CODEX_HOME=str(home), SECRET_OAUTH="", SECRET_CURSOR="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads((self.runner / "lane-pack" / "lane-result.json").read_text())
+        self.assertEqual(data["pr_body"], "Tested revision " + self.git("rev-parse", "HEAD") + ".\n")
+
+    def test_linked_pr_files_are_not_followed_out_of_the_sandbox_folder(self):
+        home = Path(self.temp.name) / "codex-home"
+        home.mkdir()
+        (self.runner / "codex-signin-start.json").write_text(json.dumps(["rt_" + "Zq7" * 20]))
+        (home / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {"refresh_token": "rt_" + "Zq7" * 20}}))
+        hidden = Path(self.temp.name) / "runner-only.txt"
+        hidden.write_text("a runner file the sandbox could not read\n")
+        self.commit("feature.txt", "done\n")
+        out = self.runner / "lane-out"
+        out.mkdir()
+        (out / "pr-title.txt").symlink_to(hidden)
+        (out / "pr-body.md").symlink_to(hidden)
+        result = self.package(LANE_WORKER="codex", CODEX_HOME=str(home), SECRET_OAUTH="", SECRET_CURSOR="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads((self.runner / "lane-pack" / "lane-result.json").read_text())
+        self.assertNotIn("runner file", json.dumps(data))
+        self.assertEqual(data["pr_body"], "")
 
     def test_cursor_key_in_history_is_withheld(self):
         self.commit("debug.txt", "env dump " + self.CURSOR + "\n")
@@ -3714,6 +5138,59 @@ class LanePackageScanTests(unittest.TestCase):
         self.assertEqual(self.git("show", "lane:work.txt"), "done")
         self.assertNotIn(self.FAKE, self.lane_log())
         self.assertEqual(len(self.git("rev-list", self.base + "..lane").split()), 2)
+
+    def test_evidence_naming_a_commit_the_guard_rewrote_is_withheld(self):
+        self.commit("redact_test.go", "package x\nvar fake = \"" + self.FAKE + "\"\n")
+        tested = self.git("rev-parse", "HEAD")
+        (self.runner / "lane-out").mkdir()
+        (self.runner / "lane-out" / "pr-body.md").write_text("Tests pass on " + tested + ".\n")
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test evidence no longer matches", result.stderr)
+        self.assertFalse((self.runner / "lane-pack" / "lane.bundle").exists())
+
+    def test_short_abbreviation_of_a_rewritten_commit_is_withheld(self):
+        self.commit("redact_test.go", "package x\nvar fake = \"" + self.FAKE + "\"\n")
+        tested = self.git("rev-parse", "HEAD")
+        (self.runner / "lane-out").mkdir()
+        (self.runner / "lane-out" / "pr-body.md").write_text("Tests pass on " + tested[:7].upper() + ".\n")
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test evidence no longer matches", result.stderr)
+
+    def test_unrelated_hex_in_the_body_does_not_withhold(self):
+        self.commit("work.txt", "done\n")
+        (self.runner / "lane-out").mkdir()
+        (self.runner / "lane-out" / "pr-body.md").write_text("Tests pass on " + self.git("rev-parse", "HEAD") + ".\n")
+        result = self.package()
+        self.assertEqual(result.returncode, 0, result.stderr)  # Nothing was rewritten, so its hash is still current.
+
+    def test_report_naming_a_commit_the_guard_rewrote_is_withheld(self):
+        self.commit("redact_test.go", "package x\nvar fake = \"" + self.FAKE + "\"\n")
+        tested = self.git("rev-parse", "HEAD")
+        (self.repo / "docs" / "build" / "reports").mkdir(parents=True)
+        self.commit("docs/build/reports/one.json", '{"tested": "' + tested + '"}\n')
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test evidence no longer matches", result.stderr)
+
+    def test_body_line_the_guard_removes_still_withholds_when_it_names_a_rewritten_commit(self):
+        self.commit("redact_test.go", "package x\nvar fake = \"" + self.FAKE + "\"\n")
+        tested = self.git("rev-parse", "HEAD")
+        (self.runner / "lane-out").mkdir()
+        (self.runner / "lane-out" / "pr-body.md").write_text("Tests pass on " + tested + " with " + self.FAKE + ".\n")
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test evidence no longer matches", result.stderr)
+
+    def test_report_line_the_guard_removes_still_withholds_when_it_names_a_rewritten_commit(self):
+        self.commit("redact_test.go", "package x\nvar fake = \"" + self.FAKE + "\"\n")
+        tested = self.git("rev-parse", "HEAD")
+        (self.repo / "docs" / "build" / "reports").mkdir(parents=True)
+        self.commit("docs/build/reports/one.json", '{"tested": "' + tested + '", "token": "' + self.FAKE + '"}\n')
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test evidence no longer matches", result.stderr)
 
     def test_fake_token_added_then_removed_is_scrubbed_from_history(self):
         self.commit("debug.txt", "keep me\nleft " + self.FAKE + "\n")
