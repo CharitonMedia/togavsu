@@ -8,13 +8,23 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 docker=${DOCKER:-docker}
 image=togavsu-supervisor-test:local
-"$docker" build -q -f "$root/scripts/ci/supervisor-test-image/Dockerfile" -t "$image" "$root/scripts/ci" >/dev/null
 socket=/var/run/docker.sock
 set -- --rm --network host -v "$root:$root" -w "$root"
-if [ -S "$socket" ]; then
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+  . "$root/scripts/ci/local-docker-socket.sh"
+  selected_socket=$(local_docker_socket "$docker")
+  engine_id=$("$docker" info --format '{{.ID}}')
+  if [ -z "$engine_id" ]; then
+    echo "Could not identify the Docker engine for release acceptance" >&2
+    exit 1
+  fi
+  set -- "$@" --mount "type=bind,source=$selected_socket,target=$socket" \
+    -e "DOCKER_HOST=unix://$socket" -e TOGAVSU_RELEASE_ACCEPTANCE=1 -e "TOGAVSU_TEST_DOCKER_ID=$engine_id"
+elif [ -S "$socket" ]; then
   set -- "$@" -v "$socket:$socket"
 fi
 if [ -n "${TOGAVSU_IT_REGISTRY_PORT:-}" ]; then
   set -- "$@" -e TOGAVSU_IT_REGISTRY_PORT
 fi
+"$docker" build -q -f "$root/scripts/ci/supervisor-test-image/Dockerfile" -t "$image" "$root/scripts/ci" >/dev/null
 exec "$docker" run "$@" "$image" sh scripts/ci/test-supervisor.sh

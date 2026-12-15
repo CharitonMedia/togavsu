@@ -13,6 +13,7 @@ import tarfile
 import zipfile
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import tempfile
@@ -102,6 +103,56 @@ def _exe(path, body):
     with open(path, "w", encoding="utf-8") as f:
         f.write("#!/bin/sh\n" + body)
     os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+
+
+class SupervisorAcceptanceEngine(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.docker = self.directory / "docker"
+        self.env = dict(os.environ, DOCKER=str(self.docker), TOGAVSU_RELEASE_ACCEPTANCE="1",
+                        PATH=f"{self.directory}:{os.environ['PATH']}")
+        self.env.pop("DOCKER_CONTEXT", None)
+        self.env.pop("DOCKER_HOST", None)
+
+    def run_script(self, script):
+        return subprocess.run(["sh", f"scripts/ci/{script}"], cwd=ROOT, env=self.env,
+                              capture_output=True, text=True)
+
+    def test_mounts_the_context_socket_instead_of_the_host_override(self):
+        selected = self.directory / "desktop.sock"
+        listener = self.enterContext(socket.socket(socket.AF_UNIX))
+        listener.bind(str(selected))
+        self.env.update(DOCKER_CONTEXT="desktop-linux", DOCKER_HOST="tcp://elsewhere:2376",
+                        SELECTED_SOCKET=str(selected))
+        _exe(self.docker, """case "$1" in
+  context) test "$5" = desktop-linux && printf 'unix://%s\\n' "$SELECTED_SOCKET";;
+  info) printf 'desktop-engine\\n';;
+  build) :;;
+  run) shift; printf '%s\\n' "$@";;
+  *) exit 2;;
+esac
+""")
+        proc = self.run_script("test-supervisor-container.sh")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        args = proc.stdout.splitlines()
+        self.assertIn(f"type=bind,source={selected},target=/var/run/docker.sock", args)
+        self.assertIn("DOCKER_HOST=unix:///var/run/docker.sock", args)
+        self.assertIn("TOGAVSU_TEST_DOCKER_ID=desktop-engine", args)
+
+    def test_rejects_a_nonlocal_socket_before_building(self):
+        self.env["DOCKER_HOST"] = "tcp://elsewhere:2376"
+        _exe(self.docker, 'echo "unexpected Docker invocation" >&2; exit 2\n')
+        proc = self.run_script("test-supervisor-container.sh")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("requires a reachable local Docker Unix socket", proc.stderr)
+        self.assertNotIn("unexpected Docker invocation", proc.stderr)
+
+    def test_rejects_a_different_engine_inside_the_container(self):
+        self.env["TOGAVSU_TEST_DOCKER_ID"] = "desktop-engine"
+        _exe(self.docker, 'test "$1" = info && printf "another-engine\\n"\n')
+        proc = self.run_script("test-supervisor.sh")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("using a different Docker engine", proc.stderr)
 
 
 class TaggedAcceptanceTools(unittest.TestCase):

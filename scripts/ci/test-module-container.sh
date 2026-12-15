@@ -14,8 +14,18 @@ reg=togavsu-it-registry-$$
 net=togavsu-it-net-$$
 pg=togavsu-it-pg-$$
 repo=localhost:$port/togavsu-matter-clock
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+  . "$root/scripts/ci/local-docker-socket.sh"
+  DOCKER_SOCKET=$(local_docker_socket docker)
+  export DOCKER_SOCKET
+  installed=$(docker ps -aq --filter label=togavsu.module=matter-clock)
+  if [ -n "$installed" ] || docker container inspect togavsu-mod-matter-clock >/dev/null 2>&1; then
+    echo "Release acceptance requires an engine without an existing Matter Clock container" >&2
+    exit 1
+  fi
+fi
 cleanup() {
-  docker ps -aq --filter label=togavsu.module=matter-clock | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker ps -aq --filter "network=$net" --filter label=togavsu.module=matter-clock | xargs -r docker rm -f >/dev/null 2>&1 || true
   docker rm -f "$reg" >/dev/null 2>&1 || true
   docker rm -f "$pg" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true

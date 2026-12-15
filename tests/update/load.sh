@@ -71,7 +71,6 @@ cleanup() {
   if [ -f "$work/override.yaml" ]; then
     compose down -v --remove-orphans >/dev/null 2>&1 || true
   fi
-  "$docker" rm -f upd-keyinstall >/dev/null 2>&1 || true
   if [ "${TOGAVSU_UPD_KEEP_IMAGES:-0}" != "1" ]; then
     for img in $images; do
       "$docker" image rm -f "$img" >/dev/null 2>&1 || true

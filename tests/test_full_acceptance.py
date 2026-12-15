@@ -201,6 +201,26 @@ class FullAcceptanceSubset(SyntheticRepo):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(res["checks"]["ok-a"]["status"], "pass")
 
+    def test_acceptance_checks_use_fresh_compose_project_names(self):
+        manifest = Path(self.repo, "docs/release/acceptance-evidence.json")
+        evidence = json.loads(manifest.read_text())
+        evidence["checks"]["ok-a"]["command"] = (
+            'test -z "${TOGAVSU_CI_BASE+x}" && printf "%s\\n" "$TOGAVSU_CI_PROJECT" "$TOGAVSU_UPD_PROJECT"'
+        )
+        manifest.write_text(json.dumps(evidence))
+        subprocess.run(GIT + ["commit", "-qam", "check disposable projects"], cwd=self.repo, check=True)
+        with patch.dict(os.environ, {"TOGAVSU_CI_PROJECT": "existing", "TOGAVSU_UPD_PROJECT": "existing",
+                                     "TOGAVSU_CI_BASE": "https://existing.example.test"}):
+            proc, result, _ = self.run_script("AC-001")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            first, updater = result["checks"]["ok-a"]["tail"]
+            self.assertRegex(first, r"^togavsu-acceptance-[a-f0-9]{32}$")
+            self.assertRegex(updater, r"^togavsu-update-[a-f0-9]{32}$")
+            proc, result, _ = self.run_script("AC-001")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertNotEqual(first, result["checks"]["ok-a"]["tail"][0])
+            self.assertNotEqual(updater, result["checks"]["ok-a"]["tail"][1])
+
     def test_git_status_error_cannot_be_reported_as_a_clean_phase(self):
         tools = Path(self.enterContext(tempfile.TemporaryDirectory()))
         git = tools / "git"
