@@ -69,6 +69,7 @@ case "$subject" in
 esac
 [ "${subject#subject=}" = "${issuer#issuer=}" ] || fail "That is not a root certificate: $subject"
 fingerprint=$(openssl x509 -in "$file" -noout -fingerprint -sha256 | sed 's/^.*=//')
+thumbprint=$(openssl x509 -in "$file" -noout -fingerprint -sha1 | sed -e 's/^.*=//' -e 's/://g')
 until=$(openssl x509 -in "$file" -noout -enddate | sed 's/^notAfter=//')
 # Named by fingerprint: a computer that uses two Togavsu installs keeps both roots.
 name=togavsu-local-root-$(printf '%s' "$fingerprint" | tr -d ':' | cut -c1-16 | tr 'A-F' 'a-f').crt
@@ -96,9 +97,9 @@ else
   keep=$(mktemp -d /tmp/togavsu-trust.XXXXXX) && cp "$file" "$keep/$name" \
     && chmod 0644 "$keep/$name" && chmod 0755 "$keep" \
     || fail "This computer has neither update-ca-certificates nor update-ca-trust, and the checked certificate could not be saved. Nothing was trusted."
-  fail "This computer has neither update-ca-certificates nor update-ca-trust. The checked certificate is saved as $keep/$name, with SHA-256 fingerprint $fingerprint. Add that file to this computer's certificate list by hand; don't download it again."
+  fail "This computer has neither update-ca-certificates nor update-ca-trust. The checked certificate is saved as $keep/$name, with SHA-256 fingerprint $fingerprint and SHA-1 thumbprint (shown by the Windows certificate window) $thumbprint. Add that file to this computer's certificate list by hand; don't download it again."
 fi
 echo "This computer now trusts the Togavsu certificate. Close and reopen the browser."
 echo "Certificate: ${subject#subject=}, good until $until"
 echo "SHA-256 fingerprint: $fingerprint"
-echo "SHA-1 thumbprint (shown by the Windows certificate window): $(openssl x509 -in "$file" -noout -fingerprint -sha1 | sed -e 's/^.*=//' -e 's/://g')"
+echo "SHA-1 thumbprint (shown by the Windows certificate window): $thumbprint"
