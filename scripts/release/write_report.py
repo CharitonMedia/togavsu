@@ -413,11 +413,11 @@ def build(task, phase_dir):
 
         if task["id"] == "release-certification":
             tag, revision = report["release_tag"], report["tested_revision"]
-            artifacts = signed_release_artifacts(main_run)
             report["certification_tag_matches"] = certification_tag_matches(
                 tag, revision,
             )
             approved = tagged_acceptance(revision) if report["certification_tag_matches"] else None
+            artifacts = signed_release_artifacts(main_run) if approved is not None else None
             require_certification_evidence(report, main_run, phase_dir, approved)
             if approved is not None:
                 gate_names = approved["release_gates"]
@@ -433,6 +433,11 @@ def build(task, phase_dir):
                     report["unverified_release_gates"] = unverified
             else:
                 report["status"] = "pending"
+                gates = dict.fromkeys([*gate_names, *gates], "pending")
+                for case in cases:
+                    for criterion in case["acceptance_ids"]:
+                        mark_phase_pending(case, criterion)
+                        mark_criterion_pending(report, criterion, "certification could not verify the release tag")
             for case in cases:
                 case["tagged_editor_tools"] = runs[case["id"]].get("tagged_editor_tools")
             report["unverified_tagged_build_phases"] = [

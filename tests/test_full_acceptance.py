@@ -458,9 +458,25 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             self.assertFalse(any("up" in command for command in commands))
             self.assertEqual(json.loads(path.read_text())["status"], "pending")
 
+            path.write_text(json.dumps(result))
+            with patch.object(recorder, "require_local_docker", side_effect=SystemExit("remote Docker endpoint")):
+                with self.assertRaisesRegex(SystemExit, "remote Docker endpoint"):
+                    recorder.record(checkout, "v1.0.0", destination)
+            self.assertEqual(json.loads(path.read_text())["status"], "pending")
+
+            path.write_text(json.dumps(result))
+            public_key.write_text("uncommitted key edit")
+            with self.assertRaisesRegex(SystemExit, "unedited tagged checkout"):
+                recorder.record(checkout, "v1.0.0", destination)
+            self.assertTrue(json.loads(path.read_text())["working_tree_dirty"])
+            self.assertEqual(json.loads(path.read_text())["status"], "pending")
+            subprocess.run(GIT + ["restore", str(public_key.relative_to(checkout))], cwd=checkout, check=True)
+
+            path.write_text(json.dumps(result))
             subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "untagged"], cwd=checkout, check=True)
             with self.assertRaisesRegex(SystemExit, "tag must resolve"):
                 recorder.record(checkout, "v1.0.0", destination)
+            self.assertEqual(json.loads(path.read_text())["status"], "pending")
 
     def test_first_run_probe_rejects_failed_http_and_nonlocal_links(self):
         recorder = _load_release_script("record_desktop_install")
@@ -932,8 +948,9 @@ class FinalReleaseReport(unittest.TestCase):
                 report = self.writer.build(self.TASK, self.dir)
                 self.assertFalse(report["certification_tag_matches"])
                 self.assertEqual(report["status"], "pending")
-                self.assertEqual(report["pending_acceptance_ids"], [])
-                self.assertTrue(all(status == "pass" for status in report["release_gates"].values()))
+                self.assertCountEqual(report["pending_acceptance_ids"], self.TASK["acceptance_ids"])
+                self.assertEqual(report["passed_acceptance_ids"], [])
+                self.assertTrue(all(status == "pending" for status in report["release_gates"].values()))
 
     def test_uncleared_rollback_gaps_keep_ac016_pending(self):
         phases = dict(self.TASK["phase_acceptance"])

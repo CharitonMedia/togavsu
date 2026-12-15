@@ -179,25 +179,28 @@ def verify_and_start(directory, trusted_key, digests, tag, revision):
 def record(checkout, tag, phase_dir):
     checkout = checkout.resolve()
     host = host_platform()
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?", tag):
-        raise SystemExit("Expected a release tag")
-    revision = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=checkout, text=True).strip()
-    tagged = subprocess.run(
-        ["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"],
-        cwd=checkout, capture_output=True, text=True,
-    )
-    if tagged.returncode or tagged.stdout.strip() != revision:
-        raise SystemExit("The release tag must resolve to the checked-out commit")
-    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=checkout, text=True).strip():
-        raise SystemExit("Run from an unedited tagged checkout")
-
-    require_local_docker()
     phase_dir.mkdir(parents=True, exist_ok=True)
     destination = phase_dir / f"desktop-install-{host}.json"
-    evidence = {"desktop_platform": host, "release_tag": tag, "tested_revision": revision,
-                "working_tree_dirty": False, "status": "pending"}
-    archive_name = f"togavsu-install-{tag}.zip"
+    evidence = {"desktop_platform": host, "release_tag": tag, "tested_revision": None,
+                "working_tree_dirty": None, "status": "pending"}
     try:
+        if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?", tag):
+            raise SystemExit("Expected a release tag")
+        revision = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=checkout, text=True).strip()
+        evidence["tested_revision"] = revision
+        tagged = subprocess.run(
+            ["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"],
+            cwd=checkout, capture_output=True, text=True,
+        )
+        if tagged.returncode or tagged.stdout.strip() != revision:
+            raise SystemExit("The release tag must resolve to the checked-out commit")
+        evidence["working_tree_dirty"] = bool(subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=no"], cwd=checkout, text=True,
+        ).strip())
+        if evidence["working_tree_dirty"]:
+            raise SystemExit("Run from an unedited tagged checkout")
+        require_local_docker()
+        archive_name = f"togavsu-install-{tag}.zip"
         gh = os.environ.get("GH", "gh")
         repo = "CharitonMedia/togavsu"
         release = json.loads(subprocess.check_output(
@@ -223,7 +226,10 @@ def record(checkout, tag, phase_dir):
                         published_digest_revision=revision, verified_image_digests=digests,
                         verified_image_revisions=image_revisions)
     finally:
-        destination.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+        with tempfile.TemporaryDirectory(dir=phase_dir) as directory:
+            pending = Path(directory, destination.name)
+            pending.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+            pending.replace(destination)
     print(f"Desktop evidence: {destination}")
     return 0
 
