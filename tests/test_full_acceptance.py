@@ -862,12 +862,18 @@ class FinalReleaseReport(unittest.TestCase):
 
     def test_approved_rollback_checks_must_pass_at_the_tested_revision(self):
         approved = self.writer.configured_acceptance()
-        approved["criteria"]["AC-016"] = {"checks": ["rollback-proof"], "gaps": []}
+        approved["criteria"]["AC-016"] = {"checks": ["rollback-proof"], "gaps": [],
+                                           "rollback_checks": dict.fromkeys(("F2", "F3", "F4"), ["rollback-proof"])}
         approved["checks"]["rollback-proof"] = {"command": "sh scripts/ci/check-rollback.sh"}
         run = {"criteria": {"AC-016": {"checks": ["rollback-proof"]}}, "checks": {
-            "rollback-proof": {"command": "sh scripts/ci/check-rollback.sh", "status": "pass", "exit_code": 0},
+            "rollback-proof": {"id": "rollback-proof", "command": "sh scripts/ci/check-rollback.sh",
+                               "status": "pass", "exit_code": 0},
         }}
         self.assertTrue(self.writer.updater_evidence_passed(run, approved))
+        mapped = approved["criteria"]["AC-016"]["rollback_checks"]
+        mapped["F4"] = []
+        self.assertFalse(self.writer.updater_evidence_passed(run, approved))
+        mapped["F4"] = ["rollback-proof"]
         run["checks"]["rollback-proof"]["command"] = "true"
         self.assertFalse(self.writer.updater_evidence_passed(run, approved))
 
@@ -878,7 +884,8 @@ class FinalReleaseReport(unittest.TestCase):
         self.TASK = dict(self.TASK, acceptance_ids=phases["full-acceptance"], phase_acceptance=phases)
         evidence_path = Path(self.repo, "docs/release/acceptance-evidence.json")
         approved = self.writer.configured_acceptance()
-        approved["criteria"]["AC-016"] = {"checks": ["rollback-proof"], "gaps": []}
+        approved["criteria"]["AC-016"] = {"checks": ["rollback-proof"], "gaps": [],
+                                           "rollback_checks": dict.fromkeys(("F2", "F3", "F4"), ["rollback-proof"])}
         approved["checks"]["rollback-proof"] = {"command": "sh scripts/ci/check-rollback.sh"}
         evidence_path.write_text(json.dumps(approved))
         self.git("commit", "-qam", "accept rollback proof")
@@ -902,6 +909,23 @@ class FinalReleaseReport(unittest.TestCase):
                 with patch.object(self.writer, "assignment", return_value=task):
                     self.writer.main(["write_report.py", self.dir, "--task", "release-certification"])
                 self.assertEqual(json.loads(output.read_text())["status"], "pending")
+
+    def test_missing_phase_results_or_exit_replace_a_passing_certification_report(self):
+        task = dict(self.TASK, report_path="certification.json")
+        output = Path(self.repo, task["report_path"])
+        for filename in ("backup-restore.json", "signed-images-updater-load.exit"):
+            with self.subTest(filename=filename):
+                self.write_all()
+                output.write_text('{"status":"pass"}')
+                Path(self.dir, filename).unlink()
+                with patch.object(self.writer, "assignment", return_value=task), self.assertRaisesRegex(
+                    SystemExit, "certification evidence is incomplete",
+                ):
+                    self.writer.main(["write_report.py", self.dir, "--task", "release-certification"])
+                report = json.loads(output.read_text())
+                self.assertEqual(report["status"], "pending")
+                self.assertIn(filename, report["evidence_error"])
+                self.assertEqual(report["passed_acceptance_ids"], [])
 
     def test_extra_cannot_replace_computed_evidence(self):
         self.write_all(**{"full-acceptance": {"gates": {"signed-release": "pending"}}})

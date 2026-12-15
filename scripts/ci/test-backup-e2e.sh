@@ -21,6 +21,7 @@
 #
 # Env: TOGAVSU_CORE_IMAGE (default togavsu-core:bk; built when absent),
 # TOGAVSU_BK_HTTPS_PORT (28443), TOGAVSU_BK_HTTP_PORT (28080), KEEP=1 keeps the stack.
+# Tagged acceptance supplies a backup-only image reference and its expected image ID.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 docker=${DOCKER:-docker}
@@ -29,6 +30,15 @@ case "$project" in bk-*) ;; *) echo "project name must start with bk-" >&2; exit
 https_port=${TOGAVSU_BK_HTTPS_PORT:-28443}
 http_port=${TOGAVSU_BK_HTTP_PORT:-28080}
 core_image=${TOGAVSU_CORE_IMAGE:-togavsu-core:bk}
+if [ -n "${TOGAVSU_BACKUP_CORE_IMAGE:-}" ]; then
+  core_image=$TOGAVSU_BACKUP_CORE_IMAGE
+  expected_id=${TOGAVSU_BACKUP_CORE_IMAGE_ID:?missing tagged backup image ID}
+  actual_id=$("$docker" image inspect --format '{{.Id}}' "$core_image")
+  if [ "$actual_id" != "$expected_id" ]; then
+    echo "the backup image does not match the tagged acceptance build" >&2
+    exit 1
+  fi
+fi
 supervisor_image=${TOGAVSU_SUPERVISOR_IMAGE:-togavsu-supervisor:bk-e2e}
 base=https://localhost:$https_port
 work=$(mktemp -d "${TMPDIR:-/tmp}/bk-e2e.XXXXXX")

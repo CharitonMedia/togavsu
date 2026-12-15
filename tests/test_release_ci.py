@@ -109,8 +109,10 @@ class TaggedAcceptanceTools(unittest.TestCase):
                 'test "$(cat "$TOGAVSU_WORDCRAFT_CLI")" = tagged-cli\n'
                 'test "$(cat "$TOGAVSU_EDITOR_DIST/index.html")" = tagged-editor\n'
                 'test "$DOCKER_DEFAULT_PLATFORM" = linux/amd64\n'
-                'case "$TOGAVSU_CORE_IMAGE" in togavsu-core:acceptance-*) ;; *) exit 8;; esac\n'
-                'printf "%s\\n" "$TOGAVSU_CORE_IMAGE" >> "$TOGAVSU_FAKE_LOG"\n'
+                'case "$TOGAVSU_BACKUP_CORE_IMAGE" in togavsu-core:acceptance-*) ;; *) exit 8;; esac\n'
+                'test -z "${TOGAVSU_CORE_IMAGE+x}"\n'
+                'test "$TOGAVSU_BACKUP_CORE_IMAGE_ID" = sha256:tagged-image\n'
+                'printf "%s\\n" "$TOGAVSU_BACKUP_CORE_IMAGE" >> "$TOGAVSU_FAKE_LOG"\n'
                 'test "$(sed -n 1p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = v1.0.0\n'
                 'test "$(sed -n 2p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = "$(git rev-parse HEAD)"\n'
                 'test "$(sed -n 3p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = sha256:tagged-image\n'
@@ -187,6 +189,20 @@ elif command != "rm":
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("contains the certification tooling", result.stderr)
             self.assertEqual(log.read_text(), prior_log)
+
+
+class TaggedBackupImage(unittest.TestCase):
+    def test_backup_refuses_a_replaced_image_before_creating_the_compose_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory, "docker")
+            _exe(str(fake), 'test "$1 $2" = "image inspect" || exit 99\necho sha256:different-image\n')
+            proc = subprocess.run(
+                ["sh", str(Path(ROOT, "scripts/ci/test-backup-e2e.sh"))],
+                env=dict(os.environ, DOCKER=str(fake), TOGAVSU_BACKUP_CORE_IMAGE="togavsu-core:acceptance-synthetic",
+                         TOGAVSU_BACKUP_CORE_IMAGE_ID="sha256:tagged-image"), capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("does not match the tagged acceptance build", proc.stderr)
 
 
 class VerifyRelease(unittest.TestCase):
@@ -364,6 +380,13 @@ class VerifyRelease(unittest.TestCase):
                                  LOCAL_RELEASES_DIR=self.assets)
         self.assertEqual(result.returncode, 1)
         self.assertIn("does not allow local dry-run settings", result.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_acceptance_refuses_inherited_cosign_flags(self):
+        self.tag()
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", COSIGN_REGISTRY_FLAGS="--check-claims=false")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("does not allow Cosign flag overrides", r.stderr)
         self.assertEqual(self.cosign_calls(), [])
 
     def test_acceptance_rejects_a_signed_image_from_another_revision(self):

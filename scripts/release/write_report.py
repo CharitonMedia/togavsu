@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DESKTOP_PLATFORMS = ("windows", "macos")
@@ -255,16 +256,15 @@ def updater_evidence_passed(run, approved):
     if approved is None:
         return False
     updater = approved["criteria"]["AC-016"]
-    if updater.get("gaps") or not updater["checks"]:
+    cases = updater.get("rollback_checks")
+    checks = updater["checks"]
+    if (updater.get("gaps") or not isinstance(cases, dict) or set(cases) != {"F2", "F3", "F4"}
+            or any(not isinstance(mapped, list) or not mapped or not set(mapped) <= set(checks)
+                   for mapped in cases.values())):
         return False
     tagged = run["criteria"].get("AC-016", {})
-    if not set(updater["checks"]) <= set(tagged.get("checks", [])):
-        return False
-    for check_id in updater["checks"]:
-        check = run["checks"].get(check_id, {})
-        if not check_passed(check) or check.get("command") != approved["checks"][check_id]["command"]:
-            return False
-    return True
+    return (set(checks) <= set(tagged.get("checks", []))
+            and all(configured_check_passed(run, approved, check_id) for check_id in checks))
 
 
 def require_certification_evidence(report, run, phase_dir, approved):
@@ -418,18 +418,38 @@ def add_extra(report, extra):
     return dict(report, **extra)
 
 
+def write_json_report(path, report):
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as directory:
+        temporary = Path(directory, "report.json")
+        with temporary.open("w", encoding="utf-8") as f:
+            json.dump(report, f, indent=2)
+            f.write("\n")
+        os.replace(temporary, path)
+
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)
     task = assignment(argv[argv.index("--task") + 1] if "--task" in argv else "release")
-    report = build(task, argv[1])
+    out = os.path.join(ROOT, task.get("report_path", "docs/build/reports/" + task["id"] + ".json"))
+    try:
+        report = build(task, argv[1])
+    except (OSError, ValueError, TypeError, KeyError, SystemExit, subprocess.SubprocessError) as error:
+        if task["id"] != "release-certification":
+            raise
+        reason = str(error)
+        report = {
+            "task_id": task["id"], "status": "pending", "tested_revision": None, "release_tag": None,
+            "exit_code": 1, "tests": [], "phase_cases": [],
+            "passed_acceptance_ids": [], "pending_acceptance_ids": task["acceptance_ids"],
+            "evidence_error": reason,
+        }
+        write_json_report(out, report)
+        raise SystemExit("certification evidence is incomplete: " + reason) from error
     if "--extra" in argv:
         with open(argv[argv.index("--extra") + 1]) as f:
             report = add_extra(report, json.load(f))
-    out = os.path.join(ROOT, task.get("report_path", "docs/build/reports/" + task["id"] + ".json"))
-    with open(out, "w") as f:
-        json.dump(report, f, indent=2)
-        f.write("\n")
+    write_json_report(out, report)
     print("wrote %s: status %s, %d passed, %d pending" % (
         os.path.relpath(out, ROOT), report["status"], len(report["passed_acceptance_ids"]),
         len(report["pending_acceptance_ids"])))

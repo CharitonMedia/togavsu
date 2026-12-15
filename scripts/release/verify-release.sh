@@ -33,6 +33,7 @@ if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
   [[ $tagged_revision == "$tested_revision" ]] || release_fail "release acceptance tag does not match tested revision"
   [[ ${TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK:-0} != 1 && -z ${LOCAL_RELEASES_DIR:-} ]] \
     || release_fail "release acceptance does not allow local dry-run settings"
+  [[ -z ${COSIGN_REGISTRY_FLAGS:-} ]] || release_fail "release acceptance does not allow Cosign flag overrides"
 else
   [[ -s $RELEASE_PUBLIC_KEY ]] || release_fail "deploy/release/cosign.pub (the Togavsu release public key) is missing"
 fi

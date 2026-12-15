@@ -16,7 +16,7 @@ fi
 
 # Clear inherited paths before building and extracting editor tools.
 unset TOGAVSU_ROOT TOGAVSU_WORDCRAFT_CLI TOGAVSU_CORE_TOOLS TOGAVSU_EDITOR_DIST TOGAVSU_REQUIRE_WORDCRAFT_CLI
-unset TOGAVSU_TAGGED_IMAGE_RECEIPT TOGAVSU_CORE_IMAGE
+unset TOGAVSU_TAGGED_IMAGE_RECEIPT TOGAVSU_CORE_IMAGE TOGAVSU_BACKUP_CORE_IMAGE TOGAVSU_BACKUP_CORE_IMAGE_ID
 docker=${DOCKER:-docker}
 export DOCKER_DEFAULT_PLATFORM=linux/amd64
 work=$(mktemp -d "${TMPDIR:-/tmp}/togavsu-acceptance.XXXXXXXX")
@@ -48,7 +48,8 @@ test -f "$work/tools/editor/index.html"
 
 export TOGAVSU_TAGGED_IMAGE_RECEIPT="$work/tagged-image"
 printf '%s\n' "$tag" "$revision" "$image_id" > "$TOGAVSU_TAGGED_IMAGE_RECEIPT"
-export TOGAVSU_CORE_TOOLS="$work/tools" TOGAVSU_CORE_IMAGE="$backup_image"
+export TOGAVSU_BACKUP_CORE_IMAGE="$backup_image" TOGAVSU_BACKUP_CORE_IMAGE_ID="$image_id"
+export TOGAVSU_CORE_TOOLS="$work/tools"
 export TOGAVSU_WORDCRAFT_CLI="$work/tools/wordcraft-cli" TOGAVSU_EDITOR_DIST="$work/tools/editor"
 export TOGAVSU_REQUIRE_WORDCRAFT_CLI=1
 sh scripts/ci/full-acceptance.sh "$@"
