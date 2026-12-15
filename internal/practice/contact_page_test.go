@@ -18,6 +18,14 @@ import (
 // postPage posts a form and returns the status, the redirect target and the body.
 func postPage(t *testing.T, svc *Service, p domain.Principal, path string, form url.Values) (int, string, string) {
 	t.Helper()
+	code, location, body, _ := postPageWithCSRF(t, svc, p, path, form)
+	return code, location, body
+}
+
+// postPageWithCSRF is postPage that also returns the CSRF token sent with the
+// request, which the server reuses on any page it renders in response.
+func postPageWithCSRF(t *testing.T, svc *Service, p domain.Principal, path string, form url.Values) (int, string, string, string) {
+	t.Helper()
 	token, _ := csrf(t, svc, p, "/practice/contacts")
 	form.Set("csrf", token)
 	h := testHandler(t, svc)
@@ -26,7 +34,7 @@ func postPage(t *testing.T, svc *Service, p domain.Principal, path string, form 
 	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
 	res := httptest.NewRecorder()
 	h.Routes().ServeHTTP(res, req)
-	return res.Code, res.Header().Get("Location"), res.Body.String()
+	return res.Code, res.Header().Get("Location"), res.Body.String(), token
 }
 
 func getCode(t *testing.T, svc *Service, p domain.Principal, path string) int {
@@ -237,13 +245,13 @@ func TestNewContactFormCreatesOrganization(t *testing.T) {
 	if len(phones) != 1 || phones[0].PhoneE164 != "+16605550199" {
 		t.Fatalf("%+v", phones)
 	}
-	page := getHTML(t, f.svc, f.attorney, "/practice/contacts/"+string(id))
+	page, token := getHTMLWithCSRF(t, f.svc, f.attorney, "/practice/contacts/"+string(id))
 	for _, want := range []string{"Organization · LLC", "DBA Vale Farms", "Formed MO 2015-04-01", "EIN", "On file", "office@valefarms.example"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("organization page lacks %q", want)
 		}
 	}
-	if strings.Contains(page, secret) || strings.Contains(page, "3456789") {
+	if strings.Contains(page, secret) || pageShows(page, token, "3456789") {
 		t.Fatal("page shows the EIN")
 	}
 }
@@ -251,13 +259,13 @@ func TestNewContactFormCreatesOrganization(t *testing.T) {
 func TestNewContactFormRefusalKeepsValuesButNeverTheSSN(t *testing.T) {
 	f := newContactFixture(t)
 	const secret = "987-65-4321"
-	code, _, body := postPage(t, f.svc, f.attorney, "/practice/contacts", url.Values{
+	code, _, body, token := postPageWithCSRF(t, f.svc, f.attorney, "/practice/contacts", url.Values{
 		"kind": {"person"}, "given_name": {"Rhoda"}, "family_name": {"Quill"}, "ssn_ein": {secret}, "phone_1": {"12"},
 	})
 	if code != http.StatusUnprocessableEntity || !strings.Contains(body, `value="Rhoda"`) || !strings.Contains(body, "Enter a phone number") {
 		t.Fatalf("%d %s", code, body)
 	}
-	if strings.Contains(body, secret) || strings.Contains(body, "4321") {
+	if strings.Contains(body, secret) || pageShows(body, token, "4321") {
 		t.Fatal("refused form echoes the SSN")
 	}
 	for _, row := range f.svc.db.Contacts() {
@@ -481,13 +489,21 @@ var fixtureUUID = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 // cookie for this response, never a value read from the page, so an SSN
 // rendered into a field labeled csrf is still caught.
 func hasFixtureSSN(page, token string) bool {
+	// The full and compact SSN both end in 3333, so this covers all three.
+	return pageShows(page, token, "3333")
+}
+
+// pageShows reports whether digits appear on a rendered page once record UUIDs
+// and the response's CSRF token are removed. Both are random hex, so they can
+// hold any run of digits by chance. token must come from the response cookie
+// or the request, never from the page.
+func pageShows(page, token, digits string) bool {
 	page = html.UnescapeString(page)
 	if token != "" {
 		page = strings.ReplaceAll(page, token, " ")
 	}
 	page = fixtureUUID.ReplaceAllString(page, " ")
-	// The full and compact SSN both end in 3333, so this covers all three.
-	return strings.Contains(page, "3333")
+	return strings.Contains(page, digits)
 }
 
 // getHTMLWithCSRF renders path for p and returns the page with the CSRF token
