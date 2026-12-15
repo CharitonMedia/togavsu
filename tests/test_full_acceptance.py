@@ -608,6 +608,39 @@ class ReleaseReport(unittest.TestCase):
 
 
 
+class PublishedArtifacts(unittest.TestCase):
+    def test_live_release_requires_publication_and_matching_installer_and_digest_record(self):
+        writer = _load_release_script("write_report")
+        tag, revision = "v1.0.0", "a" * 40
+        archive = b"synthetic installer"
+        publication = dict(tagName=tag, isDraft=False, publishedAt="2026-12-01T00:00:00Z")
+        images = dict.fromkeys(writer.INSTALL_IMAGES, "sha256:" + "b" * 64)
+        evidence = dict(
+            release_tag=tag, tested_revision=revision, published_release=publication,
+            install_zip_sha256=hashlib.sha256(archive).hexdigest(), verified_image_digests=images,
+        )
+        for defect in (None, "draft", "installer", "digests"):
+            with self.subTest(defect=defect):
+                release = dict(publication, isDraft=defect == "draft")
+
+                def download(command, **kwargs):
+                    output = Path(command[-1])
+                    (output / f"togavsu-install-{tag}.zip").write_bytes(
+                        b"replacement installer" if defect == "installer" else archive
+                    )
+                    (output / "digests.json").write_text(json.dumps({
+                        "tag": tag, "revision": "f" * 40 if defect == "digests" else revision, "images": [
+                            dict(name=name, digest=digest, ref=f"ghcr.io/charitonmedia/{name}@{digest}")
+                            for name, digest in images.items()
+                        ],
+                    }))
+
+                with patch.object(writer.subprocess, "check_output", return_value=json.dumps(release)), patch.object(
+                    writer.subprocess, "run", side_effect=download
+                ):
+                    self.assertEqual(writer.live_published_release_matches(evidence), defect is None)
+
+
 class FinalReleaseReport(unittest.TestCase):
     TASK = {"id": "release-certification", "full_acceptance": True,
             "acceptance_ids": ["AC-001", "AC-013", "AC-018", "AC-032", "AC-034", "AC-041"],
@@ -620,6 +653,9 @@ class FinalReleaseReport(unittest.TestCase):
         self.repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.repo)
         self.enterContext(patch.object(self.writer, "ROOT", self.repo))
+        self.live_release = self.enterContext(
+            patch.object(self.writer, "live_published_release_matches", side_effect=lambda artifacts: artifacts is not None)
+        )
         tools = Path(self.enterContext(tempfile.TemporaryDirectory()))
         fake_git = tools / "git"
         fake_git.write_text(
@@ -852,6 +888,32 @@ class FinalReleaseReport(unittest.TestCase):
                 report = self.writer.build(self.TASK, self.dir)
                 self.assertEqual(report["status"], "pending")
                 self.assertEqual(report["pending_acceptance_ids"], ["AC-041"])
+
+    def test_word_review_is_mandatory_and_must_name_the_reproduced_docx(self):
+        manifest = Path(self.repo, "docs/release/acceptance-evidence.json")
+        approved = self.writer.configured_acceptance()
+        original = approved["criteria"]["AC-041"]["operator_evidence"]
+        for operator in (None, dict(original, artifact="docs/release/evidence/other.docx")):
+            with self.subTest(operator=operator):
+                approved["criteria"]["AC-041"].pop("operator_evidence", None)
+                if operator is not None:
+                    approved["criteria"]["AC-041"]["operator_evidence"] = operator
+                manifest.write_text(json.dumps(approved))
+                self.git("commit", "-qam", "modify Word evidence")
+                self.git("tag", "-f", "v1.0.0")
+                self.REV = self.git("rev-parse", "HEAD")
+                self.write_all()
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertEqual(report["pending_acceptance_ids"], ["AC-041"])
+
+    def test_unavailable_or_changed_live_release_keeps_release_and_desktop_gates_pending(self):
+        self.write_all()
+        self.live_release.side_effect = lambda artifacts: False
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertFalse(report["live_published_release_matches"])
+        self.assertEqual(report["release_gates"]["signed-release"], "pending")
+        self.assertEqual(report["release_gates"]["docker-desktop"], "pending")
 
     def test_word_review_must_record_a_successful_open_in_word(self):
         name = "docs/release/evidence/AC-041-word.md"

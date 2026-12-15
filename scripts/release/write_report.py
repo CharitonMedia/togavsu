@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 
-from word_review_evidence import word_review_passed
+from word_review_evidence import word_evidence_is_bound, word_review_passed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DESKTOP_PLATFORMS = ("windows", "macos")
@@ -172,6 +172,8 @@ def certification_criterion_passed(run, approved, criterion):
     decision = run["criteria"].get(criterion, {})
     checks = spec["checks"]
     operator = spec.get("operator_evidence")
+    if criterion == "AC-041" and not word_evidence_is_bound(operator, checks):
+        return False
     if operator and operator.get("reproduced_by") and operator["reproduced_by"] not in checks:
         checks = checks + [operator["reproduced_by"]]
     return (decision.get("status") == "pass" and decision.get("checks") == spec["checks"]
@@ -191,6 +193,37 @@ def signed_release_artifacts(run):
             and published_for_tag(proof.get("published_release"), tag)):
         return proof
     return None
+
+
+def live_published_release_matches(artifacts):
+    if artifacts is None:
+        return False
+    tag = artifacts["release_tag"]
+    gh = os.environ.get("GH", "gh")
+    repo = "CharitonMedia/togavsu"
+    installer = f"togavsu-install-{tag}.zip"
+    try:
+        release = json.loads(subprocess.check_output(
+            [gh, "release", "view", tag, "--repo", repo, "--json", "tagName,isDraft,publishedAt"], text=True,
+        ))
+        if release != artifacts["published_release"] or not published_for_tag(release, tag):
+            return False
+        with tempfile.TemporaryDirectory() as output:
+            subprocess.run(
+                [gh, "release", "download", tag, "--repo", repo, "--pattern", installer,
+                 "--pattern", "digests.json", "--dir", output], check=True,
+            )
+            with Path(output, installer).open("rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != artifacts["install_zip_sha256"]:
+                    return False
+            digests = json.loads(Path(output, "digests.json").read_text())
+            images = digests["images"]
+            return (digests["tag"] == tag and digests["revision"] == artifacts["tested_revision"]
+                    and len(images) == len(INSTALL_IMAGES)
+                    and {item["name"]: item["digest"] for item in images} == artifacts["verified_image_digests"]
+                    and all(item["ref"] == f"ghcr.io/charitonmedia/{item['name']}@{item['digest']}" for item in images))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+        return False
 
 
 def certification_gates(run, approved, artifacts):
@@ -451,9 +484,11 @@ def build(task, phase_dir):
             approved = tagged_acceptance(revision) if report["certification_tag_matches"] else None
             artifacts = signed_release_artifacts(main_run) if approved is not None else None
             require_certification_evidence(report, main_run, phase_dir, approved)
+            report["live_published_release_matches"] = live_published_release_matches(artifacts)
             if approved is not None:
                 gate_names = approved["release_gates"]
-                gates, unverified = certification_gates(main_run, approved, artifacts)
+                live_artifacts = artifacts if report["live_published_release_matches"] else None
+                gates, unverified = certification_gates(main_run, approved, live_artifacts)
                 for case in cases:
                     phase = case["id"]
                     run = runs[phase]
@@ -482,7 +517,7 @@ def build(task, phase_dir):
             report["signed_release_artifacts"] = artifacts
             platforms = desktop_platform_results(phase_dir, tag, revision)
             for item in platforms.values():
-                if item["status"] == "pass" and (artifacts is None or any(
+                if item["status"] == "pass" and (not report["live_published_release_matches"] or any(
                     item[key] != artifacts[key] for key in ("install_zip_sha256", "verified_image_digests", "published_release")
                 )):
                     item.update(status="pending", reason="installer differs from the artifacts verified by the signed-release gate")
@@ -510,7 +545,7 @@ def add_extra(report, extra):
         raise SystemExit("supplemental report fields must be a JSON object")
     reserved = set(report) | {"release_tag", "release_gates", "missing_release_gates", "desktop_platform_evidence",
                               "certification_tag_matches", "unverified_release_gates", "windows_desktop_full_run",
-                              "unverified_tagged_build_phases", "signed_release_artifacts"}
+                              "unverified_tagged_build_phases", "signed_release_artifacts", "live_published_release_matches"}
     collisions = sorted(reserved & set(extra))
     if collisions:
         raise SystemExit("supplemental fields cannot replace computed evidence: " + ", ".join(collisions))

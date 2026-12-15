@@ -86,7 +86,12 @@ if [[ ${TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK:-0} == 1 ]]; then
   echo "SKIP setup skill check: local dry run has no skills/togavsu-setup tree"
 else
   release_download "$ORG/togavsu" "$tag" togavsu-setup-skill.zip "$work/core"
-  python3 - "$work/core/togavsu-setup-skill.zip" <<'PY'
+  skill_args=()
+  if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+    (cd "$release_root" && bash "$release_root/scripts/release/package-skill.sh" "$tested_revision" "$work/tagged-skill.zip")
+    skill_args=("$work/tagged-skill.zip")
+  fi
+  python3 - "$work/core/togavsu-setup-skill.zip" "${skill_args[@]}" <<'PY'
 import sys
 import zipfile
 
@@ -96,6 +101,15 @@ try:
         if skill.is_dir():
             raise ValueError('SKILL.md must be a file')
         archive.read(skill)
+        if len(sys.argv) > 2:
+            with zipfile.ZipFile(sys.argv[2]) as expected:
+                if sorted(archive.namelist()) != sorted(expected.namelist()) or any(
+                    archive.getinfo(name).file_size != expected.getinfo(name).file_size
+                    or archive.getinfo(name).external_attr != expected.getinfo(name).external_attr
+                    or archive.read(name) != expected.read(name)
+                    for name in expected.namelist()
+                ):
+                    raise ValueError('the published setup skill differs from the tagged source')
 except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
     sys.exit('release refused: togavsu-setup-skill.zip must contain readable togavsu-setup/SKILL.md: ' + str(error))
 print('verified togavsu-setup-skill.zip contains togavsu-setup/SKILL.md')

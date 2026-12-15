@@ -249,7 +249,7 @@ class VerifyRelease(unittest.TestCase):
         self.repo = os.path.join(self.tmp, "repo")
         os.makedirs(os.path.join(self.repo, "scripts", "release"))
         os.makedirs(os.path.join(self.repo, "deploy", "release"))
-        for script in ("verify-release.sh", "lib-release.sh", "published-tag-revision.sh"):
+        for script in ("verify-release.sh", "lib-release.sh", "published-tag-revision.sh", "package-skill.sh"):
             shutil.copy(os.path.join(ROOT, "scripts", "release", script),
                         os.path.join(self.repo, "scripts", "release"))
         self.key = os.path.join(self.repo, "deploy", "release", "cosign.pub")
@@ -261,6 +261,10 @@ class VerifyRelease(unittest.TestCase):
         module = Path(self.repo, "cmd", "togavsu-module")
         module.mkdir(parents=True)
         (module / "main.go").write_text("package main\n// tagged verifier fixture\n")
+        skill = Path(self.repo, "skills", "togavsu-setup")
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("synthetic fixture")
+        (skill / "instructions.md").write_text("synthetic instructions")
         subprocess.run(["git", "init", "-q", self.repo], check=True)
         subprocess.run(GIT + ["-C", self.repo, "add", "-A"], check=True)
         subprocess.run(GIT + ["-C", self.repo, "commit", "-qm", "synthetic"], check=True)
@@ -308,8 +312,8 @@ class VerifyRelease(unittest.TestCase):
             json.dump(dict(tag="v1.0.0", signed=False, transparency_log=False, revision=self.revision, images=[
                 dict(name=name, ref=ref, digest=ref.split("@")[1]) for name, ref in self.core_refs.items()
             ]), f)
-        with zipfile.ZipFile(os.path.join(core, "togavsu-setup-skill.zip"), "w") as z:
-            z.writestr("togavsu-setup/SKILL.md", "synthetic fixture")
+        self.setup_zip = os.path.join(core, "togavsu-setup-skill.zip")
+        subprocess.run(["sh", "scripts/release/package-skill.sh", "HEAD", self.setup_zip], cwd=self.repo, check=True)
         with zipfile.ZipFile(os.path.join(core, "togavsu-install-v1.0.0.zip"), "w") as z:
             z.writestr("togavsu/compose.yaml", "services:\n  core:\n    volumes:\n      - ./deploy/config:/config:ro\n")
             for path in ("deploy/config", "deploy/release/cosign.pub", "deploy/release/module-key.pub"):
@@ -436,6 +440,16 @@ class VerifyRelease(unittest.TestCase):
                                  LOCAL_RELEASES_DIR=self.assets)
         self.assertEqual(result.returncode, 1)
         self.assertIn("does not allow local dry-run settings", result.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_acceptance_rejects_an_altered_setup_skill_with_a_readable_skill_file(self):
+        self.tag()
+        with zipfile.ZipFile(self.setup_zip, "w") as archive:
+            archive.writestr("togavsu-setup/SKILL.md", "synthetic fixture")
+            archive.writestr("togavsu-setup/instructions.md", "altered instructions")
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("published setup skill differs", r.stderr)
         self.assertEqual(self.cosign_calls(), [])
 
     def test_acceptance_refuses_inherited_cosign_flags(self):

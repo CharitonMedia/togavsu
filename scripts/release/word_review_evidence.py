@@ -3,6 +3,15 @@ import re
 from pathlib import Path
 
 
+WORD_ARTIFACT = "docs/release/evidence/AC-041-word.docx"
+WORD_REPRODUCTION = "word-evidence"
+
+
+def word_evidence_is_bound(operator, checks):
+    return (isinstance(operator, dict) and operator.get("artifact") == WORD_ARTIFACT
+            and operator.get("reproduced_by") == WORD_REPRODUCTION and WORD_REPRODUCTION in checks)
+
+
 def word_review_passed(record, operator, size):
     filename = re.escape(Path(operator["artifact"]).name)
     sha256 = re.escape(operator["sha256"])
@@ -20,4 +29,3 @@ def word_review_passed(record, operator, size):
         r"PASS\n```\n\nExit code 0\.",
         run,
     ))
-

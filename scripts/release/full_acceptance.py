@@ -34,7 +34,7 @@ import subprocess
 import sys
 import time
 
-from word_review_evidence import word_review_passed
+from word_review_evidence import word_evidence_is_bound, word_review_passed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EVIDENCE = os.path.join(ROOT, "docs", "release", "acceptance-evidence.json")
@@ -345,6 +345,8 @@ def main():
                 why.append(ch + " " + r["status"])
         why += ["gap: " + g for g in c.get("gaps", [])]
         notes = []
+        if cid == "AC-041" and not word_evidence_is_bound(c.get("operator_evidence"), c["checks"]):
+            why.append("Word evidence requires a recorded review for the DOCX used by its reproduction check")
         if "operator_evidence" in c:
             why += operator_reasons(c["operator_evidence"], results, notes, cid)
         decided[cid] = {"status": "pass" if not why else "pending", "checks": c["checks"], "reasons": why}
