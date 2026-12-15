@@ -27,6 +27,16 @@ trap 'rm -rf -- "$work"' EXIT
 file=$work/togavsu-local-root.crt
 if [ $# -eq 0 ]; then
   [ -f compose.yaml ] || fail "Run this in the Togavsu folder (the one with compose.yaml), or give the address staff type: sh $0 desk"
+  # Ask the running Caddy which certificate it uses, with the same script its
+  # entrypoint ran. An install switched to public mode keeps its old root in the data
+  # volume; never trust that one.
+  mode=$(docker compose exec -T caddy sh -c '. /etc/caddy/tls-mode.sh && printf %s $TOGAVSU_TLS' 2>/dev/null) \
+    || fail "Could not ask Togavsu which certificate it uses. Check that it is running (docker compose ps)."
+  case "$mode" in
+    internal) ;;
+    public) fail "Togavsu uses a public certificate, which browsers already trust. Nothing was trusted." ;;
+    *) fail "Could not tell which certificate Togavsu uses (got: $mode). Nothing was trusted." ;;
+  esac
   docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$file" >/dev/null 2>&1 \
     || fail "Could not copy the certificate out of Togavsu. Check that it is running (docker compose ps) and that it uses a local certificate."
 else

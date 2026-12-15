@@ -41,6 +41,22 @@ try {
         # docker writes its progress to stderr, which Windows PowerShell turns into an
         # error under 'Stop'; the exit code and the file are what count here.
         $ErrorActionPreference = 'Continue'
+        # Ask the running Caddy which certificate it uses, with the same script its
+        # entrypoint ran. An install switched to public mode keeps its old root in the
+        # data volume; never trust that one.
+        $mode = (docker compose exec -T caddy sh -c '. /etc/caddy/tls-mode.sh && printf %s $TOGAVSU_TLS' 2>$null) -join ''
+        $asked = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($asked -ne 0) {
+            Stop-WithMessage 'Could not ask Togavsu which certificate it uses. Check that it is running (docker compose ps).'
+        }
+        if ($mode -eq 'public') {
+            Stop-WithMessage 'Togavsu uses a public certificate, which browsers already trust. Nothing was trusted.'
+        }
+        if ($mode -ne 'internal') {
+            Stop-WithMessage ('Could not tell which certificate Togavsu uses (got: ' + $mode + '). Nothing was trusted.')
+        }
+        $ErrorActionPreference = 'Continue'
         docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt $file 2>&1 | Out-Null
         $copied = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'

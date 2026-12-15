@@ -75,7 +75,7 @@ Open Help & Training > Getting started > Admin next. It walks through every admi
 
 ## Certificates
 
-Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate. Browsers show Not secure on a local certificate until the computer trusts it.
+Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate, and so does any address when `.env` sets `TOGAVSU_TLS=internal` (below). Browsers show Not secure on a local certificate until the computer trusts it.
 
 Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certificate.ps1` (Windows) or `deploy/trust/trust-local-certificate.sh` (Linux) to the staff computer and run it as administrator with the address staff type and the SHA-256 fingerprint from install step 6:
 
@@ -83,9 +83,21 @@ Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certifi
 powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address togavsu.lan -Fingerprint <SHA-256 fingerprint>
 ```
 
-On Linux, run `sudo sh trust-local-certificate.sh togavsu.lan <SHA-256 fingerprint>`. The script downloads the certificate from `http://<address>/togavsu-local-root.crt`. That download isn't protected, so the script trusts the certificate for every user on that computer only when its fingerprint matches; otherwise it changes nothing. To do it by hand instead, or on a Mac, follow Help & Training > Trust the local certificate (`/help/topics/trust-local-certificate`). Firefox on Linux keeps its own list; that topic covers it too. The certificate lasts ten years; trust it again only after a reinstall with new data.
+On Linux, run `sudo sh trust-local-certificate.sh togavsu.lan <SHA-256 fingerprint>`. The script downloads the certificate from `http://<address>/togavsu-local-root.crt`. That download isn't protected, so the script trusts the certificate for every user on that computer only when its fingerprint matches; otherwise it changes nothing. To do it by hand instead, or on a Mac, follow By hand, below. Help & Training > Trust the local certificate (`/help/topics/trust-local-certificate`) has the same steps, but staff can read it only once their computer trusts the certificate, so give them these. The certificate lasts ten years; trust it again only after a reinstall with new data.
 
-The nightly update replaces only the core, so an install set up before the trust scripts can show that help topic while its own files lack them. If the install folder has no `deploy/trust` folder, or `http://<address>/togavsu-local-root.crt` answers 404 on a local certificate, copy the new release's `deploy/caddy/Caddyfile` and `deploy/trust` folder from the install zip over the old ones, then run `docker compose restart caddy`. The full update under Module network limits on existing installs, below, covers these too. Until then, copy the certificate out with `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt` and carry it to each staff computer; the help topic has the steps.
+The nightly update replaces only the core, so an install set up before the trust scripts can show that help topic while its own files lack them. If the install folder has no `deploy/trust` folder, or `http://<address>/togavsu-local-root.crt` answers 404 on a local certificate, copy the new release's `deploy/caddy/Caddyfile` and `deploy/trust` folder from the install zip over the old ones, then run `docker compose restart caddy`. The full update under Module network limits on existing installs, below, covers these too. Until then, copy the certificate out with `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt` and carry it to each staff computer; By hand, below, has the steps.
+
+### By hand
+
+Give staff the two values from install step 6: the SHA-1 thumbprint for Windows, and the SHA-256 fingerprint for everything else.
+
+1. Download `http://<address>/togavsu-local-root.crt` on the staff computer, or carry the file over from the computer that runs Togavsu.
+2. On Windows, double-click the file, open **Details**, and check that **Thumbprint** matches the SHA-1 thumbprint. If it doesn't, stop. Otherwise go back to **General** and click **Install Certificate**. Pick **Local Machine**, then **Place all certificates in the following store**, then **Browse**, and pick **Trusted Root Certification Authorities**. Click **Next**, then **Finish**.
+3. On a Mac, double-click the file and add it to the System keychain. In Keychain Access, double-click Caddy Local Authority and check that the SHA-256 fingerprint matches. If it doesn't, delete it. Otherwise open **Trust** and set **When using this certificate** to **Always Trust**.
+4. Firefox keeps its own list, and so can Chrome on Linux. Check the SHA-256 fingerprint first, then import the file as an authority trusted for websites: in Firefox under Settings > Privacy & Security > Certificates > **View Certificates** > Authorities > **Import**, and in Chrome under Settings > Privacy and security > Security > **Manage certificates**.
+5. Close and reopen the browser.
+
+### Choosing the mode
 
 To force a mode, add the line `TOGAVSU_TLS=internal` or `TOGAVSU_TLS=public` to `.env`, then run `docker compose up -d --wait`. Remove the line, or set it to `auto`, to go back to picking by address. Public mode can't get a public certificate for a private name.
 
