@@ -402,6 +402,45 @@ class NonDemoHealth(unittest.TestCase):
             self.assertIn("release health must report demo false", proc.stderr)
 
 
+class UpdaterAcceptanceImages(unittest.TestCase):
+    def test_each_project_uses_its_own_builds_in_compose_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            _exe(tools / "go", 'exit 0\n')
+            _exe(tools / "cosign", 'case "$1" in generate-key-pair) touch cosign.pub;; esac\n')
+            _exe(tools / "docker", """printf '%s\\n' "$*" >> "$TEST_DOCKER_LOG"
+case "$1" in
+  info | ps | image) :;;
+  build) case "$*" in *' -') cat >> "$TEST_DOCKER_LOG";; esac;;
+  run) case "$*" in
+    *cosign.pub) cat "$TEST_RELEASE_KEY";;
+    *) echo '65532:65532 770';;
+  esac;;
+  compose)
+    if [ "$2" = version ]; then exit 0; fi
+    cat "$7" >> "$TEST_DOCKER_LOG"
+    case "$*" in *' up -d '*) exit 7;; esac;;
+  *) exit 2;;
+esac
+""")
+            for project, other in (("fixtures-one", "fixtures-two"), ("fixtures-two", "fixtures-one")):
+                with self.subTest(project=project):
+                    log = tools / project
+                    result = subprocess.run(
+                        ["sh", "tests/update/load.sh"], cwd=ROOT, capture_output=True, text=True,
+                        env=dict(os.environ, DOCKER=str(tools / "docker"), TOGAVSU_UPD_PROJECT=project,
+                                 TOGAVSU_UPD_KEEP_IMAGES="0", PATH=f"{tools}:{os.environ['PATH']}",
+                                 TEST_DOCKER_LOG=str(log), TEST_RELEASE_KEY=str(Path(ROOT, "deploy/release/cosign.pub"))),
+                    )
+                    self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+                    calls = log.read_text()
+                    self.assertIn(f"FROM {project}-core:2.0.0", calls)
+                    self.assertIn(f"image: {project}-core:1.0.0", calls)
+                    self.assertIn(f"image: {project}-supervisor:local", calls)
+                    self.assertIn(f"image rm -f {project}-core:1.0.0", calls)
+                    self.assertNotIn(other, calls)
+
+
 class VerifyRelease(unittest.TestCase):
     """The real verify-release.sh in a throwaway repository with fake cosign and docker."""
 

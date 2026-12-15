@@ -55,7 +55,7 @@ class SyntheticRepo(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.repo)
         for rel in ("scripts/ci/full-acceptance.sh", "scripts/release/full_acceptance.py",
                     "scripts/release/record_desktop_install.py", "scripts/release/word_review_evidence.py",
-                    "scripts/release/verify_install_package.py", "scripts/release/rollback_evidence.py"):
+                    "scripts/release/verify_install_package.py", "scripts/release/acceptance_requirements.py"):
             os.makedirs(os.path.join(self.repo, os.path.dirname(rel)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, rel), os.path.join(self.repo, rel))
         for rel, data in (("docs/release/acceptance-evidence.json", EVIDENCE),
@@ -92,6 +92,31 @@ class SyntheticRepo(unittest.TestCase):
 
 
 class FullAcceptanceSubset(SyntheticRepo):
+    def test_perf_check_uses_and_records_the_release_workload(self):
+        path = Path(self.repo, "docs/release/acceptance-evidence.json")
+        criteria_path = Path(self.repo, "docs/build/acceptance.json")
+        criteria = json.loads(criteria_path.read_text()) + [{"id": "AC-017"}]
+        criteria_path.write_text(json.dumps(criteria))
+        evidence = json.loads(path.read_text())
+        evidence["criteria"]["AC-017"] = {"checks": ["perf-p95"], "gaps": []}
+        for expected in (True, False):
+            with self.subTest(expected=expected):
+                command = ('test -z "${TOGAVSU_PERF_ONLY+x}" && test -z "${TOGAVSU_PERF_WARMUP+x}" && '
+                           'printf "AC-017 n=%s concurrency=%s\\n" "$TOGAVSU_PERF_N" "$TOGAVSU_PERF_CONCURRENCY"')
+                evidence["checks"]["perf-p95"] = {
+                    "command": command if expected else 'echo "AC-017 n=1 concurrency=1"',
+                }
+                path.write_text(json.dumps(evidence))
+                subprocess.run(GIT + ["commit", "-qam", "configure synthetic performance check"],
+                               cwd=self.repo, check=True)
+                with patch.dict(os.environ, {"TOGAVSU_PERF_N": "1", "TOGAVSU_PERF_CONCURRENCY": "1",
+                                             "TOGAVSU_PERF_WARMUP": "1", "TOGAVSU_PERF_ONLY": "one page"}):
+                    proc, result, _ = self.run_script("AC-017")
+                self.assertEqual(proc.returncode, 0 if expected else 1, proc.stdout + proc.stderr)
+                check = result["checks"]["perf-p95"]
+                self.assertEqual(check.get("perf_workload"), {"samples_per_endpoint": 200, "concurrency": 4}
+                                 if expected else None)
+
     def test_updater_phase_needs_all_rollback_cases_even_without_recorded_gaps(self):
         path = Path(self.repo, "docs/release/acceptance-evidence.json")
         criteria_path = Path(self.repo, "docs/build/acceptance.json")
@@ -1240,6 +1265,20 @@ class FinalReleaseReport(unittest.TestCase):
         report = self.writer.build(self.TASK, self.dir)
         self.assertEqual(report["status"], "pending")
         self.assertEqual(report["pending_acceptance_ids"], ["AC-016"])
+
+    def test_perf_criterion_requires_the_recorded_release_workload(self):
+        phases = dict(self.TASK["phase_acceptance"])
+        phases["full-acceptance"] = sorted(phases["full-acceptance"] + ["AC-017"])
+        self.TASK = dict(self.TASK, acceptance_ids=phases["full-acceptance"], phase_acceptance=phases)
+        self.write_all()
+        path = Path(self.dir, "full-acceptance.json")
+        run = json.loads(path.read_text())
+        for samples in (1, 200):
+            with self.subTest(samples=samples):
+                run["checks"]["perf-p95"]["perf_workload"] = {"samples_per_endpoint": samples, "concurrency": 4}
+                path.write_text(json.dumps(run))
+                report = self.writer.build(self.TASK, self.dir)
+                self.assertEqual(report["pending_acceptance_ids"], [] if samples == 200 else ["AC-017"])
 
     def test_approved_rollback_checks_must_pass_at_the_tested_revision(self):
         approved = self.writer.configured_acceptance()

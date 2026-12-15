@@ -35,7 +35,7 @@ import sys
 import time
 from uuid import uuid4
 
-from rollback_evidence import rollback_cases_mapped
+from acceptance_requirements import PERF_WORKLOAD, rollback_cases_mapped
 from word_review_evidence import word_evidence_is_bound, word_review_passed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -187,6 +187,10 @@ def run_check(cid, spec, logdir, release_tag=None):
     env["TOGAVSU_CI_PROJECT"] = f"{ci_prefix}-acceptance-{project_suffix}"
     env["TOGAVSU_UPD_PROJECT"] = f"togavsu-update-{project_suffix}"
     env["TOGAVSU_MODSTACK_PROJECT"] = f"togavsu-module-{project_suffix}"
+    if cid == "perf-p95":
+        env = {key: value for key, value in env.items() if not key.startswith("TOGAVSU_PERF_")}
+        env.update(TOGAVSU_PERF_N=str(PERF_WORKLOAD["samples_per_endpoint"]),
+                   TOGAVSU_PERF_CONCURRENCY=str(PERF_WORKLOAD["concurrency"]))
     env.pop("TOGAVSU_RELEASE_VERIFICATION_RESULT", None)
     evidence_path = None
     if release_tag is not None:
@@ -220,6 +224,13 @@ def run_check(cid, spec, logdir, release_tag=None):
                     problems.append(n + " did not pass")
     if re.search(r"^PENDING\b", text, re.M):
         problems.append("the check reported PENDING")
+    if cid == "perf-p95" and proc.returncode == 0:
+        sizes = set(re.findall(r"^[ \t]*AC-017 n=(\d+) concurrency=(\d+)[ \t]*$", text, re.M))
+        expected = str(PERF_WORKLOAD["samples_per_endpoint"]), str(PERF_WORKLOAD["concurrency"])
+        if sizes == {expected}:
+            result["perf_workload"] = PERF_WORKLOAD
+        else:
+            problems.append("AC-017 did not record the required sample size and concurrency")
     result["status"] = "pass" if proc.returncode == 0 and not problems else "fail"
     if problems:
         result["problems"] = problems
@@ -332,7 +343,7 @@ def main():
             ["git", "describe", "--tags", "--exact-match", head], cwd=ROOT, capture_output=True, text=True
         ).stdout.strip()
     desktop_checks = ev["release_gates"].get("docker-desktop", {}).get("checks", [])
-    fresh_checks = set(signature_checks) | set(desktop_checks)
+    fresh_checks = set(signature_checks) | set(desktop_checks) | {"perf-p95"}
     results = {}
     if args.reuse:
         try:

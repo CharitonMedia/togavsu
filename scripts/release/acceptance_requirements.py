@@ -1,4 +1,6 @@
-"""Validate the release acceptance map's required updater rollback coverage."""
+"""Shared evidence requirements for release acceptance."""
+
+PERF_WORKLOAD = {"samples_per_endpoint": 200, "concurrency": 4}
 
 
 def rollback_cases_mapped(criterion):

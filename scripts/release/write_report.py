@@ -25,7 +25,7 @@ import subprocess
 import sys
 import tempfile
 
-from rollback_evidence import rollback_cases_mapped
+from acceptance_requirements import PERF_WORKLOAD, rollback_cases_mapped
 from word_review_evidence import word_evidence_is_bound, word_review_passed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -460,7 +460,7 @@ def build(task, phase_dir):
     tests = []
     for cid, r in main_run["checks"].items():
         t = {"id": cid, "command": r["command"], "exit_code": r["exit_code"], "status": r["status"]}
-        for k in ("seconds", "problems", "reason"):
+        for k in ("seconds", "problems", "reason", "perf_workload"):
             if k in r:
                 t[k] = r[k]
         tests.append(t)
@@ -501,6 +501,8 @@ def build(task, phase_dir):
                     for criterion in run["acceptance_ids"]:
                         if criterion == "AC-016" and not updater_evidence_passed(run, approved):
                             reason = f"{phase} lacks approved tagged updater evidence for AC-016 rollback cases"
+                        elif criterion == "AC-017" and run["checks"].get("perf-p95", {}).get("perf_workload") != PERF_WORKLOAD:
+                            reason = f"{phase} lacks the approved AC-017 benchmark workload"
                         elif not certification_criterion_passed(run, approved, criterion):
                             reason = f"{phase} lacks passing tagged check evidence"
                         else:
