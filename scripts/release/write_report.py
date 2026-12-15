@@ -358,7 +358,7 @@ def build(task, phase_dir):
         runs[phase] = res
         cases.append({
             "id": phase, "acceptance_ids": mapped,
-            "status": "pass" if code == 0 and res["status"] == "pass" else "fail",
+            "status": "pass" if code == 0 and res["status"] == "pass" and not res["pending_acceptance_ids"] else "fail",
             "command": command,
             "exit_code": code, "revision": res["tested_revision"],
             "passed_acceptance_ids": res["passed_acceptance_ids"],

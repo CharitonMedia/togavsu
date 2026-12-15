@@ -17,10 +17,7 @@ if [ -z "${TOGAVSU_TEST_DATABASE_URL:-}" ]; then
   echo "TOGAVSU_TEST_DATABASE_URL is required" >&2
   exit 1
 fi
-if ! "$docker" image inspect togavsu-core:local >/dev/null 2>&1; then
-  sh "$root/scripts/ci/build-core-image.sh"
-fi
-"$docker" build -q -f "$root/deploy/core-test.Dockerfile" -t togavsu-core-test:local "$root" >/dev/null
+test_image=$(sh "$root/scripts/release/build-editor-test-image.sh")
 work=$(mktemp -d)
 chmod 777 "$work"
 trap 'rm -rf "$work"' EXIT
@@ -40,7 +37,7 @@ if ! "$docker" run --rm --network host --user "$(id -u):$(id -g)" \
     -e TOGAVSU_EDITOR_DIST=/usr/share/togavsu/editor \
     -e TOGAVSU_BROWSER_E2E=1 -e CHROME=/usr/bin/chromium -e PUPPETEER_CORE=/opt/e2e/node_modules/puppeteer-core \
     -e TOGAVSU_WORD_EVIDENCE_STRICT=1 -e TOGAVSU_WORD_EVIDENCE_OUT=/out/saved.docx \
-    togavsu-core-test:local go test -count=1 -timeout 0 -v -run '^(TestBrowserEditPageE2E|TestWordEvidenceComparison)$' ./internal/editor/ >"$log" 2>&1; then
+    "$test_image" go test -count=1 -timeout 0 -v -run '^(TestBrowserEditPageE2E|TestWordEvidenceComparison)$' ./internal/editor/ >"$log" 2>&1; then
   cat "$log"
   keep
   echo "word evidence check failed" >&2

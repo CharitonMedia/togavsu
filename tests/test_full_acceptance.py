@@ -687,6 +687,17 @@ class FinalReleaseReport(unittest.TestCase):
         self.assertEqual(r["status"], "pending")
         self.assertEqual(r["missing_release_gates"], ["docker-desktop"])
 
+    def test_a_phase_with_a_pending_criterion_cannot_pass_certification(self):
+        self.write_all()
+        path = Path(self.dir, "backup-restore.json")
+        run = json.loads(path.read_text())
+        run["pending_acceptance_ids"] = run["passed_acceptance_ids"]
+        run["passed_acceptance_ids"] = []
+        path.write_text(json.dumps(run))
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertEqual(next(case["status"] for case in report["phase_cases"] if case["id"] == "backup-restore"), "fail")
+
     def test_certification_requires_the_tagged_editor_build_for_every_phase(self):
         self.write_all()
         path = Path(self.dir, "backup-restore.json")

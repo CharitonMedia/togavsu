@@ -112,6 +112,8 @@ class TaggedAcceptanceTools(unittest.TestCase):
                 'case "$TOGAVSU_BACKUP_CORE_IMAGE" in togavsu-core:acceptance-*) ;; *) exit 8;; esac\n'
                 'test -z "${TOGAVSU_CORE_IMAGE+x}"\n'
                 'test "$TOGAVSU_BACKUP_CORE_IMAGE_ID" = sha256:tagged-image\n'
+                'test "$TOGAVSU_EDITOR_BASE_IMAGE" = "$TOGAVSU_BACKUP_CORE_IMAGE"\n'
+                'test "$TOGAVSU_EDITOR_BASE_IMAGE_ID" = "$TOGAVSU_BACKUP_CORE_IMAGE_ID"\n'
                 'printf "%s\\n" "$TOGAVSU_BACKUP_CORE_IMAGE" >> "$TOGAVSU_FAKE_LOG"\n'
                 'test "$(sed -n 1p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = v1.0.0\n'
                 'test "$(sed -n 2p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = "$(git rev-parse HEAD)"\n'
@@ -172,7 +174,7 @@ elif command != "rm":
             self.assertIn("create sha256:tagged-image", log.read_text())
             backup_tag = next(line for line in log.read_text().splitlines() if line.startswith("togavsu-core:acceptance-"))
             self.assertIn(f"-t togavsu-core:local -t {backup_tag}", log.read_text())
-            self.assertIn(f"image rm {backup_tag}", log.read_text())
+            self.assertIn(f"image rm {backup_tag.replace('togavsu-core:', 'togavsu-core-test:')} {backup_tag}", log.read_text())
             self.assertNotIn("togavsu-core:stale", log.read_text())
 
             subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "different revision"], cwd=checkout, check=True)
@@ -189,6 +191,29 @@ elif command != "rm":
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("contains the certification tooling", result.stderr)
             self.assertEqual(log.read_text(), prior_log)
+
+
+class TaggedEditorImage(unittest.TestCase):
+    def test_editor_container_uses_the_validated_tagged_source_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory, "docker")
+            log = Path(directory, "docker.log")
+            _exe(str(fake), 'echo "$@" >> "$TEST_DOCKER_LOG"\n'
+                 'if [ "$1" = image ]; then echo "$TEST_IMAGE_ID"; fi\n')
+            script = str(Path(ROOT, "scripts/release/build-editor-test-image.sh"))
+            env = dict(os.environ, DOCKER=str(fake), TEST_DOCKER_LOG=str(log), TEST_IMAGE_ID="sha256:archive",
+                       TOGAVSU_EDITOR_BASE_IMAGE="togavsu-core:acceptance-exact",
+                       TOGAVSU_EDITOR_BASE_IMAGE_ID="sha256:archive")
+            proc = subprocess.run(["sh", script], env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(proc.stdout.strip(), "togavsu-core-test:acceptance-exact")
+            self.assertIn("--build-arg CORE_IMAGE=togavsu-core:acceptance-exact", log.read_text())
+            log.unlink()
+            changed = subprocess.run(["sh", script], env=dict(env, TEST_IMAGE_ID="sha256:replacement"),
+                                     capture_output=True, text=True)
+            self.assertEqual(changed.returncode, 1)
+            self.assertIn("does not match the tagged acceptance build", changed.stderr)
+            self.assertNotIn("build -q", log.read_text())
 
 
 class TaggedBackupImage(unittest.TestCase):
