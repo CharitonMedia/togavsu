@@ -21,7 +21,6 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 source "$(dirname -- "$0")/lib-release.sh"
 [[ $# == 0 ]] || release_fail "usage: TOGAVSU_RELEASE_TAG=<tag> verify-release.sh"
-[[ -s $RELEASE_PUBLIC_KEY ]] || release_fail "deploy/release/cosign.pub (the Togavsu release public key) is missing"
 tag=${TOGAVSU_RELEASE_TAG:-$(git -C "$release_root" describe --tags --exact-match HEAD 2>/dev/null || true)}
 if [[ -z $tag ]]; then
   echo "PENDING signed release: $(git -C "$release_root" rev-parse HEAD) carries no release tag; the integration lead publishes and signs it off GitHub"
@@ -32,6 +31,10 @@ if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
   tested_revision=$(git -C "$release_root" rev-parse --verify HEAD) || release_fail "cannot identify tested revision"
   tagged_revision=$(git -C "$release_root" rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null) || release_fail "release acceptance tag does not match tested revision"
   [[ $tagged_revision == "$tested_revision" ]] || release_fail "release acceptance tag does not match tested revision"
+  [[ ${TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK:-0} != 1 && -z ${LOCAL_RELEASES_DIR:-} ]] \
+    || release_fail "release acceptance does not allow local dry-run settings"
+else
+  [[ -s $RELEASE_PUBLIC_KEY ]] || release_fail "deploy/release/cosign.pub (the Togavsu release public key) is missing"
 fi
 # Draft release assets need a signed-in gh with access to the release. A job without
 # a token cannot read them, so the gate stays pending there.
@@ -41,12 +44,15 @@ if [[ $GH == gh && ${GITHUB_ACTIONS:-} == true && -z ${GH_TOKEN:-} && -z ${GITHU
 fi
 docker=${DOCKER:-docker}
 release_require "$COSIGN_BIN" "$docker" "$GH" python3 jq
-[[ -s $MODULE_PUBLIC_KEY ]] || release_fail "deploy/release/module-key.pub is missing"
 release_work
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+  RELEASE_PUBLIC_KEY=$work/cosign.pub
+  MODULE_PUBLIC_KEY=$work/module-key.pub
+  git -C "$release_root" show "$tested_revision:deploy/release/cosign.pub" > "$RELEASE_PUBLIC_KEY"
+  git -C "$release_root" show "$tested_revision:deploy/release/module-key.pub" > "$MODULE_PUBLIC_KEY"
   release_gh release view "$tag" --repo "$ORG/togavsu" --json tagName,isDraft,publishedAt > "$work/release.json"
   jq -e --arg tag "$tag" '.tagName == $tag and .isDraft == false and (.publishedAt | strings | length > 0)' \
     "$work/release.json" >/dev/null || release_fail "the $tag release must be published"
@@ -55,6 +61,8 @@ if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
     || release_fail "published digests record a different source revision"
   release_data digests "$work/core/digests.json" "$tag" "$REGISTRY" '' > "$work/core/images"
 fi
+[[ -s $RELEASE_PUBLIC_KEY ]] || release_fail "deploy/release/cosign.pub (the Togavsu release public key) is missing"
+[[ -s $MODULE_PUBLIC_KEY ]] || release_fail "deploy/release/module-key.pub is missing"
 # Build the module checker from this revision when it is not installed.
 if ! command -v "$TOGAVSU_MODULE_BIN" >/dev/null; then
   release_require go
@@ -163,4 +171,12 @@ while IFS=$'\t' read -r id repo module_tag version ref digest package sha; do
   cmp -s "$work/core-packages/$package" "$file" || release_fail "$ORG/togavsu $tag $package differs from the $repo release asset"
   echo "verified $ref and $package"
 done < "$work/modules"
+if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 && -n ${TOGAVSU_RELEASE_VERIFICATION_RESULT:-} ]]; then
+  jq -n --arg tag "$tag" --arg revision "$tested_revision" \
+    --arg archive "$(release_data sha256 "$work/core/$install_zip")" \
+    --slurpfile release "$work/release.json" --slurpfile digests "$work/core/digests.json" \
+    '{release_tag: $tag, tested_revision: $revision, install_zip_sha256: $archive,
+      published_release: $release[0], verified_image_digests: ($digests[0].images | map({key: .name, value: .digest}) | from_entries)}' \
+    > "$TOGAVSU_RELEASE_VERIFICATION_RESULT"
+fi
 echo "release $tag: all 18 images and 15 packages verify on the core and module releases; the supervisor ships the release key; the install zip is complete"

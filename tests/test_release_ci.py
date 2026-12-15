@@ -103,6 +103,9 @@ class TaggedAcceptanceTools(unittest.TestCase):
                 'test "$(cat "$TOGAVSU_WORDCRAFT_CLI")" = tagged-cli\n'
                 'test "$(cat "$TOGAVSU_EDITOR_DIST/index.html")" = tagged-editor\n'
                 'test "$DOCKER_DEFAULT_PLATFORM" = linux/amd64\n'
+                'test "$(sed -n 1p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = v1.0.0\n'
+                'test "$(sed -n 2p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = "$(git rev-parse HEAD)"\n'
+                'test "$(sed -n 3p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = sha256:tagged-image\n'
                 'exit 7\n'
             )
             subprocess.run(GIT + ["init", "-q"], cwd=checkout, check=True)
@@ -301,7 +304,10 @@ class VerifyRelease(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         calls = self.cosign_calls()
         refs = list(self.core_refs.values()) + self.module_refs
-        self.assertEqual(calls, ["verify --key %s --insecure-ignore-tlog=true %s" % (self.key, ref) for ref in refs])
+        self.assertEqual(len(calls), len(refs))
+        for call, ref in zip(calls, refs):
+            self.assertRegex(call, r"^verify --key .+/cosign[.]pub --insecure-ignore-tlog=true " + re.escape(ref) + "$")
+            self.assertNotIn(self.key, call)
         self.assertIn("release v1.0.0: all 18 images and 15 packages verify", r.stdout)
 
         docker_calls = _load(self.docker_log)
@@ -324,6 +330,28 @@ class VerifyRelease(unittest.TestCase):
         r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("different source revision", r.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_acceptance_uses_tagged_keys_and_records_the_verified_artifacts(self):
+        self.tag()
+        proof_path = os.path.join(self.tmp, "proof.json")
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TOGAVSU_RELEASE_VERIFICATION_RESULT=proof_path,
+                            RELEASE_PUBLIC_KEY="/nonexistent/test-cosign.pub", MODULE_PUBLIC_KEY="/nonexistent/test-module.pub")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("test-cosign.pub", _load(self.log))
+        proof = json.loads(_load(proof_path))
+        self.assertEqual(proof["tested_revision"], self.revision)
+        self.assertEqual(proof["release_tag"], "v1.0.0")
+        self.assertFalse(proof["published_release"]["isDraft"])
+        self.assertEqual(proof["verified_image_digests"], {name: ref.split("@")[1] for name, ref in self.core_refs.items()})
+        self.assertRegex(proof["install_zip_sha256"], r"^[0-9a-f]{64}$")
+
+    def test_acceptance_rejects_dry_run_settings(self):
+        self.tag()
+        result = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK="1",
+                                 LOCAL_RELEASES_DIR=self.assets)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("does not allow local dry-run settings", result.stderr)
         self.assertEqual(self.cosign_calls(), [])
 
     def test_acceptance_rejects_a_signed_image_from_another_revision(self):

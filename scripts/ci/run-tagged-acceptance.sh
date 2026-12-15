@@ -16,6 +16,7 @@ fi
 
 # Clear inherited paths before building and extracting editor tools.
 unset TOGAVSU_ROOT TOGAVSU_WORDCRAFT_CLI TOGAVSU_CORE_TOOLS TOGAVSU_EDITOR_DIST TOGAVSU_REQUIRE_WORDCRAFT_CLI
+unset TOGAVSU_TAGGED_IMAGE_RECEIPT
 docker=${DOCKER:-docker}
 export DOCKER_DEFAULT_PLATFORM=linux/amd64
 work=$(mktemp -d)
@@ -34,7 +35,8 @@ git archive --format=tar "$revision" > "$work/source.tar"
 "$docker" build --platform linux/amd64 -f deploy/core.Dockerfile -t togavsu-core:local \
   --label "org.opencontainers.image.revision=$revision" --iidfile "$work/core-image.id" - < "$work/source.tar"
 mkdir "$work/tools"
-container=$("$docker" create "$(cat "$work/core-image.id")")
+image_id=$(cat "$work/core-image.id")
+container=$("$docker" create "$image_id")
 "$docker" cp "$container:/usr/local/bin/wordcraft-cli" "$work/tools/wordcraft-cli"
 "$docker" cp "$container:/usr/share/togavsu/editor" "$work/tools/editor"
 "$docker" rm "$container" >/dev/null
@@ -42,6 +44,8 @@ container=
 test -x "$work/tools/wordcraft-cli"
 test -f "$work/tools/editor/index.html"
 
+export TOGAVSU_TAGGED_IMAGE_RECEIPT="$work/tagged-image"
+printf '%s\n' "$tag" "$revision" "$image_id" > "$TOGAVSU_TAGGED_IMAGE_RECEIPT"
 export TOGAVSU_CORE_TOOLS="$work/tools"
 export TOGAVSU_WORDCRAFT_CLI="$work/tools/wordcraft-cli" TOGAVSU_EDITOR_DIST="$work/tools/editor"
 export TOGAVSU_REQUIRE_WORDCRAFT_CLI=1

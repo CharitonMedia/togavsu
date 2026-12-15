@@ -338,6 +338,12 @@ class DesktopEvidenceRecorder(SyntheticRepo):
                                for service, name in recorder.SERVICES.items()}}
         commands = []
         real_run = subprocess.run
+        installer_modified = False
+
+        def write_installer(path, modified=False):
+            with zipfile.ZipFile(path, "w") as zipped:
+                zipped.writestr("togavsu/compose.yaml", "untrusted extra service" if modified else "synthetic compose")
+                zipped.writestr("togavsu/deploy/release/cosign.pub", "synthetic public key")
 
         def run(command, **kwargs):
             if command[0] == "git":
@@ -348,13 +354,15 @@ class DesktopEvidenceRecorder(SyntheticRepo):
                 output = json.dumps(publication)
             elif command[0] == "gh":
                 assets = Path(command[-1])
-                with zipfile.ZipFile(assets / "togavsu-install-v1.0.0.zip", "w") as zipped:
-                    zipped.writestr("togavsu/compose.yaml", "synthetic compose")
-                    zipped.writestr("togavsu/deploy/release/cosign.pub", "synthetic public key")
+                write_installer(assets / "togavsu-install-v1.0.0.zip", installer_modified)
                 (assets / "digests.json").write_text(json.dumps({"tag": "v1.0.0", "revision": published_revision, "images": [
                     {"name": name, "digest": digest, "ref": f"{recorder.REGISTRY}/{name}@{digest}"}
                     for name, digest in digests.items()
                 ]}))
+            elif command[0] == "bash" and command[1].endswith("render-compose.sh"):
+                output = b"synthetic compose"
+            elif command[0] == "bash" and command[1].endswith("package-install.sh"):
+                write_installer(command[-1])
             elif command[1] == "info":
                 output = "Docker Desktop"
             elif command[1:3] == ["image", "inspect"]:
@@ -389,6 +397,14 @@ class DesktopEvidenceRecorder(SyntheticRepo):
             self.assertCountEqual(verified, [f"{recorder.REGISTRY}/{name}@{digest}" for name, digest in digests.items()])
             self.assertIn("--no-build", commands[start])
             check_setup_page.assert_called_once_with("https://localhost/setup?code=synthetic")
+
+            commands.clear()
+            installer_modified = True
+            with self.assertRaisesRegex(ValueError, "does not match the tagged Compose and deploy files"):
+                recorder.record(checkout, "v1.0.0", destination)
+            self.assertFalse(any(command[0] in ("docker", "cosign") for command in commands))
+            self.assertEqual(json.loads(path.read_text())["status"], "pending")
+            installer_modified = False
 
             commands.clear()
             publication["isDraft"] = True
@@ -514,8 +530,8 @@ class ReleaseReport(unittest.TestCase):
 
 class FinalReleaseReport(unittest.TestCase):
     TASK = {"id": "release-certification", "full_acceptance": True,
-            "acceptance_ids": ["AC-001", "AC-013", "AC-018", "AC-032", "AC-034"],
-            "phase_acceptance": {"full-acceptance": ["AC-001", "AC-013", "AC-018", "AC-032", "AC-034"], "desktop-install": ["AC-001"],
+            "acceptance_ids": ["AC-001", "AC-013", "AC-018", "AC-032", "AC-034", "AC-041"],
+            "phase_acceptance": {"full-acceptance": ["AC-001", "AC-013", "AC-018", "AC-032", "AC-034", "AC-041"], "desktop-install": ["AC-001"],
                                  "signed-images-updater-load": ["AC-013"], "backup-restore": ["AC-018"]}}
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -551,22 +567,34 @@ class FinalReleaseReport(unittest.TestCase):
                "release_tag": tag if whole else None,
                "criteria": {i: {"reasons": ["chk fail"] if i in failing else []} for i in ids},
                "checks": {"chk": {"command": "true", "exit_code": 0, "status": "pass"}}}
+        approved = self.writer.configured_acceptance()
+        res["reused_checks"] = []
+        res["tagged_editor_tools"] = dict(release_tag=tag, tested_revision=self.REV, image_id="sha256:" + "c" * 64,
+                                          wordcraft_sha256="d" * 64, editor_index_sha256="e" * 64)
+        for criterion in ids:
+            spec = approved["criteria"][criterion]
+            decision = res["criteria"][criterion]
+            decision.update(status="pending" if criterion in failing else "pass", checks=spec["checks"])
+            if "operator_evidence" in spec:
+                decision["operator_evidence"] = spec["operator_evidence"]
+            for cid in spec["checks"]:
+                res["checks"][cid] = {"id": cid, "command": approved["checks"][cid]["command"],
+                                      "exit_code": 0, "status": "pass"}
         if whole:
-            res.update(full_run_host={"system": "linux", "kernel": "6.6.87.2-microsoft-standard-WSL2",
-                                      "architecture": "x86_64", "local_docker_engine": "Docker Desktop"},
-                       reused_checks=[])
-            approved = self.writer.configured_acceptance()
+            res["full_run_host"] = {"system": "linux", "kernel": "6.6.87.2-microsoft-standard-WSL2",
+                                    "architecture": "x86_64", "local_docker_engine": "Docker Desktop"}
             for spec in approved["release_gates"].values():
                 for cid in spec["checks"]:
                     res["checks"][cid] = {"id": cid, "command": approved["checks"][cid]["command"],
                                           "exit_code": 0, "status": "pass"}
-            res["checks"]["release-signature"]["release_tag"] = tag
-            res["checks"].update({
-                "go-ui": {"command": "go test -run '^(TestEveryScreenAndAdminTabHasAGuideTopic|"
-                          "TestHelpIconTopicForEachScreenPath|TestUIHelp)$'", "exit_code": 0, "status": "pass"},
-                "debt-audit": {"command": "python3 scripts/release/check_debt.py", "exit_code": 0, "status": "pass",
-                               "tail": ["ponytail markers: 3; ledger entries: 2"]},
-            })
+            res["checks"]["release-signature"].update(
+                release_tag=tag, verified_release={
+                    "release_tag": tag, "tested_revision": self.REV, "install_zip_sha256": "a" * 64,
+                    "verified_image_digests": dict.fromkeys(self.writer.INSTALL_IMAGES, "sha256:" + "b" * 64),
+                    "published_release": {"tagName": tag, "isDraft": False, "publishedAt": "2026-12-01T00:00:00Z"},
+                },
+            )
+            res["checks"]["debt-audit"]["tail"] = ["ponytail markers: 3; ledger entries: 2"]
         with open(os.path.join(self.dir, phase + ".json"), "w") as f:
             json.dump(res, f)
         with open(os.path.join(self.dir, phase + ".exit"), "w") as f:
@@ -652,6 +680,35 @@ class FinalReleaseReport(unittest.TestCase):
         r = self.writer.build(self.TASK, self.dir)
         self.assertEqual(r["status"], "pending")
         self.assertEqual(r["missing_release_gates"], ["docker-desktop"])
+
+    def test_certification_requires_the_tagged_editor_build_for_every_phase(self):
+        self.write_all()
+        path = Path(self.dir, "backup-restore.json")
+        run = json.loads(path.read_text())
+        run.pop("tagged_editor_tools")
+        path.write_text(json.dumps(run))
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertEqual(report["unverified_tagged_build_phases"], ["backup-restore"])
+
+    def test_a_full_summary_does_not_prove_an_unrecorded_word_check(self):
+        self.write_all()
+        path = Path(self.dir, "full-acceptance.json")
+        run = json.loads(path.read_text())
+        del run["checks"]["word-evidence"]
+        path.write_text(json.dumps(run))
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertIn("AC-041", report["pending_acceptance_ids"])
+
+    def test_matching_platforms_cannot_certify_a_different_signed_release_zip(self):
+        self.write_all()
+        for platform in ("windows", "macos"):
+            self.write_desktop_evidence(platform, install_zip_sha256="b" * 64)
+        report = self.writer.build(self.TASK, self.dir)
+        self.assertEqual(report["status"], "pending")
+        self.assertEqual(report["release_gates"]["docker-desktop"], "pending")
+        self.assertEqual(report["release_gates"]["signed-release"], "pass")
 
     def test_a_gate_requires_check_level_evidence_from_the_tested_tag(self):
         for change in ({}, {"command": "true"}, {"release_tag": "v2.0.0"}, {"exit_code": 1}):

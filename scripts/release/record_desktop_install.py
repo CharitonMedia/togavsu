@@ -78,6 +78,29 @@ def unpack_install(archive, directory):
     return directory / "togavsu"
 
 
+def check_tagged_install(checkout, revision, directory, downloaded):
+    """Render the trusted tagged package and compare its entries before using the download."""
+    expected_compose = directory / "tagged-compose.yaml"
+    compose_bytes = subprocess.check_output(
+        ["bash", str(checkout / "scripts/release/render-compose.sh"), str(directory / "digests.json")],
+        cwd=checkout,
+    )
+    expected_compose.write_bytes(compose_bytes.replace(b"\r\n", b"\n"))
+    expected_zip = directory / "tagged-install.zip"
+    subprocess.run(
+        ["bash", str(checkout / "scripts/release/package-install.sh"), revision, str(expected_compose), str(expected_zip)],
+        cwd=checkout, check=True, stdout=subprocess.DEVNULL,
+    )
+    with zipfile.ZipFile(downloaded) as actual, zipfile.ZipFile(expected_zip) as expected:
+        if sorted(actual.namelist()) != sorted(expected.namelist()) or any(
+            actual.getinfo(name).file_size != expected.getinfo(name).file_size
+            or actual.getinfo(name).external_attr != expected.getinfo(name).external_attr
+            or actual.read(name) != expected.read(name)
+            for name in expected.namelist()
+        ):
+            raise ValueError("The published installer does not match the tagged Compose and deploy files")
+
+
 def check_setup_page(link):
     url = urlsplit(link)
     if (url.scheme != "https" or url.hostname != "localhost" or url.path != "/setup"
@@ -146,6 +169,7 @@ def verify_and_start(directory, trusted_key, digests, tag, revision):
 
 
 def record(checkout, tag, phase_dir):
+    checkout = checkout.resolve()
     host = host_platform()
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?", tag):
         raise SystemExit("Expected a release tag")
@@ -183,6 +207,7 @@ def record(checkout, tag, phase_dir):
             digests = published_digests(directory / "digests.json", tag, revision)
             with archive.open("rb") as data:
                 archive_digest = hashlib.file_digest(data, "sha256").hexdigest()
+            check_tagged_install(checkout, revision, directory, archive)
             install = unpack_install(archive, directory)
             trusted_key = (checkout / "deploy/release/cosign.pub").read_bytes()
             image_revisions = verify_and_start(install, trusted_key, digests, tag, revision)

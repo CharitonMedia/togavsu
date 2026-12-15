@@ -27,6 +27,7 @@ import datetime
 import hashlib
 import json
 import os
+from pathlib import Path
 import platform
 import re
 import subprocess
@@ -168,8 +169,13 @@ def run_check(cid, spec, logdir, release_tag=None):
     log = os.path.join(logdir, cid + ".log")
     start = time.time()
     env = dict(os.environ, TOGAVSU_RELEASE_ACCEPTANCE="1")
+    env.pop("TOGAVSU_RELEASE_VERIFICATION_RESULT", None)
+    evidence_path = None
     if release_tag is not None:
         env["TOGAVSU_RELEASE_TAG"] = release_tag
+        evidence_path = Path(logdir, cid + ".verified-release.json").resolve()
+        evidence_path.unlink(missing_ok=True)
+        env["TOGAVSU_RELEASE_VERIFICATION_RESULT"] = str(evidence_path)
     with open(log, "w") as f:
         proc = subprocess.run(command, shell=True, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, env=env)
     took = round(time.time() - start, 1)
@@ -178,6 +184,11 @@ def run_check(cid, spec, logdir, release_tag=None):
     result = {"id": cid, "command": spec["command"], "exit_code": proc.returncode, "seconds": took,
               "log": os.path.relpath(log, ROOT) if log.startswith(ROOT) else log}
     problems = []
+    if evidence_path is not None and proc.returncode == 0:
+        try:
+            result["verified_release"] = json.loads(evidence_path.read_text())
+        except (OSError, ValueError):
+            problems.append("signed-release verification did not record the published artifacts")
     if "go test" in command:
         if re.search(r"^\s*--- SKIP", text, re.M):
             problems.append("a test was skipped")
@@ -204,6 +215,29 @@ def revision():
     dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
                            capture_output=True, text=True).stdout.strip()
     return head, bool(dirty)
+
+
+def tagged_editor_tools(head):
+    receipt_name = os.environ.get("TOGAVSU_TAGGED_IMAGE_RECEIPT")
+    if not receipt_name:
+        return None
+    try:
+        receipt = Path(receipt_name).resolve()
+        tag, revision, image_id = receipt.read_text().splitlines()
+        tools = receipt.parent / "tools"
+        wordcraft = tools / "wordcraft-cli"
+        editor = tools / "editor"
+        if (revision != head or tag != os.environ.get("TOGAVSU_RELEASE_TAG")
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id)
+                or Path(os.environ.get("TOGAVSU_WORDCRAFT_CLI", "")).resolve() != wordcraft
+                or Path(os.environ.get("TOGAVSU_EDITOR_DIST", "")).resolve() != editor):
+            return None
+        with wordcraft.open("rb") as cli, (editor / "index.html").open("rb") as index:
+            return {"release_tag": tag, "tested_revision": revision, "image_id": image_id,
+                    "wordcraft_sha256": hashlib.file_digest(cli, "sha256").hexdigest(),
+                    "editor_index_sha256": hashlib.file_digest(index, "sha256").hexdigest()}
+    except (OSError, ValueError):
+        return None
 
 
 def full_run_host():
@@ -280,6 +314,7 @@ def main():
         # Signatures and assets can change at a tag. Desktop evidence depends on this host.
         results = {c: prior["checks"][c] for c in checks if c in prior.get("checks", {}) and c not in fresh_checks}
     reused_checks = sorted(results)
+    editor_tools = tagged_editor_tools(head)
     for cid in [c for c in checks if c not in results]:
         print("== " + cid + ": " + ev["checks"][cid]["command"], flush=True)
         results[cid] = run_check(cid, ev["checks"][cid], args.out, release_tag if cid in signature_checks else None)
@@ -302,6 +337,8 @@ def main():
         if "operator_evidence" in c:
             why += operator_reasons(c["operator_evidence"], results, notes)
         decided[cid] = {"status": "pass" if not why else "pending", "checks": c["checks"], "reasons": why}
+        if "operator_evidence" in c and not why:
+            decided[cid]["operator_evidence"] = c["operator_evidence"]
         if notes:
             decided[cid]["notes"] = notes
         (passed if not why else pending).append(cid)
@@ -317,9 +354,10 @@ def main():
         "status": "pass" if ok else "pending",
         "passed_acceptance_ids": passed, "pending_acceptance_ids": pending,
         "release_gates": gates, "criteria": decided, "checks": results,
+        "tagged_editor_tools": editor_tools, "reused_checks": reused_checks,
     }
     if args.ids is None:
-        summary.update(full_run_host=full_run_host(), reused_checks=reused_checks)
+        summary["full_run_host"] = full_run_host()
     if signature_checks:
         summary["release_tag"] = release_tag or None
     with open(os.path.join(args.out, "results.json"), "w") as f:
