@@ -292,14 +292,4 @@ func needSuper(ctx context.Context, q *sql.DB) error {
 	return nil
 }
 
-func tableOwner(ctx context.Context, q *sql.DB, table string) (string, bool, error) {
-	var owner string
-	err := q.QueryRowContext(ctx, `SELECT pg_get_userbyid(c.relowner) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'core' AND c.relname = $1 AND c.relkind IN ('r', 'p')`, table).Scan(&owner)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
-	return owner, err == nil, err
-}
-
 func quoteIdent(s string) string { return ledgerseal.QuoteIdent(s) }

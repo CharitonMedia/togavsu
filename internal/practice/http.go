@@ -357,21 +357,27 @@ func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "close.html", page{Title: "Close " + row.Number, CSRF: h.csrf(w, r), Matter: view, Warnings: warnings})
 }
 
-func (h *Handler) reopenPost(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
-		return
+func (h *Handler) matterForm(w http.ResponseWriter, r *http.Request) (domain.Principal, domain.ID, bool) {
+	p, ok := h.caller(w, r, false)
+	if !ok {
+		return p, "", false
 	}
 	if err := r.ParseForm(); err != nil {
 		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
-		return
+		return p, "", false
 	}
 	if err := h.checkCSRF(r); err != nil {
 		writeErr(w, err)
+		return p, "", false
+	}
+	return p, domain.ID(r.PathValue("matter_id")), true
+}
+
+func (h *Handler) reopenPost(w http.ResponseWriter, r *http.Request) {
+	p, id, ok := h.matterForm(w, r)
+	if !ok {
 		return
 	}
-	id := domain.ID(r.PathValue("matter_id"))
 	if _, err := h.Svc.ReopenMatter(r.Context(), p, id, r.FormValue("reason")); err != nil {
 		writeErr(w, err)
 		return
@@ -380,20 +386,10 @@ func (h *Handler) reopenPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) markerPost(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
+	p, id, ok := h.matterForm(w, r)
+	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
-		return
-	}
-	if err := h.checkCSRF(r); err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("matter_id"))
 	if _, err := h.Svc.PinMarker(r.Context(), p, id, r.FormValue("label"), domain.ID(r.FormValue("practice_area_id"))); err != nil {
 		writeErr(w, err)
 		return
@@ -402,20 +398,10 @@ func (h *Handler) markerPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) markerRemovePost(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
+	p, id, ok := h.matterForm(w, r)
+	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
-		return
-	}
-	if err := h.checkCSRF(r); err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("matter_id"))
 	if err := h.Svc.RemoveMarker(r.Context(), p, id, r.FormValue("label"), domain.ID(r.FormValue("practice_area_id"))); err != nil {
 		writeErr(w, err)
 		return
@@ -424,21 +410,11 @@ func (h *Handler) markerRemovePost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) closePost(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
+	p, id, ok := h.matterForm(w, r)
+	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
-		return
-	}
-	if err := h.checkCSRF(r); err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("matter_id"))
-	_, _, err = h.Svc.CloseMatter(r.Context(), p, id, CloseInput{
+	_, _, err := h.Svc.CloseMatter(r.Context(), p, id, CloseInput{
 		Reason: r.FormValue("reason"), Acknowledge: r.FormValue("acknowledge") == "1",
 	})
 	if err != nil {
@@ -449,20 +425,10 @@ func (h *Handler) closePost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) customPost(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
+	p, id, ok := h.matterForm(w, r)
+	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
-		return
-	}
-	if err := h.checkCSRF(r); err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("matter_id"))
 	view, err := h.Svc.GetMatter(r.Context(), p, id)
 	if err != nil {
 		writeErr(w, err)
@@ -952,14 +918,6 @@ func (h *Handler) widget(w http.ResponseWriter, r *http.Request, load func(domai
 		"target": map[string]any{"path": widget.PagePath, "query": widget.Query},
 		"rows":   widget.Rows,
 	})
-}
-
-func matterItems(rows []MatterView) []map[string]any {
-	out := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, matterItem(row))
-	}
-	return out
 }
 
 func (h *Handler) matterItemsFor(ctx context.Context, p domain.Principal, rows []MatterView) []map[string]any {

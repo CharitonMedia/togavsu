@@ -78,7 +78,7 @@ func notFound(err error) error {
 
 const accountCols = `id, provider, label, settings, secret_ref, delegated_admin, status, last_error, created_at`
 
-func scanAccount(sc interface{ Scan(...any) error }) (Account, error) {
+func scanAccount(sc audit.RowScanner) (Account, error) {
 	var a Account
 	var settings string
 	if err := sc.Scan(&a.ID, &a.Provider, &a.Label, &settings, &a.SecretRef, &a.DelegatedAdmin, &a.Status, &a.LastError, &a.CreatedAt); err != nil {
@@ -89,20 +89,7 @@ func scanAccount(sc interface{ Scan(...any) error }) (Account, error) {
 }
 
 func (p *Postgres) Accounts(ctx context.Context) ([]Account, error) {
-	rows, err := p.q(ctx).QueryContext(ctx, `SELECT `+accountCols+` FROM calendar_accounts ORDER BY created_at, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Account
-	for rows.Next() {
-		a, err := scanAccount(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
+	return audit.QueryRows(ctx, p.q(ctx), scanAccount, `SELECT `+accountCols+` FROM calendar_accounts ORDER BY created_at, id`)
 }
 
 func (p *Postgres) Account(ctx context.Context, id domain.ID) (Account, error) {
@@ -130,7 +117,7 @@ func (p *Postgres) DeleteAccount(ctx context.Context, id domain.ID) error {
 const linkCols = `id, account_id, owner_user_id, external_calendar_id, sync_token, watch_id, watch_resource, watch_expires,
 watch_token_hash, last_sync_at, last_error, created_at`
 
-func scanLink(sc interface{ Scan(...any) error }) (Link, error) {
+func scanLink(sc audit.RowScanner) (Link, error) {
 	var l Link
 	var owner sql.NullString
 	var expires, synced sql.NullTime
@@ -143,20 +130,7 @@ func scanLink(sc interface{ Scan(...any) error }) (Link, error) {
 }
 
 func (p *Postgres) Links(ctx context.Context) ([]Link, error) {
-	rows, err := p.q(ctx).QueryContext(ctx, `SELECT `+linkCols+` FROM calendar_links ORDER BY created_at, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Link
-	for rows.Next() {
-		l, err := scanLink(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, l)
-	}
-	return out, rows.Err()
+	return audit.QueryRows(ctx, p.q(ctx), scanLink, `SELECT `+linkCols+` FROM calendar_links ORDER BY created_at, id`)
 }
 
 func (p *Postgres) Link(ctx context.Context, id domain.ID) (Link, error) {
@@ -187,7 +161,7 @@ func (p *Postgres) DeleteLink(ctx context.Context, id domain.ID) error {
 const copyCols = `id, event_id, link_id, external_event_id, external_etag, external_updated_at, last_pushed_at, state, last_error,
 pending_op, pending_seq, busy, source, attempts`
 
-func scanCopy(sc interface{ Scan(...any) error }) (Copy, error) {
+func scanCopy(sc audit.RowScanner) (Copy, error) {
 	var c Copy
 	var external sql.NullString
 	var updated, pushed sql.NullTime
@@ -201,20 +175,7 @@ func scanCopy(sc interface{ Scan(...any) error }) (Copy, error) {
 }
 
 func (p *Postgres) copies(ctx context.Context, where string, args ...any) ([]Copy, error) {
-	rows, err := p.q(ctx).QueryContext(ctx, `SELECT `+copyCols+` FROM calendar_event_copies `+where, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Copy
-	for rows.Next() {
-		c, err := scanCopy(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return audit.QueryRows(ctx, p.q(ctx), scanCopy, `SELECT `+copyCols+` FROM calendar_event_copies `+where, args...)
 }
 
 func (p *Postgres) Copies(ctx context.Context, event domain.ID) ([]Copy, error) {
@@ -279,7 +240,7 @@ ON CONFLICT (event_id) DO UPDATE SET snapshot = EXCLUDED.snapshot, summary = EXC
 	return err
 }
 
-func scanDeleted(sc interface{ Scan(...any) error }) (Deleted, error) {
+func scanDeleted(sc audit.RowScanner) (Deleted, error) {
 	var d Deleted
 	var body string
 	if err := sc.Scan(&body, &d.Summary, &d.DeletedAt); err != nil {
@@ -301,20 +262,7 @@ func (p *Postgres) DeletedEvent(ctx context.Context, id domain.ID) (Deleted, err
 }
 
 func (p *Postgres) DeletedEvents(ctx context.Context) ([]Deleted, error) {
-	rows, err := p.q(ctx).QueryContext(ctx, `SELECT snapshot, summary, deleted_at FROM calendar_sync_deleted ORDER BY deleted_at DESC, event_id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Deleted
-	for rows.Next() {
-		d, err := scanDeleted(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
+	return audit.QueryRows(ctx, p.q(ctx), scanDeleted, `SELECT snapshot, summary, deleted_at FROM calendar_sync_deleted ORDER BY deleted_at DESC, event_id`)
 }
 
 func (p *Postgres) DropDeleted(ctx context.Context, id domain.ID) error {

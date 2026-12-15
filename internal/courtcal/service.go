@@ -612,11 +612,6 @@ func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (Pr
 	return s.redact(ctx, p, row)
 }
 
-func (s *Service) allowed(ctx context.Context, p domain.Principal, row Proposal) bool {
-	_, err := s.redact(ctx, p, row)
-	return err == nil
-}
-
 // redact returns the proposal a caller may see. It does not change the stored row.
 // A file that has moved drops the old matter and any target on that matter. A source
 // the caller cannot open is omitted. The check uses the caller's matter access.

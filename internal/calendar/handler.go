@@ -193,20 +193,28 @@ func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": pg})
 }
 
-func (h *Handler) createEvent(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) writeBody(w http.ResponseWriter, r *http.Request) (domain.Principal, []byte, bool) {
 	p, err := h.writeCaller(r)
 	if err != nil {
 		writeErr(w, err)
-		return
+		return p, nil, false
 	}
-	body, err := readBody(r)
+	body, err := ReadBody(r)
 	if err != nil {
 		writeErr(w, err)
+		return p, nil, false
+	}
+	return p, body, true
+}
+
+func (h *Handler) createEvent(w http.ResponseWriter, r *http.Request) {
+	p, body, ok := h.writeBody(w, r)
+	if !ok {
 		return
 	}
 	h.idempotent(w, r, p, body, func(ctx context.Context) (int, any, error) {
 		var b eventBody
-		if err := decodeStrict(body, &b); err != nil {
+		if err := DecodeStrict(body, &b); err != nil {
 			return 0, nil, err
 		}
 		in, err := b.input()
@@ -222,23 +230,18 @@ func (h *Handler) createEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) bulkEvents(w http.ResponseWriter, r *http.Request) {
-	p, err := h.writeCaller(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	body, err := readBody(r)
-	if err != nil {
-		writeErr(w, err)
+	p, body, ok := h.writeBody(w, r)
+	if !ok {
 		return
 	}
 	h.idempotent(w, r, p, body, func(ctx context.Context) (int, any, error) {
 		var b struct {
 			Items []eventBody `json:"items"`
 		}
-		if err := decodeStrict(body, &b); err != nil {
+		if err := DecodeStrict(body, &b); err != nil {
 			return 0, nil, err
 		}
+		var err error
 		ins := make([]EventInput, len(b.Items))
 		for i, item := range b.Items {
 			if ins[i], err = item.input(); err != nil {
@@ -272,19 +275,13 @@ func (h *Handler) getEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) patchEvent(w http.ResponseWriter, r *http.Request) {
-	p, err := h.writeCaller(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	body, err := readBody(r)
-	if err != nil {
-		writeErr(w, err)
+	p, body, ok := h.writeBody(w, r)
+	if !ok {
 		return
 	}
 	h.idempotent(w, r, p, body, func(ctx context.Context) (int, any, error) {
 		var b eventBody
-		if err := decodeStrict(body, &b); err != nil {
+		if err := DecodeStrict(body, &b); err != nil {
 			return 0, nil, err
 		}
 		patch, err := b.patch()
@@ -345,19 +342,13 @@ func deadlineFilter(r *http.Request) DeadlineFilter {
 }
 
 func (h *Handler) createDeadline(w http.ResponseWriter, r *http.Request) {
-	p, err := h.writeCaller(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	body, err := readBody(r)
-	if err != nil {
-		writeErr(w, err)
+	p, body, ok := h.writeBody(w, r)
+	if !ok {
 		return
 	}
 	h.idempotent(w, r, p, body, func(ctx context.Context) (int, any, error) {
 		var b deadlineBody
-		if err := decodeStrict(body, &b); err != nil {
+		if err := DecodeStrict(body, &b); err != nil {
 			return 0, nil, err
 		}
 		in, err := b.input()
@@ -373,23 +364,18 @@ func (h *Handler) createDeadline(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) bulkDeadlines(w http.ResponseWriter, r *http.Request) {
-	p, err := h.writeCaller(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	body, err := readBody(r)
-	if err != nil {
-		writeErr(w, err)
+	p, body, ok := h.writeBody(w, r)
+	if !ok {
 		return
 	}
 	h.idempotent(w, r, p, body, func(ctx context.Context) (int, any, error) {
 		var b struct {
 			Items []deadlineBody `json:"items"`
 		}
-		if err := decodeStrict(body, &b); err != nil {
+		if err := DecodeStrict(body, &b); err != nil {
 			return 0, nil, err
 		}
+		var err error
 		ins := make([]DeadlineInput, len(b.Items))
 		for i, item := range b.Items {
 			if ins[i], err = item.input(); err != nil {
@@ -423,19 +409,13 @@ func (h *Handler) getDeadline(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) patchDeadline(w http.ResponseWriter, r *http.Request) {
-	p, err := h.writeCaller(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	body, err := readBody(r)
-	if err != nil {
-		writeErr(w, err)
+	p, body, ok := h.writeBody(w, r)
+	if !ok {
 		return
 	}
 	h.idempotent(w, r, p, body, func(ctx context.Context) (int, any, error) {
 		var b deadlineBody
-		if err := decodeStrict(body, &b); err != nil {
+		if err := DecodeStrict(body, &b); err != nil {
 			return 0, nil, err
 		}
 		d, err := h.Svc.UpdateDeadline(ctx, p, domain.ID(r.PathValue("deadline_id")), b.patch())
@@ -447,18 +427,12 @@ func (h *Handler) patchDeadline(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) availableJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := h.writeCaller(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	body, err := readBody(r)
-	if err != nil {
-		writeErr(w, err)
+	p, body, ok := h.writeBody(w, r)
+	if !ok {
 		return
 	}
 	var b availableBody
-	if err := decodeStrict(body, &b); err != nil {
+	if err := DecodeStrict(body, &b); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -494,14 +468,8 @@ func (h *Handler) listFeeds(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) createFeed(w http.ResponseWriter, r *http.Request) {
-	p, err := h.writeCaller(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	body, err := readBody(r)
-	if err != nil {
-		writeErr(w, err)
+	p, body, ok := h.writeBody(w, r)
+	if !ok {
 		return
 	}
 	// Not replayed through Idempotency-Key: a stored replay would keep the secret URL.
@@ -509,7 +477,7 @@ func (h *Handler) createFeed(w http.ResponseWriter, r *http.Request) {
 		Owner *string `json:"owner_user_id"`
 	}
 	if len(strings.TrimSpace(string(body))) > 0 {
-		if err := decodeStrict(body, &b); err != nil {
+		if err := DecodeStrict(body, &b); err != nil {
 			writeErr(w, err)
 			return
 		}

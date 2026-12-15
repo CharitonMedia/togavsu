@@ -672,15 +672,3 @@ func (s *Service) safePlan(ctx context.Context, w *work) (specs []unitSpec, pre 
 	}()
 	return s.plan(ctx, w)
 }
-
-// withField copies an item's best answer and adds one field to it; an empty key adds none.
-func withField(best map[string]any, key string, value any) map[string]any {
-	out := make(map[string]any, len(best))
-	for k, v := range best {
-		out[k] = v
-	}
-	if key != "" {
-		out[key] = value
-	}
-	return out
-}

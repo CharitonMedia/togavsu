@@ -59,9 +59,8 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/operating/payments/{payment_id}", a.intakePaymentJSON)
 	m.HandleFunc("POST /api/v1/operating/payments/{payment_id}/write-failure", a.intakeWriteFailureJSON)
 	m.HandleFunc("GET /api/v1/matters/{matter_id}/conflict-audit-records", func(w http.ResponseWriter, r *http.Request) {
-		p, err := a.paymentCaller(r, "conflicts:read", "matters:read")
-		if err != nil {
-			writeErr(w, err)
+		p, ok := a.paymentPrincipal(w, r, "conflicts:read", "matters:read")
+		if !ok {
 			return
 		}
 		rows, err := a.Practice.NoGoAudits(r.Context(), p, domain.ID(r.PathValue("matter_id")))
@@ -69,19 +68,7 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 			writeErr(w, err)
 			return
 		}
-		from, limit, err := a.directoryPageArgs(r.Context(), r)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		if from > len(rows) {
-			from = len(rows)
-		}
-		to := from + limit
-		if to > len(rows) {
-			to = len(rows)
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"data": rows[from:to], "page": directoryPageInfo(limit, to, to < len(rows))})
+		writeDirectoryPage(a, w, r, rows)
 	})
 	m.HandleFunc("POST /api/v1/portal/pay/init", a.initPortalPayJSON)
 	m.HandleFunc("POST /api/v1/portal/pay", a.portalPayJSON)
@@ -142,6 +129,23 @@ func (a *App) paymentCaller(r *http.Request, scopes ...string) (domain.Principal
 	}
 	return p, a.scopes(r, scopes...)
 }
+
+func (a *App) paymentPrincipal(w http.ResponseWriter, r *http.Request, scopes ...string) (domain.Principal, bool) {
+	p, err := a.paymentCaller(r, scopes...)
+	if err != nil {
+		writeErr(w, err)
+	}
+	return p, err == nil
+}
+
+func writePaymentResult(w http.ResponseWriter, result any, err error) {
+	if err != nil {
+		writePaymentError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func writePaymentError(w http.ResponseWriter, err error) {
 	var e *billing.PaymentError
 	if errors.As(err, &e) {
@@ -155,13 +159,12 @@ func writePaymentError(w http.ResponseWriter, err error) {
 	writeErr(w, err)
 }
 func (a *App) initPortalPayJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write", "trust:write")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:write", "trust:write")
+	if !ok {
 		return
 	}
 	var in billing.PayRequest
-	if err = decodeStrict(r, &in); err != nil {
+	if err := decodeStrict(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -174,9 +177,8 @@ func (a *App) initPortalPayJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 func (a *App) portalPayJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write", "trust:write")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:write", "trust:write")
+	if !ok {
 		return
 	}
 	var in billing.PayInput
@@ -189,17 +191,12 @@ func (a *App) portalPayJSON(w http.ResponseWriter, r *http.Request) {
 	in.ClientIP = modules.ClientIP(r)
 	a.idempotentCharge(w, r, p, "chargePortalPay", raw, func(w http.ResponseWriter) {
 		v, err := a.Billing.PortalPay(r.Context(), p, in)
-		if err != nil {
-			writePaymentError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, v)
+		writePaymentResult(w, v, err)
 	})
 }
 func (a *App) paymentClientErrorJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:write")
+	if !ok {
 		return
 	}
 	// Only the matter and a code are kept. Older pay pages and portal modules also send
@@ -214,21 +211,20 @@ func (a *App) paymentClientErrorJSON(w http.ResponseWriter, r *http.Request) {
 		LegacyMessage *string `json:"error_message"`
 		LegacyPage    *string `json:"page_url"`
 	}
-	if err = decodeStrict(r, &in); err != nil {
+	if err := decodeStrict(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
 	in.LegacyMessage, in.LegacyPage = nil, nil
-	if err = a.Billing.LogPaymentClientError(r.Context(), p, in.MatterID, in.ErrorCode); err != nil {
+	if err := a.Billing.LogPaymentClientError(r.Context(), p, in.MatterID, in.ErrorCode); err != nil {
 		writeErr(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:write")
+	if !ok {
 		return
 	}
 	var in struct {
@@ -299,19 +295,11 @@ func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {
 		}
 		if !in.MatterID.IsZero() {
 			v, err := a.Billing.RecordConsultPayment(r.Context(), p, in.ContactID, in.MatterID, in.FeeType, tx)
-			if err != nil {
-				writePaymentError(w, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, v)
+			writePaymentResult(w, v, err)
 			return
 		}
 		v, err := a.Billing.RecordIntakePayment(r.Context(), p, in.ContactID, in.IntakeReference, in.FeeType, tx)
-		if err != nil {
-			writePaymentError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, v)
+		writePaymentResult(w, v, err)
 	})
 }
 
@@ -367,39 +355,26 @@ func (a *App) replayOperatingCharge(w http.ResponseWriter, r *http.Request, p do
 	return true
 }
 func (a *App) invoicePayabilityJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "invoices:read")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "invoices:read")
+	if !ok {
 		return
 	}
 	v, err := a.Billing.InvoicePayability(r.Context(), p, domain.ID(r.PathValue("invoice_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, v, err)
 }
 func (a *App) matterPayabilityJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "matters:read")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "matters:read")
+	if !ok {
 		return
 	}
 	v, err := a.Billing.MatterPayability(r.Context(), p, domain.ID(r.PathValue("matter_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, v, err)
 }
 
 func (a *App) hostedFieldsJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:read")
-	if err != nil {
-		writeErr(w, err)
+	if _, ok := a.paymentPrincipal(w, r, "payments:read"); !ok {
 		return
 	}
-	_ = p
 	processor, err := a.Billing.PaymentProcessor(r.Context())
 	if err != nil {
 		writeErr(w, err)
@@ -422,22 +397,16 @@ func (a *App) hostedFieldsJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) intakePaymentJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:read")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:read")
+	if !ok {
 		return
 	}
 	row, err := a.Billing.IntakePayment(r.Context(), p, domain.ID(r.PathValue("payment_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, row)
+	writeResult(w, row, err)
 }
 func (a *App) intakeWriteFailureJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:write")
+	if !ok {
 		return
 	}
 	var in struct {
@@ -451,9 +420,8 @@ func (a *App) intakeWriteFailureJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) consultFeesJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "settings:read")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "settings:read")
+	if !ok {
 		return
 	}
 	if p.ModuleID == "" && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAccountant) {
@@ -485,9 +453,8 @@ func (a *App) consultFeesJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": enabled == "true", "standard_cents": standard, "emergency_cents": emergency, "currency": "usd"})
 }
 func (a *App) attachIntakePaymentJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:write")
+	if !ok {
 		return
 	}
 	var in struct {
@@ -505,10 +472,6 @@ func (a *App) attachIntakePaymentJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	a.idempotentCharge(w, r, p, "attachOperatingIntakePayment:"+r.PathValue("payment_id"), raw, func(w http.ResponseWriter) {
 		v, err := a.Billing.AttachIntakePayment(r.Context(), p, domain.ID(r.PathValue("payment_id")), in.MatterID, in.ContactID)
-		if err != nil {
-			writePaymentError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, v)
+		writePaymentResult(w, v, err)
 	})
 }

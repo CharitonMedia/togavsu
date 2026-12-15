@@ -36,17 +36,5 @@ func (a *App) contactPhoneItemsJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	from, limit, err := a.directoryPageArgs(r.Context(), r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if from > len(items) {
-		from = len(items)
-	}
-	to := from + limit
-	if to > len(items) {
-		to = len(items)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": items[from:to], "page": directoryPageInfo(limit, to, to < len(items))})
+	writeDirectoryPage(a, w, r, items)
 }

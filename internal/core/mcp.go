@@ -193,6 +193,10 @@ type rpcErr struct {
 	Message string `json:"message"`
 }
 
+func (req *rpcReq) invalidParams(w http.ResponseWriter, message string) {
+	rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: message})
+}
+
 func rpcReply(w http.ResponseWriter, id json.RawMessage, result any, e *rpcErr) {
 	writeJSON(w, http.StatusOK, rpcEnvelope(id, result, e))
 }
@@ -390,7 +394,7 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 		Arguments json.RawMessage `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &named); err != nil {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		req.invalidParams(w, "invalid tool arguments")
 		return
 	}
 	if !slices.ContainsFunc(a.tools, func(c tool) bool { return c.Name == named.Name }) {
@@ -422,7 +426,7 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 		} `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &params); err != nil {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		req.invalidParams(w, "invalid tool arguments")
 		return
 	}
 	var t tool
@@ -434,7 +438,7 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 		}
 	}
 	if !found || !a.mounted(t) {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "unknown tool"})
+		req.invalidParams(w, "unknown tool")
 		return
 	}
 	path := t.Path
@@ -442,7 +446,7 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 		if strings.HasPrefix(s, "{") {
 			v := params.Arguments.Path[strings.Trim(s, "{}")]
 			if v == "" {
-				rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "missing path argument " + s})
+				req.invalidParams(w, "missing path argument "+s)
 				return
 			}
 			path = strings.ReplaceAll(path, s, url.PathEscape(v))
@@ -468,16 +472,16 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 	}
 	if params.Arguments.BodyBase64 != nil {
 		if !slices.Contains(t.Transfer.Arguments, "body_base64") {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "body_base64 is not allowed for this operation"})
+			req.invalidParams(w, "body_base64 is not allowed for this operation")
 			return
 		}
 		if body != nil {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "send body or body_base64, not both"})
+			req.invalidParams(w, "send body or body_base64, not both")
 			return
 		}
 		raw, err := base64.StdEncoding.DecodeString(*params.Arguments.BodyBase64)
 		if err != nil {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "body_base64 is not valid base64"})
+			req.invalidParams(w, "body_base64 is not valid base64")
 			return
 		}
 		body = raw
@@ -541,7 +545,7 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 	// password-change gate's authenticate of path /mcp (not a contract route).
 	inner, err := http.NewRequestWithContext(context.WithValue(r.Context(), callerKey{}, &callerMemo{}), t.Method, path, bytes.NewReader(body))
 	if err != nil {
-		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
+		req.invalidParams(w, "invalid tool arguments")
 		return
 	}
 	// Recovery uses the same allowlist as REST. Merge writes acquire the exclusive
@@ -561,7 +565,7 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 	}
 	if params.Arguments.IdempotencyKey != "" {
 		if !slices.Contains(t.Transfer.Arguments, "idempotency_key") {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is not allowed for this operation"})
+			req.invalidParams(w, "idempotency_key is not allowed for this operation")
 			return
 		}
 		inner.Header.Set("Idempotency-Key", params.Arguments.IdempotencyKey)
@@ -574,7 +578,7 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq, calle
 			}
 		}
 		if !allowed || strings.EqualFold(key, "Authorization") || strings.EqualFold(key, "Host") {
-			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "header is not allowed for this operation"})
+			req.invalidParams(w, "header is not allowed for this operation")
 			return
 		}
 		inner.Header.Set(key, value)

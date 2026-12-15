@@ -156,6 +156,18 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+func writeList[T any](w http.ResponseWriter, rows []T, err error) {
+	writeResult(w, http.StatusOK, map[string]any{"data": rows, "page": map[string]any{"limit": len(rows) + 1, "next_cursor": nil}}, err)
+}
+
+func writeResult(w http.ResponseWriter, status int, value any, err error) {
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, status, value)
+}
+
 func statusOf(err error) int {
 	var me *marketplace.Error
 	if errors.As(err, &me) {
@@ -407,20 +419,12 @@ func packageBody(r *http.Request, js any) ([]byte, bool, error) {
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request, c Caller) {
 	v, err := h.Svc.List(r.Context(), c.Principal)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": v, "page": map[string]any{"limit": len(v) + 1, "next_cursor": nil}})
+	writeList(w, v, err)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request, c Caller) {
 	v, err := h.Svc.Get(r.Context(), c.Principal, r.PathValue("module_id"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, http.StatusOK, v, err)
 }
 
 func (h *Handler) install(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -443,11 +447,7 @@ func (h *Handler) install(w http.ResponseWriter, r *http.Request, c Caller) {
 	default:
 		err = invalid("package", "upload the package file, or name a marketplace listing")
 	}
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusAccepted, v)
+	writeResult(w, http.StatusAccepted, v, err)
 }
 
 func (h *Handler) permissions(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -459,29 +459,17 @@ func (h *Handler) permissions(w http.ResponseWriter, r *http.Request, c Caller) 
 		return
 	}
 	v, err := h.Svc.DecidePermissions(r.Context(), c.Principal, r.PathValue("module_id"), body.Decisions)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, http.StatusOK, v, err)
 }
 
 func (h *Handler) enable(w http.ResponseWriter, r *http.Request, c Caller) {
 	v, err := h.Svc.Enable(r.Context(), c.Principal, r.PathValue("module_id"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, http.StatusOK, v, err)
 }
 
 func (h *Handler) disable(w http.ResponseWriter, r *http.Request, c Caller) {
 	v, err := h.Svc.Disable(r.Context(), c.Principal, r.PathValue("module_id"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, http.StatusOK, v, err)
 }
 
 func (h *Handler) uninstall(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -491,11 +479,7 @@ func (h *Handler) uninstall(w http.ResponseWriter, r *http.Request, c Caller) {
 		return
 	}
 	v, err := h.Svc.Uninstall(r.Context(), c.Principal, r.PathValue("module_id"), body)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, http.StatusOK, v, err)
 }
 
 func (h *Handler) update(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -518,20 +502,12 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request, c Caller) {
 	default:
 		err = invalid("package", "upload the new package file, or name a marketplace version")
 	}
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusAccepted, res)
+	writeResult(w, http.StatusAccepted, res, err)
 }
 
 func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request, c Caller) {
 	v, err := h.Svc.ModuleSettings(r.Context(), c.Principal, c.Scopes, c.Bearer, r.PathValue("module_id"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, http.StatusOK, v, err)
 }
 
 func (h *Handler) putSettings(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -549,11 +525,7 @@ func (h *Handler) putSettings(w http.ResponseWriter, r *http.Request, c Caller) 
 		return
 	}
 	v, err := h.Svc.SetModuleSettings(r.Context(), c.Principal, r.PathValue("module_id"), body)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, http.StatusOK, v, err)
 }
 
 // createDevice is createModuleDeviceGrant (CORE-28): session only.
@@ -568,11 +540,7 @@ func (h *Handler) createDevice(w http.ResponseWriter, r *http.Request, c Caller)
 		return
 	}
 	v, err := h.Svc.CreateModuleDeviceGrant(r.Context(), c.Principal, body)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, v)
+	writeResult(w, http.StatusCreated, v, err)
 }
 
 func (h *Handler) listDevices(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -600,11 +568,7 @@ func (h *Handler) exchangeDevice(w http.ResponseWriter, r *http.Request, c Calle
 		return
 	}
 	tok, err := h.Svc.ExchangeModuleDeviceGrant(r.Context(), c.Principal, r.PathValue("module_id"), body)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, tok)
+	writeResult(w, http.StatusCreated, tok, err)
 }
 
 var deviceConnectPage = template.Must(template.New("device-connect").Parse(`<!doctype html>
@@ -693,11 +657,7 @@ func (h *Handler) putSecret(w http.ResponseWriter, r *http.Request, c Caller) {
 // getSecret is getModuleSecret (CORE-06).
 func (h *Handler) getSecret(w http.ResponseWriter, r *http.Request, c Caller) {
 	v, err := h.Svc.GetSecret(r.Context(), c.Principal, r.PathValue("module_id"), r.PathValue("name"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, http.StatusOK, v, err)
 }
 
 // deleteSecret is deleteModuleSecret (CORE-06).
@@ -726,11 +686,7 @@ func (h *Handler) contextToken(w http.ResponseWriter, r *http.Request, c Caller)
 		matter = *body.MatterID
 	}
 	t, err := h.Svc.IssueContext(r.Context(), c.Principal, r.PathValue("module_id"), matter)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, t)
+	writeResult(w, http.StatusCreated, t, err)
 }
 
 // verifyContext lets a module check a frame's context token with its own token.
@@ -787,11 +743,7 @@ func (h *Handler) switchDomain(w http.ResponseWriter, r *http.Request, c Caller)
 		mod = *body.ModuleID
 	}
 	v, err := h.Svc.SwitchDomain(r.Context(), c.Principal, r.PathValue("domain"), mod)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeResult(w, http.StatusOK, v, err)
 }
 
 func (h *Handler) deliveries(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -851,11 +803,7 @@ func (h *Handler) aiCall(w http.ResponseWriter, r *http.Request, c Caller) {
 		return
 	}
 	out, err := h.Svc.CallAI(r.Context(), c.Principal, c.Scopes, c.Bearer, body)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, out)
+	writeResult(w, http.StatusCreated, out, err)
 }
 
 func (h *Handler) aiCalls(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -1431,9 +1379,5 @@ func (h *Handler) report(w http.ResponseWriter, r *http.Request, c Caller) {
 		return
 	}
 	answer, err := h.Svc.Report(r.Context(), c.Principal, r.PathValue("module_id"), body.Reason)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, answer)
+	writeResult(w, http.StatusOK, answer, err)
 }
