@@ -9,7 +9,8 @@ import sys
 
 REPO = "CharitonMedia/togavsu"
 REQUIRED_JOBS = {"Supervisor image", "Core tests", "API contract tests", "QA harness tests",
-                 "Supervisor suite", "Backup integration", "Supervisor checks and UI QC",
+                 "Supervisor suite", "Supervisor tests", "Supervisor update under load",
+                 "Backup integration", "Supervisor checks and UI QC",
                  "Core first run and demo build"}
 
 

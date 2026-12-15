@@ -887,12 +887,22 @@ else:
         self.assertIn("required tool: " + os.path.join(self.bin, "absent"), r.stderr)
 
     def test_missing_release_key_fails(self):
-        self.tag()
         os.remove(self.key)
+        subprocess.run(GIT + ["-C", self.repo, "commit", "-qam", "omit the tagged release key"], check=True)
+        self.tag()
         r = self.run_verify()
         self.assertEqual(r.returncode, 1)
         self.assertIn("cosign.pub", r.stderr)
         self.assertEqual(self.cosign_calls(), [])
+
+    def test_signing_machine_uses_the_tagged_core_and_module_keys(self):
+        self.tag()
+        r = self.run_verify(RELEASE_PUBLIC_KEY="/untrusted/core.pub", MODULE_PUBLIC_KEY="/untrusted/module.pub",
+                            TOGAVSU_MODULE_BIN="/bin/false")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("/untrusted/", _load(self.log))
+        self.assertNotIn("/untrusted/", _load(self.module_log))
+        self.assertEqual(len(_load(self.module_log).splitlines()), 15)
 
 
 if __name__ == "__main__":

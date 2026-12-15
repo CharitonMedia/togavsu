@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -233,9 +234,9 @@ func perfRun(c *client, path string, n, conc int) ([]time.Duration, int, error) 
 		if err != nil {
 			return 0, 0, err
 		}
-		_, _ = io.Copy(io.Discard, res.Body)
-		_ = res.Body.Close()
-		return time.Since(start), res.StatusCode, nil
+		_, readErr := io.Copy(io.Discard, res.Body)
+		closeErr := res.Body.Close()
+		return time.Since(start), res.StatusCode, errors.Join(readErr, closeErr)
 	}
 	var slow bool
 	for i := 0; i < perfEnvInt("TOGAVSU_PERF_WARMUP", 5); i++ {
@@ -285,6 +286,20 @@ func perfRun(c *client, path string, n, conc int) ([]time.Duration, int, error) 
 	}
 	wg.Wait()
 	return lat, status, var1
+}
+
+func TestPerfRunRejectsTruncatedResponses(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "20")
+		_, _ = io.WriteString(w, "short")
+	}))
+	defer srv.Close()
+
+	t.Setenv("TOGAVSU_PERF_WARMUP", "1")
+	lat, code, err := perfRun(newClient(t, srv.URL), "/", 1, 1)
+	if code != http.StatusOK || !errors.Is(err, io.ErrUnexpectedEOF) || len(lat) != 0 {
+		t.Fatalf("truncated response counted as a sample: status=%d err=%v samples=%d", code, err, len(lat))
+	}
 }
 
 // perfDatabase returns the kept perf database and whether it must be seeded.

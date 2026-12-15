@@ -788,7 +788,8 @@ class PublishedArtifacts(unittest.TestCase):
                "path": ".github/workflows/product-ci.yml", "status": "completed", "conclusion": "success"}
         jobs = [{"id": i, "name": name, "conclusion": "success"}
                 for i, name in enumerate(sorted(product_ci.REQUIRED_JOBS), start=2)]
-        for defect in (None, "newer failed run", "failed image job", "different tag"):
+        for defect in (None, "newer failed run", "failed image job", "skipped updater", "missing supervisor gate",
+                       "different tag"):
             with self.subTest(defect=defect):
                 runs = [run]
                 results = [dict(id=1, name="Supervisor image", conclusion="failure"), *jobs]
@@ -796,6 +797,10 @@ class PublishedArtifacts(unittest.TestCase):
                     runs = [dict(run, id=124, conclusion="failure"), run]
                 elif defect == "failed image job":
                     results.append({"id": 99, "name": "Supervisor image", "conclusion": "failure"})
+                elif defect == "skipped updater":
+                    results.append({"id": 99, "name": "Supervisor update under load", "conclusion": "skipped"})
+                elif defect == "missing supervisor gate":
+                    results = [job for job in results if job["name"] != "Supervisor tests"]
                 elif defect == "different tag":
                     runs = [dict(run, head_branch="v2.0.0")]
                 with patch.object(product_ci, "github_api", side_effect=[

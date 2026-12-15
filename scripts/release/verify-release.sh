@@ -53,8 +53,6 @@ if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
   COSIGN_BIN=$(python3 -I "$release_root/scripts/release/pinned_cosign.py" "$COSIGN_BIN") \
     || release_fail "release acceptance requires the checksum-pinned Cosign binary"
   release_require curl
-else
-  [[ -s $RELEASE_PUBLIC_KEY ]] || release_fail "deploy/release/cosign.pub (the Togavsu release public key) is missing"
 fi
 # Draft release assets need a signed-in gh with access to the release. A job without
 # a token cannot read them, so the gate stays pending there.
@@ -68,11 +66,15 @@ release_work
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+if [[ -z ${LOCAL_RELEASES_DIR:-} ]]; then
   RELEASE_PUBLIC_KEY=$work/cosign.pub
   MODULE_PUBLIC_KEY=$work/module-key.pub
-  git -C "$release_root" show "$tested_revision:deploy/release/cosign.pub" > "$RELEASE_PUBLIC_KEY"
-  git -C "$release_root" show "$tested_revision:deploy/release/module-key.pub" > "$MODULE_PUBLIC_KEY"
+  git -C "$release_root" show "$tested_revision:deploy/release/cosign.pub" > "$RELEASE_PUBLIC_KEY" \
+    || release_fail "the release tag is missing deploy/release/cosign.pub"
+  git -C "$release_root" show "$tested_revision:deploy/release/module-key.pub" > "$MODULE_PUBLIC_KEY" \
+    || release_fail "the release tag is missing deploy/release/module-key.pub"
+fi
+if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
   release_gh release view "$tag" --repo "github.com/$ORG/togavsu" --json tagName,isDraft,publishedAt > "$work/release.json"
   jq -e --arg tag "$tag" '.tagName == $tag and .isDraft == false and (.publishedAt | strings | length > 0)' \
     "$work/release.json" >/dev/null || release_fail "the $tag release must be published"
@@ -83,8 +85,8 @@ jq -e --arg revision "$tested_revision" '.revision == $revision' "$work/core/dig
 release_data digests "$work/core/digests.json" "$tag" "$REGISTRY" '' > "$work/core/images"
 [[ -s $RELEASE_PUBLIC_KEY ]] || release_fail "deploy/release/cosign.pub (the Togavsu release public key) is missing"
 [[ -s $MODULE_PUBLIC_KEY ]] || release_fail "deploy/release/module-key.pub is missing"
-# Certification uses the verifier built from the same committed tree as the release keys.
-if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 ]]; then
+# Use the verifier built from the same committed tree as the release keys.
+if [[ -z ${LOCAL_RELEASES_DIR:-} ]]; then
   release_require go tar
   mkdir -- "$work/tagged-source" "$work/bin"
   git -C "$release_root" archive "$tested_revision" | tar -x -C "$work/tagged-source"
