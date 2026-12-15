@@ -37,7 +37,8 @@
     "b3-integration",
     "b3-file-records",
     "update-rollback",
-    "restore-warning"
+    "restore-warning",
+    "portable-data-design"
   ],
   "alert_email": "",
   "idle_alert_seconds": 3600,
@@ -3930,6 +3931,32 @@
         "QA harness tests"
       ],
       "prompt": "PR 202 on claude/project-thread-elnzmt implements the section 6 restore warning across the admin dashboard, signed-in shell, core, supervisor and Caddy. Patrick authorized registering this cross-package assignment on December 12, 2026. Keep it held for manual integration. The admin can schedule, inspect or cancel one validated restore, with a configurable ten-minute default and zero for immediate recovery. Preserve emergency restore availability across core-only updates. Verify authorization, audit, idempotent retries, ambiguous outcomes, restart and cancellation behavior. Show the countdown and result without extending idle sessions. Preserve drafts through outages, distinguish uncertain submissions from confirmed saves and preserve destination policies across affected matter, calendar, portal, billing and module pages. Serve a retrying maintenance page and appropriate API errors. Keep the contracts, help and settings documentation consistent. Exercise successful and refused restores, backup integrity, browser saves, maintenance and recovery with synthetic data. Shared paths are limited to these behaviors and associated regression tests. No unrelated refactoring, changes to review gates or relaxation of existing checks."
+    },
+    {
+      "id": "portable-data-design",
+      "wave": "design",
+      "phase": 7,
+      "depends_on": [],
+      "owned_paths": [
+        "docs/platform/portable-data-export-contract.md",
+        "docs/platform/data-migration-integration-plan.md"
+      ],
+      "prd_sections": [
+        "4",
+        "6",
+        "8.3",
+        "8.4",
+        "8.19",
+        "9.9"
+      ],
+      "acceptance_ids": [
+        "AC-003",
+        "AC-006",
+        "AC-036",
+        "AC-038",
+        "AC-039"
+      ],
+      "prompt": "Review and land only the portable archive and native MyCase migration design extracted from PR 223, leaving that PR open for implementation. Apply the listed core acceptance criteria as design constraints on access, ledgers, module isolation, retained data and files. Core must authorize module rows, fields and nested references before publication and recheck stored downloads. Discover disabled and retained module data and report unavailable export coverage without disclosing protected data. Specify how a partial shared payment from a matter-scoped archive is staged without posting and reconciled with a later complete archive, with a synthetic acceptance scenario for replay and conflicts. Keep all implementation and executable acceptance work pending in PR 223. This held documentation assignment claims no product acceptance results."
     }
   ],
   "max_repairs": 1,
