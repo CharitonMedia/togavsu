@@ -62,6 +62,7 @@ if [ $# -eq 0 ]; then
 else
   host=$(printf '%s' "$1" | sed -e 's#^https\{0,1\}://##' -e 's#/.*$##')
   expected=$(printf '%s' "${2:-}" | tr -d ': ' | tr 'a-f' 'A-F')
+  [ -n "$host" ] || fail "Give the address staff type, then the fingerprint: sudo sh $0 desk <fingerprint>. Nothing was trusted."
   # Plain HTTP: this computer doesn't trust the HTTPS certificate yet. The fingerprint
   # check below is what proves it's the right one. A root is about 1 KB: stop after
   # 30 seconds, and keep at most 64 KB plus one byte, so an oversized answer is
@@ -99,6 +100,12 @@ case "$subject" in
   *) fail "That is not a Togavsu local root certificate: $subject" ;;
 esac
 [ "$subject" = "$issuer" ] || fail "That is not a root certificate: $subject"
+# The name alone proves nothing: it must be marked as a certificate authority and
+# carry a signature made with its own key.
+openssl x509 -in "$file" -noout -text | grep -q 'CA:TRUE' \
+  || fail "That certificate is not a certificate authority, so it can't be Togavsu's root: $subject. Nothing was trusted."
+openssl verify -check_ss_sig -CAfile "$file" "$file" >/dev/null 2>&1 \
+  || fail "That certificate's own signature doesn't check out, so it can't be Togavsu's root: $subject. Nothing was trusted."
 fingerprint=$(openssl x509 -in "$file" -noout -fingerprint -sha256 | sed 's/^.*=//')
 thumbprint=$(openssl x509 -in "$file" -noout -fingerprint -sha1 | sed -e 's/^.*=//' -e 's/://g')
 until=$(openssl x509 -in "$file" -noout -enddate | sed 's/^notAfter=//')

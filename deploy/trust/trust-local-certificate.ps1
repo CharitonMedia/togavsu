@@ -33,6 +33,11 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 $work = Join-Path ([IO.Path]::GetTempPath()) ('togavsu-trust-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 $file = Join-Path $work 'togavsu-local-root.crt'
+# No arguments at all means the computer that runs Togavsu. A fingerprint with no
+# address must never fall into that mode, where the fingerprint would go unchecked.
+if ($Address.Trim() -eq '' -and ($PSBoundParameters.Count -gt 0 -or $args.Count -gt 0)) {
+    Stop-WithMessage 'Give the address staff type with -Address, along with -Fingerprint. On the computer that runs Togavsu, run this with no arguments. Nothing was trusted.'
+}
 try {
     if ($Address -eq '') {
         if (-not (Test-Path -LiteralPath 'compose.yaml')) {
@@ -135,6 +140,21 @@ try {
     }
     if ($cert.Subject -notlike 'CN=Caddy Local Authority*' -or $cert.Subject -ne $cert.Issuer) {
         Stop-WithMessage ('That is not a Togavsu local root certificate: ' + $cert.Subject)
+    }
+    # The name alone proves nothing: it must be marked as a certificate authority and
+    # carry a signature made with its own key. Windows builds a one-certificate chain
+    # only for a certificate that signed itself.
+    $authority = $cert.Extensions | Where-Object { $_ -is [Security.Cryptography.X509Certificates.X509BasicConstraintsExtension] }
+    if (-not $authority -or -not $authority.CertificateAuthority) {
+        Stop-WithMessage ("That certificate is not a certificate authority, so it can't be Togavsu's root: " + $cert.Subject + '. Nothing was trusted.')
+    }
+    $chain = New-Object Security.Cryptography.X509Certificates.X509Chain
+    $chain.ChainPolicy.RevocationMode = 'NoCheck'
+    $chain.ChainPolicy.VerificationFlags = 'AllowUnknownCertificateAuthority'
+    [void]$chain.Build($cert)
+    $problems = @($chain.ChainStatus | Where-Object { $_.Status -ne 'NoError' -and $_.Status -ne 'UntrustedRoot' })
+    if ($chain.ChainElements.Count -ne 1 -or $problems.Count -gt 0) {
+        Stop-WithMessage ("That certificate's own signature doesn't check out, so it can't be Togavsu's root: " + $cert.Subject + '. Nothing was trusted.')
     }
     $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($cert.RawData)) -replace '-', ':'
     if ($Address -ne '') {
