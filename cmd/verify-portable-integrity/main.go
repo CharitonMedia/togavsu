@@ -3,7 +3,9 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 
@@ -11,16 +13,16 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "Usage: verify-portable-integrity archive.zip")
-		os.Exit(2)
+	archive := flag.String("archive", "", "path to the portable ZIP")
+	flag.Parse()
+	if *archive == "" || len(flag.Args()) != 0 {
+		log.Fatal("usage: verify-portable-integrity -archive archive.zip")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := verify(ctx, os.Args[1])
+	err := verify(ctx, *archive)
 	stop()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		log.Fatal(err)
 	}
 	fmt.Println("Portable archive member integrity verified.")
 }

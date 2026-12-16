@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math"
 	"regexp"
 	"strings"
 )
@@ -51,14 +52,14 @@ func VerifyIntegrity(ctx context.Context, input io.ReaderAt, size int64) error {
 	delete(members, checksumPath)
 	lines := bufio.NewScanner(cancelableReader{ctx, checksums})
 	// A ZIP filename can occupy 65,535 bytes before the checksum prefix.
-	lines.Buffer(make([]byte, 4096), 128*1024)
-	for line := 1; lines.Scan(); line++ {
+	lines.Buffer(nil, math.MaxUint16+2*sha256.Size+len("  \r\n"))
+	for line := 0; lines.Scan(); line++ {
 		hash, name, ok := strings.Cut(lines.Text(), "  ")
 		if !ok || len(hash) != sha256.Size*2 || strings.ToLower(hash) != hash {
-			return fmt.Errorf("invalid checksum at line %d", line)
+			return fmt.Errorf("invalid checksum at line %d", line+1)
 		}
 		if _, err := hex.DecodeString(hash); err != nil {
-			return fmt.Errorf("invalid checksum at line %d", line)
+			return fmt.Errorf("invalid checksum at line %d", line+1)
 		}
 		member := members[name]
 		if member == nil {

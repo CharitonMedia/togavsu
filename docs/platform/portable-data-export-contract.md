@@ -4,7 +4,7 @@ PR #222 proposes this contract for the firm export and the normalized records us
 
 ## Archive and record format
 
-Run `go run ./cmd/verify-portable-integrity archive.zip` from the repository to check the ZIP member names, member types, and SHA-256 digests offline. The command requires a digest for every member other than `checksums.sha256`. Archive integrity is one prerequisite for import. Manifest completeness, entity schemas, record relationships, and authorization require additional validation.
+Run `go run ./cmd/verify-portable-integrity -archive archive.zip` from the repository to check the ZIP member names, member types, and SHA-256 digests offline. The command requires a digest for every member other than `checksums.sha256`. Archive integrity is one prerequisite for import. Manifest completeness, entity schemas, record relationships, and authorization require additional validation.
 
 | Member | Contents |
 | --- | --- |
