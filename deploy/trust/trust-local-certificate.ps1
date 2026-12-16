@@ -13,8 +13,8 @@
 # Togavsu too: get the fingerprint, then run this the same way.
 #
 # The certificate is downloaded over plain HTTP, which anyone on the network could
-# tamper with, so this trusts nothing until the fingerprint matches. Run without
-# -Fingerprint, it only prints what it downloaded.
+# tamper with, so this needs the fingerprint: it compares the download with it before
+# Windows reads the certificate at all, and trusts nothing unless they match.
 param(
     [string]$Address = '',
     [string]$Fingerprint = ''
@@ -36,6 +36,10 @@ New-Item -ItemType Directory -Path $work | Out-Null
 $file = Join-Path $work 'togavsu-local-root.crt'
 if ($Address.Trim() -eq '') {
     Stop-WithMessage 'Give the address staff type with -Address, and the certificate fingerprint with -Fingerprint. Certificates in the install guide says how to get the fingerprint on the computer that runs Togavsu. Nothing was trusted.'
+}
+$wanted = ($Fingerprint -replace '[:\s]', '').ToUpperInvariant()
+if ($wanted -notmatch '^[0-9A-F]{64}$') {
+    Stop-WithMessage 'Give the certificate SHA-256 fingerprint with -Fingerprint: 64 characters, 0-9 and A-F, with or without colons. Certificates in the install guide says how to get it on the computer that runs Togavsu. Nothing was downloaded or trusted.'
 }
 try {
     $host_ = $Address -replace '^https?://', '' -replace '/.*$', ''
@@ -122,7 +126,7 @@ try {
     }
     $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($der)) -replace '-', ':'
     # The download is checked against the fingerprint before Windows parses it at all.
-    if ($Fingerprint -ne '' -and ($Fingerprint -replace '[:\s]', '').ToUpperInvariant() -ne ($sha -replace ':', '')) {
+    if ($wanted -ne ($sha -replace ':', '')) {
         Stop-WithMessage ('The certificate from ' + $host_ + ' has fingerprint ' + $sha + ', not the one you gave. Nothing was trusted. Check the address and the fingerprint.')
     }
     try {
@@ -152,13 +156,6 @@ try {
     $problems = @($chain.ChainStatus | Where-Object { $_.Status -ne 'NoError' -and $_.Status -ne 'UntrustedRoot' })
     if ($chain.ChainElements.Count -ne 1 -or $problems.Count -gt 0) {
         Stop-WithMessage ("That certificate's own signature doesn't check out, so it can't be Togavsu's root: " + $cert.Subject + '. Nothing was trusted.')
-    }
-    if ($Fingerprint -eq '') {
-        Write-Host ('Downloaded: ' + $cert.Subject + ', SHA-256 fingerprint ' + $sha)
-        Stop-WithMessage 'Nothing trusted yet. Run this again with -Fingerprint and the fingerprint from the computer that runs Togavsu.'
-    }
-    if (($Fingerprint -replace '[:\s]', '').ToUpperInvariant() -ne ($sha -replace ':', '')) {
-        Stop-WithMessage ('The certificate from ' + $host_ + ' has fingerprint ' + $sha + ', not the one you gave. Nothing was trusted. Check the address and the fingerprint.')
     }
     $existing = Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $cert.Thumbprint
     if ($existing) {

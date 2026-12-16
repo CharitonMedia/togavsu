@@ -152,7 +152,13 @@ parts=$(od -An -v -tx1 <"$work/root.der" | tr -d ' \n' | awk '
           if (oid == "551d13") {
             found++
             v = substr(h, C, 2 * L)
-            if (v == "30030101ff" || v ~ /^30060101ff0201[0-9a-f][0-9a-f]$/) ca = 1
+            # CA true alone, or CA true and a path length: a whole number of one to
+            # four bytes that is not negative (its first hex digit is 0 to 7).
+            if (v == "30030101ff") ca = 1
+            else if (substr(v, 1, 2) == "30" && substr(v, 5, 8) == "0101ff02") {
+              k = hx(substr(v, 13, 2))
+              if (k >= 1 && k <= 4 && hx(substr(v, 3, 2)) == k + 5 && length(v) == 14 + 2 * k && index("01234567", substr(v, 15, 1)) > 0) ca = 1
+            }
           }
           q = next_ext
         }

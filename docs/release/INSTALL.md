@@ -100,7 +100,7 @@ docker compose exec -T caddy sh -c 'rm -f /tmp/togavsu-local-root.crt && . /etc/
 docker compose cp caddy:/tmp/togavsu-local-root.crt ./togavsu-local-root.crt
 ```
 
-Delete any `togavsu-local-root.crt` left in the folder from before first. If the first command prints `public`, stop: Togavsu uses a public certificate, and the root left in Caddy's volume is from before, so don't hand it out. If either command fails, stop and don't use any file; the copy fails on purpose if Caddy was replaced in between. Read the file's two values there: on Windows, `certutil -dump togavsu-local-root.crt` shows the thumbprint as `Cert Hash(sha1)` and the fingerprint as `Cert Hash(sha256)`; on a Mac or Linux, `openssl x509 -in togavsu-local-root.crt -noout -fingerprint -sha1` prints the thumbprint, and the same with `-sha256` prints the fingerprint.
+Delete any `togavsu-local-root.crt` left in the folder from before first. If the first command prints `public`, stop: Togavsu uses a public certificate, and the root left in Caddy's volume is from before, so don't hand it out. If either command fails, stop and don't use any file; the copy fails on purpose if Caddy was replaced in between. Read the file's two values there: on Windows, `certutil -dump togavsu-local-root.crt` shows the thumbprint as `Cert Hash(sha1)` and the fingerprint as `Cert Hash(sha256)`, and if it shows no `Cert Hash(sha256)` line, `certutil -decode togavsu-local-root.crt togavsu-local-root.der` followed by `certutil -hashfile togavsu-local-root.der SHA256` prints the fingerprint; on a Mac or Linux, `openssl x509 -in togavsu-local-root.crt -noout -fingerprint -sha1` prints the thumbprint, and the same with `-sha256` prints the fingerprint.
 
 ### Older installs
 
