@@ -102,7 +102,10 @@ esac
 [ "$subject" = "$issuer" ] || fail "That is not a root certificate: $subject"
 # The name alone proves nothing: it must be marked as a certificate authority and
 # carry a signature made with its own key.
-openssl x509 -in "$file" -noout -text | grep -q 'CA:TRUE' \
+# Ask openssl whether it would accept this as an authority for server certificates.
+# With -noout it prints only its own verdict lines, never text from the certificate,
+# so words such as CA:TRUE placed in a name or a comment can't pass for the answer.
+openssl x509 -in "$file" -noout -purpose 2>/dev/null | grep -q -x 'SSL server CA : Yes' \
   || fail "That certificate is not a certificate authority, so it can't be Togavsu's root: $subject. Nothing was trusted."
 openssl verify -check_ss_sig -CAfile "$file" "$file" >/dev/null 2>&1 \
   || fail "That certificate's own signature doesn't check out, so it can't be Togavsu's root: $subject. Nothing was trusted."

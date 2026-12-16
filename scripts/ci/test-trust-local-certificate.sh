@@ -13,6 +13,8 @@
 #    script exits 1, says so, and stores nothing.
 # Caddy is left in the mode the caller started it in.
 set -eu
+# Linux only: on a Mac the trust script would add to the real System keychain.
+[ "$(uname -s)" = Linux ] || { echo "this test runs on Linux only" >&2; exit 1; }
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 base=${1:-https://localhost}
 work=$(mktemp -d)
