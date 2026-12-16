@@ -31,8 +31,12 @@ type ManifestHeader struct {
 // VerifyManifestHeader verifies member integrity, then validates the manifest
 // header from the same bytes used to calculate its checksum.
 func VerifyManifestHeader(ctx context.Context, input io.ReaderAt, size int64) (ManifestHeader, error) {
+	return verifyManifestHeader(ctx, input, size, false)
+}
+
+func verifyManifestHeader(ctx context.Context, input io.ReaderAt, size int64, coreRecords bool) (ManifestHeader, error) {
 	var contents bytes.Buffer
-	if err := verifyIntegrity(ctx, input, size, &contents); err != nil {
+	if err := verifyIntegrity(ctx, input, size, &contents, coreRecords); err != nil {
 		return ManifestHeader{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -42,39 +46,51 @@ func VerifyManifestHeader(ctx context.Context, input io.ReaderAt, size int64) (M
 }
 
 func parseManifestHeader(contents []byte) (ManifestHeader, error) {
+	fields, err := readJSONObject(contents, "manifest")
+	if err != nil {
+		return ManifestHeader{}, err
+	}
+	return validateManifestFields(fields)
+}
+
+func readJSONObject(contents []byte, label string) (map[string]json.RawMessage, error) {
 	if !utf8.Valid(contents) {
-		return ManifestHeader{}, fmt.Errorf("manifest must be UTF-8")
+		return nil, fmt.Errorf("%s must be UTF-8", label)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(contents))
 	start, err := decoder.Token()
 	if err != nil || start != json.Delim('{') {
-		return ManifestHeader{}, fmt.Errorf("manifest must be a JSON object")
+		return nil, fmt.Errorf("%s must be a JSON object", label)
 	}
 	fields := make(map[string]json.RawMessage)
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
-			return ManifestHeader{}, fmt.Errorf("read manifest field: %w", err)
+			return nil, fmt.Errorf("read %s field: %w", label, err)
 		}
 		name, ok := token.(string)
 		if !ok {
-			return ManifestHeader{}, fmt.Errorf("invalid manifest field name")
+			return nil, fmt.Errorf("invalid %s field name", label)
 		}
 		if _, exists := fields[name]; exists {
-			return ManifestHeader{}, fmt.Errorf("duplicate manifest field %q", name)
+			return nil, fmt.Errorf("duplicate %s field %q", label, name)
 		}
 		var value json.RawMessage
 		if err := decoder.Decode(&value); err != nil {
-			return ManifestHeader{}, fmt.Errorf("read manifest field %q: %w", name, err)
+			return nil, fmt.Errorf("read %s field %q: %w", label, name, err)
 		}
 		fields[name] = value
 	}
 	if _, err := decoder.Token(); err != nil {
-		return ManifestHeader{}, fmt.Errorf("close manifest object: %w", err)
+		return nil, fmt.Errorf("close %s object: %w", label, err)
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return ManifestHeader{}, fmt.Errorf("unexpected content after manifest object")
+		return nil, fmt.Errorf("unexpected content after %s object", label)
 	}
+	return fields, nil
+}
+
+func validateManifestFields(fields map[string]json.RawMessage) (ManifestHeader, error) {
 	if string(fields["format_version"]) != versionV1 {
 		return ManifestHeader{}, fmt.Errorf("unsupported manifest format version")
 	}
