@@ -244,4 +244,15 @@ append_only
 compose restart core >/dev/null
 wait_health
 python3 -m tests.e2e.first_run verify "$base" "$work/state.json"
+
+# Last, because it switches Caddy to public mode and back: the Linux trust script's
+# server mode against this real stack. It calls plain `docker compose`, so it gets the
+# project through the environment. Linux only: the check redirects the Linux trust-store
+# folder, and on a Mac the script would call the real keychain instead.
+if [ "$docker" = docker ] && [ "$(uname -s)" = Linux ]; then
+  COMPOSE_PROJECT_NAME="$project" COMPOSE_FILE="$root/compose.yaml:$work/marketplace-ci.yaml" \
+    sh "$root/scripts/ci/test-trust-local-certificate.sh" "$base"
+else
+  echo "trust script check skipped: not plain docker on Linux"
+fi
 echo "compose first-run passed"
