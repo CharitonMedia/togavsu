@@ -104,7 +104,7 @@ The nightly update replaces only the core, so an install set up before the trust
 
 ### By hand
 
-Only for a computer that can't run the script, an older install, or a browser with its own list. Use only a file copied out as above and carried over on a USB drive or a shared folder only you can write to, or the checked file the Linux script saved on this computer when it had no tool for the computer's list (it prints where). Never trust a file downloaded over the network this way: only the script checks a download safely. Check the file's value against the one read on the computer that runs Togavsu before you trust it.
+Only for a computer that can't run the script, an older install, or a browser with its own list. Use only a file copied out as above and carried over on a USB drive or a shared folder only you can write to. Never trust a file downloaded over the network this way: only the script checks a download safely. Check the file's value against the one read on the computer that runs Togavsu before you trust it.
 
 1. On Windows, double-click the file, open **Details**, and check that **Thumbprint** matches the SHA-1 thumbprint. If it doesn't, stop. Otherwise go back to **General** and click **Install Certificate**. Pick **Local Machine**, then **Place all certificates in the following store**, then **Browse**, and pick **Trusted Root Certification Authorities**. Click **Next**, then **Finish**.
 2. On a Mac, double-click the file and add it to the System keychain. In Keychain Access, double-click Caddy Local Authority and check that the SHA-256 fingerprint matches. If it doesn't, delete it. Otherwise open **Trust** and set **When using this certificate** to **Always Trust**.

@@ -20,8 +20,8 @@
 # This adds the certificate to the system's list: the System keychain on a Mac, or the
 # system certificates on Debian, Ubuntu, Fedora, RHEL and the like. On a Mac, macOS can
 # ask for an administrator password in a window; allow it. Firefox, and Chrome on Linux,
-# can keep a list of their own; see the help topic trust-local-certificate if they
-# still warn.
+# can keep a list of their own; see Certificates in the install guide if they still
+# warn.
 set -eu
 fail() { echo "$*" >&2; exit 1; }
 # Adding a certificate for every user needs root. On the computer that runs Togavsu,
@@ -112,24 +112,16 @@ if [ $# -gt 0 ]; then
   [ "$(printf '%s' "$fingerprint" | tr -d ':')" = "$expected" ] \
     || fail "The certificate from $host has fingerprint $fingerprint, not the one you gave. Nothing was trusted. Check the address and the fingerprint."
 fi
-# Linux: put the certificate in the system folder, then rebuild the list. If the rebuild
-# fails, take a certificate this run added back out, so a later routine rebuild can't
-# trust it after this run said nothing was trusted.
+# Linux: put the checked certificate in the system folder, then rebuild the list. If
+# the rebuild fails, say exactly where things stand instead of guessing: the file is in
+# place, and the list may or may not include it yet.
 trust_linux() {
   dest=$1/$name
   shift
-  added=1
-  [ ! -e "$dest" ] || added=0
   as_root install -m 0644 "$file" "$dest" \
-    || fail "Could not add the certificate to this computer's list. Nothing was trusted."
-  as_root "$@" >/dev/null && return 0
-  if [ "$added" = 0 ]; then
-    fail "Could not rebuild this computer's certificate list ($*). The certificate was already in $dest from an earlier run and is still there. Fix the error above and run this again."
-  fi
-  as_root rm -f "$dest" \
-    || fail "Could not rebuild this computer's certificate list ($*), and could not take the certificate back out. Delete $dest by hand, as root."
-  as_root "$@" >/dev/null 2>&1 || true
-  fail "Could not rebuild this computer's certificate list ($*). The certificate was taken back out. Nothing was trusted."
+    || fail "Could not save the certificate as $dest. This run changed nothing."
+  as_root "$@" >/dev/null \
+    || fail "The certificate is in place as $dest, but rebuilding this computer's certificate list failed ($*), so it may or may not be trusted yet. Fix the error above, then run this again. To undo instead, delete that file and run $* as root."
 }
 if [ "$(uname -s)" = Darwin ]; then
   # -d: the admin trust settings, for every user on this Mac.
@@ -140,17 +132,7 @@ elif [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificate
 elif [ -d /etc/pki/ca-trust/source/anchors ] && command -v update-ca-trust >/dev/null 2>&1; then
   trust_linux /etc/pki/ca-trust/source/anchors update-ca-trust extract
 else
-  # Keep the certificate already checked above: downloading it again would skip the
-  # fingerprint check. It goes in a new folder of its own, never a fixed name in the
-  # current folder, which someone else could have planted a link at.
-  # Once the file is in place, open the folder for reading so the staff member's
-  # browser can import it. Only the account that ran this (root, on a staff computer)
-  # can change either. /tmp, not $TMPDIR: every user can reach /tmp, and root's TMPDIR
-  # may not be.
-  keep=$(mktemp -d /tmp/togavsu-trust.XXXXXX) && cp "$file" "$keep/$name" \
-    && chmod 0644 "$keep/$name" && chmod 0755 "$keep" \
-    || fail "This computer has neither update-ca-certificates nor update-ca-trust, and the checked certificate could not be saved. Nothing was trusted."
-  fail "This computer has neither update-ca-certificates nor update-ca-trust. The checked certificate is saved as $keep/$name, with SHA-256 fingerprint $fingerprint and SHA-1 thumbprint (shown by the Windows certificate window) $thumbprint. Add that file to this computer's certificate list by hand; don't download it again."
+  fail "This computer has neither update-ca-certificates nor update-ca-trust, so this script can't add the certificate. Nothing was trusted. See By hand under Certificates in the install guide."
 fi
 echo "This computer now trusts the Togavsu certificate. Close and reopen the browser."
 echo "Certificate: $subject, good until $until"

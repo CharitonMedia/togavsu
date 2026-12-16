@@ -7,20 +7,18 @@ Every call goes to `https://<address>`, the address the stack was started with, 
 Pick one way and use it for every call.
 
 - Public certificate: plain `curl https://<address>/...`.
-- Local certificate on Linux: `curl --cacert ./togavsu-local-root.crt --capath /dev/null https://<address>/...` (copy it out as Local certificate in step 5 of the setup skill says: delete any old copy, check the running mode is `internal`, and stop if either copy command fails). `--capath /dev/null` makes that file the only authority curl accepts; with `--cacert` alone, curl on Debian, Ubuntu and similar systems still accepts any certificate the system trusts, so another server with a public certificate for the same name would pass.
-- Local certificate on Windows: `curl.exe --ssl-revoke-best-effort --cacert .\togavsu-local-root.crt https://<address>/...`, with the same copied file. Windows' curl then accepts only a server certificate from that root, for that address; unlike Linux curl it ignores the system's authorities once `--cacert` is given. `--ssl-revoke-best-effort` is needed because Caddy's local certificates carry no revocation list; it doesn't turn off any other check.
+- Local certificate on Linux: `curl --cacert ./togavsu-local-root.crt https://<address>/...` (copy it out with `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt`).
+- Local certificate on Windows: `curl.exe -k` against this install's own address only, or `Invoke-RestMethod -SkipCertificateCheck` in PowerShell 7. Never skip certificate checks for any other host.
 - A public domain whose DNS doesn't point here yet: add `--resolve <address>:443:127.0.0.1` so the call reaches this computer.
-
-Never turn certificate checks off: no `-k`, `--insecure` or `-SkipCertificateCheck`, not even for this install. If a call fails on the certificate, stop and find out why. The first admin's password, the backup passphrase and the setup token all go over these calls.
 
 Run the examples with bash; the `A` array below won't parse in `sh`. They use Linux `curl` with these variables. Set `C` to the flags you picked. `--fail-with-body` stops on a failed call and still shows Togavsu's reason (`{"code","message","field","status"}`); plain `-f` hides it. Run every step that needs `$T` in one shell or one script, as the rules in SKILL.md say.
 
 ```bash
 BASE=https://<address>
-C="--fail-with-body -sS --cacert ./togavsu-local-root.crt --capath /dev/null"   # drop --cacert and --capath for a public certificate
+C="--fail-with-body -sS --cacert ./togavsu-local-root.crt"   # drop --cacert for a public certificate
 ```
 
-In PowerShell, use `curl.exe` with the same arguments, adding `--ssl-revoke-best-effort` on a local certificate. `Invoke-RestMethod -Method <M> -Uri $BASE/... -Headers @{Authorization="Bearer $T"} -ContentType application/json -Body (ConvertTo-Json -Compress $obj)` is only for a public certificate. On a local certificate use `curl.exe` with the copied file, even after the trust script has run: Windows' own list also trusts every public authority, so it would accept another server with a public certificate for the same name. Build JSON bodies with `jq -n` or `ConvertTo-Json`, never by pasting a secret into a string by hand.
+In PowerShell, use `curl.exe` with the same arguments, or `Invoke-RestMethod -Method <M> -Uri $BASE/... -Headers @{Authorization="Bearer $T"} -ContentType application/json -Body (ConvertTo-Json -Compress $obj)`. Build JSON bodies with `jq -n` or `ConvertTo-Json`, never by pasting a secret into a string by hand.
 
 ## Health and setup state
 
