@@ -538,6 +538,10 @@ func (h *Handler) contactsPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if r.URL.Query().Get("format") == "csv" {
+		h.contactsCSV(w, r, p, rows)
+		return
+	}
 	h.render(w, r, "contacts.html", page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows})
 }
 
