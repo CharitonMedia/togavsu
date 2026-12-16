@@ -10,8 +10,23 @@ import (
 
 func (h *Handler) contactsCSV(w http.ResponseWriter, r *http.Request, p domain.Principal, contacts []domain.Contact) {
 	ctx := r.Context()
+	definitions, err := h.Svc.shownFields(ctx, p, RecordContact, "", "")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	columns := []string{"id", "kind", "full_name", "given_name", "middle_name", "family_name",
+		"preferred_name", "primary_email", "primary_phone", "archived"}
+	for _, def := range definitions {
+		columns = append(columns, def.Label+" ["+string(def.DefinitionID)+"]")
+	}
+	visible := make(map[domain.ID]bool, len(contacts))
+	for _, contact := range contacts {
+		visible[contact.ID] = true
+	}
 	var csv strings.Builder
-	csv.WriteString("id,kind,full_name,given_name,middle_name,family_name,preferred_name,primary_email,primary_phone,archived\r\n")
+	csv.WriteString(csvJoin(columns))
+	csv.WriteString("\r\n")
 	for _, contact := range contacts {
 		emails, err := h.Svc.CurrentEmails(ctx, p, contact.ID)
 		if err != nil {
@@ -30,10 +45,25 @@ func (h *Handler) contactsCSV(w http.ResponseWriter, r *http.Request, p domain.P
 		if len(phones) > 0 && phones[0].Primary {
 			primaryPhone = phones[0].PhoneE164
 		}
-		csv.WriteString(csvJoin([]string{
+		fields, err := h.Svc.CustomFields(ctx, p, RecordContact, contact.ID, "")
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		values := make(map[domain.ID]string, len(fields))
+		for _, field := range fields {
+			if field.FieldType != FieldContact || visible[domain.ID(field.Value)] {
+				values[field.DefinitionID] = field.Value
+			}
+		}
+		row := []string{
 			string(contact.ID), contact.Kind, contact.FullName, contact.GivenName, contact.MiddleName,
 			contact.FamilyName, contact.PreferredName, primaryEmail, primaryPhone, strconv.FormatBool(contact.Archived),
-		}))
+		}
+		for _, def := range definitions {
+			row = append(row, values[def.DefinitionID])
+		}
+		csv.WriteString(csvJoin(row))
 		csv.WriteString("\r\n")
 	}
 	exportID, err := domain.NewID()
