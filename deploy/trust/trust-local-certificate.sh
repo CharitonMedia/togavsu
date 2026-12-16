@@ -112,18 +112,33 @@ if [ $# -gt 0 ]; then
   [ "$(printf '%s' "$fingerprint" | tr -d ':')" = "$expected" ] \
     || fail "The certificate from $host has fingerprint $fingerprint, not the one you gave. Nothing was trusted. Check the address and the fingerprint."
 fi
+# Linux: put the certificate in the system folder, then rebuild the list. If the rebuild
+# fails, take a certificate this run added back out, so a later routine rebuild can't
+# trust it after this run said nothing was trusted.
+trust_linux() {
+  dest=$1/$name
+  shift
+  added=1
+  [ ! -e "$dest" ] || added=0
+  as_root install -m 0644 "$file" "$dest" \
+    || fail "Could not add the certificate to this computer's list. Nothing was trusted."
+  as_root "$@" >/dev/null && return 0
+  if [ "$added" = 0 ]; then
+    fail "Could not rebuild this computer's certificate list ($*). The certificate was already in $dest from an earlier run and is still there. Fix the error above and run this again."
+  fi
+  as_root rm -f "$dest" \
+    || fail "Could not rebuild this computer's certificate list ($*), and could not take the certificate back out. Delete $dest by hand, as root."
+  as_root "$@" >/dev/null 2>&1 || true
+  fail "Could not rebuild this computer's certificate list ($*). The certificate was taken back out. Nothing was trusted."
+}
 if [ "$(uname -s)" = Darwin ]; then
   # -d: the admin trust settings, for every user on this Mac.
   as_root security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$file" \
     || fail "macOS didn't add the certificate. If it asked for a password in a window, run this again and allow it. Nothing was trusted."
 elif [ -d /usr/local/share/ca-certificates ] && command -v update-ca-certificates >/dev/null 2>&1; then
-  as_root install -m 0644 "$file" /usr/local/share/ca-certificates/$name \
-    && as_root update-ca-certificates >/dev/null \
-    || fail "Could not add the certificate to this computer's list. Nothing was trusted."
+  trust_linux /usr/local/share/ca-certificates update-ca-certificates
 elif [ -d /etc/pki/ca-trust/source/anchors ] && command -v update-ca-trust >/dev/null 2>&1; then
-  as_root install -m 0644 "$file" /etc/pki/ca-trust/source/anchors/$name \
-    && as_root update-ca-trust extract \
-    || fail "Could not add the certificate to this computer's list. Nothing was trusted."
+  trust_linux /etc/pki/ca-trust/source/anchors update-ca-trust extract
 else
   # Keep the certificate already checked above: downloading it again would skip the
   # fingerprint check. It goes in a new folder of its own, never a fixed name in the
