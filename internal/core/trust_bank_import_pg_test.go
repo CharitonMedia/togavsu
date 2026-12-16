@@ -92,6 +92,62 @@ func TestTrustBankImportBrowserForm(t *testing.T) {
 		t.Fatalf("mapping step staged %d uploads, want 1", staged())
 	}
 
+	// Sent by the page's script, the mapping step comes back as its own address, which
+	// shows it to this session while it is signed in and to no one else.
+	session := f.staff.kit().Session()
+	serve := func(method, path string, body []byte, ct, cookie string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+			req.Header.Set(saveHeader, "1")
+		}
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+		}
+		w := httptest.NewRecorder()
+		f.app.Handler().ServeHTTP(w, req)
+		return w
+	}
+	sb, sct := body(form.Fields, form.Fields.Get("csrf"), "dec.csv", []byte(bankImportCSV))
+	saved := serve("POST", action, sb, sct, session)
+	kept := saved.Header().Get(saveLocation)
+	if saved.Code != http.StatusNoContent || !strings.HasPrefix(kept, action+"?"+saveAnswerParam+"=") {
+		t.Fatalf("script import: %d %v %s", saved.Code, saved.Header(), saved.Body.String())
+	}
+	other := f.admin.kit().Session()
+	if g := serve("GET", kept, nil, "", other); g.Code != http.StatusSeeOther || strings.Contains(g.Body.String(), "Pick which column") {
+		t.Fatalf("another session: %d %s", g.Code, g.Body.String())
+	}
+	if g := serve("GET", kept, nil, "", ""); g.Code != http.StatusSeeOther {
+		t.Fatalf("signed out: %d %s", g.Code, g.Body.String())
+	}
+	if g := serve("GET", kept, nil, "", session); g.Code != http.StatusOK || g.Header().Get(saveAnswerHeader) != "1" || g.Header().Get("Content-Security-Policy") == "" || !strings.Contains(g.Body.String(), "Pick which column holds each value") {
+		t.Fatalf("kept mapping step: %d %s", g.Code, g.Body.String())
+	}
+	// Shown once: a reload leaves the page it was, and reads nothing again.
+	if g := serve("GET", kept, nil, "", session); g.Code != http.StatusSeeOther || strings.Contains(g.Body.String(), "Pick which column") {
+		t.Fatalf("reload: %d %s", g.Code, g.Body.String())
+	}
+	sb, sct = body(form.Fields, form.Fields.Get("csrf"), "jan.csv", []byte(bankImportCSV))
+	unloaded := serve("POST", action, sb, sct, session).Header().Get(saveLocation)
+	if unloaded == "" {
+		t.Fatal("second script import was not kept")
+	}
+
+	// Walled out of a matter staff could read when the page was kept: the page goes,
+	// unshown, even though the bank account itself is not a matter's.
+	walled, _ := f.matter("Synthetic bank import wall", "", nil)
+	sb, sct = body(form.Fields, form.Fields.Get("csrf"), "feb.csv", []byte(bankImportCSV))
+	shut := serve("POST", action, sb, sct, session).Header().Get(saveLocation)
+	if shut == "" {
+		t.Fatal("third script import was not kept")
+	}
+	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{f.adminID}})
+	if g := serve("GET", shut, nil, "", session); g.Code != http.StatusSeeOther || strings.Contains(g.Body.String(), "Pick which column") {
+		t.Fatalf("walled out after the save: %d %s", g.Code, g.Body.String())
+	}
+
 	// Over the limit: a plain error back on the Bank statements list.
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/files.max_upload_bytes", map[string]any{"value": 1024})
 	before := staged()
@@ -145,5 +201,10 @@ func TestTrustBankImportBrowserForm(t *testing.T) {
 	}
 	if imports() != 0 {
 		t.Fatal("an oversized API import was stored")
+	}
+	// Once the session has ended, a page it never loaded is gone too.
+	f.staff.must(http.StatusNoContent, "POST", "/api/v1/auth/logout", map[string]any{})
+	if g := serve("GET", unloaded, nil, "", session); g.Code != http.StatusSeeOther || strings.Contains(g.Body.String(), "Pick which column") {
+		t.Fatalf("after the session ended: %d %s", g.Code, g.Body.String())
 	}
 }

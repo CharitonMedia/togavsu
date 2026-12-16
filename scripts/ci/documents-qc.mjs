@@ -45,6 +45,36 @@ try {
     rec.landed = new URL(page.url()).pathname;
     rec.title = await page.title();
     if (step.wait) await new Promise((r) => setTimeout(r, step.wait));
+    if (step.name === "03-matter-screen-module-panel") {
+      await page.waitForSelector("iframe.module-frame", {visible: true});
+      const field = '.field-row[data-field="court"]';
+      await page.$eval(field, row => {
+        row.querySelector("details").open = true;
+        row.querySelector('[name="value"]').value = "Synthetic QC Court";
+      });
+      await Promise.all([
+        page.waitForNavigation({waitUntil: "networkidle0"}),
+        page.click(field + ' button[type="submit"]')
+      ]);
+      await page.waitForSelector("iframe.module-frame", {visible: true});
+      if (!(await page.$eval(field + " .field-value", el => el.textContent.includes("Synthetic QC Court"))) ||
+          !new URL(page.url()).searchParams.get("notice")?.startsWith("Saved ")) {
+        throw new Error("Matter edit did not reach the saved overview");
+      }
+    }
+    if (step.name === "03b-matter-lifecycle") {
+      const navigate = async selector => {
+        await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.click(selector)]);
+      };
+      await page.waitForSelector("iframe.module-frame", {visible: true});
+      await navigate("#act-close");
+      await navigate('form[action$="/close"] button[type="submit"]');
+      await page.waitForSelector("iframe.module-frame", {visible: true});
+      await page.type("#reopen-reason", "Synthetic QC reopening");
+      await navigate("form.reopen button");
+      await page.waitForSelector("#act-close", {visible: true});
+      await page.waitForSelector("iframe.module-frame", {visible: true});
+    }
     await page.screenshot({ path: path.join(outDir, step.name + ".png"), fullPage: true });
     if (csvDir) {
       try {

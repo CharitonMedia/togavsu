@@ -16,6 +16,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
@@ -171,7 +172,8 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, nam
 		http.Error(w, "Togavsu couldn't show this calendar page. Reload it and try again.", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")
+	// Calendar uses the ordinary shell policy, including its base-uri restriction.
+	w.Header().Set("Content-Security-Policy", help.CSP)
 	frame.Write(w, r, frame.Page{Title: v.Title, Area: "calendar", Body: template.HTML(buf.String()), Status: status,
 		Notice: v.Notice, Error: v.Error, Scripts: []string{"/calendar/static/calendar.js"}})
 }

@@ -86,9 +86,13 @@ func flateRGB(img image.Image) []byte {
 	return zlibBytes(raw)
 }
 
-// imageAsPNG re-encodes any decodable photo as PNG (for Tesseract and models that do
-// not take every format).
-func imageAsPNG(raw []byte) ([]byte, error) {
+// capturePNG is the only image contact capture may send to OCR or a model.
+// The pixel cap is checked before the raster is decoded. The result is PNG.
+// Any failure refuses the image. The original bytes are never returned.
+func capturePNG(raw []byte) ([]byte, error) {
+	if len(raw) == zero {
+		return nil, errors.New("empty image")
+	}
 	if err := checkPixels(raw); err != nil {
 		return nil, err
 	}
@@ -96,11 +100,21 @@ func imageAsPNG(raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	b := img.Bounds()
+	if !pixelsFit(b.Dx(), b.Dy()) {
+		return nil, fmt.Errorf("%w: decoded image", errDecodeLimit)
+	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// imageAsPNG re-encodes any decodable photo as PNG (for Tesseract and models that do
+// not take every format).
+func imageAsPNG(raw []byte) ([]byte, error) {
+	return capturePNG(raw)
 }
 
 // riffChunk is a RIFF chunk header.

@@ -1,0 +1,44 @@
+{{define "queue"}}
+<nav class="tabs" aria-label="Calendar">
+  <a href="/calendar">Calendar</a>
+  <a href="/calendar/deadlines?status=open&amp;include_overdue=true">Deadlines</a>
+  <a href="/calendar/court-proposals" class="active" aria-current="page">Court dates to review</a>
+</nav>
+<p>Dates proposed from scheduling orders and court notices. Nothing is put on the calendar until you accept it.</p>
+{{if .Waiting}}<p class="notice" role="status">The document is saved. Dates will show here once its text has been read.</p>{{end}}
+{{if .BulkError}}<p class="notice" role="alert">Nothing was saved. {{.BulkError}}</p>{{end}}
+<p class="muted">Deadline rules are in Settings, under Court deadline rules. A rule runs only when its phrase names one verified anchor.</p>
+<form id="court-drop" method="post" action="/calendar/court-proposals/import" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <p>Drop a scheduling order here, or choose a file.</p>
+  <label>File <input id="court-file" type="file" name="file" required></label>
+  <label>Matter
+    <select name="matter_id">
+      <option value="">Choose when the document is not already on a matter</option>
+      {{range .Matters}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
+    </select>
+  </label>
+  <button type="submit">Propose dates</button>
+</form>
+{{if not .Rows}}<p>No court dates are waiting for review.</p>{{else}}
+<form method="post" action="/calendar/court-proposals/bulk">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <table>
+    <thead><tr><th></th><th>When</th><th>What</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {{range .Rows}}
+      <tr>
+        <td><input type="checkbox" name="id" value="{{.ID}}" aria-label="Select {{.Title}}"><input type="hidden" name="seen_{{.ID}}" value="{{.Seen}}"></td>
+        <td>{{.Date}}{{if .Time}} {{.Time}}{{end}}</td>
+        <td>{{.Title}}{{if .Resolution}} <span class="muted">({{.Resolution}})</span>{{end}}{{if .Conflict}} <span class="muted">Overlaps {{.Conflict}}</span>{{end}}</td>
+        <td>{{.Status}}</td>
+        <td><a href="/calendar/court-proposals/{{.ID}}">Review</a></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <button type="submit" name="action" value="accept">Accept selected</button>
+  <button type="submit" name="action" value="decline">Decline selected</button>
+</form>
+{{end}}
+{{end}}

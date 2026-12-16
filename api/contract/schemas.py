@@ -48,6 +48,9 @@ PROBLEM_CODES = [
     "matter_mismatch",
     "duplicate_email",
     "password_change_required",
+    "carryover_not_ready",
+    "operation_in_progress",
+    "recovery_required",
 ]
 
 
@@ -240,6 +243,9 @@ def _arr(items: dict, description: str = "") -> dict:
 
 # Backup ids are the supervisor's archive names (docs/platform/backup-format.md), not UUIDs.
 _BACKUP_ID = {"type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Backup id: UTC time and 16 hex characters."}
+_CARRY_ID = {"type": "string", "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Carry-over list id: carry- and the restore id's time and hex."}
+_CARRY_JOB_ID = {"type": "string", "pattern": "^job-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Bring-back job id."}
+_CARRY_KEY = {"type": "string", "pattern": "^[0-9a-f]{32}$", "description": "Item key, stable within its list."}
 
 
 def _meta(extra: dict, required: list[str], description: str = "", mutable: bool = True) -> dict:
@@ -1384,6 +1390,9 @@ SCHEMAS = _register(
                         "trust_account_id": _uuid(),
                         "invoice_id": _null(_uuid()),
                         "replenishment_request_id": _null(_uuid()),
+                        "autopay": {"type": "boolean", "description": "The pay page's autopay box (batch 3 PRD 5.7 and 5.8). Only a client in their own portal session can send true, only when pay init returned autopay.offered, and only for a trust deposit. pay init offers it only when the module provides payment.plans.v1 with start_autopay_payment; any other module gets 409 autopay_unavailable and nothing is stored. Togavsu then calls start_autopay_payment and answers with authorization_url; if the module refuses or gives no answer, the answer is 502 module_refused or module_unavailable, nothing is charged and this initialization's grant can't record a payment. Once the module records this payment completed with its own charge id as the reference_number, that charge becomes the autopay source, with this module as the autopay's processor."},
+                        "autopay_cap_cents": {"type": "integer", "minimum": 1, "description": "With autopay: the most autopay charges for one invoice, in cents."},
+                        "autopay_authorization_text": {"type": "string", "description": "With autopay: the words the client agreed to, exactly as pay init returned them. Different words get 409 autopay_terms_changed and nothing is authorized."},
                     },
                     ["processor_module_id", "contact_id", "matter_id", "amount_cents", "destination", "trust_account_id"],
                 ),
@@ -1404,6 +1413,11 @@ SCHEMAS = _register(
                 "replenishment_request_id": _null(_uuid()),
                 "status": _enum(["authorized", "denied"]),
                 "expires_at": _dt(),
+                "autopay": {"type": "boolean", "description": "True when the client ticked the autopay box for this payment."},
+                "authorization_url": {
+                    "type": "string", "format": "uri",
+                    "description": "Only in the answer to a client's request with autopay true: the payment module's https page from payment.plans.v1 start_autopay_payment, where the client enters the card or bank account for this payment. Send the browser there at once. Togavsu never stores, logs or audits it. An Idempotency-Key replay returns the same initialization and payment with a fresh page from the module, which ends the earlier one; once the payment is made, or the initialization is denied, the replay is 409 conflict and carries no address.",
+                },
             },
             ["id", "payment_id", "processor_module_id", "contact_id", "matter_id", "amount_cents", "destination", "trust_account_id", "status", "expires_at"],
             "Core authorization record. The payment id is reserved here. No payment row is created here. processor_authorization is delivered on moduleEvent.",
@@ -1544,6 +1558,64 @@ SCHEMAS = _register(
             ],
         },
         "TrustFlagResolve": _obj({"note": {"type": "string", "minLength": 1}}, ["note"], "An attorney or admin resolves the flag with a note."),
+        # Invoice autopay (batch 3 PRD 5.7 and 5.9). No field holds a card number, bank account number, token or LawPay key.
+        "AutopayCharge": _obj(
+            {
+                "id": _uuid(),
+                "autopay_id": _uuid(),
+                "invoice_id": _uuid(),
+                "invoice_number": {"type": "string", "description": "The invoice's number, for display."},
+                "matter_id": _uuid(),
+                "scheduled_id": {"type": "string", "description": "The processor's id for the scheduled charge."},
+                "processor": {"type": "string", "description": "Where the charge is scheduled: lawpay, or the id of the payment module that schedule_invoice went to (payment.plans.v1). Every call and event for the charge goes there."},
+                "attention_code": _enum(["cancel_not_found", "cancel_unknown", "schedule_unknown", "set_aside", "occurrence_mismatch", "transaction_conflict", "amount_unknown"], "Set while staff need to check the charge with its payment module: the module didn't know it when asked to cancel it, or couldn't say whether it ran (nothing more is scheduled for the invoice until staff mark it checked), or a schedule the processor got no clear answer for may be held there (a cancelled row; nothing is scheduled for the invoice until staff mark it checked, and nothing after that unless they report the processor confirmed it won't run), or the module reported it paid or failed while Togavsu didn't hold it as scheduled for the autopay, so the event was set aside: any money is a trust deposit on the matter, not applied to the invoice; or an occurrence whose amount or date doesn't match the stored schedule (occurrence_mismatch: its money is a set-aside trust deposit, and checking it cancels the old schedule first), or a processor transaction already deposited for another charge or matter (transaction_conflict: nothing more is deposited, and checking a scheduled one cancels its schedule first), or a LawPay charge reported paid with no amount, or an amount of zero or less (amount_unknown: nothing is posted, the charge is read again until LawPay reports a positive amount, and checking it marks it paid)."),
+                "attention": {"type": "string", "description": "What staff need to know about the charge, in plain words, such as its payment module being unreachable."},
+                "amount_cents": _cents(),
+                "scheduled_for": _date("The day the processor charges it: the invoice's due date, or the next day when that had passed."),
+                "status": _enum(["scheduled", "paid", "failed", "cancelled"]),
+                "lawpay_transaction_id": {"type": "string", "description": "The processor's transaction id, set once it has charged it (LawPay's, or the payment module's)."},
+                "payment_id": _uuid("The trust deposit recorded for the paid charge."),
+                "failure_reason": {"type": "string"},
+                "created_at": _dt(),
+                "updated_at": _dt(),
+            },
+            ["id", "autopay_id", "invoice_id", "invoice_number", "matter_id", "scheduled_id", "processor", "amount_cents", "scheduled_for", "status", "created_at", "updated_at"],
+            "One invoice charge made from an autopay. Togavsu never asks for a failed charge again; a retry the processor makes by itself that collects is recorded once as paid.",
+        ),
+        "InvoiceAutopayChargeCheck": _obj(
+            {
+                "outcome": _enum(["collected", "not_charged"], "Required when the charge's attention_code is schedule_unknown, and ignored otherwise: what the processor did with the schedule whose outcome was unknown. collected: it charged it; the charge is marked paid and autopay never schedules the invoice again, so staff apply the payment they recorded by hand. not_charged: it confirmed the charge won't run, so the invoice may be scheduled again."),
+            },
+            None,
+            "What staff found when they checked an autopay charge flagged for them. The body may be empty for any flag other than schedule_unknown.",
+        ),
+        "InvoiceAutopay": _obj(
+            {
+                "id": _uuid(),
+                "matter_id": _uuid(),
+                "matter_name": {"type": "string", "description": "The matter's number and name, for display."},
+                "contact_id": _uuid("The client who turned it on."),
+                "contact_name": {"type": "string", "description": "The client's name, for display."},
+                "client_user_id": _uuid("The client's portal user."),
+                "source_charge_id": {"type": "string", "description": "The processor's id for the charge whose card or bank account pays each invoice."},
+                "source_payment_id": _uuid("The payment that charge recorded."),
+                "processor": {"type": "string", "description": "lawpay, or the id of the payment module that made the source charge (payment.plans.v1). New invoice charges are scheduled there, whatever payments.processor says later."},
+                "processor_name": {"type": "string", "description": "The processor's name, for display."},
+                "attention": {"type": "string", "description": "Set while the autopay's payment module can't be reached, in plain words. Nothing new is scheduled and turning autopay off is refused until it can."},
+                "cap_cents": _cents("The most charged for one invoice."),
+                "authorization_text": {"type": "string", "description": "A frozen copy of the words the client agreed to."},
+                "authorized_at": _dt(),
+                "authorized_ip": {"type": "string", "description": "The address the client agreed from."},
+                "status": _enum(["active", "stopped"]),
+                "stopped_at": _dt(),
+                "stopped_by": _uuid("Who turned it off."),
+                "created_at": _dt(),
+                "updated_at": _dt(),
+                "charges": _arr(_ref("AutopayCharge")),
+            },
+            ["id", "matter_id", "matter_name", "contact_id", "contact_name", "client_user_id", "source_charge_id", "processor", "processor_name", "cap_cents", "authorization_text", "authorized_at", "authorized_ip", "status", "created_at", "updated_at", "charges"],
+            "A client's standing authorization to pay a matter's future invoices from the card or bank account of one earlier charge, with LawPay or a payment module, up to cap_cents each.",
+        ),
         "TrustReplenishment": _meta(
             {
                 "matter_id": _uuid(),
@@ -3696,10 +3768,42 @@ SCHEMAS = _register(
                 "status": _enum(["running", "completed", "failed"]),
                 "interrupts_users": {"type": "boolean", "const": True},
                 "reenter": {"type": "array", "items": {"type": "string"}, "description": "Secrets the admin must enter again, present only when the backup came from another computer and doesn't carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments, or client identifiers sealed with that missing key. Absent when nothing was lost."},
+                "module_data": {"type": "array", "items": {"type": "string"}, "description": "One line per module that keeps its own files: put back from the backup, not put back and why, or kept as it was because the backup has none for it. Absent when no module keeps files."},
+                "modules_stopped": {"type": "array", "items": {"type": "string"}, "description": "The modules the restore left stopped. Each stays stopped until an admin starts it: read its module_data line first, then disable and enable it under Administrative > Modules. Absent when the restore left none stopped."},
             },
             ["status", "interrupts_users"],
             "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place.",
             mutable=False,
+        ),
+        "ScheduledRestore": _obj(
+            {
+                "status": {"type": "string", "const": "scheduled"},
+                "backup_id": _null(dict(_BACKUP_ID, description="The stored backup, or null for an uploaded archive.")),
+                "interrupts_users": {"type": "boolean", "const": True},
+                "starts_at": _dt("When the restore starts."),
+                "warning_minutes": {"type": "integer", "minimum": 1, "maximum": 240, "description": "Minutes every signed-in user gets to save their work before the restore starts."},
+                "reason": {"type": "string", "maxLength": 300, "description": "Shown with the countdown to every signed-in user except clients, who see only the countdown. Empty when the admin gave none."},
+                "seconds_left": {"type": "integer", "minimum": 0, "description": "Seconds until the restore starts, counted by the server. getScheduledRestore sets it."},
+                "created_at": _dt(),
+                "created_by": _uuid("The admin who set the restore."),
+            },
+            ["status", "backup_id", "interrupts_users", "starts_at", "warning_minutes", "reason", "created_at", "created_by"],
+            "A restore waiting on its countdown. It has no id until it starts; created_at names it for cancelScheduledRestore. Every signed-in user sees the countdown, and the firm's people see the reason.",
+        ),
+        "RestoreNotice": _obj(
+            {
+                "state": _enum(["none", "scheduled", "running", "called_off", "finished", "recovery_pending"], "scheduled: a restore is waiting on its countdown. running: its start time has passed and Togavsu is starting it. called_off: an admin called it off, or it didn't start, in the last 10 minutes. finished: the newest restore completed or failed in the last 24 hours. recovery_pending: staff can work while the supervisor reconciles the outcome."),
+                "starts_at": _null(_dt("When the restore starts or started. Set for scheduled, running, and called_off.")),
+                "seconds_left": _null({"type": "integer", "minimum": 0, "description": "Seconds until the restore starts, counted by the server. Set only for scheduled."}),
+                "reason": {"type": "string", "description": "The admin's reason, for the firm's people. Empty when there is none, and always empty for a client, who sees only the countdown."},
+                "backup_made_at": _null(_dt("When the backup being restored was made, when Togavsu knows it.")),
+                "outcome": _null(_enum(["completed", "failed", "cancelled", "did_not_start"])),
+                "at": _null(_dt("When the restore was called off or finished.")),
+                "restore_id": _null({"type": "string", "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Supervisor restore id, once the supervisor has one."}),
+                "time_zone": {"type": "string", "description": "The firm's time zone, such as America/Chicago, for showing these times. Empty when it isn't set."},
+            },
+            ["state", "starts_at", "seconds_left", "reason", "backup_made_at", "outcome", "at", "restore_id", "time_zone"],
+            "What every signed-in user should see about a restore. Reading it doesn't count as activity.",
         ),
         "BackupUpload": _obj(
             {
@@ -3717,9 +3821,107 @@ SCHEMAS = _register(
                 "backup_id": _null(dict(_BACKUP_ID, description="A stored backup. Omit when upload_token is set.")),
                 "upload_token": {"type": "string", "description": "From createBackupUpload, including an archive that was downloaded and uploaded again."},
                 "passphrase": {"type": "string", "minLength": 1, "description": "Backup passphrase set at first-run setup."},
+                "warning_minutes": {"type": "integer", "minimum": 0, "maximum": 240, "description": "Minutes every signed-in user gets to save their work before the restore starts. Leave it out to use backups.restore_warning_minutes. 0 starts the restore at once."},
+                "reason": {"type": "string", "maxLength": 300, "description": "Shown to every signed-in user with the countdown. Up to 300 characters."},
             },
             ["passphrase"],
             "One source is required: backup_id or upload_token. passphrase is always required. A body with neither source is validation_failed.",
+        ),
+        "CarryoverCounts": _obj(
+            {name: {"type": "integer", "minimum": 0} for name in ("pending", "applied", "waiting", "conflict", "left_out", "refused")},
+            ["pending", "applied", "waiting", "conflict", "left_out", "refused"],
+            "Items by status, history rows aside. listCarryover reads only the saved marks, so there every item not brought back or left out counts as pending; getCarryover splits out the rest.",
+        ),
+        "CarryoverMark": _obj(
+            {
+                "state": _enum(["applied", "left_out"]),
+                "at": _dt(),
+                "by": {"type": "string", "description": "User id that acted, or system."},
+                "job": {"type": "string", "description": "The bring-back job that wrote the item."},
+            },
+            ["state", "at"],
+            "What the admin did with an item.",
+        ),
+        "CarryoverJob": _obj(
+            {
+                "id": _CARRY_JOB_ID,
+                "carryover_id": _CARRY_ID,
+                "status": _enum(
+                    ["running", "completed", "failed", "interrupted"],
+                    "interrupted means a supervisor restart cut the job off before it wrote anything; completed after a restart means every item was written.",
+                ),
+                "items": _arr(_CARRY_KEY, "Keys asked for, history rows that come with them included."),
+                "force": {"type": "boolean"},
+                "by": {"type": "string", "description": "User id that started the job."},
+                "started": _dt(),
+                "finished": _dt("When the job ended. Absent while it runs."),
+                "applied": {"type": "integer", "minimum": 0, "description": "Rows written."},
+                "error": {"type": "string", "description": "What went wrong, in plain words. A database error names the rule the change broke, never a value from a record."},
+                "stopped": _arr({"type": "string"}, "Core containers the job stopped and starts again. The job saves this list before it stops anything, and stops nothing if it can't."),
+                "restart": {"type": "boolean", "description": "True while a stopped core hasn't come back healthy. The supervisor keeps starting it, at startup and on its schedule, until it does."},
+            },
+            ["id", "carryover_id", "status", "items", "started", "applied"],
+            "One bring-back. It stops Togavsu, writes the items in one transaction, and starts Togavsu again, so users are cut off for a moment. A failed write writes nothing.",
+        ),
+        "CarryoverItem": _obj(
+            {
+                "key": _CARRY_KEY,
+                "table": {"type": "string", "description": "Schema and table, such as core.billing_records or a module's <schema>.<table>."},
+                "kind": {"type": "string", "description": "Document kind for the core's practice_records and billing_records tables, such as time_entry or matter."},
+                "record_id": {"type": "string"},
+                "matter_id": {"type": "string", "description": "The matter the record belongs to: read from the record, or from the records it belongs to (a file version's file, an invoice line's invoice)."},
+                "matter_from": {"type": "string", "description": "A second matter the record touches: the matter it had before staff moved it, or the other matter a link joins."},
+                "matter_name": {"type": "string", "description": "That matter's name, when it is in the database now, walled or not. A matter added after the backup has none until it is brought back."},
+                "matter_number": {"type": "string", "description": "That matter's number, with matter_name."},
+                "label": {"type": "string", "description": "Plain noun for the record, such as time entry, trust sign-off or matter."},
+                "op": _enum(["added", "changed", "deleted"], "What staff did to the record after the backup."),
+                "fields": _arr({"type": "string"}, "Columns that changed."),
+                "status": _enum(
+                    ["pending", "applied", "waiting", "conflict", "left_out", "refused"],
+                    "applied: brought back. waiting: this version has no place for the record until an update adds one. refused: a change or delete on a table that only takes new rows, a secret sealed with a key the restore replaced, which has to be entered again, or a file version, rendition or location whose stored contents can't be checked to open with the key Togavsu uses now. conflict: the record changed again after the restore, or the live record has a column added since the backup that holds a value the saved record would lose; bringing it back needs force.",
+                ),
+                "reason": {"type": "string", "description": "Why the item is waiting, refused or in conflict, in plain words."},
+                "history_count": {"type": "integer", "minimum": 0, "description": "Audit log and timeline rows about the record. They come back with it."},
+                "needs": _arr(_CARRY_KEY, "Other new work in the list that the record points to, such as a file's new version, and that isn't back yet. Bringing the record back needs these keys named with it."),
+                "mark": _ref("CarryoverMark"),
+            },
+            ["key", "table", "record_id", "op", "status", "history_count", "label"],
+            "One record saved after the backup. It carries no values from the record.",
+        ),
+        "Carryover": _obj(
+            {
+                "id": _CARRY_ID,
+                "restore_id": {"type": "string", "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"},
+                "backup_id": _BACKUP_ID,
+                "safety_backup_id": dict(_BACKUP_ID, description="The safety backup the restore took first. It holds every record in this list until local retention removes it."),
+                "source": {"type": "string", "description": "Where the restore came from, when it wasn't a backup on this server."},
+                "created_at": _dt(),
+                "counts": _ref("CarryoverCounts"),
+                "history": {"type": "integer", "minimum": 0, "description": "Audit log and timeline rows in the list."},
+                "job": _ref("CarryoverJob"),
+                "items": _arr(_ref("CarryoverItem"), "The records, from getCarryover and leaveOutCarryover only."),
+                "history_ready": {"type": "integer", "minimum": 0, "description": "Audit log, timeline and other history rows that bringBackCarryover with all writes now. A list can hold such rows with no item pending, as when a download of a file that didn't change leaves only an audit row and a timeline event; all brings them back on their own."},
+                "unreadable": {"type": "boolean", "description": "From listCarryover only: true when Togavsu couldn't open this list, for example after the Backup passphrase setting changed while the supervisor was stopped. Its counts and history read zero and it has no job; the other lists are shown as usual."},
+                "problem": {"type": "string", "description": "Why an unreadable list couldn't be opened, in one sentence."},
+            },
+            ["id", "restore_id", "backup_id", "safety_backup_id", "created_at", "counts", "history"],
+            "Work saved after a restored backup. A restore collects every record that differs from the backup before Togavsu starts again. Nothing removes the list but deleteCarryover. Carry-over is admin-only and applies no matter walls: the list shows and brings back the work on every matter, walled ones included.",
+        ),
+        "CarryoverBringBack": _obj(
+            {
+                "items": dict(_arr(_CARRY_KEY, "Keys from getCarryover. A named item that was left out still comes back. An item that points to other new work, such as a file and its new version, needs that work named too, or brought back first; otherwise the call is refused and lists the missing keys. all skips such an item when its other work stays out."), maxItems=10000),
+                "all": {"type": "boolean", "description": "Every pending item not left out, and every history row still to write (history_ready), even when no item is pending."},
+                "force": {"type": "boolean", "description": "Also bring back conflict items, replacing what was saved after the restore."},
+            },
+            description="Name items or set all. Togavsu records the caller as the one who brought them back.",
+        ),
+        "CarryoverLeaveOut": _obj(
+            {
+                "items": dict(_arr(_CARRY_KEY), maxItems=10000),
+                "all": {"type": "boolean", "description": "Every item not brought back."},
+                "undo": {"type": "boolean", "description": "Take the left-out mark away."},
+            },
+            description="Name items or set all. Leaving an item out deletes nothing; it can be brought back later.",
         ),
         "UpdateRecord": _meta(
             {
@@ -3987,17 +4189,19 @@ SCHEMAS = _register(
                 ),
             ],
         },
-        "ManifestContainer": _obj(
+        "ManifestContainer": {**_obj(
             {
                 "image": {"type": "string", "minLength": 1},
                 "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
                 "port": {"type": "integer", "minimum": 1, "maximum": 65535},
                 "events": {"type": "string", "description": "Module path that gets signed event webhooks."},
                 "system_mail": {"type": "string", "description": "Module path that gets core system mail. Needs mail:system."},
+                "data_dir": {"type": "string", "pattern": "^/[A-Za-z0-9._/-]{1,199}$", "description": "Folder where the module keeps its own files, such as /data. It gets a volume that stays through updates and goes into every backup. Leave it out if the module keeps everything in its database schema."},
+                "quiesce": {"type": "string", "pattern": "^/[A-Za-z0-9._~/-]{0,199}$", "description": "Module path the core posts to around a backup: {\"action\":\"quiesce\",\"backup\":\"<id>\"} before the data folder is copied, and {\"action\":\"resume\",\"backup\":\"<id>\"} after. The module finishes its writes under way, holds new ones, and answers 2xx once it is quiet. Signed like event webhooks. Required when data_dir is set."},
             },
             ["image", "digest", "port"],
             "The image the supervisor runs, pinned by digest.",
-        ),
+        ), "dependentRequired": {"data_dir": ["quiesce"]}},
         "ManifestPermission": _obj(
             {
                 "scope": {"type": "string", "minLength": 1},

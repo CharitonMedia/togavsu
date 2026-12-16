@@ -2,6 +2,8 @@ package fieldkey
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"encoding/base64"
 	"errors"
 	"strings"
@@ -30,5 +32,43 @@ func TestWrapOpensOnlyWithTheInstallationKey(t *testing.T) {
 	}
 	if _, err := Wrap(installed, firm[:16]); err == nil {
 		t.Fatal("a short field key was wrapped")
+	}
+}
+
+// A module secret sealed as internal/modules seals it opens with the same field key,
+// and with no other; the error names no part of the value.
+func TestOpenModuleSecret(t *testing.T) {
+	key := bytes.Repeat([]byte{4}, Size)
+	block, err := aes.NewCipher(derive(key, "togavsu-modules:seal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := bytes.Repeat([]byte{5}, aead.NonceSize())
+	stored := "v1:" + base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte("module-password"), nil))
+	if got, err := OpenModuleSecret(key, stored); err != nil || got != "module-password" {
+		t.Fatalf("open %q %v", got, err)
+	}
+	if !OpensModuleSecret(key, stored) {
+		t.Fatal("the probe doesn't open it")
+	}
+	for _, tc := range []struct {
+		name   string
+		key    []byte
+		stored string
+	}{
+		{"another key", bytes.Repeat([]byte{6}, Size), stored},
+		{"a short key", key[:16], stored},
+		{"no prefix", key, strings.TrimPrefix(stored, "v1:")},
+		{"not base64", key, "v1:%%%"},
+		{"short", key, "v1:" + base64.StdEncoding.EncodeToString([]byte("x"))},
+	} {
+		got, err := OpenModuleSecret(tc.key, tc.stored)
+		if err == nil || got != "" || strings.Contains(err.Error(), "module-password") {
+			t.Fatalf("%s: %q %v", tc.name, got, err)
+		}
 	}
 }

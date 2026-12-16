@@ -152,6 +152,7 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | backups.log_retention_days | Log retention |
 | backups.unfinished_upload_hours | Unfinished upload cleanup |
 | backups.passphrase | Backup passphrase |
+| backups.restore_warning_minutes | Restore warning |
 | api.page_size | API page size |
 | api.max_page_size | API maximum page size |
 | api.idempotency_retention_hours | Idempotency key retention |
@@ -261,3 +262,7 @@ These names extend the same catalog requirement without changing keys or default
 | `payments.plan_authorization_text` | Plan authorization text |
 | `payments.plan_poll_minutes` | Plan check interval |
 | `payments.plan_failure_notify` | Who hears about failed installments |
+| `payments.autopay_enabled` | Offer invoice autopay |
+| `payments.autopay_default_cap_cents` | Default autopay limit |
+| `payments.autopay_authorization_text` | Autopay authorization text |
+| `payments.autopay_apply_to_invoice` | Apply autopay to the invoice |

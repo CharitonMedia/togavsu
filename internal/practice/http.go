@@ -45,6 +45,16 @@ type Handler struct {
 	// Staff lists the firm users a matter can name as lead attorney or paralegal, for
 	// the Details card's pickers. nil offers only the matter's current people.
 	Staff func(ctx context.Context) ([]StaffChoice, error)
+	// Source reads dropped files and filed documents for the new contact form.
+	// Nil still accepts pasted text, vCard and email. The core sets it to Doc Tender.
+	Source SourceReader
+}
+
+// SetSource wires document reading for contact capture. Nil leaves paste, vCard and email.
+func (h *Handler) SetSource(s SourceReader) {
+	if h != nil {
+		h.Source = s
+	}
 }
 
 // ModulePanel is one module's items on the matter screen.
@@ -136,6 +146,8 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /practice/matters/{matter_id}/conflict-checks", h.checkPost)
 	mux.HandleFunc("POST /practice/conflict-checks/{conflict_check_id}/decisions", h.decisionPost)
 	mux.HandleFunc("POST /practice/contacts", h.createContactPost)
+	mux.HandleFunc("POST /practice/contacts/capture", h.captureContactPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/from-capture", h.applyCapturePost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}", h.editContactPost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/archive", h.archiveContactPost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/custom-fields", h.contactCustomPost)
@@ -251,6 +263,13 @@ func (h *Handler) renderMatter(w http.ResponseWriter, r *http.Request, data page
 }
 
 func (h *Handler) renderWithScripts(w http.ResponseWriter, r *http.Request, name string, data page, scripts []string) {
+	h.renderFramed(w, r, name, data, scripts, len(scripts) > 0)
+}
+
+// renderFramed draws a practice screen. workInFrame turns off the shell's idle
+// sign-out for a page whose typing happens inside an iframe. A script on the page
+// itself does not.
+func (h *Handler) renderFramed(w http.ResponseWriter, r *http.Request, name string, data page, scripts []string, workInFrame bool) {
 	if h.Templates == nil {
 		http.Error(w, "templates are not loaded", http.StatusInternalServerError)
 		return
@@ -260,7 +279,7 @@ func (h *Handler) renderWithScripts(w http.ResponseWriter, r *http.Request, name
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	frame.Write(w, r, frame.Page{Title: data.Title, Area: "practice", Body: template.HTML(buf.String()), Notice: data.Notice, Error: data.Error, Status: data.Status, Scripts: scripts, WorkInFrame: len(scripts) > 0})
+	frame.Write(w, r, frame.Page{Title: data.Title, Area: "practice", Body: template.HTML(buf.String()), Notice: data.Notice, Error: data.Error, Status: data.Status, Scripts: scripts, WorkInFrame: workInFrame})
 }
 
 func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
@@ -338,21 +357,27 @@ func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "close.html", page{Title: "Close " + row.Number, CSRF: h.csrf(w, r), Matter: view, Warnings: warnings})
 }
 
-func (h *Handler) reopenPost(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
-		return
+func (h *Handler) matterForm(w http.ResponseWriter, r *http.Request) (domain.Principal, domain.ID, bool) {
+	p, ok := h.caller(w, r, false)
+	if !ok {
+		return p, "", false
 	}
 	if err := r.ParseForm(); err != nil {
 		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
-		return
+		return p, "", false
 	}
 	if err := h.checkCSRF(r); err != nil {
 		writeErr(w, err)
+		return p, "", false
+	}
+	return p, domain.ID(r.PathValue("matter_id")), true
+}
+
+func (h *Handler) reopenPost(w http.ResponseWriter, r *http.Request) {
+	p, id, ok := h.matterForm(w, r)
+	if !ok {
 		return
 	}
-	id := domain.ID(r.PathValue("matter_id"))
 	if _, err := h.Svc.ReopenMatter(r.Context(), p, id, r.FormValue("reason")); err != nil {
 		writeErr(w, err)
 		return
@@ -361,20 +386,10 @@ func (h *Handler) reopenPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) markerPost(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
+	p, id, ok := h.matterForm(w, r)
+	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
-		return
-	}
-	if err := h.checkCSRF(r); err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("matter_id"))
 	if _, err := h.Svc.PinMarker(r.Context(), p, id, r.FormValue("label"), domain.ID(r.FormValue("practice_area_id"))); err != nil {
 		writeErr(w, err)
 		return
@@ -383,20 +398,10 @@ func (h *Handler) markerPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) markerRemovePost(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
+	p, id, ok := h.matterForm(w, r)
+	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
-		return
-	}
-	if err := h.checkCSRF(r); err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("matter_id"))
 	if err := h.Svc.RemoveMarker(r.Context(), p, id, r.FormValue("label"), domain.ID(r.FormValue("practice_area_id"))); err != nil {
 		writeErr(w, err)
 		return
@@ -405,21 +410,11 @@ func (h *Handler) markerRemovePost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) closePost(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
+	p, id, ok := h.matterForm(w, r)
+	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
-		return
-	}
-	if err := h.checkCSRF(r); err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("matter_id"))
-	_, _, err = h.Svc.CloseMatter(r.Context(), p, id, CloseInput{
+	_, _, err := h.Svc.CloseMatter(r.Context(), p, id, CloseInput{
 		Reason: r.FormValue("reason"), Acknowledge: r.FormValue("acknowledge") == "1",
 	})
 	if err != nil {
@@ -430,20 +425,10 @@ func (h *Handler) closePost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) customPost(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
+	p, id, ok := h.matterForm(w, r)
+	if !ok {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
-		return
-	}
-	if err := h.checkCSRF(r); err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("matter_id"))
 	view, err := h.Svc.GetMatter(r.Context(), p, id)
 	if err != nil {
 		writeErr(w, err)
@@ -933,14 +918,6 @@ func (h *Handler) widget(w http.ResponseWriter, r *http.Request, load func(domai
 		"target": map[string]any{"path": widget.PagePath, "query": widget.Query},
 		"rows":   widget.Rows,
 	})
-}
-
-func matterItems(rows []MatterView) []map[string]any {
-	out := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, matterItem(row))
-	}
-	return out
 }
 
 func (h *Handler) matterItemsFor(ctx context.Context, p domain.Principal, rows []MatterView) []map[string]any {

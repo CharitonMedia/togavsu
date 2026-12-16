@@ -105,6 +105,7 @@ func planOutcome(w http.ResponseWriter, r *http.Request, portal bool, title, mes
 	_ = planResult.Execute(&buf, view)
 	pg.Body = template.HTML(buf.String())
 	if portal {
+		pg.RestoreNotice = true
 		frame.Bare(w, pg)
 		return
 	}
@@ -668,6 +669,7 @@ func (a *App) renderPlanCard(w http.ResponseWriter, r *http.Request, title strin
 		pg := frame.Page{Title: title, Area: "billing", Body: template.HTML(buf.String())}
 		if view.Portal {
 			w.Header().Set("Cache-Control", "no-store")
+			pg.RestoreNotice = true
 			frame.Bare(w, pg)
 			return
 		}
@@ -691,6 +693,7 @@ func (a *App) renderPlanCard(w http.ResponseWriter, r *http.Request, title strin
 	}
 	pg := frame.Page{Title: title, Area: "billing", Body: template.HTML(buf.String()), Scripts: []string{"/portal/plans/hostedfields.js"}}
 	if view.Portal {
+		pg.RestoreNotice = true
 		frame.Bare(w, pg)
 		return
 	}
@@ -734,11 +737,7 @@ func (a *App) planCardPost(w http.ResponseWriter, r *http.Request, portal bool, 
 	rec := &planRecorder{header: http.Header{}}
 	a.idempotentCharge(rec, r, p, op, raw, func(w http.ResponseWriter) {
 		plan, err := call(r.Context(), p)
-		if err != nil {
-			writePaymentError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, plan)
+		writePaymentResult(w, plan, err)
 	})
 	if rec.code == http.StatusOK {
 		planOutcome(w, r, portal, title, done, nil, links...)
@@ -806,7 +805,7 @@ func (a *App) phonePlanPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.planCardPost(w, r, false, "Enroll by phone", "authorizePaymentPlan/"+string(id), in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r), r.UserAgent())
+		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r))
 	}, "The plan is set up in LawPay. The authorization is recorded as taken by phone.", back)
 }
 
@@ -843,7 +842,7 @@ func (a *App) takeInstallmentPost(w http.ResponseWriter, r *http.Request) {
 	}
 	in := billing.TakeInstallmentInput{OccurrenceID: r.PostForm.Get("occurrence_id"), TokenID: tok.TokenID}
 	a.planCardPost(w, r, false, "Take a past due installment", "takePaymentPlanInstallment/"+string(id), in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.TakeInstallment(ctx, p, id, in, r.UserAgent())
+		return a.Billing.TakeInstallment(ctx, p, id, in)
 	}, "The installment is paid and counts toward the plan.", back)
 }
 
@@ -899,7 +898,7 @@ func (a *App) portalPlanPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	frame.Bare(w, frame.Page{Title: "Your payment plan", Area: "billing", Body: template.HTML(buf.String())})
+	frame.Bare(w, frame.Page{Title: "Your payment plan", Area: "billing", Body: template.HTML(buf.String()), RestoreNotice: true})
 }
 
 func (a *App) portalPlanPost(w http.ResponseWriter, r *http.Request) {
@@ -915,7 +914,7 @@ func (a *App) portalPlanPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.planCardPost(w, r, true, "Your payment plan", "authorizePaymentPlan/"+string(id), in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r), r.UserAgent())
+		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r))
 	}, "Your payment plan is set up. You'll get an email from the firm if an installment doesn't go through.", back, planLink{"/portal", "Back to the portal"})
 }
 
@@ -955,7 +954,7 @@ func (a *App) portalMethodPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.planCardPost(w, r, true, "Change card", "updatePaymentPlanMethod/"+string(id), in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.UpdatePlanMethod(ctx, p, id, in, r.UserAgent())
+		return a.Billing.UpdatePlanMethod(ctx, p, id, in)
 	}, "Your card or bank account is changed. LawPay uses it for the rest of your installments.", back)
 }
 
@@ -1003,9 +1002,9 @@ const planHostedFields = `(function () {
  function show(){var m=method(),b=business();cardSet.disabled=cardSet.hidden=m!=='card';bankSet.disabled=bankSet.hidden=m!=='bank';
   el('bank-person').hidden=b;el('bank-given-name').disabled=el('bank-surname').disabled=b;el('bank-company').hidden=!b;el('bank-business-name').disabled=!b;
   button.disabled=!ready[m]||sent;}
- function loadBank(){if(bank||!api)return;try{bank=api.initializeFields({publicKey:key,fields:[{selector:'#routing-number',input:{type:'routing_number'}},{selector:'#bank-account-number',input:{type:'bank_account_number'}}]},function(state){ready.bank=state.isReady;show();});}catch(err){out.textContent=err.message;}}
+ function loadBank(){if(bank||!api)return;try{bank=api.initializeFields({publicKey:key,fields:[{selector:'#routing-number',input:{type:'routing_number'}},{selector:'#bank-account-number',input:{type:'bank_account_number'}}]},function(state){ready.bank=state.isReady;retoken();show();});}catch(err){out.textContent=err.message;}}
  var script=document.createElement('script');script.src=form.getAttribute('data-hosted-fields');
- script.onload=function(){try{api=window.AffiniPay.HostedFields;card=api.initializeFields({publicKey:key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){ready.card=state.isReady;show();});if(method()==='bank')loadBank();}catch(err){out.textContent=err.message;}};
+ script.onload=function(){try{api=window.AffiniPay.HostedFields;card=api.initializeFields({publicKey:key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){ready.card=state.isReady;retoken();show();});if(method()==='bank')loadBank();}catch(err){out.textContent=err.message;}};
  script.onerror=function(){out.textContent='Card and bank account entry could not load. Reload the page and try again.';};document.head.appendChild(script);
  Array.prototype.forEach.call(form.querySelectorAll('input[name=pay_with]'),function(r){r.addEventListener('change',function(){out.textContent='';if(method()==='bank')loadBank();show();});});
  el('bank-holder').addEventListener('change',show);show();
@@ -1015,7 +1014,16 @@ const planHostedFields = `(function () {
   try{var extra={name:value('billing-name'),email:value('billing-email'),address1:value('billing-address'),postal_code:value('billing-postal'),exp_month:value('exp-month'),exp_year:value('exp-year')};
    if(m==='bank'){extra={account_holder_type:business()?'business':'individual',account_type:value('bank-account-type')};if(business()){extra.name=value('bank-business-name');}else{extra.given_name=value('bank-given-name');extra.surname=value('bank-surname');}}
    var token=await fields.getPaymentToken(extra);
-   form.elements.token_id.value=token.id;form.submit();
+   form.elements.token_id.value=token.id;
+   // requestSubmit, so the restore check sees the post; with the token set, this listener lets it go.
+   // If the restore check keeps the page, the payer can press again: the same token and
+   // idempotency key go with the retry, and the check guards a press while a save is out.
+   if(form.requestSubmit){form.requestSubmit();sent=false;show();}else{form.submit();}
   }catch(err){sent=false;show();out.textContent=err.message;}
  });
+ // A changed field needs a new token, so the next press tokenizes what was typed. The card
+ // and bank numbers change inside LawPay's frames, which report each change through the
+ // Hosted Fields state callback.
+ function retoken(e){if(!e||e.target!==form.elements.token_id)form.elements.token_id.value='';}
+ form.addEventListener('input',retoken);form.addEventListener('change',retoken);
 })();`

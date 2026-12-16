@@ -492,6 +492,9 @@ func fixedSite(path, fn string) bool {
 		case "ApplyReference", "ApplySynthetic", "insertSynthetic", "sid", "bit":
 			return true
 		}
+	case strings.HasSuffix(slash, "internal/modules/uninstall_prepare.go"):
+		// Fixed lifecycle safety limits in docs/platform/backup-format.md.
+		return fn == "moduleDrainTimeout" || fn == "moduleRecoveryTimeout"
 	case strings.HasSuffix(slash, "internal/modules/events.go"):
 		// Decimal wire encoding and the module specs' fixed five-minute verification
 		// ceiling are protocol rules, never firm tunables. Other functions stay checked.
@@ -551,13 +554,39 @@ func fixedSite(path, fn string) bool {
 		// the row lock uses 0/1 for persistent completion and two required settings.
 		return fn == "newSetupCode" || fn == "matchesSetupCode" || fn == "lockSetupCode" || fn == "setupWithCode"
 	case strings.HasSuffix(slash, "internal/core/backups.go"):
-		// Private passphrase file mode, range offsets, positive page size and
-		// retention, TCP port bounds, and the constant-time comparison result.
+		// Private file modes for the passphrase and uploaded archives, a page size of at
+		// least one, a positive retention, the TCP port range, the length of an upload
+		// token, subtle.ConstantTimeCompare's 1 for equal and the 300-character cap on a
+		// restore's reason, and the minute a form upload's mark allows for the gap
+		// between writing it and arming the countdown. None is a firm setting; the
+		// firm's backup tunables are backups.* settings the supervisor reads, and a
+		// restore's warning range is backups.restore_warning_minutes' own.
 		switch fn {
-		case "syncPassphrase", "page", "download", "apply", "createRestore", "supervisor":
+		case "syncPassphrase", "page", "download", "apply", "upload", "createRestore", "makeRestore", "restoreRequest", "supervisor", "formUploadDeadline":
 			return true
 		}
 		return false
+	case strings.HasSuffix(slash, "internal/core/restoresched.go"):
+		// How the restore notice reads around the countdown: called off for ten minutes,
+		// finished for a day, the supervisor read once a minute (its newest restore, and
+		// the running one by its id), the bound on a start that runs outside any request,
+		// a backup id's 16-character time prefix, the audit entity's 32-character token
+		// prefix, whole-second rounding, the warning's minutes as a duration and a
+		// countdown given back with no time left starting at once, and the bound on the
+		// audit row for a restore that did not start and on asking what an unsure start
+		// did. The countdown itself
+		// is backups.restore_warning_minutes.
+		switch fn {
+		case "restoreStartTimeout", "calledOffFor", "finishedFor", "noticeCacheFor", "entity", "backupMadeAt",
+			"secondsLeft", "fire", "didNotStart", "newest", "track", "confirm", "arm", "resume":
+			return true
+		}
+		return false
+	case strings.HasSuffix(slash, "internal/core/restoreidem.go"):
+		// Private modes for the file that keeps the restore Idempotency-Key answers and
+		// its folder and lock, and one keyed request at a time. How long an answer is
+		// kept is api.idempotency_retention_hours.
+		return fn == "saveChecked" || fn == "writeDurable" || fn == "lockFile" || fn == "runSlot"
 	case strings.HasSuffix(slash, "internal/core/backup_upload.go"):
 		// Private files and the byte counts and zero offset in Content-Range.
 		switch fn {
@@ -804,6 +833,28 @@ func fixedSite(path, fn string) bool {
 		// AES-256 needs a 32-byte key, and a non-positive idle time is refused. Fixed
 		// rules of the cipher and of the setting's meaning, not firm limits.
 		return fn == "newUploadKey" || fn == "uploadLife"
+	case strings.HasSuffix(slash, "internal/trust/ledger.go"):
+		// A check claimed by another run deletes no row, and the newest entry is one
+		// entry. Not firm limits.
+		return fn == "flagRebuilt"
+	case strings.HasSuffix(slash, "internal/core/carryovers.go"):
+		// The request key cap is the API contract's maxItems, the audit value names up to
+		// a fixed number of keys before it counts the rest, and counts never go below
+		// zero. Not firm limits.
+		switch fn {
+		case "carryKeys", "carryAudit", "shownCarry", "carryJobShown":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/core/backups_admin.go"):
+		// One list or many: English singular and plural. Not a firm limit.
+		return fn == "carryUnopenedLine"
+	case strings.HasSuffix(slash, "internal/dashboard/backups_tab.go"):
+		// Singular and plural of record labels, and the letters a plural looks at. Not
+		// firm limits.
+		switch fn {
+		case "carrySummary", "CarryCount", "carryPlural":
+			return true
+		}
 	case strings.HasSuffix(slash, "internal/trust/create_notification.go"):
 		// Exactly-one recipient rule; title max is domain.NotificationTitleMaxChars.
 		return fn == "CreateNotification"
@@ -874,6 +925,23 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/calendar/ical.go"):
 		// RFC 5545 folds content lines at 75 octets. A protocol width, not a firm setting.
 		return fn == "foldWidth"
+	case strings.Contains(slash, "internal/courtcal/"):
+		// Date grammar, excerpt widths, SQL 0/1 flags, and the one-hour hold when an
+		// order states no end. The worker's lease, retry, and attempt limits are
+		// courtcal.* settings, so those functions stay checked.
+		switch fn {
+		case "RunOnce", "Run", "publicationStopped", "jobTiming":
+			return false
+		default:
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/core/court_calendar.go"):
+		// Notification flags are stored as 0/1, the rules skip a zero offset, and the
+		// text read stops at the same byte cap file processing uses.
+		switch fn {
+		case "enqueueCourtNotice", "courtWants", "courtRules", "courtIntSetting":
+			return true
+		}
 	case strings.Contains(slash, "/pkg/modulekit/forms/"):
 		// CORE-33 forms kit: comparison ranks, AES key width, parse indexes; answers stay in the module.
 		switch fn {

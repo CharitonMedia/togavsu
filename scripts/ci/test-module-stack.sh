@@ -10,6 +10,14 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 cd "$root"
 docker=${DOCKER:-docker}
+reservation=
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+  . "$root/scripts/ci/local-docker-socket.sh"
+  selected_socket=$(local_docker_socket "$docker")
+  reservation=$(reserve_matter_clock "$docker")
+  trap '"$docker" rm "$reservation" >/dev/null || true' EXIT
+  verify_mounted_docker_socket "$docker" "$selected_socket"
+fi
 project=${TOGAVSU_MODSTACK_PROJECT:-togavsu-modstack}
 # The default host ports (29443, and 29080 for HTTP) sit below Linux's ephemeral range
 # (32768-60999). A port in that range can be held by any outbound socket; 38080 once
@@ -28,8 +36,22 @@ services:
       - "127.0.0.1:$((port - 363)):80"
       - "127.0.0.1:$port:443"
 YAML
+if [ -n "$reservation" ]; then
+  cat >> "$work/override.yaml" <<YAML
+  supervisor:
+    volumes:
+      - type: bind
+        source: $(python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$selected_socket")
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+YAML
+fi
 # TOGAVSU_CORE_IMAGE runs a core image built under another tag (default togavsu-core:local).
-if [ -n "${TOGAVSU_CORE_IMAGE:-}" ]; then
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RECEIPT:-}" ]; then
+  . "$root/scripts/ci/tagged-core-compose.sh"
+  tagged_core_compose_services "$docker" >> "$work/override.yaml"
+elif [ -n "${TOGAVSU_CORE_IMAGE:-}" ]; then
   cat >> "$work/override.yaml" <<YAML
   core:
     image: $TOGAVSU_CORE_IMAGE
@@ -49,9 +71,14 @@ cleanup() {
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   "$docker" rm -f "$reg" >/dev/null 2>&1 || true
   rm -rf "$work"
+  if [ -n "$reservation" ]; then
+    "$docker" rm "$reservation" >/dev/null || true
+  fi
   exit "$status"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 "$docker" run -d --name "$reg" -p "127.0.0.1:$regport:5000" registry:2 >/dev/null
 "$docker" build -q -f examples/matter-clock/Dockerfile -t "$repo:stack" . >/dev/null
@@ -73,6 +100,9 @@ until curl -skf "$base/api/v1/health" >/dev/null; do
   i=$((i + 1)); [ "$i" -lt 90 ] || { echo "core did not answer $base" >&2; exit 1; }; sleep 1
 done
 core=$(compose ps -q core)
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RECEIPT:-}" ]; then
+  verify_tagged_core_container "$docker" "$core"
+fi
 started=$("$docker" inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$core")
 compose exec -T core /usr/local/bin/core setup-code | python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
 python3 -m tests.e2e.module_stack "$base" "$work/state.json" "$work/matter-clock.signed.json" "$work/key.pem" &

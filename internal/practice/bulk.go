@@ -16,7 +16,7 @@ import (
 // handler, so it gets the same access, wall, validation, audit and event rules, inside
 // one practice unit of work: the first failing item discards every earlier item.
 func (h *Handler) bulkRoutes(mux *http.ServeMux) {
-	for path, one := range map[string]http.HandlerFunc{
+	for path, one := range map[string]apiHandler{
 		"/api/v1/contacts":          h.createContactJSON,
 		"/api/v1/contact-phones":    h.createPhoneJSON,
 		"/api/v1/contact-emails":    h.createEmailJSON,
@@ -28,7 +28,7 @@ func (h *Handler) bulkRoutes(mux *http.ServeMux) {
 		"/api/v1/notes":             h.createNoteJSON,
 		"/api/v1/conflict-records":  h.createConflictJSON,
 	} {
-		mux.HandleFunc("POST "+path+":bulk", h.bulk(one))
+		mux.HandleFunc("POST "+path+":bulk", h.bulk(h.writeAPI(one)))
 	}
 }
 

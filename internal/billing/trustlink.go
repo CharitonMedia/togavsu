@@ -75,7 +75,8 @@ func (l *TrustLink) Post(ctx context.Context, p domain.Principal, in TrustPostin
 	}
 	joined := l.joined(ctx)
 	res, err := l.Svc.Post(ctx, p, trust.PostInput{TrustAccountID: in.AccountID, ClientID: in.ClientID, MatterID: in.MatterID,
-		EntryType: in.EntryType, AmountCents: int64(in.AmountCents), Method: in.Method, Description: desc, CheckNumber: in.CheckNumber}, "")
+		EntryType: in.EntryType, AmountCents: int64(in.AmountCents), Method: in.Method, Description: desc, CheckNumber: in.CheckNumber,
+		SetAside: in.SetAside}, "")
 	if err != nil {
 		return TrustPosted{}, err
 	}
@@ -137,6 +138,9 @@ func (l *TrustLink) SatisfyReplenishment(ctx context.Context, p domain.Principal
 	ev := trust.PostResult{Events: []trust.Event{{Name: "trust.replenishment_satisfied", RecordID: r.ID, MatterID: r.MatterID}}}
 	return TrustPosted{EntryID: r.ID, Result: r, Pending: joined, Effects: ev}, nil
 }
+
+// Lock takes trust's write lock in billing's transaction.
+func (l *TrustLink) Lock(ctx context.Context) error { return l.Svc.Lock(ctx) }
 
 // Reversal finds the ledger entry that reverses entry on the matter, reading the matter's
 // ledger as the system.

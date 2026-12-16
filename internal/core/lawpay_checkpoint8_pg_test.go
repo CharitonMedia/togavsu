@@ -21,7 +21,7 @@ func TestCheckpoint8ClientAndStaffPaymentErrorLogging(t *testing.T) {
 	payer := pmsClient(t, f, contact, "errors@example.test")
 	for _, c := range []*client{payer, f.staff, f.atty, f.admin} {
 		for _, code := range []string{"PAY-101", "PAY-104", "PAY-105", "PAY-INIT"} {
-			c.must(204, "POST", "/api/v1/portal/pay/client-error", map[string]any{"matter_id": matter, "error_code": code, "error_message": "synthetic browser failure", "page_url": "/billing/take-payment"})
+			c.must(204, "POST", "/api/v1/portal/pay/client-error", map[string]any{"matter_id": matter, "error_code": code})
 		}
 	}
 	if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log' AND body::jsonb->>'matter_id'=$1`, matter) != 16 {
@@ -81,7 +81,7 @@ func TestCheckpoint8ApprovedChargeSurvivesCancellation(t *testing.T) {
 				var err error
 				if path == "portal" {
 					amount := domain.Cents(100)
-					result, err = f.app.Billing.PortalPay(ctx, cp, billing.PayInput{TokenID: fake.CardToken, SessionToken: token, AmountCents: &amount}, "synthetic")
+					result, err = f.app.Billing.PortalPay(ctx, cp, billing.PayInput{TokenID: fake.CardToken, SessionToken: token, AmountCents: &amount})
 				} else {
 					var tx adapters.Transaction
 					tx, err = f.app.Billing.CreateOperatingCharge(ctx, p, fake.CardToken, "standard_consultation")

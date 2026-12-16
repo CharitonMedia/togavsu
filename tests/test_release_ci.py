@@ -1,0 +1,909 @@
+"""Exercise the release acceptance workflow and signed-release verifier.
+
+The verifier runs in a temporary git repository with synthetic registry and release assets.
+"""
+
+import os
+from pathlib import Path
+import base64
+import hashlib
+import io
+import json
+import tarfile
+import zipfile
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ACCEPTANCE = os.path.join(ROOT, ".github", "workflows", "release-acceptance.yml")
+PRODUCT = os.path.join(ROOT, ".github", "workflows", "product-ci.yml")
+RELEASE = os.path.join(ROOT, ".github", "workflows", "release.yml")
+GIT = ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+       "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+
+def _load(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+class ReleaseAcceptanceWorkflow(unittest.TestCase):
+    # The QA image has no YAML parser.
+
+    def setUp(self):
+        self.workflow = _load(ACCEPTANCE)
+        self.job = self.workflow.splitlines()
+
+    def test_certification_runs_only_after_product_ci_or_manual_tag_selection(self):
+        triggers = self.workflow.split("on:\n", 1)[1].split("permissions:", 1)[0]
+        self.assertEqual([line.strip() for line in triggers.splitlines() if re.match(r"^  \S", line)],
+                         ["workflow_run:", "workflow_dispatch:"])
+        self.assertIn("    workflows: [Product CI]", triggers)
+        self.assertIn("    types: [completed]", triggers)
+        self.assertIn("      release_tag:\n        description: Release tag to verify\n        required: true", triggers)
+        self.assertNotIn("  full-acceptance:", _load(PRODUCT))
+
+    def test_certification_checks_out_and_verifies_the_same_tag(self):
+        job = self.job
+        self.assertIn("    name: Full acceptance", job)
+        full = job.index("  full-acceptance:")
+        checkout = job.index("      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262", full)
+        self.assertIn("          ref: ${{ needs.eligible-tag.outputs.revision }}", job[checkout:checkout + 8])
+        self.assertIn("          fetch-depth: 0", job[checkout:checkout + 8])
+        self.assertIn("          fetch-tags: true", job[checkout:checkout + 8])
+        install = job.index("      - name: Install cosign")
+        run = job.index("      - name: Full acceptance (all 52 criteria and every release gate)")
+        self.assertLess(checkout, install)
+        self.assertLess(install, run)
+        self.assertIn("          sudo apt-get install -y postgresql-client-17 jq gh", job[checkout:install])
+        self.assertIn('          echo "$COSIGN_SHA256_AMD64  $RUNNER_TEMP/cosign" | sha256sum -c -', job[install:run])
+        step = job[run:job.index("          sh scripts/ci/run-tagged-acceptance.sh", run) + 1]
+        self.assertIn("          COSIGN_BIN: ${{ runner.temp }}/cosign", step)
+        self.assertIn("          GH_TOKEN: ${{ github.token }}", step)
+        self.assertIn("          TOGAVSU_RELEASE_TAG: ${{ inputs.release_tag || github.event.workflow_run.head_branch }}", step)
+        self.assertIn("          unset TOGAVSU_ACCEPTANCE_IDS", step)
+        self.assertNotIn("continue-on-error", "\n".join(step))
+
+    def test_tag_push_rejects_a_checkout_at_a_replacement_commit(self):
+        start = self.job.index("      - name: Validate the selected release tag")
+        end = self.job.index("  full-acceptance:")
+        step = self.job[start:end]
+        self.assertIn("          PUSH_SHA: ${{ github.event.workflow_run.head_sha || '' }}", step)
+        body = "\n".join(line[10:] for line in step[step.index("        run: |") + 1:])
+        with tempfile.TemporaryDirectory() as checkout:
+            subprocess.run(GIT + ["init", "-q"], cwd=checkout, check=True)
+            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "pushed"], cwd=checkout, check=True)
+            pushed = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=checkout, text=True).strip()
+            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "replacement"], cwd=checkout, check=True)
+            subprocess.run(GIT + ["tag", "v1.0.0"], cwd=checkout, check=True)
+            proc = subprocess.run(["bash", "-ec", body], cwd=checkout,
+                                  env=dict(os.environ, PUSH_SHA=pushed, RELEASE_TAG="v1.0.0"),
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("does not match the commit tested by Product CI", proc.stdout)
+
+    def test_trusted_main_validates_tags_before_the_self_hosted_job(self):
+        full = self.job.index("  full-acceptance:")
+        self.assertIn("    runs-on: ubuntu-latest", self.job[:full])
+        self.assertIn("      github.ref == 'refs/heads/main' &&", self.job[:full])
+        self.assertIn("        (github.event.workflow_run.event == 'push' &&", self.job[:full])
+        self.assertIn("          ref: refs/heads/main", self.job[:full])
+        self.assertIn('          python3 scripts/release/integrated_release.py "$revision"', self.job[:full])
+        self.assertIn('          git cat-file -e "$revision:scripts/ci/run-tagged-acceptance.sh"', self.job[:full])
+        self.assertIn("    needs: eligible-tag", self.job[full:])
+        self.assertIn("      - name: Prepared transactions on in Postgres", self.job[full:])
+
+    def test_cosign_pin_matches_the_release_workflow(self):
+        release = _load(RELEASE)
+        for name in ("COSIGN_VERSION", "COSIGN_SHA256_AMD64"):
+            pinned = re.search(r"^  %s: (\S+)$" % name, release, re.M).group(1)
+            self.assertIn("          %s: %s" % (name, pinned), self.job)
+
+    def test_only_read_access_and_no_secrets(self):
+        self.assertRegex(self.workflow, r"(?m)^permissions:\n  contents: read\n(?=[^ \t])")
+        self.assertNotIn("secrets.", self.workflow)
+
+
+def _exe(path, body):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("#!/bin/sh\n" + body)
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+
+
+class SupervisorAcceptanceEngine(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.docker = self.directory / "docker"
+        self.env = dict(os.environ, DOCKER=str(self.docker), TOGAVSU_RELEASE_ACCEPTANCE="1",
+                        PATH=f"{self.directory}:{os.environ['PATH']}")
+        self.env.pop("DOCKER_CONTEXT", None)
+        self.env.pop("DOCKER_HOST", None)
+
+    def run_script(self, script):
+        return subprocess.run(["sh", f"scripts/ci/{script}"], cwd=ROOT, env=self.env,
+                              capture_output=True, text=True)
+
+    def test_mounts_the_context_socket_instead_of_the_host_override(self):
+        selected = self.directory / "desktop.sock"
+        listener = self.enterContext(socket.socket(socket.AF_UNIX))
+        listener.bind(str(selected))
+        self.env.update(DOCKER_CONTEXT="desktop-linux", DOCKER_HOST="tcp://elsewhere:2376",
+                        SELECTED_SOCKET=str(selected))
+        _exe(self.docker, """case "$1" in
+  context) test "$5" = desktop-linux && printf 'unix://%s\\n' "$SELECTED_SOCKET";;
+  info) printf 'desktop-engine\\n';;
+  build) :;;
+  run) shift; printf '%s\\n' "$@";;
+  *) exit 2;;
+esac
+""")
+        proc = self.run_script("test-supervisor-container.sh")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        args = proc.stdout.splitlines()
+        self.assertIn(f"type=bind,source={selected},target=/var/run/docker.sock", args)
+        self.assertIn("DOCKER_HOST=unix:///var/run/docker.sock", args)
+        self.assertIn("TOGAVSU_TEST_DOCKER_ID=desktop-engine", args)
+
+    def test_rejects_a_nonlocal_socket_before_building(self):
+        self.env["DOCKER_HOST"] = "tcp://elsewhere:2376"
+        _exe(self.docker, 'echo "unexpected Docker invocation" >&2; exit 2\n')
+        proc = self.run_script("test-supervisor-container.sh")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("requires a reachable local Docker Unix socket", proc.stderr)
+        self.assertNotIn("unexpected Docker invocation", proc.stderr)
+
+    def test_rejects_a_different_engine_inside_the_container(self):
+        self.env["TOGAVSU_TEST_DOCKER_ID"] = "desktop-engine"
+        _exe(self.docker, 'test "$1" = info && printf "another-engine\\n"\n')
+        proc = self.run_script("test-supervisor.sh")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("using a different Docker engine", proc.stderr)
+
+    def test_both_module_checks_refuse_existing_matter_clock_before_mutating_docker(self):
+        selected = self.directory / "desktop.sock"
+        listener = self.enterContext(socket.socket(socket.AF_UNIX))
+        listener.bind(str(selected))
+        self.env["DOCKER_HOST"] = f"unix://{selected}"
+        _exe(self.docker, """if [ "$*" = 'ps -aq --filter label=togavsu.module=matter-clock' ]; then
+  printf 'existing-container\\n'
+else
+  echo "unexpected Docker invocation" >&2
+  exit 2
+fi
+""")
+        for script in ("test-module-container.sh", "test-module-stack.sh"):
+            with self.subTest(script=script):
+                proc = self.run_script(script)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("engine without an existing Matter Clock container", proc.stderr)
+                self.assertNotIn("unexpected Docker invocation", proc.stderr)
+
+    def test_both_module_checks_require_the_same_engine_reservation(self):
+        selected = self.directory / "desktop.sock"
+        listener = self.enterContext(socket.socket(socket.AF_UNIX))
+        listener.bind(str(selected))
+        self.env["DOCKER_HOST"] = f"unix://{selected}"
+        _exe(self.docker, """case "$*" in
+  'ps -aq --filter label=togavsu.module=matter-clock') exit 0;;
+  'container inspect togavsu-mod-matter-clock') exit 1;;
+  'create --name togavsu-release-matter-clock-lock --network none busybox:1.36 true')
+    echo "container name already in use" >&2; exit 1;;
+  *) echo "unexpected Docker invocation" >&2; exit 2;;
+esac
+""")
+        for script in ("test-module-container.sh", "test-module-stack.sh"):
+            with self.subTest(script=script):
+                proc = self.run_script(script)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("Could not reserve the Docker engine", proc.stderr)
+                self.assertNotIn("unexpected Docker invocation", proc.stderr)
+
+    def test_module_stack_checks_the_mounted_socket_before_starting_compose(self):
+        selected = self.directory / "desktop.sock"
+        listener = self.enterContext(socket.socket(socket.AF_UNIX))
+        listener.bind(str(selected))
+        self.env["DOCKER_HOST"] = f"unix://{selected}"
+        self.env["SELECTED_SOCKET"] = str(selected)
+        _exe(self.docker, """case "$*" in
+  'ps -aq --filter label=togavsu.module=matter-clock') exit 0;;
+  'container inspect togavsu-mod-matter-clock') exit 1;;
+  'create --name togavsu-release-matter-clock-lock --network none busybox:1.36 true') echo fixture-id;;
+  'info --format {{.ID}}') echo selected-engine;;
+  *"source=$SELECTED_SOCKET,target=/var/run/docker.sock,readonly"*) echo other-engine;;
+  'rm fixture-id') echo released-reservation >&2;;
+  *) echo "unexpected Docker invocation" >&2; exit 2;;
+esac
+""")
+        proc = self.run_script("test-module-stack.sh")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("The mounted Docker socket does not reach the selected engine", proc.stderr)
+        self.assertIn("released-reservation", proc.stderr)
+        self.assertNotIn("unexpected Docker invocation", proc.stderr)
+
+
+class TaggedAcceptanceTools(unittest.TestCase):
+    def test_tagged_compose_uses_the_verified_core_image_and_refuses_a_different_running_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            docker = Path(directory, "docker")
+            _exe(docker, 'case "$1" in image) echo sha256:tagged;; inspect) echo sha256:other;; esac\n')
+            env = dict(os.environ, TOGAVSU_EDITOR_BASE_IMAGE="togavsu-core:acceptance-test",
+                       TOGAVSU_EDITOR_BASE_IMAGE_ID="sha256:tagged")
+            proc = subprocess.run(
+                ["sh", "-ec", '. scripts/ci/tagged-core-compose.sh; tagged_core_compose_services "$1"; '
+                 'verify_tagged_core_container "$1" running-core', "tagged-core-test", str(docker)],
+                cwd=ROOT, env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(proc.stdout.count("image: togavsu-core:acceptance-test"), 2)
+            self.assertEqual(proc.stdout.count("build: !reset null"), 2)
+            self.assertEqual(proc.stdout.count("pull_policy: never"), 2)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("running Compose core does not match", proc.stderr)
+
+    def test_certification_runs_privileged_supervisor_tests_in_the_test_container(self):
+        checks = json.loads(Path(ROOT, "docs/release/acceptance-evidence.json").read_text())["checks"]
+        self.assertEqual(checks["supervisor-suite"]["command"], "sh scripts/ci/test-supervisor-container.sh")
+        self.assertIn("docker", checks["supervisor-suite"]["needs"])
+        self.assertEqual(checks["core-suite"]["command"], "sh scripts/ci/test-core.sh release")
+
+    def test_extracts_fresh_tools_from_tagged_image_id_and_preserves_suite_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = root / "checkout"
+            (checkout / "scripts/ci").mkdir(parents=True)
+            (checkout / "deploy").mkdir()
+            (checkout / "deploy/core.Dockerfile").write_text("tagged sources\n")
+            (checkout / ".gitignore").write_text(".env\nignored-model\n")
+            (checkout / "scripts/ci/full-acceptance.sh").write_text(
+                'set -eu\n'
+                'test -z "${TOGAVSU_ROOT+x}"\n'
+                'test "$TOGAVSU_REQUIRE_WORDCRAFT_CLI" = 1\n'
+                'test "$TOGAVSU_WORDCRAFT_CLI" = "$TOGAVSU_CORE_TOOLS/wordcraft-cli"\n'
+                'test "$TOGAVSU_EDITOR_DIST" = "$TOGAVSU_CORE_TOOLS/editor"\n'
+                'test "$(cat "$TOGAVSU_WORDCRAFT_CLI")" = tagged-cli\n'
+                'test "$(cat "$TOGAVSU_EDITOR_DIST/index.html")" = tagged-editor\n'
+                'test "$DOCKER_DEFAULT_PLATFORM" = linux/amd64\n'
+                'test ! -e .env && test ! -e ignored-model\n'
+                'case "$TOGAVSU_BACKUP_CORE_IMAGE" in togavsu-core:acceptance-*) ;; *) exit 8;; esac\n'
+                'test -z "${TOGAVSU_CORE_IMAGE+x}"\n'
+                'test "$TOGAVSU_BACKUP_CORE_IMAGE_ID" = sha256:tagged-image\n'
+                'test "$TOGAVSU_EDITOR_BASE_IMAGE" = "$TOGAVSU_BACKUP_CORE_IMAGE"\n'
+                'test "$TOGAVSU_EDITOR_BASE_IMAGE_ID" = "$TOGAVSU_BACKUP_CORE_IMAGE_ID"\n'
+                'printf "%s\\n" "$TOGAVSU_BACKUP_CORE_IMAGE" >> "$TOGAVSU_FAKE_LOG"\n'
+                'test "$(sed -n 1p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = v1.0.0\n'
+                'test "$(sed -n 2p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = "$(git rev-parse HEAD)"\n'
+                'test "$(sed -n 3p "$TOGAVSU_TAGGED_IMAGE_RECEIPT")" = sha256:tagged-image\n'
+                'exit 7\n'
+            )
+            subprocess.run(GIT + ["init", "-q"], cwd=checkout, check=True)
+            subprocess.run(GIT + ["add", "."], cwd=checkout, check=True)
+            subprocess.run(GIT + ["commit", "-qm", "tagged source"], cwd=checkout, check=True)
+            subprocess.run(GIT + ["tag", "v1.0.0-alpha.1"], cwd=checkout, check=True)
+            helper = "scripts/ci/run-tagged-acceptance.sh"
+            shutil.copy(Path(ROOT, helper), checkout / helper)
+            subprocess.run(GIT + ["add", helper], cwd=checkout, check=True)
+            subprocess.run(GIT + ["commit", "-qm", "certification tooling"], cwd=checkout, check=True)
+            subprocess.run(GIT + ["tag", "v1.0.0"], cwd=checkout, check=True)
+            (checkout / ".env").write_text("TOGAVSU_TLS=unexpected\n")
+            (checkout / "ignored-model").write_text("must not reach the tagged suite")
+            revision = subprocess.check_output(GIT + ["rev-parse", "HEAD"], cwd=checkout, text=True).strip()
+            fake = root / "docker"
+            fake.write_text(r"""#!/usr/bin/env python3
+import io
+from pathlib import Path
+import os
+import sys
+import tarfile
+
+command, *args = sys.argv[1:]
+assert os.environ["DOCKER_DEFAULT_PLATFORM"] == "linux/amd64"
+with Path(os.environ["TOGAVSU_FAKE_LOG"]).open("a") as log:
+    print(command, *args, file=log)
+if command == "build":
+    assert args[-1] == "-"
+    with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read())) as source:
+        assert source.extractfile("deploy/core.Dockerfile").read() == b"tagged sources\n"
+    Path(args[args.index("--iidfile") + 1]).write_text("sha256:tagged-image")
+elif command == "create":
+    assert args == ["sha256:tagged-image"]
+    print("test-container")
+elif command == "cp":
+    target = Path(args[-1])
+    if args[0].endswith("/wordcraft-cli"):
+        target.write_text("tagged-cli")
+        target.chmod(0o755)
+    else:
+        target.mkdir()
+        (target / "index.html").write_text("tagged-editor")
+elif command != "rm":
+    sys.exit(1)
+""", encoding="utf-8")
+            fake.chmod(0o755)
+            log = root / "docker.log"
+            command = ["sh", os.path.join(ROOT, "scripts/ci/run-tagged-acceptance.sh")]
+            env = dict(os.environ, DOCKER=str(fake), TOGAVSU_FAKE_LOG=str(log), TOGAVSU_RELEASE_TAG="v1.0.0",
+                       TOGAVSU_ROOT="inherited", TOGAVSU_CORE_TOOLS="inherited", TOGAVSU_EDITOR_DIST="inherited",
+                       TOGAVSU_WORDCRAFT_CLI="inherited", TOGAVSU_REQUIRE_WORDCRAFT_CLI="0",
+                       DOCKER_DEFAULT_PLATFORM="linux/arm64", TOGAVSU_CORE_IMAGE="togavsu-core:stale")
+            result = subprocess.run(command, cwd=checkout, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+            self.assertIn(f"org.opencontainers.image.revision={revision}", log.read_text())
+            self.assertIn("create sha256:tagged-image", log.read_text())
+            backup_tag = next(line for line in log.read_text().splitlines() if line.startswith("togavsu-core:acceptance-"))
+            self.assertIn(f"-t {backup_tag}", log.read_text())
+            self.assertNotIn("-t togavsu-core:local", log.read_text())
+            self.assertIn(f"image rm {backup_tag.replace('togavsu-core:', 'togavsu-core-test:')} {backup_tag}", log.read_text())
+            self.assertNotIn("togavsu-core:stale", log.read_text())
+
+            subprocess.run(GIT + ["commit", "--allow-empty", "-qm", "different revision"], cwd=checkout, check=True)
+            prior_log = log.read_text()
+            result = subprocess.run(command, cwd=checkout, env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires a clean checkout", result.stderr)
+            self.assertEqual(log.read_text(), prior_log)
+
+            subprocess.run(GIT + ["checkout", "--detach", "v1.0.0"], cwd=checkout, check=True, capture_output=True)
+            git_dir = root / "fake-git-bin"
+            git_dir.mkdir()
+            _exe(git_dir / "git", 'if [ "$1" = status ]; then exit 128; fi\nexec "$REAL_GIT" "$@"\n')
+            result = subprocess.run(command, cwd=checkout, capture_output=True, text=True,
+                                    env=dict(env, PATH=f"{git_dir}:{os.environ['PATH']}", REAL_GIT=shutil.which("git")))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Cannot establish a clean checkout", result.stderr)
+            self.assertEqual(log.read_text(), prior_log)
+
+            old_tag = "v1.0.0-alpha.1"
+            subprocess.run(GIT + ["checkout", "--detach", old_tag], cwd=checkout, check=True, capture_output=True)
+            result = subprocess.run(command, cwd=checkout, env=dict(env, TOGAVSU_RELEASE_TAG=old_tag),
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("contains the certification tooling", result.stderr)
+            self.assertEqual(log.read_text(), prior_log)
+
+
+class TaggedEditorImage(unittest.TestCase):
+    def test_editor_container_uses_the_validated_tagged_source_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory, "docker")
+            log = Path(directory, "docker.log")
+            _exe(str(fake), 'echo "$@" >> "$TEST_DOCKER_LOG"\n'
+                 'if [ "$1" = image ]; then echo "$TEST_IMAGE_ID"; fi\n')
+            script = str(Path(ROOT, "scripts/release/build-editor-test-image.sh"))
+            env = dict(os.environ, DOCKER=str(fake), TEST_DOCKER_LOG=str(log), TEST_IMAGE_ID="sha256:archive",
+                       TOGAVSU_EDITOR_BASE_IMAGE="togavsu-core:acceptance-exact",
+                       TOGAVSU_EDITOR_BASE_IMAGE_ID="sha256:archive")
+            proc = subprocess.run(["sh", script], env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(proc.stdout.strip(), "togavsu-core-test:acceptance-exact")
+            self.assertIn("--build-arg CORE_IMAGE=togavsu-core:acceptance-exact", log.read_text())
+            log.unlink()
+            changed = subprocess.run(["sh", script], env=dict(env, TEST_IMAGE_ID="sha256:replacement"),
+                                     capture_output=True, text=True)
+            self.assertEqual(changed.returncode, 1)
+            self.assertIn("does not match the tagged acceptance build", changed.stderr)
+            self.assertNotIn("build -q", log.read_text())
+
+
+class TaggedBackupImage(unittest.TestCase):
+    def test_backup_refuses_a_replaced_image_before_creating_the_compose_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory, "docker")
+            _exe(str(fake), 'test "$1 $2" = "image inspect" || exit 99\necho sha256:different-image\n')
+            proc = subprocess.run(
+                ["sh", str(Path(ROOT, "scripts/ci/test-backup-e2e.sh"))],
+                env=dict(os.environ, DOCKER=str(fake), TOGAVSU_BACKUP_CORE_IMAGE="togavsu-core:acceptance-synthetic",
+                         TOGAVSU_BACKUP_CORE_IMAGE_ID="sha256:tagged-image"), capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("does not match the tagged acceptance build", proc.stderr)
+
+
+    def test_backup_never_builds_a_replacement_or_accepts_a_different_running_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory, "docker")
+            log = Path(directory, "docker.log")
+            _exe(str(fake), 'echo "$@" >> "$TEST_DOCKER_LOG"\n'
+                 'case "$1" in image) echo sha256:tagged-image;; inspect) echo sha256:running-other;; '
+                 'compose) case "$*" in *" ps -q core") echo core-container;; esac;; esac\n')
+            proc = subprocess.run(
+                ["sh", str(Path(ROOT, "scripts/ci/test-backup-e2e.sh"))],
+                env=dict(os.environ, DOCKER=str(fake), TEST_DOCKER_LOG=str(log), KEEP="0",
+                         TOGAVSU_BACKUP_CORE_IMAGE="togavsu-core:acceptance-synthetic",
+                         TOGAVSU_BACKUP_CORE_IMAGE_ID="sha256:tagged-image"),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("running backup core does not match", proc.stderr)
+            self.assertIn(" up -d --no-build ", log.read_text())
+
+
+class NonDemoHealth(unittest.TestCase):
+    def test_health_checks_retry_startup_errors_with_bounded_timeouts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            curl = Path(directory, "curl")
+            docker = Path(directory, "docker")
+            _exe(curl, 'test "$*" = "-skf --max-time 5 --retry 20 --retry-delay 1 --retry-max-time 90 --retry-all-errors '
+                       'https://localhost/api/v1/health" || exit 2\necho \'{"demo":false}\'\n')
+            _exe(docker, 'echo false\n')
+            proc = subprocess.run(
+                ["sh", str(Path(ROOT, "scripts/release/check-non-demo.sh")), "https://localhost", "synthetic-image"],
+                env=dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", DOCKER=str(docker)),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_optimized_python_still_refuses_demo_health(self):
+        with tempfile.TemporaryDirectory() as directory:
+            curl = Path(directory, "curl")
+            docker = Path(directory, "docker")
+            _exe(str(curl), 'echo \'{"demo":true}\'\n')
+            _exe(str(docker), 'echo false\n')
+            proc = subprocess.run(
+                ["sh", str(Path(ROOT, "scripts/release/check-non-demo.sh")), "https://localhost", "synthetic-image"],
+                env=dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", DOCKER=str(docker), PYTHONOPTIMIZE="1"),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("release health must report demo false", proc.stderr)
+
+
+class UpdaterAcceptanceImages(unittest.TestCase):
+    def test_each_project_uses_its_own_builds_in_compose_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            _exe(tools / "go", 'exit 0\n')
+            _exe(tools / "curl", 'exit 2\n')
+            _exe(tools / "cosign", 'case "$1" in generate-key-pair) touch cosign.pub;; esac\n')
+            _exe(tools / "docker", """printf '%s\\n' "$*" >> "$TEST_DOCKER_LOG"
+case "$1" in
+  info | ps | image) :;;
+  build) case "$*" in *' -') cat >> "$TEST_DOCKER_LOG";; esac;;
+  run) case "$*" in
+    *cosign.pub) cat "$TEST_RELEASE_KEY";;
+    *) echo '65532:65532 770';;
+  esac;;
+  compose)
+    if [ "$2" = version ]; then exit 0; fi
+    cat "$7" >> "$TEST_DOCKER_LOG"
+    case "$*" in *' up -d '*) exit 7;; esac;;
+  *) exit 2;;
+esac
+""")
+            for project, other in (("fixtures-one", "fixtures-two"), ("fixtures-two", "fixtures-one")):
+                with self.subTest(project=project):
+                    log = tools / project
+                    result = subprocess.run(
+                        ["sh", "tests/update/load.sh"], cwd=ROOT, capture_output=True, text=True,
+                        env=dict(os.environ, DOCKER=str(tools / "docker"), TOGAVSU_UPD_PROJECT=project,
+                                 TOGAVSU_UPD_KEEP_IMAGES="0", PATH=f"{tools}:{os.environ['PATH']}",
+                                 TEST_DOCKER_LOG=str(log), TEST_RELEASE_KEY=str(Path(ROOT, "deploy/release/cosign.pub"))),
+                    )
+                    self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+                    calls = log.read_text()
+                    self.assertIn(f"FROM {project}-core:2.0.0", calls)
+                    self.assertIn(f"image: {project}-core:1.0.0", calls)
+                    self.assertIn(f"image: {project}-supervisor:local", calls)
+                    self.assertIn(f"image rm -f {project}-core:1.0.0", calls)
+                    self.assertNotIn(other, calls)
+
+
+class VerifyRelease(unittest.TestCase):
+    """The real verify-release.sh in a throwaway repository with fake cosign and docker."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.repo = os.path.join(self.tmp, "repo")
+        os.makedirs(os.path.join(self.repo, "scripts", "release"))
+        os.makedirs(os.path.join(self.repo, "deploy", "release"))
+        for script in ("verify-release.sh", "lib-release.sh", "published-tag-revision.sh", "package-skill.sh",
+                       "verify_install_package.py", "verify-public-image.sh", "render-compose.sh", "package-install.sh"):
+            shutil.copy(os.path.join(ROOT, "scripts", "release", script),
+                        os.path.join(self.repo, "scripts", "release"))
+        # Signature-verifier plumbing here runs in a synthetic checkout.
+        # Separate tests cover the integration and executable trust checks.
+        Path(self.repo, "scripts/release/integrated_release.py").write_text("pass\n")
+        Path(self.repo, "scripts/release/pinned_cosign.py").write_text("import sys\nprint(sys.argv[1])\n")
+        self.key = os.path.join(self.repo, "deploy", "release", "cosign.pub")
+        with open(self.key, "w", encoding="utf-8") as f:
+            f.write("-----BEGIN PUBLIC KEY-----\nsynthetic\n-----END PUBLIC KEY-----\n")
+        self.module_key = os.path.join(self.repo, "deploy", "release", "module-key.pub")
+        with open(self.module_key, "w", encoding="utf-8") as f:
+            f.write("synthetic module public key\n")
+        module = Path(self.repo, "cmd", "togavsu-module")
+        module.mkdir(parents=True)
+        (module / "main.go").write_text("package main\n// tagged verifier fixture\n")
+        skill = Path(self.repo, "skills", "togavsu-setup")
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("synthetic fixture")
+        (skill / "instructions.md").write_text("synthetic instructions")
+        compose = Path(ROOT, "compose.yaml").read_text()
+        Path(self.repo, "compose.yaml").write_text(compose)
+        for mount in re.findall(r"^\s*-\s*(\./[^:\s]+):", compose, re.M):
+            mounted = Path(self.repo, mount)
+            if not mounted.exists():
+                mounted.parent.mkdir(parents=True, exist_ok=True)
+                mounted.write_text("synthetic deploy fixture")
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        subprocess.run(GIT + ["-C", self.repo, "add", "-A"], check=True)
+        subprocess.run(GIT + ["-C", self.repo, "commit", "-qm", "synthetic"], check=True)
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        _exe(os.path.join(self.bin, "git"), 'if [ "$1" = ls-remote ]; then\n'
+             'test "$3" = https://github.com/CharitonMedia/togavsu.git || exit 5\n'
+             'test "$GIT_CONFIG_NOSYSTEM" = 1 && test "$GIT_CONFIG_GLOBAL" = /dev/null || exit 5\n'
+             'test -z "${GIT_CONFIG_COUNT+x}${GIT_CONFIG_PARAMETERS+x}${GIT_SSL_NO_VERIFY+x}" || exit 5\n'
+             'if "$REAL_GIT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then exit 5; fi\n'
+             'shift 3; '
+             'if [ -n "${TEST_PUBLIC_REVISION:-}" ]; then printf "%s\\t%s\\n" "$TEST_PUBLIC_REVISION" "$1"; exit; fi; '
+             'exec "$REAL_GIT" ls-remote --exit-code "$TEST_TAG_REMOTE" "$@"; fi\nexec "$REAL_GIT" "$@"\n')
+        curl = Path(self.bin, "curl")
+        curl.write_text("""#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+from urllib.parse import urlsplit
+
+args = sys.argv[1:]
+assert args[0] == "--disable"
+url = urlsplit(args[-1])
+output = Path(args[args.index("--output") + 1]) if "--output" in args else None
+if url.netloc == "github.com":
+    if os.environ.get("TEST_PUBLIC_MODULE_FAILURE") == "package":
+        sys.exit(22)
+    assert "--header" not in args
+    owner, repo, _, _, _, package = url.path.strip("/").split("/")
+    output.write_bytes(Path(os.environ["TEST_ASSETS"], owner, repo, package).read_bytes())
+elif url.netloc == "ghcr.io" and url.path == "/token":
+    assert "--header" not in args
+    print(json.dumps({"token": "anonymous-fixture"}))
+elif url.netloc == "ghcr.io":
+    assert "Authorization: Bearer anonymous-fixture" in args
+    image = url.path.split("/")[3]
+    if image in ("togavsu-core", "togavsu-supervisor", "togavsu-laya"):
+        if os.environ.get("TEST_PUBLIC_MODULE_FAILURE") == "core":
+            sys.exit(22)
+        output.write_text(image)
+    else:
+        output.write_text(image.removeprefix("togavsu-") if os.environ.get("TEST_PUBLIC_MODULE_FAILURE") != "manifest" else "mismatch")
+else:
+    sys.exit(22)
+""")
+        curl.chmod(0o755)
+        self.log = os.path.join(self.tmp, "cosign.log")
+        self.docker_log = os.path.join(self.tmp, "docker.log")
+        self.revision = subprocess.check_output(GIT + ["-C", self.repo, "rev-parse", "HEAD"], text=True).strip()
+        self.cosign = os.path.join(self.bin, "fake-cosign")
+        self.docker = os.path.join(self.bin, "fake-docker")
+        self.fake_cosign(0)
+        self.fake_docker(self.key)
+        self.gh = os.path.join(self.bin, "fake-gh")
+        self.module = os.path.join(self.bin, "fake-module")
+        self.assets = os.path.join(self.tmp, "assets")
+        os.makedirs(self.assets)
+        _exe(self.module, 'test "$1" = verify\n')
+        self.module_log = os.path.join(self.tmp, "module.log")
+        compiled = os.path.join(self.bin, "compiled-module")
+        _exe(compiled, 'test "$1" = verify && test "$2" = -pub && test -s "$3" || exit 1\n'
+             'echo "$@" >> "$TEST_MODULE_LOG"\n')
+        _exe(os.path.join(self.bin, "go"), 'test "$1" = build && test "$2" = -o && '
+             'test "$4" = ./cmd/togavsu-module && grep -q "tagged verifier fixture" cmd/togavsu-module/main.go || exit 1\n'
+             'cp "$TEST_COMPILED_MODULE" "$3"\n')
+        self.compiled_module = compiled
+        _exe(self.gh, 'if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-}" = 1 ]; then\n'
+             '  test "$GH_HOST" = github.com || exit 1\n'
+             '  case "$*" in *"--repo github.com/CharitonMedia/"*) ;; *) exit 1;; esac\nfi\n'
+             'if [ "$1" = release ] && [ "$2" = view ]; then printf "%s\\n" "$TEST_RELEASE"; exit; fi\n'
+             'test "$1" = release && test "$2" = download || exit 1\n'
+             'shift 3\nwhile [ "$#" -gt 0 ]; do\n'
+             'case "$1" in --repo) repo=$2;; --pattern) asset=$2;; --dir) dest=$2;; *) exit 1;; esac\nshift 2\ndone\n'
+             'cp "$TEST_ASSETS/${repo#github.com/}/$asset" "$dest/$asset"\n')
+        self.make_assets()
+
+    def make_assets(self):
+        core = os.path.join(self.assets, "CharitonMedia", "togavsu")
+        os.makedirs(core)
+        self.core_digests = os.path.join(core, "digests.json")
+        self.core_refs = {
+            name: "ghcr.io/charitonmedia/" + name + "@sha256:" + hashlib.sha256(name.encode()).hexdigest()
+            for name in ("togavsu-core", "togavsu-supervisor", "togavsu-laya")
+        }
+        with open(self.core_digests, "w", encoding="utf-8") as f:
+            json.dump(dict(tag="v1.0.0", signed=False, transparency_log=False, revision=self.revision, images=[
+                dict(name=name, ref=ref, digest=ref.split("@")[1]) for name, ref in self.core_refs.items()
+            ]), f)
+        self.setup_zip = os.path.join(core, "togavsu-setup-skill.zip")
+        subprocess.run(["sh", "scripts/release/package-skill.sh", "HEAD", self.setup_zip], cwd=self.repo, check=True)
+        rendered = Path(self.tmp, "compose.yaml")
+        rendered.write_bytes(subprocess.check_output(
+            ["sh", "scripts/release/render-compose.sh", self.core_digests], cwd=self.repo,
+        ))
+        self.standalone_compose = Path(core, "compose.yaml")
+        shutil.copyfile(rendered, self.standalone_compose)
+        self.install_zip = os.path.join(core, "togavsu-install-v1.0.0.zip")
+        subprocess.run(
+            ["sh", "scripts/release/package-install.sh", self.revision, str(rendered), self.install_zip],
+            cwd=self.repo, check=True, stdout=subprocess.DEVNULL,
+        )
+        rows = []
+        self.module_refs = []
+        for ident in "documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki quick-notes todays-docket mileage-log".split():
+            repo = "CharitonMedia/togavsu-" + ident
+            image = "ghcr.io/charitonmedia/togavsu-" + ident
+            digest = "sha256:" + hashlib.sha256(ident.encode()).hexdigest()
+            manifest = (f"id: {ident}\nversion: 1.0.0\ncontainer:\n  image: {image}\n  digest: {digest}\n").encode()
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode="w") as tar:
+                member = tarfile.TarInfo("togavsu-module.yaml")
+                member.size = len(manifest)
+                tar.addfile(member, io.BytesIO(manifest))
+            package = ident + ".signed.json"
+            body = json.dumps({"listing_id": ident, "version": "1.0.0", "package_base64": base64.b64encode(raw.getvalue()).decode()}).encode()
+            folder = os.path.join(self.assets, repo)
+            os.makedirs(folder)
+            for path in (os.path.join(core, package), os.path.join(folder, package)):
+                with open(path, "wb") as f:
+                    f.write(body)
+            ref = image + "@" + digest
+            self.module_refs.append(ref)
+            rows.append(dict(id=ident, repo=repo, tag="v1.0.0", version="1.0.0", image=ref, digest=digest, package=package, package_url=f"https://github.com/{repo}/releases/download/v1.0.0/{package}", package_sha256=hashlib.sha256(body).hexdigest()))
+        with open(os.path.join(core, "modules.json"), "w", encoding="utf-8") as f:
+            json.dump(dict(tag="v1.0.0", modules=rows), f)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def fake_cosign(self, code):
+        _exe(self.cosign, 'if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-}" = 1 ]; then test -z "${COSIGN_REPOSITORY+x}" || exit 2; fi\n'
+             'echo "$@" >> "%s"\nexit %d\n' % (self.log, code))
+
+    def fake_docker(self, shipped):
+        _exe(self.docker, 'echo "$@" >> "$TEST_DOCKER_LOG"\n'
+             'case "$1" in pull) exit 0;; image) echo "$TEST_IMAGE_REVISION";; '
+             'run) cat "%s";; *) exit 1;; esac\n' % shipped)
+
+    def tag(self, name="v1.0.0"):
+        subprocess.run(GIT + ["-C", self.repo, "tag", name], check=True)
+
+    def run_verify(self, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("TOGAVSU_RELEASE_", "COSIGN_"))}
+        env.update({"COSIGN_BIN": self.cosign, "DOCKER": self.docker, "REGISTRY": "ghcr.io/charitonmedia", "ORG": "CharitonMedia", "GH": self.gh, "TOGAVSU_MODULE_BIN": self.module, "RELEASE_PUBLIC_KEY": self.key, "MODULE_PUBLIC_KEY": self.module_key, "TEST_ASSETS": self.assets})
+        for key in ("WORKDIR", "LOCAL_RELEASES_DIR", "TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK"):
+            env.pop(key, None)
+        env.update(PATH=f"{self.bin}:{os.environ['PATH']}", TEST_COMPILED_MODULE=self.compiled_module,
+                   TEST_MODULE_LOG=self.module_log, TEST_IMAGE_REVISION=self.revision, TEST_DOCKER_LOG=self.docker_log,
+                   REAL_GIT=shutil.which("git"), TEST_TAG_REMOTE=self.repo,
+                   TEST_RELEASE=json.dumps(dict(tagName="v1.0.0", isDraft=False, publishedAt="2026-12-01T00:00:00Z")))
+        env.update(extra)
+        return subprocess.run(["sh", os.path.join(self.repo, "scripts", "release", "verify-release.sh")],
+                              env=env, capture_output=True, text=True)
+
+    def cosign_calls(self):
+        if not os.path.exists(self.log):
+            return []
+        return _load(self.log).splitlines()
+
+    def test_untagged_revision_is_pending_and_never_verifies(self):
+        r = self.run_verify()
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("PENDING signed release", r.stdout)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_tag_from_git_verifies_all_images_through_cosign_bin(self):
+        # What fetch-tags gives the CI checkout: the tag is found from git, not from the env.
+        self.tag("v1.0.0")
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = self.cosign_calls()
+        refs = list(self.core_refs.values()) + self.module_refs
+        self.assertEqual(len(calls), len(refs))
+        for call, ref in zip(calls, refs):
+            self.assertRegex(call, r"^verify --key .+/cosign[.]pub --insecure-ignore-tlog=true " + re.escape(ref) + "$")
+            self.assertNotIn(self.key, call)
+        self.assertIn("release v1.0.0: all 18 images and 15 packages verify", r.stdout)
+
+        docker_calls = _load(self.docker_log)
+        for ref in self.core_refs.values():
+            self.assertIn("pull --platform linux/amd64 " + ref, docker_calls)
+        supervisor = next(line for line in docker_calls.splitlines() if line.startswith("run "))
+        self.assertIn(self.core_refs["togavsu-supervisor"], supervisor)
+        self.assertNotIn(":v1.0.0", docker_calls)
+
+    def test_acceptance_rejects_a_draft_and_mismatched_digest_revision(self):
+        self.tag()
+        draft = json.dumps(dict(tagName="v1.0.0", isDraft=True, publishedAt=None))
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TEST_RELEASE=draft)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("release must be published", r.stderr)
+        record = json.loads(_load(self.core_digests))
+        record["revision"] = "f" * 40
+        with open(self.core_digests, "w", encoding="utf-8") as f:
+            json.dump(record, f)
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("different source revision", r.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_acceptance_uses_tagged_keys_and_records_the_verified_artifacts(self):
+        self.tag()
+        proof_path = os.path.join(self.tmp, "proof.json")
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TOGAVSU_RELEASE_VERIFICATION_RESULT=proof_path,
+                            RELEASE_PUBLIC_KEY="/nonexistent/test-cosign.pub", MODULE_PUBLIC_KEY="/nonexistent/test-module.pub",
+                            TOGAVSU_MODULE_BIN="/bin/false")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("test-cosign.pub", _load(self.log))
+        module_checks = _load(self.module_log).splitlines()
+        self.assertEqual(len(module_checks), 15)
+        self.assertTrue(all(line.startswith("verify -pub ") and "test-module.pub" not in line for line in module_checks))
+        proof = json.loads(_load(proof_path))
+        self.assertEqual(proof["tested_revision"], self.revision)
+        self.assertEqual(proof["release_tag"], "v1.0.0")
+        self.assertFalse(proof["published_release"]["isDraft"])
+        self.assertEqual(proof["verified_image_digests"], {name: ref.split("@")[1] for name, ref in self.core_refs.items()})
+        self.assertRegex(proof["install_zip_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(proof["setup_skill_sha256"], hashlib.sha256(Path(self.setup_zip).read_bytes()).hexdigest())
+        modules_path = Path(self.assets, "CharitonMedia", "togavsu", "modules.json")
+        self.assertEqual(proof["module_index_sha256"], hashlib.sha256(modules_path.read_bytes()).hexdigest())
+
+    def test_certification_ignores_inherited_release_and_signature_repositories(self):
+        self.tag()
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", ORG="inherited-org",
+                            REGISTRY="registry.invalid/test", TOGAVSU_RELEASE_REGISTRY="registry.invalid/other",
+                            COSIGN_REPOSITORY="registry.invalid/signature-test", GH_HOST="github.example.invalid")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.cosign_calls()), 18)
+        self.assertTrue(all("ghcr.io/charitonmedia/" in call for call in self.cosign_calls()))
+
+    def test_certification_ignores_git_tag_url_rewrites(self):
+        self.tag()
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TMPDIR=self.repo,
+                            GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="url.file:///stale-mirror.insteadOf",
+                            GIT_CONFIG_VALUE_0="https://github.com/CharitonMedia/togavsu.git", GIT_SSL_NO_VERIFY="true")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_acceptance_rejects_dry_run_settings(self):
+        self.tag()
+        result = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK="1",
+                                 LOCAL_RELEASES_DIR=self.assets)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("does not allow local dry-run settings", result.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_acceptance_rejects_an_installer_with_a_replaced_release_key(self):
+        self.tag()
+        with zipfile.ZipFile(self.install_zip) as original:
+            entries = [(info, original.read(info)) for info in original.infolist()]
+        with zipfile.ZipFile(self.install_zip, "w") as archive:
+            for info, data in entries:
+                if info.filename == "togavsu/deploy/release/cosign.pub":
+                    data = b"wrong public key"
+                archive.writestr(info, data)
+        proc = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("installer does not match the tagged Compose and deploy files", proc.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_acceptance_rejects_an_altered_setup_skill_with_a_readable_skill_file(self):
+        self.tag()
+        with zipfile.ZipFile(self.setup_zip, "w") as archive:
+            archive.writestr("togavsu-setup/SKILL.md", "synthetic fixture")
+            archive.writestr("togavsu-setup/instructions.md", "altered instructions")
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("published setup skill differs", r.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_acceptance_refuses_inherited_cosign_flags(self):
+        self.tag()
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", COSIGN_REGISTRY_FLAGS="--check-claims=false")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("does not allow Cosign flag overrides", r.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_acceptance_rejects_a_signed_image_from_another_revision(self):
+        self.tag()
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TEST_IMAGE_REVISION="f" * 40)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("signed image togavsu-core does not record the tested revision", r.stderr)
+        self.assertFalse(any(line.startswith("run ") for line in _load(self.docker_log).splitlines()))
+
+    def test_acceptance_refuses_a_moved_public_tag_even_when_the_local_tag_matches(self):
+        self.tag()
+        r = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TEST_PUBLIC_REVISION="f" * 40)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("public GitHub tag does not match", r.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_acceptance_refuses_tag_from_another_revision(self):
+        self.tag()
+        subprocess.run(GIT + ["-C", self.repo, "commit", "--allow-empty", "-qm", "different revision"], check=True)
+        r = self.run_verify(TOGAVSU_RELEASE_TAG="v1.0.0", TOGAVSU_RELEASE_ACCEPTANCE="1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("release tag does not match tested revision", r.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_an_unsigned_image_fails(self):
+        self.tag()
+        self.fake_cosign(1)
+        r = self.run_verify()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotEqual(r.returncode, 3)
+        self.assertNotIn("all 18 images and 15 packages verify", r.stdout)
+        self.assertEqual(len(self.cosign_calls()), 1)
+        self.assertTrue(self.cosign_calls()[0].endswith(self.core_refs["togavsu-core"]))
+
+    def test_signing_machine_refuses_an_explicit_tag_at_a_different_commit(self):
+        self.tag()
+        subprocess.run(GIT + ["-C", self.repo, "commit", "--allow-empty", "-qm", "move HEAD"], check=True)
+        proc = self.run_verify(TOGAVSU_RELEASE_TAG="v1.0.0")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("release tag does not match tested revision", proc.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_signing_machine_refuses_when_the_public_tag_has_moved(self):
+        self.tag()
+        proc = self.run_verify(TOGAVSU_RELEASE_TAG="v1.0.0", TEST_PUBLIC_REVISION="f" * 40)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("public GitHub tag does not match", proc.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_valid_installer_cannot_hide_a_mismatched_standalone_compose_asset(self):
+        self.tag()
+        self.standalone_compose.write_text(self.standalone_compose.read_text() + "# altered asset\n")
+        for certification in ("0", "1"):
+            with self.subTest(certification=certification):
+                proc = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE=certification)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("standalone Compose asset does not match", proc.stderr)
+                self.assertEqual(self.cosign_calls(), [])
+
+    def test_certification_refuses_modules_without_public_immutable_assets(self):
+        self.tag()
+        for failure, message in (("package", "not publicly downloadable"), ("manifest", "public image manifest digest mismatch"),
+                                 ("core", "core release image is not publicly pullable")):
+            with self.subTest(failure=failure):
+                proc = self.run_verify(TOGAVSU_RELEASE_ACCEPTANCE="1", TEST_PUBLIC_MODULE_FAILURE=failure)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(message, proc.stderr)
+
+    def test_supervisor_shipping_a_different_key_fails(self):
+        self.tag()
+        other = os.path.join(self.tmp, "other.pub")
+        with open(other, "w", encoding="utf-8") as f:
+            f.write("different\n")
+        self.fake_docker(other)
+        r = self.run_verify()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ships a different cosign.pub", r.stderr)
+
+    def test_missing_cosign_fails_rather_than_pending(self):
+        # A tag is present but the cosign binary is missing (COSIGN_BIN points nowhere).
+        self.tag()
+        r = self.run_verify(COSIGN_BIN=os.path.join(self.bin, "absent"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("required tool: " + os.path.join(self.bin, "absent"), r.stderr)
+
+    def test_missing_release_key_fails(self):
+        os.remove(self.key)
+        subprocess.run(GIT + ["-C", self.repo, "commit", "-qam", "omit the tagged release key"], check=True)
+        self.tag()
+        r = self.run_verify()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("cosign.pub", r.stderr)
+        self.assertEqual(self.cosign_calls(), [])
+
+    def test_signing_machine_uses_the_tagged_core_and_module_keys(self):
+        self.tag()
+        r = self.run_verify(RELEASE_PUBLIC_KEY="/untrusted/core.pub", MODULE_PUBLIC_KEY="/untrusted/module.pub",
+                            TOGAVSU_MODULE_BIN="/bin/false")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("/untrusted/", _load(self.log))
+        self.assertNotIn("/untrusted/", _load(self.module_log))
+        self.assertEqual(len(_load(self.module_log).splitlines()), 15)
+
+
+if __name__ == "__main__":
+    unittest.main()

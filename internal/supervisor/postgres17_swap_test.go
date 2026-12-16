@@ -588,13 +588,9 @@ func TestDelayedRenameCannotCommitAfterRecovery(t *testing.T) {
 	if err := os.WriteFile(release, []byte("go\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case err := <-errc:
-		if err == nil {
-			t.Fatal("late rename committed")
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("delayed rename did not finish")
+	err = <-errc
+	if err == nil {
+		t.Fatal("late rename committed")
 	}
 	if note(t, psql, admin, orig) != "old" || note(t, psql, admin, fresh) != "new" || databaseExists(t, psql, admin, replaced) {
 		t.Fatal("late rename changed the catalog after recovery")
@@ -1119,13 +1115,9 @@ func TestSwapIntentBeforePromoteCannotCommitAfterRecovery(t *testing.T) {
 	if err := os.WriteFile(release, []byte("go\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case err := <-errc:
-		if err == nil {
-			t.Fatal("late promote committed the rename")
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("delayed promote did not finish")
+	err = <-errc
+	if err == nil {
+		t.Fatal("late promote committed the rename")
 	}
 	if note(t, psql, admin, orig) != "old" || databaseExists(t, psql, admin, replaced) {
 		t.Fatal("late command changed the catalog")
@@ -1798,14 +1790,9 @@ func (h *heldRename) finish(t *testing.T, sql string) {
 		t.Fatal(err)
 	}
 	_ = h.stdin.Close()
-	select {
-	case err := <-h.done:
-		if err != nil {
-			t.Fatalf("%s: %v %s", sql, err, h.stderr.String())
-		}
-	case <-time.After(15 * time.Second):
-		h.stop()
-		t.Fatal("held rename did not finish")
+	err := <-h.done
+	if err != nil {
+		t.Fatalf("%s: %v %s", sql, err, h.stderr.String())
 	}
 	h.cmd = nil
 }

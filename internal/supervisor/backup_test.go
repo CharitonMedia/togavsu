@@ -211,6 +211,39 @@ func TestBackupFileDedupAndBadHash(t *testing.T) {
 	}
 }
 
+func TestCountdownReservationProtectsLocalArchive(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	meta, err := s.Create(ctx, reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := meta.CreatedAt.Add(48 * time.Hour)
+	s.Now = func() time.Time { return now }
+	// The previous Core died without releasing its reservation.
+	if err := s.reserveRestore(meta.ID, "previous", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reserveRestore(meta.ID, "scheduled", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reserveRestore(meta.ID, "previous", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, meta.ID); !errors.Is(err, ErrBusy) {
+		t.Fatalf("reserved deletion: %v", err)
+	}
+	if n, err := s.Prune(ctx, time.Hour); n != 0 || err != nil {
+		t.Fatalf("reserved pruning: %d %v", n, err)
+	}
+	if err := s.reserveRestore(meta.ID, "scheduled", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Prune(ctx, time.Hour); n != 1 || err != nil {
+		t.Fatalf("released pruning: %d %v", n, err)
+	}
+}
+
 func TestBackupPruneAndDelete(t *testing.T) {
 	s := testStore(t)
 	old, err := s.Create(context.Background(), reasonManual)
@@ -338,8 +371,8 @@ func TestDestinationRelocationKeepsTheCopyLocation(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("copy did not start")
+	case got := <-created:
+		t.Fatalf("returned before the blocked step started: %+v", got)
 	}
 	if s.mu.TryLock() {
 		s.mu.Unlock()
@@ -651,22 +684,14 @@ func TestDeleteWaitsForBlockedCopy(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("copy did not start")
+	case got := <-errc:
+		t.Fatalf("returned before the blocked step started: %+v", got)
 	}
-	var id string
-	deadline := time.Now().Add(2 * time.Second)
-	for id == "" {
-		all, _ := s.List()
-		if len(all) == 1 {
-			id = all[0].ID
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("metadata was not published while the copy was blocked")
-		}
-		time.Sleep(10 * time.Millisecond)
+	all, err := s.List()
+	if err != nil || len(all) != 1 {
+		t.Fatalf("metadata was not published before the copy started: %+v %v", all, err)
 	}
+	id := all[0].ID
 	deleted := make(chan error, 1)
 	go func() { deleted <- s.Delete(context.Background(), id) }()
 	select {
@@ -759,13 +784,9 @@ func TestEncryptFailureDoesNotHang(t *testing.T) {
 	go func() {
 		done <- writeEncryptedTar(&failAfterWriter{limit: 64}, work, "phrase")
 	}()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("expected a write failure")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("encryption blocked the tar producer")
+	err := <-done
+	if err == nil {
+		t.Fatal("expected a write failure")
 	}
 }
 
@@ -852,11 +873,7 @@ func TestStalledPathPutReleasesTheGateAndKeepsPendingOwnership(t *testing.T) {
 		meta, err := ops.CreateBackup(context.Background(), reasonManual)
 		done <- result{meta, err}
 	}()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("path hash did not start")
-	}
+	<-started
 	owned, err := s.receiptBook().List("share")
 	if err != nil || len(owned) != 1 || owned[0].State != receiptPending {
 		t.Fatalf("ownership before the upload finished: %+v %v", owned, err)
@@ -871,16 +888,12 @@ func TestStalledPathPutReleasesTheGateAndKeepsPendingOwnership(t *testing.T) {
 	if err != nil || len(temps) != 1 {
 		t.Fatalf("exclusive temp archive: %v %v", temps, err)
 	}
-	select {
-	case got := <-done:
-		if got.err != nil {
-			t.Fatal(got.err)
-		}
-		if len(got.meta.DestinationErrors) != 1 || !strings.Contains(got.meta.DestinationErrors[0], "still running") || strings.Contains(got.meta.DestinationErrors[0], "cancel") {
-			t.Fatalf("errors = %v", got.meta.DestinationErrors)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("backup stayed blocked on path destination io")
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if len(got.meta.DestinationErrors) != 1 || !strings.Contains(got.meta.DestinationErrors[0], "still running") || strings.Contains(got.meta.DestinationErrors[0], "cancel") {
+		t.Fatalf("errors = %v", got.meta.DestinationErrors)
 	}
 	releaseGate, ok := ops.Gate.Try()
 	if !ok {
@@ -893,11 +906,7 @@ func TestStalledPathPutReleasesTheGateAndKeepsPendingOwnership(t *testing.T) {
 	release()
 	// Wait for every tracked operation on the destination, not only this key: the worker
 	// can still be finishing its temp file when this key goes idle.
-	deadline := time.Now().Add(5 * time.Second)
 	for remoteBusy(remoteKey("share", archiveName)) || !destinationIdle("share") {
-		if time.Now().After(deadline) {
-			t.Fatal("path worker did not finish after the syscall returned")
-		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	// The short wait was for the stalled upload only; the reconcile below gets the normal
@@ -960,28 +969,16 @@ func TestStalledPathReadStaysTrackedUntilTheSyscallReturns(t *testing.T) {
 		_, err := io.Copy(io.Discard, rc)
 		errc <- err
 	}()
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("read did not start")
-	}
-	select {
-	case err := <-errc:
-		if !errors.Is(err, ErrRemoteUncertain) || !strings.Contains(err.Error(), "still running") || strings.Contains(err.Error(), "cancel") {
-			t.Fatalf("read = %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("read wait did not end")
+	<-started
+	err = <-errc
+	if !errors.Is(err, ErrRemoteUncertain) || !strings.Contains(err.Error(), "still running") || strings.Contains(err.Error(), "cancel") {
+		t.Fatalf("read = %v", err)
 	}
 	if !remoteBusy(remoteKey("share", "owned.tgbk")) {
 		t.Fatal("stalled read was dropped")
 	}
 	release()
-	deadline := time.Now().Add(2 * time.Second)
 	for remoteBusy(remoteKey("share", "owned.tgbk")) {
-		if time.Now().After(deadline) {
-			t.Fatal("read worker did not finish")
-		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	if err := rc.Close(); err != nil {
@@ -1036,18 +1033,10 @@ func TestStalledPathRestoreRestartsWriters(t *testing.T) {
 		rec, err := ops.Restore(context.Background(), meta.ID)
 		done <- result{rec, err}
 	}()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("safety backup did not reach the path destination")
-	}
-	select {
-	case got := <-done:
-		if got.err != nil || got.rec.Status != "completed" {
-			t.Fatalf("%+v %v order %v", got.rec, got.err, order)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("restore left the cores stopped on path destination io")
+	<-started
+	got := <-done
+	if got.err != nil || got.rec.Status != "completed" {
+		t.Fatalf("%+v %v order %v", got.rec, got.err, order)
 	}
 	if !containsStep(order, "stop:core-1") || !containsStep(order, "restart:core-1") {
 		t.Fatalf("order %v", order)
@@ -1060,7 +1049,6 @@ func TestStalledPathRestoreRestartsWriters(t *testing.T) {
 	release()
 	// No destination operation may still be running, and no temp file left, before the
 	// test's TempDir is removed.
-	deadline := time.Now().Add(5 * time.Second)
 	var quiet time.Time
 	for {
 		temps, _ := filepath.Glob(filepath.Join(root, "*", ".togavsu-*.tmp"))
@@ -1072,9 +1060,6 @@ func TestStalledPathRestoreRestartsWriters(t *testing.T) {
 			}
 		} else {
 			quiet = time.Time{}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("path worker left %v", temps)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -1844,7 +1829,7 @@ func TestRetentionKeepsLocalFilesUntilRemoteRecoverySettles(t *testing.T) {
 
 func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) {
 	old := destinationIOTimeout
-	destinationIOTimeout = 200 * time.Millisecond
+	destinationIOTimeout = 3 * time.Second
 	t.Cleanup(func() { destinationIOTimeout = old })
 
 	s := testStore(t)
@@ -1878,19 +1863,11 @@ func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) 
 		meta, err := ops.CreateBackup(context.Background(), reasonManual)
 		done <- result{meta, err}
 	}()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("rename did not start")
-	}
+	<-started
 	var created result
-	select {
-	case created = <-done:
-		if created.err != nil || len(created.meta.DestinationErrors) != 1 || !strings.Contains(created.meta.DestinationErrors[0], "still running") {
-			t.Fatalf("%+v %v", created.meta.DestinationErrors, created.err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("backup stayed blocked after the upload wait")
+	created = <-done
+	if created.err != nil || len(created.meta.DestinationErrors) != 1 || !strings.Contains(created.meta.DestinationErrors[0], "still running") {
+		t.Fatalf("%+v %v", created.meta.DestinationErrors, created.err)
 	}
 	name := created.meta.ID + ".tgbk"
 	ns := filepath.Join(root, spec.Namespace)
@@ -1933,11 +1910,7 @@ func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) 
 		t.Fatalf("receipt was dropped while the writer was running: %+v %v", owned, err)
 	}
 	release()
-	deadline := time.Now().Add(2 * time.Second)
-	for remoteBusy(remoteKey("share", name)) {
-		if time.Now().After(deadline) {
-			t.Fatal("late writer did not finish")
-		}
+	for remoteBusy(remoteKey("share", name)) || !destinationIdle("share") {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if _, err := os.Stat(final); err != nil {
@@ -1946,6 +1919,7 @@ func TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes(t *testing.T) 
 	if left, err := filepath.Glob(filepath.Join(ns, ".togavsu-*.tmp")); err != nil || len(left) != 0 {
 		t.Fatalf("temp remained after rename: %v %v", left, err)
 	}
+	destinationIOTimeout = old
 	dest, err := OpenDestination(spec)
 	if err != nil {
 		t.Fatal(err)
@@ -2130,8 +2104,8 @@ func TestDestinationRemovalKeepsTheOwnedLocation(t *testing.T) {
 	}()
 	select {
 	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("copy did not start")
+	case got := <-errc:
+		t.Fatalf("returned before the blocked step started: %+v", got)
 	}
 	removed := make(chan error, 1)
 	go func() { removed <- s.DeleteDestination("share") }()

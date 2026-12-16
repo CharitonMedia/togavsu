@@ -27,10 +27,16 @@ import datetime
 import hashlib
 import json
 import os
+from pathlib import Path
+import platform
 import re
 import subprocess
 import sys
 import time
+from uuid import uuid4
+
+from acceptance_requirements import PERF_WORKLOAD, rollback_cases_mapped
+from word_review_evidence import word_evidence_is_bound, word_review_passed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EVIDENCE = os.path.join(ROOT, "docs", "release", "acceptance-evidence.json")
@@ -101,7 +107,7 @@ def operator_shape(oe):
     return out
 
 
-def operator_reasons(oe, results=None, notes=None):
+def operator_reasons(oe, results=None, notes=None, criterion=None):
     """Why operator evidence does not hold at HEAD; empty when it does. Anything unproven is a reason.
 
     A change under the watched paths makes the evidence stale unless the entry's reproduction
@@ -116,6 +122,10 @@ def operator_reasons(oe, results=None, notes=None):
         got = hashlib.sha256(art.stdout).hexdigest()
         if got != oe["sha256"]:
             why.append("operator evidence artifact " + oe["artifact"] + " has sha256 " + got + ", not the recorded one")
+        if criterion == "AC-041":
+            record = subprocess.run(["git", "show", "HEAD:" + oe["record"]], cwd=ROOT, capture_output=True)
+            if record.returncode or not word_review_passed(record.stdout, oe, len(art.stdout)):
+                why.append("operator evidence does not record a passing Word run for the committed DOCX")
     rev = oe["tested_revision"]
     anc = subprocess.run(["git", "merge-base", "--is-ancestor", rev, "HEAD"], cwd=ROOT, capture_output=True)
     if anc.returncode != 0:
@@ -158,7 +168,7 @@ def verbose(command):
     return re.sub(r"\bgo test (?!-v\b)", "go test -v ", command)
 
 
-def run_check(cid, spec, logdir):
+def run_check(cid, spec, logdir, release_tag=None):
     missing = [n for n in spec.get("needs", []) if not NEEDS[n]()]
     if missing:
         return {"id": cid, "command": spec["command"], "status": "not_run", "exit_code": None,
@@ -166,14 +176,41 @@ def run_check(cid, spec, logdir):
     command = verbose(spec["command"])
     log = os.path.join(logdir, cid + ".log")
     start = time.time()
+    compose = Path(ROOT, "compose.yaml")
+    compose_inputs = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", compose.read_text())) if compose.is_file() else set()
+    env = {key: value for key, value in os.environ.items() if key not in compose_inputs and not key.startswith("COMPOSE_")}
+    env.update(TOGAVSU_RELEASE_ACCEPTANCE="1", GOFLAGS="", GOENV="off", GOWORK="off", GOTOOLCHAIN="local")
+    env.pop("TOGAVSU_CI_BASE", None)
+    project_suffix = uuid4().hex
+    # The backup test refuses to run unless its project starts with "bk-".
+    ci_prefix = "bk" if cid == "backup-e2e" else "togavsu"
+    env["TOGAVSU_CI_PROJECT"] = f"{ci_prefix}-acceptance-{project_suffix}"
+    env["TOGAVSU_UPD_PROJECT"] = f"togavsu-update-{project_suffix}"
+    env["TOGAVSU_MODSTACK_PROJECT"] = f"togavsu-module-{project_suffix}"
+    if cid == "perf-p95":
+        env = {key: value for key, value in env.items() if not key.startswith("TOGAVSU_PERF_")}
+        env.update(TOGAVSU_PERF_N=str(PERF_WORKLOAD["samples_per_endpoint"]),
+                   TOGAVSU_PERF_CONCURRENCY=str(PERF_WORKLOAD["concurrency"]))
+    env.pop("TOGAVSU_RELEASE_VERIFICATION_RESULT", None)
+    evidence_path = None
+    if release_tag is not None:
+        env["TOGAVSU_RELEASE_TAG"] = release_tag
+        evidence_path = Path(logdir, cid + ".verified-release.json").resolve()
+        evidence_path.unlink(missing_ok=True)
+        env["TOGAVSU_RELEASE_VERIFICATION_RESULT"] = str(evidence_path)
     with open(log, "w") as f:
-        proc = subprocess.run(command, shell=True, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT)
+        proc = subprocess.run(command, shell=True, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, env=env)
     took = round(time.time() - start, 1)
     with open(log, errors="replace") as f:
         text = f.read()
     result = {"id": cid, "command": spec["command"], "exit_code": proc.returncode, "seconds": took,
               "log": os.path.relpath(log, ROOT) if log.startswith(ROOT) else log}
     problems = []
+    if evidence_path is not None and proc.returncode == 0:
+        try:
+            result["verified_release"] = json.loads(evidence_path.read_text())
+        except (OSError, ValueError):
+            problems.append("signed-release verification did not record the published artifacts")
     if "go test" in command:
         if re.search(r"^\s*--- SKIP", text, re.M):
             problems.append("a test was skipped")
@@ -187,6 +224,19 @@ def run_check(cid, spec, logdir):
                     problems.append(n + " did not pass")
     if re.search(r"^PENDING\b", text, re.M):
         problems.append("the check reported PENDING")
+    if cid == "perf-p95" and proc.returncode == 0:
+        sizes = set(re.findall(r"^[ \t]*AC-017 n=(\d+) concurrency=(\d+)[ \t]*$", text, re.M))
+        measured = set(re.findall(r"^[ \t]*AC-017 measured min_samples=(\d+)[ \t]*$", text, re.M))
+        expected = str(PERF_WORKLOAD["samples_per_endpoint"]), str(PERF_WORKLOAD["concurrency"])
+        if sizes == {expected} and measured == {expected[0]}:
+            result["perf_workload"] = PERF_WORKLOAD
+        else:
+            problems.append("AC-017 did not record the required sample size and concurrency")
+    if cid == "tagged-product-ci" and proc.returncode == 0:
+        try:
+            result["product_ci_run"] = json.loads(text)
+        except ValueError:
+            problems.append("Product CI did not record the tagged workflow run")
     result["status"] = "pass" if proc.returncode == 0 and not problems else "fail"
     if problems:
         result["problems"] = problems
@@ -195,11 +245,58 @@ def run_check(cid, spec, logdir):
     return result
 
 
+def reusable_pass(check, cid, command):
+    return (isinstance(check, dict) and check.get("id") == cid and check.get("command") == command
+            and check.get("status") == "pass" and type(check.get("exit_code")) is int and check["exit_code"] == 0
+            and check.get("problems", []) == [] and not check.get("reason"))
+
+
 def revision():
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
-                           capture_output=True, text=True).stdout.strip()
-    return head, bool(dirty)
+    head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=ROOT, text=True).strip()
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT, text=True,
+    ).strip()
+    return head, bool(status)
+
+
+def tagged_editor_tools(head):
+    receipt_name = os.environ.get("TOGAVSU_TAGGED_IMAGE_RECEIPT")
+    if not receipt_name:
+        return None
+    try:
+        receipt = Path(receipt_name).resolve()
+        tag, revision, image_id = receipt.read_text().splitlines()
+        tools = receipt.parent / "tools"
+        wordcraft = tools / "wordcraft-cli"
+        editor = tools / "editor"
+        if (revision != head or tag != os.environ.get("TOGAVSU_RELEASE_TAG")
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id)
+                or Path(os.environ.get("TOGAVSU_WORDCRAFT_CLI", "")).resolve() != wordcraft
+                or Path(os.environ.get("TOGAVSU_EDITOR_DIST", "")).resolve() != editor):
+            return None
+        with wordcraft.open("rb") as cli, (editor / "index.html").open("rb") as index:
+            return {"release_tag": tag, "tested_revision": revision, "image_id": image_id,
+                    "wordcraft_sha256": hashlib.file_digest(cli, "sha256").hexdigest(),
+                    "editor_index_sha256": hashlib.file_digest(index, "sha256").hexdigest()}
+    except (OSError, ValueError):
+        return None
+
+
+def full_run_host():
+    host = {"system": sys.platform, "kernel": platform.release(), "architecture": platform.machine()}
+    if (host["system"] == "linux" and host["architecture"] == "x86_64"
+            and "microsoft" in host["kernel"].lower() and "wsl2" in host["kernel"].lower()):
+        from record_desktop_install import local_docker
+
+        docker = os.environ.get("DOCKER", "docker")
+        try:
+            if local_docker():
+                host["local_docker_engine"] = subprocess.check_output(
+                    [docker, "info", "--format", "{{.OperatingSystem}}"], text=True,
+                ).strip()
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    return host
 
 
 def main():
@@ -240,19 +337,46 @@ def main():
     if args.check:
         checks = [c for c in checks if c in args.check]
     os.makedirs(args.out, exist_ok=True)
-    head, dirty = revision()
+    try:
+        head, dirty = revision()
+    except (OSError, subprocess.CalledProcessError):
+        print("Could not establish the tested revision and working-tree status", file=sys.stderr)
+        return 2
+    release_tag = None
+    signature_checks = ev["release_gates"]["signed-release"]["checks"] if "signed-release" in want_gates else []
+    if signature_checks:
+        release_tag = os.environ.get("TOGAVSU_RELEASE_TAG") or subprocess.run(
+            ["git", "describe", "--tags", "--exact-match", head], cwd=ROOT, capture_output=True, text=True
+        ).stdout.strip()
+    desktop_checks = ev["release_gates"].get("docker-desktop", {}).get("checks", [])
+    fresh_checks = set(signature_checks) | set(desktop_checks) | {"perf-p95", "tagged-product-ci"}
     results = {}
     if args.reuse:
-        with open(args.reuse) as f:
-            prior = json.load(f)
-        if prior.get("tested_revision") != head or prior.get("working_tree_dirty") or dirty:
+        try:
+            with open(args.reuse) as f:
+                prior = json.load(f)
+        except (OSError, ValueError):
+            print("--reuse results could not be read", file=sys.stderr)
+            return 2
+        if (not isinstance(prior, dict) or prior.get("tested_revision") != head
+                or prior.get("working_tree_dirty") is not False or dirty):
             print("--reuse results were not recorded at this clean revision", file=sys.stderr)
             return 2
-        results = {c: prior["checks"][c] for c in checks if c in prior.get("checks", {})}
+        previous_checks = prior.get("checks")
+        if not isinstance(previous_checks, dict):
+            print("--reuse results are missing check records", file=sys.stderr)
+            return 2
+        # Signatures and assets can change at a tag. Desktop evidence depends on this host.
+        results = {cid: previous_checks[cid] for cid in checks
+                   if cid not in fresh_checks and reusable_pass(previous_checks.get(cid), cid, ev["checks"][cid]["command"])}
+    reused_checks = sorted(results)
+    editor_tools = tagged_editor_tools(head)
     for cid in [c for c in checks if c not in results]:
         print("== " + cid + ": " + ev["checks"][cid]["command"], flush=True)
-        results[cid] = run_check(cid, ev["checks"][cid], args.out)
+        results[cid] = run_check(cid, ev["checks"][cid], args.out, release_tag if cid in signature_checks else None)
         r = results[cid]
+        if cid in signature_checks:
+            r["release_tag"] = release_tag or None
         print("   " + r["status"] + " exit=" + str(r["exit_code"]) + " " + "; ".join(r.get("problems", [])) + r.get("reason", ""), flush=True)
     passed, pending, decided = [], [], {}
     for cid in want_ids:
@@ -265,10 +389,16 @@ def main():
             elif r["status"] != "pass":
                 why.append(ch + " " + r["status"])
         why += ["gap: " + g for g in c.get("gaps", [])]
+        if cid == "AC-016" and not c.get("gaps") and not rollback_cases_mapped(c):
+            why.append("AC-016 requires tagged checks for rollback cases F2, F3 and F4")
         notes = []
+        if cid == "AC-041" and not word_evidence_is_bound(c.get("operator_evidence"), c["checks"]):
+            why.append("Word evidence requires a recorded review for the DOCX used by its reproduction check")
         if "operator_evidence" in c:
-            why += operator_reasons(c["operator_evidence"], results, notes)
+            why += operator_reasons(c["operator_evidence"], results, notes, cid)
         decided[cid] = {"status": "pass" if not why else "pending", "checks": c["checks"], "reasons": why}
+        if "operator_evidence" in c and not why:
+            decided[cid]["operator_evidence"] = c["operator_evidence"]
         if notes:
             decided[cid]["notes"] = notes
         (passed if not why else pending).append(cid)
@@ -284,7 +414,12 @@ def main():
         "status": "pass" if ok else "pending",
         "passed_acceptance_ids": passed, "pending_acceptance_ids": pending,
         "release_gates": gates, "criteria": decided, "checks": results,
+        "tagged_editor_tools": editor_tools, "reused_checks": reused_checks,
     }
+    if args.ids is None:
+        summary["full_run_host"] = full_run_host()
+    if signature_checks:
+        summary["release_tag"] = release_tag or None
     with open(os.path.join(args.out, "results.json"), "w") as f:
         json.dump(summary, f, indent=2)
         f.write("\n")

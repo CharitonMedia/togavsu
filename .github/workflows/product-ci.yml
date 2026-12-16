@@ -1,20 +1,31 @@
 name: Product CI
 on:
+  # Product changes retain the complete suite. Main pushes have separate checks.
   push:
-    branches: [main, batch2]
+    branches: [batch2]
     tags: ['v*']
   pull_request:
+  schedule:
+    - cron: '17 8 * * *' # Daily 02:17 CST / 03:17 CDT
+  workflow_dispatch:
 permissions:
   contents: read
 # Same-repo pushes and pull requests run on the LawLab runners; pull requests from forks stay on GitHub's runners.
 concurrency:
   # A newer push to the same pull request replaces this run. Only a first attempt joins the
   # pull request's group, so a retry of an older run can't cancel the current head's checks.
-  # Retries, and pushes to main, batch2 and tags, get a group per run and attempt, so none waits on or cancels another.
+  # Retries, batch2, tags, scheduled and manual runs retain separate groups and evidence.
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 jobs:
+  scope:
+    name: Product test routing
+    # This exact workflow loads the path classifier from the PR's base revision.
+    uses: CharitonMedia/togavsu/.github/workflows/review-change-scope.yml@412ea8cd747abc8cfcd67b948b16d000e58023a5
+
   supervisor-suite:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Supervisor suite
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -38,6 +49,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   supervisor-checks:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Supervisor checks and UI QC
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -57,13 +70,26 @@ jobs:
       - run: sh scripts/ci/test-core-image-gate.sh
       - run: sh scripts/ci/pending-gate.sh
       - run: python3 scripts/ci/check-compose.py
-      - run: sh scripts/ci/ui-qc.sh
+      - name: UI QC
+        # runner.temp is only available at step level, not in job-level env.
+        env:
+          TOGAVSU_UI_QC_ARTIFACTS: ${{ runner.temp }}/ui-qc
+        run: sh scripts/ci/ui-qc.sh
+      - name: UI QC screenshots and results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ui-qc-screens
+          path: ${{ runner.temp }}/ui-qc
+          retention-days: 7
       - name: Clean up this job's leftovers
         if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
   supervisor-update-load:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Supervisor update under load
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -98,12 +124,12 @@ jobs:
 
   # The required check. Green only when every supervisor job above passed.
   supervisor:
+    if: ${{ always() && needs.scope.outputs.review_only != 'true' }}
     name: Supervisor tests
-    if: ${{ always() }}
     permissions:
       actions: read
       contents: read
-    needs: [supervisor-suite, supervisor-checks, supervisor-update-load]
+    needs: [scope, supervisor-suite, supervisor-checks, supervisor-update-load]
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -125,6 +151,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   postgres:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Backup integration
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
@@ -137,7 +165,6 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=4g
           --health-cmd "pg_isready -U togavsu -d togavsu"
           --health-interval 5s
           --health-timeout 5s
@@ -151,7 +178,6 @@ jobs:
         ports:
           - 5433:5432
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=4g
           --health-cmd "pg_isready -U togavsu -d togavsu"
           --health-interval 5s
           --health-timeout 5s
@@ -164,6 +190,8 @@ jobs:
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Prepared transactions on in Postgres
+        run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }} ${{ job.services.postgres_b.id }}
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -190,6 +218,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   image:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Supervisor image
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -229,6 +259,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   api:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: API bootstrap validation
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -262,6 +294,8 @@ jobs:
   # Builds the core image once with GitHub's build cache and hands its wordcraft-cli and
   # browser editor to the test shards, so no shard builds LawCraft.
   core-image:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Core image build
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -300,6 +334,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-lint:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Core format and vet
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
@@ -322,8 +358,9 @@ jobs:
   # Every package's tests, spread over shards by scripts/ci/go-test-shard.py; together the
   # shards run every test once.
   core-go:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.core-image.result == 'success' }}
     name: Core go tests ${{ matrix.shard }}/${{ matrix.total }}
-    needs: core-image
+    needs: [scope, core-image]
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
@@ -340,7 +377,6 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=4g
           --health-cmd "pg_isready -U togavsu -d togavsu"
           --health-interval 5s
           --health-timeout 5s
@@ -355,6 +391,8 @@ jobs:
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Prepared transactions on in Postgres
+        run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }}
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -374,8 +412,9 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-race:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.core-image.result == 'success' }}
     name: Core race tests ${{ matrix.shard }}/${{ matrix.total }}
-    needs: core-image
+    needs: [scope, core-image]
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
@@ -392,7 +431,6 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=4g
           --health-cmd "pg_isready -U togavsu -d togavsu"
           --health-interval 5s
           --health-timeout 5s
@@ -407,6 +445,8 @@ jobs:
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Prepared transactions on in Postgres
+        run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }}
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -426,8 +466,9 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-strict:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.core-image.result == 'success' }}
     name: Core strict database run
-    needs: core-image
+    needs: [scope, core-image]
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
       postgres:
@@ -439,7 +480,6 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=4g
           --health-cmd "pg_isready -U togavsu -d togavsu"
           --health-interval 5s
           --health-timeout 5s
@@ -454,6 +494,8 @@ jobs:
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Prepared transactions on in Postgres
+        run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }}
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -473,6 +515,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-image-cases:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Core image cases
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
@@ -485,7 +529,6 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=4g
           --health-cmd "pg_isready -U togavsu -d togavsu"
           --health-interval 5s
           --health-timeout 5s
@@ -500,6 +543,8 @@ jobs:
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Prepared transactions on in Postgres
+        run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }}
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -523,6 +568,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-first-run:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: Core first run and demo build
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
@@ -535,7 +582,6 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=4g
           --health-cmd "pg_isready -U togavsu -d togavsu"
           --health-interval 5s
           --health-timeout 5s
@@ -550,6 +596,8 @@ jobs:
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Prepared transactions on in Postgres
+        run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }}
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
@@ -577,12 +625,12 @@ jobs:
 
   # The required check. Green only when every core job above passed.
   core:
+    if: ${{ always() && needs.scope.outputs.review_only != 'true' }}
     name: Core tests
-    if: ${{ always() }}
     permissions:
       actions: read
       contents: read
-    needs: [core-image, core-lint, core-go, core-race, core-strict, core-image-cases, core-first-run]
+    needs: [scope, core-image, core-lint, core-go, core-race, core-strict, core-image-cases, core-first-run]
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -604,6 +652,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   api-contract:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     name: API contract tests
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
@@ -616,7 +666,6 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=4g
           --health-cmd "pg_isready -U togavsu -d togavsu"
           --health-interval 5s
           --health-timeout 5s
@@ -631,6 +680,8 @@ jobs:
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Prepared transactions on in Postgres
+        run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.12"
@@ -645,6 +696,8 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   qa:
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    needs: scope
     # Runs in the QA image built from scripts/ci/qa-image, which already holds tesseract, its
     # English data and the DejaVu fonts; see qa-bootstrap.yml for how the image is cached.
     name: QA harness tests
@@ -668,115 +721,6 @@ jobs:
           cache-to: type=gha,mode=max,scope=togavsu-qa
       - name: QA harness tests
         run: docker run --rm -v "$PWD:/src" -w /src togavsu-qa:local sh scripts/ci/test-qa.sh
-      - name: Clean up this job's leftovers
-        if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
-        continue-on-error: true
-        run: bash scripts/ci/job-cleanup.sh
-
-  full-acceptance:
-    name: Full acceptance
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: togavsu
-          POSTGRES_PASSWORD: synthetic-postgres-password
-          POSTGRES_DB: togavsu
-        ports:
-          - 5432:5432
-        options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=4g
-          --health-cmd "pg_isready -U togavsu -d togavsu"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
-      postgres_b:
-        image: postgres:17
-        env:
-          POSTGRES_USER: togavsu
-          POSTGRES_PASSWORD: synthetic-postgres-password
-          POSTGRES_DB: togavsu
-        ports:
-          - 5433:5432
-        options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=4g
-          --health-cmd "pg_isready -U togavsu -d togavsu"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
-    env:
-      TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
-      TOGAVSU_TEST_DATABASE_URL_B: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5433/togavsu?sslmode=disable
-      TOGAVSU_PG_DUMP: /usr/lib/postgresql/17/bin/pg_dump
-      TOGAVSU_PSQL: /usr/lib/postgresql/17/bin/psql
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        id: checkout
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          fetch-tags: true
-      - name: Keep this job's temp files in the runner's temp folder
-        if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - name: Scope
-        id: scope
-        # Full acceptance is evidence only for the final core release assignment
-        # (claude/togavsu-release-final-<id>) and main. There it always runs and fails closed, a
-        # missing script included. Since the 2026-11-13 split, the release candidate
-        # (claude/togavsu-release-<id>), release-api-coverage and release-perf are proven by their
-        # own criteria, not all 52. On those and every other PR, the module release lanes included,
-        # it is not evidence, and the controller counts a skipped or failed check as failed, so it
-        # reports not applicable.
-        env:
-          EVENT: ${{ github.event_name }}
-          HEAD_REF: ${{ github.head_ref }}
-        run: |
-          case "$EVENT:$HEAD_REF" in
-            push:*|pull_request:claude/togavsu-release-final-*) echo "applies=true" >> "$GITHUB_OUTPUT" ;;
-            *) echo "applies=false" >> "$GITHUB_OUTPUT"
-               echo "::notice::Full acceptance runs on the final core release assignment and main only; not applicable to $HEAD_REF." ;;
-          esac
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
-        if: steps.scope.outputs.applies == 'true'
-        with:
-          go-version: "1.27"
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        if: steps.scope.outputs.applies == 'true'
-        with:
-          python-version: "3.12"
-      - name: Install Postgres 17 client
-        if: steps.scope.outputs.applies == 'true'
-        run: |
-          sudo install -d /usr/share/postgresql-common/pgdg
-          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
-          . /etc/os-release
-          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client-17
-      - name: Install cosign
-        if: steps.scope.outputs.applies == 'true'
-        env:
-          COSIGN_VERSION: v2.4.1
-          COSIGN_SHA256_AMD64: 8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/cosign" "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
-          echo "$COSIGN_SHA256_AMD64  $RUNNER_TEMP/cosign" | sha256sum -c -
-          chmod 755 "$RUNNER_TEMP/cosign"
-      - name: Full acceptance (all 52 criteria and every release gate)
-        if: steps.scope.outputs.applies == 'true'
-        # runner.temp is only available at step level, not in job-level env.
-        env:
-          TOGAVSU_ACCEPTANCE_OUT: ${{ runner.temp }}/acceptance
-          COSIGN_BIN: ${{ runner.temp }}/cosign
-        run: sh scripts/ci/full-acceptance.sh
-      - name: Acceptance results
-        if: always() && steps.scope.outputs.applies == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: full-acceptance
-          path: ${{ runner.temp }}/acceptance
       - name: Clean up this job's leftovers
         if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
         continue-on-error: true

@@ -10,6 +10,6 @@ RUN printf '%s\n' 'Types: deb' 'URIs: mirror+file:/etc/apt/togavsu-mirrors.txt' 
         'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' > /etc/apt/sources.list.d/ubuntu.sources \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y \
-        tesseract-ocr tesseract-ocr-eng fonts-dejavu-core python3 python3-venv git ca-certificates \
+        tesseract-ocr tesseract-ocr-eng fonts-dejavu-core python3 python3-venv git jq ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && tesseract --version

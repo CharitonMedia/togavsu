@@ -23,6 +23,9 @@ type PlanDeps struct {
 	// ReturnURL is the core page a payment module sends the browser back to: the portal
 	// plan page, or the staff plan page.
 	ReturnURL func(ctx context.Context, plan domain.ID, staff bool) string
+	// PayReturnURL is the core page a payment module sends the client's browser back to
+	// after the first payment of an autopay (start_autopay_payment): the client portal.
+	PayReturnURL func(ctx context.Context) string
 	// PortalLink is the plan's (or its payment method page's) client portal address
 	// (CORE-42), "" when the firm has no public host.
 	PortalLink func(ctx context.Context, plan domain.ID, method bool) string

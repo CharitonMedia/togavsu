@@ -31,7 +31,7 @@ On an update, the running version keeps its approved scopes until the new versio
 
 ### Data
 
-Optional `data` names extension tables keyed by the core record id (`extends`), published views (`views`), and custom fields owned by the module (`custom_fields`). A module that stores nothing leaves `data` out. Install runs the package's `migrations/NNNN_name.sql` files in the module's own schema; a failed migration rolls back and cancels the install. Install doesn't register manifest custom fields.
+Optional `data` names extension tables keyed by the core record id (`extends`), published views (`views`), and custom fields owned by the module (`custom_fields`). A module that stores nothing leaves `data` out. Install runs the package's `migrations/NNNN_name.sql` files in the module's own schema; a failed migration rolls back and cancels the install. Install doesn't register manifest custom fields. Migrations run in a database session signed in as the module's login, not as the core with `SET ROLE`, and each one commits together with the core's record of it through two-phase commit, so a migration either applies and is recorded or leaves nothing behind. When the database runs with `max_prepared_transactions` at 0, install and update are refused with "The database needs a restart to finish a setting Togavsu uses to keep modules apart. Restart Togavsu, then install the module again." Module code must not prepare transactions of its own: the core rolls back, at start and on its background schedule, every prepared transaction a module's login left in the core database under a name Togavsu doesn't give, since nothing would commit it and it keeps its locks, and each admin gets one notice naming the module. A core merge reports success after all module links have settled. If a committed merge still has module work to finish, the API returns HTTP 503 with `merge_in_progress`. Core temporarily refuses application reads and writes while it finishes the durable decision in the background.
 
 An extension table with no published view can be joined through `include` by its owning module, or by a viewer who can already read the core record. Another module can't include it.
 
@@ -124,7 +124,7 @@ Public inbound webhooks land only at `POST /hooks/{module_id}/{hook_id}`. The co
 
 ## Frames
 
-Staff and client frames listen for `togavsu:editor.open`, `togavsu:navigate`, and `togavsu:context.refresh`. Neither kind of module iframe gets `allow-same-origin`.
+Staff and client frames listen for `togavsu:editor.open`, `togavsu:navigate`, `togavsu:context.refresh`, and `togavsu:restore.preflight`. Neither kind of module iframe gets `allow-same-origin`.
 
 Context refresh calls `…/context-token` on the frame's path and keeps the query string, including `matter_id`:
 
@@ -150,6 +150,19 @@ The target must be a declared staff tab (`home` or `matter`) of an enabled modul
 - A `matter` tab also gets `matter_id` without declaring it, after the core checks the viewer can read that matter. Missing, malformed, or unreadable matter context is refused.
 
 Navigation grants no record access; context tokens and matter walls still apply on the target. Same-module and core-page navigation keep their allowlist.
+
+### Restore notice
+
+Before a restore, the page around a module frame or a staff banner posts `{type: "togavsu:restore.notice", state, starts_at, seconds_left}` into the frame each time it reads the notice. `state` is `none`, `scheduled`, `running`, `called_off`, `finished`, `recovery_pending`, or `unavailable` (Togavsu stopped answering). `seconds_left` is set only while `scheduled`. The admin's reason never reaches a module.
+
+Ask before a save and submit only on `ok: true`. If maintenance begins after the check, Core and Caddy answer native iframe POSTs under `/m/` with 204 and `Togavsu-Unavailable`. The browser keeps the populated frame in place. This navigation response does not confirm a save. Check the result after recovery before submitting again. For protection even when the browser loses the entire connection, target a separate sandboxed result frame, keeping the original form mounted until the module confirms the outcome.
+
+```javascript
+parent.postMessage({type: "togavsu:restore.preflight", request_id: "save-1"}, "*");
+// answer: {type: "togavsu:restore.ready", request_id: "save-1", ok: true}
+```
+
+On `ok: false` keep the form as it is; the page around the frame shows the restore box and lifts it when Togavsu is back. `request_id` is echoed when it is a string of up to 100 characters.
 
 ### Frame form CSRF
 
@@ -219,7 +232,7 @@ Every non-targeted `file.*` event that names a file, including `file.updated`, `
 - Purging doesn't hold back `file.purged` or older pending events; the check ignores only the purge marker. File reads and byte downloads still return `not_found` after a purge.
 - A missing file service or file row fails closed. Other visibility errors stop the event from being queued.
 
-Targeted publication grants and books-reader filtering keep their own rules. Of the five first-party modules, only Documents subscribes to ordinary file events (`file.updated` and `file.trashed`), so this check withholds them for files its service principal can't read. LawPay and DocuSeal's `file.background_authorized` is a targeted grant and skips it. Purging a file that a module still links to returns `conflict` naming those modules. A purge never removes version or audit metadata.
+Targeted publication grants and books-reader filtering keep their own rules. Of the five first-party modules, only Documents subscribes to ordinary file events (`file.updated` and `file.trashed`), so this check withholds them for files its service principal can't read. LawPay and DocuSeal's `file.background_authorized` is a targeted grant and skips it. Purging a file that a module still links to returns `conflict` naming those modules. A disabled module blocks the purge only when its table has a row pointing at the file: the core checks that without running the module's code, and when the table can't be read that way (row level security, a view, an index or statistics expression, a column type the module defined) the module counts as linking to it. A purge never removes version or audit metadata.
 
 ### Core update 3 events
 

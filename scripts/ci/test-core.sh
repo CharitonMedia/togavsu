@@ -6,6 +6,7 @@
 #
 # With no argument this runs every part below in order, in one process. CI runs the same
 # parts as parallel jobs (Product CI, "Core tests"), each against its own Postgres:
+#   release              full core checks, with supervisor tests in the separate container gate
 #   lint                 gofmt and go vet
 #   go SHARD TOTAL       one shard of the full run of every package
 #   race SHARD TOTAL     one shard of the -race -short run of core and practice
@@ -61,7 +62,22 @@ tools() {
 # output goes to a file first: a pipe into tee would report tee's status, not go test's.
 full() {
   log=$work/full.log
-  if ! go test -count=1 -timeout 0 $(go list ./...) >"$log" 2>&1; then
+  # Supervisor packages stop after 30 minutes, so a hung test fails
+  # (docs/decisions/2026-12-12-supervisor-test-time-limit.md);
+  # every other package keeps no limit. One listing feeds both groups.
+  go list ./... >"$work/packages"
+  supervisor=$(grep -e '/internal/supervisor$' -e '/cmd/supervisor$' "$work/packages" || true)
+  rest=$(grep -v -e '/internal/supervisor$' -e '/cmd/supervisor$' "$work/packages" || true)
+  if [ -z "$supervisor" ] || [ -z "$rest" ]; then
+    echo "package listing is missing the supervisor or the other packages" >&2
+    exit 1
+  fi
+  if ! (
+    go test -count=1 -timeout 0 $rest || exit "$?"
+    if [ "$mode" != release ]; then
+      go test -count=1 -timeout 30m $supervisor
+    fi
+  ) >"$log" 2>&1; then
     cat "$log"
     echo "core tests failed" >&2
     exit 1
@@ -99,7 +115,7 @@ shard_args() {
 }
 
 case "$mode" in
-  all)
+  all|release)
     need_db
     lint
     tools
@@ -134,7 +150,7 @@ case "$mode" in
     sh scripts/ci/test-core-image-cases.sh
     ;;
   *)
-    echo "usage: test-core.sh [all | lint | go SHARD TOTAL | race SHARD TOTAL | strict | image-cases]" >&2
+    echo "usage: test-core.sh [all | release | lint | go SHARD TOTAL | race SHARD TOTAL | strict | image-cases]" >&2
     exit 2
     ;;
 esac

@@ -20,6 +20,10 @@ services:
   postgres:
     networks: [default, modules]
     image: postgres:17
+    # Module work that changes both the core and a module schema commits with two-phase
+    # commit, so prepared transactions are on. Both settings are written here so they
+    # stay paired: every connection can hold one prepared transaction.
+    command: ["postgres", "-c", "max_connections=100", "-c", "max_prepared_transactions=100"]
     environment:
       POSTGRES_USER: togavsu
       POSTGRES_DB: togavsu
@@ -125,6 +129,8 @@ services:
       TOGAVSU_BACKUPKEY_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_backupkey
       TOGAVSU_CORE_DATA_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_core_data
       TOGAVSU_MAIL_OUTBOX_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_mail_outbox
+      # Each module that keeps its own files gets a volume named with this prefix.
+      TOGAVSU_MODULE_VOLUME_PREFIX: ${COMPOSE_PROJECT_NAME:-togavsu}_mod_
       SUPERVISOR_MAIL_OUTBOX: /var/lib/togavsu-mail
       # Update and backup times come from the admin page, in the firm's time
       # zone. The supervisor's built-in UTC defaults apply only until it can

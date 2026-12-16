@@ -13,77 +13,99 @@ func (h *Handler) practiceRoutes(mux *http.ServeMux) {
 	h.bulkRoutes(mux)
 	h.definitionRoutes(mux)
 	h.mergeRoutes(mux)
-	mux.HandleFunc("GET /api/v1/contacts", h.contactsJSON)
-	mux.HandleFunc("POST /api/v1/contacts", h.createContactJSON)
-	mux.HandleFunc("GET /api/v1/contacts/{contact_id}", h.contactJSON)
-	mux.HandleFunc("PATCH /api/v1/contacts/{contact_id}", h.updateContactJSON)
-	mux.HandleFunc("PUT /api/v1/contacts/{contact_id}", h.updateContactJSON)
-	mux.HandleFunc("POST /api/v1/contacts/{contact_id}/archive", h.archiveContactJSON)
-	mux.HandleFunc("PUT /api/v1/contacts/{contact_id}/custom-fields", h.contactCustomJSON)
-	mux.HandleFunc("GET /api/v1/contact-phones", h.phonesJSON)
-	mux.HandleFunc("POST /api/v1/contact-phones", h.createPhoneJSON)
-	mux.HandleFunc("GET /api/v1/contact-phones/{phone_id}", h.phoneJSON)
-	mux.HandleFunc("PATCH /api/v1/contact-phones/{phone_id}", h.updatePhoneJSON)
-	mux.HandleFunc("GET /api/v1/contact-emails", h.emailsJSON)
-	mux.HandleFunc("POST /api/v1/contact-emails", h.createEmailJSON)
-	mux.HandleFunc("GET /api/v1/contact-emails/{email_id}", h.emailJSON)
-	mux.HandleFunc("PATCH /api/v1/contact-emails/{email_id}", h.updateEmailJSON)
-	mux.HandleFunc("GET /api/v1/contact-addresses", h.addressesJSON)
-	mux.HandleFunc("POST /api/v1/contact-addresses", h.createAddressJSON)
-	mux.HandleFunc("GET /api/v1/contact-addresses/{address_id}", h.addressJSON)
-	mux.HandleFunc("PATCH /api/v1/contact-addresses/{address_id}", h.updateAddressJSON)
-	mux.HandleFunc("GET /api/v1/contact-tags", h.tagsJSON)
-	mux.HandleFunc("POST /api/v1/contact-tags", h.createTagJSON)
-	mux.HandleFunc("GET /api/v1/contact-tags/{tag_id}", h.tagJSON)
-	mux.HandleFunc("PATCH /api/v1/contact-tags/{tag_id}", h.updateTagJSON)
-	mux.HandleFunc("POST /api/v1/matters", h.createMatterJSON)
-	mux.HandleFunc("PATCH /api/v1/matters/{matter_id}", h.updateMatterJSON)
-	mux.HandleFunc("PUT /api/v1/matters/{matter_id}", h.updateMatterJSON)
-	mux.HandleFunc("GET /api/v1/matter-markers", h.markersJSON)
-	mux.HandleFunc("POST /api/v1/matter-markers", h.createMarkerJSON)
-	mux.HandleFunc("GET /api/v1/matter-markers/{matter_marker_id}", h.markerJSON)
-	mux.HandleFunc("DELETE /api/v1/matter-markers/{matter_marker_id}", h.removeMarkerJSON)
-	mux.HandleFunc("GET /api/v1/matters/{matter_id}/close-preview", h.closePreviewJSON)
-	mux.HandleFunc("GET /api/v1/matters/{matter_id}/timeline", h.timelineJSON)
-	mux.HandleFunc("GET /api/v1/matters/{matter_id}/wall", h.wallGetJSON)
-	mux.HandleFunc("PUT /api/v1/matters/{matter_id}/wall", h.wallJSON)
-	mux.HandleFunc("GET /api/v1/worklists/matters-missing-case-number", h.needsCaseJSON)
-	mux.HandleFunc("GET /api/v1/matter-parties", h.partiesJSON)
-	mux.HandleFunc("POST /api/v1/matter-parties", h.createPartyJSON)
-	mux.HandleFunc("GET /api/v1/matter-parties/{party_id}", h.partyJSON)
-	mux.HandleFunc("PATCH /api/v1/matter-parties/{party_id}", h.updatePartyJSON)
-	mux.HandleFunc("PUT /api/v1/matter-parties/{party_id}", h.updatePartyJSON)
-	mux.HandleFunc("GET /api/v1/notes", h.notesJSON)
-	mux.HandleFunc("POST /api/v1/notes", h.createNoteJSON)
-	mux.HandleFunc("GET /api/v1/notes/{note_id}", h.noteJSON)
-	mux.HandleFunc("PATCH /api/v1/notes/{note_id}", h.updateNoteJSON)
-	mux.HandleFunc("POST /api/v1/notes/{note_id}/archive", h.archiveNoteJSON)
-	mux.HandleFunc("GET /api/v1/conflict-records", h.conflictsJSON)
-	mux.HandleFunc("POST /api/v1/conflict-records", h.createConflictJSON)
-	mux.HandleFunc("GET /api/v1/conflict-records/{conflict_record_id}", h.conflictJSON)
-	mux.HandleFunc("PATCH /api/v1/conflict-records/{conflict_record_id}", h.updateConflictJSON)
-	mux.HandleFunc("POST /api/v1/matters/{matter_id}/conflict-checks", h.runCheckJSON)
-	mux.HandleFunc("GET /api/v1/matters/{matter_id}/conflict-checks", h.listChecksJSON)
-	mux.HandleFunc("GET /api/v1/conflict-checks", h.allChecksJSON)
-	mux.HandleFunc("GET /api/v1/conflict-checks/{conflict_check_id}", h.checkJSON)
-	mux.HandleFunc("POST /api/v1/conflict-checks/{conflict_check_id}/decisions", h.decideJSON)
-	mux.HandleFunc("GET /api/v1/practice-areas", h.areasJSON)
-	mux.HandleFunc("POST /api/v1/practice-areas", h.createAreaJSON)
-	mux.HandleFunc("GET /api/v1/practice-areas/{practice_area_id}", h.areaJSON)
-	mux.HandleFunc("PATCH /api/v1/practice-areas/{practice_area_id}", h.updateAreaJSON)
-	mux.HandleFunc("GET /api/v1/counties", h.countiesJSON)
-	mux.HandleFunc("POST /api/v1/counties", h.createCountyJSON)
-	mux.HandleFunc("GET /api/v1/counties/{county_id}", h.countyJSON)
-	mux.HandleFunc("PATCH /api/v1/counties/{county_id}", h.updateCountyJSON)
-	mux.HandleFunc("GET /api/v1/referral-sources", h.referralsJSON)
-	mux.HandleFunc("POST /api/v1/referral-sources", h.createReferralJSON)
-	mux.HandleFunc("GET /api/v1/referral-sources/{referral_source_id}", h.referralJSON)
-	mux.HandleFunc("PATCH /api/v1/referral-sources/{referral_source_id}", h.updateReferralJSON)
-	mux.HandleFunc("GET /api/v1/custom-field-definitions", h.fieldsJSON)
-	mux.HandleFunc("POST /api/v1/custom-field-definitions", h.createFieldJSON)
-	mux.HandleFunc("GET /api/v1/custom-field-definitions/{definition_id}", h.fieldJSON)
-	mux.HandleFunc("PATCH /api/v1/custom-field-definitions/{definition_id}", h.updateFieldJSON)
-	mux.HandleFunc("POST /api/v1/custom-field-definitions/{definition_id}/retire", h.retireFieldJSON)
+	mux.HandleFunc("GET /api/v1/contacts", h.readAPI(h.contactsJSON))
+	mux.HandleFunc("POST /api/v1/contacts", h.writeAPI(h.createContactJSON))
+	mux.HandleFunc("POST /api/v1/contacts/capture", h.captureContactJSON)
+	mux.HandleFunc("GET /api/v1/contacts/{contact_id}", h.readAPI(h.contactJSON))
+	mux.HandleFunc("PATCH /api/v1/contacts/{contact_id}", h.writeAPI(h.updateContactJSON))
+	mux.HandleFunc("PUT /api/v1/contacts/{contact_id}", h.writeAPI(h.updateContactJSON))
+	mux.HandleFunc("POST /api/v1/contacts/{contact_id}/archive", h.writeAPI(h.archiveContactJSON))
+	mux.HandleFunc("PUT /api/v1/contacts/{contact_id}/custom-fields", h.writeAPI(h.contactCustomJSON))
+	mux.HandleFunc("GET /api/v1/contact-phones", h.readAPI(h.phonesJSON))
+	mux.HandleFunc("POST /api/v1/contact-phones", h.writeAPI(h.createPhoneJSON))
+	mux.HandleFunc("GET /api/v1/contact-phones/{phone_id}", h.readAPI(h.phoneJSON))
+	mux.HandleFunc("PATCH /api/v1/contact-phones/{phone_id}", h.writeAPI(h.updatePhoneJSON))
+	mux.HandleFunc("GET /api/v1/contact-emails", h.readAPI(h.emailsJSON))
+	mux.HandleFunc("POST /api/v1/contact-emails", h.writeAPI(h.createEmailJSON))
+	mux.HandleFunc("GET /api/v1/contact-emails/{email_id}", h.readAPI(h.emailJSON))
+	mux.HandleFunc("PATCH /api/v1/contact-emails/{email_id}", h.writeAPI(h.updateEmailJSON))
+	mux.HandleFunc("GET /api/v1/contact-addresses", h.readAPI(h.addressesJSON))
+	mux.HandleFunc("POST /api/v1/contact-addresses", h.writeAPI(h.createAddressJSON))
+	mux.HandleFunc("GET /api/v1/contact-addresses/{address_id}", h.readAPI(h.addressJSON))
+	mux.HandleFunc("PATCH /api/v1/contact-addresses/{address_id}", h.writeAPI(h.updateAddressJSON))
+	mux.HandleFunc("GET /api/v1/contact-tags", h.readAPI(h.tagsJSON))
+	mux.HandleFunc("POST /api/v1/contact-tags", h.writeAPI(h.createTagJSON))
+	mux.HandleFunc("GET /api/v1/contact-tags/{tag_id}", h.readAPI(h.tagJSON))
+	mux.HandleFunc("PATCH /api/v1/contact-tags/{tag_id}", h.writeAPI(h.updateTagJSON))
+	mux.HandleFunc("POST /api/v1/matters", h.writeAPI(h.createMatterJSON))
+	mux.HandleFunc("PATCH /api/v1/matters/{matter_id}", h.writeAPI(h.updateMatterJSON))
+	mux.HandleFunc("PUT /api/v1/matters/{matter_id}", h.writeAPI(h.updateMatterJSON))
+	mux.HandleFunc("GET /api/v1/matter-markers", h.readAPI(h.markersJSON))
+	mux.HandleFunc("POST /api/v1/matter-markers", h.writeAPI(h.createMarkerJSON))
+	mux.HandleFunc("GET /api/v1/matter-markers/{matter_marker_id}", h.readAPI(h.markerJSON))
+	mux.HandleFunc("DELETE /api/v1/matter-markers/{matter_marker_id}", h.writeAPI(h.removeMarkerJSON))
+	mux.HandleFunc("GET /api/v1/matters/{matter_id}/close-preview", h.readAPI(h.closePreviewJSON))
+	mux.HandleFunc("GET /api/v1/matters/{matter_id}/timeline", h.readAPI(h.timelineJSON))
+	mux.HandleFunc("GET /api/v1/matters/{matter_id}/wall", h.readAPI(h.wallGetJSON))
+	mux.HandleFunc("PUT /api/v1/matters/{matter_id}/wall", h.writeAPI(h.wallJSON))
+	mux.HandleFunc("GET /api/v1/worklists/matters-missing-case-number", h.readAPI(h.needsCaseJSON))
+	mux.HandleFunc("GET /api/v1/matter-parties", h.readAPI(h.partiesJSON))
+	mux.HandleFunc("POST /api/v1/matter-parties", h.writeAPI(h.createPartyJSON))
+	mux.HandleFunc("GET /api/v1/matter-parties/{party_id}", h.readAPI(h.partyJSON))
+	mux.HandleFunc("PATCH /api/v1/matter-parties/{party_id}", h.writeAPI(h.updatePartyJSON))
+	mux.HandleFunc("PUT /api/v1/matter-parties/{party_id}", h.writeAPI(h.updatePartyJSON))
+	mux.HandleFunc("GET /api/v1/notes", h.readAPI(h.notesJSON))
+	mux.HandleFunc("POST /api/v1/notes", h.writeAPI(h.createNoteJSON))
+	mux.HandleFunc("GET /api/v1/notes/{note_id}", h.readAPI(h.noteJSON))
+	mux.HandleFunc("PATCH /api/v1/notes/{note_id}", h.writeAPI(h.updateNoteJSON))
+	mux.HandleFunc("POST /api/v1/notes/{note_id}/archive", h.writeAPI(h.archiveNoteJSON))
+	mux.HandleFunc("GET /api/v1/conflict-records", h.readAPI(h.conflictsJSON))
+	mux.HandleFunc("POST /api/v1/conflict-records", h.writeAPI(h.createConflictJSON))
+	mux.HandleFunc("GET /api/v1/conflict-records/{conflict_record_id}", h.readAPI(h.conflictJSON))
+	mux.HandleFunc("PATCH /api/v1/conflict-records/{conflict_record_id}", h.writeAPI(h.updateConflictJSON))
+	mux.HandleFunc("POST /api/v1/matters/{matter_id}/conflict-checks", h.writeAPI(h.runCheckJSON))
+	mux.HandleFunc("GET /api/v1/matters/{matter_id}/conflict-checks", h.readAPI(h.listChecksJSON))
+	mux.HandleFunc("GET /api/v1/conflict-checks", h.readAPI(h.allChecksJSON))
+	mux.HandleFunc("GET /api/v1/conflict-checks/{conflict_check_id}", h.readAPI(h.checkJSON))
+	mux.HandleFunc("POST /api/v1/conflict-checks/{conflict_check_id}/decisions", h.writeAPI(h.decideJSON))
+	mux.HandleFunc("GET /api/v1/practice-areas", h.readAPI(h.areasJSON))
+	mux.HandleFunc("POST /api/v1/practice-areas", h.writeAPI(h.createAreaJSON))
+	mux.HandleFunc("GET /api/v1/practice-areas/{practice_area_id}", h.readAPI(h.areaJSON))
+	mux.HandleFunc("PATCH /api/v1/practice-areas/{practice_area_id}", h.writeAPI(h.updateAreaJSON))
+	mux.HandleFunc("GET /api/v1/counties", h.readAPI(h.countiesJSON))
+	mux.HandleFunc("POST /api/v1/counties", h.writeAPI(h.createCountyJSON))
+	mux.HandleFunc("GET /api/v1/counties/{county_id}", h.readAPI(h.countyJSON))
+	mux.HandleFunc("PATCH /api/v1/counties/{county_id}", h.writeAPI(h.updateCountyJSON))
+	mux.HandleFunc("GET /api/v1/referral-sources", h.readAPI(h.referralsJSON))
+	mux.HandleFunc("POST /api/v1/referral-sources", h.writeAPI(h.createReferralJSON))
+	mux.HandleFunc("GET /api/v1/referral-sources/{referral_source_id}", h.readAPI(h.referralJSON))
+	mux.HandleFunc("PATCH /api/v1/referral-sources/{referral_source_id}", h.writeAPI(h.updateReferralJSON))
+	mux.HandleFunc("GET /api/v1/custom-field-definitions", h.readAPI(h.fieldsJSON))
+	mux.HandleFunc("POST /api/v1/custom-field-definitions", h.writeAPI(h.createFieldJSON))
+	mux.HandleFunc("GET /api/v1/custom-field-definitions/{definition_id}", h.readAPI(h.fieldJSON))
+	mux.HandleFunc("PATCH /api/v1/custom-field-definitions/{definition_id}", h.writeAPI(h.updateFieldJSON))
+	mux.HandleFunc("POST /api/v1/custom-field-definitions/{definition_id}/retire", h.writeAPI(h.retireFieldJSON))
+}
+
+func decodeJSON(w http.ResponseWriter, body io.Reader, dst any) bool {
+	if err := json.NewDecoder(body).Decode(dst); err != nil {
+		writeErr(w, domain.Invalid("body", "body is invalid"))
+		return false
+	}
+	return true
+}
+
+type apiHandler func(http.ResponseWriter, *http.Request, domain.Principal)
+
+func (h *Handler) readAPI(next apiHandler) http.HandlerFunc  { return h.api(false, next) }
+func (h *Handler) writeAPI(next apiHandler) http.HandlerFunc { return h.api(true, next) }
+
+func (h *Handler) api(write bool, next apiHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := h.caller(w, r, write); ok {
+			next(w, r, p)
+		}
+	}
 }
 
 func (h *Handler) caller(w http.ResponseWriter, r *http.Request, write bool) (domain.Principal, bool) {
@@ -101,14 +123,9 @@ func (h *Handler) caller(w http.ResponseWriter, r *http.Request, write bool) (do
 	return p, true
 }
 
-func (h *Handler) createContactJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createContactJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body contactWrite
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	in := body.input()
@@ -131,14 +148,9 @@ func (h *Handler) createContactJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, doc)
 }
 
-func (h *Handler) updateContactJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateContactJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body contactWrite
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	id := domain.ID(r.PathValue("contact_id"))
@@ -166,11 +178,7 @@ func (h *Handler) updateContactJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, doc)
 }
 
-func (h *Handler) archiveContactJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) archiveContactJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.ArchiveContact(r.Context(), p, domain.ID(r.PathValue("contact_id")))
 	if err != nil {
 		writeErr(w, err)
@@ -189,11 +197,7 @@ func (h *Handler) archiveContactJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, doc)
 }
 
-func (h *Handler) contactCustomJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) contactCustomJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	id := domain.ID(r.PathValue("contact_id"))
 	values, err := decodeCustom(r)
 	if err != nil {
@@ -217,11 +221,7 @@ func (h *Handler) contactCustomJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, doc)
 }
 
-func (h *Handler) createPhoneJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createPhoneJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		ContactID domain.ID `json:"contact_id"`
 		Label     string    `json:"label"`
@@ -230,8 +230,7 @@ func (h *Handler) createPhoneJSON(w http.ResponseWriter, r *http.Request) {
 		From      string    `json:"effective_from"`
 		Primary   bool      `json:"primary"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	phone := body.E164
@@ -239,18 +238,10 @@ func (h *Handler) createPhoneJSON(w http.ResponseWriter, r *http.Request) {
 		phone = body.Phone
 	}
 	row, err := h.Svc.AddPhone(r.Context(), p, body.ContactID, body.Label, phone, body.From, body.Primary)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, phoneDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, phoneDoc)
 }
 
-func (h *Handler) createEmailJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createEmailJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		ContactID domain.ID `json:"contact_id"`
 		Label     string    `json:"label"`
@@ -258,23 +249,14 @@ func (h *Handler) createEmailJSON(w http.ResponseWriter, r *http.Request) {
 		From      string    `json:"effective_from"`
 		Primary   bool      `json:"primary"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.AddEmail(r.Context(), p, body.ContactID, body.Label, body.Email, body.From, body.Primary)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, emailDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, emailDoc)
 }
 
-func (h *Handler) createAddressJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createAddressJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		ContactID domain.ID `json:"contact_id"`
 		Label     string    `json:"label"`
@@ -288,8 +270,7 @@ func (h *Handler) createAddressJSON(w http.ResponseWriter, r *http.Request) {
 		From      string    `json:"effective_from"`
 		To        string    `json:"effective_to"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.AddAddress(r.Context(), p, domain.ContactAddress{
@@ -297,42 +278,24 @@ func (h *Handler) createAddressJSON(w http.ResponseWriter, r *http.Request) {
 		City: body.City, Region: body.Region, PostalCode: body.Postal, Country: body.Country,
 		EffectiveFrom: body.From, EffectiveTo: body.To,
 	})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, addressDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, addressDoc)
 }
 
-func (h *Handler) createTagJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createTagJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		ContactID domain.ID `json:"contact_id"`
 		Tag       string    `json:"tag"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.AddContactTag(r.Context(), p, body.ContactID, body.Tag)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, tagDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, tagDoc)
 }
 
-func (h *Handler) createMatterJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createMatterJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body matterWrite
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	in := body.input()
@@ -343,21 +306,12 @@ func (h *Handler) createMatterJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.Svc.GetMatter(r.Context(), p, row.ID)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, matterItem(view))
+	writeDoc(w, http.StatusCreated, view, err, matterItem)
 }
 
-func (h *Handler) updateMatterJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateMatterJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body matterWrite
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	id := domain.ID(r.PathValue("matter_id"))
@@ -373,18 +327,10 @@ func (h *Handler) updateMatterJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.Svc.GetMatter(r.Context(), p, row.ID)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, matterItem(view))
+	writeDoc(w, http.StatusOK, view, err, matterItem)
 }
 
-func (h *Handler) closePreviewJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) closePreviewJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	matter, warnings, err := h.Svc.PreviewClose(r.Context(), p, domain.ID(r.PathValue("matter_id")))
 	if err != nil {
 		writeErr(w, err)
@@ -393,11 +339,7 @@ func (h *Handler) closePreviewJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"matter_id": matter.ID, "warnings": warnings})
 }
 
-func (h *Handler) timelineJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) timelineJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.Timeline(r.Context(), p, domain.ID(r.PathValue("matter_id")))
 	if err != nil {
 		writeErr(w, err)
@@ -410,16 +352,11 @@ func (h *Handler) timelineJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": pageDoc(len(data))})
 }
 
-func (h *Handler) wallJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) wallJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		UserIDs []domain.ID `json:"user_ids"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	if err := h.Svc.SetWall(r.Context(), p, domain.ID(r.PathValue("matter_id")), body.UserIDs); err != nil {
@@ -429,11 +366,7 @@ func (h *Handler) wallJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"matter_id": r.PathValue("matter_id"), "user_ids": body.UserIDs})
 }
 
-func (h *Handler) needsCaseJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) needsCaseJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.NeedsCaseNumber(r.Context(), p)
 	if err != nil {
 		writeErr(w, err)
@@ -450,32 +383,18 @@ func (h *Handler) needsCaseJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": pageDoc(len(data))})
 }
 
-func (h *Handler) createPartyJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createPartyJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body partyWrite
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.AddParty(r.Context(), p, body.MatterID, body.input())
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, partyDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, partyDoc)
 }
 
-func (h *Handler) updatePartyJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updatePartyJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body partyWrite
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	id := domain.ID(r.PathValue("party_id"))
@@ -486,18 +405,10 @@ func (h *Handler) updatePartyJSON(w http.ResponseWriter, r *http.Request) {
 	} else {
 		row, err = h.Svc.UpdateParty(r.Context(), p, id, body.input())
 	}
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, partyDoc(row))
+	writeDoc(w, http.StatusOK, row, err, partyDoc)
 }
 
-func (h *Handler) notesJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) notesJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	q := r.URL.Query()
 	notes, next, err := h.Svc.ListNotes(r.Context(), p, NoteFilter{
 		Query: q.Get("q"), MatterID: domain.ID(q.Get("matter_id")), AuthorID: domain.ID(q.Get("author_id")),
@@ -514,60 +425,30 @@ func (h *Handler) notesJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), next))
 }
 
-func (h *Handler) createNoteJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createNoteJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body noteWrite
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.CreateNote(r.Context(), p, body.input())
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, h.noteDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, h.noteDoc)
 }
 
-func (h *Handler) noteJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) noteJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetNote(r.Context(), p, domain.ID(r.PathValue("note_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, h.noteDoc(row))
+	writeDoc(w, http.StatusOK, row, err, h.noteDoc)
 }
 
-func (h *Handler) createConflictJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createConflictJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body conflictWrite
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.CreateConflict(r.Context(), p, body.input())
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, conflictDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, conflictDoc)
 }
 
-func (h *Handler) runCheckJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) runCheckJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Names []string `json:"names"`
 	}
@@ -583,18 +464,10 @@ func (h *Handler) runCheckJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row, err := h.Svc.RunConflictCheck(r.Context(), p, domain.ID(r.PathValue("matter_id")), body.Names...)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, checkDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, checkDoc)
 }
 
-func (h *Handler) listChecksJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) listChecksJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ConflictChecks(r.Context(), p, domain.ID(r.PathValue("matter_id")))
 	if err != nil {
 		writeErr(w, err)
@@ -607,18 +480,13 @@ func (h *Handler) listChecksJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
 }
 
-func (h *Handler) decideJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) decideJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		HitID    domain.ID `json:"hit_id"`
 		Decision string    `json:"decision"`
 		Reason   string    `json:"reason"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	hit, err := h.Svc.DecideConflictOnCheck(r.Context(), p, domain.ID(r.PathValue("conflict_check_id")), body.HitID, body.Decision, body.Reason)
@@ -638,19 +506,14 @@ func (h *Handler) decideJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) createMarkerJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createMarkerJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		MatterID       domain.ID `json:"matter_id"`
 		MarkerID       domain.ID `json:"marker_id"`
 		Label          string    `json:"label"`
 		PracticeAreaID domain.ID `json:"practice_area_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	var row MatterMarker
@@ -660,18 +523,10 @@ func (h *Handler) createMarkerJSON(w http.ResponseWriter, r *http.Request) {
 	} else {
 		row, err = h.Svc.PinMarker(r.Context(), p, body.MatterID, body.Label, body.PracticeAreaID)
 	}
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, markerDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, markerDoc)
 }
 
-func (h *Handler) removeMarkerJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) removeMarkerJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	if err := h.Svc.RemoveMarkerID(r.Context(), p, domain.ID(r.PathValue("matter_marker_id"))); err != nil {
 		writeErr(w, err)
 		return

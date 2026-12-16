@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -148,6 +149,7 @@ func TestReleasePerfP95(t *testing.T) {
 	var all []time.Duration
 	var failed []string
 	var out strings.Builder
+	minSamples := n
 	fmt.Fprintf(&out, "\nAC-017 n=%d concurrency=%d\n%-8s %-26s %5s %9s %9s %9s %s\n", n, conc, "as", "endpoint", "n", "p50", "p95", "max", "result")
 	for _, who := range []struct {
 		name string
@@ -158,6 +160,7 @@ func TestReleasePerfP95(t *testing.T) {
 				continue
 			}
 			lat, status, err := perfRun(who.c, e.path, n, conc)
+			minSamples = min(minSamples, len(lat))
 			res := "ok"
 			switch {
 			case err != nil:
@@ -182,6 +185,7 @@ func TestReleasePerfP95(t *testing.T) {
 	fmt.Fprintf(&out, "overall  %-26s %5d %9s %9s %9s\n", "all requests", len(all), perfMs(perfPct(all, 50)), perfMs(overall), perfMs(perfPct(all, 100)))
 	t.Log(out.String())
 	fmt.Println(out.String())
+	fmt.Printf("AC-017 measured min_samples=%d\n", minSamples)
 	if only != "" {
 		failed = append(failed, "TOGAVSU_PERF_ONLY ran a subset; this is a diagnostic run, not an AC-017 result")
 	}
@@ -230,9 +234,9 @@ func perfRun(c *client, path string, n, conc int) ([]time.Duration, int, error) 
 		if err != nil {
 			return 0, 0, err
 		}
-		_, _ = io.Copy(io.Discard, res.Body)
-		_ = res.Body.Close()
-		return time.Since(start), res.StatusCode, nil
+		_, readErr := io.Copy(io.Discard, res.Body)
+		closeErr := res.Body.Close()
+		return time.Since(start), res.StatusCode, errors.Join(readErr, closeErr)
 	}
 	var slow bool
 	for i := 0; i < perfEnvInt("TOGAVSU_PERF_WARMUP", 5); i++ {
@@ -282,6 +286,20 @@ func perfRun(c *client, path string, n, conc int) ([]time.Duration, int, error) 
 	}
 	wg.Wait()
 	return lat, status, var1
+}
+
+func TestPerfRunRejectsTruncatedResponses(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "20")
+		_, _ = io.WriteString(w, "short")
+	}))
+	defer srv.Close()
+
+	t.Setenv("TOGAVSU_PERF_WARMUP", "1")
+	lat, code, err := perfRun(newClient(t, srv.URL), "/", 1, 1)
+	if code != http.StatusOK || !errors.Is(err, io.ErrUnexpectedEOF) || len(lat) != 0 {
+		t.Fatalf("truncated response counted as a sample: status=%d err=%v samples=%d", code, err, len(lat))
+	}
 }
 
 // perfDatabase returns the kept perf database and whether it must be seeded.

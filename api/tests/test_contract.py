@@ -7180,8 +7180,10 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(
             exempt,
             [
+                "declineCourtCalendarProposal", "deferCourtCalendarProposal",
                 "saveCalendarAccount", "deleteCalendarAccount", "saveCalendarLink", "deleteCalendarLink", "syncCalendarLink", "testCalendarLink", "putFileChunk",
-                "completeFileUpload",
+                "completeFileUpload", "cancelScheduledRestore",
+                "deleteCarryover", "bringBackCarryover", "leaveOutCarryover",
                 "exchangeModuleDeviceGrant",
                 "putModuleSecret",
                 "deleteModuleSecret",

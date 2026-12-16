@@ -130,12 +130,16 @@ func (h *Handler) portalHome(w http.ResponseWriter, r *http.Request, c Caller) {
 			name = n
 		}
 	}
+	nonce := frameNonce()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	// The restore notice script and its styles are the shell's; connect-src lets it poll.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'nonce-"+nonce+"'; connect-src 'self'")
 	esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(name)
 	_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Client portal</title>
+<link rel="stylesheet" href="/ui/static/app.css">
+<script src="/ui/static/restore-notice.js" nonce="` + nonce + `" defer></script>
 <style>body{font-family:system-ui,sans-serif;margin:2rem}h1{font-size:1.4rem}</style>
-</head><body><h1>` + esc + `</h1><p>The client portal isn't set up yet.</p></body></html>`))
+</head><body><div class="restore-notice" id="restore-notice" role="status" aria-live="polite" hidden></div><h1>` + esc + `</h1><p>The client portal isn't set up yet.</p></body></html>`))
 }
 
 func (h *Handler) portalTab(w http.ResponseWriter, r *http.Request, c Caller) {

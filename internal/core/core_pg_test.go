@@ -287,7 +287,10 @@ func TestBrowserSetupAndSignIn(t *testing.T) {
 	if r := b.do("POST", "/admin/settings/practice.matter_page_size", url.Values{"value": {"30"}}); r.code != http.StatusForbidden {
 		t.Fatalf("settings form without csrf: %d %s", r.code, r.body)
 	}
-	b.must(http.StatusSeeOther, "POST", "/logout", url.Values{"csrf": {csrfFrom(t, b)}})
+	// The shell sends the sign-out by fetch: the redirect comes back as an address.
+	if r := b.do("POST", "/logout", url.Values{"csrf": {csrfFrom(t, b)}}, "Togavsu-Save", "1"); r.code != http.StatusNoContent || r.loc != "" {
+		t.Fatalf("sign-out sent by fetch: %d %q", r.code, r.loc)
+	}
 	if r := b.do("GET", "/practice/matters", nil); r.code != http.StatusSeeOther || r.loc != "/login" {
 		t.Fatalf("signed out browser on a screen: %d %q", r.code, r.loc)
 	}

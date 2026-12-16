@@ -119,6 +119,31 @@ type RestoreRecord struct {
 	// from another computer without its field key, so what was sealed with that
 	// key does not open here. Empty when nothing was lost.
 	Reenter []string `json:"reenter,omitempty"`
+	// ModuleData has one line per module data volume: put back from the backup,
+	// not put back and why, or kept as it was because the backup had none for it.
+	ModuleData []string `json:"module_data,omitempty"`
+	// ModuleDataFailed is true when a module's files didn't go back or a module
+	// was left stopped (ModuleData says which).
+	ModuleDataFailed bool `json:"module_data_failed,omitempty"`
+	// ModulesStopped names the modules the restore left stopped.
+	ModulesStopped []string `json:"modules_stopped,omitempty"`
+	// Request is the caller's id for the request that admitted this restore. A
+	// repeat of that request gets this record back and starts nothing, so a
+	// caller that lost the answer can ask again without a second restore.
+	Request string `json:"request,omitempty"`
+	// RequestedBy is the core user who asked for the restore, and ScheduledAt when
+	// that user set its countdown (zero for a restore started at once). The core's
+	// audit rows for both are replaced by the restore; this record keeps them.
+	RequestedBy string    `json:"requested_by,omitempty"`
+	ScheduledAt time.Time `json:"scheduled_at,omitzero"`
+}
+
+// RestoreAsk is a caller's restore request: its id (see RestoreRecord.Request),
+// who asked, and when a countdown for it was set.
+type RestoreAsk struct {
+	ID          string
+	By          string
+	ScheduledAt time.Time
 }
 
 // Catalog reads live database names. An error means the catalog was not
@@ -151,14 +176,35 @@ type Operations struct {
 	Now             func() time.Time
 	RestoreTimeout  time.Duration
 	RecoveryTimeout time.Duration
-	jobs            map[string]RestoreRecord
-	jobsMu          sync.Mutex
+	// Carryover, when set, lists the work staff saved after the backup each time a
+	// restore commits, before the core starts again (carryOver).
+	Carryover *Carryover
+	// ClearPrepared, when set, refuses unresolved prepared transactions in the core
+	// database (ClearPreparedCommand). A restore calls it
+	// once the cores have stopped and before it takes the safety backup, and fails with
+	// nothing changed when it fails. The swap checks again right before it renames
+	// the database (swapDatabase).
+	ClearPrepared func(ctx context.Context) error
+	jobs          map[string]RestoreRecord
+	jobsMu        sync.Mutex
+	// journalMu keeps a restore's record from losing a module step saved while
+	// another write to the same record reads and rewrites it.
+	journalMu sync.Mutex
+	admitting map[string]int
 	// held lists restores whose terminal record is not published yet; the
 	// value is that record once it exists.
 	held map[string]*RestoreRecord
 	// files holds each running restore's kept file export until the core is
 	// back to take it.
 	files map[string]keptFiles
+	// moduleSpool holds a restore's checked module data until it is written.
+	moduleSpool map[string]keptModuleData
+	// moduleWaiting holds a restore's modules from when their files are written
+	// until the restore's file import is done.
+	moduleWaiting map[string]modulesAfterFiles
+	// moduleImporting counts restores writing module data; the core stays held
+	// until each is done, so no module writes into a volume about to be replaced.
+	moduleImporting int
 	// rollingBack counts file rollbacks in progress. Their record is already
 	// failed, so the journal alone would let users back into the restored core
 	// while the safety backup is still being put back.
@@ -188,11 +234,9 @@ func (o *Operations) recoveryTimeout() time.Duration {
 	return time.Minute
 }
 
-// snapshotPass reads the passphrase and publishes it on Store. The caller
-// must already hold the operation gate. Busy, invalid, and shutting-down
-// requests return before this runs, so they cannot race a backup or restore
-// that is reading Store.Passphrase.
-func (o *Operations) snapshotPass() (string, error) {
+// readPass reads the passphrase without publishing it on Store, for a check that
+// runs outside the operation gate.
+func (o *Operations) readPass() (string, error) {
 	var pass string
 	if o.Passphrase != nil {
 		got, err := o.Passphrase()
@@ -206,8 +250,25 @@ func (o *Operations) snapshotPass() (string, error) {
 	if pass == "" {
 		return "", ErrPassphraseRequired
 	}
+	return pass, nil
+}
+
+// snapshotPass reads the passphrase and publishes it on Store. The caller
+// must already hold the operation gate. Busy, invalid, and shutting-down
+// requests return before this runs, so they cannot race a backup or restore
+// that is reading Store.Passphrase.
+func (o *Operations) snapshotPass() (string, error) {
+	pass, err := o.readPass()
+	if err != nil {
+		return "", err
+	}
 	if o.Store != nil {
 		o.Store.Passphrase = pass
+	}
+	if o.Carryover != nil {
+		// A changed passphrase seals the carry-over sets again while the store
+		// still holds the one before.
+		o.Carryover.Store.NotePassphrase(pass)
 	}
 	return pass, nil
 }
@@ -219,11 +280,12 @@ func (o *Operations) CreateBackup(ctx context.Context, reason string) (BackupMet
 	if o.shutting.Load() {
 		return BackupMeta{}, ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return BackupMeta{}, ErrBusy
+	o.Store.StopPauseWaits("another backup started")
+	held, err := takeLocks(gateLock(ctx, o.Gate))
+	if err != nil {
+		return BackupMeta{}, err
 	}
-	defer release()
+	defer held.release()
 	if _, err := o.snapshotPass(); err != nil {
 		return BackupMeta{}, err
 	}
@@ -241,11 +303,12 @@ func (o *Operations) Update(ctx context.Context, force bool) (UpdateResult, erro
 	if o.shutting.Load() {
 		return UpdateResult{}, ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return UpdateResult{}, ErrBusy
+	o.Store.StopPauseWaits("an update started")
+	held, err := takeLocks(gateLock(ctx, o.Gate))
+	if err != nil {
+		return UpdateResult{}, err
 	}
-	defer release()
+	defer held.release()
 	if o.Updater != nil && o.Updater.Journal == nil {
 		o.Updater.Journal = o.UpdateJournal
 	}
@@ -254,6 +317,12 @@ func (o *Operations) Update(ctx context.Context, force bool) (UpdateResult, erro
 	}
 	if o.Updater == nil {
 		return UpdateResult{}, ErrReleaseIndexUnconfigured
+	}
+	// An update migrates the live database, can put its pre-update backup back
+	// (Rollback) and replaces the core, so it waits for a bring-back whose
+	// outcome or cores are still owed (Carryover.BeforeSwap).
+	if err := o.Carryover.BeforeSwap(ctx, "update"); err != nil {
+		return UpdateResult{}, err
 	}
 	if _, err := o.snapshotPass(); err != nil && !errors.Is(err, ErrPassphraseRequired) {
 		return UpdateResult{}, err
@@ -282,11 +351,14 @@ func (o *Operations) DeleteBackup(ctx context.Context, id string) error {
 	if o.shutting.Load() {
 		return ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return ErrBusy
+	o.Store.StopPauseWaits("an admin deleted a backup")
+	// The module lifecycle lock is held shared, so a backup an uninstall's delete
+	// relies on stays while that uninstall's lease is held, as well as while it is pinned.
+	held, err := takeLocks(gateLock(ctx, o.Gate), modulesShared(o.moduleData()))
+	if err != nil {
+		return err
 	}
-	defer release()
+	defer held.release()
 	if err := o.admit(ctx); err != nil {
 		return err
 	}
@@ -305,11 +377,11 @@ func (o *Operations) Prune(ctx context.Context, local time.Duration) error {
 	if o.shutting.Load() {
 		return ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return ErrBusy
+	held, err := takeLocks(gateLock(ctx, o.Gate), modulesShared(o.moduleData()))
+	if err != nil {
+		return err
 	}
-	defer release()
+	defer held.release()
 	if err := o.admit(ctx); err != nil {
 		return err
 	}
@@ -329,6 +401,7 @@ func (o *Operations) Prune(ctx context.Context, local time.Duration) error {
 func (o *Operations) BeginShutdown() {
 	if o != nil {
 		o.shutting.Store(true)
+		o.Carryover.BeginShutdown()
 	}
 }
 
@@ -344,7 +417,7 @@ func (o *Operations) Wait(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
-		return nil
+		return o.Carryover.Wait(ctx)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -501,9 +574,128 @@ func (o *Operations) LookupRestore(id string) (RestoreRecord, bool, error) {
 	return RestoreRecord{}, false, nil
 }
 
+// Track the entire HTTP submission, including reading its body before the
+// operation gate is acquired. Duplicate submissions settle independently.
+func (o *Operations) beginAdmission(request string) func() {
+	if request == "" {
+		return func() {}
+	}
+	o.jobsMu.Lock()
+	if o.admitting == nil {
+		o.admitting = make(map[string]int)
+	}
+	o.admitting[request]++
+	o.jobsMu.Unlock()
+	return func() {
+		o.jobsMu.Lock()
+		defer o.jobsMu.Unlock()
+		o.admitting[request]--
+		if o.admitting[request] == 0 {
+			delete(o.admitting, request)
+		}
+	}
+}
+
+func (o *Operations) settledRequest(request string) (RestoreRecord, bool, error) {
+	o.jobsMu.Lock()
+	active := o.admitting[request] > 0
+	o.jobsMu.Unlock()
+	if active {
+		return RestoreRecord{}, false, ErrBusy
+	}
+	return o.RestoreByRequest(request)
+}
+
+// RestoreByRequest finds the restore that a caller's request id admitted, in
+// memory or in the ledger. A failed admission carries no request id, so it is
+// never found here: that request restored nothing.
+func (o *Operations) RestoreByRequest(request string) (RestoreRecord, bool, error) {
+	if request == "" {
+		return RestoreRecord{}, false, nil
+	}
+	o.jobsMu.Lock()
+	for _, rec := range o.jobs {
+		if rec.Request == request {
+			o.jobsMu.Unlock()
+			return rec, true, nil
+		}
+	}
+	for _, rec := range o.held {
+		if rec != nil && rec.Request == request {
+			got := *rec
+			o.jobsMu.Unlock()
+			return got, true, nil
+		}
+	}
+	o.jobsMu.Unlock()
+	// The journal commits the id with the accepted record; the ledger may have
+	// missed its line, so the journal is asked first.
+	if o.Journal != nil {
+		got, ok, err := o.Journal.ByRequest(request)
+		if err != nil {
+			return RestoreRecord{}, false, err
+		}
+		if ok {
+			return got.Record, true, nil
+		}
+	}
+	if o.Ledger == nil {
+		return RestoreRecord{}, false, nil
+	}
+	events, err := o.Ledger.List("restore")
+	if err != nil {
+		return RestoreRecord{}, false, err
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Fields["request"] != request {
+			continue
+		}
+		rec, ok, err := o.LookupRestore(events[i].Fields["id"])
+		if err != nil {
+			return RestoreRecord{}, false, err
+		}
+		if !ok {
+			rec = recordFromEvent(events[i])
+		}
+		return rec, true, nil
+	}
+	return RestoreRecord{}, false, nil
+}
+
+// UnledgeredRestores returns the restores in memory or the journal that have no
+// line in the ledger, as when a ledger append failed while the restore ran.
+func (o *Operations) UnledgeredRestores(ledgered map[string]bool) ([]RestoreRecord, error) {
+	out := []RestoreRecord{}
+	seen := map[string]bool{}
+	o.jobsMu.Lock()
+	for id, rec := range o.jobs {
+		if !ledgered[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, rec)
+		}
+	}
+	o.jobsMu.Unlock()
+	if o.Journal != nil {
+		all, err := o.Journal.All()
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range all {
+			id := rec.Record.ID
+			if id == "" || ledgered[id] || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, rec.Record)
+		}
+	}
+	return out, nil
+}
+
 func recordFromEvent(ev Event) RestoreRecord {
 	rec := RestoreRecord{
 		ID:       ev.Fields["id"],
+		Request:  ev.Fields["request"],
 		BackupID: ev.Fields["backup_id"],
 		Status:   ev.Fields["status"],
 		Error:    ev.Fields["error"],
@@ -521,6 +713,8 @@ func recordFromEvent(ev Event) RestoreRecord {
 		rec.Started = ev.Time
 	}
 	rec.Finished, _ = time.Parse(time.RFC3339Nano, ev.Fields["finished"])
+	rec.RequestedBy = ev.Fields["requested_by"]
+	rec.ScheduledAt, _ = time.Parse(time.RFC3339Nano, ev.Fields["scheduled_at"])
 	return rec
 }
 
@@ -560,6 +754,18 @@ type restoreSource struct {
 // decrypt and checksum work before it publishes the archive. A nil src
 // validates an archive already on the local volume.
 func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src *restoreSource) (RestoreRecord, func(), error) {
+	return o.admitRequested(ctx, backupID, src, RestoreAsk{})
+}
+
+// admitRequested is admitRestoreFrom for a caller's request id. When a restore
+// that id admitted is already on record, it returns that record with a nil
+// release and a nil error, and starts nothing. The id is checked again under
+// the gate, so a repeat that races its first request finds the first's record.
+func (o *Operations) admitRequested(ctx context.Context, backupID string, src *restoreSource, ask RestoreAsk) (RestoreRecord, func(), error) {
+	request := ask.ID
+	if rec, ok, err := o.RestoreByRequest(request); err != nil || ok {
+		return rec, nil, err
+	}
 	source := ""
 	if src != nil {
 		source = src.Origin
@@ -567,15 +773,29 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 	if o.shutting.Load() {
 		return RestoreRecord{}, nil, ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return RestoreRecord{}, nil, ErrBusy
+	o.Store.StopPauseWaits("a restore started")
+	gate, err := takeLocks(gateLock(ctx, o.Gate))
+	if err != nil {
+		return RestoreRecord{}, nil, err
 	}
+	release := gate.release
 	if o.shutting.Load() {
 		release()
 		return RestoreRecord{}, nil, ErrShuttingDown
 	}
+	if rec, ok, err := o.RestoreByRequest(request); err != nil || ok {
+		release()
+		return rec, nil, err
+	}
 	if err := o.admit(ctx); err != nil {
+		release()
+		return RestoreRecord{}, nil, err
+	}
+	// A restore replaces the live database. A bring-back's outcome is read from
+	// its commit record in that database, so the restore waits until every
+	// bring-back is settled and has its logins and cores back
+	// (Carryover.BeforeSwap). The refusal publishes no restore id.
+	if err := o.Carryover.BeforeSwap(ctx, "restore"); err != nil {
 		release()
 		return RestoreRecord{}, nil, err
 	}
@@ -605,9 +825,9 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 		rec, ferr := o.failedRestore(backupID, source, err)
 		return rec, nil, ferr
 	}
-	if len(man.Files) > 0 || (man.FileBytes != nil && o.RestoreFiles == nil) {
+	if aerr := AdmitManifest(man, o.RestoreFiles != nil); aerr != nil {
 		release()
-		rec, ferr := o.failedRestore(backupID, source, ErrFileRestoreUnsupported)
+		rec, ferr := o.failedRestore(backupID, source, aerr)
 		return rec, nil, ferr
 	}
 	if err := ctx.Err(); err != nil {
@@ -624,7 +844,8 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 		release()
 		return RestoreRecord{}, nil, err
 	}
-	rec := RestoreRecord{ID: opID, BackupID: backupID, Source: source, Status: "accepted", Started: o.now().UTC()}
+	rec := RestoreRecord{ID: opID, BackupID: backupID, Source: source, Status: "accepted", Started: o.now().UTC(), Request: request,
+		RequestedBy: ask.By, ScheduledAt: ask.ScheduledAt.UTC()}
 	if _, err := o.persist(rec, phaseAccepted, nil); err != nil {
 		release()
 		return RestoreRecord{}, nil, err
@@ -634,6 +855,17 @@ func (o *Operations) admitRestoreFrom(ctx context.Context, backupID string, src 
 		release()
 		o.active.Done()
 	}, nil
+}
+
+// AdmitManifest is the refusal a checked archive meets before a restore is
+// admitted: an archive with per-file entries (an older layout) is never restored,
+// and one with a file export needs a file restorer (restoresFiles). The core runs it
+// before a countdown with restoresFiles true, the way the supervisor is wired.
+func AdmitManifest(man Manifest, restoresFiles bool) error {
+	if len(man.Files) > 0 || (man.FileBytes != nil && !restoresFiles) {
+		return ErrFileRestoreUnsupported
+	}
+	return nil
 }
 
 func (o *Operations) failedRestore(backupID, source string, cause error) (RestoreRecord, error) {
@@ -652,6 +884,7 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 			o.PutJob(done)
 		}
 	}()
+	defer func() { done = o.settleModuleData(rec.ID, done) }()
 	opCtx, cancel := context.WithTimeout(context.Background(), o.restoreTimeout())
 	defer cancel()
 	rec.Status = "running"
@@ -675,6 +908,22 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 	if err != nil {
 		return o.closeStopped(rec, stopped, err, "journal_unpersisted")
 	}
+	// Modules with a data volume stop before the safety backup and stay stopped
+	// until their files are back, so the safety backup holds every write they made.
+	if err := o.holdModules(opCtx, rec.ID); err != nil {
+		return o.closeStopped(rec, stopped, err, "")
+	}
+	// A prepared transaction, whoever prepared it, holds locks the safety backup's
+	// pg_dump can wait on, and Postgres won't replace a database that holds one.
+	// Refuse until the owning protocol settles the prepared transaction.
+	if o.ClearPrepared != nil {
+		if err := o.ClearPrepared(opCtx); err != nil {
+			if o.Outbox != nil {
+				_ = o.Outbox.Notify(context.Background(), "Restore failed", "The backup was not restored. Existing data was left in place. Cause: "+Scrub(err.Error()))
+			}
+			return o.closeStopped(rec, stopped, err, "")
+		}
+	}
 	safety, err := o.Store.Create(opCtx, reasonSafety)
 	if err != nil {
 		return o.closeStopped(rec, stopped, err, "")
@@ -696,6 +945,17 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 				return err
 			}
 			if err := o.keepFiles(rec.ID, payload.FileBytes, safety.ID); err != nil {
+				return err
+			}
+		}
+		// Module data volumes were checked with the archive; they are spooled here so
+		// they can be written after the swap, once the database they match is live.
+		// A backup that lists its modules needs a decision for each module installed
+		// since it was taken even when it holds no module files, so that work is
+		// journaled too.
+		moduleData := (len(payload.ModuleData) > 0 || payload.Manifest.ModulesListed) && o.moduleData() != nil
+		if o.moduleData() != nil {
+			if err := o.keepModuleData(rec.ID, payload, safety.ID); err != nil {
 				return err
 			}
 		}
@@ -763,11 +1023,22 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 			})
 			return herr
 		})
-		var spooled func(*journalRecord)
-		if payload.FileBytes != "" {
-			spooled = func(cur *journalRecord) {
+		spooled := func(cur *journalRecord) {
+			// A rollback restore puts staff's data back over a restore users were
+			// held out of, so it has no work to carry over.
+			if !strings.HasPrefix(rec.Source, "rollback:") {
+				cur.SafetyID = safety.ID
+			}
+			if payload.FileBytes != "" {
 				cur.Files = filesPending
 				cur.FilesSafety = safety.ID
+			}
+			if moduleData {
+				cur.ModuleData = filesPending
+				if len(payload.ModuleData) == 0 {
+					cur.ModuleData = moduleDataListed
+				}
+				cur.ModuleDataSafety = safety.ID
 			}
 		}
 		if _, perr := o.persist(o.current(rec.ID, rec), phaseApplying, spooled); perr != nil {
@@ -811,6 +1082,14 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 }
 
 func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, persistErr error) (RestoreRecord, error) {
+	// Module volumes go back first: the swap has committed, and a core that
+	// doesn't come back healthy leaves the restore pending, which must not leave
+	// the modules running on the files from before.
+	rec = o.importModuleData(rec)
+	// The modules the restore didn't keep stopped start only once the file import
+	// is done; a restore left pending leaves them to the next recovery.
+	defer o.leaveModulesWaiting(rec.ID)
+	o.carryOver(rec, stopped)
 	if startErr := o.restoreWriters(rec, stopped); startErr != nil {
 		if o.Outbox != nil {
 			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: core not healthy", "The backup's data was restored, but the core didn't come back healthy. The restore stays open. Togavsu tries again the next time the supervisor starts. Cause: "+Scrub(startErr.Error()))
@@ -821,10 +1100,11 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 	if done {
 		return rec, ferr
 	}
+	rec = o.releaseModulesAfterFiles(rec)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Finished = o.now().UTC()
-	saved, perr := o.persist(rec, phaseCompleted, nil)
+	saved, perr := o.persist(rec, phaseCompleted, clearModuleData)
 	if perr != nil {
 		return o.keepPending(rec, phaseApplied, "journal_unpersisted", errors.Join(persistErr, perr))
 	}
@@ -833,6 +1113,62 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 			"The backup doesn't carry the field encryption key that sealed the secrets listed below, so Togavsu can't open them here. Enter each listed setting again on its Administrative tab. For each module under Module secrets, open that module and enter its keys again or reconnect its account. Storage backend connection settings and SSNs or EINs go in through the API only: PATCH /api/v1/storage-backends/{id} for a backend and PATCH /api/v1/contacts/{id} for a contact. The list counts SSNs and EINs but doesn't say which contacts held them.\n\nWhat Togavsu couldn't open:\n"+strings.Join(saved.Reenter, "\n"))
 	}
 	return saved, nil
+}
+
+// carryOver lists the work staff saved after the backup once a restore has committed,
+// before its writers start again, so nobody writes into the restored database first.
+// It runs once per restore: the journal's SafetyID says the listing is still owed and is
+// cleared once it ran or was given up. It never fails or holds the restore; a problem
+// is mailed to the admin, and the work stays in the safety backup.
+//
+// stopped is the restore's list of the cores it stopped, so they are known to be
+// still stopped. A recovery (stopped empty) inspects the cores the journal says the
+// restore stopped: when one is running already, staff may have written into the
+// restored database, so the set is not collected and the admin is told where the work is.
+func (o *Operations) carryOver(rec RestoreRecord, stopped []ContainerInfo) {
+	if o.Carryover == nil || o.Journal == nil {
+		return
+	}
+	item, ok := o.journalItem(rec.ID)
+	if !ok || item.SafetyID == "" {
+		return
+	}
+	safety := item.SafetyID
+	if len(stopped) == 0 && o.writersStarted(item) {
+		o.Carryover.notify("Restore finished: work saved after the backup wasn't listed",
+			"Restore finished, but the core started again before Togavsu could list the work saved after the backup, so it wasn't listed. That work is in safety backup "+safety+".")
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), o.restoreTimeout())
+		o.Carryover.collectForRestore(ctx, rec, safety)
+		cancel()
+	}
+	o.journalMu.Lock()
+	defer o.journalMu.Unlock()
+	latest, ok := o.journalItem(rec.ID)
+	if ok && latest.SafetyID == safety {
+		latest.SafetyID = ""
+		_ = o.Journal.Put(latest)
+	}
+}
+
+// writersStarted reports whether a core the restore stopped is running, or can't be
+// seen, which is treated the same.
+func (o *Operations) writersStarted(item journalRecord) bool {
+	if o.Runtime == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), o.recoveryTimeout())
+	defer cancel()
+	for _, c := range item.Containers {
+		if !c.StopIntended || !writerShouldReturn(c.Prior) {
+			continue
+		}
+		info, err := o.Runtime.Inspect(ctx, c.ID)
+		if err != nil || unobservedState(info) || info.Running || info.State == "running" {
+			return true
+		}
+	}
+	return false
 }
 
 // importFiles writes a committed restore's file export through the running core.
@@ -886,6 +1222,11 @@ func (o *Operations) importFiles(rec RestoreRecord) (RestoreRecord, bool, error)
 func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, err error) (RestoreRecord, error) {
 	rec.Error = "cleanup_pending"
 	rec.Cleanup = "pending"
+	// The swap replaced the database, so the module volumes go back before
+	// anything that can leave the restore pending.
+	rec = o.importModuleData(rec)
+	defer o.leaveModulesWaiting(rec.ID)
+	o.carryOver(rec, stopped)
 	if startErr := o.restoreWriters(rec, stopped); startErr != nil {
 		return o.keepPending(rec, phaseApplied, writerRecoveryReason(startErr), startErr)
 	}
@@ -901,13 +1242,14 @@ func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, e
 	if done {
 		return rec, ferr
 	}
+	rec = o.releaseModulesAfterFiles(rec)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Finished = o.now().UTC()
 	if cleared {
 		rec.Error = ""
 		rec.Cleanup = ""
-		saved, perr := o.persist(rec, phaseCompleted, nil)
+		saved, perr := o.persist(rec, phaseCompleted, clearModuleData)
 		if perr != nil {
 			rec.Error = "cleanup_pending"
 			rec.Cleanup = "pending"
@@ -936,7 +1278,7 @@ func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, e
 		}
 		_ = o.Outbox.Notify(context.Background(), "Restore cleanup failed", body+Scrub(cause.Error()))
 	}
-	saved, perr := o.persist(rec, phaseCompleted, nil)
+	saved, perr := o.persist(rec, phaseCompleted, clearModuleData)
 	if perr != nil {
 		return o.keepPending(rec, phaseApplied, "journal_unpersisted", perr)
 	}
@@ -1446,12 +1788,6 @@ func upsertContainer(list []containerIntent, item containerIntent) []containerIn
 	return append(list, item)
 }
 
-func (o *Operations) restartConfirmed(cores []ContainerInfo) error {
-	ctx, cancel := context.WithTimeout(context.Background(), o.recoveryTimeout())
-	defer cancel()
-	return o.restart(ctx, cores)
-}
-
 // Recover reconciles incomplete restores before new destructive work is
 // admitted. It inspects live containers and, when a swap was intended, the
 // live database catalog. It does not start writers when that state is
@@ -1463,11 +1799,11 @@ func (o *Operations) Recover(ctx context.Context) error {
 	if o.shutting.Load() {
 		return ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return ErrBusy
+	held, err := takeLocks(gateLock(ctx, o.Gate))
+	if err != nil {
+		return err
 	}
-	defer release()
+	defer held.release()
 	return o.recoverLocked(ctx)
 }
 
@@ -1484,6 +1820,12 @@ func (o *Operations) admit(ctx context.Context) error {
 }
 
 func (o *Operations) recoverLocked(ctx context.Context) error {
+	err := o.recoverJournal(ctx)
+	o.recoverModules(ctx)
+	return err
+}
+
+func (o *Operations) recoverJournal(ctx context.Context) error {
 	var errs []error
 	if catalog, ok := o.Catalog.(interface {
 		Reconcile(context.Context) error
@@ -1610,6 +1952,9 @@ func (o *Operations) recoverOne(ctx context.Context, item journalRecord) error {
 		return nil
 	}
 	if item.Phase == phaseApplied || rec.Cleanup == "pending" || rec.Error == "cleanup_pending" {
+		rec = o.importModuleData(rec)
+		defer o.leaveModulesWaiting(rec.ID)
+		o.carryOver(rec, nil)
 		if err := o.restoreWriters(rec, nil); err != nil {
 			_, perr := o.keepPending(rec, phaseApplied, writerRecoveryReason(err), err)
 			return errors.Join(err, perr)
@@ -1647,10 +1992,11 @@ func (o *Operations) recoverOne(ctx context.Context, item journalRecord) error {
 			}
 			return nil
 		}
+		rec = o.releaseModulesAfterFiles(rec)
 		rec.Status = "completed"
 		rec.Recovery = ""
 		rec.Finished = o.now().UTC()
-		if _, err := o.persist(rec, phaseCompleted, nil); err != nil {
+		if _, err := o.persist(rec, phaseCompleted, clearModuleData); err != nil {
 			_, perr := o.keepPending(rec, phaseApplied, "journal_unpersisted", err)
 			return errors.Join(err, perr)
 		}
@@ -1744,6 +2090,9 @@ func (o *Operations) recoverCommitted(item journalRecord) error {
 		}
 		return nil
 	}
+	rec = o.importModuleData(rec)
+	defer o.leaveModulesWaiting(rec.ID)
+	o.carryOver(rec, nil)
 	if err := o.restoreWriters(rec, nil); err != nil {
 		_, perr := o.keepPending(rec, phaseApplied, writerRecoveryReason(err), err)
 		return errors.Join(err, perr)
@@ -1755,12 +2104,13 @@ func (o *Operations) recoverCommitted(item journalRecord) error {
 		}
 		return nil
 	}
+	rec = o.releaseModulesAfterFiles(rec)
 	rec.Status = "completed"
 	rec.Recovery = ""
 	rec.Cleanup = ""
 	rec.Error = ""
 	rec.Finished = o.now().UTC()
-	if _, err := o.persist(rec, phaseCompleted, nil); err != nil {
+	if _, err := o.persist(rec, phaseCompleted, clearModuleData); err != nil {
 		_, perr := o.keepPending(rec, phaseApplied, "journal_unpersisted", err)
 		return errors.Join(err, perr)
 	}
@@ -1847,6 +2197,13 @@ func (o *Operations) dropRolledBackFresh(item journalRecord) {
 	ctx, cancel := context.WithTimeout(context.Background(), o.recoveryTimeout())
 	defer cancel()
 	_ = dropper.DropVerified(ctx, db.OpID, db.Fresh, db.FreshOID)
+}
+
+// Unresolved reports a restore or an update that its journal still holds
+// open (ErrRecoveryRequired). It reads the journals only and takes no gate.
+// A bring-back calls it after it takes the gate (Carryover.Unresolved).
+func (o *Operations) Unresolved() error {
+	return o.blockUnresolved()
 }
 
 func (o *Operations) blockUnresolved() error {
@@ -1998,11 +2355,6 @@ func (o *Operations) leftUnobserved(ctx context.Context, item journalRecord) boo
 	return o.reconcileWriters(ctx, item) != nil
 }
 
-func (o *Operations) persistRunning(rec RestoreRecord) {
-	rec.Status = "running"
-	_, _ = o.persist(rec, phaseRunning, nil)
-}
-
 func (o *Operations) current(id string, fallback RestoreRecord) RestoreRecord {
 	if o.Journal != nil {
 		got, ok, err := o.Journal.Latest(id)
@@ -2031,10 +2383,12 @@ func (o *Operations) persist(rec RestoreRecord, phase string, mutate func(*journ
 	cur := journalRecord{Record: rec, Phase: phase}
 	var prev journalRecord
 	var ok bool
+	o.journalMu.Lock()
 	if o.Journal != nil {
 		var err error
 		prev, ok, err = o.Journal.Latest(rec.ID)
 		if err != nil {
+			o.journalMu.Unlock()
 			return rec, err
 		}
 		if ok {
@@ -2042,6 +2396,13 @@ func (o *Operations) persist(rec RestoreRecord, phase string, mutate func(*journ
 			cur.Database = prev.Database
 			cur.Files = prev.Files
 			cur.FilesSafety = prev.FilesSafety
+			cur.SafetyID = prev.SafetyID
+			cur.ModuleData = prev.ModuleData
+			cur.ModuleDataSafety = prev.ModuleDataSafety
+			cur.ModuleSteps = prev.ModuleSteps
+			cur.ModuleReplayed = prev.ModuleReplayed
+			cur.ModuleVolumesAdded = prev.ModuleVolumesAdded
+			cur.RemoveModuleVolumes = prev.RemoveModuleVolumes
 		}
 	}
 	cur.Record = rec
@@ -2075,9 +2436,11 @@ func (o *Operations) persist(rec RestoreRecord, phase string, mutate func(*journ
 	rec = cur.Record
 	if o.Journal != nil {
 		if err := o.Journal.Put(cur); err != nil {
+			o.journalMu.Unlock()
 			return rec, err
 		}
 	}
+	o.journalMu.Unlock()
 	o.PutJob(rec)
 	o.recordRestore(rec)
 	return rec, nil
@@ -2087,18 +2450,18 @@ func (o *Operations) TestRestore(ctx context.Context, id string) error {
 	if o.shutting.Load() {
 		return ErrShuttingDown
 	}
-	release, ok := o.Gate.Acquire(ctx)
-	if !ok {
-		return ErrBusy
+	held, err := takeLocks(gateLock(ctx, o.Gate))
+	if err != nil {
+		return err
 	}
-	defer release()
+	defer held.release()
 	if _, err := o.snapshotPass(); err != nil {
 		return err
 	}
 	if o.Measure == nil {
 		return errors.New("test restore is not configured")
 	}
-	err := o.Store.TestRestore(ctx, id, o.Measure)
+	err = o.Store.TestRestore(ctx, id, o.Measure)
 	status := "ok"
 	if err != nil {
 		status = "failed"
@@ -2153,9 +2516,18 @@ func (o *Operations) markFailed(rec RestoreRecord, err error) (RestoreRecord, er
 	return o.persist(rec, phaseFailed, nil)
 }
 
+// finish ends a restore that stopped no writer. When the journal can't take the
+// failure either, memory still says it failed: nothing was stopped or changed,
+// and a record left running would hold the core's notice up while it is healthy.
+// The journal's earlier record is recovered at the next start.
 func (o *Operations) finish(rec RestoreRecord, err error) RestoreRecord {
 	saved, perr := o.markFailed(rec, err)
 	if perr != nil {
+		rec.Status = "failed"
+		if rec.Error == "" {
+			rec.Error, _ = PublicCode(err)
+		}
+		rec.Finished = o.now().UTC()
 		o.PutJob(rec)
 		return rec
 	}
@@ -2183,6 +2555,15 @@ func (o *Operations) recordRestore(rec RestoreRecord) {
 	}
 	if rec.Source != "" {
 		fields["source"] = rec.Source
+	}
+	if rec.Request != "" {
+		fields["request"] = rec.Request
+	}
+	if rec.RequestedBy != "" {
+		fields["requested_by"] = rec.RequestedBy
+	}
+	if !rec.ScheduledAt.IsZero() {
+		fields["scheduled_at"] = rec.ScheduledAt.UTC().Format(time.RFC3339Nano)
 	}
 	if len(rec.Reenter) > 0 {
 		fields["reenter"] = strings.Join(rec.Reenter, "\n")
@@ -2241,11 +2622,25 @@ func (o *Operations) rollBackFiles(rec RestoreRecord, safetyID string, ferr erro
 		return saved, errors.Join(ferr, err)
 	}
 	rb := RestoreRecord{ID: opID, BackupID: safetyID, Source: "rollback:" + rec.ID, Status: "accepted", Started: o.now().UTC()}
-	if _, err := o.persist(rb, phaseAccepted, nil); err != nil {
+	// The safety backup has no copy of a module volume this restore created, so the
+	// rollback removes it once the previous database is in (importModuleData).
+	var added []string
+	if item, ok := o.journalItem(rec.ID); ok {
+		added = item.ModuleVolumesAdded
+	}
+	if _, err := o.persist(rb, phaseAccepted, func(cur *journalRecord) { cur.RemoveModuleVolumes = added }); err != nil {
 		notify("Restore needs attention: files not restored", "The database was restored and the core is running. The stored files were not restored, and the rollback to the safety backup didn't start. Cause: ")
 		return saved, errors.Join(ferr, err)
 	}
 	done, rerr := o.executeRestore(rb)
+	// The modules with data this restore stopped stay stopped whatever the rollback
+	// did; the rollback's notice names them. Its database-only modules start again
+	// once the previous database is back, which they were running on.
+	if rerr != nil || done.Status != "completed" {
+		o.releaseModulesAfter(rec, databaseOnlyKept)
+	} else {
+		o.releaseModulesAfter(rec, databaseOnlyRolledBack)
+	}
 	if rerr != nil || done.Status != "completed" {
 		notify("Restore needs attention: files not restored", "The database was restored and the core is running. The stored files were not restored, and putting the previous database back failed (restore "+opID+"). Cause: ")
 		return saved, errors.Join(ferr, rerr)
@@ -2254,6 +2649,10 @@ func (o *Operations) rollBackFiles(rec RestoreRecord, safetyID string, ferr erro
 	saved.Reenter = nil // the previous database is live again
 	if again, err := o.persist(saved, phaseFailed, nil); err == nil {
 		saved = again
+	}
+	if done.ModuleDataFailed {
+		notify("Restore needs attention: rollback left module files out", "The stored files couldn't be restored, so Togavsu put the database back from the safety backup taken just before the restore (restore "+opID+"). Some module files from the safety backup didn't go back; the module files notice lists them, and those modules stay stopped. Cause: ")
+		return saved, ferr
 	}
 	notify("Restore rolled back", "The stored files couldn't be restored, so Togavsu put the database back from the safety backup taken just before the restore. Existing data is back in place; changes made after the restored core started are not kept. Cause: ")
 	return saved, ferr
@@ -2291,7 +2690,7 @@ func (o *Operations) keepFiles(id, path, safety string) error {
 // that window can be lost to a rollback. An unreadable journal holds.
 func (o *Operations) FileHold() (bool, error) {
 	o.jobsMu.Lock()
-	busy := len(o.files) > 0 || o.rollingBack > 0
+	busy := len(o.files) > 0 || o.rollingBack > 0 || len(o.moduleSpool) > 0 || o.moduleImporting > 0
 	o.jobsMu.Unlock()
 	if busy || o.Journal == nil {
 		return busy, nil
@@ -2301,7 +2700,7 @@ func (o *Operations) FileHold() (bool, error) {
 		return true, err
 	}
 	for _, rec := range open {
-		if rec.Files == filesPending {
+		if rec.Files == filesPending || rec.ModuleData == filesPending || rec.ModuleData == moduleDataListed {
 			return true, nil
 		}
 	}

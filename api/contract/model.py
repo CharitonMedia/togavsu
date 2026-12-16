@@ -603,7 +603,7 @@ class Contract:
         *,
         collection: str,
         schema: str,
-        write: str,
+        write: str | None = None,
         patch_schema: str | None = None,
         id_param: str,
         tag: str,
@@ -632,6 +632,8 @@ class Contract:
         create_success: str = "201",
         extra_features: list[str] | None = None,
     ) -> None:
+        if write is None:
+            write = f"{schema}Write"
         events = events or {}
         plural = plural or f"{singular}s"
         features = [feature, *(extra_features or [])]
@@ -642,6 +644,7 @@ class Contract:
             access.update(extra_access)
         if include:
             access["include_scope_pattern"] = "views:{module_id}.{view}:read"
+        common = dict(tag=tag, replaceable=replaceable, extra_access=access)
         item = f"{collection}/{{{id_param}}}"
         self.add(
             "get",
@@ -649,7 +652,7 @@ class Contract:
             operation_id=f"list{schema}",
             summary=f"List {plural}",
             description=f"Cursor-paginated {plural} the caller is allowed to see.",
-            tag=tag,
+            **common,
             features=features,
             roles=read_roles,
             scopes=[read_scope],
@@ -658,9 +661,6 @@ class Contract:
             csv=csv,
             include=include,
             query=filters,
-            replaceable=replaceable,
-            writes=False,
-            extra_access=access,
         )
         if create:
             self.add(
@@ -669,7 +669,7 @@ class Contract:
                 operation_id=f"create{schema}",
                 summary=f"Create a {singular}",
                 description=f"Creates one {singular}. A repeated Idempotency-Key with the same body returns the original result.",
-                tag=tag,
+                **common,
                 features=features,
                 roles=write_roles,
                 scopes=[write_scope],
@@ -677,8 +677,6 @@ class Contract:
                 response=schema,
                 success=create_success,
                 events=[events["created"]] if events.get("created") else [],
-                replaceable=replaceable,
-                extra_access=access,
             )
         self.add(
             "get",
@@ -686,15 +684,12 @@ class Contract:
             operation_id=f"get{schema}",
             summary=f"Get a {singular}",
             description=f"Returns the {singular}. A matter wall or a missing record is a not_found problem, with the same response either way.",
-            tag=tag,
+            **common,
             features=features,
             roles=read_roles,
             scopes=[read_scope],
             response=schema,
             include=include,
-            replaceable=replaceable,
-            writes=False,
-            extra_access=access,
         )
         if update:
             self.add(
@@ -703,15 +698,13 @@ class Contract:
                 operation_id=f"update{schema}",
                 summary=f"Update a {singular}",
                 description=f"Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored.",
-                tag=tag,
+                **common,
                 features=features,
                 roles=write_roles,
                 scopes=[write_scope],
-            body=patch_schema or f"{write}Patch",
-            response=schema,
-            events=[events["updated"]] if events.get("updated") else [],
-                replaceable=replaceable,
-                extra_access=access,
+                body=patch_schema or f"{write}Patch",
+                response=schema,
+                events=[events["updated"]] if events.get("updated") else [],
             )
         if delete:
             self.add(
@@ -720,15 +713,13 @@ class Contract:
                 operation_id=f"delete{schema}",
                 summary=f"Delete a {singular}",
                 description=f"Deletes the {singular}.",
-                tag=tag,
+                **common,
                 features=features,
                 roles=write_roles,
                 scopes=[write_scope],
                 success="204",
                 response_content={},
                 events=[events["deleted"]] if events.get("deleted") else [],
-                replaceable=replaceable,
-                extra_access=access,
             )
         if archive:
             self.add(
@@ -737,14 +728,12 @@ class Contract:
                 operation_id=f"archive{schema}",
                 summary=f"Archive a {singular}",
                 description=f"Sets the archived flag. The record stays readable and is omitted from default lists.",
-                tag=tag,
+                **common,
                 features=features,
                 roles=write_roles,
                 scopes=[write_scope],
                 response=schema,
                 events=[events["archived"]] if events.get("archived") else [],
-                replaceable=replaceable,
-                extra_access=access,
             )
         if history:
             self.add(
@@ -753,15 +742,12 @@ class Contract:
                 operation_id=f"history{schema}",
                 summary=f"Edit history for a {singular}",
                 description="Audit rows for this record, newest first. Attorney-only values are redacted for a caller without that access.",
-                tag=tag,
+                **common,
                 features=[*features, "edit-history"],
                 roles=read_roles,
                 scopes=[read_scope],
                 response_schema=_page("AuditEntry"),
                 paginate=True,
-                writes=False,
-                replaceable=replaceable,
-                extra_access=access,
             )
         if bulk:
             self.add(
@@ -774,7 +760,7 @@ class Contract:
                     "Any validation or reconciliation failure rejects the whole batch and writes nothing. "
                     "The maximum number of items is the setting api.bulk_batch_max (starting value 500)."
                 ),
-                tag=tag,
+                **common,
                 features=[*features, "bulk"],
                 roles=write_roles,
                 scopes=[write_scope],
@@ -783,8 +769,6 @@ class Contract:
                 success="201",
                 events=[events["created"]] if events.get("created") else [],
                 error_codes=["batch_rejected", "validation_failed"],
-                replaceable=replaceable,
-                extra_access=access,
             )
 
 
@@ -935,6 +919,16 @@ def _responses(
     return responses
 
 
+def _multipart_part(content: dict) -> tuple[str, str, str]:
+    """The file part of a multipart body. A schema with no inline file property is the module package."""
+    schema = (content.get("multipart/form-data") or {}).get("schema") or {}
+    props = schema.get("properties") or {}
+    for name, spec in props.items():
+        if isinstance(spec, dict) and spec.get("contentMediaType"):
+            return name, spec["contentMediaType"], f"{name}_base64"
+    return "package", "application/octet-stream", "package_base64"
+
+
 def _attach_mcp_transfer(operation: dict) -> None:
     """Record how tools/call carries headers and non-JSON bodies."""
     mcp = operation["x-togavsu-mcp"]
@@ -994,15 +988,16 @@ def _attach_mcp_transfer(operation: dict) -> None:
         transfer["forbidden_header_overrides"] = ["Authorization", "Host"]
     content = operation.get("requestBody", {}).get("content", {})
     if "application/json" in content and "multipart/form-data" in content:
-        arguments.extend(["body", "package_base64"])
+        part, media, argument = _multipart_part(content)
+        arguments.extend(["body", argument])
         transfer["body"] = {
             "encoding": "one_of",
             "json": {"media_type": "application/json"},
             "multipart": {
-                "package": {
+                part: {
                     "encoding": "base64",
-                    "media_type": "application/octet-stream",
-                    "argument": "package_base64",
+                    "media_type": media,
+                    "argument": argument,
                 }
             },
         }

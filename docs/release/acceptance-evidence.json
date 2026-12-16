@@ -21,19 +21,25 @@
         "supervisor-suite",
         "backup-integration",
         "ui-qc",
-        "compose-first-run"
+        "compose-first-run",
+        "tagged-product-ci"
       ],
       "requirement": "Every product CI suite passes at the tested revision: Core tests, API contract tests, QA harness tests, Supervisor tests, Backup integration and the core image build with its cases, plus the UI QC and the Linux Compose first run."
     }
   },
   "checks": {
+    "tagged-product-ci": {
+      "command": "python3 scripts/release/product_ci_evidence.py",
+      "needs": [],
+      "about": "The exact published tag commit has a successful Product CI run and passing required jobs, including the Supervisor image and smoke checks."
+    },
     "core-suite": {
-      "command": "sh scripts/ci/test-core.sh",
+      "command": "sh scripts/ci/test-core.sh release",
       "needs": [
         "db",
         "docker"
       ],
-      "about": "Product CI Core tests: gofmt, vet, every Go package against Postgres, the strict no-skip run and the phase 4 cases inside the core image."
+      "about": "Product CI Core tests: gofmt, vet, every non-supervisor Go package against Postgres, the strict no-skip run and the phase 4 cases inside the core image. The supervisor suite runs in its designated container."
     },
     "api-contract": {
       "command": "sh scripts/ci/test-api.sh",
@@ -50,8 +56,10 @@
       "about": "Product CI QA harness tests in the QA image."
     },
     "supervisor-suite": {
-      "command": "sh scripts/ci/test-supervisor.sh",
-      "needs": [],
+      "command": "sh scripts/ci/test-supervisor-container.sh",
+      "needs": [
+        "docker"
+      ],
       "about": "Product CI Supervisor tests: the supervisor's Go suite (updater, backups, destinations, restore engine, modules)."
     },
     "backup-integration": {
@@ -91,7 +99,7 @@
       "needs": [
         "docker"
       ],
-      "about": "The supervisor pulls the Matter Clock image by digest and creates, starts, replaces and removes its container on a real Docker engine."
+      "about": "The supervisor pulls the Matter Clock image by digest and creates, starts, replaces and removes its container on a real Docker engine, then backs up and restores the module's rows in a throwaway Postgres 17 and its data volume in one restore."
     },
     "ui-qc": {
       "command": "sh scripts/ci/ui-qc.sh",
@@ -136,7 +144,7 @@
     "debt-audit": {
       "command": "python3 scripts/release/check_debt.py",
       "needs": [],
-      "about": "AC-032: PONYTAIL-DEBT.md exists and every ponytail: marker in the repository names an upgrade trigger."
+      "about": "AC-034: PONYTAIL-DEBT.md exists and every ponytail: marker in the repository names an upgrade trigger."
     },
     "all-operations-mounted": {
       "command": "go test -tags acceptance -count=1 -run '^TestReleaseAllOperationsMounted$' ./internal/core/",
@@ -344,7 +352,12 @@
       ],
       "gaps": [
         "rollback: no release check yet covers AC-016 F2 (new core started, changes stay, admin emailed), F3 (failed migration undone in place) or F4 (backup restored when the undo can't run); the release-module-api assignment adds them"
-      ]
+      ],
+      "rollback_checks": {
+        "F2": [],
+        "F3": [],
+        "F4": []
+      }
     },
     "AC-017": {
       "checks": [
@@ -449,7 +462,7 @@
     },
     "AC-032": {
       "checks": [
-        "debt-audit"
+        "go-ui"
       ],
       "gaps": []
     },
@@ -461,7 +474,7 @@
     },
     "AC-034": {
       "checks": [
-        "go-settings-seed"
+        "debt-audit"
       ],
       "gaps": []
     },

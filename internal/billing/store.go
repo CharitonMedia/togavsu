@@ -148,7 +148,9 @@ func (m *Memory) List(_ context.Context, kind string) ([][]byte, error) {
 // same pool, so billing rows and their audit_log rows commit in one transaction.
 // ponytail: ceiling: Find narrows by indexed matter, user, date and invoice columns (migration
 // 1200), but the remaining filters, report totals and List callers (payments, catalog, events)
-// still decode rows in Go; one core process serializes billing writes with Service.mu. Upgrade
+// still decode rows in Go; one core process serializes billing writes with Service.mu, and
+// a write that changes an invoice locks its row first (lockInvoice), so invoice balances
+// hold across core processes too. Upgrade
 // path: typed tables with indexed filters, SQL aggregates and SELECT ... FOR UPDATE. Trigger: a
 // second core replica, or a billing list or report over 300 ms p95 in TestReleasePerfP95.
 type Postgres struct {

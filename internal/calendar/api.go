@@ -271,7 +271,8 @@ func availableJSON(res AvailableResult) map[string]any {
 
 // --- helpers ---
 
-func readBody(r *http.Request) ([]byte, error) {
+// ReadBody limits calendar and calendar sync requests to 1 MiB.
+func ReadBody(r *http.Request) ([]byte, error) {
 	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxBody))
 	if err != nil {
 		return nil, domain.Invalid("body", "request body is too large or unreadable")
@@ -279,7 +280,8 @@ func readBody(r *http.Request) ([]byte, error) {
 	return body, nil
 }
 
-func decodeStrict(body []byte, dst any) error {
+// DecodeStrict decodes one JSON value and rejects unknown fields.
+func DecodeStrict(body []byte, dst any) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {

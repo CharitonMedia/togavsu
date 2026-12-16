@@ -14,6 +14,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/calsync"
+	"github.com/CharitonMedia/togavsu/internal/courtcal"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
@@ -41,7 +42,7 @@ func migrations() ([]db.Migration, error) {
 	}
 	for _, more := range []func() ([]db.Migration, error){billing.Migrations, trust.Migrations,
 		calendar.Migrations, files.Migrations, editor.Migrations, doctender.Migrations,
-		dashboard.Migrations, help.Migrations, modules.Migrations, marketplace.Migrations, calsync.Migrations, coreMigrations} {
+		dashboard.Migrations, help.Migrations, modules.Migrations, marketplace.Migrations, calsync.Migrations, courtcal.Migrations, coreMigrations} {
 		add, err := more()
 		if err != nil {
 			return nil, err
@@ -112,6 +113,7 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 	if err != nil {
 		return nil, err
 	}
+	bs.SetAutopayStore(pool)
 	events.Bind(bs)
 	// Signed reconciliation reports print with the invoice PDF writer and are kept on the
 	// files as trust records (PRD batch 3 section 7.8).
@@ -155,6 +157,7 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 		return nil, err
 	}
 	bh.Scopes = scopes
+	bh.ClientIP = modules.ClientIP
 	f.billH, f.bill = bh.Routes(), bh
 	return f, nil
 }

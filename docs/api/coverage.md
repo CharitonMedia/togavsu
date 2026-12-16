@@ -89,6 +89,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | contact-channels | `GET` | `/api/v1/contact-tags/{tag_id}` | `getContactTag` | required:getContactTag | admin, attorney, staff | contacts:read |
 | contact-channels | `PATCH` | `/api/v1/contact-tags/{tag_id}` | `updateContactTag` | required:updateContactTag | admin, attorney, staff | contacts:write |
 | contact-channels, bulk | `POST` | `/api/v1/contact-tags:bulk` | `bulkContactTag` | required:bulkContactTag | admin, attorney, staff | contacts:write |
+| contacts | `POST` | `/api/v1/contacts/capture` | `captureContact` | required:captureContact | admin, attorney, staff | contacts:read, contacts:write |
 | contacts, contact-channels | `GET` | `/api/v1/contacts/lookup-phone` | `lookupContactPhone` | required:lookupContactPhone | admin, attorney, staff | contacts:read |
 | contacts, merge | `POST` | `/api/v1/contacts/{contact_id}/merge` | `mergeContact` | required:mergeContact | admin, attorney | contacts:write |
 | matters, matter-glance, include-extensions | `GET` | `/api/v1/matters` | `listMatter` | required:listMatter | admin, attorney, staff, client | matters:read |
@@ -288,6 +289,11 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | calendar | `PATCH` | `/api/v1/calendar-events/{calendar_event_id}` | `updateCalendarEvent` | required:updateCalendarEvent | admin, attorney, staff | calendar:write |
 | calendar | `DELETE` | `/api/v1/calendar-events/{calendar_event_id}` | `deleteCalendarEvent` | required:deleteCalendarEvent | admin, attorney, staff | calendar:write |
 | calendar, bulk | `POST` | `/api/v1/calendar-events:bulk` | `bulkCalendarEvent` | required:bulkCalendarEvent | admin, attorney, staff | calendar:write |
+| calendar | `GET` | `/api/v1/calendar/court-proposals` | `listCourtCalendarProposal` | required:listCourtCalendarProposal | admin, attorney, staff | calendar:read |
+| calendar | `POST` | `/api/v1/calendar/court-proposals/{proposal_id}/accept` | `acceptCourtCalendarProposal` | required:acceptCourtCalendarProposal | admin, attorney, staff | calendar:write, deadlines:write |
+| calendar | `POST` | `/api/v1/calendar/court-proposals/{proposal_id}/decline` | `declineCourtCalendarProposal` | required:declineCourtCalendarProposal | admin, attorney, staff | calendar:write |
+| calendar | `POST` | `/api/v1/calendar/court-proposals/{proposal_id}/defer` | `deferCourtCalendarProposal` | required:deferCourtCalendarProposal | admin, attorney, staff | calendar:write |
+| calendar | `POST` | `/api/v1/calendar/court-proposals:bulk` | `bulkCourtCalendarProposal` | required:bulkCourtCalendarProposal | admin, attorney, staff | calendar:write, deadlines:write |
 | deadlines | `GET` | `/api/v1/deadlines` | `listDeadline` | required:listDeadline | admin, attorney, staff | deadlines:read |
 | deadlines | `POST` | `/api/v1/deadlines` | `createDeadline` | required:createDeadline | admin, attorney, staff | deadlines:write |
 | deadlines | `GET` | `/api/v1/deadlines/{deadline_id}` | `getDeadline` | required:getDeadline | admin, attorney, staff | deadlines:read |
@@ -479,7 +485,16 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | restores | `GET` | `/api/v1/restores` | `listRestore` | required:listRestore | admin | backups:admin |
 | restores | `POST` | `/api/v1/restores` | `createRestore` | required:createRestore | admin | backups:admin |
 | restores | `GET` | `/api/v1/restores/{restore_id}` | `getRestore` | required:getRestore | admin | backups:admin |
+| restores | `GET` | `/api/v1/restores/scheduled` | `getScheduledRestore` | required:getScheduledRestore | admin | backups:admin |
+| restores | `DELETE` | `/api/v1/restores/scheduled` | `cancelScheduledRestore` | required:cancelScheduledRestore | admin | backups:admin |
+| restores | `GET` | `/api/v1/restore-notice` | `getRestoreNotice` | required:getRestoreNotice | admin, attorney, staff, accountant, client | profile:read |
 | backups, restores | `POST` | `/api/v1/backup-uploads` | `createBackupUpload` | required:createBackupUpload | admin | backups:admin |
+| carryovers, restores | `GET` | `/api/v1/carryovers` | `listCarryover` | required:listCarryover | admin | backups:admin |
+| carryovers, restores | `GET` | `/api/v1/carryovers/{carryover_id}` | `getCarryover` | required:getCarryover | admin | backups:admin |
+| carryovers, restores | `DELETE` | `/api/v1/carryovers/{carryover_id}` | `deleteCarryover` | required:deleteCarryover | admin | backups:admin |
+| carryovers, restores | `POST` | `/api/v1/carryovers/{carryover_id}/bring-back` | `bringBackCarryover` | required:bringBackCarryover | admin | backups:admin |
+| carryovers | `GET` | `/api/v1/carryovers/{carryover_id}/jobs/{job_id}` | `getCarryoverJob` | required:getCarryoverJob | admin | backups:admin |
+| carryovers | `POST` | `/api/v1/carryovers/{carryover_id}/leave-out` | `leaveOutCarryover` | required:leaveOutCarryover | admin | backups:admin |
 | updates | `GET` | `/api/v1/updates` | `listUpdates` | required:listUpdates | admin | updates:admin |
 | updates | `POST` | `/api/v1/updates` | `startUpdate` | required:startUpdate | admin | updates:admin |
 | modules | `GET` | `/api/v1/modules` | `listModules` | required:listModules | admin | modules:read |
@@ -536,6 +551,10 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `GET` | `/api/v1/operating/payments/{payment_id}` | `getOperatingIntakePayment` | required:getOperatingIntakePayment | admin, attorney, staff | payments:read |
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
+| payments | `GET` | `/api/v1/invoice-autopay` | `list_invoice_autopay` | required:list_invoice_autopay | admin, attorney, staff, accountant, client | payments:read |
+| payments | `GET` | `/api/v1/invoice-autopay/{autopay_id}` | `getInvoiceAutopay` | required:getInvoiceAutopay | admin, attorney, staff, accountant, client | payments:read |
+| payments | `POST` | `/api/v1/invoice-autopay/{autopay_id}/stop` | `stop_invoice_autopay` | required:stop_invoice_autopay | admin, attorney, staff, client | payments:write |
+| payments | `POST` | `/api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked` | `markInvoiceAutopayChargeChecked` | required:markInvoiceAutopayChargeChecked | admin, attorney, staff, client | payments:write |
 | payment-plans | `GET` | `/api/v1/payment-plans` | `listPaymentPlans` | required:listPaymentPlans | admin, attorney, staff, accountant, client | payments:read |
 | payment-plans | `POST` | `/api/v1/payment-plans` | `createPaymentPlan` | required:createPaymentPlan | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/preview` | `previewPaymentPlan` | required:previewPaymentPlan | admin, attorney, staff | payments:write |
@@ -549,4 +568,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 543.
+Operations: 562.

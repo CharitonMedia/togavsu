@@ -3,6 +3,7 @@ package practice
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -11,8 +12,23 @@ import (
 
 // Relinked is how many of one module's rows a merge moved to the survivor.
 type Relinked struct {
-	ModuleID string `json:"module_id"`
-	Rows     int    `json:"rows"`
+	ModuleID string      `json:"module_id"`
+	Rows     int         `json:"rows"`
+	Pending  func() bool `json:"-"`
+}
+
+// mergeResult runs after the transaction and its settlement callback have ended.
+func mergeResult(id, survivor domain.ID, moved []Relinked) (MergeResult, error) {
+	out := MergeResult{SurvivorID: survivor, ArchivedID: id, Relinked: moved}
+	for _, part := range moved {
+		if part.Pending != nil && part.Pending() {
+			// The core transaction is committed. Retain its result for the
+			// idempotency record, but do not return HTTP success until the
+			// module decision gate opens after settlement.
+			return out, &domain.APIError{Code: domain.CodeMergePending, Message: "The merge was recorded and Togavsu is still finishing the module links. Check the records after settlement."}
+		}
+	}
+	return out, nil
 }
 
 // Relinker moves module rows that point at core record from (in core table "contacts"
@@ -141,7 +157,7 @@ func (s *Service) MergeMatter(ctx context.Context, p domain.Principal, id, survi
 	if err != nil {
 		return MergeResult{}, err
 	}
-	return MergeResult{SurvivorID: survivor, ArchivedID: id, Relinked: moved}, nil
+	return mergeResult(id, survivor, moved)
 }
 
 // MergeContact merges contact id into survivor: module rows that point at id move to the
@@ -201,7 +217,7 @@ func (s *Service) MergeContact(ctx context.Context, p domain.Principal, id, surv
 	if err != nil {
 		return MergeResult{}, err
 	}
-	return MergeResult{SurvivorID: survivor, ArchivedID: id, Relinked: moved}, nil
+	return mergeResult(id, survivor, moved)
 }
 
 // archivedFilter is the archived query parameter of listMatter: absent omits archived
@@ -231,16 +247,12 @@ func keepMatters(rows []MatterView, keep func(bool) bool) []MatterView {
 }
 
 func (h *Handler) mergeRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/v1/matters/{matter_id}/archive", h.archiveMatterJSON)
+	mux.HandleFunc("POST /api/v1/matters/{matter_id}/archive", h.writeAPI(h.archiveMatterJSON))
 	mux.HandleFunc("POST /api/v1/matters/{matter_id}/merge", h.mergeJSON("matter_id", "merge_matter", h.Svc.MergeMatter))
 	mux.HandleFunc("POST /api/v1/contacts/{contact_id}/merge", h.mergeJSON("contact_id", "merge_contact", h.Svc.MergeContact))
 }
 
-func (h *Handler) archiveMatterJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) archiveMatterJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	id := domain.ID(r.PathValue("matter_id"))
 	var replay map[string]any
 	hit, hold, err := h.Svc.idemBegin(r.Context(), p, r.Header.Get("Idempotency-Key"), "archive_matter", string(id), nil, &replay)
@@ -299,6 +311,16 @@ func (h *Handler) mergeJSON(param, op string, merge func(context.Context, domain
 		}
 		out, err := merge(r.Context(), p, id, body.SurvivorID, h.Relink)
 		if err != nil {
+			var apiErr *domain.APIError
+			if errors.As(err, &apiErr) && apiErr.Code == domain.CodeMergePending && !out.ArchivedID.IsZero() {
+				// Unlike a refused merge, this one committed. Preserve its
+				// replay record before releasing the request gate; retries
+				// remain unavailable until the durable decisions settle.
+				if finishErr := hold.finish(r.Context(), out); finishErr != nil {
+					writeErr(w, finishErr)
+					return
+				}
+			}
 			writeErr(w, err)
 			return
 		}
