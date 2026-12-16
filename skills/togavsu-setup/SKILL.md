@@ -146,7 +146,26 @@ docker compose logs bootstrap migrate core supervisor | grep -v 'TOGAVSU SETUP C
 
 In PowerShell, end that with `| Select-String -NotMatch 'TOGAVSU SETUP CODE:'`. If a setup code shows in your output anyway, run `setup-code` again before setup; the exposed code stops working. Then read Troubleshooting in the install guide.
 
-Local certificate: `localhost`, IP addresses, and private names (`.local`, `.lan`, `.internal`, and the like) use Caddy's local certificate authority, and the browser warns until the person trusts it. Copy the root out once for your own API calls: `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt`. [reference/api.md](reference/api.md) shows how to use it.
+### Local certificate
+
+`localhost`, IP addresses, and private names (`.local`, `.lan`, `.internal`, and the like) use Caddy's local certificate authority. So does any address when `TOGAVSU_TLS=internal` is set, in `.env` or in the shell that starts the stack. Don't decide from the address: ask the running Caddy, as below. On a local certificate the browser shows Not secure until the computer trusts it.
+
+1. Copy the certificate out for your own API calls, in the install folder. Delete any `togavsu-local-root.crt` and `togavsu-local-root.der` left there first, so a file from an earlier install is never used. Then run these two commands. The first prints the mode the running Caddy uses and, only when that is `internal`, sets the root aside inside that container:
+
+   ```sh
+   docker compose exec -T caddy sh -c 'rm -f /tmp/togavsu-local-root.crt && . /etc/caddy/tls-mode.sh && echo $TOGAVSU_TLS && test $TOGAVSU_TLS = internal && cp /data/caddy/pki/authorities/local/root.crt /tmp/togavsu-local-root.crt'
+   docker compose cp caddy:/tmp/togavsu-local-root.crt ./togavsu-local-root.crt
+   ```
+
+   If the first prints `public`, Togavsu uses a public certificate: there is nothing to copy or trust, so skip the rest of this part. The root left in Caddy's volume is from before; never copy it out another way. If either command fails otherwise, stop and use no file.
+2. Read the file's SHA-256 fingerprint and SHA-1 thumbprint, and note both for the report; they aren't secrets. On Linux, `openssl x509 -in togavsu-local-root.crt -noout -fingerprint -sha256`, and the same with `-sha1`. On Windows, `certutil -dump togavsu-local-root.crt` shows them as `Cert Hash(sha256)` and `Cert Hash(sha1)`; if it shows no `Cert Hash(sha256)` line, run `certutil -f -decode togavsu-local-root.crt togavsu-local-root.der`, then `certutil -hashfile togavsu-local-root.der SHA256`.
+3. With the person's yes, trust the certificate on this computer with the release's script, so their browser stops showing Not secure. It adds one certificate to the computer's trusted list, for every user.
+   - Linux: `sh deploy/trust/trust-local-certificate.sh`, as the same user that ran `docker compose up`, with `sudo` in front only if you started the stack with `sudo`. The script asks Docker as that user, so it reaches the same stack, and runs `sudo` itself only to add the certificate. It prints the fingerprint it trusted; that must equal the one from 2. If `sudo` asks for a password, don't ask the person for it: give them the command to run themselves.
+   - Windows: `powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1 -Address localhost -Fingerprint <the SHA-256 fingerprint from 2>`, in PowerShell opened as administrator. If this session isn't an administrator, give the person that command to run themselves. The script downloads the certificate from this computer and trusts it only when its fingerprint matches.
+   - If the script stops, show the person what it said. It trusts nothing unless it says so.
+   - If the install folder has no `deploy/trust` folder, the release came out before the scripts. Skip this item and say in the report that the browser will show Not secure until the certificate is trusted by hand (By hand, under Certificates in the install guide on `main`).
+
+Your own API calls use the copied file whether or not the computer trusts the certificate. [reference/api.md](reference/api.md) shows how.
 
 ## 6. First-run setup
 
@@ -219,7 +238,7 @@ Never use `POST /api/v1/restores`. It replaces the live firm.
 - Tell the person the update window: 2:00 to 4:00 a.m. in the firm's time zone. `updates.window_start`, `updates.window_end`, and `updates.paused` move or pause it; change them only if the person asks.
 - Only ports 80 and 443 are published: `docker compose ps --format '{{.Name}} {{.Ports}}'`.
 - Make every other check first. Then list the tokens (`GET /api/v1/api-tokens`) and revoke any other `togavsu-setup` token you made. The one you're using goes last: `DELETE /api/v1/api-tokens/<id>` with that token answers `204`, and the token stops working. In route A that token is the one the person made; if the call fails, tell them to remove it at Administrative > Agents and API.
-- Delete the scratch package downloads and unset every secret variable. Keep `togavsu-local-root.crt`; staff need it to trust the local certificate.
+- Delete the scratch package downloads and unset every secret variable. Keep `togavsu-local-root.crt`; it holds nothing secret, and trusting a certificate by hand needs it.
 
 ## 11. Report
 
@@ -232,7 +251,7 @@ End with a short report in plain words:
 - The backup made, the test restore result, the nightly time, and where backups are kept.
 - If `.env` already existed and you passed the domain on the command line, say that every later `docker compose` command needs `TOGAVSU_DOMAIN` set the same way.
 - What the person still has to do:
-  - trust the local certificate on staff computers;
+  - on a local certificate, trust it on each staff computer. Give the address, the SHA-256 fingerprint, and the SHA-1 thumbprint from step 5, and point them to Certificates in the install guide: copy the script from `deploy/trust` to the staff computer (the `.ps1` for Windows, the `.sh` for Mac and Linux) and run it with the address and the fingerprint. Say too whether this computer trusts it yet;
   - keep the backup passphrase safe;
   - add a backup destination off this computer;
   - finish anything left from the steps above.
