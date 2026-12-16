@@ -170,6 +170,9 @@ func TestPGModuleSecretsUninstall(t *testing.T) {
 	if e.count(`SELECT COUNT(*) FROM core.module_secrets WHERE module_id = 'matter-clock' AND name = 'keep-me'`) != 1 {
 		t.Fatal("keep-data dropped secrets")
 	}
+	if got := e.rt.DataRemoved(); len(got) != 0 {
+		t.Fatalf("keep-data removed the module's data volume: %v", got)
+	}
 
 	e.installSample()
 	tok = e.secretToken(t, "matter-clock")
@@ -185,5 +188,8 @@ func TestPGModuleSecretsUninstall(t *testing.T) {
 	}
 	if e.count(`SELECT COUNT(*) FROM core.module_secrets WHERE module_id = 'matter-clock'`) != 0 {
 		t.Fatal("delete-data left secrets")
+	}
+	if got := e.rt.DataRemoved(); len(got) != 1 || got[0] != "matter-clock" {
+		t.Fatalf("delete-data left the module's data volume: %v", got)
 	}
 }

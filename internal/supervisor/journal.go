@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"iter"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -32,6 +34,15 @@ const (
 // filesPending is journalRecord.Files while a spooled file export waits for the core.
 const filesPending = "pending"
 
+// moduleDataUnconfirmed is journalRecord.ModuleData when a restore was left open
+// before Togavsu could confirm the swap, so the spooled module data was not written.
+const moduleDataUnconfirmed = "unconfirmed"
+
+// moduleDataListed is journalRecord.ModuleData from the moment a restore of a
+// backup that lists its modules but holds no module files spools its module work,
+// until the modules installed since the backup are decided.
+const moduleDataListed = "listed"
+
 // journalRecord is the durable restore operation. It records intent and
 // observed runtime facts. It must not contain passphrases, tokens, or
 // database URLs.
@@ -48,6 +59,36 @@ type journalRecord struct {
 	// it, so a recovery that finds Files pending with no spool rolls back to it.
 	Files       string `json:"files,omitempty"`
 	FilesSafety string `json:"files_safety,omitempty"`
+	// SafetyID is the safety backup taken before the swap while the work staff saved
+	// after the backup is still to be listed (Operations.carryOver). It is cleared once
+	// that ran, so a recovery doesn't list it twice.
+	SafetyID string `json:"safety_id,omitempty"`
+	// ModuleData is "pending" from the moment a restore spools module data volumes,
+	// before the swap, until they are written. A recovery that finds it pending with
+	// no spool reports that module files weren't put back; ModuleDataSafety is the
+	// backup that still holds the files that were there before. It is
+	// "unconfirmed" when the restore was left open without knowing whether the swap
+	// took effect: the modules stay stopped until the supervisor next starts, and
+	// the record says why their files weren't put back. It is "listed" for a backup
+	// that lists its modules and holds no module files: a recovery that finds it
+	// with no spool keeps the modules the restore stopped stopped, since some may
+	// have been installed after the backup.
+	ModuleData       string `json:"module_data,omitempty"`
+	ModuleDataSafety string `json:"module_data_safety,omitempty"`
+	// ModuleSteps holds, for each module whose files the restore writes, the
+	// state folder in its volume and the step about to run there, saved before
+	// the step runs. The supervisor's next start settles every folder whose step
+	// isn't done or settled.
+	ModuleSteps map[string]ModuleStep `json:"module_steps,omitempty"`
+	// ModuleReplayed names the volumes whose import actually succeeded.
+	ModuleReplayed []string `json:"module_replayed,omitempty"`
+	// ModuleVolumesAdded names each module whose data volume this restore creates,
+	// saved before the write that creates it. The safety backup has no copy of
+	// such a volume, so a rollback to it removes the volume (RemoveModuleVolumes).
+	ModuleVolumesAdded []string `json:"module_volumes_added,omitempty"`
+	// RemoveModuleVolumes is, on a rollback, the volumes the restore it undoes
+	// created; the rollback removes each once its database is in.
+	RemoveModuleVolumes []string `json:"remove_module_volumes,omitempty"`
 }
 
 type containerIntent struct {
@@ -96,7 +137,10 @@ func (r journalRecord) needsMaintenance() bool {
 // ponytail: recovery rereads the whole file, ceiling: linear scan, upgrade:
 // keep the latest record per id beside the log, trigger: a restart scan
 // exceeds 50ms or the file passes 50k records.
-type Journal struct {
+type Journal struct{ journalFile[journalRecord] }
+
+// journalFile serializes reads and durable appends for one lifecycle log.
+type journalFile[T journalEntry] struct {
 	path string
 	mu   sync.Mutex
 	now  func() time.Time
@@ -108,7 +152,7 @@ type Journal struct {
 }
 
 func OpenJournal(path string) *Journal {
-	return &Journal{path: path, now: time.Now}
+	return &Journal{journalFile[journalRecord]{path: path, now: time.Now}}
 }
 
 func (j *Journal) Put(rec journalRecord) error {
@@ -118,6 +162,10 @@ func (j *Journal) Put(rec journalRecord) error {
 	if rec.Record.Started.IsZero() && j.now != nil {
 		rec.Record.Started = j.now().UTC()
 	}
+	return j.appendRecord(rec, rec.Phase)
+}
+
+func (j *journalFile[T]) appendRecord(rec T, phase string) error {
 	line, err := json.Marshal(rec)
 	if err != nil {
 		return err
@@ -125,12 +173,12 @@ func (j *Journal) Put(rec journalRecord) error {
 	line = append(line, '\n')
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.failRemaining > 0 && (j.failPhase == "" || rec.Phase == j.failPhase) {
+	if j.failRemaining > 0 && (j.failPhase == "" || phase == j.failPhase) {
 		j.failRemaining--
 		return errors.New("journal persist failed")
 	}
 	return appendDurableLine(j.path, line, func(raw []byte) error {
-		_, err := parseCommitted(raw)
+		_, err := parseCommitted[T](raw)
 		return err
 	})
 }
@@ -228,6 +276,34 @@ func (j *Journal) Latest(id string) (journalRecord, bool, error) {
 	return rec, ok, nil
 }
 
+// ByRequest returns the restore a caller's request id admitted. The id is
+// committed with the accepted record, before the caller hears of the restore.
+func (j *Journal) ByRequest(request string) (journalRecord, bool, error) {
+	all, err := j.read()
+	if err != nil {
+		return journalRecord{}, false, err
+	}
+	for _, rec := range all {
+		if request != "" && rec.Record.Request == request {
+			return rec, true, nil
+		}
+	}
+	return journalRecord{}, false, nil
+}
+
+// All returns the latest record of every restore in the journal.
+func (j *Journal) All() ([]journalRecord, error) {
+	all, err := j.read()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]journalRecord, 0, len(all))
+	for _, rec := range all {
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
 // UpdateRestore returns the newest restore a failed update ran for backupID. Each
 // update takes its pre-update backup under its own ID, so a match belongs to that
 // update.
@@ -264,6 +340,26 @@ func (j *Journal) Incomplete() ([]journalRecord, error) {
 	return out, nil
 }
 
+// OpenModuleSteps returns the restores whose record names a module import a
+// supervisor may have stopped partway through, finished restores included.
+func (j *Journal) OpenModuleSteps() ([]journalRecord, error) {
+	all, err := j.read()
+	if err != nil {
+		return nil, err
+	}
+	var out []journalRecord
+	for _, rec := range all {
+		for _, s := range rec.ModuleSteps {
+			if s.open() {
+				out = append(out, rec)
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Record.ID < out[b].Record.ID })
+	return out, nil
+}
+
 // Maintenance returns completed restores that still owe cleanup of a
 // replaced database. Those records stay out of Incomplete so they do not
 // block admission or startup.
@@ -285,45 +381,47 @@ func (j *Journal) read() (map[string]journalRecord, error) {
 	if j == nil || j.path == "" {
 		return map[string]journalRecord{}, nil
 	}
+	return j.readFile()
+}
+
+func (j *journalFile[T]) readFile() (map[string]T, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	raw, err := os.ReadFile(j.path)
 	if os.IsNotExist(err) {
-		return map[string]journalRecord{}, nil
+		return map[string]T{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return parseCommitted(raw)
+	return parseCommitted[T](raw)
 }
 
-// parseCommitted returns newline-terminated records. Bytes after the last
-// newline are an uncommitted tail: valid JSON without a newline is not a
-// committed record and is ignored here. A newline-terminated line that is
-// not valid JSON fails closed.
-func parseCommitted(raw []byte) (map[string]journalRecord, error) {
-	out := map[string]journalRecord{}
-	if len(raw) == 0 {
-		return out, nil
-	}
-	body := raw
-	if raw[len(raw)-1] != '\n' {
-		i := bytes.LastIndexByte(raw, '\n')
-		if i < 0 {
-			return out, nil
-		}
-		body = raw[:i+1]
-	}
-	parts := bytes.Split(body, []byte("\n"))
-	for _, part := range parts[:len(parts)-1] {
-		if len(bytes.TrimSpace(part)) == 0 {
+type journalEntry interface{ journalID() string }
+
+func (r journalRecord) journalID() string { return r.Record.ID }
+
+// The ledger and both journals commit a line by writing its final newline.
+// Ignore an unterminated tail even when it is valid JSON.
+func committedLines(raw []byte) iter.Seq[[]byte] {
+	return bytes.Lines(raw[:bytes.LastIndexByte(raw, '\n')+1])
+}
+
+func parseCommitted[T journalEntry](raw []byte) (map[string]T, error) {
+	out := make(map[string]T)
+	for line := range committedLines(raw) {
+		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		var rec journalRecord
-		if err := json.Unmarshal(part, &rec); err != nil || rec.Record.ID == "" {
+		var rec T
+		if err := json.Unmarshal(line, &rec); err != nil {
 			return nil, errJournalCorrupt
 		}
-		out[rec.Record.ID] = rec
+		id := rec.journalID()
+		if id == "" {
+			return nil, errJournalCorrupt
+		}
+		out[id] = rec
 	}
 	return out, nil
 }

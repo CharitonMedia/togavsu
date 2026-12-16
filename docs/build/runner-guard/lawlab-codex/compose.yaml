@@ -1,0 +1,49 @@
+# The LawLab Codex builder runner for CharitonMedia/togavsu (label togavsu-codex-build). It is its own
+# Compose project, separate from github-runners-togavsu, so starting or stopping it touches no other runner.
+# The runner shares the network of its own Docker-in-Docker sidecar, as the other LawLab runners do.
+# Build: docker compose build. Sign-in (Patrick, once): docker compose exec runner codex login --device-auth
+name: github-runner-togavsu-codex
+services:
+  dind:
+    image: docker:29-dind
+    privileged: true
+    restart: unless-stopped
+    hostname: lawlab-togavsu-codex
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    command: ["dockerd", "--host=unix:///run/dind/docker.sock", "--host=unix:///var/run/docker.sock", "--group=123"]
+    volumes:
+      - dind-data:/var/lib/docker
+      - ./dind-daemon.json:/etc/docker/daemon.json:ro
+      - work:/work
+      - tmp:/tmp
+      - sock:/run/dind
+  runner:
+    build: .
+    image: togavsu-codex-runner:local
+    restart: unless-stopped
+    network_mode: "service:dind"
+    depends_on: [dind]
+    # Docker's default seccomp and AppArmor rules stop Codex's sandbox from making its namespaces. With them off,
+    # LawLab's "codex" AppArmor profile, which covers the Codex path in the image, decides instead.
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+    environment:
+      RUNNER_NAME: lawlab-togavsu-codex
+      ACTIONS_RUNNER_HOOK_JOB_STARTED: /usr/local/bin/togavsu-codex-job-started.sh
+      DOCKER_HOST: unix:///run/dind/docker.sock
+    volumes:
+      - runner-home:/home/runner
+      - codex-home:/codex-home
+      - work:/work
+      - tmp:/tmp
+      - sock:/run/dind
+      - ./register:/run/register:ro
+volumes:
+  dind-data:
+  runner-home:
+  codex-home:
+  work:
+  tmp:
+  sock:

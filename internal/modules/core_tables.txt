@@ -32,6 +32,12 @@ core_file_share_links
 core_idempotency
 core_setup_code
 counties
+court_calendar_decisions
+court_calendar_jobs
+court_calendar_links
+court_calendar_proposals
+court_calendar_rules
+court_calendar_sources
 court_profiles
 deadlines
 doc_categories
@@ -65,6 +71,14 @@ help_sections
 home_layouts
 home_working_layouts
 ical_feeds
+invoice_autopay
+invoice_autopay_charges
+invoice_autopay_deposits
+invoice_autopay_grant_payments
+invoice_autopay_module_calls
+invoice_autopay_module_events
+invoice_autopay_sync
+invoice_autopay_transaction_payments
 invoice_lines
 invoices
 mail_outbox
@@ -85,6 +99,7 @@ module_permissions
 module_public_pages
 module_secrets
 module_settings
+module_two_phase
 modules
 note_tags
 notes
@@ -115,6 +130,7 @@ timers
 totp_secrets
 trust_accounts
 trust_balance_cache
+trust_balance_checks
 trust_evergreen
 trust_flag_parts
 trust_flags

@@ -190,11 +190,15 @@ func (e *env) trustKey(name string, pub ed25519.PublicKey) domain.ID {
 
 // service is a module runtime over the env's database and fakes, with clock now
 // (nil for the wall clock).
-func (e *env) service(t *testing.T, now func() time.Time) *modules.Service {
+func (e *env) service(t *testing.T, now func() time.Time, configure ...func(*modules.Deps)) *modules.Service {
 	t.Helper()
 	app := e.app
-	svc, err := modules.New(modules.Deps{DB: app.Pool, Key: testKey, Audit: app.Audit, Settings: app.Settings, Walls: app.Practice.Policy.Walls, Contacts: app.Practice, Signing: e.market,
-		Users: app.Users, Tokens: modules.IdentityTokens{Svc: app.Identity}, Help: e.help, Widgets: e.cat, Runtime: e.rt, Backups: e.backups, Now: now})
+	deps := modules.Deps{DB: app.Pool, Key: testKey, Audit: app.Audit, Settings: app.Settings, Walls: app.Practice.Policy.Walls, Contacts: app.Practice, Signing: e.market,
+		Users: app.Users, Tokens: modules.IdentityTokens{Svc: app.Identity}, Help: e.help, Widgets: e.cat, Runtime: e.rt, Backups: e.backups, Now: now}
+	for _, set := range configure {
+		set(&deps)
+	}
+	svc, err := modules.New(deps)
 	if err != nil {
 		t.Fatal(err)
 	}

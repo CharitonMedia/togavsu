@@ -78,7 +78,7 @@ func (s *Service) planGateway(ctx context.Context, plan PaymentPlan) (adapters.L
 // AuthorizePlan takes the client's or the staff phone authorization and sets the plan up in
 // LawPay (PRD 5.5, PLN-03, PLN-04, PLN-09). It never charges twice: a plan that isn't
 // offered is refused, and an unclear answer leaves the plan offered with nothing more done.
-func (s *Service) AuthorizePlan(ctx context.Context, p domain.Principal, id domain.ID, in AuthorizeInput, ip, ua string) (PaymentPlan, error) {
+func (s *Service) AuthorizePlan(ctx context.Context, p domain.Principal, id domain.ID, in AuthorizeInput, ip string) (PaymentPlan, error) {
 	if !browserSession(p) {
 		return PaymentPlan{}, ErrBrowserOnly
 	}
@@ -148,7 +148,7 @@ func (s *Service) AuthorizePlan(ctx context.Context, p domain.Principal, id doma
 			Recurring: &adapters.RecurringElement{Description: description, AmountCents: int64(plan.InstallmentCents), Schedule: schedule,
 				MaxOccurrences: plan.InstallmentCount, MaxAmountCents: int64(rest)},
 			IdempotencyKey: planKey(plan.ID, "authorize", in.TokenID)})
-		if err = s.chargeError(ctx, tx, err, plan.DownPaymentCents, plan.MatterID, ua); err != nil {
+		if err = s.chargeError(ctx, tx, err, plan.DownPaymentCents, plan.MatterID); err != nil {
 			return PaymentPlan{}, err
 		}
 		recurringID = tx.RecurringChargeID
@@ -156,7 +156,7 @@ func (s *Service) AuthorizePlan(ctx context.Context, p domain.Principal, id doma
 		rec, err := gw.CreateRecurring(ctx, adapters.RecurringRequest{Description: description, AccountID: account, TokenID: in.TokenID, Reference: string(plan.ID),
 			AmountCents: int64(plan.InstallmentCents), Schedule: schedule, MaxOccurrences: plan.InstallmentCount, MaxAmountCents: int64(rest),
 			IdempotencyKey: planKey(plan.ID, "authorize", in.TokenID)})
-		if err = s.recurringError(ctx, err, rec.ID, plan.MatterID, ua); err != nil {
+		if err = s.recurringError(ctx, err, rec.ID, plan.MatterID); err != nil {
 			return PaymentPlan{}, err
 		}
 		recurringID = rec.ID
@@ -193,7 +193,7 @@ func (s *Service) AuthorizePlan(ctx context.Context, p domain.Principal, id doma
 		return nil
 	})
 	if err != nil {
-		s.logPaymentError(wctx, plan.MatterID, "PAY-PLAN-POST", fmt.Sprintf("Plan %s set up in LawPay (transaction %s, recurring charge %s) but Togavsu could not record it: %v", plan.ID, tx.ID, recurringID, err), ua, "")
+		s.logPaymentError(wctx, plan.MatterID, "PAY-PLAN-POST", fmt.Sprintf("Plan %s set up in LawPay (transaction %s, recurring charge %s) but Togavsu could not record it: %v", plan.ID, tx.ID, recurringID, err))
 		s.sendPlanSetupEmail(wctx, plan, tx.ID, recurringID, true)
 		return PaymentPlan{}, &PaymentError{Message: "LawPay set up your plan, but Togavsu couldn't record it. Please contact the firm before you try again.", Code: "post_charge_write_failed", TransactionID: tx.ID, HTTPStatus: http.StatusInternalServerError}
 	}
@@ -210,24 +210,20 @@ const maxIPChars = len("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255")
 func planReader(p domain.Principal) domain.Principal { return p }
 
 // recurringError maps a CreateRecurring or UpdateRecurringMethod answer the way the pay
-// page maps a charge: LawPay's own refusal is shown, anything unclear is
-// payment_outcome_unknown and nothing else happens.
-func (s *Service) recurringError(ctx context.Context, err error, id string, matter domain.ID, ua string) error {
+// page maps a charge: LawPay's refusal is shown in the fixed words for its code (never
+// LawPay's own, PLN-13), anything unclear is payment_outcome_unknown and nothing else
+// happens.
+func (s *Service) recurringError(ctx context.Context, err error, id string, matter domain.ID) error {
 	if err != nil {
 		var lp *adapters.LawPayError
 		if errors.As(err, &lp) {
-			s.logPaymentError(ctx, matter, "PAY-LP-"+clip(lp.Code, domain.LawPayErrorCodeChars), fmt.Sprintf("LawPay %d: %s", lp.HTTPStatus, lp.Message), ua, "")
-			status := http.StatusUnprocessableEntity
-			if lp.HTTPStatus >= http.StatusInternalServerError {
-				status = http.StatusBadGateway
-			}
-			return &PaymentError{Message: lp.Message, Code: lp.Code, HTTPStatus: status}
+			return s.lawPayRefusal(ctx, matter, lp, "Nothing was charged or changed.")
 		}
-		s.logPaymentError(ctx, matter, "PAY-LP-EXC", err.Error(), ua, "")
+		s.logPaymentError(ctx, matter, "PAY-LP-EXC", err.Error())
 		return &PaymentError{Message: "Togavsu couldn't confirm whether LawPay set up the plan. Please contact the firm before you try again.", Code: "payment_outcome_unknown", HTTPStatus: http.StatusBadGateway}
 	}
 	if id == "" {
-		s.logPaymentError(ctx, matter, "PAY-PLAN-UNKNOWN", "LawPay returned no recurring charge id", ua, "")
+		s.logPaymentError(ctx, matter, "PAY-PLAN-UNKNOWN", "LawPay returned no recurring charge id")
 		return &PaymentError{Message: "Togavsu couldn't confirm whether LawPay set up the plan. Please contact the firm before you try again.", Code: "payment_outcome_unknown", HTTPStatus: http.StatusBadGateway}
 	}
 	return nil
@@ -256,6 +252,17 @@ func (s *Service) planPayment(t *txn, plan PaymentPlan, amount domain.Cents, tx 
 	}
 	now := s.now()
 	row.Source, row.FeeType, row.ProcessedAt, row.PlanID = source, "payment_plan", &now, plan.ID
+	// One processor transaction is one payment across every path that records it
+	// (claimTransactionPayment): one a processor grant or an autopay deposit already holds
+	// is refused here, before anything posts, and the plan records nothing for it.
+	err = s.claimTransactionPayment(t, row.Source, row.ReferenceNumber, row.ID)
+	var taken *transactionTaken
+	if errors.As(err, &taken) {
+		return Payment{}, domain.Conflict("That transaction id is already recorded as another payment.")
+	}
+	if err != nil {
+		return Payment{}, err
+	}
 	if plan.Destination == DestOperating {
 		if err := s.applyPlanInvoices(t, plan, &row); err != nil {
 			return Payment{}, err
@@ -326,7 +333,7 @@ func (s *Service) unapplyPlanPayment(t *txn, pay Payment, done, amount domain.Ce
 
 // UpdatePlanMethod sends the client's new card or bank account token to LawPay for the
 // plan's later installments (PLN-06). A past due installment stays past due.
-func (s *Service) UpdatePlanMethod(ctx context.Context, p domain.Principal, id domain.ID, in AuthorizeInput, ua string) (PaymentPlan, error) {
+func (s *Service) UpdatePlanMethod(ctx context.Context, p domain.Principal, id domain.ID, in AuthorizeInput) (PaymentPlan, error) {
 	if !browserSession(p) || !ClientOnly(p) {
 		return PaymentPlan{}, domain.Forbidden("The client changes the card or bank account from their plan page, signed in with a browser.")
 	}
@@ -355,9 +362,9 @@ func (s *Service) UpdatePlanMethod(ctx context.Context, p domain.Principal, id d
 	rec, err := gw.UpdateRecurringMethod(ctx, plan.RecurringID, in.TokenID, planKey(plan.ID, "method", in.TokenID))
 	var lp *adapters.LawPayError
 	if err != nil && !errors.As(err, &lp) || err == nil && rec.ID == "" {
-		return PaymentPlan{}, s.methodOutcomeUnknown(context.WithoutCancel(ctx), p, plan, err, ua)
+		return PaymentPlan{}, s.methodOutcomeUnknown(context.WithoutCancel(ctx), p, plan, err)
 	}
-	if err = s.recurringError(ctx, err, rec.ID, plan.MatterID, ua); err != nil {
+	if err = s.recurringError(ctx, err, rec.ID, plan.MatterID); err != nil {
 		return PaymentPlan{}, err
 	}
 	err = s.write(context.WithoutCancel(ctx), planActor(p), func(t *txn) error {
@@ -377,12 +384,12 @@ func (s *Service) UpdatePlanMethod(ctx context.Context, p domain.Principal, id d
 // (payment.plans.v1 outcome_unknown for update_method). The plan keeps its status and
 // recurring charge, so the method on file is taken to be the old one. The change is noted
 // in the plan's history and staff are told to check LawPay. Nothing tries it again.
-func (s *Service) methodOutcomeUnknown(ctx context.Context, p domain.Principal, plan PaymentPlan, cause error, ua string) error {
+func (s *Service) methodOutcomeUnknown(ctx context.Context, p domain.Principal, plan PaymentPlan, cause error) error {
 	why := "LawPay returned no recurring charge id"
 	if cause != nil {
 		why = cause.Error()
 	}
-	s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-METHOD-UNKNOWN", fmt.Sprintf("Plan %s card change not confirmed: %s", plan.ID, why), ua, "")
+	s.logPaymentError(ctx, plan.MatterID, "PAY-PLAN-METHOD-UNKNOWN", fmt.Sprintf("Plan %s card change not confirmed: %s", plan.ID, why))
 	if err := s.write(ctx, planActor(p), func(t *txn) error {
 		t.audit(RecordPlan, plan.ID, "payment_method", "", "change not confirmed by LawPay", "")
 		return nil
@@ -430,7 +437,7 @@ func (s *Service) CancelPlan(ctx context.Context, p domain.Principal, id domain.
 		if err != nil {
 			var lp *adapters.LawPayError
 			if errors.As(err, &lp) {
-				return PaymentPlan{}, &PaymentError{Message: "LawPay didn't cancel the plan: " + lp.Message, Code: lp.Code, HTTPStatus: http.StatusBadGateway}
+				return PaymentPlan{}, &PaymentError{Message: "LawPay didn't cancel the plan: " + lp.SafeMessage() + " The plan is still running. Check the plan in LawPay.", Code: lp.SafeCode(), HTTPStatus: http.StatusBadGateway}
 			}
 			return PaymentPlan{}, &PaymentError{Message: "Togavsu couldn't reach LawPay to cancel the plan. The plan is still running. Try again in a few minutes.", Code: "lawpay_unavailable", HTTPStatus: http.StatusBadGateway}
 		}
@@ -482,7 +489,7 @@ type TakeInstallmentInput struct {
 
 // TakeInstallment charges one past due installment once, from the staff plan page with
 // hosted fields, and counts it toward the plan (PRD 5.6). LawPay's own schedule is untouched.
-func (s *Service) TakeInstallment(ctx context.Context, p domain.Principal, id domain.ID, in TakeInstallmentInput, ua string) (PaymentPlan, error) {
+func (s *Service) TakeInstallment(ctx context.Context, p domain.Principal, id domain.ID, in TakeInstallmentInput) (PaymentPlan, error) {
 	if !browserSession(p) || ClientOnly(p) {
 		return PaymentPlan{}, domain.Forbidden("Staff take a past due installment from the plan page, signed in with a browser.")
 	}
@@ -523,7 +530,7 @@ func (s *Service) TakeInstallment(ctx context.Context, p domain.Principal, id do
 	}
 	tx, err := gw.Charge(ctx, adapters.ChargeRequest{AccountID: account, TokenID: in.TokenID, Reference: string(plan.ID) + "/" + occ.OccurrenceID,
 		AmountCents: int64(occ.AmountCents), IdempotencyKey: planKey(plan.ID, "take-"+occ.OccurrenceID, in.TokenID)})
-	if err = s.chargeError(ctx, tx, err, occ.AmountCents, plan.MatterID, ua); err != nil {
+	if err = s.chargeError(ctx, tx, err, occ.AmountCents, plan.MatterID); err != nil {
 		return PaymentPlan{}, err
 	}
 	wctx := context.WithoutCancel(ctx)
@@ -542,7 +549,7 @@ func (s *Service) TakeInstallment(ctx context.Context, p domain.Principal, id do
 		return s.settlePlanStatus(t, plan)
 	})
 	if err != nil {
-		s.logPaymentError(wctx, plan.MatterID, "PAY-DB-POST", fmt.Sprintf("Post-charge DB write failed for LawPay txn %s amount=%d: %v", tx.ID, occ.AmountCents, err), ua, "")
+		s.logPaymentError(wctx, plan.MatterID, "PAY-DB-POST", fmt.Sprintf("Post-charge DB write failed for LawPay txn %s amount=%d: %v", tx.ID, occ.AmountCents, err))
 		s.sendPlanMissedCharge(wctx, plan, occ.AmountCents, tx.ID)
 		return PaymentPlan{}, &PaymentError{Message: "The card was charged but Togavsu couldn't record it. Don't charge it again; check LawPay for transaction " + tx.ID + ".", Code: "post_charge_write_failed", TransactionID: tx.ID, HTTPStatus: http.StatusInternalServerError}
 	}

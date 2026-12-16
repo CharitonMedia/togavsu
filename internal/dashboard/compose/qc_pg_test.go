@@ -7,14 +7,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,6 +39,20 @@ type qcPage struct {
 	Action string `json:"action,omitempty"`
 	Query  string `json:"query,omitempty"`
 	Full   bool   `json:"full,omitempty"`
+	// Texts must show on the page once its action and steps are done; Absent must not.
+	Texts  []string `json:"texts,omitempty"`
+	Absent []string `json:"absent,omitempty"`
+	// Steps are forms to submit in turn, each by clicking its button.
+	Steps []qcStep `json:"steps,omitempty"`
+}
+
+// qcStep is one form submitted on a QC page: ui-qc.mjs clicks Click, waits for the page
+// the form lands on (a 200 with no error notice), checks Texts there and saves a
+// screenshot named after the page and Name.
+type qcStep struct {
+	Name  string   `json:"name"`
+	Click string   `json:"click"`
+	Texts []string `json:"texts,omitempty"`
 }
 
 // TestUIVisualQC seeds synthetic records, serves the composed core and runs
@@ -89,16 +106,6 @@ func TestUIVisualQC(t *testing.T) {
 	render(t, e.admin, "/admin/api-tokens", url.Values{"name": {"Research agent"}, "owner_user_id": {e.atty.id}, "scopes": {"matters:read", "profile:read"}})
 	render(t, e.admin, "/admin/api-tokens", url.Values{"name": {"Intake agent"}, "owner_user_id": {e.staff.id}, "scopes": {"contacts:read"}})
 
-	cookies := func(c *client) []map[string]string {
-		u, _ := url.Parse(e.srv.URL)
-		var out []map[string]string
-		for _, ck := range c.http.Jar.Cookies(u) {
-			if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
-				out = append(out, map[string]string{"name": ck.Name, "value": ck.Value})
-			}
-		}
-		return out
-	}
 	var pages []qcPage
 	add := func(p qcPage) {
 		p.Name = p.Role + "-" + p.Name
@@ -186,11 +193,33 @@ func TestUIVisualQC(t *testing.T) {
 	add(qcPage{Name: "01-help-404", Role: "client", Path: "/help", Expect: http.StatusNotFound})
 	add(qcPage{Name: "02-guide-404", Role: "client", Path: "/help/guide", Expect: http.StatusNotFound})
 	add(qcPage{Name: "01-llms", Role: "anonymous", Path: "/llms.txt"})
-	plan := map[string]any{"base": e.srv.URL, "pages": pages, "sessions": map[string]any{
-		"admin": cookies(e.admin), "attorney": cookies(e.atty), "staff": cookies(e.staff), "accountant": cookies(e.acct), "client": cookies(cl), "anonymous": []any{},
-	}}
-	dir := t.TempDir()
-	planFile := filepath.Join(dir, "plan.json")
+	runQCPlan(t, e, pages, out, mods, map[string]*client{
+		"admin": e.admin, "attorney": e.atty, "staff": e.staff, "accountant": e.acct, "client": cl, "anonymous": nil,
+	})
+	// The Backups tab's Work saved after a restore panel, over a fake supervisor
+	// (carryover_qc_pg_test.go): its own core, so the rest keeps no supervisor.
+	t.Run("carryover", func(t *testing.T) { runCarryQC(t, out, mods) })
+}
+
+// runQCPlan runs qc/ui-qc.mjs over pages on e's server, signed in as each role's
+// client (nil for no one), saving the screenshots and qc.json in out.
+func runQCPlan(t *testing.T, e *env, pages []qcPage, out, mods string, roles map[string]*client) {
+	t.Helper()
+	u, _ := url.Parse(e.srv.URL)
+	sessions := map[string]any{}
+	for role, c := range roles {
+		cookies := []map[string]string{}
+		if c != nil {
+			for _, ck := range c.http.Jar.Cookies(u) {
+				if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+					cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+				}
+			}
+		}
+		sessions[role] = cookies
+	}
+	plan := map[string]any{"base": e.srv.URL, "pages": pages, "sessions": sessions}
+	planFile := filepath.Join(t.TempDir(), "plan.json")
 	rawPlan, _ := json.Marshal(plan)
 	if err := os.WriteFile(planFile, rawPlan, 0o600); err != nil {
 		t.Fatal(err)
@@ -199,7 +228,7 @@ func TestUIVisualQC(t *testing.T) {
 	cmd.Env = append(os.Environ(), "QC_NODE_MODULES="+mods)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("visual QC failed: %v", err)
+		t.Errorf("visual QC failed: %v", err)
 	}
 }
 
@@ -336,4 +365,104 @@ price: %q
 		}
 	}
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": market.URL})
+}
+
+// TestRestoreOutageInBrowser runs qc/restore-outage.mjs in headless Chrome: a staff
+// member's typed profile survives a save pressed while Togavsu is down and a save whose
+// answer never came, and the page recovers when Togavsu answers again. A proxy in front
+// of the core stands in for Caddy: while it is down it answers as the Caddyfile's
+// handle_errors does. It runs only with TOGAVSU_UI_QC_NODE_MODULES set (tests/ui/run.sh).
+func TestRestoreOutageInBrowser(t *testing.T) {
+	mods := os.Getenv("TOGAVSU_UI_QC_NODE_MODULES")
+	if mods == "" {
+		t.Skip("TOGAVSU_UI_QC_NODE_MODULES is not set")
+	}
+	e := newEnv(t)
+	target, _ := url.Parse(e.srv.URL)
+	pass := httputil.NewSingleHostReverseProxy(target)
+	var mu sync.Mutex
+	mode := "up"
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__qc/mode" {
+			to := r.URL.Query().Get("to")
+			if to != "up" && to != "down" && to != "save" && to != "answer" && to != "legacy-save" && to != "redirect" {
+				http.Error(w, "unknown mode", http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			mode = to
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		mu.Lock()
+		m := mode
+		mu.Unlock()
+		if m == "legacy-save" && r.Method == http.MethodPost {
+			// A host whose proxy has not yet received the maintenance-page config.
+			http.Error(w, "Bad Gateway", http.StatusBadGateway)
+			return
+		}
+		if m == "down" || (m == "save" && r.Method != http.MethodGet && r.Method != http.MethodHead) ||
+			(m == "answer" && r.Method == http.MethodGet && r.URL.Query().Has("togavsu_answer")) ||
+			(m == "redirect" && r.Method == http.MethodGet && r.URL.Path == "/me/profile" && r.URL.Query().Has("error")) {
+			// The Caddyfile's handle_errors answer for a 502/503/504 from the core.
+			w.Header().Set("Togavsu-Unavailable", "1")
+			w.Header().Set("Retry-After", "10")
+			w.Header().Set("Cache-Control", "no-store")
+			if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/mcp") {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"code":"unavailable","message":"Togavsu is restarting or restoring a backup. Try again in a minute."}`)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `<!doctype html><title>Togavsu is unavailable</title><p>Togavsu is restarting or restoring a backup.</p>`)
+			return
+		}
+		pass.ServeHTTP(w, r)
+	}))
+	t.Cleanup(proxy.Close)
+
+	var cookies []map[string]string
+	for _, ck := range e.staff.http.Jar.Cookies(target) {
+		if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+			cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+		}
+	}
+	var adminCookies []map[string]string
+	for _, ck := range e.admin.http.Jar.Cookies(target) {
+		if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+			adminCookies = append(adminCookies, map[string]string{"name": ck.Name, "value": ck.Value})
+		}
+	}
+	dir := t.TempDir()
+	// Columns Togavsu doesn't know, so the import asks how to read them.
+	csv := filepath.Join(dir, "nov.csv")
+	if err := os.WriteFile(csv, []byte("Transaction Date,Posting Date,Payee,Debit,Credit,Check #,Ref No.\n"+
+		"2026-11-02,2026-11-03,Avery Sample retainer,,\"1,500.00\",,TX1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const phone, phone2 = "+1 (314) 555-0199", "+1 (314) 555-0177"
+	raw, _ := json.Marshal(map[string]any{"base": proxy.URL, "cookies": cookies, "phone": phone, "phone2": phone2,
+		"admin_cookies": adminCookies, "account": e.account, "csv": csv})
+	planFile := filepath.Join(dir, "plan.json")
+	if err := os.WriteFile(planFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node", "qc/restore-outage.mjs", planFile)
+	cmd.Env = append(os.Environ(), "QC_NODE_MODULES="+mods)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("restore outage browser case failed: %v", err)
+	}
+	// The second save reached the core: the profile holds the second phone.
+	me := e.staff.must(http.StatusOK, "GET", "/me/profile", nil)
+	if !strings.Contains(html.UnescapeString(me.body), `id="pf-phone" name="phone" type="tel" value="`+phone2+`"`) {
+		t.Fatal("a fresh profile GET does not hold the second phone")
+	}
+	if !e.audited(e.staff.id, "phone", phone, phone2) {
+		t.Fatal("the second phone change was not audited")
+	}
 }

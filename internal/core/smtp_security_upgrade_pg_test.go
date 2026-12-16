@@ -17,7 +17,7 @@ import (
 // smtpSecurityMigration is the migration that keeps STARTTLS on port 465 for upgrades.
 const smtpSecurityMigration = 2350
 
-// smtpSecurityUpgradeDB installs the complete pre-change release, excluding
+// smtpSecurityUpgradeDB installs the complete pre-change release, before
 // smtpSecurityMigration. It returns a plain pool for migrations, a pool on the core
 // schema, and the full migration list to finish the upgrade with.
 func smtpSecurityUpgradeDB(t *testing.T) (plain, pool *sql.DB, ms []db.Migration, dsn string) {
@@ -36,7 +36,7 @@ func smtpSecurityUpgradeDB(t *testing.T) (plain, pool *sql.DB, ms []db.Migration
 	}
 	var before []db.Migration
 	for _, m := range ms {
-		if m.Version != smtpSecurityMigration {
+		if m.Version < smtpSecurityMigration {
 			before = append(before, m)
 		}
 	}
@@ -84,7 +84,7 @@ func TestPGMigration2350KeepsSTARTTLSOn465(t *testing.T) {
 		{name: "port 465 with a saved value", port: "465", saved: domain.MailSecurityImplicitTLS, want: domain.MailSecurityImplicitTLS, implicit: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, pool, _, dsn := smtpSecurityUpgradeDB(t)
+			_, pool, ms, dsn := smtpSecurityUpgradeDB(t)
 			// The install was seeded before the setting existed, so it has no row for it.
 			if err := db.ApplyReference(ctx, pool, "postgres"); err != nil {
 				t.Fatal(err)
@@ -104,8 +104,15 @@ func TestPGMigration2350KeepsSTARTTLSOn465(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(applied, []int{smtpSecurityMigration}) {
-				t.Fatalf("upgrade applied %v, expected only %d", applied, smtpSecurityMigration)
+			var want []int
+			for _, m := range ms {
+				if m.Version >= smtpSecurityMigration {
+					want = append(want, m.Version)
+				}
+			}
+			slices.Sort(want)
+			if !slices.Equal(applied, want) {
+				t.Fatalf("upgrade applied %v, expected %v", applied, want)
 			}
 			var got string
 			err = pool.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'mail.smtp_security'`).Scan(&got)
@@ -162,4 +169,38 @@ func TestPGMigration2350KeepsSTARTTLSOn465(t *testing.T) {
 			t.Fatalf("fresh install mail.smtp_security rows = %d, value %q, want one auto", n, got)
 		}
 	})
+}
+
+// An existing installation already has migration 2350 before autopay ships.
+func TestPGAutopayUpgradeExistingSchema(t *testing.T) {
+	ctx := context.Background()
+	plain, pool, ms, dsn := smtpSecurityUpgradeDB(t)
+	var app string
+	if err := pool.QueryRowContext(ctx, "SELECT current_user").Scan(&app); err != nil {
+		t.Fatal(err)
+	}
+	var before []db.Migration
+	var want []int
+	for _, m := range ms {
+		if m.Version < 2360 {
+			before = append(before, m)
+		} else {
+			want = append(want, m.Version)
+		}
+	}
+	if _, err := db.ApplySealed(ctx, plain, app, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: before}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ApplyReference(ctx, pool, "postgres"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := MigrateSealedVersions(ctx, dsn, testkit.AdminURL(t))
+	slices.Sort(want)
+	if err != nil || len(want) == 0 || !slices.Equal(got, want) {
+		t.Fatalf("autopay upgrade applied %v, expected %v: %v", got, want, err)
+	}
+	got, err = MigrateSealedVersions(ctx, dsn, testkit.AdminURL(t))
+	if err != nil || len(got) != 0 {
+		t.Fatalf("second upgrade applied %v: %v", got, err)
+	}
 }

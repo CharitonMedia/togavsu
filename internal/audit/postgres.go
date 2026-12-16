@@ -162,7 +162,7 @@ func (p *Postgres) Rows(ctx context.Context, query RowQuery) ([]domain.AuditEntr
 	}
 	q := `SELECT id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason
 			FROM audit_log
-			WHERE entity = $1 AND entity_id = $2
+			WHERE entity = $1 AND ($2 = '' OR entity_id = $2)
 			AND ($3 = '' OR field = $3)
 			AND (CAST($4 AS bigint) = 0 OR created_at >= CAST($4 AS bigint))`
 	args := []any{query.Entity, string(query.EntityID), query.Field, since}

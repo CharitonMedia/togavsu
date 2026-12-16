@@ -21,6 +21,7 @@
 #
 # Env: TOGAVSU_CORE_IMAGE (default togavsu-core:bk; built when absent),
 # TOGAVSU_BK_HTTPS_PORT (28443), TOGAVSU_BK_HTTP_PORT (28080), KEEP=1 keeps the stack.
+# Tagged acceptance supplies a backup-only image reference and its expected image ID.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 docker=${DOCKER:-docker}
@@ -29,6 +30,16 @@ case "$project" in bk-*) ;; *) echo "project name must start with bk-" >&2; exit
 https_port=${TOGAVSU_BK_HTTPS_PORT:-28443}
 http_port=${TOGAVSU_BK_HTTP_PORT:-28080}
 core_image=${TOGAVSU_CORE_IMAGE:-togavsu-core:bk}
+expected_id=
+if [ -n "${TOGAVSU_BACKUP_CORE_IMAGE:-}" ]; then
+  core_image=$TOGAVSU_BACKUP_CORE_IMAGE
+  expected_id=${TOGAVSU_BACKUP_CORE_IMAGE_ID:?missing tagged backup image ID}
+  actual_id=$("$docker" image inspect --format '{{.Id}}' "$core_image")
+  if [ "$actual_id" != "$expected_id" ]; then
+    echo "the backup image does not match the tagged acceptance build" >&2
+    exit 1
+  fi
+fi
 supervisor_image=${TOGAVSU_SUPERVISOR_IMAGE:-togavsu-supervisor:bk-e2e}
 base=https://localhost:$https_port
 work=$(mktemp -d "${TMPDIR:-/tmp}/bk-e2e.XXXXXX")
@@ -88,13 +99,29 @@ trap cleanup EXIT INT TERM
 
 cd "$root"
 build=--build
-if "$docker" image inspect "$core_image" >/dev/null 2>&1; then
+if [ -n "$expected_id" ] || "$docker" image inspect "$core_image" >/dev/null 2>&1; then
   build=--no-build
-  # The supervisor image is small; build it so it carries this tree's code.
-  compose build supervisor >/dev/null
+  # These services need this tree's code, including Laya on a clean acceptance engine.
+  set -- supervisor
+  if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+    set -- "$@" laya
+  fi
+  compose build "$@" >/dev/null
 fi
 step="compose up"
 compose up -d $build --wait --wait-timeout 300
+
+verify_running_core() {
+  if [ -n "$expected_id" ]; then
+    container=$(compose ps -q core)
+    running_id=$("$docker" inspect --format '{{.Image}}' "$container")
+    if [ "$running_id" != "$expected_id" ]; then
+      echo "the running backup core does not match the tagged acceptance build" >&2
+      exit 1
+    fi
+  fi
+}
+verify_running_core
 
 wait_health() {
   i=0
@@ -188,6 +215,81 @@ echo "PASS: database dropped and core volume wiped; the core came back empty"
 step=resetup; py resetup "$base" "$state"
 
 step=restore; py restore "$base" "$state" "$archive"
+# The restore's own audit rows (set, called off, set again, started) were written after the
+# backup, so the swap dropped them. The core keeps a copy beside the uploads and puts them
+# back once it serves again. Wait for that, then check each row came back as it was.
+step=restore-audit
+"$docker" run --rm -u 0 -v "${project}_core_data:/d" postgres:17 \
+  sh -c 'cat /d/backup-uploads/.restore-audit.jsonl' > "$work/restore-audit.jsonl"
+restore_rows() {
+  sql "SELECT coalesce(json_agg(json_build_object('id', id, 'created_at', created_at, 'created_by', created_by,
+         'actor_id', actor_id, 'role', role, 'source', source, 'entity_id', entity_id, 'field', field,
+         'entity', entity, 'new_value', new_value) ORDER BY id), '[]') FROM core.audit_log"
+}
+check_restore_audit() {
+  python3 - "$work/restore-audit.jsonl" "$1" "$state" <<'EOF'
+import json, re, sys
+from datetime import datetime, timezone
+
+def micros(text):
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", text)
+    if not m:
+        sys.exit("kept row time does not read: %s" % text)
+    zone = "+00:00" if m.group(3) == "Z" else m.group(3)
+    whole = datetime.fromisoformat(m.group(1) + zone).astimezone(timezone.utc)
+    return int(whole.timestamp()) * 1000000 + int((m.group(2) or "0")[:6].ljust(6, "0"))
+
+sealed = set()
+kept = {}
+for line in open(sys.argv[1]):
+    line = line.strip()
+    if line:
+        row = json.loads(line)
+        if "Sealed" in row:
+            sealed.add(row["ID"])
+            continue
+        kept[row["ID"]] = {"entity": row["Entity"], "created_at": micros(row["CreatedAt"]), "created_by": row["CreatedBy"],
+                           "actor_id": row["ActorID"], "role": row["Role"], "source": row["Source"],
+                           "entity_id": row["EntityID"], "field": row["Field"], "new_value": row["NewValue"]}
+if not kept:
+    sys.exit("the core kept no copy of the restore's audit rows")
+got = {r.pop("id"): r for r in json.load(open(sys.argv[2]))}
+missing = sorted((set(kept) | sealed) - set(got))
+if missing:
+    print("waiting on %d of %d restore audit rows" % (len(missing), len(kept) + len(sealed)))
+    sys.exit(3)
+for rid, want in kept.items():
+    if got[rid] != want:
+        sys.exit("restore audit row %s came back as %s, want %s" % (rid, got[rid], want))
+fields = sorted(r["field"] for r in kept.values())
+print("PASS: the %d restore audit rows the swap dropped came back as they were (%s)" % (len(kept), ", ".join(fields)))
+actor = json.load(open(sys.argv[3]))["countdown_actor"]
+if not any(got[i]["entity"] == "setting" and got[i]["actor_id"] == actor
+           and got[i]["field"] == "backups.restore_warning_minutes" and got[i]["new_value"] == "17"
+           for i in sealed):
+    sys.exit("the setting edit during the countdown lost its audit history")
+print("PASS: the countdown edit survived in the audit log with its original actor")
+print(len(kept) + len(sealed), file=open(sys.argv[2] + ".count", "w"))
+EOF
+}
+i=0
+while :; do
+  restore_rows > "$work/restore-audit-db.json"
+  rc=0
+  check_restore_audit "$work/restore-audit-db.json" || rc=$?
+  [ "$rc" = "0" ] && break
+  if [ "$rc" != "3" ]; then
+    exit 1
+  fi
+  i=$((i + 1))
+  if [ "$i" -gt 150 ]; then
+    echo "the core did not put back the restore's audit rows" >&2
+    exit 1
+  fi
+  sleep 2
+done
+kept=$(cat "$work/restore-audit-db.json.count")
+verify_running_core
 step=counts-after; counts > "$work/counts-after.txt"
 # The core audits a backup's request before the supervisor dumps (Codex PR #41 finding 4),
 # so the archive holds that one intent row; its outcome row is written after the dump.
@@ -197,9 +299,9 @@ if [ "$intent" != "1" ] || [ "$outcome" != "0" ]; then
   echo "the archive holds $intent backup intent rows and $outcome outcome rows, want 1 and 0" >&2
   exit 1
 fi
-awk '$1 == "audit_log" { $2 += 1 } { print }' "$work/counts-before.txt" > "$work/counts-expected.txt"
+awk -v kept="$kept" '$1 == "audit_log" { $2 += 1 + kept } { print }' "$work/counts-before.txt" > "$work/counts-expected.txt"
 if ! diff -u "$work/counts-expected.txt" "$work/counts-after.txt" >"$work/counts.diff"; then
-  echo "core row counts differ after the restore (before plus the backup's intent row, after):" >&2
+  echo "core row counts differ after the restore (before plus the backup's intent row and the recovered audit rows, after):" >&2
   cat "$work/counts.diff" >&2
   exit 1
 fi

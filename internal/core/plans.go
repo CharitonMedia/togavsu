@@ -45,7 +45,7 @@ func (a *App) openPlans() {
 			if err != nil || in == nil {
 				return billing.PlanModule{}
 			}
-			out := billing.PlanModule{Name: in.Manifest.Name, Ready: plansProvider(in)}
+			out := billing.PlanModule{Name: in.Manifest.Name, Ready: plansProvider(in), Checkout: modules.AutopayCheckoutReady(in)}
 			if in.Manifest.PaymentProcessor != nil {
 				out.Destinations = in.Manifest.PaymentProcessor.Destinations
 			}
@@ -69,6 +69,9 @@ func (a *App) openPlans() {
 				return domain.PortalURL(a.portalHost(), "/billing/plans/"+string(plan))
 			}
 			return domain.PortalURL(a.portalHost(), domain.PortalPlanPath(plan))
+		},
+		PayReturnURL: func(context.Context) string {
+			return domain.PortalURL(a.portalHost(), "/portal")
 		},
 		PortalLink: func(_ context.Context, plan domain.ID, method bool) string {
 			path := domain.PortalPlanPath(plan)
@@ -196,9 +199,8 @@ func (a *App) planPageArgs(ctx context.Context, r *http.Request) (string, int, e
 }
 
 func (a *App) listPlansJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:read")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:read")
+	if !ok {
 		return
 	}
 	cursor, limit, err := a.planPageArgs(r.Context(), r)
@@ -232,13 +234,13 @@ func (a *App) listPlansJSON(w http.ResponseWriter, r *http.Request) {
 
 // planWrite runs one plan write once per Idempotency-Key and answers with its result.
 func (a *App) planWrite(w http.ResponseWriter, r *http.Request, op string, status int, body any, write func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error)) {
-	p, err := a.paymentCaller(r, "payments:write")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:write")
+	if !ok {
 		return
 	}
 	var raw []byte
 	if body != nil {
+		var err error
 		if raw, err = readStrict(w, r, body); err != nil {
 			writeErr(w, err)
 			return
@@ -267,9 +269,8 @@ func (a *App) createPlanJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) previewPlanJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:write")
+	if !ok {
 		return
 	}
 	var in billing.PlanInput
@@ -278,17 +279,12 @@ func (a *App) previewPlanJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	plan, err := a.Billing.PreviewPlan(r.Context(), p, in)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, plan)
+	writeResult(w, plan, err)
 }
 
 func (a *App) getPlanJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:read")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:read")
+	if !ok {
 		return
 	}
 	plan, err := a.Billing.GetPlan(r.Context(), p, planID(r))
@@ -322,9 +318,8 @@ func (a *App) cancelPlanJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) planOccurrencesJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:read")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:read")
+	if !ok {
 		return
 	}
 	rows, err := a.Billing.PlanOccurrences(r.Context(), p, planID(r))
@@ -332,30 +327,17 @@ func (a *App) planOccurrencesJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	from, limit, err := a.directoryPageArgs(r.Context(), r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
 	if rows == nil {
 		rows = []billing.PlanOccurrence{}
 	}
-	if from > len(rows) {
-		from = len(rows)
-	}
-	to := from + limit
-	if to > len(rows) {
-		to = len(rows)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": rows[from:to], "page": directoryPageInfo(limit, to, to < len(rows))})
+	writeDirectoryPage(a, w, r, rows)
 }
 
 // planCharge runs one Hosted Fields plan call once per Idempotency-Key. A lost answer
 // replays as payment_outcome_unknown, never as a second LawPay call.
 func (a *App) planCharge(w http.ResponseWriter, r *http.Request, op string, body any, charge func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error)) {
-	p, err := a.paymentCaller(r, "payments:write")
-	if err != nil {
-		writeErr(w, err)
+	p, ok := a.paymentPrincipal(w, r, "payments:write")
+	if !ok {
 		return
 	}
 	raw, err := readStrict(w, r, body)
@@ -365,11 +347,7 @@ func (a *App) planCharge(w http.ResponseWriter, r *http.Request, op string, body
 	}
 	run := func(w http.ResponseWriter) {
 		plan, err := charge(r.Context(), p)
-		if err != nil {
-			writePaymentError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, plan)
+		writePaymentResult(w, plan, err)
 	}
 	// A plan on a payment module answers with the module's authorization_url, which
 	// must never be stored, so its answer isn't kept for replay. The module call is
@@ -394,7 +372,7 @@ func (a *App) authorizePlanJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.AuthorizeInput
 	id := planID(r)
 	a.planCharge(w, r, "authorizePaymentPlan/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r), r.UserAgent())
+		return a.Billing.AuthorizePlan(ctx, p, id, in, requestIP(r))
 	})
 }
 
@@ -402,7 +380,7 @@ func (a *App) planMethodJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.AuthorizeInput
 	id := planID(r)
 	a.planCharge(w, r, "updatePaymentPlanMethod/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.UpdatePlanMethod(ctx, p, id, in, r.UserAgent())
+		return a.Billing.UpdatePlanMethod(ctx, p, id, in)
 	})
 }
 
@@ -410,6 +388,6 @@ func (a *App) takeInstallmentJSON(w http.ResponseWriter, r *http.Request) {
 	var in billing.TakeInstallmentInput
 	id := planID(r)
 	a.planCharge(w, r, "takePaymentPlanInstallment/"+string(id), &in, func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error) {
-		return a.Billing.TakeInstallment(ctx, p, id, in, r.UserAgent())
+		return a.Billing.TakeInstallment(ctx, p, id, in)
 	})
 }

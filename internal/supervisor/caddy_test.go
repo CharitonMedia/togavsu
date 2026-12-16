@@ -71,6 +71,13 @@ func TestCaddyConsecutiveSwitchesPreserveAdmin(t *testing.T) {
 	httpPort := freePort(t)
 	httpsPort := freePort(t)
 	dir := t.TempDir()
+	// Caddy keeps its local CA and the localhost certificate in its data
+	// directory. Give it one per test so parallel CI jobs on the same host cannot
+	// overwrite each other's key and certificate files.
+	data := filepath.Join(dir, "caddy-data")
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	initial := caddyConfig(t, "core:8080", "127.0.0.1:"+admin, "127.0.0.1:"+httpPort, "127.0.0.1:"+httpsPort, "localhost")
 	raw, err := json.Marshal(initial)
 	if err != nil {
@@ -81,6 +88,7 @@ func TestCaddyConsecutiveSwitchesPreserveAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bin, "run", "--config", cfgPath)
+	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+data, "HOME="+filepath.Join(dir, "home"))
 	var logs syncLog
 	cmd.Stdout = &logs
 	cmd.Stderr = &logs

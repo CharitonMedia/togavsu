@@ -330,10 +330,11 @@ func TestPLN58ModulePlanUnclearOutcomes(t *testing.T) {
 		t.Fatalf("withdraw a plan the module never received: %d, calls %d", r.Code, len(pp.Calls())-before)
 	}
 
-	// Kind autopay goes to the autopay lane's intake, which records nothing yet.
+	// Kind autopay goes to invoice autopay, where an autopay_id the core doesn't have
+	// answers not_found and records nothing.
 	r, _ = pp.PushEvent("plan.occurrence_paid", map[string]any{"kind": "autopay", "plan_id": nil, "recurring_id": nil, "autopay_id": "synthetic-autopay", "invoice_id": "synthetic-invoice", "scheduled_id": "synthetic-scheduled",
 		"provider_occurrence_id": "synthetic-occ-a", "due_on": planDay(10), "amount_cents": 100, "attempts": 1, "transaction_id": "synthetic-tx-a", "paid_at": time.Now().UTC().Format(time.RFC3339)})
-	if r.Code != http.StatusConflict || !strings.Contains(r.Body, "autopay") || c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'synthetic-tx-a'`) != 0 {
+	if r.Code != http.StatusNotFound || !strings.Contains(r.Body, "not_found") || c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'synthetic-tx-a'`) != 0 {
 		t.Fatalf("autopay occurrence: %d %s", r.Code, r.Body)
 	}
 }

@@ -1,12 +1,31 @@
 package practice
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
+
+func writeDoc[T any](w http.ResponseWriter, status int, row T, err error, doc func(T) map[string]any) {
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, status, doc(row))
+}
+
+func writeList[T any](w http.ResponseWriter, rows []T, err error, doc func(T) map[string]any) {
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	items := make([]map[string]any, len(rows))
+	for i, row := range rows {
+		items[i] = doc(row)
+	}
+	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+}
 
 func customQuery(r *http.Request) map[string]string {
 	out := map[string]string{}
@@ -18,11 +37,7 @@ func customQuery(r *http.Request) map[string]string {
 	return out
 }
 
-func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	q := r.URL.Query()
 	exportCSV := q.Get("format") == "csv"
 	custom := customQuery(r)
@@ -129,11 +144,7 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, listEnvelope(out, len(out), ""))
 }
 
-func (h *Handler) contactJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) contactJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetContact(r.Context(), p, domain.ID(r.PathValue("contact_id")))
 	if err != nil {
 		writeErr(w, err)
@@ -147,245 +158,105 @@ func (h *Handler) contactJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, doc)
 }
 
-func (h *Handler) phonesJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) phonesJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListPhones(r.Context(), p, domain.ID(r.URL.Query().Get("contact_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, phoneDoc(row))
-	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+	writeList(w, rows, err, phoneDoc)
 }
 
-func (h *Handler) phoneJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) phoneJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetPhone(r.Context(), p, domain.ID(r.PathValue("phone_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, phoneDoc(row))
+	writeDoc(w, http.StatusOK, row, err, phoneDoc)
 }
 
-func (h *Handler) updatePhoneJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updatePhoneJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		E164  string `json:"e164"`
 		From  string `json:"effective_from"`
 		Label string `json:"label"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.RevisePhone(r.Context(), p, domain.ID(r.PathValue("phone_id")), body.E164, body.From, body.Label)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, phoneDoc(row))
+	writeDoc(w, http.StatusOK, row, err, phoneDoc)
 }
 
-func (h *Handler) emailsJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) emailsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListEmails(r.Context(), p, domain.ID(r.URL.Query().Get("contact_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, emailDoc(row))
-	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+	writeList(w, rows, err, emailDoc)
 }
 
-func (h *Handler) emailJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) emailJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetEmail(r.Context(), p, domain.ID(r.PathValue("email_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, emailDoc(row))
+	writeDoc(w, http.StatusOK, row, err, emailDoc)
 }
 
-func (h *Handler) updateEmailJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateEmailJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Email string `json:"email"`
 		Label string `json:"label"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.ReviseEmail(r.Context(), p, domain.ID(r.PathValue("email_id")), body.Email, body.Label)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, emailDoc(row))
+	writeDoc(w, http.StatusOK, row, err, emailDoc)
 }
 
-func (h *Handler) addressesJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) addressesJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListAddresses(r.Context(), p, domain.ID(r.URL.Query().Get("contact_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, addressDoc(row))
-	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+	writeList(w, rows, err, addressDoc)
 }
 
-func (h *Handler) addressJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) addressJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetAddress(r.Context(), p, domain.ID(r.PathValue("address_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, addressDoc(row))
+	writeDoc(w, http.StatusOK, row, err, addressDoc)
 }
 
-func (h *Handler) updateAddressJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateAddressJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Line1 string `json:"line1"`
 		Label string `json:"label"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.ReviseAddress(r.Context(), p, domain.ID(r.PathValue("address_id")), body.Line1, body.Label)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, addressDoc(row))
+	writeDoc(w, http.StatusOK, row, err, addressDoc)
 }
 
-func (h *Handler) tagsJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) tagsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListTags(r.Context(), p, domain.ID(r.URL.Query().Get("contact_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, tagDoc(row))
-	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+	writeList(w, rows, err, tagDoc)
 }
 
-func (h *Handler) tagJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) tagJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetTag(r.Context(), p, domain.ID(r.PathValue("tag_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, tagDoc(row))
+	writeDoc(w, http.StatusOK, row, err, tagDoc)
 }
 
-func (h *Handler) updateTagJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateTagJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Tag string `json:"tag"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.ReviseTag(r.Context(), p, domain.ID(r.PathValue("tag_id")), body.Tag)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, tagDoc(row))
+	writeDoc(w, http.StatusOK, row, err, tagDoc)
 }
 
-func (h *Handler) markersJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) markersJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListMarkers(r.Context(), p, domain.ID(r.URL.Query().Get("matter_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, markerDoc(row))
-	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+	writeList(w, rows, err, markerDoc)
 }
 
-func (h *Handler) markerJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) markerJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetMarker(r.Context(), p, domain.ID(r.PathValue("matter_marker_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, markerDoc(row))
+	writeDoc(w, http.StatusOK, row, err, markerDoc)
 }
 
-func (h *Handler) wallGetJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) wallGetJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	id := domain.ID(r.PathValue("matter_id"))
 	rows, err := h.Svc.MatterWall(r.Context(), p, id)
 	if err != nil {
@@ -395,150 +266,60 @@ func (h *Handler) wallGetJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, wallDoc(id, rows))
 }
 
-func (h *Handler) partiesJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) partiesJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListParties(r.Context(), p, domain.ID(r.URL.Query().Get("matter_id")), domain.ID(r.URL.Query().Get("contact_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, partyDoc(row))
-	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+	writeList(w, rows, err, partyDoc)
 }
 
-func (h *Handler) partyJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) partyJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetParty(r.Context(), p, domain.ID(r.PathValue("party_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, partyDoc(row))
+	writeDoc(w, http.StatusOK, row, err, partyDoc)
 }
 
-func (h *Handler) updateNoteJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateNoteJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body noteWrite
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.PatchNote(r.Context(), p, domain.ID(r.PathValue("note_id")), body.patch())
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, h.noteDoc(row))
+	writeDoc(w, http.StatusOK, row, err, h.noteDoc)
 }
 
-func (h *Handler) archiveNoteJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) archiveNoteJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.ArchiveNote(r.Context(), p, domain.ID(r.PathValue("note_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, h.noteDoc(row))
+	writeDoc(w, http.StatusOK, row, err, h.noteDoc)
 }
 
-func (h *Handler) conflictsJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) conflictsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListConflicts(r.Context(), p, r.URL.Query().Get("q"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, conflictDoc(row))
-	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+	writeList(w, rows, err, conflictDoc)
 }
 
-func (h *Handler) conflictJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) conflictJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetConflict(r.Context(), p, domain.ID(r.PathValue("conflict_record_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, conflictDoc(row))
+	writeDoc(w, http.StatusOK, row, err, conflictDoc)
 }
 
-func (h *Handler) updateConflictJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateConflictJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body conflictWrite
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.UpdateConflict(r.Context(), p, domain.ID(r.PathValue("conflict_record_id")), body.input())
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, conflictDoc(row))
+	writeDoc(w, http.StatusOK, row, err, conflictDoc)
 }
 
-func (h *Handler) allChecksJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) allChecksJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListConflictChecks(r.Context(), p, domain.ID(r.URL.Query().Get("matter_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, checkDoc(row))
-	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+	writeList(w, rows, err, checkDoc)
 }
 
-func (h *Handler) checkJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) checkJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetConflictCheck(r.Context(), p, domain.ID(r.PathValue("conflict_check_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, checkDoc(row))
+	writeDoc(w, http.StatusOK, row, err, checkDoc)
 }
 
-func (h *Handler) areasJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) areasJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListAreas(r.Context(), p)
 	if err != nil {
 		writeErr(w, err)
@@ -554,33 +335,20 @@ func (h *Handler) areasJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
 }
 
-func (h *Handler) createAreaJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createAreaJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Name        string   `json:"name"`
 		MatterTypes []string `json:"matter_types"`
 		Stages      []string `json:"stages"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.CreateArea(r.Context(), p, body.Name, strings.Join(body.MatterTypes, ","), body.Stages)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, areaDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, areaDoc)
 }
 
-func (h *Handler) areaJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) areaJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetArea(r.Context(), p, domain.ID(r.PathValue("practice_area_id")))
 	if err != nil {
 		writeErr(w, err)
@@ -589,196 +357,95 @@ func (h *Handler) areaJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, areaReadDoc(p, row, r.Header.Get("X-Togavsu-Public-Step") != ""))
 }
 
-func (h *Handler) updateAreaJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateAreaJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Name   string   `json:"name"`
 		Stages []string `json:"stages"`
 		Active *bool    `json:"active"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.UpdateArea(r.Context(), p, domain.ID(r.PathValue("practice_area_id")), body.Name, body.Stages, body.Active)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, areaDoc(row))
+	writeDoc(w, http.StatusOK, row, err, areaDoc)
 }
 
-func (h *Handler) countiesJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) countiesJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListCounties(r.Context(), p)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, countyDoc(row))
-	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+	writeList(w, rows, err, countyDoc)
 }
 
-func (h *Handler) createCountyJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createCountyJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Name  string `json:"name"`
 		State string `json:"state"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.CreateCounty(r.Context(), p, body.Name, body.State)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, countyDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, countyDoc)
 }
 
-func (h *Handler) countyJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) countyJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetCounty(r.Context(), p, domain.ID(r.PathValue("county_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, countyDoc(row))
+	writeDoc(w, http.StatusOK, row, err, countyDoc)
 }
 
-func (h *Handler) updateCountyJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateCountyJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Name  string `json:"name"`
 		State string `json:"state"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.UpdateCounty(r.Context(), p, domain.ID(r.PathValue("county_id")), body.Name, body.State)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, countyDoc(row))
+	writeDoc(w, http.StatusOK, row, err, countyDoc)
 }
 
-func (h *Handler) referralsJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) referralsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListReferrals(r.Context(), p)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, referralDoc(row))
-	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+	writeList(w, rows, err, referralDoc)
 }
 
-func (h *Handler) createReferralJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createReferralJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Name      string    `json:"name"`
 		Kind      string    `json:"kind"`
 		ContactID domain.ID `json:"contact_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.CreateReferral(r.Context(), p, body.Name, body.Kind, body.ContactID)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, referralDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, referralDoc)
 }
 
-func (h *Handler) referralJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) referralJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetReferral(r.Context(), p, domain.ID(r.PathValue("referral_source_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, referralDoc(row))
+	writeDoc(w, http.StatusOK, row, err, referralDoc)
 }
 
-func (h *Handler) updateReferralJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateReferralJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Name   string `json:"name"`
 		Kind   string `json:"kind"`
 		Active *bool  `json:"active"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.UpdateReferral(r.Context(), p, domain.ID(r.PathValue("referral_source_id")), body.Name, body.Kind, body.Active)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, referralDoc(row))
+	writeDoc(w, http.StatusOK, row, err, referralDoc)
 }
 
-func (h *Handler) fieldsJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) fieldsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListFields(r.Context(), p, r.URL.Query().Get("record_type"), domain.ID(r.URL.Query().Get("practice_area_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	items := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		items = append(items, fieldDoc(row))
-	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
+	writeList(w, rows, err, fieldDoc)
 }
 
-func (h *Handler) createFieldJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) createFieldJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		RecordType      string      `json:"record_type"`
 		Key             string      `json:"key"`
@@ -789,65 +456,35 @@ func (h *Handler) createFieldJSON(w http.ResponseWriter, r *http.Request) {
 		PracticeAreaIDs []domain.ID `json:"practice_area_ids"`
 		Options         []string    `json:"options"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.CreateField(r.Context(), p, FieldDef{
 		RecordType: body.RecordType, Key: body.Key, Label: body.Label, FieldType: body.FieldType,
 		SortOrder: body.SortOrder, Required: body.Required, PracticeAreaIDs: body.PracticeAreaIDs, Options: body.Options,
 	})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, fieldDoc(row))
+	writeDoc(w, http.StatusCreated, row, err, fieldDoc)
 }
 
-func (h *Handler) fieldJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, false)
-	if !ok {
-		return
-	}
+func (h *Handler) fieldJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.GetField(r.Context(), p, domain.ID(r.PathValue("definition_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, fieldDoc(row))
+	writeDoc(w, http.StatusOK, row, err, fieldDoc)
 }
 
-func (h *Handler) updateFieldJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) updateFieldJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Label           string      `json:"label"`
 		Required        *bool       `json:"required"`
 		PracticeAreaIDs []domain.ID `json:"practice_area_ids"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.UpdateField(r.Context(), p, domain.ID(r.PathValue("definition_id")), body.Label, body.Required, body.PracticeAreaIDs)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, fieldDoc(row))
+	writeDoc(w, http.StatusOK, row, err, fieldDoc)
 }
 
-func (h *Handler) retireFieldJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.caller(w, r, true)
-	if !ok {
-		return
-	}
+func (h *Handler) retireFieldJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.RetireField(r.Context(), p, domain.ID(r.PathValue("definition_id")))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, fieldDoc(row))
+	writeDoc(w, http.StatusOK, row, err, fieldDoc)
 }

@@ -200,7 +200,7 @@ func TestBackupFilesMoveOverMCPInParts(t *testing.T) {
 	if isErr, out := send(token, 2*part2, 2*part2+9, nil); !isErr || out["status"] != float64(http.StatusConflict) {
 		t.Fatalf("a part out of order: %v", out)
 	}
-	if isErr, out := mcpResult(t, mcpCall(bot, "createRestore", map[string]any{"body": map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"}})); !isErr ||
+	if isErr, out := mcpResult(t, mcpCall(bot, "createRestore", map[string]any{"body": map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0}})); !isErr ||
 		out["status"] != float64(http.StatusUnprocessableEntity) || !strings.Contains(fmt.Sprint(out["message"]), "not finished") {
 		t.Fatalf("restore of an unfinished upload: %v", out)
 	}
@@ -216,7 +216,7 @@ func TestBackupFilesMoveOverMCPInParts(t *testing.T) {
 	if last["complete"] != true || last["checksum"] != hex.EncodeToString(foreignSum[:]) || last["bytes"] != float64(len(foreign)) {
 		t.Fatalf("last part: %v", last)
 	}
-	isErr, started := mcpResult(t, mcpCall(bot, "createRestore", map[string]any{"body": map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"}}))
+	isErr, started := mcpResult(t, mcpCall(bot, "createRestore", map[string]any{"body": map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0}}))
 	if isErr || started["status"] != "running" {
 		t.Fatalf("restore over MCP: %v", started)
 	}
@@ -248,7 +248,7 @@ func TestBackupFilesMoveOverMCPInParts(t *testing.T) {
 	if r2.Code != http.StatusOK || r2.JSON["complete"] != true || r2.JSON["checksum"] != hex.EncodeToString(sum[:]) {
 		t.Fatalf("REST last part %d %s", r2.Code, r2.Body)
 	}
-	bot.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": restToken, "passphrase": "synthetic-backup-passphrase"})
+	bot.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": restToken, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 
 	// A part for a token that doesn't exist is refused.
 	ghost := strings.Repeat("ab", 32)
@@ -770,7 +770,7 @@ func TestBackupUploadRestorableOnlyOnceAudited(t *testing.T) {
 	last := func() testkit.Resp { return sendBackupPart(bot, token, "bytes 3-5/6", "def") }
 	restore := func(want int) {
 		t.Helper()
-		bot.must(want, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
+		bot.must(want, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	}
 
 	// A real filesystem error during rename must leave the complete part
@@ -909,7 +909,7 @@ func TestBackupUploadFinishedNameOnlyAfterCommit(t *testing.T) {
 	if data, err := os.ReadFile(base + publishingArchiveSuffix); err != nil || string(data) != "abcdef" {
 		t.Fatalf("archive under its interim name: %q, %v", data, err)
 	}
-	bot.must(http.StatusUnprocessableEntity, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
+	bot.must(http.StatusUnprocessableEntity, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	// Cleanup before the cutoff keeps the upload, so it can be sent again.
 	app.backups.sweepHourly(ctx)
 	if !exists(base+publishingArchiveSuffix) || exists(base+uploadedArchiveSuffix) {
@@ -973,7 +973,7 @@ func TestBackupUploadFinishedNameOnlyAfterCommit(t *testing.T) {
 		t.Fatal("cleanup did not finish the rename of a committed upload")
 	}
 	interrupt()
-	bot.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase"})
+	bot.must(http.StatusCreated, "POST", "/api/v1/restores", map[string]any{"upload_token": token, "passphrase": "synthetic-backup-passphrase", "warning_minutes": 0})
 	sup.mu.Lock()
 	defer sup.mu.Unlock()
 	if sup.uploadBody != "abcdef" {

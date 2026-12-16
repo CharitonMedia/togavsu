@@ -384,6 +384,8 @@ CORE_EXTENSION_EXCLUSIONS = {
     "Backup": ("backups", _OPERATIONS),
     "BackupDestination": ("backup destinations", _OPERATIONS),
     "Restore": ("restores", _OPERATIONS),
+    "Carryover": ("carry-over lists", _OPERATIONS),
+    "CarryoverJob": ("carry-over jobs", _OPERATIONS),
     "UpdateRecord": ("updates", _OPERATIONS),
     "Widget": (
         "home widgets",
@@ -456,6 +458,14 @@ CORE_EXTENSION_EXCLUSIONS = {
     "ReconciliationSignoff": (
         "trust_reconciliation_signoffs",
         "sealed, append-only record of a signed trust reconciliation (batch 3 PRD 7.7 and 7.9). TrustReconciliation is the target.",
+    ),
+    "InvoiceAutopay": (
+        "invoice_autopay",
+        "payment authorization working data (batch 3 PRD 5.7 and 5.9). A client's standing autopay authorization; the payments and trust entries it makes are the targets.",
+    ),
+    "AutopayCharge": (
+        "invoice_autopay_charges",
+        "payment authorization working data (batch 3 PRD 5.7 and 5.9). One scheduled charge for an invoice, with LawPay or a payment module; the payment it records is the target.",
     ),
 }
 # Section 5 records that have no read or list operation of their own, so there is no read to take include=.
@@ -1008,10 +1018,20 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
+    "cancelScheduledRestore": (
+        "Writes an audit row only. The restore never started, so nothing changed in the firm's records; "
+        "getRestoreNotice shows users that it was called off."
+    ),
     "saveCalendarAccount": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
     "deleteCalendarAccount": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
     "saveCalendarLink": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",
     "deleteCalendarLink": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",
+    "bringBackCarryover": (
+        "Writes audit rows only. The records it brings back are written by the supervisor while Togavsu is "
+        "stopped, with the history rows saved about them, so no new event is emitted."
+    ),
+    "leaveOutCarryover": "Writes audit rows only. Leaving an item out changes no firm record.",
+    "deleteCarryover": "Writes audit rows only. The list is supervisor bookkeeping; the records stay in the safety backup.",
     "syncCalendarLink": (
         "Writes an audit row for the sync. Each event the sync adds, changes, or removes in Togavsu emits its own "
         "calendar_event action. When only Google's Workspace audit log names who made a change, a "
@@ -1022,7 +1042,8 @@ EVENT_EXEMPTIONS = {
     "initPortalPay": "Signs a stateless pay session. The processor module's authorization emits its own event.",
     "chargeOperatingFee": "An outside operating charge. The intake module owns conversion events, or the "
                           "payment transaction emits payment.created.",
-    "logPaymentClientError": "Records a payment error for diagnosis, as far as it can, and nothing else.",
+    "logPaymentClientError": "Records a known payment error code for diagnosis, as far as it can, and nothing else; "
+                             "it stores no text from the browser.",
     "receiveLawPayWebhook": "Logs the raw delivery and updates a known pending payment's status only. It "
                             "never writes the ledger or emits a payment completion event.",
 
@@ -1065,6 +1086,12 @@ EVENT_EXEMPTIONS = {
     "putModuleBannerOrder": (
         "Stores modules.staff_banner_order. The setting change is audited, and no activity-stream event is "
         "emitted."
+    ),
+    "declineCourtCalendarProposal": (
+        "Records the decline on the proposal and its decision ledger. It writes no calendar row and emits no activity-stream event."
+    ),
+    "deferCourtCalendarProposal": (
+        "Leaves the proposal in the review queue. It writes no calendar row and emits no activity-stream event."
     ),
 }
 

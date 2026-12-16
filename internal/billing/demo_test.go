@@ -40,7 +40,7 @@ func TestPublicDemoPaymentNoGateway(t *testing.T) {
 	f.svc.lawpay.Gateway = func(string, string) adapters.LawPay { t.Fatal("constructed real gateway"); return nil }
 	init := pmsInit(t, f, client, matter)
 	amount := domain.Cents(3000)
-	result, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: "demo-card", SessionToken: init.SessionToken, AmountCents: &amount}, "")
+	result, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: "demo-card", SessionToken: init.SessionToken, AmountCents: &amount})
 	if err != nil || !strings.HasPrefix(result.TransactionID, "demo-charge-") {
 		t.Fatalf("%+v %v", result, err)
 	}

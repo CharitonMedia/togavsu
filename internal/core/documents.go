@@ -18,6 +18,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/calsync"
+	"github.com/CharitonMedia/togavsu/internal/courtcal"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -52,6 +53,7 @@ type documents struct {
 	Files     *files.Service
 	Editor    *editor.Service
 	DocTender *doctender.Service
+	Court     *courtcal.Service
 	editorH   *editor.Handler
 	calH      *calendar.Handler
 	calSyncH  *calsync.Handler
@@ -306,10 +308,18 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	}
 	d.Editor = ed
 	router := &doctender.Router{Settings: reg, BaseURLs: cfg.ProviderURLs}
+	court, err := openCourtCalendar(pool, reg, cal, fsvc, svc, d.mail, router, now)
+	if err != nil {
+		return err
+	}
+	d.Court = court
 	deps := doctender.Deps{
 		Pool: pool, Files: fsvc, Settings: reg, Models: router, Matters: doctender.PracticeMatters{Store: store, Svc: svc}, Walls: walls,
 		Mail: mail, Audit: aud, Notify: reviewNotices{pool: pool, walls: walls, now: now}, Docs: doctender.WordcraftCLI{Path: cfg.WordcraftCLI},
 		System: systemPrincipal(), Worker: cfg.Worker, Now: now,
+		OnPublished: func(ctx context.Context, pub doctender.Published) error {
+			return enqueueCourtNotice(ctx, fsvc, court, pub)
+		},
 	}
 	if _, err := exec.LookPath("tesseract"); err == nil {
 		deps.Second = doctender.Tesseract{}
@@ -326,6 +336,12 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	}
 	router.Log = dt.CallLog()
 	d.DocTender = dt
+	fsvc.SetOnLink(func(ctx context.Context, from, to domain.ID, relationship string) error {
+		if relationship != "attachment" {
+			return nil
+		}
+		return court.NoteLinked(ctx, from, to)
+	})
 
 	sub, err := fs.Sub(web.Calendar, "templates/calendar")
 	if err != nil {
@@ -383,15 +399,33 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	}
 	// The editor's routes go before files': /files/{id}/edit and the Files tab's
 	// /files/static/{name} cannot share one ServeMux (editor.Handler.Owns).
-	d.handlers = []http.Handler{ch.Routes(), d.calSyncH.Routes(), d.editorH.Routes(), fh.UnassignedRoutes(), fh.Routes(), dh.Routes()}
+	chCourt, err := courtcal.NewHandler(court, p)
+	if err != nil {
+		return err
+	}
+	chCourt.Matters = func(ctx context.Context, who domain.Principal) ([]courtcal.MatterOption, error) {
+		lists, err := svc.PickerMatters(ctx, who)
+		if err != nil {
+			return nil, err
+		}
+		var out []courtcal.MatterOption
+		for _, c := range lists.Pickable.Choices {
+			out = append(out, courtcal.MatterOption{ID: c.ID, Label: c.Label})
+		}
+		return out, nil
+	}
+	chCourt.Save = courtSave(fsvc)
+	chCourt.Read = courtRead(fsvc)
+	chCourt.PageLimit = courtPageLimit(reg)
+	d.handlers = []http.Handler{ch.Routes(), chCourt.Routes(), d.calSyncH.Routes(), d.editorH.Routes(), fh.UnassignedRoutes(), fh.Routes(), dh.Routes()}
 	return nil
 }
 
 // runDocuments is the documents' background work until ctx ends: Doc Tender's worker
-// (each file as it arrives, retries, the nightly sweep and the daily notice), the drop
-// folder scan, resuming storage moves a stopped core left running, calendar
-// reminders and the daily invoices.due_soon module events, and the hourly sweep of
-// backup copies kept for an older supervisor.
+// (each file as it arrives, retries, the nightly sweep and the daily notice), the
+// Files search text rebuild once at start, the drop folder scan, resuming storage moves
+// a stopped core left running, and calendar reminders and the daily invoices.due_soon
+// module events, and the hourly sweep of backup copies kept for an older supervisor.
 // ponytail: ceiling: in-process tickers (drop folder every 10 seconds, reminders every
 // minute) beside Doc Tender's Postgres-leased jobs. Upgrade path: the shared Postgres
 // job queue (PRD 6) runs drop scans, moves and reminders as jobs. Trigger: a second
@@ -404,6 +438,7 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery, sweepEve
 			log.Printf("core: doc tender worker: %v", err)
 		}
 	})
+	spawn(&wg, func() { rebuildSearchText(ctx, d.Files.RebuildSearchText, log.Printf) })
 	spawn(&wg, func() {
 		if err := d.Files.ResumeMoves(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("core: storage moves: %v", err)
@@ -415,12 +450,25 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery, sweepEve
 		})
 	})
 	spawn(&wg, func() {
+		if d.Court != nil {
+			if err := d.Court.Run(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("core: court calendar: %v", err)
+			}
+		}
+	})
+	spawn(&wg, func() {
 		tick(ctx, remindEvery, func() {
 			if _, err := d.Calendar.RunReminders(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("core: calendar reminders: %v", err)
 			}
 			// CORE-41: the daily invoices.due_soon module events ride the same tick.
 			a.runDueSoon(ctx)
+			// PRD 5.7: invoice autopay reads LawPay every payments.plan_poll_minutes.
+			if a.Billing != nil {
+				if err := a.Billing.PollAutopayIfDue(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("core: invoice autopay: %v", err)
+				}
+			}
 			// Payment plans read LawPay every payments.plan_poll_minutes on the same tick.
 			a.runPlanPoll(ctx)
 		})
@@ -457,5 +505,21 @@ func tick(ctx context.Context, every time.Duration, f func()) {
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// rebuildSearchText writes the Files search text that a carry-over left missing or
+// out of date (files.Service.RebuildSearchText) and logs what it changed and any file
+// it could not read. It runs once each time the background work starts: every
+// bring-back stops and starts the cores, and the background work starts only after a
+// restore's file bytes are back, so a Markdown copy brought back is read once it is in
+// storage. A file it could not read is tried again at the next start.
+func rebuildSearchText(ctx context.Context, rebuild func(context.Context) (files.SearchRebuild, error), logf func(string, ...any)) {
+	n, err := rebuild(ctx)
+	if n != (files.SearchRebuild{}) {
+		logf("core: files search text: wrote %d, removed %d", n.Written, n.Removed)
+	}
+	if err != nil && ctx.Err() == nil {
+		logf("core: files search text: %v", err)
 	}
 }

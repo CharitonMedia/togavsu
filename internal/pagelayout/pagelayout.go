@@ -157,3 +157,46 @@ func (pg Page) TabOf(p Panel) string {
 	}
 	return pg.Tabs[0].ID
 }
+
+// Controls describes the Customize buttons for one panel in a displayed column.
+type Controls struct {
+	Top, End   bool
+	Prev, Next string
+	side       bool
+	button     PanelOp
+}
+
+// PanelOp is one Customize form, including the visible neighbor to pass.
+type PanelOp struct {
+	Base, CSRF, Back, ID, Title, Op, Label, Past string
+}
+
+// Controls uses the displayed column so moving a panel skips hidden neighbors.
+func (a Arrangement) Controls(p Placed, i int, col []Placed, csrf string) Controls {
+	const first = int(0)
+	c := Controls{Top: i == first, End: i == len(col)-1, side: p.Side,
+		button: PanelOp{Base: a.Base, CSRF: csrf, Back: a.Back, ID: p.ID, Title: p.Title}}
+	if !c.Top {
+		c.Prev = col[i-1].ID
+	}
+	if !c.End {
+		c.Next = col[i+1].ID
+	}
+	return c
+}
+
+func (c Controls) op(op, label, past string) PanelOp {
+	c.button.Op, c.button.Label, c.button.Past = op, label, past
+	return c.button
+}
+
+func (c Controls) Up() PanelOp   { return c.op("up", "Move up", c.Prev) }
+func (c Controls) Down() PanelOp { return c.op("down", "Move down", c.Next) }
+func (c Controls) Hide() PanelOp { return c.op("hide", "Hide", "") }
+func (c Controls) Show() PanelOp { return c.op("show", "Show", "") }
+func (c Controls) Move() PanelOp {
+	if c.side {
+		return c.op("main", "Move to main column", "")
+	}
+	return c.op("side", "Move to side column", "")
+}

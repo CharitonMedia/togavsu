@@ -11046,6 +11046,214 @@
         }
       }
     },
+    "/api/v1/contacts/capture": {
+      "post": {
+        "operationId": "captureContact",
+        "summary": "Read a contact from pasted text or a filed document",
+        "description": "Reads a signature, vCard, email, uploaded file, or a document this person can already read, and returns contact candidates and possible duplicates. It does not create or change a contact. The caller needs contacts:read and contacts:write. A file_id also needs files:read. A missing or uncertain field stays blank. Text that tries to instruct a program is not followed. A filed document is read from its Markdown copy, and a quarantined version is not returned.",
+        "tags": [
+          "Contacts"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "notice": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "ai_note": {
+                      "type": "string"
+                    },
+                    "candidates": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "duplicates": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "contacts"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "contacts:read",
+            "contacts:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer_or_service_principal"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "captureContact",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "one_of",
+              "json": {
+                "media_type": "application/json"
+              },
+              "multipart": {
+                "file": {
+                  "encoding": "base64",
+                  "media_type": "application/octet-stream",
+                  "argument": "file_base64"
+                }
+              }
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body",
+              "file_base64"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "forbidden",
+          "scope_denied",
+          "validation",
+          "not_found"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "Pasted signature, vCard, or email."
+                  },
+                  "file_id": {
+                    "type": "string",
+                    "description": "A document already on file. Requires files:read."
+                  }
+                }
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "Pasted signature, vCard, or email."
+                  },
+                  "file_id": {
+                    "type": "string",
+                    "description": "A document already on file. Requires files:read."
+                  },
+                  "file": {
+                    "type": "string",
+                    "contentMediaType": "application/octet-stream",
+                    "description": "A card, scan, email, vCard, PDF, or other supported file."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/contacts/lookup-phone": {
       "get": {
         "operationId": "lookupContactPhone",
@@ -11231,6 +11439,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "x-togavsu-features": [
@@ -11298,6 +11509,9 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-togavsu-error-codes": [
+          "merge_in_progress"
         ],
         "requestBody": {
           "required": true,
@@ -13206,6 +13420,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "x-togavsu-features": [
@@ -13276,6 +13493,9 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-togavsu-error-codes": [
+          "merge_in_progress"
         ],
         "requestBody": {
           "required": true,
@@ -31938,7 +32158,7 @@
       "post": {
         "operationId": "initiateProcessorPayment",
         "summary": "Authorize a registered payment processor",
-        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to their own readable matter, their linked contact, and the selected processor: trust deposits use the configured trust account and deposit limits, and operating consultation fees use fee_type and the current server fee unless firm staff (admin, attorney or staff) choose is_pro_bono, which keeps the entered amount. Client requests with is_pro_bono are refused. A client can't pay an invoice directly. The core sends processor_authorization in the payment.processor_authorized event to that module only; the grant never appears in this call's response, and the call writes no payment or trust entry. An unregistered module, or any module other than the named processor, gets no grant. A walled matter the caller can't see is not_found and issues nothing. An operating destination needs payments:write on the caller and on the module; a trust destination also needs trust:write on both, checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. The processor's later callback needs no iframe or signed-in viewer.",
+        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to their own readable matter, their linked contact, and the selected processor: trust deposits use the configured trust account and deposit limits, and operating consultation fees use fee_type and the current server fee unless firm staff (admin, attorney or staff) choose is_pro_bono, which keeps the entered amount. Client requests with is_pro_bono are refused. A client can't pay an invoice directly. The core sends processor_authorization in the payment.processor_authorized event to that module only; the grant never appears in this call's response, and the call writes no payment or trust entry. An unregistered module, or any module other than the named processor, gets no grant. A walled matter the caller can't see is not_found and issues nothing. An operating destination needs payments:write on the caller and on the module; a trust destination also needs trust:write on both, checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. The processor's later callback needs no iframe or signed-in viewer. With autopay true (a client trust deposit with the autopay box ticked, on a module with its payment.plans.v1 setup, offered only when the module also provides start_autopay_payment, since the pay page has no card fields for a module), Togavsu then calls the module's start_autopay_payment and answers with authorization_url, the module's page where the client enters the card or bank account; the browser goes there at once. Togavsu never stores, logs or audits that address. An Idempotency-Key replay returns the same initialization and payment with a fresh page from the module (409 once the payment is made or the initialization is denied). The key is bound in the transaction that stores the initialization, so first submissions sent at the same time with one key make one initialization, one grant and one module page; the others get 409 while that page is still opening, and a later replay returns the first. A replay checks the caller again as a new submission would: a client walled out of the matter, or no longer a party on it, gets the same not_found and no page. If the first checkout is durably denied, 502 module_refused or module_unavailable includes details.checkout_denied=true and its grant cannot record a payment. A replay of that denial returns 409 checkout_denied. Only those confirmed denials permit a fresh key. If a replacement page cannot be confirmed, 502 module_unavailable does not carry that flag; the prior grant may still record a payment, so the original key must be retained.",
         "tags": [
           "Billing"
         ],
@@ -32065,7 +32285,10 @@
         "x-togavsu-replaceable-domain": "time",
         "x-togavsu-error-codes": [
           "forbidden",
-          "scope_denied"
+          "scope_denied",
+          "module_unavailable",
+          "module_refused",
+          "checkout_denied"
         ],
         "requestBody": {
           "required": true,
@@ -42133,6 +42356,751 @@
                     "items": {
                       "$ref": "#/components/schemas/CalendarEventWrite"
                     }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar/court-proposals": {
+      "get": {
+        "operationId": "listCourtCalendarProposal",
+        "summary": "List court date proposals",
+        "description": "Unresolved court-date proposals the caller may read. Each source file is checked. A source the caller cannot open is omitted. Nothing here is on the calendar until it is accepted.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "proposals": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "description": "One proposed hearing or deadline still waiting for a person, or the decision already recorded."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listCourtCalendarProposal",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar"
+      }
+    },
+    "/api/v1/calendar/court-proposals/{proposal_id}/accept": {
+      "post": {
+        "operationId": "acceptCourtCalendarProposal",
+        "summary": "Accept a court date proposal",
+        "description": "Accept a court date proposal. The decision and any calendar change commit together. A repeat accept returns the existing calendar row. Accepting a deadline needs deadlines:write as well as calendar:write. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set. Decline does not remove an event that was already accepted.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter proposal_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "description": "One proposed hearing or deadline still waiting for a person, or the decision already recorded."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:write",
+            "deadlines:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "calendar_event.created",
+          "calendar_event.updated",
+          "calendar_event.deleted",
+          "deadline.created",
+          "deadline.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "acceptCourtCalendarProposal",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar. matter_id, due_on, and target_event_id resolve a proposal that is not ready."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar/court-proposals/{proposal_id}/decline": {
+      "post": {
+        "operationId": "declineCourtCalendarProposal",
+        "summary": "Decline a court date proposal",
+        "description": "Decline a court date proposal. The decision and any calendar change commit together. A repeat accept returns the existing calendar row. Accepting a deadline needs deadlines:write as well as calendar:write. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set. Decline does not remove an event that was already accepted.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter proposal_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "description": "One proposed hearing or deadline still waiting for a person, or the decision already recorded."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "event_exemption": "Records the decline on the proposal and its decision ledger. It writes no calendar row and emits no activity-stream event.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "declineCourtCalendarProposal",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar. matter_id, due_on, and target_event_id resolve a proposal that is not ready."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar/court-proposals/{proposal_id}/defer": {
+      "post": {
+        "operationId": "deferCourtCalendarProposal",
+        "summary": "Defer a court date proposal",
+        "description": "Defer a court date proposal. The decision and any calendar change commit together. A repeat accept returns the existing calendar row. Accepting a deadline needs deadlines:write as well as calendar:write. Attorney-only source text is not copied onto the calendar unless confirm_calendar_text is set. Decline does not remove an event that was already accepted.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter proposal_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "description": "One proposed hearing or deadline still waiting for a person, or the decision already recorded."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "event_exemption": "Leaves the proposal in the review queue. It writes no calendar row and emits no activity-stream event.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "deferCourtCalendarProposal",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Optional edits. confirm_calendar_text is required before an attorney-only excerpt is copied onto the calendar. matter_id, due_on, and target_event_id resolve a proposal that is not ready."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar/court-proposals:bulk": {
+      "post": {
+        "operationId": "bulkCourtCalendarProposal",
+        "summary": "Accept or decline several court date proposals",
+        "description": "Each id is decided on its own. One failure does not undo the others. Uncertain cancellation targets are refused rather than applied to the wrong event. Accepting a deadline needs deadlines:write as well as calendar:write.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "calendar"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "calendar:write",
+            "deadlines:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "calendar_event.created",
+          "calendar_event.updated",
+          "calendar_event.deleted",
+          "deadline.created",
+          "deadline.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "bulkCourtCalendarProposal",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "ids",
+                  "action"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "accept",
+                      "decline"
+                    ]
+                  },
+                  "seen_updated_at": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "Map of proposal id to the seen_updated_at revision the reviewer opened."
                   }
                 }
               }
@@ -69311,7 +70279,7 @@
       "post": {
         "operationId": "createRestore",
         "summary": "Create a restore",
-        "description": "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed.",
+        "description": "Starts a restore. By default every signed-in user first gets a countdown, set by backups.restore_warning_minutes, and the answer is 202 with status scheduled and starts_at; Togavsu starts the restore at that time. warning_minutes 0 starts it at once and answers 201. The body needs passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin downloaded. A body with neither source is validation_failed. Only one restore can wait or run at a time; another is conflict until the first is called off or finishes. A repeated Idempotency-Key with the same body returns the first answer and sets or starts nothing, also after the core restarts; the same key with another body is idempotency_conflict. A restore cannot start while a carry-over bring-back is unresolved.",
         "tags": [
           "Backups"
         ],
@@ -69359,6 +70327,31 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "502": {
+            "description": "restore_outcome_unknown means the restore may have started. Check history. Reconcile a keyed request only with the original Idempotency-Key and body. Do not repeat an unkeyed request while the outcome is unknown.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Scheduled. The restore starts at starts_at.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledRestore"
+                }
+              }
+            }
           }
         },
         "x-togavsu-features": [
@@ -69423,7 +70416,10 @@
           }
         },
         "x-togavsu-error-codes": [
-          "validation_failed"
+          "validation_failed",
+          "idempotency_conflict",
+          "restore_outcome_unknown",
+          "operation_in_progress"
         ]
       }
     },
@@ -69498,6 +70494,284 @@
         "x-togavsu-mcp": {
           "parity": "required",
           "tool": "getRestore",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/restores/scheduled": {
+      "get": {
+        "operationId": "getScheduledRestore",
+        "summary": "Read the waiting restore",
+        "description": "The restore waiting on its countdown. not_found when none waits.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledRestore"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getScheduledRestore",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "cancelScheduledRestore",
+        "summary": "Call off the waiting restore",
+        "description": "Calls off the restore waiting on its countdown. Users see that it was called off. not_found when none waits. With created_at, it calls off only the restore set at that time; when another restore waits instead, it is conflict and nothing is called off. The call-off takes effect once the audit log records it; a call-off the log can't record leaves the countdown running. A repeated Idempotency-Key returns the first 204 and calls off nothing, so a retry never calls off a restore set after the first call.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          },
+          {
+            "name": "created_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "The waiting restore's created_at, as getScheduledRestore gives it."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "event_exemption": "Writes an audit row only. The restore never started, so nothing changed in the firm's records; getRestoreNotice shows users that it was called off.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "cancelScheduledRestore",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "not_found",
+          "conflict",
+          "validation_failed",
+          "idempotency_conflict"
+        ]
+      }
+    },
+    "/api/v1/restore-notice": {
+      "get": {
+        "operationId": "getRestoreNotice",
+        "summary": "Restore notice",
+        "description": "What every signed-in user should see about a restore: a countdown, a restore running now, one called off in the last 10 minutes, or one that finished in the last 24 hours. A client gets no reason, only the countdown. Reading it doesn't count as activity, so it doesn't keep a session from timing out.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreNotice"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "profile:read"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "own"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getRestoreNotice",
           "transfer": {
             "shape": "path_query_body",
             "path": "Object of path parameters.",
@@ -69690,6 +70964,699 @@
         }
       }
     },
+    "/api/v1/carryovers": {
+      "get": {
+        "operationId": "listCarryover",
+        "summary": "List carry-over lists",
+        "description": "Lists the work saved after each restored backup, newest first. A restore, or an update undo that runs one, collects every record that differs from the backup before Togavsu starts again. counts here split out only applied and left_out; getCarryover gives the exact split. An install without carry-over lists none.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Carryover"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers",
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listCarryover",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/carryovers/{carryover_id}": {
+      "get": {
+        "operationId": "getCarryover",
+        "summary": "Get a carry-over list",
+        "description": "One list with its items. Each item names its table, kind, record, matter and status, with matter_name and label added for display. Matter walls don't apply: the items cover every matter, walled ones included. No values from the records are returned.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "carryover_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter carryover_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Carryover"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers",
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getCarryover",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteCarryover",
+        "summary": "Delete a carry-over list",
+        "description": "Removes the list. Only this call removes one. The records stay in the safety backup until local retention removes that backup. operation_in_progress while a bring-back runs, and while a finished one still has module logins turned off, a core down, or an outcome Togavsu hasn't read yet. Matter walls don't apply: the list can be deleted with work on any matter still in it.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "carryover_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter carryover_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers",
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "event_exemption": "Writes audit rows only. The list is supervisor bookkeeping; the records stay in the safety backup.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "deleteCarryover",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "operation_in_progress"
+        ]
+      }
+    },
+    "/api/v1/carryovers/{carryover_id}/bring-back": {
+      "post": {
+        "operationId": "bringBackCarryover",
+        "summary": "Bring back work saved after a backup",
+        "description": "Writes the named items, or all pending items, back into the database in one job. Togavsu stops for a moment while the records go in and starts again. History rows about each record come with it. An item that is applied, waiting, refused, or in conflict without force is carryover_not_ready, and nothing starts. operation_in_progress while another backup job runs; recovery_required while a restore is still open. Matter walls don't apply: named items and all cover every matter, walled ones included. Poll getCarryoverJob for the result. Repeating the same Idempotency-Key and selection returns the existing job. Using the same key with a different selection returns idempotency_conflict.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "carryover_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter carryover_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarryoverJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers",
+          "restores"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "event_exemption": "Writes audit rows only. The records it brings back are written by the supervisor while Togavsu is stopped, with the history rows saved about them, so no new event is emitted.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "bringBackCarryover",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "carryover_not_ready",
+          "operation_in_progress",
+          "recovery_required",
+          "idempotency_conflict"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarryoverBringBack"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/carryovers/{carryover_id}/jobs/{job_id}": {
+      "get": {
+        "operationId": "getCarryoverJob",
+        "summary": "Get a bring-back job",
+        "description": "One bring-back job and its result.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "carryover_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter carryover_id."
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter job_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarryoverJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getCarryoverJob",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/carryovers/{carryover_id}/leave-out": {
+      "post": {
+        "operationId": "leaveOutCarryover",
+        "summary": "Leave out or keep work saved after a backup",
+        "description": "Marks the named items, or every item not brought back, as left out, or with undo takes that mark away. Nothing is deleted; a left-out item can still be brought back. Matter walls don't apply, as on bringBackCarryover. A named item that was brought back already is carryover_not_ready, with items listing those keys, and nothing is marked. Returns the list with its items.",
+        "tags": [
+          "Backups"
+        ],
+        "parameters": [
+          {
+            "name": "carryover_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+            },
+            "description": "Path parameter carryover_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Carryover"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "carryovers"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "backups:admin"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "event_exemption": "Writes audit rows only. Leaving an item out changes no firm record.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "leaveOutCarryover",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "carryover_not_ready",
+          "operation_in_progress"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarryoverLeaveOut"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/updates": {
       "get": {
         "operationId": "listUpdates",
@@ -69816,7 +71783,7 @@
       "post": {
         "operationId": "startUpdate",
         "summary": "Update now",
-        "description": "An admin starts an update now. Scheduled runs stay inside the update window. A failed signature, migration, or health check aborts and keeps the running version.",
+        "description": "An admin starts an update now. Scheduled runs stay inside the update window. A failed signature, migration, or health check aborts and keeps the running version. operation_in_progress while a bring-back from carry-over is still being checked or still has module logins turned off or a core down; Togavsu keeps checking, and nothing starts.",
         "tags": [
           "Updates"
         ],
@@ -69916,6 +71883,9 @@
           {
             "bearerAuth": []
           }
+        ],
+        "x-togavsu-error-codes": [
+          "operation_in_progress"
         ],
         "requestBody": {
           "required": true,
@@ -72753,9 +74723,12 @@
               "downloadFileRendition",
               "createFileArchive",
               "getClientNavContext",
+              "getRestoreNotice",
               "getPaymentHostedFields",
               "getInvoicePayability",
               "getMatterPayability",
+              "list_invoice_autopay",
+              "getInvoiceAutopay",
               "listPaymentPlans",
               "getPaymentPlan",
               "listPaymentPlanOccurrences"
@@ -75688,6 +77661,19 @@
                     "type": "integer",
                     "minimum": 1,
                     "description": "Deposit in cents, bounded by the current Admin > Payments minimum and maximum deposit settings."
+                  },
+                  "autopay": {
+                    "type": "boolean",
+                    "description": "The pay page's autopay box (batch 3 PRD 5.7). True makes this charge the source for the matter's future invoices. Send it only when pay init returned autopay.offered."
+                  },
+                  "autopay_cap_cents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "With autopay: the most autopay charges for one invoice, in cents. An invoice over it isn't charged."
+                  },
+                  "autopay_authorization_text": {
+                    "type": "string",
+                    "description": "With autopay: the words the client agreed to, exactly as pay init returned them in autopay.authorization_text. Different words get 409 autopay_terms_changed and no charge."
                   }
                 },
                 "required": [
@@ -75766,7 +77752,7 @@
           "client": "own",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
-          "event_exemption": "Records a payment error for diagnosis, as far as it can, and nothing else.",
+          "event_exemption": "Records a known payment error code for diagnosis, as far as it can, and nothing else; it stores no text from the browser.",
           "events_on_failure": "none",
           "admin_bypasses_wall": true,
           "effect_order": "authorize_before_external_effect"
@@ -75827,13 +77813,16 @@
                     "description": "Required for staff; payments:write and matter-wall access are checked on this matter."
                   },
                   "error_code": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "The pay page's error code: PAY-101 (Hosted Fields did not load), PAY-104 (Hosted Fields could not set up), PAY-105 (a submitted payment failed) or PAY-INIT (the page could not start). Any other value is stored as other. No message, address or user agent is taken from the browser; core stores the code with the page it knows, the matter, the caller and the time."
                   },
                   "error_message": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Legacy. Older pay pages and portal modules still send it; it is accepted and its value is discarded unread, never stored or logged."
                   },
                   "page_url": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Legacy. Older pay pages and portal modules still send it; it is accepted and its value is discarded unread, never stored or logged."
                   }
                 },
                 "required": [],
@@ -77193,6 +79182,561 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invoice-autopay": {
+      "get": {
+        "operationId": "list_invoice_autopay",
+        "summary": "List invoice autopay",
+        "description": "Lists the autopay authorizations the caller may see, newest first, each with its scheduled, paid, failed and cancelled invoice charges. matter_id and status (active or stopped) narrow the list. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "name": "matter_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Matter filter."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Status filter."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/InvoiceAutopay"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "list_invoice_autopay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoice-autopay/{autopay_id}": {
+      "get": {
+        "operationId": "getInvoiceAutopay",
+        "summary": "Get one invoice autopay",
+        "description": "Reads one autopay authorization with its invoice charges. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "autopay_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter autopay_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceAutopay"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getInvoiceAutopay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoice-autopay/{autopay_id}/stop": {
+      "post": {
+        "operationId": "stop_invoice_autopay",
+        "summary": "Turn off invoice autopay",
+        "description": "Turns autopay off. Every charge its processor still holds for it is cancelled first, then the autopay is stopped with who stopped it and when. Invoices stay open. A charge a payment module says already ran is left for the module's occurrence event to record. If the processor doesn't confirm a cancel, autopay stays on and the answer is 502 autopay_cancel_failed; try again. If a charge needs staff to check it with its processor, such as a schedule whose outcome stayed unknown (attention_code schedule_unknown), which the processor may still run, the answer is 409 autopay_cancel_failed until staff mark it checked, and if the autopay's module can't be reached, 409 module_unreachable; autopay stays on. Stopping an autopay that is already off returns it unchanged. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "autopay_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter autopay_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceAutopay"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The autopay's payment module can't be reached, or a charge needs staff to check it with the module. Autopay is still on."
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "502": {
+            "description": "The processor didn't confirm a cancel. Autopay is still on."
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "invoice_autopay.stopped"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "stop_invoice_autopay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoice-autopay/{autopay_id}/charges/{charge_id}/checked": {
+      "post": {
+        "operationId": "markInvoiceAutopayChargeChecked",
+        "summary": "Mark an autopay charge as checked",
+        "description": "Records that staff checked, with its payment module, a scheduled charge the module couldn't cancel (attention_code cancel_not_found or cancel_unknown), a schedule whose outcome was unknown (schedule_unknown) or a charge set aside (set_aside). A schedule_unknown charge needs outcome, what the processor did, or the answer is 400 validation on field outcome: collected marks the charge paid, and autopay never schedules its invoice again, so a payment staff recorded by hand is never charged twice; not_charged lets the invoice be scheduled again. Other flags need no body. A charge the module didn't know is marked cancelled; a charge whose fate the module couldn't tell stays scheduled and the invoice is compared with it again, so it may be cancelled and scheduled anew. Either one for which an earlier report from the module set money aside as a trust deposit on the matter is settled as a mismatch whose money was set aside: the module cancels the old schedule first, then the charge is marked paid and its invoice isn't scheduled again. The module's occurrence event for the charge, when one comes, is still recorded. A charge set aside (attention_code set_aside) keeps its status, and the money recorded for it stays a trust deposit; only the flag is cleared. A scheduled module charge flagged occurrence_mismatch or transaction_conflict is cancelled with its module first: the answer is 409 autopay_cancel_failed, the flag and hold kept, until the module confirms the schedule ended. A mismatch whose money was set aside is then marked paid and its invoice isn't scheduled again; otherwise the charge is marked cancelled and the invoice may be scheduled anew. When the module answers that the schedule already ran (already_charged) and no money is recorded for the charge, the charge is marked paid with its flag kept, so its invoice isn't scheduled again, and the answer is 409 autopay_cancel_failed asking staff to record the payment and check it again; that next check clears the flag. A LawPay charge flagged amount_unknown (LawPay reported it paid without a positive amount, so nothing was posted) is marked paid, since LawPay collected it; staff record the money by hand. A charge with nothing to check is returned unchanged. Clients can't call it. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. The source is a LawPay charge, or, when payments.processor names a payment module that provides payment.plans.v1 with its setup, the charge that module recorded as the payment's reference_number; the autopay and each charge it schedules record that processor, and every later call and event for them goes there whatever payments.processor says later. Each invoice then sent on the matter with a balance at or under the limit is scheduled for its due date, or tomorrow when the due date has passed (LawPay's ScheduleFromCharge, or schedule_invoice on the module); an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. Togavsu never asks for a failed charge again, but the processor may retry it by itself, and a retry that collects is recorded once as paid. While a module can't be reached, the autopay and its scheduled charges say so in attention, nothing new is scheduled and nothing is treated as cancelled. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "autopay_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter autopay_id."
+          },
+          {
+            "name": "charge_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter charge_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceAutopay"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "invoice_autopay.charge_checked"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "markInvoiceAutopayChargeChecked",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceAutopayChargeCheck"
               }
             }
           }
@@ -82435,7 +84979,10 @@
               "field_locked",
               "matter_mismatch",
               "duplicate_email",
-              "password_change_required"
+              "password_change_required",
+              "carryover_not_ready",
+              "operation_in_progress",
+              "recovery_required"
             ]
           },
           "detail": {
@@ -87120,6 +89667,19 @@
                     "type": "null"
                   }
                 ]
+              },
+              "autopay": {
+                "type": "boolean",
+                "description": "The pay page's autopay box (batch 3 PRD 5.7 and 5.8). Only a client in their own portal session can send true, only when pay init returned autopay.offered, and only for a trust deposit. pay init offers it only when the module provides payment.plans.v1 with start_autopay_payment; any other module gets 409 autopay_unavailable and nothing is stored. Togavsu then calls start_autopay_payment and answers with authorization_url; if the module refuses or gives no answer, the answer is 502 module_refused or module_unavailable, nothing is charged and this initialization's grant can't record a payment. Once the module records this payment completed with its own charge id as the reference_number, that charge becomes the autopay source, with this module as the autopay's processor."
+              },
+              "autopay_cap_cents": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "With autopay: the most autopay charges for one invoice, in cents."
+              },
+              "autopay_authorization_text": {
+                "type": "string",
+                "description": "With autopay: the words the client agreed to, exactly as pay init returned them. Different words get 409 autopay_terms_changed and nothing is authorized."
               }
             },
             "required": [
@@ -87224,6 +89784,15 @@
             "type": "string",
             "format": "date-time",
             "description": "UTC timestamp."
+          },
+          "autopay": {
+            "type": "boolean",
+            "description": "True when the client ticked the autopay box for this payment."
+          },
+          "authorization_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Only in the answer to a client's request with autopay true: the payment module's https page from payment.plans.v1 start_autopay_payment, where the client enters the card or bank account for this payment. Send the browser there at once. Togavsu never stores, logs or audits it. An Idempotency-Key replay returns the same initialization and payment with a fresh page from the module, which ends the earlier one; once the payment is made, or the initialization is denied, the replay is 409 conflict and carries no address."
           }
         },
         "required": [
@@ -88357,6 +90926,258 @@
           "note"
         ],
         "description": "An attorney or admin resolves the flag with a note."
+      },
+      "AutopayCharge": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "autopay_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "invoice_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "The invoice's number, for display."
+          },
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "scheduled_id": {
+            "type": "string",
+            "description": "The processor's id for the scheduled charge."
+          },
+          "processor": {
+            "type": "string",
+            "description": "Where the charge is scheduled: lawpay, or the id of the payment module that schedule_invoice went to (payment.plans.v1). Every call and event for the charge goes there."
+          },
+          "attention_code": {
+            "type": "string",
+            "enum": [
+              "cancel_not_found",
+              "cancel_unknown",
+              "schedule_unknown",
+              "set_aside",
+              "occurrence_mismatch",
+              "transaction_conflict",
+              "amount_unknown"
+            ],
+            "description": "Set while staff need to check the charge with its payment module: the module didn't know it when asked to cancel it, or couldn't say whether it ran (nothing more is scheduled for the invoice until staff mark it checked), or a schedule the processor got no clear answer for may be held there (a cancelled row; nothing is scheduled for the invoice until staff mark it checked, and nothing after that unless they report the processor confirmed it won't run), or the module reported it paid or failed while Togavsu didn't hold it as scheduled for the autopay, so the event was set aside: any money is a trust deposit on the matter, not applied to the invoice; or an occurrence whose amount or date doesn't match the stored schedule (occurrence_mismatch: its money is a set-aside trust deposit, and checking it cancels the old schedule first), or a processor transaction already deposited for another charge or matter (transaction_conflict: nothing more is deposited, and checking a scheduled one cancels its schedule first), or a LawPay charge reported paid with no amount, or an amount of zero or less (amount_unknown: nothing is posted, the charge is read again until LawPay reports a positive amount, and checking it marks it paid)."
+          },
+          "attention": {
+            "type": "string",
+            "description": "What staff need to know about the charge, in plain words, such as its payment module being unreachable."
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Integer cents, zero or greater."
+          },
+          "scheduled_for": {
+            "type": "string",
+            "format": "date",
+            "description": "The day the processor charges it: the invoice's due date, or the next day when that had passed."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "paid",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "lawpay_transaction_id": {
+            "type": "string",
+            "description": "The processor's transaction id, set once it has charged it (LawPay's, or the payment module's)."
+          },
+          "payment_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The trust deposit recorded for the paid charge."
+          },
+          "failure_reason": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          }
+        },
+        "required": [
+          "id",
+          "autopay_id",
+          "invoice_id",
+          "invoice_number",
+          "matter_id",
+          "scheduled_id",
+          "processor",
+          "amount_cents",
+          "scheduled_for",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "description": "One invoice charge made from an autopay. Togavsu never asks for a failed charge again; a retry the processor makes by itself that collects is recorded once as paid."
+      },
+      "InvoiceAutopayChargeCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "collected",
+              "not_charged"
+            ],
+            "description": "Required when the charge's attention_code is schedule_unknown, and ignored otherwise: what the processor did with the schedule whose outcome was unknown. collected: it charged it; the charge is marked paid and autopay never schedules the invoice again, so staff apply the payment they recorded by hand. not_charged: it confirmed the charge won't run, so the invoice may be scheduled again."
+          }
+        },
+        "description": "What staff found when they checked an autopay charge flagged for them. The body may be empty for any flag other than schedule_unknown."
+      },
+      "InvoiceAutopay": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_name": {
+            "type": "string",
+            "description": "The matter's number and name, for display."
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The client who turned it on."
+          },
+          "contact_name": {
+            "type": "string",
+            "description": "The client's name, for display."
+          },
+          "client_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The client's portal user."
+          },
+          "source_charge_id": {
+            "type": "string",
+            "description": "The processor's id for the charge whose card or bank account pays each invoice."
+          },
+          "source_payment_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payment that charge recorded."
+          },
+          "processor": {
+            "type": "string",
+            "description": "lawpay, or the id of the payment module that made the source charge (payment.plans.v1). New invoice charges are scheduled there, whatever payments.processor says later."
+          },
+          "processor_name": {
+            "type": "string",
+            "description": "The processor's name, for display."
+          },
+          "attention": {
+            "type": "string",
+            "description": "Set while the autopay's payment module can't be reached, in plain words. Nothing new is scheduled and turning autopay off is refused until it can."
+          },
+          "cap_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The most charged for one invoice."
+          },
+          "authorization_text": {
+            "type": "string",
+            "description": "A frozen copy of the words the client agreed to."
+          },
+          "authorized_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "authorized_ip": {
+            "type": "string",
+            "description": "The address the client agreed from."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "stopped"
+            ]
+          },
+          "stopped_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "stopped_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Who turned it off."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "charges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutopayCharge"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "matter_id",
+          "matter_name",
+          "contact_id",
+          "contact_name",
+          "client_user_id",
+          "source_charge_id",
+          "processor",
+          "processor_name",
+          "cap_cents",
+          "authorization_text",
+          "authorized_at",
+          "authorized_ip",
+          "status",
+          "created_at",
+          "updated_at",
+          "charges"
+        ],
+        "description": "A client's standing authorization to pay a matter's future invoices from the card or bank account of one earlier charge, with LawPay or a payment module, up to cap_cents each."
       },
       "TrustReplenishment": {
         "type": "object",
@@ -94525,6 +97346,12 @@
           "trust.reconciliation_reminder_day",
           "calendar.deadline_reminder_days",
           "calendar.event_reminder_days",
+          "courtcal.deadline_rules",
+          "courtcal.job_lease",
+          "courtcal.retry_wait",
+          "courtcal.poll_interval",
+          "courtcal.missing_attempts",
+          "courtcal.extract_attempts",
           "calendar.ical_enabled",
           "calendar.available_dates_range_months",
           "calendar.available_dates_purpose",
@@ -94628,6 +97455,7 @@
           "backups.local_retention_days",
           "backups.test_restore_day",
           "backups.log_retention_days",
+          "backups.restore_warning_minutes",
           "backups.unfinished_upload_hours",
           "backups.passphrase",
           "api.webhook_attempts",
@@ -94710,6 +97538,10 @@
           "lawpay.pay_session_minutes",
           "lawpay.webhook_token",
           "lawpay.missed_charge_email_extra",
+          "payments.autopay_enabled",
+          "payments.autopay_default_cap_cents",
+          "payments.autopay_authorization_text",
+          "payments.autopay_apply_to_invoice",
           "payments.plan_allow_operating",
           "payments.plan_allow_staff_enrollment",
           "payments.plan_authorization_text",
@@ -97530,6 +100362,20 @@
               "type": "string"
             },
             "description": "Secrets the admin must enter again, present only when the backup came from another computer and doesn't carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments, or client identifiers sealed with that missing key. Absent when nothing was lost."
+          },
+          "module_data": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One line per module that keeps its own files: put back from the backup, not put back and why, or kept as it was because the backup has none for it. Absent when no module keeps files."
+          },
+          "modules_stopped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The modules the restore left stopped. Each stays stopped until an admin starts it: read its module_data line first, then disable and enable it under Administrative > Modules. Absent when the restore left none stopped."
           }
         },
         "required": [
@@ -97540,6 +100386,188 @@
           "interrupts_users"
         ],
         "description": "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place."
+      },
+      "ScheduledRestore": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "scheduled"
+          },
+          "backup_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+                "description": "The stored backup, or null for an uploaded archive."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "interrupts_users": {
+            "type": "boolean",
+            "const": true
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the restore starts."
+          },
+          "warning_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 240,
+            "description": "Minutes every signed-in user gets to save their work before the restore starts."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Shown with the countdown to every signed-in user except clients, who see only the countdown. Empty when the admin gave none."
+          },
+          "seconds_left": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds until the restore starts, counted by the server. getScheduledRestore sets it."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The admin who set the restore."
+          }
+        },
+        "required": [
+          "status",
+          "backup_id",
+          "interrupts_users",
+          "starts_at",
+          "warning_minutes",
+          "reason",
+          "created_at",
+          "created_by"
+        ],
+        "description": "A restore waiting on its countdown. It has no id until it starts; created_at names it for cancelScheduledRestore. Every signed-in user sees the countdown, and the firm's people see the reason."
+      },
+      "RestoreNotice": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "scheduled",
+              "running",
+              "called_off",
+              "finished",
+              "recovery_pending"
+            ],
+            "description": "scheduled: a restore is waiting on its countdown. running: its start time has passed and Togavsu is starting it. called_off: an admin called it off, or it didn't start, in the last 10 minutes. finished: the newest restore completed or failed in the last 24 hours. recovery_pending: staff can work while the supervisor reconciles the outcome."
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the restore starts or started. Set for scheduled, running, and called_off."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seconds_left": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Seconds until the restore starts, counted by the server. Set only for scheduled."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "The admin's reason, for the firm's people. Empty when there is none, and always empty for a client, who sees only the countdown."
+          },
+          "backup_made_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the backup being restored was made, when Togavsu knows it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "failed",
+                  "cancelled",
+                  "did_not_start"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the restore was called off or finished."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restore_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+                "description": "Supervisor restore id, once the supervisor has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "The firm's time zone, such as America/Chicago, for showing these times. Empty when it isn't set."
+          }
+        },
+        "required": [
+          "state",
+          "starts_at",
+          "seconds_left",
+          "reason",
+          "backup_made_at",
+          "outcome",
+          "at",
+          "restore_id",
+          "time_zone"
+        ],
+        "description": "What every signed-in user should see about a restore. Reading it doesn't count as activity."
       },
       "BackupUpload": {
         "type": "object",
@@ -97607,12 +100635,399 @@
             "type": "string",
             "minLength": 1,
             "description": "Backup passphrase set at first-run setup."
+          },
+          "warning_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 240,
+            "description": "Minutes every signed-in user gets to save their work before the restore starts. Leave it out to use backups.restore_warning_minutes. 0 starts the restore at once."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Shown to every signed-in user with the countdown. Up to 300 characters."
           }
         },
         "required": [
           "passphrase"
         ],
         "description": "One source is required: backup_id or upload_token. passphrase is always required. A body with neither source is validation_failed."
+      },
+      "CarryoverCounts": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pending": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "applied": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "conflict": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "left_out": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "refused": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "pending",
+          "applied",
+          "waiting",
+          "conflict",
+          "left_out",
+          "refused"
+        ],
+        "description": "Items by status, history rows aside. listCarryover reads only the saved marks, so there every item not brought back or left out counts as pending; getCarryover splits out the rest."
+      },
+      "CarryoverMark": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "left_out"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "by": {
+            "type": "string",
+            "description": "User id that acted, or system."
+          },
+          "job": {
+            "type": "string",
+            "description": "The bring-back job that wrote the item."
+          }
+        },
+        "required": [
+          "state",
+          "at"
+        ],
+        "description": "What the admin did with an item."
+      },
+      "CarryoverJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^job-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+            "description": "Bring-back job id."
+          },
+          "carryover_id": {
+            "type": "string",
+            "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+            "description": "Carry-over list id: carry- and the restore id's time and hex."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "completed",
+              "failed",
+              "interrupted"
+            ],
+            "description": "interrupted means a supervisor restart cut the job off before it wrote anything; completed after a restart means every item was written."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Item key, stable within its list."
+            },
+            "description": "Keys asked for, history rows that come with them included."
+          },
+          "force": {
+            "type": "boolean"
+          },
+          "by": {
+            "type": "string",
+            "description": "User id that started the job."
+          },
+          "started": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "finished": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the job ended. Absent while it runs."
+          },
+          "applied": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Rows written."
+          },
+          "error": {
+            "type": "string",
+            "description": "What went wrong, in plain words. A database error names the rule the change broke, never a value from a record."
+          },
+          "stopped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Core containers the job stopped and starts again. The job saves this list before it stops anything, and stops nothing if it can't."
+          },
+          "restart": {
+            "type": "boolean",
+            "description": "True while a stopped core hasn't come back healthy. The supervisor keeps starting it, at startup and on its schedule, until it does."
+          }
+        },
+        "required": [
+          "id",
+          "carryover_id",
+          "status",
+          "items",
+          "started",
+          "applied"
+        ],
+        "description": "One bring-back. It stops Togavsu, writes the items in one transaction, and starts Togavsu again, so users are cut off for a moment. A failed write writes nothing."
+      },
+      "CarryoverItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "Item key, stable within its list."
+          },
+          "table": {
+            "type": "string",
+            "description": "Schema and table, such as core.billing_records or a module's <schema>.<table>."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Document kind for the core's practice_records and billing_records tables, such as time_entry or matter."
+          },
+          "record_id": {
+            "type": "string"
+          },
+          "matter_id": {
+            "type": "string",
+            "description": "The matter the record belongs to: read from the record, or from the records it belongs to (a file version's file, an invoice line's invoice)."
+          },
+          "matter_from": {
+            "type": "string",
+            "description": "A second matter the record touches: the matter it had before staff moved it, or the other matter a link joins."
+          },
+          "matter_name": {
+            "type": "string",
+            "description": "That matter's name, when it is in the database now, walled or not. A matter added after the backup has none until it is brought back."
+          },
+          "matter_number": {
+            "type": "string",
+            "description": "That matter's number, with matter_name."
+          },
+          "label": {
+            "type": "string",
+            "description": "Plain noun for the record, such as time entry, trust sign-off or matter."
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "added",
+              "changed",
+              "deleted"
+            ],
+            "description": "What staff did to the record after the backup."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Columns that changed."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "applied",
+              "waiting",
+              "conflict",
+              "left_out",
+              "refused"
+            ],
+            "description": "applied: brought back. waiting: this version has no place for the record until an update adds one. refused: a change or delete on a table that only takes new rows, a secret sealed with a key the restore replaced, which has to be entered again, or a file version, rendition or location whose stored contents can't be checked to open with the key Togavsu uses now. conflict: the record changed again after the restore, or the live record has a column added since the backup that holds a value the saved record would lose; bringing it back needs force."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the item is waiting, refused or in conflict, in plain words."
+          },
+          "history_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Audit log and timeline rows about the record. They come back with it."
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Item key, stable within its list."
+            },
+            "description": "Other new work in the list that the record points to, such as a file's new version, and that isn't back yet. Bringing the record back needs these keys named with it."
+          },
+          "mark": {
+            "$ref": "#/components/schemas/CarryoverMark"
+          }
+        },
+        "required": [
+          "key",
+          "table",
+          "record_id",
+          "op",
+          "status",
+          "history_count",
+          "label"
+        ],
+        "description": "One record saved after the backup. It carries no values from the record."
+      },
+      "Carryover": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^carry-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+            "description": "Carry-over list id: carry- and the restore id's time and hex."
+          },
+          "restore_id": {
+            "type": "string",
+            "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$"
+          },
+          "backup_id": {
+            "type": "string",
+            "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+            "description": "Backup id: UTC time and 16 hex characters."
+          },
+          "safety_backup_id": {
+            "type": "string",
+            "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$",
+            "description": "The safety backup the restore took first. It holds every record in this list until local retention removes it."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the restore came from, when it wasn't a backup on this server."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "counts": {
+            "$ref": "#/components/schemas/CarryoverCounts"
+          },
+          "history": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Audit log and timeline rows in the list."
+          },
+          "job": {
+            "$ref": "#/components/schemas/CarryoverJob"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CarryoverItem"
+            },
+            "description": "The records, from getCarryover and leaveOutCarryover only."
+          },
+          "history_ready": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Audit log, timeline and other history rows that bringBackCarryover with all writes now. A list can hold such rows with no item pending, as when a download of a file that didn't change leaves only an audit row and a timeline event; all brings them back on their own."
+          },
+          "unreadable": {
+            "type": "boolean",
+            "description": "From listCarryover only: true when Togavsu couldn't open this list, for example after the Backup passphrase setting changed while the supervisor was stopped. Its counts and history read zero and it has no job; the other lists are shown as usual."
+          },
+          "problem": {
+            "type": "string",
+            "description": "Why an unreadable list couldn't be opened, in one sentence."
+          }
+        },
+        "required": [
+          "id",
+          "restore_id",
+          "backup_id",
+          "safety_backup_id",
+          "created_at",
+          "counts",
+          "history"
+        ],
+        "description": "Work saved after a restored backup. A restore collects every record that differs from the backup before Togavsu starts again. Nothing removes the list but deleteCarryover. Carry-over is admin-only and applies no matter walls: the list shows and brings back the work on every matter, walled ones included."
+      },
+      "CarryoverBringBack": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Item key, stable within its list."
+            },
+            "description": "Keys from getCarryover. A named item that was left out still comes back. An item that points to other new work, such as a file and its new version, needs that work named too, or brought back first; otherwise the call is refused and lists the missing keys. all skips such an item when its other work stays out.",
+            "maxItems": 10000
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Every pending item not left out, and every history row still to write (history_ready), even when no item is pending."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Also bring back conflict items, replacing what was saved after the restore."
+          }
+        },
+        "description": "Name items or set all. Togavsu records the caller as the one who brought them back."
+      },
+      "CarryoverLeaveOut": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Item key, stable within its list."
+            },
+            "maxItems": 10000
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Every item not brought back."
+          },
+          "undo": {
+            "type": "boolean",
+            "description": "Take the left-out mark away."
+          }
+        },
+        "description": "Name items or set all. Leaving an item out deletes nothing; it can be brought back later."
       },
       "UpdateRecord": {
         "type": "object",
@@ -98602,6 +102017,16 @@
           "system_mail": {
             "type": "string",
             "description": "Module path that gets core system mail. Needs mail:system."
+          },
+          "data_dir": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9._/-]{1,199}$",
+            "description": "Folder where the module keeps its own files, such as /data. It gets a volume that stays through updates and goes into every backup. Leave it out if the module keeps everything in its database schema."
+          },
+          "quiesce": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9._~/-]{0,199}$",
+            "description": "Module path the core posts to around a backup: {\"action\":\"quiesce\",\"backup\":\"<id>\"} before the data folder is copied, and {\"action\":\"resume\",\"backup\":\"<id>\"} after. The module finishes its writes under way, holds new ones, and answers 2xx once it is quiet. Signed like event webhooks. Required when data_dir is set."
           }
         },
         "required": [
@@ -98609,7 +102034,12 @@
           "digest",
           "port"
         ],
-        "description": "The image the supervisor runs, pinned by digest."
+        "description": "The image the supervisor runs, pinned by digest.",
+        "dependentRequired": {
+          "data_dir": [
+            "quiesce"
+          ]
+        }
       },
       "ManifestPermission": {
         "type": "object",
@@ -103232,6 +106662,19 @@
                     "type": "null"
                   }
                 ]
+              },
+              "autopay": {
+                "type": "boolean",
+                "description": "The pay page's autopay box (batch 3 PRD 5.7 and 5.8). Only a client in their own portal session can send true, only when pay init returned autopay.offered, and only for a trust deposit. pay init offers it only when the module provides payment.plans.v1 with start_autopay_payment; any other module gets 409 autopay_unavailable and nothing is stored. Togavsu then calls start_autopay_payment and answers with authorization_url; if the module refuses or gives no answer, the answer is 502 module_refused or module_unavailable, nothing is charged and this initialization's grant can't record a payment. Once the module records this payment completed with its own charge id as the reference_number, that charge becomes the autopay source, with this module as the autopay's processor."
+              },
+              "autopay_cap_cents": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "With autopay: the most autopay charges for one invoice, in cents."
+              },
+              "autopay_authorization_text": {
+                "type": "string",
+                "description": "With autopay: the words the client agreed to, exactly as pay init returned them. Different words get 409 autopay_terms_changed and nothing is authorized."
               }
             },
             "required": [
@@ -104546,6 +107989,17 @@
             "type": "string",
             "minLength": 1,
             "description": "Backup passphrase set at first-run setup."
+          },
+          "warning_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 240,
+            "description": "Minutes every signed-in user gets to save their work before the restore starts. Leave it out to use backups.restore_warning_minutes. 0 starts the restore at once."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Shown to every signed-in user with the countdown. Up to 300 characters."
           }
         },
         "description": "One source is required: backup_id or upload_token. passphrase is always required. A body with neither source is validation_failed. Patch: every field is optional."
@@ -106285,6 +109739,12 @@
     "domain.switched": [
       "modules:read"
     ],
+    "invoice_autopay.stopped": [
+      "payments:read"
+    ],
+    "invoice_autopay.charge_checked": [
+      "payments:read"
+    ],
     "payments.plan_offered": [
       "payments:read"
     ],
@@ -106924,6 +110384,64 @@
       "minimum": 0,
       "maximum": 365,
       "help": "Days before an event to send its reminder. Default 1. It goes out at midnight firm time, in the app and by email. A user's own lead times in My settings replace it for that user."
+    },
+    {
+      "key": "courtcal.deadline_rules",
+      "type": "json",
+      "tab": "calendar",
+      "default": [],
+      "secret": false,
+      "locked": false,
+      "help": "Rules that calculate a relative deadline from one verified anchor. Each rule is an object with phrase, anchor (hearing, trial, filing, or date), offset_days, and title. No rule ships with Togavsu. A phrase that matches more than one date is left for review."
+    },
+    {
+      "key": "courtcal.job_lease",
+      "type": "string",
+      "tab": "calendar",
+      "default": "2m0s",
+      "secret": false,
+      "locked": false,
+      "help": "How long one worker holds a court-date job. Default 2 minutes. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "courtcal.retry_wait",
+      "type": "string",
+      "tab": "calendar",
+      "default": "15s",
+      "secret": false,
+      "locked": false,
+      "help": "How long to wait before reading a court document again. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "courtcal.poll_interval",
+      "type": "string",
+      "tab": "calendar",
+      "default": "2s",
+      "secret": false,
+      "locked": false,
+      "help": "How often the court-date worker looks for a job. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "courtcal.missing_attempts",
+      "type": "integer",
+      "tab": "calendar",
+      "default": 8,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 50,
+      "help": "Tries before a court document with no text is left for review."
+    },
+    {
+      "key": "courtcal.extract_attempts",
+      "type": "integer",
+      "tab": "calendar",
+      "default": 5,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 50,
+      "help": "Tries before a court-date reading is left for review."
     },
     {
       "key": "calendar.ical_enabled",
@@ -107985,6 +111503,17 @@
       "help": "Removes files older than this from the supervisor's log folder, saved container logs included. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs to a dated file in this folder. A file's age counts from when it's saved. Logs of containers still running stay in Docker, under the server's own logging settings. The first time the supervisor reads this setting, it saves the value the server was installed with."
     },
     {
+      "key": "backups.restore_warning_minutes",
+      "type": "integer",
+      "tab": "backups",
+      "default": 10,
+      "secret": false,
+      "locked": false,
+      "minimum": 0,
+      "maximum": 240,
+      "help": "Minutes staff get to save their work before a restore starts. Every signed-in user sees a countdown on each page. When an admin starts a restore, they can pick another time, or 0 to start at once."
+    },
+    {
       "key": "backups.unfinished_upload_hours",
       "type": "integer",
       "tab": "backups",
@@ -108798,6 +112327,43 @@
       "help": "More email addresses that get missed-charge mail. Separate them with commas, semicolons, or spaces. Admins and the lead attorney always get it."
     },
     {
+      "key": "payments.autopay_enabled",
+      "type": "boolean",
+      "tab": "payments",
+      "default": true,
+      "secret": false,
+      "locked": false,
+      "help": "Show the autopay box on the client pay page. With a payment module as the processor, the box shows only while that module provides payment.plans.v1 with its setup. When a client ticks it, each new invoice on that matter is charged on its due date from the card or bank account they paid with. Turning it off stops scheduling newly sent invoices; charges already scheduled still run unless the autopay is turned off."
+    },
+    {
+      "key": "payments.autopay_default_cap_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 500000,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "help": "The per-invoice autopay limit the pay page fills in, in whole cents: 500000 is $5,000.00. The client can change it. An invoice over the client's limit isn't charged, and the client and the responsible attorney get an email."
+    },
+    {
+      "key": "payments.autopay_authorization_text",
+      "type": "string",
+      "tab": "payments",
+      "default": "I authorize {firm_name} to charge the card or bank account I paid with today for each future invoice on this matter, on its due date, up to the limit I set per invoice, until I turn autopay off. I can turn off autopay at any time from my client portal or by contacting the firm.",
+      "secret": false,
+      "locked": false,
+      "help": "What the client agrees to when they tick the autopay box. {firm_name} becomes your firm's name. Each autopay keeps a copy of the words the client saw."
+    },
+    {
+      "key": "payments.autopay_apply_to_invoice",
+      "type": "boolean",
+      "tab": "payments",
+      "default": false,
+      "secret": false,
+      "locked": false,
+      "help": "Apply each autopay charge to its invoice from trust right after it's recorded, as a system action in the audit log. When it's off, the charge is a trust deposit and staff apply it."
+    },
+    {
       "key": "payments.plan_allow_operating",
       "type": "boolean",
       "tab": "payments",
@@ -109462,6 +113028,8 @@
     "invoice.updated",
     "invoice.viewed",
     "invoice.voided",
+    "invoice_autopay.charge_checked",
+    "invoice_autopay.stopped",
     "invoices.due_soon",
     "invoices.sent",
     "layout.applied",

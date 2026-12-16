@@ -66,13 +66,16 @@ class CatalogTests(unittest.TestCase):
             "integrate-documents",
             "integrate-extensions",
         ]
-        # The 2026-11-13 split gives AC-017 its own fix lane; release-final is a gate like release.
+        # AC-017 has a focused implementation lane and remains in release certification.
         self.assertEqual(perf["implementing_domains"], integration + ["release-perf"])
-        for task_id in integration + ["release-perf", "release-final"]:
+        for task_id in integration + ["release-perf", "release-certification"]:
             self.assertIn(task_id, perf["responsible_domains"])
         self.assertIn("contracts", perf["pending_dependencies"])
         self.assertIn("platform", perf["pending_dependencies"])
         for item in self.matrix:
+            self.assertIn("release-certification", item["responsible_domains"], item["id"])
+            self.assertNotIn("release-certification", item["pending_dependencies"], item["id"])
+            self.assertNotIn("release-final", item["responsible_domains"], item["id"])
             for task_id in integration:
                 self.assertIn(task_id, item["implementing_domains"], item["id"])
 

@@ -2,6 +2,7 @@ package practice
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -987,14 +988,6 @@ func matterChanges(prev, next domain.Matter, reason, action, summary string) []c
 	return out
 }
 
-// sortMatters is a stable sort, as the insertion sort it replaced was; that one was
-// quadratic and took over a minute on 20,000 matters.
-func sortMatters(rows []MatterView) {
-	sort.SliceStable(rows, func(i, j int) bool { return matterLess(rows[i], rows[j]) })
-}
-
-func matterLess(a, b MatterView) bool { return matterOrder(&a.Matter, &b.Matter) }
-
 // matterOrder is matterRowLess on pointers, with the id last so ties are stable.
 func matterOrder(a, b *domain.Matter) bool {
 	if openRank(a.Status) != openRank(b.Status) {
@@ -1047,3 +1040,30 @@ func intakeText(v *string) string {
 	return *v
 }
 func intakeList(v []string) string { raw, _ := marshalStrings(v); return raw }
+
+// ReadableMatters is every matter p can read now: each one p passes the same
+// Policy.Authorize (domain.Decide) that every matter read applies, walls included.
+// A page made earlier is shown to p later only while what p could read then is still
+// readable. A principal no matter list is open to reads none.
+func (s *Service) ReadableMatters(ctx context.Context, p domain.Principal) (map[domain.ID]bool, error) {
+	ctx = withSettingsMemo(ctx)
+	out := map[domain.ID]bool{}
+	if err := s.gateMatterList(ctx, p); err != nil {
+		var refused *domain.APIError
+		if errors.As(err, &refused) {
+			return out, nil
+		}
+		return nil, err
+	}
+	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
+	if b, ok := s.batchWallsFor(ctx, p); ok {
+		visible = func(id domain.ID) bool { return s.visibleIn(ctx, b, p, id) }
+	}
+	keys := s.matterKeys()
+	for i := range keys {
+		if visible(keys[i].ID) {
+			out[keys[i].ID] = true
+		}
+	}
+	return out, nil
+}

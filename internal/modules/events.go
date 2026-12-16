@@ -164,6 +164,11 @@ const cursorID = "module-events"
 // Upgrade path: a commit-ordered outbox written in the writer's transaction. Trigger:
 // a pump takes longer than its tick or rescans more than a few thousand events.
 func (s *Service) Pump(ctx context.Context) (int, error) {
+	ctx, release, err := s.schemas.EnterRelinkGate(ctx, false)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
 	mods, err := s.Enabled(ctx)
 	if err != nil {
 		return 0, err
@@ -1031,19 +1036,25 @@ func deliveryEvent(eventID, module, payload string) domain.Event {
 	return ev
 }
 
-// Run pumps and delivers until ctx ends, every interval. The core starts it beside its
-// other background jobs.
+// Run pumps and delivers until ctx ends, every interval, and settles prepared module work
+// (SettlePrepared). The core starts it beside its other background jobs.
 // ponytail: ceiling: one in-process ticker, like the trust mail loop. Upgrade path: the
 // Postgres job queue (PRD 6) owns delivery and retries. Trigger: the job queue ships.
 func (s *Service) Run(ctx context.Context, every time.Duration, logf func(string, ...any)) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
+		if err := s.RecoverPreparedUninstalls(ctx); err != nil && ctx.Err() == nil {
+			logf("modules: recover interrupted uninstall: %v", err)
+		}
 		if _, err := s.Pump(ctx); err != nil && ctx.Err() == nil {
 			logf("modules: event pump: %v", err)
 		}
 		if _, err := s.Deliver(ctx); err != nil && ctx.Err() == nil {
 			logf("modules: webhooks: %v", err)
+		}
+		if err := s.SettlePrepared(ctx); err != nil && ctx.Err() == nil {
+			logf("modules: prepared module work: %v", err)
 		}
 		select {
 		case <-ctx.Done():

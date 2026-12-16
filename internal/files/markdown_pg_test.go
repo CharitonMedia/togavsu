@@ -92,3 +92,22 @@ func TestPGMarkdownCopyNameWallsAndSearch(t *testing.T) {
 		t.Fatalf("outsider add rendition = %v", err)
 	}
 }
+
+func TestPGMarkdownCopyRefusesQuarantine(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	f := e.create(e.attorney, NewFile{Name: "card.txt", MatterID: e.open}, "card")
+	body := "Jane Public\njane.public@acme.example\n"
+	if _, err := e.svc.AddRendition(ctx, e.attorney, f.ID, *f.CurrentVersionID, "markdown", strings.NewReader(body), int64(len(body))); err != nil {
+		t.Fatal(err)
+	}
+	if _, got, err := e.svc.MarkdownCopy(ctx, e.attorney, f.ID); err != nil || !strings.Contains(string(got), "jane.public@acme.example") {
+		t.Fatalf("copy %q %v", got, err)
+	}
+	if _, err := e.svc.Quarantine(ctx, e.admin, f.ID, *f.CurrentVersionID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.svc.MarkdownCopy(ctx, e.attorney, f.ID); err != ErrQuarantined {
+		t.Fatalf("quarantined copy = %v", err)
+	}
+}

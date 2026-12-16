@@ -129,7 +129,7 @@ func demoUnavailable(method, path string) bool {
 	if demoModuleRoute(method, path) {
 		return false
 	}
-	if path == fileBytesPath {
+	if path == fileBytesPath || path == ModuleQuiescePath {
 		return true
 	}
 	for _, prefix := range []string{

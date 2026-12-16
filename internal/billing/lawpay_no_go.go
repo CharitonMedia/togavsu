@@ -120,7 +120,7 @@ func (s *Service) RefundNoGoConsult(ctx context.Context, payment practice.NoGoPa
 	if err != nil {
 		message := fmt.Sprintf("No-Go refund %s (%d cents) issued at %s but reversal write failed: %v", tx.ID, payment.AmountCents, s.now().UTC().Format(time.RFC3339), err)
 		log.Printf("LawPay %s", message)
-		s.logPaymentError(ctx, row.MatterID, "PAY-NOGO-WRITE", message, "", "")
+		s.logPaymentError(ctx, row.MatterID, "PAY-NOGO-WRITE", message)
 		s.sendMissedChargeEmail(ctx, row.ContactID, row.MatterID, payment.AmountCents, "operating (No-Go refund)", tx.ID)
 		return tx.ID, fmt.Errorf("%s", message)
 	}

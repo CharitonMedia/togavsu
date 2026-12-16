@@ -63,6 +63,9 @@ type Presented struct {
 	CSRF         string
 	FrameModule  string // Set only for the /m/{id}/ cookie write path.
 	Write        bool
+	// Passive marks a read that is not user activity, such as a page polling for
+	// notices: a session must still be live, but its idle time does not slide.
+	Passive bool
 }
 
 // Cookie is the browser session cookie the HTTP layer sets.

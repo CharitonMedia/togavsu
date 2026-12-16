@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"io"
 	"math"
@@ -49,10 +50,12 @@ type pdfStream struct {
 
 // pdfDoc is a parsed PDF.
 type pdfDoc struct {
-	objs    map[int]any
-	trailer pdfDict
-	pages   []pdfDict
-	repair  bool // reading leniently, to rescue a damaged file
+	objs        map[int]any
+	trailer     pdfDict
+	pages       []pdfDict
+	repair      bool // reading leniently, to rescue a damaged file
+	shareBudget bool // capture totals decoded bytes across the pages it screens
+	decoded     int64
 }
 
 var objHeader = regexp.MustCompile(`(\d+)\s+(\d+)\s+obj\b`)
@@ -367,6 +370,14 @@ func (d *pdfDoc) decode(s *pdfStream) ([]byte, error) {
 		default:
 			return nil, fmt.Errorf("unsupported filter %s", f)
 		}
+	}
+	if d.shareBudget {
+		limit, _ := decodeCaps()
+		next := d.decoded + int64(len(data))
+		if next > limit {
+			return nil, fmt.Errorf("%w: decoded PDF passes the capture budget", errDecodeLimit)
+		}
+		d.decoded = next
 	}
 	return data, nil
 }
@@ -801,6 +812,11 @@ func (d *pdfDoc) pageImage(index int) (data []byte, mediaType string, ok bool) {
 		return nil, "", false
 	}
 	w, h := d.int(best.Dict["Width"]), d.int(best.Dict["Height"])
+	// The pixel cap is checked before any raster is allocated. Width and height
+	// come from the PDF and are not trusted.
+	if !pixelsFit(w, h) {
+		return nil, "", false
+	}
 	var img image.Image
 	switch d.resolve(best.Dict["ColorSpace"]) {
 	case pdfName("DeviceRGB"):
@@ -830,6 +846,360 @@ func (d *pdfDoc) pageImage(index int) (data []byte, mediaType string, ok bool) {
 		return nil, "", false
 	}
 	return buf.Bytes(), "image/png", true
+}
+
+// pixelsFit reports whether a raw image of this size is within the decode cap.
+// A product that would overflow is refused.
+func pixelsFit(w, h int) bool {
+	if w <= zero || h <= zero {
+		return false
+	}
+	_, max := decodeCaps()
+	if int64(w) > max {
+		return false
+	}
+	return int64(h) <= max/int64(w)
+}
+
+// userRect is an axis-aligned rectangle in PDF user space.
+type userRect struct {
+	x, y, w, h float64
+}
+
+func (r userRect) empty() bool { return r.w <= float64(zero) || r.h <= float64(zero) }
+
+func normUserRect(x, y, w, h float64) userRect {
+	if w < float64(zero) {
+		x, w = x+w, -w
+	}
+	if h < float64(zero) {
+		y, h = y+h, -h
+	}
+	return userRect{x: x, y: y, w: w, h: h}
+}
+
+func intersectUser(a, b userRect) userRect {
+	x0, y0 := math.Max(a.x, b.x), math.Max(a.y, b.y)
+	x1, y1 := math.Min(a.x+a.w, b.x+b.w), math.Min(a.y+a.h, b.y+b.h)
+	if x1 <= x0 || y1 <= y0 {
+		return userRect{}
+	}
+	return userRect{x: x0, y: y0, w: x1 - x0, h: y1 - y0}
+}
+
+func (d *pdfDoc) pageBox(page pdfDict, name pdfName) userRect {
+	arr, ok := d.resolve(page[name]).(pdfArray)
+	if !ok || len(arr) < four {
+		return userRect{}
+	}
+	return normUserRect(d.num(arr[zero]), d.num(arr[one]), d.num(arr[two])-d.num(arr[zero]), d.num(arr[three])-d.num(arr[one]))
+}
+
+// capturePagePNG is the only image a PDF page may send to OCR or a model.
+// It paints what the page shows: the crop box, the clipping path, and later
+// overlays. The embedded image resource is not returned on its own. Any
+// failure refuses the page image.
+func (d *pdfDoc) capturePagePNG(index int) ([]byte, error) {
+	if index < zero || index >= len(d.pages) {
+		return nil, errors.New("no page")
+	}
+	page := d.pages[index]
+	body, err := d.contents(page)
+	if err != nil || len(body) == zero {
+		return nil, errors.New("no page contents")
+	}
+	crop := d.pageBox(page, "CropBox")
+	if crop.empty() {
+		crop = d.pageBox(page, "MediaBox")
+	}
+	if crop.empty() {
+		return nil, errors.New("no page box")
+	}
+	ops, err := d.pagePaints(page, body, crop)
+	if err != nil || len(ops) == zero {
+		return nil, errors.New("no visible image")
+	}
+	scale := float64(one)
+	for _, op := range ops {
+		if op.img == nil || op.dest.empty() {
+			continue
+		}
+		b := op.img.Bounds()
+		if op.vis.w <= float64(zero) {
+			continue
+		}
+		if s := float64(b.Dx()) / op.vis.w; s > scale {
+			scale = s
+		}
+	}
+	cw, ch := int(crop.w*scale), int(crop.h*scale)
+	if !pixelsFit(cw, ch) {
+		return nil, errDecodeLimit
+	}
+	canvas := image.NewRGBA(image.Rect(zero, zero, cw, ch))
+	draw.Draw(canvas, canvas.Bounds(), &image.Uniform{color.White}, image.Point{}, draw.Src)
+	for _, op := range ops {
+		at := op.vis.canvas(crop, scale)
+		if at.Empty() {
+			continue
+		}
+		if op.img != nil {
+			draw.Draw(canvas, at, op.img, op.img.Bounds().Min, draw.Over)
+			continue
+		}
+		draw.Draw(canvas, at, &image.Uniform{op.color}, image.Point{}, draw.Src)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, canvas); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func (r userRect) canvas(crop userRect, scale float64) image.Rectangle {
+	x0 := int((r.x - crop.x) * scale)
+	x1 := int((r.x + r.w - crop.x) * scale)
+	y0 := int((crop.y + crop.h - (r.y + r.h)) * scale)
+	y1 := int((crop.y + crop.h - r.y) * scale)
+	return image.Rect(x0, y0, x1, y1)
+}
+
+type pagePaint struct {
+	img   image.Image
+	dest  userRect
+	vis   userRect
+	color color.RGBA
+}
+
+func (d *pdfDoc) pagePaints(page pdfDict, body []byte, crop userRect) ([]pagePaint, error) {
+	ident := [6]float64{float64(one), float64(zero), float64(zero), float64(one), float64(zero), float64(zero)}
+	type gs struct {
+		ctm   [6]float64
+		clip  userRect
+		fill  color.RGBA
+		hasRe bool
+		re    userRect
+	}
+	st := gs{ctm: ident, clip: crop, fill: color.RGBA{A: ^uint8(zero)}}
+	var stack []gs
+	var ops []pagePaint
+	p := &pdfParser{b: body}
+	var operands []any
+	for {
+		v, err := p.value()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		op, isOp := v.(pdfOp)
+		if !isOp {
+			operands = append(operands, v)
+			continue
+		}
+		nums := func() []float64 {
+			var out []float64
+			for _, o := range operands {
+				out = append(out, d.num(o))
+			}
+			return out
+		}
+		switch string(op) {
+		case "q":
+			stack = append(stack, st)
+		case "Q":
+			if len(stack) > zero {
+				st, stack = stack[len(stack)-one], stack[:len(stack)-one]
+			}
+		case "cm":
+			if v := nums(); len(v) == three+three {
+				st.ctm = mulCTM(st.ctm, [6]float64{v[zero], v[one], v[two], v[three], v[four], v[four+one]})
+			}
+		case "rg":
+			if v := nums(); len(v) >= three {
+				full := float64(^uint8(zero))
+				st.fill = color.RGBA{R: byte(v[zero] * full), G: byte(v[one] * full), B: byte(v[two] * full), A: ^uint8(zero)}
+			}
+		case "g":
+			if v := nums(); len(v) >= one {
+				c := byte(v[zero] * float64(^uint8(zero)))
+				st.fill = color.RGBA{R: c, G: c, B: c, A: ^uint8(zero)}
+			}
+		case "re":
+			if v := nums(); len(v) >= four && axisCTM(st.ctm) {
+				x, y := applyCTM(st.ctm, v[zero], v[one])
+				x2, y2 := applyCTM(st.ctm, v[zero]+v[two], v[one]+v[three])
+				st.re = normUserRect(x, y, x2-x, y2-y)
+				st.hasRe = true
+			}
+		case "W", "W*":
+			if st.hasRe {
+				st.clip = intersectUser(st.clip, st.re)
+			}
+		case "f", "F", "f*":
+			if st.hasRe {
+				vis := intersectUser(st.re, st.clip)
+				if !vis.empty() {
+					ops = append(ops, pagePaint{vis: vis, color: st.fill})
+				}
+			}
+		case "Do":
+			if len(operands) == zero || !axisCTM(st.ctm) {
+				break
+			}
+			name, ok := operands[len(operands)-one].(pdfName)
+			if !ok {
+				break
+			}
+			stream := d.xobjectImage(page, name)
+			if stream == nil {
+				break
+			}
+			dest := normUserRect(st.ctm[four], st.ctm[four+one], st.ctm[zero], st.ctm[three])
+			vis := intersectUser(dest, st.clip)
+			if dest.empty() || vis.empty() {
+				break
+			}
+			img, serr := d.xobjectDecoded(stream, vis, dest)
+			if serr != nil {
+				return nil, serr
+			}
+			ops = append(ops, pagePaint{img: img, dest: dest, vis: vis})
+		case "BI":
+			p.skipInlineImage()
+		}
+		operands = nil
+	}
+	seen := false
+	for _, op := range ops {
+		if op.img != nil {
+			seen = true
+			break
+		}
+	}
+	if !seen {
+		return nil, errors.New("no visible image")
+	}
+	return ops, nil
+}
+
+func axisCTM(m [6]float64) bool { return m[one] == float64(zero) && m[two] == float64(zero) }
+
+func applyCTM(m [6]float64, x, y float64) (float64, float64) {
+	return m[zero]*x + m[two]*y + m[four], m[one]*x + m[three]*y + m[four+one]
+}
+
+func mulCTM(cur, cm [6]float64) [6]float64 {
+	return [6]float64{
+		cm[zero]*cur[zero] + cm[one]*cur[two],
+		cm[zero]*cur[one] + cm[one]*cur[three],
+		cm[two]*cur[zero] + cm[three]*cur[two],
+		cm[two]*cur[one] + cm[three]*cur[three],
+		cm[four]*cur[zero] + cm[four+one]*cur[two] + cur[four],
+		cm[four]*cur[one] + cm[four+one]*cur[three] + cur[four+one],
+	}
+}
+
+func (d *pdfDoc) xobjectImage(page pdfDict, name pdfName) *pdfStream {
+	s, _ := d.resolve(d.resources(page, "XObject")[name]).(*pdfStream)
+	if s == nil || s.Dict["Subtype"] != pdfName("Image") {
+		return nil
+	}
+	return s
+}
+
+// xobjectDecoded decodes the visible part of an image. Dimensions are checked
+// before a raster is allocated. The caller receives only the pixels inside vis.
+func (d *pdfDoc) xobjectDecoded(s *pdfStream, vis, dest userRect) (image.Image, error) {
+	w, h := d.int(s.Dict["Width"]), d.int(s.Dict["Height"])
+	if !pixelsFit(w, h) {
+		return nil, errDecodeLimit
+	}
+	full, err := d.decodeImageStream(s, w, h)
+	if err != nil {
+		return nil, err
+	}
+	sx0 := int((vis.x - dest.x) / dest.w * float64(w))
+	sx1 := int((vis.x + vis.w - dest.x) / dest.w * float64(w))
+	sy0 := int((dest.y + dest.h - (vis.y + vis.h)) / dest.h * float64(h))
+	sy1 := int((dest.y + dest.h - vis.y) / dest.h * float64(h))
+	if sx0 < zero {
+		sx0 = zero
+	}
+	if sy0 < zero {
+		sy0 = zero
+	}
+	if sx1 > w {
+		sx1 = w
+	}
+	if sy1 > h {
+		sy1 = h
+	}
+	if sx1 <= sx0 || sy1 <= sy0 {
+		return nil, errors.New("image is outside the page")
+	}
+	rect := image.Rect(sx0, sy0, sx1, sy1)
+	if sub, ok := full.(interface {
+		SubImage(image.Rectangle) image.Image
+	}); ok {
+		return sub.SubImage(rect), nil
+	}
+	return nil, errors.New("image could not be cropped")
+}
+
+func (d *pdfDoc) decodeImageStream(s *pdfStream, w, h int) (image.Image, error) {
+	fs := d.filters(s.Dict)
+	if len(fs) > zero && (fs[len(fs)-one] == "DCTDecode" || fs[len(fs)-one] == "DCT") {
+		head := &pdfStream{Dict: pdfDict{"Filter": pdfArray{}}, Raw: s.Raw}
+		if len(fs) > one {
+			names := pdfArray{}
+			for _, f := range fs[:len(fs)-one] {
+				names = append(names, pdfName(f))
+			}
+			head.Dict["Filter"] = names
+		}
+		raw, err := d.decode(head)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := capturePNG(raw)
+		if err != nil {
+			return nil, err
+		}
+		img, err := png.Decode(bytes.NewReader(encoded))
+		return img, err
+	}
+	raw, err := d.decode(s)
+	if err != nil {
+		return nil, err
+	}
+	if d.int(s.Dict["BitsPerComponent"]) != eight || d.resolve(s.Dict["DecodeParms"]) != nil {
+		return nil, errors.New("unsupported image")
+	}
+	switch d.resolve(s.Dict["ColorSpace"]) {
+	case pdfName("DeviceRGB"):
+		if len(raw) < w*h*three {
+			return nil, errors.New("short image")
+		}
+		rgba := image.NewRGBA(image.Rect(zero, zero, w, h))
+		for y := zero; y < h; y++ {
+			for x := zero; x < w; x++ {
+				o := (y*w + x) * three
+				rgba.Set(x, y, color.RGBA{raw[o], raw[o+one], raw[o+two], ^uint8(zero)})
+			}
+		}
+		return rgba, nil
+	case pdfName("DeviceGray"):
+		if len(raw) < w*h {
+			return nil, errors.New("short image")
+		}
+		g := image.NewGray(image.Rect(zero, zero, w, h))
+		copy(g.Pix, raw[:w*h])
+		return g, nil
+	default:
+		return nil, errors.New("unsupported image")
+	}
 }
 
 // pagePDF writes page index as a standalone one-page PDF, for a model that reads PDFs.

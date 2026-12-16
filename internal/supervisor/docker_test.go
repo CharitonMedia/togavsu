@@ -3,6 +3,7 @@ package supervisor
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,10 @@ import (
 func TestDockerStartAndMissingHealth(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("filters"), "togavsu.helper.module=clock") {
+			_, _ = io.WriteString(w, "[]")
+			return
+		}
 		if !strings.Contains(r.URL.Query().Get("filters"), "togavsu.module=clock") {
 			http.Error(w, "filter", 400)
 			return
@@ -450,7 +455,9 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 	if _, err := os.Stat(compose); err != nil {
 		t.Fatal(err)
 	}
-	for _, project := range []string{"firma", "firmb"} {
+	suffix := strings.ToLower(rand.Text())
+	projects := []string{"togavsu-test-a-" + suffix, "togavsu-test-b-" + suffix}
+	for _, project := range projects {
 		out, err := exec.Command("sudo", "docker", "compose", "-p", project, "-f", compose, "config").CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s config: %v %s", project, err, out)
@@ -498,34 +505,42 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 			t.Fatalf("binds %v", got)
 		}
 	}
-	for _, project := range []string{"firma", "firmb"} {
-		_ = exec.Command("sudo", "docker", "rm", "-f", project+"-core").Run()
-		if out, err := exec.Command("sudo", "docker", "network", "create", project+"_default").CombinedOutput(); err != nil && !strings.Contains(string(out), "already exists") {
+	containers := make([]string, 0, len(projects))
+	for _, project := range projects {
+		network := project + "_default"
+		if out, err := exec.Command("sudo", "docker", "network", "create", network).CombinedOutput(); err != nil {
 			t.Fatalf("network %s: %v %s", project, err, out)
 		}
-		if out, err := exec.Command("sudo", "docker", "volume", "create", project+"_appsecrets").CombinedOutput(); err != nil {
+		t.Cleanup(func() { _ = exec.Command("sudo", "docker", "network", "rm", network).Run() })
+
+		volume := project + "_appsecrets"
+		if err := exec.Command("sudo", "docker", "volume", "inspect", volume).Run(); err == nil {
+			t.Fatalf("test volume already exists: %s", volume)
+		}
+		if out, err := exec.Command("sudo", "docker", "volume", "create", volume).CombinedOutput(); err != nil {
 			t.Fatalf("volume %s: %v %s", project, err, out)
 		}
-		out, err := exec.Command("sudo", "docker", "run", "-d", "--name", project+"-core", "--network", project+"_default", "--label", "togavsu.role=core", "--entrypoint", "/bin/sleep", "caddy:2-alpine", "90").CombinedOutput()
+		t.Cleanup(func() { _ = exec.Command("sudo", "docker", "volume", "rm", volume).Run() })
+
+		var stderr bytes.Buffer
+		cmd := exec.Command("sudo", "docker", "run", "-d", "--name", project+"-core", "--network", network, "--label", "togavsu.role=core", "--entrypoint", "/bin/sleep", "caddy:2-alpine", "90")
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("container %s: %v %s", project, err, out)
+			t.Fatalf("container %s: %v %s", project, err, stderr.String())
 		}
+		id := strings.TrimSpace(string(out))
+		containers = append(containers, id)
+		t.Cleanup(func() { _ = exec.Command("sudo", "docker", "rm", "-f", id).Run() })
 	}
-	t.Cleanup(func() {
-		for _, project := range []string{"firma", "firmb"} {
-			_ = exec.Command("sudo", "docker", "rm", "-f", project+"-core").Run()
-			_ = exec.Command("sudo", "docker", "network", "rm", project+"_default").Run()
-			_ = exec.Command("sudo", "docker", "volume", "rm", project+"_appsecrets").Run()
-		}
-	})
-	if out, err := exec.Command("sudo", "docker", "stop", "firma-core").CombinedOutput(); err != nil {
-		t.Fatalf("stop firma: %v %s", err, out)
+	if out, err := exec.Command("sudo", "docker", "stop", containers[0]).CombinedOutput(); err != nil {
+		t.Fatalf("stop %s: %v %s", projects[0], err, out)
 	}
-	out, err := exec.Command("sudo", "docker", "inspect", "-f", "{{.State.Running}}", "firmb-core").CombinedOutput()
+	out, err := exec.Command("sudo", "docker", "inspect", "-f", "{{.State.Running}}", containers[1]).CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
 		t.Fatalf("other firm's core was affected: %v %s", err, out)
 	}
-	out, err = exec.Command("sudo", "docker", "inspect", "-f", "{{.State.Running}}", "firma-core").CombinedOutput()
+	out, err = exec.Command("sudo", "docker", "inspect", "-f", "{{.State.Running}}", containers[0]).CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "false" {
 		t.Fatalf("this installation's core was not stopped: %v %s", err, out)
 	}
@@ -585,5 +600,39 @@ func TestCoreAndMigratorSecretMounts(t *testing.T) {
 	}
 	if got := binds(created[1]); !strings.Contains(got, "p_adminsecrets:/adminsecrets:ro") {
 		t.Fatalf("migrator binds %s", got)
+	}
+}
+
+// A state-shaped directory in a module-owned volume is not a recovery marker.
+func TestBackupSettlementRejectsUnrecordedState(t *testing.T) {
+	st := ".togavsu-restore-" + strings.Repeat("ab", moduleStateBytes)
+	other := ".togavsu-restore-" + strings.Repeat("cd", moduleStateBytes)
+	for _, scenario := range []string{"none", "wrong-state", "wrong-volume"} {
+		t.Run(scenario, func(t *testing.T) {
+			var rt *DockerRuntime
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/v1.44/containers/json" {
+					t.Errorf("unexpected mutating request: %s %s", r.Method, r.URL.Path)
+					http.Error(w, "unexpected", 500)
+					return
+				}
+				if scenario == "none" || !strings.Contains(r.URL.Query().Get("filters"), "togavsu.helper.module=docs") {
+					_, _ = io.WriteString(w, "[]")
+					return
+				}
+				state, volume := st, rt.ModuleVolumeName("docs")
+				if scenario == "wrong-state" {
+					state = other
+				} else {
+					volume = rt.ModuleVolumeName("other")
+				}
+				_ = json.NewEncoder(w).Encode([]map[string]any{{"Id": "synthetic-marker", "State": "exited", "Labels": map[string]string{"togavsu.role": "module-data-helper", helperVolume: volume, helperRestart: "", helperState: state}}})
+			}))
+			defer srv.Close()
+			rt = &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "synthetic_default", ModuleNetwork: "synthetic_modules"}
+			if err := rt.SettleModuleStates(context.Background(), "docs", []string{st}); err == nil || !strings.Contains(err.Error(), "unverified restore state") {
+				t.Fatalf("unexpected result %v", err)
+			}
+		})
 	}
 }

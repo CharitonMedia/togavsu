@@ -28,6 +28,9 @@ if [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]; then
   exit 1
 fi
 project=togavsu-desktop
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+  project=togavsu-desktop-$(python3 -I -c 'import uuid; print(uuid.uuid4().hex)')
+fi
 if "$docker" volume ls -q | grep -q "^${project}_"; then
   echo "volumes from an earlier $project install exist; a clean install starts without them" >&2
   exit 1

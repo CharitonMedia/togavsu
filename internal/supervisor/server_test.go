@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -470,14 +471,9 @@ func TestAcceptedRestoreIsPollableAfterDisconnect(t *testing.T) {
 	if err := json.Unmarshal(body, &accepted); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("apply did not start")
-	}
+	waitApplyStarted(t, started, srv.URL, accepted.ID)
 	cancel()
 	close(release)
-	deadline := time.Now().Add(3 * time.Second)
 	for {
 		req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/restores/"+accepted.ID, nil)
 		req.Header.Set("Authorization", "Bearer local-token")
@@ -487,20 +483,22 @@ func TestAcceptedRestoreIsPollableAfterDisconnect(t *testing.T) {
 		}
 		body, _ = io.ReadAll(res.Body)
 		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("restore %s after disconnect: status %d %s", accepted.ID, res.StatusCode, body)
+		}
 		var polled RestoreRecord
 		if err := json.Unmarshal(body, &polled); err != nil {
 			t.Fatal(err)
 		}
-		if polled.Status == "completed" {
-			break
+		switch polled.Status {
+		case "completed":
+		case "accepted", "running":
+			time.Sleep(20 * time.Millisecond)
+			continue
+		default:
+			t.Fatalf("restore did not complete after disconnect: %+v", polled)
 		}
-		if polled.Status == "failed" {
-			t.Fatalf("restore failed after disconnect: %+v", polled)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("still %s", polled.Status)
-		}
-		time.Sleep(20 * time.Millisecond)
+		break
 	}
 }
 
@@ -613,11 +611,7 @@ func TestOverlappingRestoresDoNotReplaceTheJob(t *testing.T) {
 	if accepted.ID == meta.ID+"-restore" || accepted.Status != "accepted" {
 		t.Fatalf("%+v", accepted)
 	}
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("apply did not start")
-	}
+	waitApplyStarted(t, started, srv.URL, accepted.ID)
 	for _, id := range []string{meta.ID, other.ID} {
 		busy, busyBody := authJSON(t, srv.URL, http.MethodPost, "/v1/restores", `{"backup_id":"`+id+`"}`)
 		if busy.StatusCode != http.StatusConflict || !strings.Contains(string(busyBody), "operation_in_progress") {
@@ -829,7 +823,6 @@ func authJSON(t *testing.T, base, method, path, payload string) (*http.Response,
 func waitRestoreStatus(t *testing.T, base, id, status string) {
 	t.Helper()
 	// A loaded CI runner can take several seconds to finish a restore.
-	deadline := time.Now().Add(30 * time.Second)
 	for {
 		res, body := authJSON(t, base, http.MethodGet, "/v1/restores/"+id, "")
 		if res.StatusCode != http.StatusOK {
@@ -844,9 +837,6 @@ func waitRestoreStatus(t *testing.T, base, id, status string) {
 		}
 		if polled.Status == "failed" {
 			t.Fatalf("restore failed: %+v", polled)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("still %s", polled.Status)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -918,8 +908,8 @@ func TestTerminalRestoreIsPublishedAfterGateRelease(t *testing.T) {
 			}()
 			select {
 			case <-releasing:
-			case <-time.After(5 * time.Second):
-				t.Fatal("restore did not reach release")
+			case got := <-finished:
+				t.Fatalf("returned before the blocked step started: %+v", got)
 			}
 			if _, ok := ops.Gate.Try(); ok {
 				t.Fatal("gate free before release")
@@ -1006,6 +996,247 @@ func TestRestoreAdmittedAtReleaseKeepsEarlierRecord(t *testing.T) {
 	defer cancel()
 	if err := ops.Wait(ctx); err != nil {
 		t.Fatalf("Wait after both restores: %v", err)
+	}
+}
+
+// A repeat of a restore request, under the Togavsu-Request-Id the first sent, gets
+// that restore back and starts nothing: while it runs, after it ends, and from a
+// supervisor that restarted and knows it only from the ledger. A failed admission
+// carries no request id, so a retry of it runs.
+func TestRestoreRequestIDStartsOneRestore(t *testing.T) {
+	store := testStore(t)
+	started := make(chan struct{}, 4)
+	releaseApply := make(chan struct{})
+	var applies atomic.Int32
+	dir := t.TempDir()
+	journal := OpenJournal(filepath.Join(dir, "restore-journal.jsonl"))
+	ledger := OpenLedger(filepath.Join(dir, "ledger.jsonl"))
+	newOps := func() *Operations {
+		return &Operations{
+			Store:      store,
+			Gate:       &Gate{},
+			Now:        store.Now,
+			Journal:    journal,
+			Ledger:     ledger,
+			Passphrase: func() (string, error) { return store.Passphrase, nil },
+			ApplyDump: func(ctx context.Context, r io.Reader) error {
+				applies.Add(1)
+				started <- struct{}{}
+				<-releaseApply
+				_, err := io.Copy(io.Discard, r)
+				return err
+			},
+			Runtime: &scriptRuntime{order: &[]string{}, cores: []ContainerInfo{{ID: "core-1"}}},
+		}
+	}
+	meta, err := store.Create(context.Background(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewMux("local-token", newOps(), nil))
+	post := func(base, request string) (int, RestoreRecord, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, base+"/v1/restores", strings.NewReader(`{"backup_id":"`+meta.ID+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer local-token")
+		if request != "" {
+			req.Header.Set("Togavsu-Request-Id", request)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		var rec RestoreRecord
+		_ = json.Unmarshal(raw, &rec)
+		return res.StatusCode, rec, raw
+	}
+	code, first, raw := post(srv.URL, "req-a")
+	if code != http.StatusAccepted || first.Request != "req-a" {
+		t.Fatalf("first: %d %s", code, raw)
+	}
+	<-started
+	code, again, raw := post(srv.URL, "req-a")
+	if code != http.StatusAccepted || again.ID != first.ID {
+		t.Fatalf("a repeat while the restore runs: %d %s", code, raw)
+	}
+	if code, _, raw := post(srv.URL, "req-b"); code != http.StatusConflict {
+		t.Fatalf("another request while the restore runs: %d %s", code, raw)
+	}
+	close(releaseApply)
+	waitRestoreStatus(t, srv.URL, first.ID, "completed")
+	code, after, raw := post(srv.URL, "req-a")
+	if code != http.StatusAccepted || after.ID != first.ID || after.Status != "completed" {
+		t.Fatalf("a repeat after the restore ended: %d %s", code, raw)
+	}
+	srv.Close()
+
+	// The supervisor restarted: its memory is gone and the ledger still has the id.
+	srv = httptest.NewServer(NewMux("local-token", newOps(), nil))
+	defer srv.Close()
+	code, restarted, raw := post(srv.URL, "req-a")
+	if code != http.StatusAccepted || restarted.ID != first.ID {
+		t.Fatalf("a repeat after a restart: %d %s", code, raw)
+	}
+	// The ledger missed its lines; the journal committed the id with the restore.
+	srv.Close()
+	ledger = OpenLedger(filepath.Join(dir, "ledger-empty.jsonl"))
+	srv = httptest.NewServer(NewMux("local-token", newOps(), nil))
+	defer srv.Close()
+	code, journaled, raw := post(srv.URL, "req-a")
+	if code != http.StatusAccepted || journaled.ID != first.ID {
+		t.Fatalf("a repeat the ledger lost: %d %s", code, raw)
+	}
+	if n := applies.Load(); n != 1 {
+		t.Fatalf("one request ran %d restores", n)
+	}
+	if code, _, raw := post(srv.URL, "not a request id"); code != http.StatusBadRequest {
+		t.Fatalf("a malformed request id: %d %s", code, raw)
+	}
+}
+
+// A restore keeps who asked for it and when its countdown was set, in the record
+// and the ledger: the core's audit rows for both are replaced by the restore.
+func TestRestoreRecordKeepsWhoAskedAndWhen(t *testing.T) {
+	store := testStore(t)
+	dir := t.TempDir()
+	ledgerPath := filepath.Join(dir, "ledger.jsonl")
+	ops := &Operations{
+		Store:      store,
+		Gate:       &Gate{},
+		Now:        store.Now,
+		Journal:    OpenJournal(filepath.Join(dir, "restore-journal.jsonl")),
+		Ledger:     OpenLedger(ledgerPath),
+		Passphrase: func() (string, error) { return store.Passphrase, nil },
+		ApplyDump: func(ctx context.Context, r io.Reader) error {
+			_, err := io.Copy(io.Discard, r)
+			return err
+		},
+		Runtime: &scriptRuntime{order: &[]string{}, cores: []ContainerInfo{{ID: "core-1"}}},
+	}
+	meta, err := store.Create(context.Background(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewMux("local-token", ops, nil))
+	defer srv.Close()
+	post := func(headers map[string]string) (int, RestoreRecord, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/restores", strings.NewReader(`{"backup_id":"`+meta.ID+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer local-token")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		var rec RestoreRecord
+		_ = json.Unmarshal(raw, &rec)
+		return res.StatusCode, rec, raw
+	}
+	for name, h := range map[string]map[string]string{
+		"a malformed user": {"Togavsu-Request-Id": "req-x", "Togavsu-Restore-By": "not a user id"},
+		"a malformed time": {"Togavsu-Request-Id": "req-x", "Togavsu-Restore-Scheduled-At": "Tuesday"},
+	} {
+		if code, _, raw := post(h); code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", name, code, raw)
+		}
+	}
+	set := time.Date(2026, 12, 11, 9, 30, 0, 0, time.UTC)
+	code, rec, raw := post(map[string]string{
+		"Togavsu-Request-Id":           "req-who",
+		"Togavsu-Restore-By":           "0b9e6f2a-4c1d-4e8b-9a7f-3d2c1b0a9e8f",
+		"Togavsu-Restore-Scheduled-At": set.Format(time.RFC3339Nano),
+	})
+	if code != http.StatusAccepted || rec.RequestedBy != "0b9e6f2a-4c1d-4e8b-9a7f-3d2c1b0a9e8f" || !rec.ScheduledAt.Equal(set) {
+		t.Fatalf("restore: %d %s", code, raw)
+	}
+	waitRestoreStatus(t, srv.URL, rec.ID, "completed")
+	got, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"requested_by":"0b9e6f2a-4c1d-4e8b-9a7f-3d2c1b0a9e8f"`) || !strings.Contains(string(got), `"scheduled_at":"2026-12-11T09:30:00Z"`) {
+		t.Fatalf("the ledger lost who asked and when: %s", got)
+	}
+	// A supervisor that knows the restore only from its ledger still names them.
+	back, ok := recordFromLedger(t, ledgerPath, rec.ID)
+	if !ok || back.RequestedBy != rec.RequestedBy || !back.ScheduledAt.Equal(set) {
+		t.Fatalf("read from the ledger: %+v", back)
+	}
+}
+
+func recordFromLedger(t *testing.T, path, id string) (RestoreRecord, bool) {
+	t.Helper()
+	ops := &Operations{Ledger: OpenLedger(path)}
+	rec, ok, err := ops.LookupRestore(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec, ok
+}
+
+// A restore the journal holds but the ledger never got, as when the ledger append
+// failed while the restore was still running, is found by its request id and is on
+// the whole list, so a core that restarted still sees it.
+func TestRestoreListReadsTheJournal(t *testing.T) {
+	dir := t.TempDir()
+	ops := &Operations{
+		Store:   testStore(t),
+		Gate:    &Gate{},
+		Journal: OpenJournal(filepath.Join(dir, "restore-journal.jsonl")),
+		Ledger:  OpenLedger(filepath.Join(dir, "ledger.jsonl")),
+	}
+	running := RestoreRecord{ID: "restore-20261211T120000Z-00000000000000aa", BackupID: "20261211T110000Z-0123456789abcdef",
+		Status: "running", Started: time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC), Request: "req-journal-only"}
+	if err := ops.Journal.Put(journalRecord{Record: running, Phase: phaseApplying}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewMux("local-token", ops, nil))
+	defer srv.Close()
+	get := func(q string) (int, []RestoreRecord) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/restores"+q, nil)
+		req.Header.Set("Authorization", "Bearer local-token")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var got struct {
+			Restores []RestoreRecord `json:"restores"`
+		}
+		_ = json.NewDecoder(res.Body).Decode(&got)
+		return res.StatusCode, got.Restores
+	}
+	if code, list := get(""); code != http.StatusOK || len(list) != 1 || list[0].ID != running.ID || list[0].Status != "running" {
+		t.Fatalf("whole list: %d %+v", code, list)
+	}
+	code, list := get("?request=req-journal-only")
+	if code != http.StatusOK || len(list) != 1 || list[0].ID != running.ID || list[0].Status != "running" {
+		t.Fatalf("lookup by request: %d %+v", code, list)
+	}
+	finish := ops.beginAdmission("req-unknown")
+	second := ops.beginAdmission("req-unknown")
+	finish()
+	if code, _ := get("?request=req-unknown"); code != http.StatusConflict {
+		t.Fatalf("in-flight request reported settled: %d", code)
+	}
+	second()
+	if code, list := get("?request=req-unknown"); code != http.StatusOK || len(list) != 0 {
+		t.Fatalf("unknown request: %d %+v", code, list)
+	}
+	if code, _ := get("?request=not%20an%20id"); code != http.StatusBadRequest {
+		t.Fatalf("malformed request id: %d", code)
 	}
 }
 
@@ -1112,5 +1343,32 @@ func TestBackupNonzeroRangeRefusesSameLengthDamage(t *testing.T) {
 				t.Fatalf("damaged archive served: %d", res.Code)
 			}
 		})
+	}
+}
+
+// waitApplyStarted waits for an accepted restore to reach its apply step. It fails at
+// once if the restore ends first, for example when its safety backup fails.
+func waitApplyStarted(t *testing.T, started <-chan struct{}, base, id string) {
+	t.Helper()
+	for {
+		select {
+		case <-started:
+			return
+		default:
+		}
+		res, body := authJSON(t, base, http.MethodGet, "/v1/restores/"+id, "")
+		var rec RestoreRecord
+		if res.StatusCode != http.StatusOK || json.Unmarshal(body, &rec) != nil {
+			t.Fatalf("restore %s: status %d %s", id, res.StatusCode, body)
+		}
+		if rec.Status == "failed" || rec.Status == "completed" {
+			select {
+			case <-started:
+				return
+			default:
+			}
+			t.Fatalf("restore ended before apply started: %+v", rec)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

@@ -109,6 +109,8 @@ The grant binds module, initialization, payment, matter, contact, invoice, amoun
 
 `createPayment` binds the reserved id once. A second create for the same initialization replays the first payment when the body matches and returns `conflict` when it doesn't, whatever the idempotency key.
 
+Those checks are the grant's own and always apply. The standing of a client who started the payment on the pay page is checked apart from them: still an active user, still linked to the bound contact, and the matter still shared with them as its client and inside any wall. When the client loses that standing after the payment started (their account is turned off, they are taken off the matter, or they are walled out), the grant records no new pending or failed payment (`forbidden`, nothing written), and a new pay page submission for them is refused. A completed payment, or a pending one the grant recorded earlier that the module now completes, is money already collected: the core records it once where the module sent it (a trust deposit in the payer's name, even if they are no longer the matter's client), applies it to no invoice or replenishment request, turns on no autopay, marks the initialization `set_aside_at`, and emails and notifies staff on the matter. A grant a staff member started still carries that staff member's current access, and is refused once they are turned off.
+
 ### Background file publication
 
 Email, Zoom, drop-folder, and importer modules publish files after the viewer's context token has expired. `issueFilePublicationGrant` gives them a grant: `files:write` for one matter and the upload sequence through `publishFile` or `bulkFile`. The module bearer, `files:write`, and the firm's configured matter list are enough to get the first grant or renew an expired one. An existing grant can't mint another. The core delivers it to the same module as `file.background_authorized`.
@@ -144,7 +146,7 @@ Codes any route can send:
 | 422 | `batch_rejected` |
 | 429 | `rate_limited` |
 | 500 | `internal` |
-| 503 | `restore_in_progress`, on every call while a restore finishes |
+| 503 | `restore_in_progress`, on every call while a restore finishes; `unavailable`, from the web server in front of the core while the core can't be reached |
 
 Codes from one area:
 
@@ -157,8 +159,9 @@ Codes from one area:
 | Help layouts | 409 `layout_limit` |
 | Modules | 409 `contract_unlinked`, `marketplace_unconfigured`; 422 `unsigned_module`, `tampered_module`, `migration_refused`, `permission_declined`; 502 `ai_unavailable` |
 | Backups | 400 or 422 `validation_failed` when the supervisor turns a backup, destination, upload, or restore request down as invalid; 422 `validation_failed` when the core rejects a restore's source or passphrase, or a destination test fails; 502 `supervisor_unavailable`; 503 `not_configured` with no supervisor; `supervisor_error` with the supervisor's status, or 502 |
+| Carry-over | 422 `carryover_not_ready`, with `items` naming the keys that aren't ready to bring back or leave out; 409 `operation_in_progress` while another backup job runs, and `recovery_required` while a restore is still open; 422 `validation_failed` for a request that names no items and doesn't set `all` |
 
-`Retry-After` comes back on a 429 from public module pages, inbound hooks, and the editor (`5`), and on the 503 during a restore (`5`).
+`Retry-After` comes back on a 429 from public module pages, inbound hooks, and the editor (`5`), on the 503 during a restore (`5`), and on the web server's 503 `unavailable` (`10`). That 503 comes as `application/problem+json` with `code` and `message` for paths under `/api/` and `/mcp`, and as an HTML page for everything else.
 
 No trust write fails for going below zero; see [Below-zero flag](#below-zero-flag).
 
@@ -224,6 +227,12 @@ A quarantined version needs confirmation: `confirm=true` on the query for a vers
 `createBackupUpload` takes an encrypted archive, including one from `downloadBackup`, and returns `upload_token`. `createRestore` needs `passphrase` and either `backup_id` or that token.
 
 Both move the archive in parts too. `downloadBackup` reads one byte range when the request has a `Range` header, such as `bytes=0-8388607`, and answers 206 with `Content-Range`. Every range verifies the complete archive checksum before returning bytes. A range that starts past the end is 416, code `range_not_satisfiable`. `createBackupUpload` takes one part per request when it has `Content-Range: bytes start-end/total`. The first part starts at 0 and answers 201 with `upload_token`. Each later part sends that token as the `upload_token` query parameter and starts at `next_offset`; it answers 200. A later part that starts anywhere else is `conflict`, and nothing is written. The answer has `complete: true` and `checksum` after the last byte. Until then `createRestore` refuses the token. Each download, whole or ranged, writes a `downloaded` row to the audit log; each part of an upload that moves the saved offset writes a `received` row, and an upload writes its `uploaded` row when it's complete.
+
+`createRestore` checks the whole body before it schedules anything, so a bad request never waits. Before a countdown is set, the archive must pass the checks the restore itself applies: it decrypts with the installation's passphrase from end to end, and its manifest names the backup and matches the dump and file checksums. A damaged or foreign upload is 400 on `upload_token`; a stored backup whose file is missing or fails is 400 on `backup_id`. With `warning_minutes` above 0, or left out while the setting `backups.restore_warning_minutes` is above 0, it answers 202 with `status` `scheduled`, `starts_at`, `warning_minutes`, and `reason`, and no `id`; the supervisor's id exists only once the restore starts. `warning_minutes` 0 starts the restore at once and answers 201. While one restore waits, another `createRestore` is 409 `conflict`. `getScheduledRestore` reads the waiting restore with `seconds_left`, and `cancelScheduledRestore` calls it off with 204; both are `not_found` when none waits. The schedule lives in the running core, so a core restart drops a waiting restore and never starts one on its own.
+
+A 502 `restore_outcome_unknown` means the supervisor may already have started the restore. Check restore history. For a keyed request, use the original body and the same `Idempotency-Key` (`idempotency_key` in MCP) to reconcile. For scheduled restores the normal replay period starts after the countdown and the supervisor admission timeout. Unresolved requests retain their supervisor request IDs beyond normal response expiry. Never repeat an unkeyed restore while its outcome is unknown. An interrupted cancellation without a saved confirmation returns 409 on replay. Check the schedule and history before acting again.
+
+`getRestoreNotice` is open to every signed-in role. While the supervisor reconciles an unresolved restore, `recovery_pending` allows staff to keep working. Otherwise it reports `state` `none`, `scheduled`, `running`, `called_off` (for 10 minutes), or `finished` (for 24 hours), with the countdown in `seconds_left` counted by the server. Reading it doesn't count as activity, so polling it doesn't keep a session from timing out.
 
 ## Money
 

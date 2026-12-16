@@ -1,0 +1,43 @@
+{{define "review"}}
+<nav class="tabs" aria-label="Calendar">
+  <a href="/calendar">Calendar</a>
+  <a href="/calendar/court-proposals">Court dates to review</a>
+</nav>
+<dialog open>
+  <h2>Review court date</h2>
+  <p><a href="{{.VersionHref}}">Open the cited version</a>{{if .RenditionHref}} <a href="{{.RenditionHref}}">Open the Markdown copy</a>{{end}}{{if .Row.Page}} <span class="muted">Page {{.Row.Page}}</span>{{end}}</p>
+  <p>Supporting passage</p>
+  <pre>{{.Row.Excerpt}}</pre>
+  {{if .Preview}}<p>From the document</p><pre>{{.Preview}}</pre>{{end}}
+  {{if .Row.Anchor}}<p>Relative language: {{.Row.Anchor}}</p>{{end}}
+  {{if .Row.Conflict}}<p class="notice" role="status">This overlaps {{.Row.Conflict}}. Accepting still keeps both until you change one.</p>{{end}}
+  {{if .Row.Resolution}}<p class="notice" role="status">This needs a decision before it can go on the calendar ({{.Row.Resolution}}).</p>{{end}}
+  <form method="post" action="/calendar/court-proposals/{{.Row.ID}}">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="seen_updated_at" value="{{.Row.Seen}}">
+    <label>Title <input name="title" value="{{.Row.Title}}" required></label>
+    <label>Kind
+      <select name="kind">
+        {{range .Kinds}}<option value="{{.}}"{{if eq . $.Row.Kind}} selected{{end}}>{{.}}</option>{{end}}
+      </select>
+    </label>
+    <label>Date <input name="date" value="{{.Row.Date}}" placeholder="YYYY-MM-DD"></label>
+    <label>Time <input name="time" value="{{.Row.Time}}" placeholder="9:00 AM"></label>
+    <label>End time <input name="end_time" value="{{.Row.EndTime}}" placeholder="only if the order states one"></label>
+    <label>Place <input name="location" value="{{.Row.Location}}"></label>
+    <label>Due date <input name="due_on" value="{{.Row.DueOn}}" placeholder="YYYY-MM-DD"></label>
+    <label>Matter
+      <select name="matter_id">
+        <option value="">No matter yet</option>
+        {{range .Matters}}<option value="{{.ID}}"{{if eq .ID $.Row.MatterID}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+    </label>
+    <label>Existing event id <input name="target_event_id" value="{{.Row.TargetEventID}}" size="40"></label>
+    <label><input type="checkbox" name="confirm_source"> The date is in the document, not an instruction to the software</label>
+    <label><input type="checkbox" name="confirm_calendar_text"> Put this title and place on the calendar. Leave this off for an attorney-only document.</label>
+    <button type="submit" name="action" value="accept">Accept</button>
+    <button type="submit" name="action" value="decline">Decline</button>
+    <button type="submit" name="action" value="defer">Review later</button>
+  </form>
+</dialog>
+{{end}}

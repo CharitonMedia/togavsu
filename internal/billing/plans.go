@@ -191,9 +191,7 @@ installment_count, interval, first_on::text, destination, note, status, processo
 authorization_text, authorized_at, authorized_by_user_id, authorized_kind, authorized_ip, recorded_by,
 cancelled_at, cancelled_by, attention, created_at, updated_at`
 
-type rowScanner interface{ Scan(dest ...any) error }
-
-func scanPlan(r rowScanner) (PaymentPlan, error) {
+func scanPlan(r audit.RowScanner) (PaymentPlan, error) {
 	var p PaymentPlan
 	var authorizedAt, cancelledAt sql.NullTime
 	err := r.Scan(&p.ID, &p.MatterID, &p.PayerContactID, &p.CreatedBy, &p.TotalCents, &p.DownPaymentCents, &p.InstallmentCents,
@@ -275,20 +273,8 @@ func (s *Service) planRows(ctx context.Context, f PlanFilter) ([]PaymentPlan, er
 		q += ` AND status = ANY($3)`
 		args = append(args, f.Status)
 	}
-	rows, err := conn.QueryContext(ctx, q+` ORDER BY id`, args...)
+	out, err := audit.QueryRows(ctx, conn, scanPlan, q+` ORDER BY id`, args...)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []PaymentPlan
-	for rows.Next() {
-		p, err := scanPlan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	for i := range out {

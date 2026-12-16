@@ -346,7 +346,7 @@ func (s *Service) DeleteEvent(ctx context.Context, p domain.Principal, id domain
 		}
 	}
 	var before Event
-	return s.commit(ctx, p,
+	err = s.commit(ctx, p,
 		func(ctx context.Context) error {
 			var err error
 			if before, err = s.d.Store.Event(ctx, id); err != nil {
@@ -365,6 +365,16 @@ func (s *Service) DeleteEvent(ctx context.Context, p domain.Principal, id domain
 		},
 		func(ctx context.Context) error { return s.d.Store.PutEvent(ctx, before) },
 		"calendar_event", prev.ID, prev.MatterID, "calendar_event.deleted", summaryOf(prev), changes)
+	if err != nil {
+		if w != nil {
+			if uerr := w.Undo(context.WithoutCancel(ctx)); uerr != nil {
+				return errors.Join(err, uerr)
+			}
+		}
+		return err
+	}
+	addUndo(ctx, w)
+	return nil
 }
 
 // ListEvents returns visible events overlapping the filter window, by start.
