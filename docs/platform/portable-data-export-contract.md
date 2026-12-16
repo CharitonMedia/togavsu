@@ -4,6 +4,8 @@ PR #222 proposes this contract for the firm export and the normalized records us
 
 ## Archive and record format
 
+Run `go run ./cmd/verify-portable-integrity archive.zip` from the repository to check the ZIP member names, member types, and SHA-256 digests offline. The command requires a digest for every member other than `checksums.sha256`. Archive integrity is one prerequisite for import. Manifest completeness, entity schemas, record relationships, and authorization require additional validation.
+
 | Member | Contents |
 | --- | --- |
 | `manifest.json` | `format`, `format_version`, `export_id`, `application_version`, `created_at`, requested scope and options, snapshot metadata, entity and file counts, entity schema versions, module outcomes, exclusions, warnings and `completeness`. Use `togavsu-portable-data` as the format identifier and `1` as the first published major version. |
