@@ -143,6 +143,19 @@ func TestPostgresEnqueueConflictKeepsTheTransaction(t *testing.T) {
 	if err != nil || kept.Title != "Hearing" || kept.VersionID != "ver-new" {
 		t.Fatalf("rolled back proposal: %v %+v", err, kept)
 	}
+	t.Run("attachment linking with an existing proposal", func(t *testing.T) {
+		svc := &Service{d: Deps{Store: store}}
+		const noticeID, attachmentID domain.ID = "unrelated-notice", "unrelated-attachment"
+		if err := audit.WithTx(ctx, pool, func(ctx context.Context) error {
+			return svc.NoteLinked(ctx, noticeID, attachmentID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		linked, err := store.Linked(ctx, noticeID)
+		if err != nil || len(linked) != 1 || linked[0] != attachmentID {
+			t.Fatalf("committed attachment link: %v %v", linked, err)
+		}
+	})
 	notice := Proposal{
 		ID: "prop-notice", FileID: "file-n", VersionID: version, MatterID: "matter-1",
 		Fingerprint: "setting|2026-03-03||status conference|matter-1", Kind: KindHearing,
