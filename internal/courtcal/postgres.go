@@ -305,13 +305,22 @@ func (p *Postgres) List(ctx context.Context, f ListFilter) ([]Proposal, error) {
 		if err != nil {
 			return nil, err
 		}
-		prop.Sources, err = p.sources(ctx, prop.ID)
+		out = append(out, prop)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	// Source reads may use the same transaction connection as the proposal query.
+	for i := range out {
+		out[i].Sources, err = p.sources(ctx, out[i].ID)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, prop)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func itoa(n int) string {
