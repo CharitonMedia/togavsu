@@ -8,7 +8,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-func (h *Handler) contactsCSV(w http.ResponseWriter, r *http.Request, p domain.Principal, contacts []domain.Contact) {
+func (h *Handler) contactsCSV(w http.ResponseWriter, r *http.Request, p domain.Principal, contacts, allVisible []domain.Contact) {
 	ctx := r.Context()
 	definitions, err := h.Svc.shownFields(ctx, p, RecordContact, "", "")
 	if err != nil {
@@ -20,8 +20,8 @@ func (h *Handler) contactsCSV(w http.ResponseWriter, r *http.Request, p domain.P
 	for _, def := range definitions {
 		columns = append(columns, def.Label+" ["+string(def.DefinitionID)+"]")
 	}
-	visible := make(map[domain.ID]bool, len(contacts))
-	for _, contact := range contacts {
+	visible := make(map[domain.ID]bool, len(allVisible))
+	for _, contact := range allVisible {
 		visible[contact.ID] = true
 	}
 	var csv strings.Builder

@@ -18,6 +18,14 @@ func TestContactsCSVUsesContactVisibilityAndNeutralizesFormulas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	otherLink, err := f.svc.CreateField(ctx, f.admin, FieldDef{RecordType: RecordContact, Label: "Other contact", FieldType: FieldContact})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, FullName: "Other person"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	hidden, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, FullName: "Walled client"})
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +35,7 @@ func TestContactsCSVUsesContactVisibilityAndNeutralizesFormulas(t *testing.T) {
 		Custom: []CustomInput{
 			{DefinitionID: f.employer.ID, Value: "Example Firm"},
 			{DefinitionID: link.ID, Value: string(hidden.ID)},
+			{DefinitionID: otherLink.ID, Value: string(other.ID)},
 		},
 	})
 	if err != nil {
@@ -47,7 +56,7 @@ func TestContactsCSVUsesContactVisibilityAndNeutralizesFormulas(t *testing.T) {
 		t.Fatal("Contacts page is missing the CSV download link")
 	}
 	res := httptest.NewRecorder()
-	req := authReq(http.MethodGet, download, nil, f.staff)
+	req := authReq(http.MethodGet, download+"&q=example", nil, f.staff)
 	testHandler(t, f.svc).Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusOK || res.Header().Get("Content-Disposition") != `attachment; filename="contacts.csv"` {
 		t.Fatalf("download response %d: %s", res.Code, res.Body.String())
@@ -69,6 +78,9 @@ func TestContactsCSVUsesContactVisibilityAndNeutralizesFormulas(t *testing.T) {
 	}
 	if got, ok := cells["Related contact ["+string(link.ID)+"]"]; !ok || got != "" {
 		t.Fatal("export must include the linked contact column with the walled reference omitted")
+	}
+	if got := cells["Other contact ["+string(otherLink.ID)+"]"]; got != string(other.ID) {
+		t.Fatalf("exported visible contact outside the filter = %q", got)
 	}
 	if !auditHas(f.db.Audits(), "contact_export", "download") {
 		t.Fatal("missing export audit entry")

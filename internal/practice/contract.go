@@ -123,7 +123,7 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request) {
 		out = append(out, doc)
 	}
 	if exportCSV {
-		h.contactsCSV(w, r, p, csvContacts)
+		h.contactsCSV(w, r, p, csvContacts, rows)
 		return
 	}
 	writeJSON(w, http.StatusOK, listEnvelope(out, len(out), ""))
