@@ -107,7 +107,9 @@ esac
 # and its purpose check says yes to some certificates that lack the extension. This
 # walks the DER structure to the extensions list and accepts only a Basic Constraints
 # extension (2.5.29.19) whose value is CA true, with or without a path length.
-openssl x509 -in "$file" -outform DER | od -An -v -tx1 | tr -d ' \n' | awk '
+openssl x509 -in "$file" -outform DER -out "$work/root.der" 2>/dev/null \
+  || fail "That certificate can't be read, so it can't be Togavsu's root: $subject. Nothing was trusted."
+parts=$(od -An -v -tx1 <"$work/root.der" | tr -d ' \n' | awk '
   function hx(s,  i, n) { n = 0; for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return n }
   # Reads the element at character p of h: sets T (tag), C (start of content), L (content
   # length in bytes) and N (start of the next element). Returns 0 if it does not fit.
@@ -125,6 +127,7 @@ openssl x509 -in "$file" -outform DER | od -An -v -tx1 | tr -d ' \n' | awk '
   { h = h $0 }
   END {
     if (!tlv(1) || T != "30" || N != length(h) + 1) exit 1
+    tbs = C
     if (!tlv(C) || T != "30") exit 1
     end = N; p = C
     if (!tlv(p)) exit 1
@@ -156,16 +159,33 @@ openssl x509 -in "$file" -outform DER | od -An -v -tx1 | tr -d ' \n' | awk '
       }
       p = next_field
     }
-    exit !(found == 1 && ca == 1)
-  }' \
+    if (!(found == 1 && ca == 1)) exit 1
+    # After the signed part come the signature algorithm and the signature itself,
+    # and nothing else. Print where the signed part and the signature sit, in bytes.
+    if (!tlv(end) || T != "30") exit 1
+    if (!tlv(N) || T != "03" || N != length(h) + 1 || L < 2 || substr(h, C, 2) != "00") exit 1
+    print (tbs - 1) / 2, (end - tbs) / 2, (C + 1) / 2, L - 1
+  }') \
   || fail "That certificate is not a certificate authority, so it can't be Togavsu's root: $subject. Nothing was trusted."
-# The certificate itself is the only authority openssl may use here: an empty folder
-# in place of the system's own, so it can't chain to another trusted authority with
-# the same name and pass on that one's signature.
-# -verify_depth 0 allows a chain of this one certificate only, whatever other
-# authorities this computer's openssl knows about.
-mkdir "$work/none"
-openssl verify -verify_depth 0 -check_ss_sig -CAfile "$file" -CApath "$work/none" "$file" >/dev/null 2>&1 \
+# Check the signature against the certificate's own key directly: cut out the signed
+# part and the signature, and ask openssl whether that key made that signature. This
+# builds no chain, so no other authority this computer knows about, whatever its name,
+# can stand in for the certificate's own key.
+read -r tbs_at tbs_len sig_at sig_len <<EOF
+$parts
+EOF
+tail -c "+$((tbs_at + 1))" "$work/root.der" | head -c "$tbs_len" >"$work/signed.der"
+tail -c "+$((sig_at + 1))" "$work/root.der" | head -c "$sig_len" >"$work/signature.bin"
+self_signed=no
+if openssl x509 -in "$file" -noout -pubkey >"$work/key.pem" 2>/dev/null; then
+  for digest in sha256 sha384 sha512; do
+    if openssl dgst "-$digest" -verify "$work/key.pem" -signature "$work/signature.bin" "$work/signed.der" >/dev/null 2>&1; then
+      self_signed=yes
+      break
+    fi
+  done
+fi
+[ "$self_signed" = yes ] \
   || fail "That certificate's own signature doesn't check out, so it can't be Togavsu's root: $subject. Nothing was trusted."
 fingerprint=$(openssl x509 -in "$file" -noout -fingerprint -sha256 | sed 's/^.*=//')
 thumbprint=$(openssl x509 -in "$file" -noout -fingerprint -sha1 | sed -e 's/^.*=//' -e 's/://g')
