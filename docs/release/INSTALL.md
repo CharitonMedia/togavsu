@@ -31,13 +31,17 @@ A public domain gets a real certificate on its own once its DNS points at this c
    ```
 
    A source build takes about ten minutes the first time.
-6. Do this step on every install; the script asks the running Togavsu which certificate it uses. On a public certificate it says so, trusts nothing, and you go on to step 7. On `localhost`, an IP address, a private name, or any address in internal mode (Certificates, below), trust the local certificate on this computer so the browser doesn't show Not secure. In PowerShell opened as administrator, in the same folder:
+6. Do this step on every install. On `localhost`, an IP address, a private name, or any address in internal mode (Certificates, below), trust the local certificate on this computer so the browser doesn't show Not secure. On a public certificate there is nothing to trust, and you go on to step 7.
+
+   On Linux, run `sh deploy/trust/trust-local-certificate.sh` the way you ran `docker compose up`: without `sudo` if you started Togavsu without it. The script asks the running Togavsu which certificate it uses; on a public certificate it says so and trusts nothing. It asks Docker as you, so it reaches the same Togavsu, and uses `sudo` only to add the certificate, which can ask for your password. It prints the certificate's SHA-256 fingerprint and SHA-1 thumbprint; keep both for staff computers.
+
+   On Windows, the script doesn't ask Togavsu itself. Follow Copying the certificate out, under Certificates below. If its first command prints `public`, go on to step 7. Otherwise keep the fingerprint and the thumbprint it has you read, then, in PowerShell opened as administrator, in the same folder, run this with the SHA-256 fingerprint in place of `AB:CD:...`:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1
+   powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1 -Address localhost -Fingerprint AB:CD:...
    ```
 
-   On Linux, run `sh deploy/trust/trust-local-certificate.sh` the way you ran `docker compose up`: without `sudo` if you started Togavsu without it. It asks Docker as you, so it reaches the same Togavsu, and uses `sudo` only to add the certificate, which can ask for your password. Either one prints the certificate's SHA-256 fingerprint and SHA-1 thumbprint; keep both for staff computers. Then close and reopen the browser. Certificates, below, covers staff computers.
+   Then close and reopen the browser. Certificates, below, covers staff computers.
 7. Open the setup link. The setup code is already in it.
 
 The first start writes the database passwords, the supervisor's token, and the field encryption key into Docker volumes. A one-time `migrate` step then sets up the database and locks the trust ledger and the audit log. From then on the app can add entries to either one but can't change or delete them. The core refuses to start on a database whose ledgers aren't locked. It never gets the database administrator's password; only the `migrate` step and the supervisor can read that (the `adminsecrets` volume).
@@ -89,7 +93,7 @@ Firefox on Windows and Mac uses the computer's list when Settings > Privacy & Se
 
 ### Copying the certificate out
 
-By hand, below, and an older install need the certificate as a file. On the computer that runs Togavsu, in the Togavsu folder, copy it out in two steps. The first prints the mode Togavsu uses and, only when that is `internal`, sets the root aside inside the running Caddy:
+By hand, below, an older install, and a Windows computer that runs Togavsu (install step 6) need the certificate as a file. On the computer that runs Togavsu, in the Togavsu folder, copy it out in two steps. The first prints the mode Togavsu uses and, only when that is `internal`, sets the root aside inside the running Caddy:
 
 ```sh
 docker compose exec -T caddy sh -c 'rm -f /tmp/togavsu-local-root.crt && . /etc/caddy/tls-mode.sh && echo $TOGAVSU_TLS && test $TOGAVSU_TLS = internal && cp /data/caddy/pki/authorities/local/root.crt /tmp/togavsu-local-root.crt'

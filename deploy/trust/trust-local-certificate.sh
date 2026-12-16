@@ -10,7 +10,7 @@
 #   sudo itself only to add the certificate, which can ask for your password:
 #     sh deploy/trust/trust-local-certificate.sh
 #   On a staff computer, as root, with the address staff type and the SHA-256
-#   fingerprint the first run printed:
+#   fingerprint that run printed:
 #     sudo sh trust-local-certificate.sh desk AB:CD:...
 #
 # A staff computer downloads the certificate over plain HTTP, which anyone on the
