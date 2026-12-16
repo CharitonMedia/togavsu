@@ -102,16 +102,70 @@ esac
 [ "$subject" = "$issuer" ] || fail "That is not a root certificate: $subject"
 # The name alone proves nothing: it must be marked as a certificate authority and
 # carry a signature made with its own key.
-# Ask openssl whether it would accept this as an authority for server certificates.
-# With -noout it prints only its own verdict lines, never text from the certificate,
-# so words such as CA:TRUE placed in a name or a comment can't pass for the answer.
-openssl x509 -in "$file" -noout -purpose 2>/dev/null | grep -q -x 'SSL server CA : Yes' \
+# Read the Basic Constraints extension from the certificate's own bytes. openssl's
+# printed text can't be relied on for this: it can carry words from a name or a comment,
+# and its purpose check says yes to some certificates that lack the extension. This
+# walks the DER structure to the extensions list and accepts only a Basic Constraints
+# extension (2.5.29.19) whose value is CA true, with or without a path length.
+openssl x509 -in "$file" -outform DER | od -An -v -tx1 | tr -d ' \n' | awk '
+  function hx(s,  i, n) { n = 0; for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return n }
+  # Reads the element at character p of h: sets T (tag), C (start of content), L (content
+  # length in bytes) and N (start of the next element). Returns 0 if it does not fit.
+  function tlv(p,  b, k) {
+    if (p + 3 > length(h)) return 0
+    T = substr(h, p, 2); b = hx(substr(h, p + 2, 2)); C = p + 4
+    if (b >= 128) {
+      k = b - 128
+      if (k < 1 || k > 3 || C + 2 * k - 1 > length(h)) return 0
+      b = hx(substr(h, C, 2 * k)); C += 2 * k
+    }
+    L = b; N = C + 2 * L
+    return N - 1 <= length(h)
+  }
+  { h = h $0 }
+  END {
+    if (!tlv(1) || T != "30" || N != length(h) + 1) exit 1
+    if (!tlv(C) || T != "30") exit 1
+    end = N; p = C
+    if (!tlv(p)) exit 1
+    if (T == "a0") p = N
+    n = split("02 30 30 30 30 30", want, " ")
+    for (i = 1; i <= n; i++) { if (!tlv(p) || T != want[i]) exit 1; p = N }
+    found = 0; ca = 0
+    while (p < end) {
+      if (!tlv(p)) exit 1
+      next_field = N
+      if (T == "a3") {
+        if (!tlv(C) || T != "30") exit 1
+        list_end = N; q = C
+        while (q < list_end) {
+          if (!tlv(q) || T != "30") exit 1
+          next_ext = N
+          if (!tlv(C) || T != "06") exit 1
+          oid = substr(h, C, 2 * L); r = N
+          if (!tlv(r)) exit 1
+          if (T == "01") { r = N; if (!tlv(r)) exit 1 }
+          if (T != "04") exit 1
+          if (oid == "551d13") {
+            found++
+            v = substr(h, C, 2 * L)
+            if (v == "30030101ff" || v ~ /^30060101ff0201[0-9a-f][0-9a-f]$/) ca = 1
+          }
+          q = next_ext
+        }
+      }
+      p = next_field
+    }
+    exit !(found == 1 && ca == 1)
+  }' \
   || fail "That certificate is not a certificate authority, so it can't be Togavsu's root: $subject. Nothing was trusted."
 # The certificate itself is the only authority openssl may use here: an empty folder
 # in place of the system's own, so it can't chain to another trusted authority with
 # the same name and pass on that one's signature.
+# -verify_depth 0 allows a chain of this one certificate only, whatever other
+# authorities this computer's openssl knows about.
 mkdir "$work/none"
-openssl verify -check_ss_sig -CAfile "$file" -CApath "$work/none" "$file" >/dev/null 2>&1 \
+openssl verify -verify_depth 0 -check_ss_sig -CAfile "$file" -CApath "$work/none" "$file" >/dev/null 2>&1 \
   || fail "That certificate's own signature doesn't check out, so it can't be Togavsu's root: $subject. Nothing was trusted."
 fingerprint=$(openssl x509 -in "$file" -noout -fingerprint -sha256 | sed 's/^.*=//')
 thumbprint=$(openssl x509 -in "$file" -noout -fingerprint -sha1 | sed -e 's/^.*=//' -e 's/://g')

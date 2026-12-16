@@ -127,11 +127,45 @@ try {
     if (([regex]::Matches($text, '-----BEGIN')).Count -ne 1 -or $pem.Count -ne 1) {
         Stop-WithMessage $notOne
     }
+    $notCert = 'What came back is not a certificate. Togavsu may be using a public certificate, which needs no trust step. Nothing was trusted.'
     try {
         $der = [Convert]::FromBase64String(($pem[0].Groups[1].Value -replace '\s', ''))
+    } catch {
+        Stop-WithMessage $notCert
+    }
+    # Before Windows loads anything: the bytes must have the outline of one certificate,
+    # a sequence that fills the whole block and starts with another sequence. A PKCS#12
+    # file starts with a number and a PKCS#7 collection with an identifier, and loading
+    # those could import keys or pick a certificate out of a bundle.
+    $outline = $false
+    if ($der.Length -ge 4 -and $der[0] -eq 0x30) {
+        $at = 2
+        $len = [int]$der[1]
+        if ($len -ge 0x80) {
+            $count = $len - 0x80
+            $len = 0
+            if ($count -ge 1 -and $count -le 3 -and $der.Length -gt (2 + $count)) {
+                for ($i = 0; $i -lt $count; $i++) { $len = $len * 256 + $der[2 + $i] }
+                $at = 2 + $count
+            } else {
+                $at = -1
+            }
+        }
+        $outline = ($at -gt 0 -and ($at + $len) -eq $der.Length -and $der[$at] -eq 0x30)
+    }
+    if (-not $outline) {
+        Stop-WithMessage $notOne
+    }
+    $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($der)) -replace '-', ':'
+    # On a staff computer the download is checked against the fingerprint before
+    # Windows parses it at all.
+    if ($Address -ne '' -and $Fingerprint -ne '' -and ($Fingerprint -replace '[:\s]', '').ToUpperInvariant() -ne ($sha -replace ':', '')) {
+        Stop-WithMessage ('The certificate from ' + $host_ + ' has fingerprint ' + $sha + ', not the one you gave. Nothing was trusted. Check the address and the fingerprint.')
+    }
+    try {
         $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2(,$der)
     } catch {
-        Stop-WithMessage 'What came back is not a certificate. Togavsu may be using a public certificate, which needs no trust step.'
+        Stop-WithMessage $notCert
     }
     # The constructor also reads collections such as PKCS#7 and picks one certificate
     # out of them. Only a lone certificate comes back as exactly the bytes it was given.
@@ -156,7 +190,6 @@ try {
     if ($chain.ChainElements.Count -ne 1 -or $problems.Count -gt 0) {
         Stop-WithMessage ("That certificate's own signature doesn't check out, so it can't be Togavsu's root: " + $cert.Subject + '. Nothing was trusted.')
     }
-    $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($cert.RawData)) -replace '-', ':'
     if ($Address -ne '') {
         if ($Fingerprint -eq '') {
             Write-Host ('Downloaded: ' + $cert.Subject + ', SHA-256 fingerprint ' + $sha)
