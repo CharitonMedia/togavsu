@@ -45,24 +45,12 @@ func TestVerifyIntegrity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var buffer bytes.Buffer
 			archive := zip.NewWriter(&buffer)
-			writeMember := func(name, value string, mode fs.FileMode) {
-				t.Helper()
-				header := &zip.FileHeader{Name: name, Method: zip.Deflate}
-				header.SetMode(mode | 0o600)
-				writer, err := archive.CreateHeader(header)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := io.WriteString(writer, value); err != nil {
-					t.Fatal(err)
-				}
-			}
-			writeMember("manifest.json", manifest, 0)
-			writeMember("README.txt", readme, 0)
+			writeArchiveMember(t, archive, manifestPath, manifest, 0)
+			writeArchiveMember(t, archive, "README.txt", readme, 0)
 			if tc.path != "" {
-				writeMember(tc.path, tc.body, tc.mode)
+				writeArchiveMember(t, archive, tc.path, tc.body, tc.mode)
 			}
-			writeMember(checksumPath, baseline+tc.digests, 0)
+			writeArchiveMember(t, archive, checksumPath, baseline+tc.digests, 0)
 			if err := archive.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -76,6 +64,19 @@ func TestVerifyIntegrity(t *testing.T) {
 				t.Fatalf("got %v, want error containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func writeArchiveMember(t *testing.T, archive *zip.Writer, name, value string, mode fs.FileMode) {
+	t.Helper()
+	header := &zip.FileHeader{Name: name, Method: zip.Deflate}
+	header.SetMode(mode | 0o600)
+	writer, err := archive.CreateHeader(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(writer, value); err != nil {
+		t.Fatal(err)
 	}
 }
 

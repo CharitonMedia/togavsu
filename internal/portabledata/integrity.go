@@ -14,7 +14,10 @@ import (
 	"strings"
 )
 
-const checksumPath = "checksums.sha256"
+const (
+	checksumPath = "checksums.sha256"
+	manifestPath = "manifest.json"
+)
 
 var archivePath = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 
@@ -22,6 +25,10 @@ var archivePath = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 // checksums without extracting files. It verifies integrity, not authenticity,
 // manifest semantics, record coverage, or authorization.
 func VerifyIntegrity(ctx context.Context, input io.ReaderAt, size int64) error {
+	return verifyIntegrity(ctx, input, size, nil)
+}
+
+func verifyIntegrity(ctx context.Context, input io.ReaderAt, size int64, manifest io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -39,7 +46,7 @@ func VerifyIntegrity(ctx context.Context, input io.ReaderAt, size int64) error {
 		}
 		members[member.Name] = member
 	}
-	for _, required := range []string{"manifest.json", "README.txt", checksumPath} {
+	for _, required := range []string{manifestPath, "README.txt", checksumPath} {
 		if members[required] == nil {
 			return fmt.Errorf("missing archive member %q", required)
 		}
@@ -65,11 +72,19 @@ func VerifyIntegrity(ctx context.Context, input io.ReaderAt, size int64) error {
 		if member == nil {
 			return fmt.Errorf("checksum for unknown or repeated member %q", name)
 		}
-		actual, err := memberChecksum(ctx, member)
+		hashWriter := sha256.New()
+		var output io.Writer = hashWriter
+		if name == manifestPath && manifest != nil {
+			if member.UncompressedSize64 > maxManifestBytes {
+				return fmt.Errorf("manifest exceeds %d bytes", maxManifestBytes)
+			}
+			output = io.MultiWriter(hashWriter, manifest)
+		}
+		err = copyMember(ctx, member, output)
 		if err != nil {
 			return fmt.Errorf("read archive member %q: %w", name, err)
 		}
-		if actual != hash {
+		if hex.EncodeToString(hashWriter.Sum(nil)) != hash {
 			return fmt.Errorf("checksum mismatch for %q", name)
 		}
 		delete(members, name)
@@ -95,17 +110,14 @@ func validArchivePath(name string) bool {
 	return true
 }
 
-func memberChecksum(ctx context.Context, member *zip.File) (string, error) {
+func copyMember(ctx context.Context, member *zip.File, output io.Writer) error {
 	input, err := member.Open()
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer input.Close()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, cancelableReader{ctx, input}); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	_, err = io.Copy(output, cancelableReader{ctx, input})
+	return err
 }
 
 type cancelableReader struct {
