@@ -24,6 +24,7 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	exportCSV := q.Get("format") == "csv"
 	custom := customQuery(r)
 	kind := q.Get("kind")
 	tag := q.Get("tag")
@@ -33,6 +34,10 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request) {
 	phoneExact := strings.TrimSpace(q.Get("phone"))
 	serviceCall := (p.Source == domain.SourceService || p.Source == domain.SourceModule) && p.ModuleID != "" && p.UserID.IsZero()
 	if serviceCall {
+		if exportCSV {
+			writeErr(w, domain.Forbidden("contact CSV export requires a signed-in user"))
+			return
+		}
 		hasEmail, hasPhone := emailExact != "", phoneExact != ""
 		if hasEmail == hasPhone {
 			writeErr(w, &domain.APIError{Code: "scope_denied", Message: "listContacts for a service call requires exactly one of email or phone"})
@@ -49,7 +54,19 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out []map[string]any
+	var csvContacts []domain.Contact
+	var keepArchived func(bool) bool
+	if exportCSV && q.Has("archived") {
+		keepArchived, err = archivedFilter(r)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	for _, row := range rows {
+		if keepArchived != nil && !keepArchived(row.Archived) {
+			continue
+		}
 		if kind != "" && row.Kind != kind {
 			continue
 		}
@@ -94,12 +111,20 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
+		if exportCSV {
+			csvContacts = append(csvContacts, row)
+			continue
+		}
 		doc, err := h.contactDocument(r.Context(), p, row)
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
 		out = append(out, doc)
+	}
+	if exportCSV {
+		h.contactsCSV(w, r, p, csvContacts, rows)
+		return
 	}
 	writeJSON(w, http.StatusOK, listEnvelope(out, len(out), ""))
 }

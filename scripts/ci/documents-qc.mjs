@@ -8,7 +8,9 @@
 // env:   CHROME (browser binary), PUPPETEER_CORE (the puppeteer-core package folder)
 import { createRequire } from "node:module";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 const [planPath, outDir] = process.argv.slice(2);
 const plan = JSON.parse(fs.readFileSync(planPath, "utf8"));
@@ -24,7 +26,10 @@ const browser = await puppeteer.launch({
 const results = [];
 try {
   for (const step of plan.pages) {
-    const context = await browser.createBrowserContext();
+    const csvDir = step.name === "18-contacts-csv" ? fs.mkdtempSync(path.join(os.tmpdir(), "contacts-csv-")) : null;
+    const context = await browser.createBrowserContext(csvDir ? {
+      downloadBehavior: { policy: "allow", downloadPath: csvDir },
+    } : {});
     const page = await context.newPage();
     const rec = { name: step.name, role: step.role, url: step.path, console: [], failed: [] };
     page.on("console", (m) => { if (m.type() === "error") rec.console.push(m.text()); });
@@ -41,6 +46,21 @@ try {
     rec.title = await page.title();
     if (step.wait) await new Promise((r) => setTimeout(r, step.wait));
     await page.screenshot({ path: path.join(outDir, step.name + ".png"), fullPage: true });
+    if (csvDir) {
+      try {
+        await page.click('a[href="/api/v1/contacts?format=csv"]');
+        const file = path.join(csvDir, "contacts.csv");
+        const deadline = Date.now() + 10000;
+        while (!fs.existsSync(file) && Date.now() < deadline) await delay(50);
+        const csv = fs.readFileSync(file, "utf8");
+        if (!csv.startsWith("id,kind,full_name,") || !csv.includes("Visible CSV Fixture") || csv.includes("Walled CSV Fixture")) {
+          throw new Error("Contacts CSV is missing the visible fixture or includes the walled fixture");
+        }
+        rec.download = "contacts.csv";
+      } finally {
+        fs.rmSync(csvDir, { recursive: true, force: true });
+      }
+    }
     results.push(rec);
     await context.close();
   }
