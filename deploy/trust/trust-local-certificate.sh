@@ -133,7 +133,12 @@ parts=$(od -An -v -tx1 <"$work/root.der" | tr -d ' \n' | awk '
     if (!tlv(p)) exit 1
     if (T == "a0") p = N
     n = split("02 30 30 30 30 30", want, " ")
-    for (i = 1; i <= n; i++) { if (!tlv(p) || T != want[i]) exit 1; p = N }
+    for (i = 1; i <= n; i++) {
+      if (!tlv(p) || T != want[i]) exit 1
+      # The second field names the signature algorithm, inside the signed part.
+      if (i == 2) inner = substr(h, p, N - p)
+      p = N
+    }
     found = 0; ca = 0
     while (p < end) {
       if (!tlv(p)) exit 1
@@ -167,29 +172,40 @@ parts=$(od -An -v -tx1 <"$work/root.der" | tr -d ' \n' | awk '
     }
     if (!(found == 1 && ca == 1)) exit 1
     # After the signed part come the signature algorithm and the signature itself,
-    # and nothing else. Print where the signed part and the signature sit, in bytes.
+    # and nothing else. The algorithm must be named the same way inside the signed
+    # part and outside it, and be one this script knows the digest for.
     if (!tlv(end) || T != "30") exit 1
-    if (!tlv(N) || T != "03" || N != length(h) + 1 || L < 2 || substr(h, C, 2) != "00") exit 1
-    print (tbs - 1) / 2, (end - tbs) / 2, (C + 1) / 2, L - 1
-  }') \
-  || fail "That certificate is not a certificate authority, so it can't be Togavsu's root: $subject. Nothing was trusted."
+    after = N
+    if (substr(h, end, N - end) != inner) exit 2
+    if (!tlv(C) || T != "06") exit 2
+    oid = substr(h, C, 2 * L); digest = ""
+    if (oid == "2a8648ce3d040302" || oid == "2a864886f70d01010b") digest = "sha256"
+    if (oid == "2a8648ce3d040303" || oid == "2a864886f70d01010c") digest = "sha384"
+    if (oid == "2a8648ce3d040304" || oid == "2a864886f70d01010d") digest = "sha512"
+    if (digest == "") exit 2
+    if (!tlv(after) || T != "03" || N != length(h) + 1 || L < 2 || substr(h, C, 2) != "00") exit 2
+    # Print where the signed part and the signature sit, in bytes, and the digest.
+    print (tbs - 1) / 2, (end - tbs) / 2, (C + 1) / 2, L - 1, digest
+  }') && checked=0 || checked=$?
+case $checked in
+  0) ;;
+  2) fail "That certificate's signature isn't one this script can check (ECDSA or RSA with SHA-256, SHA-384 or SHA-512, named the same inside and out), so it can't be Togavsu's root: $subject. Nothing was trusted." ;;
+  *) fail "That certificate is not a certificate authority, so it can't be Togavsu's root: $subject. Nothing was trusted." ;;
+esac
 # Check the signature against the certificate's own key directly: cut out the signed
 # part and the signature, and ask openssl whether that key made that signature. This
 # builds no chain, so no other authority this computer knows about, whatever its name,
-# can stand in for the certificate's own key.
-read -r tbs_at tbs_len sig_at sig_len <<EOF
+# can stand in for the certificate's own key. The digest is the one the certificate
+# names, and no other is tried.
+read -r tbs_at tbs_len sig_at sig_len digest <<EOF
 $parts
 EOF
 tail -c "+$((tbs_at + 1))" "$work/root.der" | head -c "$tbs_len" >"$work/signed.der"
 tail -c "+$((sig_at + 1))" "$work/root.der" | head -c "$sig_len" >"$work/signature.bin"
 self_signed=no
-if openssl x509 -in "$file" -noout -pubkey >"$work/key.pem" 2>/dev/null; then
-  for digest in sha256 sha384 sha512; do
-    if openssl dgst "-$digest" -verify "$work/key.pem" -signature "$work/signature.bin" "$work/signed.der" >/dev/null 2>&1; then
-      self_signed=yes
-      break
-    fi
-  done
+if openssl x509 -in "$file" -noout -pubkey >"$work/key.pem" 2>/dev/null \
+  && openssl dgst "-$digest" -verify "$work/key.pem" -signature "$work/signature.bin" "$work/signed.der" >/dev/null 2>&1; then
+  self_signed=yes
 fi
 [ "$self_signed" = yes ] \
   || fail "That certificate's own signature doesn't check out, so it can't be Togavsu's root: $subject. Nothing was trusted."
@@ -212,10 +228,18 @@ fi
 trust_linux() {
   dest=$1/$name
   shift
+  # An earlier run may have put this same certificate there already. Then a failed
+  # rebuild must not send anyone off to delete a file that was working before.
+  was_there=no
+  if [ -e "$dest" ]; then was_there=yes; fi
   as_root install -m 0644 "$file" "$dest" \
     || fail "Could not save the certificate as $dest. This run changed nothing."
-  as_root "$@" >/dev/null \
-    || fail "The certificate is in place as $dest, but rebuilding this computer's certificate list failed ($*), so it may or may not be trusted yet. Fix the error above, then run this again. To undo instead, delete that file and run $* as root."
+  if ! as_root "$@" >/dev/null; then
+    if [ "$was_there" = yes ]; then
+      fail "The certificate was already in place as $dest before this run, and still is, but rebuilding this computer's certificate list failed ($*). Whether it is trusted is the same as before this run. Fix the error above, then run this again."
+    fi
+    fail "The certificate is in place as $dest, but rebuilding this computer's certificate list failed ($*), so it may or may not be trusted yet. Fix the error above, then run this again. To undo instead, delete that file and run $* as root."
+  fi
 }
 if [ "$(uname -s)" = Darwin ]; then
   # -d: the admin trust settings, for every user on this Mac.
