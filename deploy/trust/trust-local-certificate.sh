@@ -107,7 +107,11 @@ esac
 # so words such as CA:TRUE placed in a name or a comment can't pass for the answer.
 openssl x509 -in "$file" -noout -purpose 2>/dev/null | grep -q -x 'SSL server CA : Yes' \
   || fail "That certificate is not a certificate authority, so it can't be Togavsu's root: $subject. Nothing was trusted."
-openssl verify -check_ss_sig -CAfile "$file" "$file" >/dev/null 2>&1 \
+# The certificate itself is the only authority openssl may use here: an empty folder
+# in place of the system's own, so it can't chain to another trusted authority with
+# the same name and pass on that one's signature.
+mkdir "$work/none"
+openssl verify -check_ss_sig -CAfile "$file" -CApath "$work/none" "$file" >/dev/null 2>&1 \
   || fail "That certificate's own signature doesn't check out, so it can't be Togavsu's root: $subject. Nothing was trusted."
 fingerprint=$(openssl x509 -in "$file" -noout -fingerprint -sha256 | sed 's/^.*=//')
 thumbprint=$(openssl x509 -in "$file" -noout -fingerprint -sha1 | sed -e 's/^.*=//' -e 's/://g')
