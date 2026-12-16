@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -41,8 +42,12 @@ func TestContactsCSVUsesContactVisibilityAndNeutralizesFormulas(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	const download = "/api/v1/contacts?format=csv"
+	if page := getHTML(t, f.svc, f.staff, "/practice/contacts"); !strings.Contains(page, `href="`+download+`"`) {
+		t.Fatal("Contacts page is missing the CSV download link")
+	}
 	res := httptest.NewRecorder()
-	req := authReq(http.MethodGet, "/practice/contacts?format=csv", nil, f.staff)
+	req := authReq(http.MethodGet, download, nil, f.staff)
 	testHandler(t, f.svc).Routes().ServeHTTP(res, req)
 	if res.Code != http.StatusOK || res.Header().Get("Content-Disposition") != `attachment; filename="contacts.csv"` {
 		t.Fatalf("download response %d: %s", res.Code, res.Body.String())
