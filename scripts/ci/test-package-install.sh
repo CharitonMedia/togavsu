@@ -22,6 +22,13 @@ printf 'module key\n' > deploy/release/module-key.pub
 printf 'not for firms\n' > deploy/controller/run.py
 git add deploy
 commit 'Install fixture'
+git tag v1.0.0-alpha.0
+mkdir deploy/trust
+printf 'Write-Host trust\n' > deploy/trust/trust-local-certificate.ps1
+printf '#!/bin/sh\necho trust\n' > deploy/trust/trust-local-certificate.sh
+chmod 755 deploy/trust/trust-local-certificate.sh
+git add deploy
+commit 'Trust scripts'
 git tag v1.0.0-alpha.1
 revision=$(git rev-parse HEAD)
 cat > "$work/compose.yaml" <<'YAML'
@@ -49,16 +56,30 @@ import zipfile
 with zipfile.ZipFile(sys.argv[1]) as archive:
     names = {entry.filename for entry in archive.infolist()}
     assert names == {'togavsu/compose.yaml', 'togavsu/deploy/bootstrap/boot.sh', 'togavsu/deploy/caddy/Caddyfile',
-                     'togavsu/deploy/release/cosign.pub', 'togavsu/deploy/release/module-key.pub'}, names
+                     'togavsu/deploy/release/cosign.pub', 'togavsu/deploy/release/module-key.pub',
+                     'togavsu/deploy/trust/trust-local-certificate.ps1',
+                     'togavsu/deploy/trust/trust-local-certificate.sh'}, names
     assert archive.read('togavsu/deploy/caddy/Caddyfile') == b':80\n'
     assert archive.read('togavsu/compose.yaml') == open(sys.argv[2], 'rb').read()
     assert (archive.getinfo('togavsu/deploy/bootstrap/boot.sh').external_attr >> 16) & 0o777 == 0o755
+    assert (archive.getinfo('togavsu/deploy/trust/trust-local-certificate.sh').external_attr >> 16) & 0o777 == 0o755
     assert (archive.getinfo('togavsu/deploy/caddy/Caddyfile').external_attr >> 16) & 0o777 == 0o644
     assert archive.testzip() is None
 PY
 done
 cmp -s "$work/install-v1.0.0-alpha.1.zip" "$work/install-$revision.zip" || fail 'same tree gave different bytes'
-echo "PASS package-install: tag and commit zips hold compose.yaml, its mounted deploy files and the release keys, from the tag only"
+# A tag from before the trust scripts still packages, so its published zip still verifies.
+sh "$script" v1.0.0-alpha.0 "$work/compose.yaml" "$work/install-old.zip" > /dev/null
+python3 - "$work/install-old.zip" <<'PY'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    names = {entry.filename for entry in archive.infolist()}
+assert not any('/trust/' in n for n in names), names
+assert 'togavsu/deploy/release/module-key.pub' in names, names
+PY
+echo "PASS package-install: tag and commit zips hold compose.yaml, its mounted deploy files, the release keys and the trust scripts, from the tag only; older tags package without them"
 
 refuse() { # expected message, ref, compose
   if sh "$script" "$2" "$3" "$work/refused.zip" > "$work/refusal.log" 2>&1; then fail "accepted: $1"; fi
@@ -110,7 +131,8 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     names = {entry.filename for entry in archive.infolist()}
 missing = mounts - names
 assert not missing, missing
-assert {'togavsu/compose.yaml', 'togavsu/deploy/release/cosign.pub', 'togavsu/deploy/release/module-key.pub'} <= names
+assert {'togavsu/compose.yaml', 'togavsu/deploy/release/cosign.pub', 'togavsu/deploy/release/module-key.pub',
+        'togavsu/deploy/trust/trust-local-certificate.ps1', 'togavsu/deploy/trust/trust-local-certificate.sh'} <= names
 assert not any('/controller/' in n or n.endswith('Dockerfile') for n in names), names
 PY
-echo "PASS package-install: this repository's release compose has every mounted deploy file in the zip"
+echo "PASS package-install: this repository's release compose has every mounted deploy file and both trust scripts in the zip"

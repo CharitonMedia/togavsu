@@ -11,9 +11,28 @@ Every staff screen has the sidebar on the left and the header across the top. Cl
 5. You land on Home, which shows the admin role's default widgets. Click a widget's title to open the full page behind it.
 6. Open Administrative > Firm profile. Check the firm name and time zone you typed at setup. Fill in the short name that shows at the top of the sidebar, plus the address and phone.
 7. Add each attorney, staff member, and accountant on Administrative > Users and roles. Each one needs a starting password of 12 characters or more. Two-factor is optional for them unless you require it for their role.
-8. Enter the SMTP settings on Administrative > Notifications and mail. Until you do, Togavsu can't email trust flags, reminders, invoices, or problem reports.
-9. Set the layout each role starts with on Administrative > Home screen.
-10. Go through the rest of the tabs under Administrative, from Firm profile down to System. Change what you need on a tab, then click **Save changes** at the bottom. A change takes effect on the next request, with no restart.
+8. If Togavsu runs on a private name such as desk, an IP address, or localhost, or is set to use its own certificate, have each computer staff use trust its local certificate, or the browser keeps showing Not secure. [Trust the local certificate](/help/topics/trust-local-certificate) has the steps.
+9. Enter the SMTP settings on Administrative > Notifications and mail. Until you do, Togavsu can't email trust flags, reminders, invoices, or problem reports.
+10. Set the layout each role starts with on Administrative > Home screen.
+11. Go through the rest of the tabs under Administrative, from Firm profile down to System. Change what you need on a tab, then click **Save changes** at the bottom. A change takes effect on the next request, with no restart.
+
+## Trust the local certificate {#trust-local-certificate}
+<!-- where: Every staff computer > browser address bar | keywords: not secure, certificate, https warning, local certificate, private name, trusted root, caddy local authority, fingerprint -->
+When Togavsu runs on a public domain it gets a public certificate, and browsers trust it with no help. On a private name such as desk, an IP address, or localhost, Togavsu issues its certificate itself, and each computer has to trust it once. It does the same on a public domain when the admin set it to use its own certificate (`TOGAVSU_TLS=internal` in the install's .env file, or set in the shell that starts Togavsu). Until it does, the browser shows Not secure.
+
+The certificate lasts ten years. Trust it again only if Togavsu is reinstalled with new data.
+
+### With the script
+
+The install folder has a script for Windows and one for Mac and Linux in deploy\trust. A staff computer downloads the certificate over plain HTTP, so the script trusts it only when it is exactly one certificate and its fingerprint matches the one read on the computer that runs Togavsu.
+
+1. On the computer that runs Togavsu, get the certificate's SHA-256 fingerprint. On Linux, run `sh deploy/trust/trust-local-certificate.sh` in the Togavsu folder, the way Togavsu was started: without sudo if it was started without it. The script asks for sudo itself when it adds the certificate. Copy the SHA-256 fingerprint and the SHA-1 thumbprint it prints. On Windows, the admin follows step 6 of the install guide, which gives the same two values.
+2. Copy the script to each staff computer. On Windows, open PowerShell as administrator and run `powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address desk -Fingerprint <SHA-256 fingerprint>`, with the address staff type in place of desk. On a Mac or Linux, open Terminal and run `sudo sh trust-local-certificate.sh desk <SHA-256 fingerprint>`. On a Mac, macOS can ask for an administrator password in a window; allow it. If the fingerprint doesn't match, nothing changes.
+3. Close and reopen the browser.
+
+Firefox on Windows and Mac uses the computer's list when Settings > Privacy & Security > Certificates > **Allow Firefox to automatically trust third-party root certificates you install** is ticked; tick it if Firefox still warns. Firefox on Linux, and sometimes Chrome on Linux, keep a list of their own. Ask the admin: Certificates in the install guide has the steps for adding the certificate by hand.
+
+The nightly update replaces only the core, so an older install can show this topic before its own files have the script. If the Togavsu folder has no deploy\trust folder, the admin brings the install files up to date with the steps under Certificates in the install guide.
 
 ## Getting started as an attorney {#tutorial-attorney}
 <!-- tutorial: attorney | where: Help & Training > Getting started > Attorney | path: /help/topics/tutorial-attorney | keywords: first day, approve invoices, trust withdrawals, conflicts -->
