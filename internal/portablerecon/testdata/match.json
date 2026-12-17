@@ -1,0 +1,80 @@
+{
+  "import_at": "2026-03-15T18:04:00Z",
+  "limit": 16,
+  "cancelled": false,
+  "completeness": "complete",
+  "effects": [
+    {
+      "source_system": "synthetic-source",
+      "dataset": "trust-fixture",
+      "source_id": "tr-deposit-1",
+      "kind": "deposit",
+      "amount_minor": "150000",
+      "currency": "USD",
+      "account_id": "acct-trust-1",
+      "client_id": "client-1",
+      "matter_id": "matter-1",
+      "effective_on": "2026-01-05"
+    },
+    {
+      "source_system": "synthetic-source",
+      "dataset": "trust-fixture",
+      "source_id": "tr-withdraw-1",
+      "kind": "withdrawal",
+      "amount_minor": "-25000",
+      "currency": "USD",
+      "account_id": "acct-trust-1",
+      "client_id": "client-1",
+      "matter_id": "matter-1",
+      "effective_on": "2026-01-20"
+    }
+  ],
+  "billing": [
+    {
+      "source_system": "synthetic-source",
+      "dataset": "billing-fixture",
+      "source_id": "bill-pay-1",
+      "kind": "payment",
+      "amount_minor": "150000",
+      "currency": "USD",
+      "account_id": "acct-trust-1",
+      "client_id": "client-1",
+      "matter_id": "matter-1",
+      "effective_on": "2026-01-05"
+    }
+  ],
+  "links": [
+    {
+      "trust_source_id": "tr-deposit-1",
+      "billing_source_id": "bill-pay-1",
+      "proof": "verified"
+    }
+  ],
+  "statements": [
+    {
+      "source_id": "stmt-1",
+      "currency": "USD",
+      "account_id": "acct-trust-1",
+      "client_id": "client-1",
+      "matter_id": "matter-1",
+      "period_start": "2026-01-01",
+      "period_end": "2026-01-31",
+      "statement_on": "2026-01-31",
+      "balance_minor": "125000",
+      "opening_minor": "0"
+    }
+  ],
+  "controls": [
+    {
+      "source_id": "ctrl-move-1",
+      "currency": "USD",
+      "account_id": "acct-trust-1",
+      "client_id": "client-1",
+      "matter_id": "matter-1",
+      "period_start": "2026-01-01",
+      "period_end": "2026-01-31",
+      "kind": "movement",
+      "amount_minor": "125000"
+    }
+  ]
+}
