@@ -304,6 +304,76 @@ func (r *cancelReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+func TestWideMalformedMemberAndSeveralValidMembers(t *testing.T) {
+	previousRetained, previousDecoded := maxRetained, maxDecoded
+	t.Cleanup(func() {
+		maxRetained = previousRetained
+		maxDecoded = previousDecoded
+	})
+	maxRetained = 4
+	var wide strings.Builder
+	for column := 0; column < 30; column++ {
+		if column > 0 {
+			wide.WriteByte(',')
+		}
+		wide.WriteString("X")
+	}
+	wide.WriteString("\nonly\n")
+	result, err := ReadContactsExport(context.Background(), strings.NewReader(wide.String()))
+	if !errors.Is(err, errRetainedLimit) {
+		t.Fatalf("got %v, want retained limit", err)
+	}
+	if len(result.Contacts) != 0 || len(result.Unresolved) != 0 || len(result.Findings) != 0 {
+		t.Fatal("wide member returned a partial result")
+	}
+	if strings.Contains(err.Error(), "only") || strings.Contains(err.Error(), "X") {
+		t.Fatal("wide member error echoed input")
+	}
+	maxRetained = 3
+	var malformed strings.Builder
+	malformed.WriteString("MyCase ID\n")
+	for row := 0; row < 8; row++ {
+		malformed.WriteString("a,b\n")
+	}
+	result, err = ReadContactsExport(context.Background(), strings.NewReader(malformed.String()))
+	if !errors.Is(err, errRetainedLimit) {
+		t.Fatalf("got %v, want retained limit", err)
+	}
+	if len(result.Findings) != 0 || len(result.Contacts) != 0 {
+		t.Fatal("malformed member returned a partial result")
+	}
+
+	maxRetained = previousRetained
+	people := readTestdata(t, "people.csv")
+	companies := readTestdata(t, "companies.csv")
+	maxDecoded = int64(len(people))
+	one, err := ReadContactsExport(context.Background(), strings.NewReader(people))
+	if err != nil || len(one.Contacts) != 1 {
+		t.Fatalf("first member: %v %+v", err, one.Contacts)
+	}
+	archive := zipMembers(t, map[string]string{"people.csv": people, "companies.csv": companies})
+	result, err = ReadBackup(context.Background(), archive, int64(archive.Len()))
+	if !errors.Is(err, errDecodedLimit) {
+		t.Fatalf("got %v, want decoded limit", err)
+	}
+	if len(result.Contacts) != 0 || len(result.Companies) != 0 || len(result.Findings) != 0 {
+		t.Fatal("decoded limit returned a partial result")
+	}
+	if strings.Contains(err.Error(), "Unverified Shop") || strings.Contains(err.Error(), "Example Workshop") {
+		t.Fatal("decoded limit echoed input")
+	}
+
+	maxDecoded = previousDecoded
+	archive = zipMembers(t, map[string]string{"people.csv": people, "companies.csv": companies})
+	result, err = ReadBackup(context.Background(), archive, int64(archive.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Contacts) != 1 || len(result.Companies) != 1 {
+		t.Fatalf("contacts %d companies %d", len(result.Contacts), len(result.Companies))
+	}
+}
+
 func TestReadLimitsAndCancellation(t *testing.T) {
 	previousBytes, previousRows := maxMemberBytes, maxRows
 	t.Cleanup(func() {

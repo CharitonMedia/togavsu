@@ -71,8 +71,11 @@ var (
 	maxRows              = 100 * 1000
 	maxMembers           = 1 << 7
 	// maxRetained bounds mapped rows, unresolved cells, and diagnostics
-	// together. A per-member cap does not.
-	maxRetained = 1 << 20
+	// together. A per-member cap does not. maxDecoded bounds the bytes
+	// decoded across every member.
+	maxRetained       = 1 << 20
+	maxDecoded  int64 = 64 << 20
+	one               = len([1]struct{}{})
 )
 
 var (
@@ -80,6 +83,7 @@ var (
 	errTooManyRows    = errors.New("mycase export member exceeds row limit")
 	errUnreadable     = errors.New("mycase backup member unreadable")
 	errRetainedLimit  = errors.New("mycase export exceeds retained result limit")
+	errDecodedLimit   = errors.New("mycase export exceeds decoded input limit")
 )
 
 // Finding is one diagnostic. Kind is a reason code. Area is a known area
@@ -261,6 +265,7 @@ func ReadBackup(ctx context.Context, input io.ReaderAt, size int64) (Result, err
 		return Result{}, err
 	}
 	result := newResult()
+	var decoded int64
 	present := make(map[string]bool)
 	for index := range files {
 		if err := ctx.Err(); err != nil {
@@ -286,7 +291,7 @@ func ReadBackup(ctx context.Context, input io.ReaderAt, size int64) (Result, err
 		if err != nil {
 			return Result{}, errUnreadable
 		}
-		rows, unresolved, findings, readErr := readArea(ctx, spec, body)
+		readErr := readArea(ctx, &result, spec, body, &decoded)
 		closeErr := body.Close()
 		if readErr != nil {
 			return Result{}, readErr
@@ -294,8 +299,14 @@ func ReadBackup(ctx context.Context, input io.ReaderAt, size int64) (Result, err
 		if closeErr != nil {
 			return Result{}, errUnreadable
 		}
-		if err := appendArea(ctx, &result, spec, rows, unresolved, findings); err != nil {
-			return Result{}, err
+		if spec.kind == kindDocument || spec.kind == kindLedger {
+			kind := kindBytesAbsent
+			if spec.kind == kindLedger {
+				kind = kindLedgerUnposted
+			}
+			if err := addFinding(ctx, &result, Finding{Kind: kind, Area: spec.area}); err != nil {
+				return Result{}, err
+			}
 		}
 	}
 	var trailing []Finding
@@ -348,12 +359,9 @@ func readSingleCSV(ctx context.Context, input io.Reader, spec memberSpec) (Resul
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	rows, unresolved, findings, err := readArea(ctx, spec, input)
-	if err != nil {
-		return Result{}, err
-	}
 	result := newResult()
-	if err := appendArea(ctx, &result, spec, rows, unresolved, findings); err != nil {
+	var decoded int64
+	if err := readArea(ctx, &result, spec, input, &decoded); err != nil {
 		return Result{}, err
 	}
 	if err := addFindings(ctx, &result, []Finding{{Kind: kindScopeUnknown}, {Kind: kindWritesNone}}); err != nil {
@@ -367,43 +375,125 @@ func newResult() Result {
 	return Result{Completeness: completenessPartial}
 }
 
-type areaRows struct {
-	contacts  []Contact
-	companies []Company
-	matters   []Matter
-}
-
-func appendArea(ctx context.Context, result *Result, spec memberSpec, rows areaRows, unresolved []Unresolved, findings []Finding) error {
-	extra := len(rows.contacts) + len(rows.companies) + len(rows.matters) + len(unresolved) + len(findings)
-	if spec.kind == kindDocument || spec.kind == kindLedger {
-		extra++
-	}
-	if err := reserve(ctx, result, extra); err != nil {
+func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Reader, decoded *int64) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	result.Contacts = append(result.Contacts, rows.contacts...)
-	result.Companies = append(result.Companies, rows.companies...)
-	result.Matters = append(result.Matters, rows.matters...)
-	result.Unresolved = append(result.Unresolved, unresolved...)
-	result.Findings = append(result.Findings, findings...)
-	if spec.kind == kindDocument {
-		result.Findings = append(result.Findings, Finding{Kind: kindBytesAbsent, Area: spec.area})
+	limited := &byteCap{r: input, max: maxMemberBytes, decoded: decoded, decodedMax: maxDecoded}
+	buffered := bufio.NewReader(limited)
+	prefix, err := buffered.Peek(len(utf8BOM))
+	if errors.Is(err, errDecodedLimit) || errors.Is(err, errMemberTooLarge) {
+		return err
 	}
-	if spec.kind == kindLedger {
-		result.Findings = append(result.Findings, Finding{Kind: kindLedgerUnposted, Area: spec.area})
+	if err != nil && !errors.Is(err, io.EOF) {
+		return errUnreadable
+	}
+	if bytes.Equal(prefix, []byte(utf8BOM)) {
+		if _, err := buffered.Discard(len(utf8BOM)); err != nil && !errors.Is(err, io.EOF) {
+			if errors.Is(err, errDecodedLimit) || errors.Is(err, errMemberTooLarge) {
+				return err
+			}
+			return errUnreadable
+		}
+	}
+	reader := csv.NewReader(buffered)
+	reader.ReuseRecord = false
+	reader.FieldsPerRecord = -1
+	header, err := reader.Read()
+	if errors.Is(err, errDecodedLimit) || errors.Is(err, errMemberTooLarge) {
+		return err
+	}
+	if errors.Is(err, io.EOF) {
+		return addFinding(ctx, result, Finding{Kind: kindNoHeader, Area: spec.area})
+	}
+	if err != nil {
+		return addFinding(ctx, result, Finding{Kind: kindMalformed, Area: spec.area})
+	}
+	columns, err := planColumns(ctx, result, spec, header)
+	if err != nil {
+		return err
+	}
+	reader.FieldsPerRecord = len(header)
+	contactFrom := len(result.Contacts)
+	companyFrom := len(result.Companies)
+	matterFrom := len(result.Matters)
+	var rowNumber int
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		raw, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if errors.Is(err, errDecodedLimit) || errors.Is(err, errMemberTooLarge) {
+			return err
+		}
+		rowNumber++
+		if rowNumber > maxRows {
+			return fmt.Errorf("%w", errTooManyRows)
+		}
+		if err != nil {
+			kind := kindRowWidth
+			if !errors.Is(err, csv.ErrFieldCount) {
+				kind = kindParseStopped
+			}
+			if err := addFinding(ctx, result, Finding{Kind: kind, Area: spec.area, Row: rowNumber}); err != nil {
+				return err
+			}
+			if kind == kindParseStopped {
+				break
+			}
+			continue
+		}
+		if err := applyRow(ctx, result, spec, rowNumber, columns, raw); err != nil {
+			return err
+		}
+	}
+	return finishIDs(ctx, result, spec.kind, contactFrom, companyFrom, matterFrom)
+}
+
+func finishIDs(ctx context.Context, result *Result, kind areaKind, contactFrom, companyFrom, matterFrom int) error {
+	switch kind {
+	case kindPeople:
+		rows, findings := uniqueContacts(result.Contacts[contactFrom:])
+		result.Contacts = append(result.Contacts[:contactFrom], rows...)
+		return addFindings(ctx, result, findings)
+	case kindCompany:
+		rows, findings := uniqueCompanies(result.Companies[companyFrom:])
+		result.Companies = append(result.Companies[:companyFrom], rows...)
+		return addFindings(ctx, result, findings)
+	case kindCase:
+		rows, findings := uniqueMatters(result.Matters[matterFrom:])
+		result.Matters = append(result.Matters[:matterFrom], rows...)
+		return addFindings(ctx, result, findings)
+	default:
+		return nil
+	}
+}
+
+func addFinding(ctx context.Context, result *Result, finding Finding) error {
+	if err := reserve(ctx, result, one); err != nil {
+		return err
+	}
+	result.Findings = append(result.Findings, finding)
+	return nil
+}
+
+func addFindings(ctx context.Context, result *Result, findings []Finding) error {
+	for _, finding := range findings {
+		if err := addFinding(ctx, result, finding); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func addFinding(ctx context.Context, result *Result, finding Finding) error {
-	return addFindings(ctx, result, []Finding{finding})
-}
-
-func addFindings(ctx context.Context, result *Result, findings []Finding) error {
-	if err := reserve(ctx, result, len(findings)); err != nil {
+func addUnresolved(ctx context.Context, result *Result, item Unresolved) error {
+	if err := reserve(ctx, result, one); err != nil {
 		return err
 	}
-	result.Findings = append(result.Findings, findings...)
+	result.Unresolved = append(result.Unresolved, item)
 	return nil
 }
 
@@ -481,117 +571,7 @@ func fieldsFor(kind areaKind) map[string]headerField {
 	}
 }
 
-func readArea(ctx context.Context, spec memberSpec, input io.Reader) (areaRows, []Unresolved, []Finding, error) {
-	if err := ctx.Err(); err != nil {
-		return areaRows{}, nil, nil, err
-	}
-	header, rawRows, findings, err := readTable(ctx, spec.area, input)
-	if err != nil {
-		return areaRows{}, nil, nil, err
-	}
-	if header == nil {
-		return areaRows{}, nil, findings, nil
-	}
-	columns, headerFindings := planColumns(spec, header)
-	findings = append(findings, headerFindings...)
-	var unresolved []Unresolved
-	var contacts []Contact
-	var companies []Company
-	var matters []Matter
-	for _, raw := range rawRows {
-		record := holdRecord(spec.area, raw.row, columns, raw.cells, &findings)
-		unresolved = append(unresolved, record.unresolved...)
-		if record.contact != nil {
-			contacts = append(contacts, *record.contact)
-		}
-		if record.company != nil {
-			companies = append(companies, *record.company)
-		}
-		if record.matter != nil {
-			matters = append(matters, *record.matter)
-		}
-	}
-	contacts, contactFindings := uniqueContacts(contacts)
-	companies, companyFindings := uniqueCompanies(companies)
-	matters, matterFindings := uniqueMatters(matters)
-	findings = append(findings, contactFindings...)
-	findings = append(findings, companyFindings...)
-	findings = append(findings, matterFindings...)
-	return areaRows{contacts: contacts, companies: companies, matters: matters}, unresolved, findings, nil
-}
-
-type rawRow struct {
-	row   int
-	cells []string
-}
-
-type tableRecord struct {
-	unresolved []Unresolved
-	contact    *Contact
-	company    *Company
-	matter     *Matter
-}
-
-func readTable(ctx context.Context, area string, input io.Reader) ([]string, []rawRow, []Finding, error) {
-	buffered := bufio.NewReader(input)
-	prefix, err := buffered.Peek(len(utf8BOM))
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, nil, nil, errUnreadable
-	}
-	if bytes.Equal(prefix, []byte(utf8BOM)) {
-		if _, err := buffered.Discard(len(utf8BOM)); err != nil {
-			return nil, nil, nil, errUnreadable
-		}
-	}
-	reader := csv.NewReader(&byteCap{r: buffered, max: maxMemberBytes})
-	reader.ReuseRecord = false
-	reader.FieldsPerRecord = -1
-	header, err := reader.Read()
-	if errors.Is(err, io.EOF) {
-		return nil, nil, []Finding{{Kind: kindNoHeader, Area: area}}, nil
-	}
-	if errors.Is(err, errMemberTooLarge) {
-		return nil, nil, nil, err
-	}
-	if err != nil {
-		return nil, nil, []Finding{{Kind: kindMalformed, Area: area}}, nil
-	}
-	reader.FieldsPerRecord = len(header)
-	var records []rawRow
-	var findings []Finding
-	var rowNumber int
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, nil, err
-		}
-		raw, err := reader.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if errors.Is(err, errMemberTooLarge) {
-			return nil, nil, nil, err
-		}
-		rowNumber++
-		if rowNumber > maxRows {
-			return nil, nil, nil, fmt.Errorf("%w", errTooManyRows)
-		}
-		if err != nil {
-			kind := kindRowWidth
-			if !errors.Is(err, csv.ErrFieldCount) {
-				kind = kindParseStopped
-			}
-			findings = append(findings, Finding{Kind: kind, Area: area, Row: rowNumber})
-			if kind == kindParseStopped {
-				break
-			}
-			continue
-		}
-		records = append(records, rawRow{row: rowNumber, cells: raw})
-	}
-	return header, records, findings, nil
-}
-
-func planColumns(spec memberSpec, header []string) ([]plannedColumn, []Finding) {
+func planColumns(ctx context.Context, result *Result, spec memberSpec, header []string) ([]plannedColumn, error) {
 	known := fieldsFor(spec.kind)
 	seen := make(map[string]struct{}, len(header))
 	repeated := make(map[string]bool)
@@ -606,7 +586,6 @@ func planColumns(spec memberSpec, header []string) ([]plannedColumn, []Finding) 
 		seen[column] = struct{}{}
 	}
 	columns := make([]plannedColumn, len(header))
-	var findings []Finding
 	sawID := false
 	for i, column := range header {
 		columns[i].column = i + 1
@@ -615,7 +594,9 @@ func planColumns(spec memberSpec, header []string) ([]plannedColumn, []Finding) 
 			if column != "" {
 				columns[i].reason = kindHeaderNotUTF8
 			}
-			findings = append(findings, Finding{Kind: columns[i].reason, Area: spec.area, Column: columns[i].column})
+			if err := addFinding(ctx, result, Finding{Kind: columns[i].reason, Area: spec.area, Column: columns[i].column}); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		field, ok := known[column]
@@ -631,7 +612,6 @@ func planColumns(spec memberSpec, header []string) ([]plannedColumn, []Finding) 
 			columns[i].reason = kindUnresolvedCol
 		case ok && field.mode == modeMap:
 			columns[i].mapped = true
-			columns[i].reason = ""
 			if field.field == fieldSourceID {
 				sawID = true
 			}
@@ -639,17 +619,20 @@ func planColumns(spec memberSpec, header []string) ([]plannedColumn, []Finding) 
 			columns[i].reason = kindUnsupportedCol
 		}
 		if columns[i].reason != "" {
-			findings = append(findings, Finding{Kind: columns[i].reason, Area: spec.area, Column: columns[i].column})
+			if err := addFinding(ctx, result, Finding{Kind: columns[i].reason, Area: spec.area, Column: columns[i].column}); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if known != nil && !sawID {
-		findings = append(findings, Finding{Kind: kindIDColumnMissing, Area: spec.area})
+		if err := addFinding(ctx, result, Finding{Kind: kindIDColumnMissing, Area: spec.area}); err != nil {
+			return nil, err
+		}
 	}
-	return columns, findings
+	return columns, nil
 }
 
-func holdRecord(area string, row int, columns []plannedColumn, raw []string, findings *[]Finding) tableRecord {
-	record := tableRecord{}
+func applyRow(ctx context.Context, result *Result, spec memberSpec, row int, columns []plannedColumn, raw []string) error {
 	var contact Contact
 	var company Company
 	var matter Matter
@@ -657,14 +640,18 @@ func holdRecord(area string, row int, columns []plannedColumn, raw []string, fin
 	for i, value := range raw {
 		column := columns[i]
 		if !utf8.ValidString(value) {
-			*findings = append(*findings, Finding{Kind: kindCellNotUTF8, Area: area, Row: row, Column: column.column})
+			if err := addFinding(ctx, result, Finding{Kind: kindCellNotUTF8, Area: spec.area, Row: row, Column: column.column}); err != nil {
+				return err
+			}
 			continue
 		}
 		if formulaLike(value) {
-			*findings = append(*findings, Finding{Kind: kindFormulaPrefix, Area: area, Row: row, Column: column.column})
+			if err := addFinding(ctx, result, Finding{Kind: kindFormulaPrefix, Area: spec.area, Row: row, Column: column.column}); err != nil {
+				return err
+			}
 		}
 		if column.mapped {
-			switch area {
+			switch spec.area {
 			case areaContacts:
 				assignContact(&contact, column.field.field, value)
 				sawContact = true
@@ -683,23 +670,32 @@ func holdRecord(area string, row int, columns []plannedColumn, raw []string, fin
 		if reason == "" {
 			reason = kindUnsupportedCol
 		}
-		record.unresolved = append(record.unresolved, Unresolved{
-			Area: area, Row: row, Column: column.column, Reason: reason,
-		})
+		if err := addUnresolved(ctx, result, Unresolved{Area: spec.area, Row: row, Column: column.column, Reason: reason}); err != nil {
+			return err
+		}
 	}
 	if sawContact {
 		contact.Row = row
-		record.contact = &contact
+		if err := reserve(ctx, result, one); err != nil {
+			return err
+		}
+		result.Contacts = append(result.Contacts, contact)
 	}
 	if sawCompany {
 		company.Row = row
-		record.company = &company
+		if err := reserve(ctx, result, one); err != nil {
+			return err
+		}
+		result.Companies = append(result.Companies, company)
 	}
 	if sawMatter {
 		matter.Row = row
-		record.matter = &matter
+		if err := reserve(ctx, result, one); err != nil {
+			return err
+		}
+		result.Matters = append(result.Matters, matter)
 	}
-	return record
+	return nil
 }
 
 func assignContact(contact *Contact, field, value string) {
@@ -843,9 +839,11 @@ func formulaLike(value string) bool {
 }
 
 type byteCap struct {
-	r   io.Reader
-	n   int64
-	max int64
+	r          io.Reader
+	n          int64
+	max        int64
+	decoded    *int64
+	decodedMax int64
 }
 
 func (b *byteCap) Read(p []byte) (int, error) {
@@ -853,6 +851,12 @@ func (b *byteCap) Read(p []byte) (int, error) {
 	b.n += int64(n)
 	if b.n > b.max {
 		return n, errMemberTooLarge
+	}
+	if b.decoded != nil {
+		*b.decoded += int64(n)
+		if *b.decoded > b.decodedMax {
+			return n, errDecodedLimit
+		}
 	}
 	return n, err
 }
