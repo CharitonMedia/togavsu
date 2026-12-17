@@ -381,23 +381,39 @@ func (p *parsedArchive) addProjection(lim limits, n int) error {
 func settle(open, held map[string]*decoded) error {
 	guard := len(open) + len(held) + 1
 	for i := 0; i < guard; i++ {
-		moved := false
-		for key, row := range open {
-			code, message := blockReason(row, open, held)
-			if code == "" {
-				continue
-			}
-			row.holdCode = code
-			row.holdMessage = message
-			held[key] = row
-			delete(open, key)
-			moved = true
-		}
-		if !moved {
+		// Dependencies settle before financial checks so a missing parent
+		// always wins over a currency mismatch on the same record.
+		movedDeps := holdSorted(open, held, dependencyReason)
+		movedMoney := holdSorted(open, held, financialReason)
+		if !movedDeps && !movedMoney {
 			return nil
 		}
 	}
 	return errors.New("dependency resolution did not settle")
+}
+
+func holdSorted(open, held map[string]*decoded, reason func(*decoded, map[string]*decoded, map[string]*decoded) string) bool {
+	moved := false
+	for _, row := range sortedDecoded(open) {
+		code := reason(row, open, held)
+		if code == "" {
+			continue
+		}
+		row.holdCode = code
+		held[recordKey(row.entity, row.sourceID)] = row
+		delete(open, recordKey(row.entity, row.sourceID))
+		moved = true
+	}
+	return moved
+}
+
+func dependencyReason(row *decoded, open, _ map[string]*decoded) string {
+	for _, dep := range row.deps {
+		if _, ok := open[recordKey(dep.entity, dep.id)]; !ok {
+			return "missing_dependency"
+		}
+	}
+	return ""
 }
 
 func finishOpen(open map[string]*decoded) {
@@ -415,30 +431,29 @@ func finishOpen(open map[string]*decoded) {
 	}
 }
 
-func blockReason(row *decoded, open, held map[string]*decoded) (string, string) {
-	for _, dep := range row.deps {
-		if _, ok := open[recordKey(dep.entity, dep.id)]; !ok {
-			return "missing_dependency", "missing " + dep.entity + " " + dep.id
-		}
-	}
+func financialReason(row *decoded, open, held map[string]*decoded) string {
 	switch row.entity {
-	case "invoice_lines":
+	case "invoice_lines", "payment_allocations":
 		if invoice := open[recordKey("invoices", row.invoiceID)]; invoice != nil && invoice.currency != row.currency {
-			return "reconciliation_mismatch", "currency does not match the invoice"
+			return "reconciliation_mismatch"
 		}
 	case "trust_ledger":
 		if account := open[recordKey("trust_accounts", row.accountID)]; account != nil && account.currency != row.currency {
-			return "reconciliation_mismatch", "currency does not match the trust account"
+			return "reconciliation_mismatch"
 		}
 	case "payments":
-		return paymentReason(row, open, held)
+		code, _ := paymentReason(row, open, held)
+		return code
 	}
-	return "", ""
+	return ""
 }
 
 func paymentReason(row *decoded, open, held map[string]*decoded) (string, string) {
 	if spansMatters(row, open, held) {
 		return "unsupported_posting", "payment allocations span more than one matter"
+	}
+	if allocationCurrencyMismatch(row, open) {
+		return "reconciliation_mismatch", "allocation currency does not match the invoice"
 	}
 	if row.partial {
 		return "", ""
@@ -477,6 +492,20 @@ func paymentReason(row *decoded, open, held map[string]*decoded) (string, string
 		return "reconciliation_mismatch", "allocations do not equal the payment amount"
 	}
 	return "", ""
+}
+
+func allocationCurrencyMismatch(payment *decoded, open map[string]*decoded) bool {
+	for _, alloc := range open {
+		if alloc.entity != "payment_allocations" || alloc.paymentID != payment.sourceID {
+			continue
+		}
+		invoice := open[recordKey("invoices", alloc.invoiceID)]
+		if invoice == nil || invoice.currency == alloc.currency && (payment.currency == "" || payment.currency == invoice.currency) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func spansMatters(row *decoded, open, held map[string]*decoded) bool {

@@ -555,6 +555,39 @@ func TestPackageDoesNotImportDomainServices(t *testing.T) {
 	}
 }
 
+func TestStageAllocationCurrencyMatchesInvoice(t *testing.T) {
+	raw := buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":             jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"invoices":            jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"EUR"}`),
+		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"10000","currency":"USD"}}`),
+		"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"10000","currency":"USD"}}`),
+	}})
+	store := NewStore()
+	preview := mustStage(t, store, raw)
+	payment := findRecord(t, preview, "payments", "payment-1")
+	if !preview.ReviewBlocked || payment.Reconciliation == "matched" || payment.Disposition != "held" || !hasFinding(preview, "reconciliation_mismatch", "payments", "payment-1") {
+		t.Fatalf("payment %+v findings %#v", payment, preview.Findings)
+	}
+	if jobProjection(store, "payments", "payment-1") != nil {
+		t.Fatal("cross-currency payment was stored")
+	}
+}
+
+func TestStageHoldReasonIsStable(t *testing.T) {
+	raw := buildArchive(t, archiveOptions{streams: map[string]string{
+		"invoices":      jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-missing"},"number":"1001","issued_on":"2024-03-01","currency":"USD"}`),
+		"invoice_lines": jsonl(`{"id":"line-1","invoice":{"entity":"invoices","id":"invoice-1"},"description":"Fees","amount":{"minor_units":"100","currency":"EUR"}}`),
+	}})
+	for i := 0; i < 25; i++ {
+		preview := mustStage(t, NewStore(), raw)
+		line := findRecord(t, preview, "invoice_lines", "line-1")
+		if line.Disposition != "held" || !hasFinding(preview, "missing_dependency", "invoice_lines", "line-1") || hasFinding(preview, "reconciliation_mismatch", "invoice_lines", "line-1") {
+			t.Fatalf("run %d line %+v findings %#v", i, line, preview.Findings)
+		}
+	}
+}
+
 func TestStageCurrencyMismatch(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
 		"contacts":      jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
