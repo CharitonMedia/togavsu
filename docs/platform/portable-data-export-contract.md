@@ -10,6 +10,8 @@ Add `-manifest-header` to validate the manifest header and print the declared co
 
 Add `-core-records` to include the header check and verify the structure of each `data/<entity>.jsonl` stream present in the archive. Each line must be a UTF-8 JSON object with unique top-level keys and a nonempty string `id` that occurs once in that stream. The offline check supports lines up to 1 MiB and up to 262,144 IDs and 16 MiB of decoded ID text per stream. Schema conformance, declared counts, and relationships require additional checks.
 
+Add `-core-inventory` to also reconcile core record counts. The manifest's `entities` array contains objects with a unique `name` and a nonnegative integer `count`. Each entry names a stream at `data/<name>.jsonl` and its count must match the number of records in that stream. A zero count requires an empty stream. Every core JSONL stream needs an entry, and an empty array declares no core streams.
+
 | Member | Contents |
 | --- | --- |
 | `manifest.json` | `format`, `format_version`, `export_id`, `application_version`, `created_at`, requested scope and options, snapshot metadata, entity and file counts, entity schema versions, module outcomes, exclusions, warnings and `completeness`. Use `togavsu-portable-data` as the format identifier and `1` as the first published major version. |
