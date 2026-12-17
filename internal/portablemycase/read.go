@@ -17,114 +17,229 @@ import (
 
 const (
 	completenessPartial = "partial"
+	utf8BOM             = "\uFEFF"
 
-	kindMalformed   = "malformed"
-	kindMissing     = "missing"
-	kindUnsupported = "unsupported"
+	areaContacts        = "contacts"
+	areaMatters         = "matters"
+	areaCompanies       = "companies"
+	areaDocuments       = "documents"
+	areaAccountActivity = "account_activity"
+	areaTrustActivity   = "trust_activity"
+
+	kindMalformed       = "malformed"
+	kindMissing         = "missing"
+	kindUnsupported     = "unsupported"
+	kindNoHeader        = "no_header"
+	kindHeaderBlank     = "header_blank"
+	kindHeaderNotUTF8   = "header_not_utf8"
+	kindHeaderAmbiguous = "header_ambiguous"
+	kindHeaderRepeated  = "header_repeated"
+	kindIDColumnMissing = "id_column_missing"
+	kindIDMissing       = "id_missing"
+	kindIDRepeated      = "id_repeated"
+	kindUnsupportedCol  = "column_unsupported"
+	kindUnresolvedCol   = "column_unresolved"
+	kindRelationship    = "relationship_unresolved"
+	kindCellNotUTF8     = "cell_not_utf8"
+	kindRowWidth        = "row_width"
+	kindParseStopped    = "parse_stopped"
+	kindFormulaPrefix   = "formula_prefix"
+	kindMemberUnknown   = "member_unrecognized"
+	kindMemberNotCSV    = "member_not_csv"
+	kindAreaAbsent      = "area_absent"
+	kindBytesAbsent     = "bytes_absent"
+	kindLedgerUnposted  = "ledger_not_posted"
+	kindScopeUnknown    = "scope_unknown"
+	kindBackupExcludes  = "backup_excludes_bytes"
+	kindWritesNone      = "writes_none"
+
+	fieldSourceID   = "source_id"
+	fieldGivenName  = "given_name"
+	fieldMiddleName = "middle_name"
+	fieldFamilyName = "family_name"
+	fieldWorkPhone  = "work_phone"
+	fieldHomePhone  = "home_phone"
+	fieldMobile     = "mobile_phone"
+	fieldArchived   = "archived"
+	fieldName       = "name"
 )
 
-// Limits bound a single read. Crossing one fails the read instead of
-// returning a shortened export.
+// Safety ceilings for one read. The shifts and the product are fixed
+// calculations, not firm settings.
 var (
 	maxMemberBytes int64 = 32 << 20
-	maxRows              = 100000
-	maxMembers           = 128
+	maxRows              = 100 * 1000
+	maxMembers           = 1 << 7
 )
 
 var (
 	errMemberTooLarge = errors.New("mycase export member exceeds size limit")
 	errTooManyRows    = errors.New("mycase export member exceeds row limit")
+	errUnreadable     = errors.New("mycase backup member unreadable")
 )
 
-// Finding reports one malformed, missing, or unsupported export fact.
+// Finding is one diagnostic. Kind is a reason code. Area is a known area
+// code. Row and Column are positions. The raw header, member name, and cell
+// value are not included.
 type Finding struct {
 	Kind   string `json:"kind"`
-	Member string `json:"member,omitempty"`
+	Area   string `json:"area,omitempty"`
 	Row    int    `json:"row,omitempty"`
-	Field  string `json:"field,omitempty"`
-	Detail string `json:"detail"`
+	Column int    `json:"column,omitempty"`
 }
 
-// Cell is one source value kept under the header MyCase wrote.
-type Cell struct {
-	Header string `json:"header"`
+// Unresolved is a cell this slice does not map. Value is retained data, not a
+// diagnostic.
+type Unresolved struct {
+	Area   string `json:"area"`
+	Row    int    `json:"row"`
+	Column int    `json:"column"`
+	Reason string `json:"reason"`
 	Value  string `json:"value"`
 }
 
-// Row is one CSV record whose columns are not canonical fields.
-type Row struct {
-	Member string `json:"member"`
-	File   string `json:"file"`
-	Row    int    `json:"row"`
-	Cells  []Cell `json:"unmapped_cells"`
+// Contact is a person row with a unique MyCase ID. Empty strings are source
+// text. A nil field was not a single mapped column.
+type Contact struct {
+	SourceID    string  `json:"source_id"`
+	GivenName   *string `json:"given_name,omitempty"`
+	MiddleName  *string `json:"middle_name,omitempty"`
+	FamilyName  *string `json:"family_name,omitempty"`
+	WorkPhone   *string `json:"work_phone,omitempty"`
+	HomePhone   *string `json:"home_phone,omitempty"`
+	MobilePhone *string `json:"mobile_phone,omitempty"`
+	Archived    *string `json:"archived,omitempty"`
+	Row         int     `json:"row"`
 }
 
-// Result is a partial reading of a MyCase export.
-// Contacts, matters, and companies are rows from those areas only.
-// None of them carry a destination id or a mapped field.
+// Company is a company row with a unique MyCase ID.
+type Company struct {
+	SourceID string  `json:"source_id"`
+	Name     *string `json:"name,omitempty"`
+	Archived *string `json:"archived,omitempty"`
+	Row      int     `json:"row"`
+}
+
+// Matter is a case row with a unique MyCase ID. No other case column is mapped.
+type Matter struct {
+	SourceID string `json:"source_id"`
+	Row      int    `json:"row"`
+}
+
+// Result is a partial reading. It is not a domain write.
 type Result struct {
-	Completeness string    `json:"completeness"`
-	Contacts     []Row     `json:"contacts"`
-	Matters      []Row     `json:"matters"`
-	Companies    []Row     `json:"companies"`
-	Other        []Row     `json:"other"`
-	Findings     []Finding `json:"findings"`
+	Completeness string       `json:"completeness"`
+	Contacts     []Contact    `json:"contacts"`
+	Matters      []Matter     `json:"matters"`
+	Companies    []Company    `json:"companies"`
+	Unresolved   []Unresolved `json:"unresolved"`
+	Findings     []Finding    `json:"findings"`
 }
 
-type memberRole string
+type areaKind string
 
 const (
-	roleOther     memberRole = "other"
-	roleContacts  memberRole = "contacts"
-	roleMatters   memberRole = "matters"
-	roleCompanies memberRole = "companies"
-	roleDocuments memberRole = "documents"
-	roleLedger    memberRole = "ledger"
+	kindPeople   areaKind = "people"
+	kindCompany  areaKind = "company"
+	kindCase     areaKind = "case"
+	kindDocument areaKind = "document"
+	kindLedger   areaKind = "ledger"
+	kindPlain    areaKind = "plain"
 )
 
 type memberSpec struct {
-	label string
-	role  memberRole
+	area string
+	kind areaKind
 }
 
-// backupMembers follows the labels in the migration article, including the
-// trust-activity label past the article's count of 16.
-var backupMembers = []memberSpec{
-	{label: "Account activity", role: roleLedger},
-	{label: "Appointments", role: roleOther},
-	{label: "Cases", role: roleMatters},
-	{label: "Clients", role: roleContacts},
-	{label: "Companies", role: roleCompanies},
-	{label: "Documents", role: roleDocuments},
-	{label: "Emails", role: roleOther},
-	{label: "Expenses", role: roleOther},
-	{label: "Flat fees", role: roleOther},
-	{label: "Invoice discounts", role: roleOther},
-	{label: "Invoices", role: roleOther},
-	{label: "Locations", role: roleOther},
-	{label: "Messages", role: roleOther},
-	{label: "Tasks", role: roleOther},
-	{label: "Text messages", role: roleOther},
-	{label: "Time entries", role: roleOther},
-	{label: "Trust activity", role: roleLedger},
+type columnMode int
+
+const (
+	modeMap columnMode = iota
+	modeUnresolved
+	modeRelationship
+)
+
+type headerField struct {
+	field string
+	mode  columnMode
+}
+
+type plannedColumn struct {
+	column int
+	field  headerField
+	reason string
+	mapped bool
+}
+
+// backupMembers are the article's areas plus the native people.csv name for
+// the contacts area. Keys are normalized stems.
+var backupMembers = []struct {
+	key  string
+	spec memberSpec
+}{
+	{key: "account activity", spec: memberSpec{area: areaAccountActivity, kind: kindLedger}},
+	{key: "appointments", spec: memberSpec{area: "appointments", kind: kindPlain}},
+	{key: "cases", spec: memberSpec{area: areaMatters, kind: kindCase}},
+	{key: "clients", spec: memberSpec{area: areaContacts, kind: kindPeople}},
+	{key: "people", spec: memberSpec{area: areaContacts, kind: kindPeople}},
+	{key: "companies", spec: memberSpec{area: areaCompanies, kind: kindCompany}},
+	{key: "documents", spec: memberSpec{area: areaDocuments, kind: kindDocument}},
+	{key: "emails", spec: memberSpec{area: "emails", kind: kindPlain}},
+	{key: "expenses", spec: memberSpec{area: "expenses", kind: kindPlain}},
+	{key: "flat fees", spec: memberSpec{area: "flat_fees", kind: kindPlain}},
+	{key: "invoice discounts", spec: memberSpec{area: "invoice_discounts", kind: kindPlain}},
+	{key: "invoices", spec: memberSpec{area: "invoices", kind: kindPlain}},
+	{key: "locations", spec: memberSpec{area: "locations", kind: kindPlain}},
+	{key: "messages", spec: memberSpec{area: "messages", kind: kindPlain}},
+	{key: "tasks", spec: memberSpec{area: "tasks", kind: kindPlain}},
+	{key: "text messages", spec: memberSpec{area: "text_messages", kind: kindPlain}},
+	{key: "time entries", spec: memberSpec{area: "time_entries", kind: kindPlain}},
+	{key: "trust activity", spec: memberSpec{area: areaTrustActivity, kind: kindLedger}},
 }
 
 var membersByKey = func() map[string]memberSpec {
 	out := make(map[string]memberSpec, len(backupMembers))
-	for _, spec := range backupMembers {
-		out[memberKey(spec.label)] = spec
+	for _, member := range backupMembers {
+		out[member.key] = member.spec
 	}
 	return out
 }()
 
+var peopleFields = map[string]headerField{
+	"MyCase ID":    {field: fieldSourceID, mode: modeMap},
+	"First Name":   {field: fieldGivenName, mode: modeMap},
+	"Middle Name":  {field: fieldMiddleName, mode: modeMap},
+	"Last Name":    {field: fieldFamilyName, mode: modeMap},
+	"Company":      {field: "company", mode: modeRelationship},
+	"Work Phone":   {field: fieldWorkPhone, mode: modeMap},
+	"Home Phone":   {field: fieldHomePhone, mode: modeMap},
+	"Mobile Phone": {field: fieldMobile, mode: modeMap},
+	"Archived":     {field: fieldArchived, mode: modeMap},
+}
+
+var companyFields = map[string]headerField{
+	"MyCase ID": {field: fieldSourceID, mode: modeMap},
+	"Company":   {field: fieldName, mode: modeMap},
+	"Archived":  {field: fieldArchived, mode: modeMap},
+}
+
+var caseFields = map[string]headerField{
+	"MyCase ID":            {field: fieldSourceID, mode: modeMap},
+	"Open Date":            {field: "open_date", mode: modeUnresolved},
+	"Practice Area":        {field: "practice_area", mode: modeUnresolved},
+	"Lead Attorney":        {field: "lead_attorney", mode: modeRelationship},
+	"Originating Attorney": {field: "originating_attorney", mode: modeRelationship},
+}
+
 // ReadContactsExport reads the Settings → Import/Export → Contacts CSV.
 func ReadContactsExport(ctx context.Context, input io.Reader) (Result, error) {
-	return readSingleCSV(ctx, input, memberSpec{label: "Contacts", role: roleContacts}, "contacts.csv")
+	return readSingleCSV(ctx, input, memberSpec{area: areaContacts, kind: kindPeople})
 }
 
 // ReadCasesExport reads the Settings → Import/Export → Cases CSV.
 func ReadCasesExport(ctx context.Context, input io.Reader) (Result, error) {
-	return readSingleCSV(ctx, input, memberSpec{label: "Cases", role: roleMatters}, "cases.csv")
+	return readSingleCSV(ctx, input, memberSpec{area: areaMatters, kind: kindCase})
 }
 
 // ReadBackup reads a full-backup ZIP of CSV areas.
@@ -137,79 +252,47 @@ func ReadBackup(ctx context.Context, input io.ReaderAt, size int64) (Result, err
 		return Result{}, fmt.Errorf("open mycase backup: %w", err)
 	}
 	if len(archive.File) > maxMembers {
-		return Result{}, fmt.Errorf("mycase backup exceeds %d members", maxMembers)
+		return Result{}, fmt.Errorf("mycase backup exceeds member limit")
 	}
-	files := make([]*zip.File, 0, len(archive.File))
-	seenPath := make(map[string]struct{}, len(archive.File))
-	seenLabel := make(map[string]string)
-	for _, member := range archive.File {
-		if err := ctx.Err(); err != nil {
-			return Result{}, err
-		}
-		name := member.Name
-		if strings.HasSuffix(name, "/") && member.FileInfo().IsDir() {
-			continue
-		}
-		if !safeMemberName(name) || !member.Mode().IsRegular() {
-			return Result{}, fmt.Errorf("invalid mycase backup member %q", name)
-		}
-		if _, exists := seenPath[name]; exists {
-			return Result{}, fmt.Errorf("duplicate mycase backup member %q", name)
-		}
-		seenPath[name] = struct{}{}
-		spec, recognized, _ := classifyMember(name)
-		if recognized {
-			if previous, exists := seenLabel[spec.label]; exists {
-				return Result{}, fmt.Errorf("duplicate mycase backup area %q in %q and %q", spec.label, previous, name)
-			}
-			seenLabel[spec.label] = name
-		}
-		files = append(files, member)
+	files, err := backupFiles(ctx, archive)
+	if err != nil {
+		return Result{}, err
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
-
 	result := newResult()
-	present := make(map[string]bool, len(backupMembers))
-	for _, member := range files {
+	present := make(map[string]bool)
+	for index := range files {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
+		member := files[index]
 		spec, recognized, csvFile := classifyMember(member.Name)
+		position := index + 1
 		if !recognized {
-			result.Findings = append(result.Findings, Finding{
-				Kind: kindUnsupported, Member: member.Name,
-				Detail: "backup member is not one of the files named in the MyCase migration article",
-			})
+			result.Findings = append(result.Findings, Finding{Kind: kindMemberUnknown, Column: position})
 			continue
 		}
-		present[spec.label] = true
+		present[spec.area] = true
 		if !csvFile {
-			result.Findings = append(result.Findings, Finding{
-				Kind: kindUnsupported, Member: spec.label, Field: member.Name,
-				Detail: "documented backup area is not a .csv member",
-			})
+			result.Findings = append(result.Findings, Finding{Kind: kindMemberNotCSV, Area: spec.area, Column: position})
 			continue
 		}
 		body, err := member.Open()
 		if err != nil {
-			return Result{}, fmt.Errorf("open mycase backup member %q: %w", member.Name, err)
+			return Result{}, errUnreadable
 		}
-		rows, findings, readErr := readCSV(ctx, spec.label, member.Name, body)
+		rows, unresolved, findings, readErr := readArea(ctx, spec, body)
 		closeErr := body.Close()
 		if readErr != nil {
-			return Result{}, fmt.Errorf("read mycase backup member %q: %w", member.Name, readErr)
+			return Result{}, readErr
 		}
 		if closeErr != nil {
-			return Result{}, fmt.Errorf("close mycase backup member %q: %w", member.Name, closeErr)
+			return Result{}, errUnreadable
 		}
-		appendArea(&result, spec, rows, findings)
+		appendArea(&result, spec, rows, unresolved, findings)
 	}
-	for _, spec := range backupMembers {
-		if !present[spec.label] {
-			result.Findings = append(result.Findings, Finding{
-				Kind: kindMissing, Member: spec.label,
-				Detail: "documented backup area is absent",
-			})
+	for _, area := range documentedAreas() {
+		if !present[area] {
+			result.Findings = append(result.Findings, Finding{Kind: kindAreaAbsent, Area: area})
 		}
 	}
 	result.Findings = append(result.Findings, backupCoverageFindings()...)
@@ -217,26 +300,52 @@ func ReadBackup(ctx context.Context, input io.ReaderAt, size int64) (Result, err
 	return result, nil
 }
 
-func readSingleCSV(ctx context.Context, input io.Reader, spec memberSpec, file string) (Result, error) {
+func backupFiles(ctx context.Context, archive *zip.Reader) ([]*zip.File, error) {
+	files := make([]*zip.File, 0, len(archive.File))
+	seenPath := make(map[string]struct{}, len(archive.File))
+	seenArea := make(map[string]struct{})
+	for _, member := range archive.File {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		name := member.Name
+		if strings.HasSuffix(name, "/") && member.FileInfo().IsDir() {
+			continue
+		}
+		if !safeMemberName(name) || !member.Mode().IsRegular() {
+			return nil, errors.New("invalid mycase backup member")
+		}
+		if _, exists := seenPath[name]; exists {
+			return nil, errors.New("duplicate mycase backup member")
+		}
+		seenPath[name] = struct{}{}
+		spec, recognized, _ := classifyMember(name)
+		if recognized {
+			if _, exists := seenArea[spec.area]; exists {
+				return nil, fmt.Errorf("duplicate mycase backup area %s", spec.area)
+			}
+			seenArea[spec.area] = struct{}{}
+		}
+		files = append(files, member)
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+	return files, nil
+}
+
+func readSingleCSV(ctx context.Context, input io.Reader, spec memberSpec) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	rows, findings, err := readCSV(ctx, spec.label, file, input)
+	rows, unresolved, findings, err := readArea(ctx, spec, input)
 	if err != nil {
 		return Result{}, err
 	}
 	result := newResult()
-	appendArea(&result, spec, rows, findings)
-	result.Findings = append(result.Findings, Finding{
-		Kind:   kindMissing,
-		Detail: "published MyCase export documentation names no column headers and no native identifier column",
-	}, Finding{
-		Kind:   kindMissing,
-		Detail: "the export does not record whether archived records were included",
-	}, Finding{
-		Kind:   kindUnsupported,
-		Detail: "this slice writes no contacts, matters, files, or ledger entries",
-	})
+	appendArea(&result, spec, rows, unresolved, findings)
+	result.Findings = append(result.Findings,
+		Finding{Kind: kindScopeUnknown},
+		Finding{Kind: kindWritesNone},
+	)
 	sortResult(&result)
 	return result, nil
 }
@@ -245,51 +354,45 @@ func newResult() Result {
 	return Result{Completeness: completenessPartial}
 }
 
-func appendArea(result *Result, spec memberSpec, rows []Row, findings []Finding) {
+type areaRows struct {
+	contacts  []Contact
+	companies []Company
+	matters   []Matter
+}
+
+func appendArea(result *Result, spec memberSpec, rows areaRows, unresolved []Unresolved, findings []Finding) {
+	result.Contacts = append(result.Contacts, rows.contacts...)
+	result.Companies = append(result.Companies, rows.companies...)
+	result.Matters = append(result.Matters, rows.matters...)
+	result.Unresolved = append(result.Unresolved, unresolved...)
 	result.Findings = append(result.Findings, findings...)
-	switch spec.role {
-	case roleContacts:
-		result.Contacts = append(result.Contacts, rows...)
-	case roleMatters:
-		result.Matters = append(result.Matters, rows...)
-	case roleCompanies:
-		result.Companies = append(result.Companies, rows...)
-	default:
-		result.Other = append(result.Other, rows...)
+	if spec.kind == kindDocument {
+		result.Findings = append(result.Findings, Finding{Kind: kindBytesAbsent, Area: spec.area})
 	}
-	if spec.role == roleDocuments {
-		result.Findings = append(result.Findings, Finding{
-			Kind: kindUnsupported, Member: spec.label,
-			Detail: "the documents member is a file list; original bytes are not in the backup",
-		})
-	}
-	if spec.role == roleLedger {
-		result.Findings = append(result.Findings, Finding{
-			Kind: kindUnsupported, Member: spec.label,
-			Detail: "account and trust activity are not posted; this slice creates no ledger entries",
-		})
+	if spec.kind == kindLedger {
+		result.Findings = append(result.Findings, Finding{Kind: kindLedgerUnposted, Area: spec.area})
 	}
 }
 
 func backupCoverageFindings() []Finding {
 	return []Finding{
-		{
-			Kind:   kindMissing,
-			Detail: "published MyCase export documentation names no column headers and no native identifier column",
-		},
-		{
-			Kind:   kindMissing,
-			Detail: "the backup does not record whether it includes archived items or only linked cases",
-		},
-		{
-			Kind:   kindMissing,
-			Detail: "document bytes, invoice and intake form PDFs, task comments, and linked emails are excluded from the full backup",
-		},
-		{
-			Kind:   kindUnsupported,
-			Detail: "this slice writes no contacts, matters, files, or ledger entries",
-		},
+		{Kind: kindScopeUnknown},
+		{Kind: kindBackupExcludes},
+		{Kind: kindWritesNone},
 	}
+}
+
+func documentedAreas() []string {
+	seen := make(map[string]struct{})
+	var areas []string
+	for _, member := range backupMembers {
+		if _, exists := seen[member.spec.area]; exists {
+			continue
+		}
+		seen[member.spec.area] = struct{}{}
+		areas = append(areas, member.spec.area)
+	}
+	return areas
 }
 
 func classifyMember(name string) (memberSpec, bool, bool) {
@@ -312,24 +415,85 @@ func safeMemberName(name string) bool {
 	if name == "" || path.Base(name) != name || name == "." || name == ".." {
 		return false
 	}
-	if strings.ContainsRune(name, 0) || strings.ContainsAny(name, `/\`) {
+	if strings.Contains(name, "\x00") || strings.ContainsAny(name, `/\`) {
 		return false
 	}
 	return utf8.ValidString(name)
 }
 
-func readCSV(ctx context.Context, member, file string, input io.Reader) ([]Row, []Finding, error) {
+func fieldsFor(kind areaKind) map[string]headerField {
+	switch kind {
+	case kindPeople:
+		return peopleFields
+	case kindCompany:
+		return companyFields
+	case kindCase:
+		return caseFields
+	default:
+		return nil
+	}
+}
+
+func readArea(ctx context.Context, spec memberSpec, input io.Reader) (areaRows, []Unresolved, []Finding, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return areaRows{}, nil, nil, err
 	}
+	header, rawRows, findings, err := readTable(ctx, spec.area, input)
+	if err != nil {
+		return areaRows{}, nil, nil, err
+	}
+	if header == nil {
+		return areaRows{}, nil, findings, nil
+	}
+	columns, headerFindings := planColumns(spec, header)
+	findings = append(findings, headerFindings...)
+	var unresolved []Unresolved
+	var contacts []Contact
+	var companies []Company
+	var matters []Matter
+	for _, raw := range rawRows {
+		record := holdRecord(spec.area, raw.row, columns, raw.cells, &findings)
+		unresolved = append(unresolved, record.unresolved...)
+		if record.contact != nil {
+			contacts = append(contacts, *record.contact)
+		}
+		if record.company != nil {
+			companies = append(companies, *record.company)
+		}
+		if record.matter != nil {
+			matters = append(matters, *record.matter)
+		}
+	}
+	contacts, contactFindings := uniqueContacts(contacts)
+	companies, companyFindings := uniqueCompanies(companies)
+	matters, matterFindings := uniqueMatters(matters)
+	findings = append(findings, contactFindings...)
+	findings = append(findings, companyFindings...)
+	findings = append(findings, matterFindings...)
+	return areaRows{contacts: contacts, companies: companies, matters: matters}, unresolved, findings, nil
+}
+
+type rawRow struct {
+	row   int
+	cells []string
+}
+
+type tableRecord struct {
+	unresolved []Unresolved
+	contact    *Contact
+	company    *Company
+	matter     *Matter
+}
+
+func readTable(ctx context.Context, area string, input io.Reader) ([]string, []rawRow, []Finding, error) {
 	buffered := bufio.NewReader(input)
-	prefix, err := buffered.Peek(3)
+	prefix, err := buffered.Peek(len(utf8BOM))
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, nil, err
+		return nil, nil, nil, errUnreadable
 	}
-	if bytes.Equal(prefix, []byte{0xEF, 0xBB, 0xBF}) {
-		if _, err := buffered.Discard(3); err != nil {
-			return nil, nil, err
+	if bytes.Equal(prefix, []byte(utf8BOM)) {
+		if _, err := buffered.Discard(len(utf8BOM)); err != nil {
+			return nil, nil, nil, errUnreadable
 		}
 	}
 	reader := csv.NewReader(&byteCap{r: buffered, max: maxMemberBytes})
@@ -337,99 +501,280 @@ func readCSV(ctx context.Context, member, file string, input io.Reader) ([]Row, 
 	reader.FieldsPerRecord = -1
 	header, err := reader.Read()
 	if errors.Is(err, io.EOF) {
-		return nil, []Finding{{
-			Kind: kindMalformed, Member: member,
-			Detail: "csv has no header row",
-		}}, nil
+		return nil, nil, []Finding{{Kind: kindNoHeader, Area: area}}, nil
 	}
 	if errors.Is(err, errMemberTooLarge) {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err != nil {
-		return nil, []Finding{{
-			Kind: kindMalformed, Member: member,
-			Detail: "csv header is malformed: " + err.Error(),
-		}}, nil
+		return nil, nil, []Finding{{Kind: kindMalformed, Area: area}}, nil
 	}
-	seen := make(map[string]struct{}, len(header))
-	var findings []Finding
-	for _, column := range header {
-		if column == "" || !utf8.ValidString(column) {
-			return nil, []Finding{{
-				Kind: kindMalformed, Member: member,
-				Detail: "csv header has a blank or non-UTF-8 column",
-			}}, nil
-		}
-		if _, exists := seen[column]; exists {
-			return nil, []Finding{{
-				Kind: kindMalformed, Member: member, Field: column,
-				Detail: "csv header repeats a column",
-			}}, nil
-		}
-		seen[column] = struct{}{}
-		findings = append(findings, Finding{
-			Kind: kindUnsupported, Member: member, Field: column,
-			Detail: "published MyCase export documentation does not define this column",
-		})
-	}
-	findings = append(findings, Finding{
-		Kind: kindMissing, Member: member,
-		Detail: "native source id is not mapped because the published export documentation names no identifier column",
-	})
 	reader.FieldsPerRecord = len(header)
-	var rows []Row
-	for rowNumber := 1; ; rowNumber++ {
+	var records []rawRow
+	var findings []Finding
+	var rowNumber int
+	for {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		record, err := reader.Read()
+		raw, err := reader.Read()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if errors.Is(err, errMemberTooLarge) {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
+		rowNumber++
 		if rowNumber > maxRows {
-			return nil, nil, fmt.Errorf("%w", errTooManyRows)
+			return nil, nil, nil, fmt.Errorf("%w", errTooManyRows)
 		}
 		if err != nil {
-			detail := "csv row is malformed: " + err.Error()
+			kind := kindRowWidth
 			if !errors.Is(err, csv.ErrFieldCount) {
-				detail = "csv parsing stopped on this row; later rows were not read: " + err.Error()
+				kind = kindParseStopped
 			}
-			findings = append(findings, Finding{
-				Kind: kindMalformed, Member: member, Row: rowNumber, Detail: detail,
-			})
-			if errors.Is(err, csv.ErrFieldCount) {
-				continue
-			}
-			break
-		}
-		cells := make([]Cell, 0, len(record))
-		rowMalformed := false
-		for i, value := range record {
-			if !utf8.ValidString(value) {
-				findings = append(findings, Finding{
-					Kind: kindMalformed, Member: member, Row: rowNumber, Field: header[i],
-					Detail: "csv cell is not UTF-8",
-				})
-				rowMalformed = true
+			findings = append(findings, Finding{Kind: kind, Area: area, Row: rowNumber})
+			if kind == kindParseStopped {
 				break
 			}
-			if formulaLike(value) {
-				findings = append(findings, Finding{
-					Kind: kindUnsupported, Member: member, Row: rowNumber, Field: header[i],
-					Detail: "cell begins with a spreadsheet formula prefix and is preserved unchanged",
-				})
-			}
-			cells = append(cells, Cell{Header: header[i], Value: value})
-		}
-		if rowMalformed {
 			continue
 		}
-		rows = append(rows, Row{Member: member, File: file, Row: rowNumber, Cells: cells})
+		records = append(records, rawRow{row: rowNumber, cells: raw})
 	}
-	return rows, findings, nil
+	return header, records, findings, nil
+}
+
+func planColumns(spec memberSpec, header []string) ([]plannedColumn, []Finding) {
+	known := fieldsFor(spec.kind)
+	seen := make(map[string]struct{}, len(header))
+	repeated := make(map[string]bool)
+	for _, column := range header {
+		if column == "" || !utf8.ValidString(column) {
+			continue
+		}
+		if _, exists := seen[column]; exists {
+			repeated[column] = true
+			continue
+		}
+		seen[column] = struct{}{}
+	}
+	columns := make([]plannedColumn, len(header))
+	var findings []Finding
+	sawID := false
+	for i, column := range header {
+		columns[i].column = i + 1
+		if column == "" || !utf8.ValidString(column) {
+			columns[i].reason = kindHeaderBlank
+			if column != "" {
+				columns[i].reason = kindHeaderNotUTF8
+			}
+			findings = append(findings, Finding{Kind: columns[i].reason, Area: spec.area, Column: columns[i].column})
+			continue
+		}
+		field, ok := known[column]
+		columns[i].field = field
+		switch {
+		case ok && field.mode == modeMap && repeated[column]:
+			columns[i].reason = kindHeaderAmbiguous
+		case repeated[column]:
+			columns[i].reason = kindHeaderRepeated
+		case ok && field.mode == modeRelationship:
+			columns[i].reason = kindRelationship
+		case ok && field.mode == modeUnresolved:
+			columns[i].reason = kindUnresolvedCol
+		case ok && field.mode == modeMap:
+			columns[i].mapped = true
+			columns[i].reason = ""
+			if field.field == fieldSourceID {
+				sawID = true
+			}
+		default:
+			columns[i].reason = kindUnsupportedCol
+		}
+		if columns[i].reason != "" {
+			findings = append(findings, Finding{Kind: columns[i].reason, Area: spec.area, Column: columns[i].column})
+		}
+	}
+	if known != nil && !sawID {
+		findings = append(findings, Finding{Kind: kindIDColumnMissing, Area: spec.area})
+	}
+	return columns, findings
+}
+
+func holdRecord(area string, row int, columns []plannedColumn, raw []string, findings *[]Finding) tableRecord {
+	record := tableRecord{}
+	var contact Contact
+	var company Company
+	var matter Matter
+	var sawContact, sawCompany, sawMatter bool
+	for i, value := range raw {
+		column := columns[i]
+		if !utf8.ValidString(value) {
+			*findings = append(*findings, Finding{Kind: kindCellNotUTF8, Area: area, Row: row, Column: column.column})
+			continue
+		}
+		if formulaLike(value) {
+			*findings = append(*findings, Finding{Kind: kindFormulaPrefix, Area: area, Row: row, Column: column.column})
+		}
+		if column.mapped {
+			switch area {
+			case areaContacts:
+				assignContact(&contact, column.field.field, value)
+				sawContact = true
+			case areaCompanies:
+				assignCompany(&company, column.field.field, value)
+				sawCompany = true
+			case areaMatters:
+				if column.field.field == fieldSourceID {
+					matter.SourceID = value
+					sawMatter = true
+				}
+			}
+			continue
+		}
+		reason := column.reason
+		if reason == "" {
+			reason = kindUnsupportedCol
+		}
+		record.unresolved = append(record.unresolved, Unresolved{
+			Area: area, Row: row, Column: column.column, Reason: reason, Value: value,
+		})
+	}
+	if sawContact {
+		contact.Row = row
+		record.contact = &contact
+	}
+	if sawCompany {
+		company.Row = row
+		record.company = &company
+	}
+	if sawMatter {
+		matter.Row = row
+		record.matter = &matter
+	}
+	return record
+}
+
+func assignContact(contact *Contact, field, value string) {
+	switch field {
+	case fieldSourceID:
+		contact.SourceID = value
+	case fieldGivenName:
+		contact.GivenName = textPtr(value)
+	case fieldMiddleName:
+		contact.MiddleName = textPtr(value)
+	case fieldFamilyName:
+		contact.FamilyName = textPtr(value)
+	case fieldWorkPhone:
+		contact.WorkPhone = textPtr(value)
+	case fieldHomePhone:
+		contact.HomePhone = textPtr(value)
+	case fieldMobile:
+		contact.MobilePhone = textPtr(value)
+	case fieldArchived:
+		contact.Archived = textPtr(value)
+	}
+}
+
+func assignCompany(company *Company, field, value string) {
+	switch field {
+	case fieldSourceID:
+		company.SourceID = value
+	case fieldName:
+		company.Name = textPtr(value)
+	case fieldArchived:
+		company.Archived = textPtr(value)
+	}
+}
+
+func textPtr(value string) *string {
+	return &value
+}
+
+func uniqueContacts(rows []Contact) ([]Contact, []Finding) {
+	repeated := repeatedIDs(contactIDs(rows))
+	var out []Contact
+	var findings []Finding
+	for _, row := range rows {
+		if row.SourceID == "" {
+			findings = append(findings, Finding{Kind: kindIDMissing, Area: areaContacts, Row: row.Row})
+			continue
+		}
+		if repeated[row.SourceID] {
+			findings = append(findings, Finding{Kind: kindIDRepeated, Area: areaContacts, Row: row.Row})
+			continue
+		}
+		out = append(out, row)
+	}
+	return out, findings
+}
+
+func uniqueCompanies(rows []Company) ([]Company, []Finding) {
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = row.SourceID
+	}
+	repeated := repeatedIDs(ids)
+	var out []Company
+	var findings []Finding
+	for _, row := range rows {
+		if row.SourceID == "" {
+			findings = append(findings, Finding{Kind: kindIDMissing, Area: areaCompanies, Row: row.Row})
+			continue
+		}
+		if repeated[row.SourceID] {
+			findings = append(findings, Finding{Kind: kindIDRepeated, Area: areaCompanies, Row: row.Row})
+			continue
+		}
+		out = append(out, row)
+	}
+	return out, findings
+}
+
+func uniqueMatters(rows []Matter) ([]Matter, []Finding) {
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = row.SourceID
+	}
+	repeated := repeatedIDs(ids)
+	var out []Matter
+	var findings []Finding
+	for _, row := range rows {
+		if row.SourceID == "" {
+			findings = append(findings, Finding{Kind: kindIDMissing, Area: areaMatters, Row: row.Row})
+			continue
+		}
+		if repeated[row.SourceID] {
+			findings = append(findings, Finding{Kind: kindIDRepeated, Area: areaMatters, Row: row.Row})
+			continue
+		}
+		out = append(out, row)
+	}
+	return out, findings
+}
+
+func contactIDs(rows []Contact) []string {
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = row.SourceID
+	}
+	return ids
+}
+
+func repeatedIDs(ids []string) map[string]bool {
+	seen := make(map[string]struct{}, len(ids))
+	repeated := make(map[string]bool)
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, exists := seen[id]; exists {
+			repeated[id] = true
+			continue
+		}
+		seen[id] = struct{}{}
+	}
+	return repeated
 }
 
 func formulaLike(value string) bool {
@@ -440,11 +785,11 @@ func formulaLike(value string) bool {
 	case '=', '+', '@', '\t', '\r':
 		return true
 	case '-':
-		if len(value) == 1 {
+		rest := value[len("-"):]
+		if rest == "" {
 			return true
 		}
-		next := value[1]
-		return next < '0' || next > '9'
+		return rest[0] < '0' || rest[0] > '9'
 	default:
 		return false
 	}
@@ -466,33 +811,29 @@ func (b *byteCap) Read(p []byte) (int, error) {
 }
 
 func sortResult(result *Result) {
-	sortRows(result.Contacts)
-	sortRows(result.Matters)
-	sortRows(result.Companies)
-	sortRows(result.Other)
+	sort.Slice(result.Contacts, func(i, j int) bool { return result.Contacts[i].Row < result.Contacts[j].Row })
+	sort.Slice(result.Companies, func(i, j int) bool { return result.Companies[i].Row < result.Companies[j].Row })
+	sort.Slice(result.Matters, func(i, j int) bool { return result.Matters[i].Row < result.Matters[j].Row })
+	sort.Slice(result.Unresolved, func(i, j int) bool {
+		if result.Unresolved[i].Area != result.Unresolved[j].Area {
+			return result.Unresolved[i].Area < result.Unresolved[j].Area
+		}
+		if result.Unresolved[i].Row != result.Unresolved[j].Row {
+			return result.Unresolved[i].Row < result.Unresolved[j].Row
+		}
+		return result.Unresolved[i].Column < result.Unresolved[j].Column
+	})
 	sort.Slice(result.Findings, func(i, j int) bool {
 		a, b := result.Findings[i], result.Findings[j]
-		if a.Member != b.Member {
-			return a.Member < b.Member
+		if a.Area != b.Area {
+			return a.Area < b.Area
 		}
 		if a.Row != b.Row {
 			return a.Row < b.Row
 		}
-		if a.Field != b.Field {
-			return a.Field < b.Field
+		if a.Column != b.Column {
+			return a.Column < b.Column
 		}
-		if a.Kind != b.Kind {
-			return a.Kind < b.Kind
-		}
-		return a.Detail < b.Detail
-	})
-}
-
-func sortRows(rows []Row) {
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].Member != rows[j].Member {
-			return rows[i].Member < rows[j].Member
-		}
-		return rows[i].Row < rows[j].Row
+		return a.Kind < b.Kind
 	})
 }

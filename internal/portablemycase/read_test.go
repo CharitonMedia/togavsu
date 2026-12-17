@@ -12,11 +12,12 @@ import (
 	"testing"
 )
 
-func TestBackupPreservesCellsWithoutMapping(t *testing.T) {
+func TestNativeBackupMapsVerifiedContactFields(t *testing.T) {
 	archive := zipMembers(t, map[string]string{
-		"Clients.csv":        readTestdata(t, "clients.csv"),
-		"Cases.csv":          readTestdata(t, "cases.csv"),
-		"Documents.csv":      readTestdata(t, "documents.csv"),
+		"people.csv":         readTestdata(t, "people.csv"),
+		"companies.csv":      readTestdata(t, "companies.csv"),
+		"cases.csv":          readTestdata(t, "cases.csv"),
+		"documents.csv":      readTestdata(t, "documents.csv"),
 		"Trust activity.csv": readTestdata(t, "trust_activity.csv"),
 		"credentials.csv":    "token\nnot-a-secret\n",
 	})
@@ -24,163 +25,163 @@ func TestBackupPreservesCellsWithoutMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Completeness != "partial" {
+	if result.Completeness != completenessPartial {
 		t.Fatalf("completeness %q", result.Completeness)
 	}
-	if len(result.Contacts) != 2 || len(result.Matters) != 2 || len(result.Companies) != 0 {
-		t.Fatalf("contacts %d matters %d companies %d", len(result.Contacts), len(result.Matters), len(result.Companies))
+	if len(result.Contacts) != 1 || len(result.Companies) != 1 || len(result.Matters) != 1 {
+		t.Fatalf("contacts %d companies %d matters %d", len(result.Contacts), len(result.Companies), len(result.Matters))
 	}
 	contact := result.Contacts[0]
-	if contact.Member != "Clients" || contact.Row != 1 || contact.Cells[0] != (Cell{Header: "First Name", Value: "Ada"}) {
-		t.Fatalf("contact row %+v", contact)
+	if contact.SourceID != "MC-1001" || *contact.GivenName != "Rowan" || *contact.MiddleName != "Quill" || *contact.FamilyName != "Example" {
+		t.Fatalf("contact %+v", contact)
 	}
-	if contact.Cells[1].Value != "Lovelace" || contact.Cells[2].Value != "ada@example.test" {
-		t.Fatalf("contact cells %+v", contact.Cells)
+	if *contact.WorkPhone != "555-0101" || *contact.HomePhone != "555-0102" || *contact.MobilePhone != "555-0103" || *contact.Archived != "no" {
+		t.Fatalf("contact fields %+v", contact)
 	}
-	blank := result.Matters[1].Cells
-	if blank[0].Value != "=cmd" || blank[3].Value != "-12.50" {
-		t.Fatalf("matter cells %+v", blank)
+	if result.Companies[0].SourceID != "MC-3001" || *result.Companies[0].Name != "Example Workshop" || *result.Companies[0].Archived != "no" {
+		t.Fatalf("company %+v", result.Companies[0])
 	}
-	var trust Row
-	var documents int
-	for _, row := range result.Other {
-		switch row.Member {
-		case "Trust activity":
-			trust = row
-		case "Documents":
-			documents++
-		default:
-			t.Fatalf("unexpected other member %q", row.Member)
+	if result.Matters[0].SourceID != "MC-2001" {
+		t.Fatalf("matter %+v", result.Matters[0])
+	}
+	if !hasUnresolved(result, areaContacts, kindRelationship, "Example Workshop") {
+		t.Fatal("person company was mapped or dropped")
+	}
+	if !hasUnresolved(result, areaMatters, kindUnresolvedCol, "2026-01-02") || !hasUnresolved(result, areaMatters, kindUnresolvedCol, "Example Area") {
+		t.Fatal("case columns were interpreted or dropped")
+	}
+	if !hasUnresolved(result, areaMatters, kindHeaderRepeated, "North") || !hasUnresolved(result, areaMatters, kindHeaderRepeated, "West") {
+		t.Fatal("repeated attorney columns were interpreted or dropped")
+	}
+	assertFinding(t, result, kindHeaderRepeated, areaMatters, 0, 4)
+	assertFinding(t, result, kindHeaderRepeated, areaMatters, 0, 5)
+	assertFinding(t, result, kindBytesAbsent, areaDocuments, 0, 0)
+	assertFinding(t, result, kindLedgerUnposted, areaTrustActivity, 0, 0)
+	if finding(result, kindMemberUnknown, "") == nil {
+		t.Fatal("unrecognized member was not reported")
+	}
+	assertFinding(t, result, kindAreaAbsent, areaAccountActivity, 0, 0)
+	assertFinding(t, result, kindWritesNone, "", 0, 0)
+	findings := mustJSON(t, result.Findings)
+	for _, leaked := range []string{"Lead Attorney", "Originating Attorney", "North", "MC-2001", "credentials", "not-a-secret", "people.csv", "First Name"} {
+		if strings.Contains(findings, leaked) {
+			t.Fatalf("finding leaked %q", leaked)
 		}
-	}
-	if trust.Cells[1] != (Cell{Header: "Amount", Value: "12.50"}) || documents != 1 {
-		t.Fatalf("trust %+v documents %d", trust, documents)
-	}
-	encoded := mustJSON(t, result)
-	for _, forbidden := range []string{`"id"`, `"given_name"`, `"minor_units"`, `"cents"`, `"ledger"`} {
-		if strings.Contains(encoded, forbidden) {
-			t.Fatalf("result contains %s", forbidden)
-		}
-	}
-	assertField(t, result, kindUnsupported, "Trust activity", "", "creates no ledger entries")
-	assertField(t, result, kindUnsupported, "Documents", "", "original bytes are not in the backup")
-	assertField(t, result, kindUnsupported, "Clients", "First Name", "does not define this column")
-	assertField(t, result, kindUnsupported, "Cases", "Outstanding Balance", "does not define this column")
-	assertField(t, result, kindUnsupported, "Cases", "Case/Matter Name", "formula prefix")
-	assertField(t, result, kindMissing, "Clients", "", "native source id")
-	assertField(t, result, kindMissing, "Account activity", "", "absent")
-	assertField(t, result, kindMissing, "", "", "linked emails")
-	assertField(t, result, kindUnsupported, "credentials.csv", "", "not one of the files")
-	if strings.Contains(encoded, "not-a-secret") {
-		t.Fatal("unrecognized member was parsed")
 	}
 }
 
-func TestStandaloneExportsDoNotInventBackupGaps(t *testing.T) {
-	contacts, err := ReadContactsExport(context.Background(), strings.NewReader(readTestdata(t, "clients.csv")))
+func TestPublicVariantAndAmbiguousHeaders(t *testing.T) {
+	clients, err := ReadContactsExport(context.Background(), strings.NewReader("\uFEFF"+readTestdata(t, "people.csv")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases, err := ReadCasesExport(context.Background(), strings.NewReader("\uFEFF"+readTestdata(t, "cases.csv")))
+	if len(clients.Contacts) != 1 || clients.Contacts[0].SourceID != "MC-1001" {
+		t.Fatalf("public contacts %+v", clients.Contacts)
+	}
+	ambiguous, err := ReadContactsExport(context.Background(), strings.NewReader(readTestdata(t, "people_ambiguous.csv")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(contacts.Contacts) != 2 || len(contacts.Matters) != 0 || len(cases.Matters) != 2 || len(cases.Contacts) != 0 {
-		t.Fatalf("contacts %+v cases %+v", contacts.Contacts, cases.Matters)
+	if len(ambiguous.Contacts) != 1 {
+		t.Fatalf("contacts %+v", ambiguous.Contacts)
 	}
-	if cases.Matters[0].Cells[0].Header != "Case/Matter Name" {
-		t.Fatalf("header %q", cases.Matters[0].Cells[0].Header)
+	contact := ambiguous.Contacts[0]
+	if contact.SourceID != "MC-1002" || contact.GivenName != nil || *contact.FamilyName != "Example" {
+		t.Fatalf("ambiguous contact %+v", contact)
 	}
-	for _, result := range []Result{contacts, cases} {
-		if finding(result, kindMissing, "Trust activity") != nil {
-			t.Fatal("standalone export reported a backup member missing")
+	if !hasUnresolved(ambiguous, areaContacts, kindHeaderAmbiguous, "Left") || !hasUnresolved(ambiguous, areaContacts, kindHeaderAmbiguous, "Right") {
+		t.Fatal("ambiguous names were chosen or dropped")
+	}
+	assertFinding(t, ambiguous, kindHeaderAmbiguous, areaContacts, 0, 2)
+	assertFinding(t, ambiguous, kindHeaderAmbiguous, areaContacts, 0, 3)
+	findings := mustJSON(t, ambiguous.Findings)
+	for _, leaked := range []string{"First Name", "Left", "Right", "MC-1002"} {
+		if strings.Contains(findings, leaked) {
+			t.Fatalf("finding leaked %q", leaked)
 		}
-		assertField(t, result, kindMissing, "", "", "no column headers")
-		assertField(t, result, kindUnsupported, "", "", "writes no contacts")
 	}
 }
 
-func TestCompaniesStaySeparateAndBadCellsAreDropped(t *testing.T) {
-	archive := zipMembers(t, map[string]string{
-		"Companies.csv": "Company\nSynthetic Firm\n",
-		"flat-fees.csv": "Name,Amount\nRetainer,1.00\n",
-	})
-	result, err := ReadBackup(context.Background(), archive, int64(archive.Len()))
+func TestRepeatedAndMissingIDsAreNotReplaced(t *testing.T) {
+	result, err := ReadCasesExport(context.Background(), strings.NewReader(readTestdata(t, "cases_repeated_id.csv")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Companies) != 1 || result.Companies[0].Cells[0].Value != "Synthetic Firm" || len(result.Contacts) != 0 {
-		t.Fatalf("companies %+v contacts %+v", result.Companies, result.Contacts)
+	if len(result.Matters) != 0 {
+		t.Fatalf("matters %+v", result.Matters)
 	}
-	if len(result.Other) != 1 || result.Other[0].Member != "Flat fees" {
-		t.Fatalf("flat fees %+v", result.Other)
+	assertFinding(t, result, kindIDRepeated, areaMatters, 1, 0)
+	assertFinding(t, result, kindIDRepeated, areaMatters, 2, 0)
+	assertFinding(t, result, kindIDMissing, areaMatters, 3, 0)
+	findings := mustJSON(t, result.Findings)
+	if strings.Contains(findings, "MC-2002") {
+		t.Fatal("repeated source id was copied into a finding")
 	}
-
-	blank, err := ReadContactsExport(context.Background(), strings.NewReader("Name,\nAda,Lovelace\n"))
+	blank, err := ReadContactsExport(context.Background(), strings.NewReader("First Name,Last Name\nRowan,Example\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(blank.Contacts) != 0 {
-		t.Fatal("accepted a blank header")
+		t.Fatalf("invented contact %+v", blank.Contacts)
 	}
-	assertField(t, blank, kindMalformed, "Contacts", "", "blank or non-UTF-8")
-
-	mixed, err := ReadContactsExport(context.Background(), strings.NewReader("Name\n\xff\nGrace\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(mixed.Contacts) != 1 || mixed.Contacts[0].Row != 2 || mixed.Contacts[0].Cells[0].Value != "Grace" {
-		t.Fatalf("kept rows %+v", mixed.Contacts)
-	}
-	assertField(t, mixed, kindMalformed, "Contacts", "Name", "not UTF-8")
-
-	var buffer bytes.Buffer
-	archiveWriter := zip.NewWriter(&buffer)
-	writeZip(t, archiveWriter, "Cases.csv", "Name\nOne\n", 0)
-	writeZip(t, archiveWriter, "cases.CSV", "Name\nTwo\n", 0)
-	if err := archiveWriter.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reader := bytes.NewReader(buffer.Bytes())
-	_, err = ReadBackup(context.Background(), reader, reader.Size())
-	if err == nil || !strings.Contains(err.Error(), "duplicate mycase backup area") {
-		t.Fatalf("got %v", err)
-	}
+	assertFinding(t, blank, kindIDColumnMissing, areaContacts, 0, 0)
 }
 
-func TestMalformedCSVIsReported(t *testing.T) {
+func TestMalformedRowsAndUnsafeMembers(t *testing.T) {
 	broken, err := ReadContactsExport(context.Background(), strings.NewReader(readTestdata(t, "broken_clients.csv")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(broken.Contacts) != 0 {
-		t.Fatalf("mapped %d contacts from a broken file", len(broken.Contacts))
+		t.Fatalf("contacts %+v", broken.Contacts)
 	}
-	assertField(t, broken, kindMalformed, "Contacts", "", "parsing stopped")
+	assertFinding(t, broken, kindParseStopped, areaContacts, 1, 0)
+	if strings.Contains(mustJSON(t, broken.Findings), "Ada") {
+		t.Fatal("parse error echoed a cell")
+	}
 
-	short, err := ReadCasesExport(context.Background(), strings.NewReader("Name,Number\nOnly one\n"))
+	short, err := ReadCasesExport(context.Background(), strings.NewReader("MyCase ID,Open Date\nMC-1\nMC-2,2026-01-02\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(short.Matters) != 0 {
-		t.Fatalf("kept a short row: %+v", short.Matters)
+	if len(short.Matters) != 1 || short.Matters[0].SourceID != "MC-2" || short.Matters[0].Row != 2 {
+		t.Fatalf("matters %+v", short.Matters)
 	}
-	assertField(t, short, kindMalformed, "Cases", "", "wrong number of fields")
-
-	repeated, err := ReadContactsExport(context.Background(), strings.NewReader("Email,Email\nada@example.test,ada@example.test\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(repeated.Contacts) != 0 {
-		t.Fatal("accepted a repeated header")
-	}
-	assertField(t, repeated, kindMalformed, "Contacts", "Email", "repeats a column")
+	assertFinding(t, short, kindRowWidth, areaMatters, 1, 0)
 
 	empty, err := ReadContactsExport(context.Background(), strings.NewReader(""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertField(t, empty, kindMalformed, "Contacts", "", "no header row")
+	assertFinding(t, empty, kindNoHeader, areaContacts, 0, 0)
+
+	mixed, err := ReadContactsExport(context.Background(), strings.NewReader("MyCase ID,First Name\nMC-9,\xff\nMC-8,Quinn\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mixed.Contacts) != 2 {
+		t.Fatalf("contacts %+v", mixed.Contacts)
+	}
+	assertFinding(t, mixed, kindCellNotUTF8, areaContacts, 1, 2)
+
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	writeZip(t, archive, "cases.csv", "MyCase ID\nMC-1\n", 0)
+	writeZip(t, archive, "Cases.csv", "MyCase ID\nMC-2\n", 0)
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reader := bytes.NewReader(buffer.Bytes())
+	_, err = ReadBackup(context.Background(), reader, reader.Size())
+	if err == nil || err.Error() != "duplicate mycase backup area matters" {
+		t.Fatalf("got %v", err)
+	}
+
+	nested := zipMembers(t, map[string]string{"export/cases.csv": "MyCase ID\nMC-1\n"})
+	_, err = ReadBackup(context.Background(), nested, int64(nested.Len()))
+	if err == nil || strings.Contains(err.Error(), "export") || !strings.Contains(err.Error(), "invalid mycase backup member") {
+		t.Fatalf("got %v", err)
+	}
 }
 
 func TestBackupRejectsUnsafeMembers(t *testing.T) {
@@ -190,26 +191,43 @@ func TestBackupRejectsUnsafeMembers(t *testing.T) {
 		mode os.FileMode
 		want string
 	}{
-		{name: "parent segment", file: "../Cases.csv", want: "invalid mycase backup member"},
-		{name: "nested path", file: "export/Cases.csv", want: "invalid mycase backup member"},
-		{name: "duplicate path", file: "Cases.csv", want: "duplicate mycase backup member"},
-		{name: "symbolic link", file: "Cases.csv", mode: os.ModeSymlink, want: "invalid mycase backup member"},
+		{name: "parent segment", file: "../cases.csv", want: "invalid mycase backup member"},
+		{name: "duplicate path", file: "cases.csv", want: "duplicate mycase backup member"},
+		{name: "symbolic link", file: "notes.csv", mode: os.ModeSymlink, want: "invalid mycase backup member"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var buffer bytes.Buffer
 			archive := zip.NewWriter(&buffer)
-			writeZip(t, archive, "Cases.csv", "Name\nSynthetic\n", 0)
-			writeZip(t, archive, tc.file, "Name\nSynthetic\n", tc.mode)
+			writeZip(t, archive, "cases.csv", "MyCase ID\nMC-1\n", 0)
+			writeZip(t, archive, tc.file, "MyCase ID\nMC-1\n", tc.mode)
 			if err := archive.Close(); err != nil {
 				t.Fatal(err)
 			}
 			reader := bytes.NewReader(buffer.Bytes())
 			_, err := ReadBackup(context.Background(), reader, reader.Size())
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
+			if err == nil || err.Error() != tc.want {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestDocumentedAreaWithWrongTypeIsNotParsed(t *testing.T) {
+	archive := zipMembers(t, map[string]string{"cases.txt": "\"broken"})
+	result, err := ReadBackup(context.Background(), archive, int64(archive.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Matters) != 0 {
+		t.Fatal("parsed a non-csv case file")
+	}
+	assertFinding(t, result, kindMemberNotCSV, areaMatters, 0, 1)
+	if finding(result, kindMalformed, areaMatters) != nil || finding(result, kindParseStopped, areaMatters) != nil {
+		t.Fatal("non-csv member was parsed")
+	}
+	if strings.Contains(mustJSON(t, result.Findings), "cases.txt") {
+		t.Fatal("finding echoed the member name")
 	}
 }
 
@@ -221,38 +239,12 @@ func TestUnderscoreMemberNameMatchesDocumentedArea(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Other) != 1 || result.Other[0].Member != "Account activity" {
-		t.Fatalf("other rows %+v", result.Other)
-	}
-	if hasAbsent(result, "Account activity") {
+	assertFinding(t, result, kindLedgerUnposted, areaAccountActivity, 0, 0)
+	if finding(result, kindAreaAbsent, areaAccountActivity) != nil {
 		t.Fatal("normalized member was also reported absent")
 	}
-	assertField(t, result, kindUnsupported, "Account activity", "", "creates no ledger entries")
-}
-
-func hasAbsent(result Result, member string) bool {
-	for _, item := range result.Findings {
-		if item.Kind == kindMissing && item.Member == member && strings.Contains(item.Detail, "absent") {
-			return true
-		}
-	}
-	return false
-}
-
-func TestDocumentedAreaWithWrongTypeIsNotParsed(t *testing.T) {
-	archive := zipMembers(t, map[string]string{
-		"Cases.txt": "\"broken",
-	})
-	result, err := ReadBackup(context.Background(), archive, int64(archive.Len()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Matters) != 0 {
-		t.Fatal("parsed a non-csv case file")
-	}
-	assertField(t, result, kindUnsupported, "Cases", "Cases.txt", "not a .csv member")
-	if finding(result, kindMalformed, "Cases") != nil {
-		t.Fatal("non-csv member was parsed as csv")
+	if strings.Contains(mustJSON(t, result.Findings), "Amount") {
+		t.Fatal("finding echoed a header")
 	}
 }
 
@@ -269,7 +261,7 @@ func TestReadLimitsAndCancellation(t *testing.T) {
 	}
 	maxMemberBytes = previousBytes
 	maxRows = 1
-	_, err = ReadContactsExport(context.Background(), strings.NewReader("Name\nOne\nTwo\n"))
+	_, err = ReadContactsExport(context.Background(), strings.NewReader("MyCase ID\nMC-1\nMC-2\n"))
 	if !errors.Is(err, errTooManyRows) {
 		t.Fatalf("got %v, want row limit", err)
 	}
@@ -281,7 +273,7 @@ func TestReadLimitsAndCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v, want cancellation", err)
 	}
-	_, err = ReadCasesExport(ctx, strings.NewReader("Name\nSynthetic\n"))
+	_, err = ReadCasesExport(ctx, strings.NewReader("MyCase ID\nMC-1\n"))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v, want cancellation", err)
 	}
@@ -330,31 +322,40 @@ func readTestdata(t *testing.T, name string) string {
 	return string(body)
 }
 
-func mustJSON(t *testing.T, result Result) string {
+func mustJSON(t *testing.T, value any) string {
 	t.Helper()
-	encoded, err := json.Marshal(result)
+	encoded, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(encoded)
 }
 
-func assertField(t *testing.T, result Result, kind, member, field, detail string) {
+func assertFinding(t *testing.T, result Result, kind, area string, row, column int) {
 	t.Helper()
 	for _, item := range result.Findings {
-		if item.Kind == kind && item.Member == member && item.Field == field && strings.Contains(item.Detail, detail) {
+		if item.Kind == kind && item.Area == area && item.Row == row && item.Column == column {
 			return
 		}
 	}
-	t.Fatalf("missing %s finding member %q field %q detail %q in %+v", kind, member, field, detail, result.Findings)
+	t.Fatalf("missing %s area %s row %d column %d in %+v", kind, area, row, column, result.Findings)
 }
 
-func finding(result Result, kind, detail string) *Finding {
+func finding(result Result, kind, area string) *Finding {
 	for i := range result.Findings {
 		item := &result.Findings[i]
-		if item.Kind == kind && strings.Contains(item.Detail, detail) {
+		if item.Kind == kind && item.Area == area {
 			return item
 		}
 	}
 	return nil
+}
+
+func hasUnresolved(result Result, area, reason, value string) bool {
+	for _, item := range result.Unresolved {
+		if item.Area == area && item.Reason == reason && item.Value == value {
+			return true
+		}
+	}
+	return false
 }

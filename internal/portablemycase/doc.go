@@ -1,24 +1,24 @@
 // Package portablemycase reads a MyCase export without guessing fields.
 //
-// MyCase documents two ways out of the product in "Migrating out of MyCase"
-// (https://supportcenter.mycase.com/en/articles/9370346-migrating-out-of-mycase):
-// a Contacts CSV, a Cases CSV, and a full backup ZIP. The article says the ZIP
-// holds 16 files, then names 17 CSV areas: account activity, appointments,
-// cases, clients, companies, documents, emails, expenses, flat fees, invoice
-// discounts, invoices, locations, messages, tasks, text messages, time entries,
-// and trust activity. It also says the backup omits document bytes, invoice and
-// intake form PDFs, comments on tasks, and linked emails. It does not publish
-// column headers, ZIP paths, or a native identifier column.
+// MyCase documents a Contacts CSV, a Cases CSV, and a full-backup ZIP in
+// "Migrating out of MyCase"
+// (https://supportcenter.mycase.com/en/articles/9370346-migrating-out-of-mycase).
+// That article names the backup areas and the items the backup leaves out. It
+// does not publish column headers or ZIP paths.
 //
-// The contact and case import templates
-// (https://supportcenter.mycase.com/en/articles/9370354-importing-contacts-companies
-// and https://supportcenter.mycase.com/en/articles/9370353-importing-cases)
-// name some inbound columns. Those templates load data into MyCase. They are
-// not the export files, so their headers are not mapped here.
+// A header-only inspection of a preserved export confirmed three native
+// filenames and a column subset. people.csv can contain MyCase ID, First Name,
+// Middle Name, Last Name, Company, Work Phone, Home Phone, Mobile Phone, and
+// Archived. companies.csv can contain MyCase ID, Company, and Archived.
+// cases.csv can contain MyCase ID, Open Date, and Practice Area, and it can
+// repeat the Lead Attorney and Originating Attorney headers. Those names are
+// a subset. A column's presence does not establish how its values are encoded
+// or that the export is complete.
 //
-// This repository has no MyCase export schema. The Open API is a separate
-// surface and is not applied to CSV headers. This package therefore keeps
-// every cell under its source header, preserves source text, and reports the
-// missing column evidence. It does not write contacts, matters, files, or
-// ledger entries.
+// This package maps MyCase ID as text on those three areas, and the basic
+// person fields other than Company. Company on a person, case dates, practice
+// area, and attorney headers stay unresolved. Repeated mapped headers are
+// ambiguous and are not chosen. Repeated unsupported headers do not block the
+// mapped fields. Diagnostics use area codes, positions, and reason codes.
+// Nothing here writes a domain record.
 package portablemycase
