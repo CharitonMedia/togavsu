@@ -448,6 +448,42 @@ func TestPropagatedRefundReleasesItsBillingPair(t *testing.T) {
 	}
 }
 
+func TestDepositReplayStagesRefundBillingPair(t *testing.T) {
+	req := load(t, "match.json")
+	deposit := req.Effects[0]
+	deposit.AmountMinor = "100"
+	req.Effects = []TrustEffect{deposit, {
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-refund-1",
+		Kind: "refund", AmountMinor: "-40", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-deposit-1",
+	}}
+	req.Billing = []BillingEffect{{
+		SourceSystem: "synthetic-source", Dataset: "billing-fixture", SourceID: "bill-deposit",
+		Kind: "payment", AmountMinor: "100", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: deposit.EffectiveOn, Replay: true,
+	}, {
+		SourceSystem: "synthetic-source", Dataset: "billing-fixture", SourceID: "bill-refund",
+		Kind: "refund", AmountMinor: "-40", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+	}}
+	req.Links = []Link{
+		{TrustSourceID: "tr-deposit-1", BillingSourceID: "bill-deposit", Proof: ProofVerified},
+		{TrustSourceID: "tr-refund-1", BillingSourceID: "bill-refund", Proof: ProofVerified},
+	}
+	req.Statements[0].BalanceMinor = "0"
+	req.Statements[0].OpeningMinor = "0"
+	req.Controls[0].AmountMinor = "0"
+	res := run(t, req)
+	if contains(res.Buckets[0].CountedTrustIDs, "tr-refund-1") || contains(res.Buckets[0].CountedTrustIDs, "tr-deposit-1") {
+		t.Fatalf("staged deposit chain counted %#v", res.Buckets[0])
+	}
+	if contains(res.Buckets[0].PairedBillingIDs, "bill-refund") || contains(res.Buckets[0].PairedBillingIDs, "bill-deposit") {
+		t.Fatalf("staged billing pair still paired %#v", res.Buckets[0])
+	}
+	assertOrderIndependent(t, req)
+}
+
 func TestLinkCheckStagesOriginalBeforeSum(t *testing.T) {
 	req := load(t, "match.json")
 	deposit := req.Effects[0]

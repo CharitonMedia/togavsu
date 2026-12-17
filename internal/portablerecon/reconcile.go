@@ -124,11 +124,9 @@ func Reconcile(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return cancelledResult(req), err
 	}
-	releaseBrokenPairs(rows, rep)
-	if err := propagateStagedOriginals(ctx, originals, rep); err != nil {
+	if err := closeStaged(ctx, rows, originals, rep); err != nil {
 		return cancelledResult(req), err
 	}
-	releaseBrokenPairs(rows, rep)
 	if halted(ctx, req) {
 		return cancelledResult(req), ctx.Err()
 	}
@@ -593,8 +591,8 @@ func applyProof(trustItem, bill *row, proof string, rep *report) {
 			rep.stage(CodeUnverifiedLinkage, bill)
 			return
 		}
-		// A staged billing pair is applied in releaseBrokenPairs, after original
-		// references are built, so dependents can be invalidated with the original.
+		// Keep the pair so a billing row that is already staged can be applied
+		// before settlement, without dropping the original-reference graph.
 		trustItem.pair = bill
 		trustItem.pairOK = true
 	case ProofUnverified, "":
@@ -830,6 +828,9 @@ func settleGroup(original *row, deps []*row, rep *report) {
 	var refunds []*row
 	var reversals []*row
 	for _, item := range deps {
+		if item.stage {
+			continue
+		}
 		if item.kind == trust.TypeReversal {
 			if original.kind == trust.TypeReversal {
 				rep.stage(CodeUnverifiedOriginal, item)
@@ -911,6 +912,58 @@ func stageKnownPairFailures(rows []*row, rep *report) {
 		}
 		rep.stage(CodeUnverifiedLinkage, item)
 	}
+}
+
+// closeStaged repeats one order until it holds: propagate staged originals,
+// then stage the other side of any billing pair that lost one side. A pass
+// that stages nothing is done. The walk stops when the run is cancelled.
+func closeStaged(ctx context.Context, rows []*row, link map[*row]*row, rep *report) error {
+	var last int
+	var seen bool
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := propagateStagedOriginals(ctx, link, rep); err != nil {
+			return err
+		}
+		releaseBrokenPairs(rows, rep)
+		if effectsClosed(rows, link) {
+			return nil
+		}
+		staged := countStaged(rows)
+		if seen && staged == last {
+			return nil
+		}
+		seen = true
+		last = staged
+	}
+}
+
+func countStaged(rows []*row) int {
+	var n int
+	for _, item := range rows {
+		if item.stage {
+			n++
+		}
+	}
+	return n
+}
+
+// effectsClosed is the pass invariant: a staged original has staged dependents,
+// and a staged side of a billing pair is not still paired.
+func effectsClosed(rows []*row, link map[*row]*row) bool {
+	for _, item := range rows {
+		if item.pairOK && item.pair != nil && (item.stage || item.pair.stage) {
+			return false
+		}
+	}
+	for item, original := range link {
+		if original != nil && original.stage && !item.stage {
+			return false
+		}
+	}
+	return true
 }
 
 func releaseBrokenPairs(rows []*row, rep *report) {
