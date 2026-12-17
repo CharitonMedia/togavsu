@@ -21,6 +21,53 @@ func TestParsePortabilityAbsentIsAnOldModule(t *testing.T) {
 	}
 }
 
+func TestParsePortabilityRejectsDuplicateKeys(t *testing.T) {
+	cases := []struct {
+		name string
+		json string
+		hide string
+	}{
+		{
+			name: "module id",
+			json: `{"module_id":"matter-clock","module_id":"email","module_version":"1.0.0","capabilities":[` + exporterCapability("matter-clock.targets") + `]}`,
+			hide: "email",
+		},
+		{
+			name: "enabled",
+			json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":false,"enabled":true,"scopes":["firm"],"schemas":[{"entity":"matter-clock.targets","schema_version":1}]}]}`,
+			hide: "true",
+		},
+		{
+			name: "schema version",
+			json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":true,"scopes":["firm"],"schemas":[{"entity":"matter-clock.targets","schema_version":1,"schema_version":2}]}]}`,
+			hide: "schema_version\":2",
+		},
+		{
+			name: "enabled case alias",
+			json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"Enabled":true,"scopes":["firm"],"schemas":[{"entity":"matter-clock.targets","schema_version":1}]}]}`,
+			hide: "Enabled",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := modulekit.ParsePortability([]byte(tc.json))
+			var pe *modulekit.PortabilityError
+			if doc != nil || !errors.As(err, &pe) || pe.Code != modulekit.PortabilityInvalidDeclaration || strings.Contains(pe.Error(), tc.hide) {
+				t.Fatalf("doc %+v error %v", doc, err)
+			}
+			req := firmRequest()
+			calls := 0
+			out := modulekit.ValidatePortability(context.Background(), doc, req, func(context.Context, modulekit.PortabilityDeclaration, modulekit.PortabilityCapability, modulekit.PortabilityRequest) error {
+				calls++
+				return nil
+			})
+			if calls != 0 || out.Code == modulekit.PortabilityReady {
+				t.Fatalf("duplicate declaration negotiated: calls %d %+v", calls, out)
+			}
+		})
+	}
+}
+
 func TestParsePortabilityRejectsABadDeclaration(t *testing.T) {
 	cases := []struct {
 		name string
@@ -105,10 +152,10 @@ func TestValidatePortabilityReadyDoesNotAuthorize(t *testing.T) {
 		if request.Schemas[0].Path != "modules/matter-clock/schemas/targets.schema.json" {
 			t.Fatalf("path: %+v", request.Schemas)
 		}
-		return modulekit.ValidatePortabilityRecord(context.Background(), []byte(`{"id":"target-1","name":"Synthetic","api_key":"synthetic-secret-value"}`))
+		return nil
 	})
 	assertClosed(t, out)
-	if out.Code != modulekit.PortabilityReady || out.Coverage != modulekit.PortabilityCoverageValidated || out.Detail != "" {
+	if out.Code != modulekit.PortabilityReady || out.Coverage != modulekit.PortabilityCoverageCompatible || out.Detail != "" {
 		t.Fatalf("outcome: %+v", out)
 	}
 	if len(saw) != 0 {
@@ -118,7 +165,7 @@ func TestValidatePortabilityReadyDoesNotAuthorize(t *testing.T) {
 		t.Fatalf("schemas: %+v", out.Schemas)
 	}
 	encoded, _ := json.Marshal(out)
-	if bytes.Contains(encoded, []byte("synthetic-secret-value")) || bytes.Contains(encoded, []byte("matter-clock.notes")) {
+	if bytes.Contains(encoded, []byte("matter-clock.notes")) {
 		t.Fatalf("outcome copied record or undeclared schema data: %s", encoded)
 	}
 }
@@ -142,6 +189,10 @@ func TestValidatePortabilityFailureOutcomes(t *testing.T) {
 		gaps   []string
 	}{
 		{name: "old module", doc: nil, code: modulekit.PortabilityUnsupported, detail: modulekit.PortabilityDetailUndeclared},
+		{name: "old module without installation", doc: nil, edit: func(r *modulekit.PortabilityRequest) { r.Installation = "" }, code: modulekit.PortabilityUnsupported, detail: modulekit.PortabilityDetailUndeclared},
+		{name: "missing installation", doc: doc, edit: func(r *modulekit.PortabilityRequest) { r.Installation = "" }, code: modulekit.PortabilityInvalidRequest},
+		{name: "unknown installation", doc: doc, edit: func(r *modulekit.PortabilityRequest) { r.Installation = "unverified" }, code: modulekit.PortabilityInvalidRequest},
+		{name: "missing installation does not negotiate a version", doc: versionTwo(doc), edit: func(r *modulekit.PortabilityRequest) { r.Installation = "" }, code: modulekit.PortabilityInvalidRequest},
 		{name: "other role", doc: doc, edit: func(r *modulekit.PortabilityRequest) { r.Role = modulekit.PortabilityImporter }, code: modulekit.PortabilityUnsupported, detail: modulekit.PortabilityDetailUndeclared},
 		{name: "capability off", doc: disabledCapability(doc), code: modulekit.PortabilityDisabled, detail: modulekit.PortabilityDetailCapabilityDisabled},
 		{name: "module disabled", doc: doc, edit: func(r *modulekit.PortabilityRequest) { r.Installation = modulekit.PortabilityModuleDisabled }, code: modulekit.PortabilityDisabled, detail: modulekit.PortabilityDetailModuleDisabled},
@@ -282,7 +333,7 @@ func TestValidatePortabilityValidatorFailures(t *testing.T) {
 		if !reflect.DeepEqual(request.MatterIDs, []string{"matter-synthetic-1", "matter-synthetic-2"}) {
 			t.Fatalf("matter ids: %v", request.MatterIDs)
 		}
-		return modulekit.ValidatePortabilityRecord(ctx, []byte(`{"name":"Synthetic"}`))
+		return errors.New("synthetic-secret-value")
 	})
 	assertClosed(t, out)
 	encoded, _ := json.Marshal(out)
@@ -291,40 +342,12 @@ func TestValidatePortabilityValidatorFailures(t *testing.T) {
 	}
 
 	out = modulekit.ValidatePortability(context.Background(), doc, req, func(context.Context, modulekit.PortabilityDeclaration, modulekit.PortabilityCapability, modulekit.PortabilityRequest) error {
-		return &modulekit.PortabilityError{Code: modulekit.PortabilityUnsupported, Message: "synthetic-secret-value"}
+		return errors.New("synthetic-secret-value")
 	})
 	assertClosed(t, out)
 	encoded, _ = json.Marshal(out)
-	if out.Code != modulekit.PortabilityUnsupported || out.Detail != modulekit.PortabilityDetailValidator || out.Coverage != modulekit.PortabilityCoveragePartial || bytes.Contains(encoded, []byte("synthetic-secret-value")) {
-		t.Fatalf("validator outcome: %s", encoded)
-	}
-}
-
-func TestValidatePortabilityRecord(t *testing.T) {
-	ctx := context.Background()
-	if err := modulekit.ValidatePortabilityRecord(ctx, []byte("{\"id\":\"target-1\",\"nested\":{\"id\":\"inner\"}}\n")); err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range [][]byte{
-		[]byte(`{"name":"Synthetic"}`),
-		[]byte(`{"id":" "}`),
-		[]byte(`{"id":1}`),
-		[]byte(`{"id":"target-1","id":"target-2"}`),
-		[]byte(`[]`),
-		[]byte("{\"id\":\"target-1\"}{}"),
-		[]byte{0xff, '{'},
-		bytes.Repeat([]byte("a"), 1<<20+1),
-	} {
-		err := modulekit.ValidatePortabilityRecord(ctx, line)
-		var pe *modulekit.PortabilityError
-		if !errors.As(err, &pe) || pe.Code != modulekit.PortabilityValidationFailed || strings.Contains(pe.Error(), "target-2") {
-			t.Fatalf("line %q: %v", line, err)
-		}
-	}
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	if err := modulekit.ValidatePortabilityRecord(cancelled, []byte(`{"id":"target-1"}`)); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled record: %v", err)
+	if out.Code != modulekit.PortabilityValidationFailed || out.Coverage != modulekit.PortabilityCoverageUnverified || bytes.Contains(encoded, []byte("synthetic-secret-value")) {
+		t.Fatalf("callback outcome: %s", encoded)
 	}
 }
 
@@ -359,6 +382,7 @@ func firmRequest() modulekit.PortabilityRequest {
 		Format:            modulekit.PortabilityFormat,
 		FormatVersion:     modulekit.PortabilityFormatVersion,
 		Scope:             modulekit.PortabilityScopeFirm,
+		Installation:      modulekit.PortabilityInstalled,
 		Schemas: []modulekit.PortabilitySchema{{
 			Entity:        "matter-clock.targets",
 			SchemaVersion: 1,
@@ -403,7 +427,7 @@ func exporterCapability(entity string) string {
 
 func assertClosed(t *testing.T, out modulekit.PortabilityOutcome) {
 	t.Helper()
-	if out.Contract != modulekit.PortabilityContract || out.AuthorizesRecords || out.AuthorizesFiles || !out.RequiresMatterWalls || !out.RequiresAdminApproval {
+	if out.Contract != modulekit.PortabilityContract || !out.Internal || out.AuthorizesRecords || out.AuthorizesFiles || !out.RequiresMatterWalls || !out.RequiresAdminApproval {
 		t.Fatalf("authorization flags: %+v", out)
 	}
 }

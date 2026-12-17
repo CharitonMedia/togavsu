@@ -1,7 +1,12 @@
 // Portability is the opt-in module import/export contract (module.portability.v1).
-// A module that never declares it keeps working. A declaration names the
-// exporter or importer schemas a module can validate. It does not authorize
-// records or files, and it does not satisfy matter walls or administrator approval.
+// A module that never declares it keeps working. A declaration names the exporter
+// or importer schemas a module can negotiate. It does not authorize records or
+// files, and it does not apply matter walls or administrator approval.
+//
+// Outcomes are internal. Core filters them by the requester's authorized modules
+// and categories before a manifest, a warning, or the archive's aggregate
+// completeness uses them. This package does not isolate a module runtime. The
+// caller authorizes and filters matter IDs before it passes them in.
 package modulekit
 
 import (
@@ -13,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -21,14 +27,14 @@ import (
 const (
 	// PortabilityContract is the versioned capability contract this kit implements.
 	PortabilityContract = "module.portability.v1"
-	// PortabilityFormat is the portable archive format a v1 capability can validate.
+	// PortabilityFormat is the portable archive format a v1 capability can negotiate.
 	PortabilityFormat = "togavsu-portable-data"
 	// PortabilityFormatVersion is the archive format version a v1 capability accepts.
-	PortabilityFormatVersion = 1
+	PortabilityFormatVersion = int(0) + 1
 	// PortabilityCapabilityVersion is the capability version this kit can mark ready.
-	PortabilityCapabilityVersion = 1
+	PortabilityCapabilityVersion = PortabilityFormatVersion
 	// PortabilitySchemaVersion is the entity schema major version this kit can mark ready.
-	PortabilitySchemaVersion = 1
+	PortabilitySchemaVersion = PortabilityFormatVersion
 
 	// PortabilityExporter and PortabilityImporter are the opt-in roles.
 	PortabilityExporter = "exporter"
@@ -38,8 +44,8 @@ const (
 	PortabilityScopeFirm   = "firm"
 	PortabilityScopeMatter = "matter"
 
-	// Installation states the caller reports. Empty means the module is installed and enabled.
-	// This kit does not discover installation state.
+	// Installation states come from the caller's trusted inventory.
+	// Empty is not enabled. This kit does not discover installation state.
 	PortabilityInstalled      = "enabled"
 	PortabilityModuleDisabled = "disabled"
 	PortabilityModuleRetained = "retained"
@@ -54,9 +60,8 @@ const (
 	PortabilityInvalidRequest      = "invalid_request"
 	PortabilityValidationFailed    = "validation_failed"
 
-	// Coverage is how far this call got. It is never "complete".
+	// Coverage is an internal negotiation signal. It is never archive completeness.
 	PortabilityCoverageCompatible = "compatible"
-	PortabilityCoverageValidated  = "validated"
 	PortabilityCoveragePartial    = "partial"
 	PortabilityCoverageUnverified = "unverified"
 
@@ -72,20 +77,23 @@ const (
 	PortabilityDetailModuleDisabled     = "module_disabled"
 	PortabilityDetailModuleRetained     = "module_retained"
 	PortabilityDetailCapabilityDisabled = "capability_disabled"
-	PortabilityDetailValidator          = "validator"
 )
 
 const (
 	portabilityMaxDeclaration = 1 << 20
-	portabilityMaxRecordLine  = 1 << 20
-	portabilityMaxSchemas     = 256
-	portabilityMaxLimitations = 256
+	portabilityMaxSchemas     = 1 << 8
+	portabilityMaxLimitations = portabilityMaxSchemas
 	// The same ID count the portable archive reader allows in one core stream.
-	portabilityMaxMatterIDs = 256 << 10
+	portabilityMaxMatterIDs   = 1 << 18
+	portabilityMaxEntityLen   = 1<<6 - 1
+	portabilityMaxVersionLen  = 1 << 6
+	portabilityMaxMatterIDLen = 1 << 7
 )
 
-// PortabilityError is a stable failure from parsing a declaration or from a validator.
-// ValidatePortability does not copy Message into the outcome.
+var portabilityKnownRoles = []string{PortabilityExporter, PortabilityImporter}
+
+// PortabilityError is a stable parse failure. ValidatePortability does not copy
+// Message or the declaration text into the outcome.
 type PortabilityError struct {
 	Code    string
 	Path    string
@@ -106,7 +114,7 @@ func (e *PortabilityError) Error() string {
 	return "modulekit: " + msg
 }
 
-// PortabilitySchema is one entity schema a capability can validate.
+// PortabilitySchema is one entity schema a capability can negotiate.
 // Path is the canonical archive member. An empty Path is filled from Entity.
 type PortabilitySchema struct {
 	Entity        string `json:"entity"`
@@ -132,9 +140,10 @@ type PortabilityDeclaration struct {
 	Capabilities  []PortabilityCapability `json:"capabilities"`
 }
 
-// PortabilityRequest is what the caller asks to validate.
-// MatterIDs are opaque. They are shown to the validator and never copied into the outcome.
-// This request does not prove the caller may read those matters.
+// PortabilityRequest is what the caller asks to negotiate.
+// Installation must come from a trusted inventory when a declaration is present.
+// MatterIDs are opaque. The caller filters and authorizes them before this call.
+// They are shown to the callback and never copied into the outcome.
 type PortabilityRequest struct {
 	ModuleID          string
 	Role              string
@@ -147,9 +156,11 @@ type PortabilityRequest struct {
 	MatterIDs         []string
 }
 
-// PortabilityOutcome is the deterministic result of one negotiation or validation.
+// PortabilityOutcome is an internal negotiation result.
 // AuthorizesRecords and AuthorizesFiles are always false.
 // RequiresMatterWalls and RequiresAdminApproval are always true.
+// Internal is always true: core filters the outcome by authorized module and
+// category visibility before it can affect aggregate archive completeness.
 type PortabilityOutcome struct {
 	Contract              string              `json:"contract"`
 	Code                  string              `json:"code"`
@@ -165,86 +176,81 @@ type PortabilityOutcome struct {
 	AuthorizesFiles       bool                `json:"authorizes_files"`
 	RequiresMatterWalls   bool                `json:"requires_matter_walls"`
 	RequiresAdminApproval bool                `json:"requires_admin_approval"`
+	Internal              bool                `json:"internal"`
 }
 
-// PortabilityValidator validates one ready capability. It must return when ctx ends.
-// A nil validator means the caller asked for schema negotiation only.
+// PortabilityValidator is an optional callback for a capability that already negotiated ready.
+// It runs in the caller's process. It must return when ctx ends. A nil callback means
+// negotiation only. The kit does not validate records inside the callback.
 type PortabilityValidator func(ctx context.Context, doc PortabilityDeclaration, capability PortabilityCapability, req PortabilityRequest) error
 
-type rawDeclaration struct {
-	ModuleID      string          `json:"module_id"`
-	ModuleVersion string          `json:"module_version"`
-	Capabilities  []rawCapability `json:"capabilities"`
-}
-
-type rawCapability struct {
-	Role              string              `json:"role"`
-	CapabilityVersion int                 `json:"capability_version"`
-	Enabled           *bool               `json:"enabled"`
-	Scopes            []string            `json:"scopes"`
-	Schemas           []PortabilitySchema `json:"schemas"`
-	Limitations       []string            `json:"limitations"`
-}
+var (
+	declarationKeys = []string{"module_id", "module_version", "capabilities"}
+	capabilityKeys  = []string{"role", "capability_version", "enabled", "scopes", "schemas", "limitations"}
+	schemaKeys      = []string{"entity", "schema_version", "path"}
+)
 
 // ParsePortability reads an opt-in declaration.
 // Empty input, whitespace, null, and an empty object are a module that did not opt in:
 // they return a nil declaration and no error so an old module stays valid.
+// Duplicate keys and case-only aliases of a known field are refused at the declaration,
+// capability, and schema objects, so a second value cannot change the capability.
 func ParsePortability(data []byte) (*PortabilityDeclaration, error) {
 	if len(data) > portabilityMaxDeclaration {
-		return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Message: "declaration exceeds size limit"}
+		return nil, declarationErr("", "declaration exceeds size limit")
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
 	}
-	if !utf8.Valid(trimmed) {
-		return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Message: "declaration must be UTF-8"}
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	var raw rawDeclaration
-	if err := dec.Decode(&raw); err != nil {
-		msg := "declaration is not valid JSON"
-		if strings.Contains(err.Error(), "unknown field") {
-			msg = "declaration has an unknown field"
-		}
-		return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Message: msg}
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Message: "unexpected content after declaration"}
-	}
-	if raw.ModuleID == "" && raw.ModuleVersion == "" && len(raw.Capabilities) == 0 {
-		return nil, nil
-	}
-	doc := &PortabilityDeclaration{
-		ModuleID:      raw.ModuleID,
-		ModuleVersion: raw.ModuleVersion,
-		Capabilities:  make([]PortabilityCapability, 0, len(raw.Capabilities)),
-	}
-	for i, cap := range raw.Capabilities {
-		path := "capabilities[" + strconv.Itoa(i) + "]"
-		if cap.Enabled == nil {
-			return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: path + ".enabled", Message: "enabled is required"}
-		}
-		doc.Capabilities = append(doc.Capabilities, PortabilityCapability{
-			Role:              cap.Role,
-			CapabilityVersion: cap.CapabilityVersion,
-			Enabled:           *cap.Enabled,
-			Scopes:            cap.Scopes,
-			Schemas:           cap.Schemas,
-			Limitations:       cap.Limitations,
-		})
-	}
-	normalized, err := normalizeDeclaration(doc)
+	fields, err := jsonObject(trimmed)
 	if err != nil {
 		return nil, err
+	}
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	if err := exactKeys(fields, declarationKeys); err != nil {
+		return nil, err
+	}
+	doc := &PortabilityDeclaration{}
+	if raw, ok := fields["module_id"]; ok {
+		if err := json.Unmarshal(raw, &doc.ModuleID); err != nil {
+			return nil, declarationErr("module_id", "module id must be a string")
+		}
+	}
+	if raw, ok := fields["module_version"]; ok {
+		if err := json.Unmarshal(raw, &doc.ModuleVersion); err != nil {
+			return nil, declarationErr("module_version", "module version must be a string")
+		}
+	}
+	if raw, ok := fields["capabilities"]; ok {
+		items, err := jsonArray(raw)
+		if err != nil {
+			return nil, declarationErr("capabilities", "capabilities must be an array")
+		}
+		for i, item := range items {
+			capability, err := decodeCapability(item, "capabilities["+strconv.Itoa(i)+"]")
+			if err != nil {
+				return nil, err
+			}
+			doc.Capabilities = append(doc.Capabilities, capability)
+		}
+	}
+	if doc.ModuleID == "" && doc.ModuleVersion == "" && len(doc.Capabilities) == 0 {
+		return nil, nil
+	}
+	normalized, normErr := normalizeDeclaration(doc)
+	if normErr != nil {
+		return nil, normErr
 	}
 	return normalized, nil
 }
 
-// ValidatePortability negotiates one capability and, when it is ready, calls validate.
-// An already cancelled context returns before negotiation and does not call validate.
+// ValidatePortability negotiates one capability. It calls validate only when the
+// capability is ready and the context is still active. An opted-in declaration with
+// a missing or unknown installation does not become enabled and does not call validate.
+// Cancellation returns before negotiation, and again if the context ends during validate.
 // The outcome never authorizes records or files.
 func ValidatePortability(ctx context.Context, doc *PortabilityDeclaration, req PortabilityRequest, validate PortabilityValidator) PortabilityOutcome {
 	if ctx == nil {
@@ -254,10 +260,7 @@ func ValidatePortability(ctx context.Context, doc *PortabilityDeclaration, req P
 		return cancelledOutcome(req)
 	}
 	outcome, normalized, capability, request := negotiatePortability(doc, req)
-	if outcome.Code != PortabilityReady {
-		return outcome
-	}
-	if validate == nil {
+	if outcome.Code != PortabilityReady || validate == nil {
 		return outcome
 	}
 	if ctx.Err() != nil {
@@ -267,78 +270,27 @@ func ValidatePortability(ctx context.Context, doc *PortabilityDeclaration, req P
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return cancelledOutcome(req)
 	}
-	if err == nil {
-		outcome.Coverage = PortabilityCoverageValidated
-		outcome.Message = "Validation finished. It does not authorize records or files."
-		return outcome
-	}
-	var pe *PortabilityError
-	if errors.As(err, &pe) {
-		switch pe.Code {
-		case PortabilityUnsupported, PortabilityDisabled, PortabilityVersionIncompatible:
-			out := baseOutcome(pe.Code, PortabilityCoveragePartial, outcomeMessage(pe.Code))
-			out.ModuleID = request.ModuleID
-			out.Role = request.Role
-			out.Installation = request.Installation
-			out.Detail = PortabilityDetailValidator
-			return out
-		}
-	}
-	out := baseOutcome(PortabilityValidationFailed, PortabilityCoverageUnverified, outcomeMessage(PortabilityValidationFailed))
-	out.ModuleID = request.ModuleID
-	out.Role = request.Role
-	out.Installation = request.Installation
-	return out
-}
-
-// ValidatePortabilityRecord checks one synthetic JSONL record's structure:
-// UTF-8, one JSON object, unique top-level keys, and a nonempty string id.
-// It does not apply JSON Schema keywords, look for credentials, or authorize the record.
-func ValidatePortabilityRecord(ctx context.Context, line []byte) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if len(line) > portabilityMaxRecordLine {
-		return &PortabilityError{Code: PortabilityValidationFailed, Message: "record exceeds size limit"}
-	}
-	if !utf8.Valid(line) {
-		return &PortabilityError{Code: PortabilityValidationFailed, Message: "record must be UTF-8"}
-	}
-	fields, err := portabilityObject(line)
 	if err != nil {
-		return err
+		out := baseOutcome(PortabilityValidationFailed, PortabilityCoverageUnverified, outcomeMessage(PortabilityValidationFailed))
+		out.ModuleID = request.ModuleID
+		out.Role = request.Role
+		out.Installation = request.Installation
+		return out
 	}
-	raw, ok := fields["id"]
-	if !ok {
-		return &PortabilityError{Code: PortabilityValidationFailed, Message: "record id must be a nonempty string"}
-	}
-	var id string
-	if err := json.Unmarshal(raw, &id); err != nil || strings.TrimSpace(id) == "" {
-		return &PortabilityError{Code: PortabilityValidationFailed, Message: "record id must be a nonempty string"}
-	}
-	return nil
+	return outcome
 }
 
 func negotiatePortability(doc *PortabilityDeclaration, req PortabilityRequest) (PortabilityOutcome, PortabilityDeclaration, PortabilityCapability, PortabilityRequest) {
-	installation, ok := normalizeInstallation(req.Installation)
-	if !ok || !validRequest(req) {
-		out := baseOutcome(PortabilityInvalidRequest, PortabilityCoverageUnverified, outcomeMessage(PortabilityInvalidRequest))
-		if domain.ValidModuleID(req.ModuleID) {
-			out.ModuleID = req.ModuleID
-		}
-		if req.Role == PortabilityExporter || req.Role == PortabilityImporter {
-			out.Role = req.Role
-		}
-		return out, PortabilityDeclaration{}, PortabilityCapability{}, PortabilityRequest{}
+	if !validRequest(req) {
+		return invalidRequest(req), PortabilityDeclaration{}, PortabilityCapability{}, PortabilityRequest{}
 	}
-	req.Installation = installation
+	installation, known := knownInstallation(req.Installation)
+	if req.Installation != "" && !known {
+		return invalidRequest(req), PortabilityDeclaration{}, PortabilityCapability{}, PortabilityRequest{}
+	}
 	request := cloneRequest(req)
 	var normalized PortabilityDeclaration
 	if doc != nil {
-		var err *PortabilityError
 		checked, err := normalizeDeclaration(doc)
 		if err != nil {
 			out := baseOutcome(PortabilityInvalidDeclaration, PortabilityCoverageUnverified, outcomeMessage(PortabilityInvalidDeclaration))
@@ -347,12 +299,15 @@ func negotiatePortability(doc *PortabilityDeclaration, req PortabilityRequest) (
 			return out, PortabilityDeclaration{}, PortabilityCapability{}, PortabilityRequest{}
 		}
 		if checked.ModuleID != request.ModuleID {
-			out := baseOutcome(PortabilityInvalidRequest, PortabilityCoverageUnverified, outcomeMessage(PortabilityInvalidRequest))
-			out.ModuleID = request.ModuleID
-			out.Role = request.Role
-			return out, PortabilityDeclaration{}, PortabilityCapability{}, PortabilityRequest{}
+			return invalidRequest(req), PortabilityDeclaration{}, PortabilityCapability{}, PortabilityRequest{}
+		}
+		if !known {
+			return invalidRequest(req), PortabilityDeclaration{}, PortabilityCapability{}, PortabilityRequest{}
 		}
 		normalized = *checked
+	}
+	if known {
+		request.Installation = installation
 	}
 	if request.Installation == PortabilityModuleDisabled || request.Installation == PortabilityModuleRetained {
 		return partialOutcome(request, PortabilityDisabled, installationDetail(request.Installation), nil), normalized, PortabilityCapability{}, request
@@ -381,7 +336,7 @@ func negotiatePortability(doc *PortabilityDeclaration, req PortabilityRequest) (
 			request.Schemas[i].Path, _ = canonicalSchemaPath(request.Schemas[i].Entity)
 		}
 	}
-	out := baseOutcome(PortabilityReady, PortabilityCoverageCompatible, "The capability matches this archive version. Records were not validated. A match does not authorize records or files.")
+	out := baseOutcome(PortabilityReady, PortabilityCoverageCompatible, "The capability matches this archive version. A match does not authorize records or files.")
 	out.ModuleID = request.ModuleID
 	out.Role = request.Role
 	out.Installation = request.Installation
@@ -418,17 +373,189 @@ func schemaGaps(capability PortabilityCapability, requested []PortabilitySchema)
 		}
 	}
 	switch {
-	case len(version) > 0:
+	case len(version) > int(0):
 		return PortabilityVersionIncompatible, PortabilityDetailSchemaVersion, sortedCopy(version)
-	case len(path) > 0:
+	case len(path) > int(0):
 		return PortabilityVersionIncompatible, PortabilityDetailSchemaPath, sortedCopy(path)
-	case len(blocked) > 0:
+	case len(blocked) > int(0):
 		return PortabilityUnsupported, PortabilityDetailLimitation, sortedCopy(append(blocked, missing...))
-	case len(missing) > 0:
+	case len(missing) > int(0):
 		return PortabilityUnsupported, PortabilityDetailSchemaMissing, sortedCopy(missing)
 	default:
 		return "", "", nil
 	}
+}
+
+func decodeCapability(raw json.RawMessage, path string) (PortabilityCapability, error) {
+	fields, err := jsonObject(raw)
+	if err != nil {
+		return PortabilityCapability{}, err
+	}
+	if err := exactKeys(fields, capabilityKeys); err != nil {
+		var pe *PortabilityError
+		if errors.As(err, &pe) {
+			pe.Path = path
+		}
+		return PortabilityCapability{}, err
+	}
+	var capability PortabilityCapability
+	if raw, ok := fields["role"]; ok {
+		if err := json.Unmarshal(raw, &capability.Role); err != nil {
+			return PortabilityCapability{}, declarationErr(path+".role", "role must be a string")
+		}
+	}
+	if raw, ok := fields["capability_version"]; ok {
+		if err := json.Unmarshal(raw, &capability.CapabilityVersion); err != nil {
+			return PortabilityCapability{}, declarationErr(path+".capability_version", "capability version must be an integer")
+		}
+	}
+	enabled, ok := fields["enabled"]
+	if !ok {
+		return PortabilityCapability{}, declarationErr(path+".enabled", "enabled is required")
+	}
+	if err := json.Unmarshal(enabled, &capability.Enabled); err != nil {
+		return PortabilityCapability{}, declarationErr(path+".enabled", "enabled must be true or false")
+	}
+	if raw, ok := fields["scopes"]; ok {
+		if err := json.Unmarshal(raw, &capability.Scopes); err != nil {
+			return PortabilityCapability{}, declarationErr(path+".scopes", "scopes must be an array of strings")
+		}
+	}
+	if raw, ok := fields["limitations"]; ok {
+		if err := json.Unmarshal(raw, &capability.Limitations); err != nil {
+			return PortabilityCapability{}, declarationErr(path+".limitations", "limitations must be an array of strings")
+		}
+	}
+	if raw, ok := fields["schemas"]; ok {
+		items, err := jsonArray(raw)
+		if err != nil {
+			return PortabilityCapability{}, declarationErr(path+".schemas", "schemas must be an array")
+		}
+		for i, item := range items {
+			schema, err := decodeSchema(item, path+".schemas["+strconv.Itoa(i)+"]")
+			if err != nil {
+				return PortabilityCapability{}, err
+			}
+			capability.Schemas = append(capability.Schemas, schema)
+		}
+	}
+	return capability, nil
+}
+
+func decodeSchema(raw json.RawMessage, path string) (PortabilitySchema, error) {
+	fields, err := jsonObject(raw)
+	if err != nil {
+		return PortabilitySchema{}, err
+	}
+	if err := exactKeys(fields, schemaKeys); err != nil {
+		var pe *PortabilityError
+		if errors.As(err, &pe) {
+			pe.Path = path
+		}
+		return PortabilitySchema{}, err
+	}
+	var schema PortabilitySchema
+	entity, ok := fields["entity"]
+	if !ok {
+		return PortabilitySchema{}, declarationErr(path+".entity", "entity is required")
+	}
+	if err := json.Unmarshal(entity, &schema.Entity); err != nil {
+		return PortabilitySchema{}, declarationErr(path+".entity", "entity must be a string")
+	}
+	version, ok := fields["schema_version"]
+	if !ok {
+		return PortabilitySchema{}, declarationErr(path+".schema_version", "schema version is required")
+	}
+	if err := json.Unmarshal(version, &schema.SchemaVersion); err != nil {
+		return PortabilitySchema{}, declarationErr(path+".schema_version", "schema version must be an integer")
+	}
+	if raw, ok := fields["path"]; ok {
+		if err := json.Unmarshal(raw, &schema.Path); err != nil {
+			return PortabilitySchema{}, declarationErr(path+".path", "path must be a string")
+		}
+	}
+	return schema, nil
+}
+
+func jsonObject(raw []byte) (map[string]json.RawMessage, error) {
+	if !utf8.Valid(raw) {
+		return nil, declarationErr("", "declaration must be UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	start, err := dec.Token()
+	if err != nil || start != json.Delim('{') {
+		return nil, declarationErr("", "declaration must be a JSON object")
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		token, err := dec.Token()
+		if err != nil {
+			return nil, declarationErr("", "declaration must be a JSON object")
+		}
+		name, ok := token.(string)
+		if !ok {
+			return nil, declarationErr("", "declaration must be a JSON object")
+		}
+		if _, exists := fields[name]; exists {
+			return nil, declarationErr("", "duplicate field")
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, declarationErr("", "declaration field is not valid JSON")
+		}
+		fields[name] = value
+	}
+	end, err := dec.Token()
+	if err != nil || end != json.Delim('}') {
+		return nil, declarationErr("", "declaration must be a JSON object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, declarationErr("", "unexpected content after declaration")
+	}
+	return fields, nil
+}
+
+func jsonArray(raw json.RawMessage) ([]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	start, err := dec.Token()
+	if err != nil || start != json.Delim('[') {
+		return nil, err
+	}
+	var items []json.RawMessage
+	for dec.More() {
+		var item json.RawMessage
+		if err := dec.Decode(&item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	end, err := dec.Token()
+	if err != nil || end != json.Delim(']') {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, err
+	}
+	return items, nil
+}
+
+func exactKeys(fields map[string]json.RawMessage, allowed []string) error {
+	known := map[string]bool{}
+	for _, name := range allowed {
+		known[name] = true
+	}
+	for key := range fields {
+		if known[key] {
+			continue
+		}
+		for _, name := range allowed {
+			if strings.EqualFold(key, name) {
+				return declarationErr("", "field name must match exactly")
+			}
+		}
+		return declarationErr("", "declaration has an unknown field")
+	}
+	return nil
 }
 
 func normalizeDeclaration(doc *PortabilityDeclaration) (*PortabilityDeclaration, *PortabilityError) {
@@ -436,13 +563,13 @@ func normalizeDeclaration(doc *PortabilityDeclaration) (*PortabilityDeclaration,
 		return nil, nil
 	}
 	if !domain.ValidModuleID(doc.ModuleID) {
-		return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: "module_id", Message: "module id must be a lower-case slug"}
+		return nil, declarationErr("module_id", "module id must be a lower-case slug")
 	}
 	if !validModuleVersion(doc.ModuleVersion) {
-		return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: "module_version", Message: "module version is not valid"}
+		return nil, declarationErr("module_version", "module version is not valid")
 	}
-	if len(doc.Capabilities) > 2 {
-		return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: "capabilities", Message: "a module declares at most one exporter and one importer"}
+	if len(doc.Capabilities) > len(portabilityKnownRoles) {
+		return nil, declarationErr("capabilities", "a module declares at most one exporter and one importer")
 	}
 	out := *doc
 	out.Capabilities = slices.Clone(doc.Capabilities)
@@ -450,23 +577,23 @@ func normalizeDeclaration(doc *PortabilityDeclaration) (*PortabilityDeclaration,
 		cap := out.Capabilities[i]
 		path := "capabilities[" + strconv.Itoa(i) + "]"
 		if cap.Role != PortabilityExporter && cap.Role != PortabilityImporter {
-			return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: path + ".role", Message: "role must be exporter or importer"}
+			return nil, declarationErr(path+".role", "role must be exporter or importer")
 		}
-		if cap.CapabilityVersion < 1 {
-			return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: path + ".capability_version", Message: "capability version must be at least 1"}
+		if !positive(cap.CapabilityVersion) {
+			return nil, declarationErr(path+".capability_version", "capability version must be at least 1")
 		}
-		if len(cap.Scopes) == 0 || len(cap.Scopes) > 2 {
-			return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: path + ".scopes", Message: "scopes must list firm, matter, or both"}
+		if len(cap.Scopes) == 0 || len(cap.Scopes) > len(portabilityKnownRoles) {
+			return nil, declarationErr(path+".scopes", "scopes must list firm, matter, or both")
 		}
 		cap.Scopes = sortedCopy(cap.Scopes)
 		if duplicated(cap.Scopes) || !validScopes(cap.Scopes) {
-			return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: path + ".scopes", Message: "scopes must list firm, matter, or both"}
+			return nil, declarationErr(path+".scopes", "scopes must list firm, matter, or both")
 		}
 		if len(cap.Schemas) == 0 || len(cap.Schemas) > portabilityMaxSchemas {
-			return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: path + ".schemas", Message: "schemas must name at least one entity"}
+			return nil, declarationErr(path+".schemas", "schemas must name at least one entity")
 		}
 		if len(cap.Limitations) > portabilityMaxLimitations {
-			return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: path + ".limitations", Message: "limitations exceed the declaration limit"}
+			return nil, declarationErr(path+".limitations", "limitations exceed the declaration limit")
 		}
 		cap.Schemas = slices.Clone(cap.Schemas)
 		slices.SortFunc(cap.Schemas, func(a, b PortabilitySchema) int { return strings.Compare(a.Entity, b.Entity) })
@@ -474,42 +601,46 @@ func normalizeDeclaration(doc *PortabilityDeclaration) (*PortabilityDeclaration,
 		for j := range cap.Schemas {
 			schema := cap.Schemas[j]
 			spath := path + ".schemas[" + strconv.Itoa(j) + "]"
-			if schema.SchemaVersion < 1 {
-				return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: spath + ".schema_version", Message: "schema version must be at least 1"}
+			if !positive(schema.SchemaVersion) {
+				return nil, declarationErr(spath+".schema_version", "schema version must be at least 1")
 			}
 			canonical, err := canonicalSchemaPathFor(doc.ModuleID, schema.Entity, true)
 			if err != nil {
-				return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: spath + ".entity", Message: err.Error()}
+				return nil, declarationErr(spath+".entity", err.Error())
 			}
 			if schema.Path != "" && schema.Path != canonical {
-				return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: spath + ".path", Message: "path must be the canonical schema member"}
+				return nil, declarationErr(spath+".path", "path must be the canonical schema member")
 			}
 			schema.Path = canonical
 			if seen[schema.Entity] {
-				return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: spath + ".entity", Message: "duplicate schema entity"}
+				return nil, declarationErr(spath+".entity", "duplicate schema entity")
 			}
 			seen[schema.Entity] = true
 			cap.Schemas[j] = schema
 		}
 		cap.Limitations = sortedCopy(cap.Limitations)
 		if duplicated(cap.Limitations) {
-			return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: path + ".limitations", Message: "duplicate limitation"}
+			return nil, declarationErr(path+".limitations", "duplicate limitation")
 		}
 		for _, entity := range cap.Limitations {
 			if _, err := canonicalSchemaPathFor(doc.ModuleID, entity, true); err != nil {
-				return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: path + ".limitations", Message: "limitation must name this module's entity"}
+				return nil, declarationErr(path+".limitations", "limitation must name this module's entity")
 			}
 			if seen[entity] {
-				return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: path + ".limitations", Message: "limitation repeats a declared schema"}
+				return nil, declarationErr(path+".limitations", "limitation repeats a declared schema")
 			}
 		}
 		out.Capabilities[i] = cap
 	}
 	slices.SortFunc(out.Capabilities, func(a, b PortabilityCapability) int { return strings.Compare(a.Role, b.Role) })
-	for i := 1; i < len(out.Capabilities); i++ {
-		if out.Capabilities[i].Role == out.Capabilities[i-1].Role {
-			return nil, &PortabilityError{Code: PortabilityInvalidDeclaration, Path: "capabilities", Message: "duplicate role"}
+	var previous string
+	var sawRole bool
+	for _, capability := range out.Capabilities {
+		if sawRole && capability.Role == previous {
+			return nil, declarationErr("capabilities", "duplicate role")
 		}
+		previous = capability.Role
+		sawRole = true
 	}
 	return &out, nil
 }
@@ -518,7 +649,7 @@ func validRequest(req PortabilityRequest) bool {
 	if !domain.ValidModuleID(req.ModuleID) || (req.Role != PortabilityExporter && req.Role != PortabilityImporter) {
 		return false
 	}
-	if req.CapabilityVersion < 1 || req.Format == "" || req.FormatVersion < 1 {
+	if !positive(req.CapabilityVersion) || req.Format == "" || !positive(req.FormatVersion) {
 		return false
 	}
 	if req.Scope != PortabilityScopeFirm && req.Scope != PortabilityScopeMatter {
@@ -529,7 +660,7 @@ func validRequest(req PortabilityRequest) bool {
 	}
 	seen := map[string]bool{}
 	for _, schema := range req.Schemas {
-		if schema.SchemaVersion < 1 || seen[schema.Entity] {
+		if !positive(schema.SchemaVersion) || seen[schema.Entity] {
 			return false
 		}
 		if _, err := canonicalSchemaPathFor(req.ModuleID, schema.Entity, false); err != nil {
@@ -553,10 +684,7 @@ func validRequest(req PortabilityRequest) bool {
 	return true
 }
 
-func normalizeInstallation(installation string) (string, bool) {
-	if installation == "" {
-		return PortabilityInstalled, true
-	}
+func knownInstallation(installation string) (string, bool) {
 	switch installation {
 	case PortabilityInstalled, PortabilityModuleDisabled, PortabilityModuleRetained:
 		return installation, true
@@ -564,6 +692,8 @@ func normalizeInstallation(installation string) (string, bool) {
 		return "", false
 	}
 }
+
+func positive(n int) bool { return n > int(0) }
 
 func cloneRequest(req PortabilityRequest) PortabilityRequest {
 	out := req
@@ -615,33 +745,46 @@ func splitEntity(entity string) (modulePart, name string, scoped bool) {
 }
 
 func validEntityName(name string) bool {
-	if len(name) < 1 || len(name) > 63 {
+	if name == "" || len(name) > portabilityMaxEntityLen {
 		return false
 	}
-	for i, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z':
-		case i > 0 && ((r >= '0' && r <= '9') || r == '_'):
-		default:
+	first, size := utf8.DecodeRuneInString(name)
+	if first < 'a' || first > 'z' {
+		return false
+	}
+	for _, r := range name[size:] {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validModuleVersion(version string) bool {
+	if version == "" || len(version) > portabilityMaxVersionLen {
+		return false
+	}
+	first, size := utf8.DecodeRuneInString(version)
+	if !versionRune(first, true) {
+		return false
+	}
+	for _, r := range version[size:] {
+		if !versionRune(r, false) {
 			return false
 		}
 	}
 	return true
 }
 
-func validModuleVersion(version string) bool {
-	if len(version) < 1 || len(version) > 64 {
+func versionRune(r rune, first bool) bool {
+	if r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' {
+		return true
+	}
+	if first {
 		return false
 	}
-	for i, r := range version {
-		switch {
-		case r >= '0' && r <= '9', r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z':
-		case i > 0 && (r == '.' || r == '_' || r == '+' || r == '-'):
-		default:
-			return false
-		}
-	}
-	return true
+	return r == '.' || r == '_' || r == '+' || r == '-'
 }
 
 func validScopes(scopes []string) bool {
@@ -654,11 +797,11 @@ func validScopes(scopes []string) bool {
 }
 
 func validMatterID(id string) bool {
-	if id == "" || len(id) > 128 || !utf8.ValidString(id) {
+	if id == "" || len(id) > portabilityMaxMatterIDLen || !utf8.ValidString(id) {
 		return false
 	}
 	for _, r := range id {
-		if r < 0x20 || r == 0x7f {
+		if unicode.IsControl(r) {
 			return false
 		}
 	}
@@ -666,10 +809,14 @@ func validMatterID(id string) bool {
 }
 
 func duplicated(sorted []string) bool {
-	for i := 1; i < len(sorted); i++ {
-		if sorted[i] == sorted[i-1] {
+	var previous string
+	var saw bool
+	for _, value := range sorted {
+		if saw && value == previous {
 			return true
 		}
+		previous = value
+		saw = true
 	}
 	return false
 }
@@ -683,48 +830,22 @@ func sortedCopy(values []string) []string {
 	return out
 }
 
-// portabilityObject reads one JSON object with unique top-level keys, the same
-// structural rule the portable archive reader uses for a record line.
-func portabilityObject(line []byte) (map[string]json.RawMessage, error) {
-	dec := json.NewDecoder(bytes.NewReader(line))
-	start, err := dec.Token()
-	if err != nil || start != json.Delim('{') {
-		return nil, &PortabilityError{Code: PortabilityValidationFailed, Message: "record must be a JSON object"}
-	}
-	fields := map[string]json.RawMessage{}
-	for dec.More() {
-		token, err := dec.Token()
-		if err != nil {
-			return nil, &PortabilityError{Code: PortabilityValidationFailed, Message: "record must be a JSON object"}
-		}
-		name, ok := token.(string)
-		if !ok {
-			return nil, &PortabilityError{Code: PortabilityValidationFailed, Message: "record must be a JSON object"}
-		}
-		if _, exists := fields[name]; exists {
-			return nil, &PortabilityError{Code: PortabilityValidationFailed, Message: "duplicate record field"}
-		}
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return nil, &PortabilityError{Code: PortabilityValidationFailed, Message: "record field is not valid JSON"}
-		}
-		fields[name] = value
-	}
-	end, err := dec.Token()
-	if err != nil || end != json.Delim('}') {
-		return nil, &PortabilityError{Code: PortabilityValidationFailed, Message: "record must be a JSON object"}
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, &PortabilityError{Code: PortabilityValidationFailed, Message: "unexpected content after record"}
-	}
-	return fields, nil
-}
-
 func installationDetail(installation string) string {
 	if installation == PortabilityModuleRetained {
 		return PortabilityDetailModuleRetained
 	}
 	return PortabilityDetailModuleDisabled
+}
+
+func invalidRequest(req PortabilityRequest) PortabilityOutcome {
+	out := baseOutcome(PortabilityInvalidRequest, PortabilityCoverageUnverified, outcomeMessage(PortabilityInvalidRequest))
+	if domain.ValidModuleID(req.ModuleID) {
+		out.ModuleID = req.ModuleID
+	}
+	if req.Role == PortabilityExporter || req.Role == PortabilityImporter {
+		out.Role = req.Role
+	}
+	return out
 }
 
 func partialOutcome(req PortabilityRequest, code, detail string, gaps []string) PortabilityOutcome {
@@ -758,7 +879,12 @@ func baseOutcome(code, coverage, message string) PortabilityOutcome {
 		AuthorizesFiles:       false,
 		RequiresMatterWalls:   true,
 		RequiresAdminApproval: true,
+		Internal:              true,
 	}
+}
+
+func declarationErr(path, message string) *PortabilityError {
+	return &PortabilityError{Code: PortabilityInvalidDeclaration, Path: path, Message: message}
 }
 
 func outcomeMessage(code string) string {
@@ -770,13 +896,13 @@ func outcomeMessage(code string) string {
 	case PortabilityVersionIncompatible:
 		return "The capability or schema version does not match this archive."
 	case PortabilityCancelled:
-		return "Validation was cancelled before it finished."
+		return "Negotiation was cancelled before it finished."
 	case PortabilityInvalidDeclaration:
 		return "The portability declaration is not valid."
 	case PortabilityInvalidRequest:
 		return "The portability request is not valid."
 	case PortabilityValidationFailed:
-		return "Validation failed."
+		return "The capability call did not finish."
 	default:
 		return "The portability call did not finish."
 	}
