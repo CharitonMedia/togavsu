@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -25,10 +26,10 @@ var archivePath = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 // checksums without extracting files. It verifies integrity, not authenticity,
 // manifest semantics, record coverage, or authorization.
 func VerifyIntegrity(ctx context.Context, input io.ReaderAt, size int64) error {
-	return verifyIntegrity(ctx, input, size, nil)
+	return verifyIntegrity(ctx, input, size, nil, false)
 }
 
-func verifyIntegrity(ctx context.Context, input io.ReaderAt, size int64, manifest io.Writer) error {
+func verifyIntegrity(ctx context.Context, input io.ReaderAt, size int64, manifest io.Writer, coreRecords bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -80,7 +81,11 @@ func verifyIntegrity(ctx context.Context, input io.ReaderAt, size int64, manifes
 			}
 			output = io.MultiWriter(hashWriter, manifest)
 		}
-		err = copyMember(ctx, member, output)
+		if coreRecords && path.Dir(name) == "data" && path.Ext(name) == ".jsonl" {
+			err = checkCoreMember(ctx, member, output)
+		} else {
+			err = copyMember(ctx, member, output)
+		}
 		if err != nil {
 			return fmt.Errorf("read archive member %q: %w", name, err)
 		}

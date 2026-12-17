@@ -8,6 +8,8 @@ Run `go run ./cmd/verify-portable-integrity -archive archive.zip` from the repos
 
 Add `-manifest-header` to validate the manifest header and print the declared completeness. The header requires a UTF-8 JSON object with unique top-level keys, format `togavsu-portable-data`, integer format version `1`, nonempty export ID and application version, a UTC creation timestamp, and completeness `complete` or `partial`. The header check accepts manifests up to 1 MiB and reads the same bytes it verifies against the checksum.
 
+Add `-core-records` to include the header check and verify the structure of each `data/<entity>.jsonl` stream present in the archive. Each line must be a UTF-8 JSON object with unique top-level keys and a nonempty string `id` that occurs once in that stream. The offline check supports lines up to 1 MiB and up to 262,144 IDs and 16 MiB of decoded ID text per stream. Schema conformance, declared counts, and relationships require additional checks.
+
 | Member | Contents |
 | --- | --- |
 | `manifest.json` | `format`, `format_version`, `export_id`, `application_version`, `created_at`, requested scope and options, snapshot metadata, entity and file counts, entity schema versions, module outcomes, exclusions, warnings and `completeness`. Use `togavsu-portable-data` as the format identifier and `1` as the first published major version. |
