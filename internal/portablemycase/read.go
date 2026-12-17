@@ -404,13 +404,13 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 		return hard
 	}
 	if errors.Is(err, io.EOF) {
-		if err := verifyMember(buffered); err != nil {
+		if err := verifyMember(ctx, buffered); err != nil {
 			return err
 		}
 		return addFinding(ctx, result, Finding{Kind: kindNoHeader, Area: spec.area})
 	}
 	if err != nil {
-		if err := verifyMember(buffered); err != nil {
+		if err := verifyMember(ctx, buffered); err != nil {
 			return err
 		}
 		return addFinding(ctx, result, Finding{Kind: kindMalformed, Area: spec.area})
@@ -448,7 +448,7 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 				return err
 			}
 			if kind == kindParseStopped {
-				if err := verifyMember(buffered); err != nil {
+				if err := verifyMember(ctx, buffered); err != nil {
 					return err
 				}
 				break
@@ -510,15 +510,23 @@ func csvSyntax(err error) bool {
 	}
 }
 
-func verifyMember(r io.Reader) error {
-	_, err := io.Copy(io.Discard, r)
-	if err == nil || errors.Is(err, io.EOF) {
-		return nil
+func verifyMember(ctx context.Context, r io.Reader) error {
+	var scratch [1 << 12]byte
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, err := r.Read(scratch[:])
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			if hard, ok := hardRead(err); ok {
+				return hard
+			}
+			return errUnreadable
+		}
 	}
-	if hard, ok := hardRead(err); ok {
-		return hard
-	}
-	return errUnreadable
 }
 
 func addFinding(ctx context.Context, result *Result, finding Finding) error {

@@ -443,7 +443,7 @@ func (s *stopAfter) Read(p []byte) (int, error) {
 }
 
 func TestSyntaxStopStillChecksZipChecksum(t *testing.T) {
-	const body = "MyCase ID\nMC-6601\n\"broken\n"
+	const body = "MyCase ID\nMC-7701\n\"broken\nunread-tail,still,present\n"
 	archive := zipWithBadCRC(t, "cases.csv", body)
 	result, err := ReadBackup(context.Background(), archive, int64(archive.Len()))
 	if !errors.Is(err, zip.ErrChecksum) {
@@ -452,6 +452,27 @@ func TestSyntaxStopStillChecksZipChecksum(t *testing.T) {
 	if len(result.Matters) != 0 || len(result.Findings) != 0 {
 		t.Fatal("syntax stop hid a checksum failure")
 	}
+	if strings.Contains(err.Error(), "MC-7701") || strings.Contains(err.Error(), "unread-tail") {
+		t.Fatal("checksum error echoed unread source text")
+	}
+	header := zipWithBadCRC(t, "cases.csv", "\"broken\nunread-tail,still,present\n")
+	result, err = ReadBackup(context.Background(), header, int64(header.Len()))
+	if !errors.Is(err, zip.ErrChecksum) {
+		t.Fatalf("got %v, want checksum error after a bad header", err)
+	}
+	if len(result.Matters) != 0 || len(result.Findings) != 0 {
+		t.Fatal("bad header hid a checksum failure")
+	}
+
+	good := zipMembers(t, map[string]string{"cases.csv": "MyCase ID\nMC-7702\n\"broken\n"})
+	kept, err := ReadBackup(context.Background(), good, int64(good.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept.Matters) != 1 || kept.Matters[0].SourceID != "MC-7702" {
+		t.Fatalf("syntax with a valid checksum dropped the mapped row: %+v", kept.Matters)
+	}
+	assertFinding(t, kept, kindParseStopped, areaMatters, 2, 0)
 }
 
 func TestEarlierMemberDroppedWhenLaterChecksumFails(t *testing.T) {
