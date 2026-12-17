@@ -7,6 +7,21 @@
 # write its own secrets, core migrate fails without the superuser URL, and the core
 # refuses to serve until core migrate has sealed the ledgers. Synthetic data only. The project and its volumes are removed at the end.
 set -eu
+# The only argument is --hosted-test-ports, passed by GitHub-hosted Product CI.
+# No arguments keep compose.yaml's 80/443 and https://localhost, including when an
+# old TOGAVSU_CI_HOSTED_PORTS value is inherited. Desktop install and LawLab use
+# that no-argument form. Release acceptance refuses the test-only flag.
+hosted_test_ports=0
+if [ "$#" -eq 1 ] && [ "$1" = "--hosted-test-ports" ]; then
+  hosted_test_ports=1
+elif [ "$#" -ne 0 ]; then
+  echo "unknown arguments: $* (the only flag is --hosted-test-ports)" >&2
+  exit 2
+fi
+if [ "$hosted_test_ports" = 1 ] && [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+  echo "release acceptance refuses --hosted-test-ports" >&2
+  exit 1
+fi
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 docker=${DOCKER:-docker}
 project=${TOGAVSU_CI_PROJECT:-togavsu-firstrun}
@@ -40,18 +55,10 @@ if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RE
   tagged_core_compose_services "$docker" >> "$work/marketplace-ci.yaml"
 fi
 # GitHub-hosted Ubuntu already listens on TCP 443, and compose.yaml publishes Caddy on
-# 0.0.0.0:80 and 0.0.0.0:443. TOGAVSU_CI_HOSTED_PORTS=1 is the hosted-test opt-in: it
-# overrides only those host bindings, on loopback, below Linux's ephemeral range
-# (32768-60999) and clear of the backup (28080/28443) and module (29080/29443) ports.
-# Probes use the matching HTTPS base. Unset keeps 80/443 and https://localhost.
-# Release acceptance is fail-closed: an inherited opt-in must not apply. The run keeps
-# compose.yaml's bindings and the base chosen above, which release acceptance leaves at
-# https://localhost.
-if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
-  if [ "${TOGAVSU_CI_HOSTED_PORTS:-0}" = 1 ]; then
-    echo "release acceptance keeps shipped Caddy bindings; probes use $base"
-  fi
-elif [ "${TOGAVSU_CI_HOSTED_PORTS:-0}" = 1 ]; then
+# 0.0.0.0:80 and 0.0.0.0:443. --hosted-test-ports overrides only those host bindings,
+# on loopback, below Linux's ephemeral range (32768-60999) and clear of the backup
+# (28080/28443) and module (29080/29443) ports. Probes use the matching HTTPS base.
+if [ "$hosted_test_ports" = 1 ]; then
   http_port=27080
   https_port=27443
   cat >> "$work/marketplace-ci.yaml" <<EOF
