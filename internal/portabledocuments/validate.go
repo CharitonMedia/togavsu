@@ -101,11 +101,25 @@ type planned struct {
 	size   uint64
 }
 
-// Validate checks document metadata and bytes in a portable ZIP. input is the
-// same immutable reader the archive integrity check consumes.
+// Validate checks document metadata and bytes in a portable ZIP.
+//
+// The directory and checksum list are pinned before the shared schema check.
+// Later reads use that pin. A source that changes between the two reads fails
+// closed. Declared members above the read ceiling are rejected before they
+// are opened.
 func Validate(ctx context.Context, input io.ReaderAt, size int64) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
+	}
+	archive, err := openArchive(input, size)
+	if err != nil {
+		return Result{}, sanitize(err)
+	}
+	if err := archive.rejectOversized(); err != nil {
+		return Result{}, err
+	}
+	if err := archive.pinChecksums(ctx); err != nil {
+		return Result{}, sanitize(err)
 	}
 	header, err := portabledata.VerifyCoreSchemas(ctx, input, size)
 	if err != nil {
@@ -114,7 +128,10 @@ func Validate(ctx context.Context, input io.ReaderAt, size int64) (Result, error
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	return validateArchive(ctx, input, size, header.Completeness)
+	if err := archive.confirmChecksumPin(ctx); err != nil {
+		return Result{}, sanitize(err)
+	}
+	return validatePinned(ctx, archive, header.Completeness)
 }
 
 // Open validates a regular file without writing it.
@@ -134,27 +151,19 @@ func Open(ctx context.Context, path string) (Result, error) {
 	return Validate(ctx, file, info.Size())
 }
 
-// FormatResult renders a successful validation without filenames or payloads.
+// FormatResult renders a successful validation without filenames, payloads,
+// or record IDs.
 func FormatResult(result Result) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "Document validation passed. Declared completeness: %s.\n", result.Completeness)
 	fmt.Fprintf(&text, "Verified original versions: %d.\n", result.Versions)
 	fmt.Fprintf(&text, "Verified renditions: %d.\n", result.Renditions)
-	for _, exclusion := range result.Exclusions {
-		fmt.Fprintf(&text, "Excluded %s %s: %s.\n", exclusion.Entity, exclusion.ID, exclusion.Reason)
-	}
+	fmt.Fprintf(&text, "Exclusions: %d.\n", len(result.Exclusions))
 	return text.String()
 }
 
-func validateArchive(ctx context.Context, input io.ReaderAt, size int64, completeness string) (Result, error) {
-	archive, err := openArchive(input, size)
-	if err != nil {
-		return Result{}, sanitize(err)
-	}
+func validatePinned(ctx context.Context, archive *archiveFiles, completeness string) (Result, error) {
 	check := &checker{ctx: ctx, archive: archive, completeness: completeness}
-	if err := check.loadChecksums(); err != nil {
-		return Result{}, sanitize(err)
-	}
 	fields, err := check.manifest()
 	if err != nil {
 		return Result{}, sanitize(err)

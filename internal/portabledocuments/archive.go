@@ -26,6 +26,7 @@ const (
 	maxRecordLine    = 1 << 20
 	maxStreamIDs     = 256 << 10
 	maxStreamIDBytes = 16 << 20
+	maxChecksumBytes = 16 << 20
 )
 
 // ponytail: the second pass refuses a version or rendition above 2 GiB, the
@@ -39,8 +40,9 @@ var errSize = errors.New("document size mismatch")
 var tokenPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 type archiveFiles struct {
-	members   map[string]*zip.File
-	checksums map[string]string
+	members     map[string]*zip.File
+	checksums   map[string]string
+	checksumRaw []byte
 }
 
 type rawExclusion struct {
@@ -88,10 +90,32 @@ func Main(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	result, err := Open(ctx, *archive)
 	if err != nil {
+		if errors.Is(err, ErrInvalid) {
+			_, writeErr := io.WriteString(stdout, formatCodes(result))
+			if writeErr != nil {
+				return writeErr
+			}
+			return ErrInvalid
+		}
 		return err
 	}
 	_, err = io.WriteString(stdout, FormatResult(result))
 	return err
+}
+
+func formatCodes(result Result) string {
+	seen := map[string]struct{}{}
+	var text strings.Builder
+	text.WriteString("document validation failed\n")
+	for _, finding := range result.Findings {
+		if _, ok := seen[finding.Code]; ok {
+			continue
+		}
+		seen[finding.Code] = struct{}{}
+		text.WriteString(finding.Code)
+		text.WriteString("\n")
+	}
+	return text.String()
 }
 
 func openArchive(input io.ReaderAt, size int64) (*archiveFiles, error) {
@@ -109,34 +133,73 @@ func openArchive(input io.ReaderAt, size int64) (*archiveFiles, error) {
 	return files, nil
 }
 
-func (c *checker) loadChecksums() error {
-	member := c.archive.members["checksums.sha256"]
-	if member == nil {
-		return errors.New("missing archive member")
+func (a *archiveFiles) rejectOversized() error {
+	for _, member := range a.members {
+		if member.UncompressedSize64 > maxVersionBytes || member.CompressedSize64 > maxVersionBytes {
+			return errors.New("archive member exceeds read ceiling")
+		}
 	}
-	input, err := member.Open()
+	return nil
+}
+
+func (a *archiveFiles) pinChecksums(ctx context.Context) error {
+	body, sums, err := readChecksums(ctx, a.members["checksums.sha256"])
 	if err != nil {
 		return err
 	}
+	a.checksumRaw = body
+	a.checksums = sums
+	return nil
+}
+
+func (a *archiveFiles) confirmChecksumPin(ctx context.Context) error {
+	body, _, err := readChecksums(ctx, a.members["checksums.sha256"])
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(body, a.checksumRaw) {
+		return errors.New("source changed between checks")
+	}
+	return nil
+}
+
+func readChecksums(ctx context.Context, member *zip.File) ([]byte, map[string]string, error) {
+	if member == nil {
+		return nil, nil, errors.New("missing archive member")
+	}
+	if member.UncompressedSize64 > maxChecksumBytes {
+		return nil, nil, errors.New("checksums exceed read ceiling")
+	}
+	input, err := member.Open()
+	if err != nil {
+		return nil, nil, err
+	}
 	defer input.Close()
-	lines := bufio.NewScanner(cancelReader{c.ctx, input})
+	body, err := io.ReadAll(io.LimitReader(cancelReader{ctx, input}, maxChecksumBytes+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	var ceiling = maxChecksumBytes
+	if len(body) > ceiling {
+		return nil, nil, errors.New("checksums exceed read ceiling")
+	}
+	lines := bufio.NewScanner(bytes.NewReader(body))
 	lines.Buffer(nil, math.MaxUint16)
 	sums := map[string]string{}
 	for lines.Scan() {
 		hash, name, ok := strings.Cut(lines.Text(), "  ")
 		if !ok || !validDigest(hash) || name == "" {
-			return errors.New("invalid checksum")
+			return nil, nil, errors.New("invalid checksum")
 		}
 		if _, exists := sums[name]; exists {
-			return errors.New("duplicate checksum")
+			return nil, nil, errors.New("duplicate checksum")
 		}
 		sums[name] = hash
 	}
 	if err := lines.Err(); err != nil {
-		return err
+		return nil, nil, err
 	}
-	c.archive.checksums = sums
-	return nil
+	return body, sums, nil
 }
 
 func (c *checker) manifest() (map[string]json.RawMessage, error) {

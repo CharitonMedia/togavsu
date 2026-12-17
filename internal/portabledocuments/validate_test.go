@@ -359,11 +359,56 @@ func TestValidateRejectsDeclaredBytesAboveCeiling(t *testing.T) {
 		_, _ = Validate(context.Background(), input, size)
 	})
 	_, err := Validate(context.Background(), bytes.NewReader(body), int64(len(body)))
-	if err == nil || !strings.Contains(err.Error(), "contradictory") {
+	if err == nil || !strings.Contains(err.Error(), "ceiling") {
 		t.Fatalf("got %v", err)
 	}
-	if verifyHits == 0 || validateHits != verifyHits {
+	if verifyHits == 0 || validateHits != 0 {
 		t.Fatalf("oversized member reads: verify %d validate %d", verifyHits, validateHits)
+	}
+}
+
+func TestValidateDetectsSourceChangedBetweenReads(t *testing.T) {
+	changed := "Changed synthetic bytes!!"
+	first := positiveCase().build(t)
+	second := mutate(positiveCase(), func(c *archiveCase) {
+		old := versionLine("ver-1", "file-1", 1, originalBody, true, false)
+		next := versionLine("ver-1", "file-1", 1, changed, true, false)
+		c.streams["file_versions"] = strings.Replace(c.streams["file_versions"], old, next, 1)
+		c.blobs["documents/file-1/ver-1/original"] = changed
+	}).build(t)
+	alone, err := Validate(context.Background(), bytes.NewReader(second), int64(len(second)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alone.Versions != 3 {
+		t.Fatalf("replacement archive %+v", alone)
+	}
+	ctx := context.Background()
+	counter := &countReader{r: bytes.NewReader(first)}
+	size := int64(len(first))
+	pinned, err := openArchive(counter, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pinned.rejectOversized(); err != nil {
+		t.Fatal(err)
+	}
+	if err := pinned.pinChecksums(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := portabledata.VerifyCoreSchemas(ctx, counter, size); err != nil {
+		t.Fatal(err)
+	}
+	if counter.n == 0 {
+		t.Fatal("prefix did not read the archive")
+	}
+	flip := &flipAfter{first: first, second: second, after: counter.n}
+	result, err := Validate(ctx, flip, size)
+	if err == nil {
+		t.Fatalf("accepted a source changed between reads: %+v", result)
+	}
+	if strings.Contains(err.Error(), sentinel) || strings.Contains(err.Error(), changed) {
+		t.Fatalf("error retained archive text: %v", err)
 	}
 }
 
@@ -637,6 +682,32 @@ func countHits(archive []byte, at int64, run func(io.ReaderAt, int64)) int {
 	reader := &hitReader{r: bytes.NewReader(archive), at: at}
 	run(reader, int64(len(archive)))
 	return reader.hits
+}
+
+type countReader struct {
+	r io.ReaderAt
+	n int
+}
+
+func (r *countReader) ReadAt(p []byte, off int64) (int, error) {
+	r.n++
+	return r.r.ReadAt(p, off)
+}
+
+type flipAfter struct {
+	first  []byte
+	second []byte
+	after  int
+	reads  int
+}
+
+func (f *flipAfter) ReadAt(p []byte, off int64) (int, error) {
+	f.reads++
+	src := f.first
+	if f.reads > f.after {
+		src = f.second
+	}
+	return bytes.NewReader(src).ReadAt(p, off)
 }
 
 type cancelOnHit struct {
