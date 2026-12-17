@@ -17,12 +17,13 @@ func main() {
 	manifestHeader := flag.Bool("manifest-header", false, "also validate the manifest header")
 	coreRecords := flag.Bool("core-records", false, "validate the manifest header and core JSONL record streams")
 	coreInventory := flag.Bool("core-inventory", false, "also reconcile declared core record counts")
+	coreSchemas := flag.Bool("core-schemas", false, "also check bundled core schema declarations")
 	flag.Parse()
 	if *archive == "" || len(flag.Args()) != 0 {
 		log.Fatal("usage: verify-portable-integrity -archive archive.zip")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := verify(ctx, *archive, *manifestHeader, *coreRecords, *coreInventory)
+	err := verify(ctx, *archive, *manifestHeader, *coreRecords, *coreInventory, *coreSchemas)
 	stop()
 	if err != nil {
 		log.Fatal(err)
@@ -30,7 +31,7 @@ func main() {
 	fmt.Println("Portable archive member integrity verified.")
 }
 
-func verify(ctx context.Context, path string, manifestHeader, coreRecords, coreInventory bool) error {
+func verify(ctx context.Context, path string, manifestHeader, coreRecords, coreInventory, coreSchemas bool) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -43,11 +44,13 @@ func verify(ctx context.Context, path string, manifestHeader, coreRecords, coreI
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("archive must be a regular file")
 	}
-	if !manifestHeader && !coreRecords && !coreInventory {
+	if !manifestHeader && !coreRecords && !coreInventory && !coreSchemas {
 		return portabledata.VerifyIntegrity(ctx, file, info.Size())
 	}
 	verifyHeader := portabledata.VerifyManifestHeader
 	switch {
+	case coreSchemas:
+		verifyHeader = portabledata.VerifyCoreSchemas
 	case coreInventory:
 		verifyHeader = portabledata.VerifyCoreInventory
 	case coreRecords:
@@ -58,11 +61,14 @@ func verify(ctx context.Context, path string, manifestHeader, coreRecords, coreI
 		return err
 	}
 	fmt.Printf("Manifest header verified. Declared completeness: %s.\n", header.Completeness)
-	if coreRecords || coreInventory {
+	if coreRecords || coreInventory || coreSchemas {
 		fmt.Println("Core record stream structure and ID uniqueness checked.")
 	}
-	if coreInventory {
+	if coreInventory || coreSchemas {
 		fmt.Println("Declared core record counts verified.")
+	}
+	if coreSchemas {
+		fmt.Println("Bundled core schema declarations verified.")
 	}
 	return nil
 }

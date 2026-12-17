@@ -29,7 +29,7 @@ func VerifyIntegrity(ctx context.Context, input io.ReaderAt, size int64) error {
 	return verifyIntegrity(ctx, input, size, nil, nil)
 }
 
-func verifyIntegrity(ctx context.Context, input io.ReaderAt, size int64, manifest io.Writer, coreCounts map[string]int) error {
+func verifyIntegrity(ctx context.Context, input io.ReaderAt, size int64, manifest io.Writer, core *coreInventory) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -81,9 +81,13 @@ func verifyIntegrity(ctx context.Context, input io.ReaderAt, size int64, manifes
 			}
 			output = io.MultiWriter(hashWriter, manifest)
 		}
-		if coreCounts != nil && path.Dir(name) == "data" && path.Ext(name) == ".jsonl" {
-			coreCounts[name], err = checkCoreMember(ctx, member, output)
-		} else {
+		switch {
+		case core != nil && path.Dir(name) == "data" && path.Ext(name) == ".jsonl":
+			core.counts[name], err = checkCoreMember(ctx, member, output)
+		case core != nil && core.schemas != nil && path.Dir(name) == "schemas" && strings.HasSuffix(name, ".schema.json"):
+			err = checkCoreSchema(ctx, member, output)
+			core.schemas[name] = struct{}{}
+		default:
 			err = copyMember(ctx, member, output)
 		}
 		if err != nil {

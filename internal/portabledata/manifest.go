@@ -34,17 +34,17 @@ func VerifyManifestHeader(ctx context.Context, input io.ReaderAt, size int64) (M
 	return verifyManifestHeader(ctx, input, size, nil)
 }
 
-func verifyManifestHeader(ctx context.Context, input io.ReaderAt, size int64, coreCounts map[string]int) (ManifestHeader, error) {
-	fields, err := verifiedManifestFields(ctx, input, size, coreCounts)
+func verifyManifestHeader(ctx context.Context, input io.ReaderAt, size int64, core *coreInventory) (ManifestHeader, error) {
+	fields, err := verifiedManifestFields(ctx, input, size, core)
 	if err != nil {
 		return ManifestHeader{}, err
 	}
 	return validateManifestFields(fields)
 }
 
-func verifiedManifestFields(ctx context.Context, input io.ReaderAt, size int64, coreCounts map[string]int) (map[string]json.RawMessage, error) {
+func verifiedManifestFields(ctx context.Context, input io.ReaderAt, size int64, core *coreInventory) (map[string]json.RawMessage, error) {
 	var contents bytes.Buffer
-	if err := verifyIntegrity(ctx, input, size, &contents, coreCounts); err != nil {
+	if err := verifyIntegrity(ctx, input, size, &contents, core); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
