@@ -404,6 +404,9 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 		return hard
 	}
 	if errors.Is(err, io.EOF) {
+		if fault := limited.consume(); fault != nil {
+			return fault
+		}
 		if err := verifyMember(ctx, buffered); err != nil {
 			return err
 		}
@@ -433,6 +436,9 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 		}
 		raw, err := reader.Read()
 		if errors.Is(err, io.EOF) {
+			if fault := limited.consume(); fault != nil {
+				return fault
+			}
 			break
 		}
 		if hard, ok := hardRead(err); ok {
@@ -464,6 +470,9 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 		if err := applyRow(ctx, result, spec, rowNumber, columns, raw); err != nil {
 			return err
 		}
+	}
+	if fault := limited.consume(); fault != nil {
+		return fault
 	}
 	return finishIDs(ctx, result, spec.kind, contactFrom, companyFrom, matterFrom)
 }
