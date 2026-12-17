@@ -8,11 +8,19 @@ import (
 	"strings"
 )
 
+type coreInventory struct {
+	counts  map[string]int
+	schemas map[string]struct{}
+}
+
 // VerifyCoreInventory reconciles the manifest's declared core entity counts
 // with the verified JSONL streams.
 func VerifyCoreInventory(ctx context.Context, input io.ReaderAt, size int64) (ManifestHeader, error) {
-	counts := make(map[string]int)
-	fields, err := verifiedManifestFields(ctx, input, size, counts)
+	return verifyCoreInventory(ctx, input, size, &coreInventory{counts: make(map[string]int)})
+}
+
+func verifyCoreInventory(ctx context.Context, input io.ReaderAt, size int64, core *coreInventory) (ManifestHeader, error) {
+	fields, err := verifiedManifestFields(ctx, input, size, core)
 	if err != nil {
 		return ManifestHeader{}, err
 	}
@@ -20,13 +28,13 @@ func VerifyCoreInventory(ctx context.Context, input io.ReaderAt, size int64) (Ma
 	if err != nil {
 		return ManifestHeader{}, err
 	}
-	if err := validateCoreInventory(ctx, fields["entities"], counts); err != nil {
+	if err := validateCoreInventory(ctx, fields["entities"], core); err != nil {
 		return ManifestHeader{}, err
 	}
 	return header, nil
 }
 
-func validateCoreInventory(ctx context.Context, raw json.RawMessage, counts map[string]int) error {
+func validateCoreInventory(ctx context.Context, raw json.RawMessage, core *coreInventory) error {
 	var entities []json.RawMessage
 	if err := json.Unmarshal(raw, &entities); err != nil || entities == nil {
 		return fmt.Errorf("manifest entities must be an array")
@@ -52,16 +60,29 @@ func validateCoreInventory(ctx context.Context, raw json.RawMessage, counts map[
 		if err := json.Unmarshal(fields["count"], &declared); err != nil || declared == nil {
 			return fmt.Errorf("core entity %q requires a nonnegative integer count", name)
 		}
-		actual, exists := counts["data/"+name+".jsonl"]
+		actual, exists := core.counts["data/"+name+".jsonl"]
 		if !exists {
 			return fmt.Errorf("missing record stream for core entity %q", name)
 		}
 		if uint64(actual) != *declared {
 			return fmt.Errorf("core entity %q declares %d records but contains %d", name, *declared, actual)
 		}
+		if core.schemas != nil {
+			expected := "schemas/" + name + ".schema.json"
+			var declaredSchema string
+			if err := json.Unmarshal(fields["schema"], &declaredSchema); err != nil || declaredSchema != expected {
+				return fmt.Errorf("core entity %q requires schema %q", name, expected)
+			}
+			if _, exists := core.schemas[expected]; !exists {
+				return fmt.Errorf("missing schema for core entity %q", name)
+			}
+		}
 	}
-	if len(seen) != len(counts) {
+	if len(seen) != len(core.counts) {
 		return fmt.Errorf("archive contains undeclared core record streams")
+	}
+	if core.schemas != nil && len(seen) != len(core.schemas) {
+		return fmt.Errorf("archive contains undeclared core schemas")
 	}
 	return nil
 }

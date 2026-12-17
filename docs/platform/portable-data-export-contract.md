@@ -12,6 +12,8 @@ Add `-core-records` to include the header check and verify the structure of each
 
 Add `-core-inventory` to also reconcile core record counts. The manifest's `entities` array contains objects with a unique `name` and a nonnegative integer `count`. Each entry names a stream at `data/<name>.jsonl` and its count must match the number of records in that stream. A zero count requires an empty stream. Every core JSONL stream needs an entry, and an empty array declares no core streams.
 
+Add `-core-schemas` to include inventory checks and verify the schema declarations. Each entity entry must give a `schema` path of `schemas/<name>.schema.json`. The corresponding member must be a JSON object schema that requires an `id` property of type `string`. Each schema must fit within 1 MiB. This check verifies the local declarations and member checksums. Validation of records against schema keywords requires a separate check.
+
 | Member | Contents |
 | --- | --- |
 | `manifest.json` | `format`, `format_version`, `export_id`, `application_version`, `created_at`, requested scope and options, snapshot metadata, entity and file counts, entity schema versions, module outcomes, exclusions, warnings and `completeness`. Use `togavsu-portable-data` as the format identifier and `1` as the first published major version. |
