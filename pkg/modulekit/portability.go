@@ -518,8 +518,11 @@ func jsonObject(raw []byte) (map[string]json.RawMessage, error) {
 func jsonArray(raw json.RawMessage) ([]json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	start, err := dec.Token()
-	if err != nil || start != json.Delim('[') {
+	if err != nil {
 		return nil, err
+	}
+	if start != json.Delim('[') {
+		return nil, errors.New("json array required")
 	}
 	var items []json.RawMessage
 	for dec.More() {
@@ -530,8 +533,11 @@ func jsonArray(raw json.RawMessage) ([]json.RawMessage, error) {
 		items = append(items, item)
 	}
 	end, err := dec.Token()
-	if err != nil || end != json.Delim(']') {
+	if err != nil {
 		return nil, err
+	}
+	if end != json.Delim(']') {
+		return nil, errors.New("json array required")
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, err

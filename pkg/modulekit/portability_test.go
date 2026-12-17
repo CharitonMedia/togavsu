@@ -79,13 +79,17 @@ func TestParsePortabilityRejectsABadDeclaration(t *testing.T) {
 		{name: "core entity", json: exporterJSON("matters"), want: "belong to this module"},
 		{name: "other module", json: exporterJSON("other-mod.rows"), want: "belong to this module"},
 		{name: "duplicate role", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[` + exporterCapability("matter-clock.targets") + `,` + exporterCapability("matter-clock.notes") + `]}`, want: "duplicate role"},
+		{name: "capabilities true", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":true}`, want: "capabilities must be an array"},
+		{name: "capabilities object", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":{}}`, want: "capabilities must be an array"},
+		{name: "schemas true", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":true,"scopes":["firm"],"schemas":true}]}`, want: "schemas must be an array"},
+		{name: "schemas object", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":true,"scopes":["firm"],"schemas":{}}]}`, want: "schemas must be an array"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := modulekit.ParsePortability([]byte(tc.json))
+			doc, err := modulekit.ParsePortability([]byte(tc.json))
 			var pe *modulekit.PortabilityError
-			if !errors.As(err, &pe) || pe.Code != modulekit.PortabilityInvalidDeclaration || !strings.Contains(pe.Error(), tc.want) {
-				t.Fatalf("error: %v", err)
+			if doc != nil || !errors.As(err, &pe) || pe.Code != modulekit.PortabilityInvalidDeclaration || !strings.Contains(pe.Error(), tc.want) {
+				t.Fatalf("doc %+v error %v", doc, err)
 			}
 		})
 	}
