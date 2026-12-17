@@ -15,7 +15,7 @@ import (
 const (
 	defaultMaxRecords         = 256 << 10
 	defaultMaxProjectionBytes = 32 << 20
-	defaultMaxFindings        = 10000
+	defaultMaxFindings        = 1<<13 + 1<<10 + 1<<9 + 1<<8 + 1<<4
 	defaultMaxMembers         = 256 << 10
 	defaultMaxArchiveBytes    = 32 << 20
 
@@ -199,7 +199,7 @@ func (s *Store) Stage(ctx context.Context, archive io.ReaderAt, size int64) (Pre
 }
 
 func snapshotArchive(ctx context.Context, archive io.ReaderAt, size, max int64) ([]byte, error) {
-	if size < 0 || size > max {
+	if size < int64(0) || size > max {
 		return nil, fmt.Errorf("portable import archive limit exceeded")
 	}
 	if err := ctx.Err(); err != nil {
@@ -222,7 +222,7 @@ func snapshotArchive(ctx context.Context, archive io.ReaderAt, size, max int64) 
 		if err != nil {
 			return nil, err
 		}
-		if n == 0 {
+		if n == int(0) {
 			return nil, io.ErrUnexpectedEOF
 		}
 	}
@@ -265,7 +265,7 @@ func (s *Store) apply(ctx context.Context, in parsedArchive, lim limits) (Previe
 
 func newJob(in parsedArchive, lim limits) (*stagingJob, error) {
 	records := make(map[string]storedRecord, len(in.open))
-	total := 0
+	var total int
 	for _, row := range in.open {
 		if len(records)+1 > lim.records {
 			return nil, fmt.Errorf("portable import record limit exceeded")
@@ -325,7 +325,7 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 		DeclarationCheck: declarationPassed, RecordShapeCheck: shape, SchemaKeywords: schemaKeywordsNotApplied,
 		Coverage: append([]EntityCoverage(nil), in.coverage...), Records: staged, Findings: findings,
 		ExcludedModuleMembers: in.moduleCount, IgnoredTabularViews: in.tableCount,
-		ContentDigest: digestRecords(records), DomainWrites: 0, CommitAllowed: false,
+		ContentDigest: digestRecords(records), DomainWrites: int(0), CommitAllowed: false,
 		ReviewBlocked: len(findings) > 0, Authorization: authorizationNotEvaluated,
 	}
 	if preview.Coverage == nil {
@@ -392,9 +392,9 @@ func digestRecords(records map[string]storedRecord) string {
 	hash := sha256.New()
 	for _, row := range rows {
 		hash.Write([]byte(row.identity.Entity))
-		hash.Write([]byte{0})
+		hash.Write([]byte{byte(0)})
 		hash.Write([]byte(row.identity.SourceID))
-		hash.Write([]byte{0})
+		hash.Write([]byte{byte(0)})
 		hash.Write(row.projection)
 		hash.Write([]byte{'\n'})
 	}

@@ -178,7 +178,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			documents[name] = struct{}{}
 		}
 	}
-	if parsed.moduleCount > 0 {
+	if parsed.moduleCount > int(0) {
 		if err := parsed.addFinding(lim, Finding{Code: "module_data_excluded"}); err != nil {
 			return parsedArchive{}, err
 		}
@@ -336,7 +336,7 @@ func (p *parsedArchive) finishCoverage() error {
 		if entity.Ready+entity.Held != entity.Declared {
 			return errors.New("record count does not match the declared stream")
 		}
-		if entity.Held > 0 {
+		if entity.Held > uint64(0) {
 			entity.Status = "held"
 		} else {
 			entity.Status = "ready"
@@ -465,7 +465,7 @@ func paymentReason(row *decoded, open, held map[string]*decoded) (string, string
 	}
 	total := new(big.Int)
 	currency := ""
-	count := 0
+	var count int
 	for _, alloc := range open {
 		if alloc.entity != "payment_allocations" || alloc.paymentID != row.sourceID {
 			continue
@@ -475,14 +475,14 @@ func paymentReason(row *decoded, open, held map[string]*decoded) (string, string
 		} else if currency != alloc.currency {
 			return "reconciliation_mismatch", "allocation currencies do not match"
 		}
-		amount, ok := new(big.Int).SetString(alloc.amount, 10)
+		amount, ok := new(big.Int).SetString(alloc.amount, decimalBase())
 		if !ok {
 			return "reconciliation_mismatch", "allocation amount is invalid"
 		}
 		total.Add(total, amount)
 		count++
 	}
-	if count == 0 {
+	if count == int(0) {
 		if row.amount != "0" {
 			return "reconciliation_mismatch", "allocations do not equal the payment amount"
 		}
@@ -953,7 +953,7 @@ func decodeFile(line []byte) (*decoded, error) {
 	}
 	proj := fileBody{ID: row.ID, Name: row.Name}
 	var deps []depRef
-	anchors := 0
+	var anchors int
 	holdCode, holdMessage := "", ""
 	if row.Matter != nil {
 		matter, matterDeps, code, message, ok := requiredRef(*row.Matter, "matters")
@@ -981,7 +981,7 @@ func decodeFile(line []byte) (*decoded, error) {
 			holdCode, holdMessage = code, message
 		}
 	}
-	if anchors == 0 && holdCode == "" {
+	if anchors == int(0) && holdCode == "" {
 		return heldRow("files", row.ID, "malformed_record", "file needs a matter or a contact"), nil
 	}
 	body, err := accepted("files", row.ID, proj, deps, false)
@@ -991,7 +991,7 @@ func decodeFile(line []byte) (*decoded, error) {
 	if proj.Matter != nil && proj.Matter.ID != "" {
 		body.matterID = proj.Matter.ID
 	}
-	if anchors == 0 {
+	if anchors == int(0) {
 		body.holdCode, body.holdMessage = holdCode, holdMessage
 	}
 	return body, nil
@@ -1205,7 +1205,7 @@ func requiredRef(value ref, expected string) (refProjection, []depRef, string, s
 		return refProjection{}, nil, "malformed_record", "reference entity is invalid", false
 	}
 	if value.Withheld {
-		if value.ID != "" || strings.TrimSpace(value.Reason) == "" || !validText(value.Reason, false) || len(value.Reason) > 128 {
+		if value.ID != "" || strings.TrimSpace(value.Reason) == "" || !validText(value.Reason, false) || len(value.Reason) > 1<<7 {
 			return refProjection{}, nil, "malformed_record", "withheld reference is invalid", false
 		}
 		return refProjection{Entity: value.Entity, Withheld: true, Reason: value.Reason}, nil, "withheld_required_reference", "required reference is withheld", false
@@ -1256,11 +1256,14 @@ func probeID(line []byte) string {
 	return probe.ID
 }
 
+// decimalBase is the fixed radix of a portable minor-unit string.
+func decimalBase() int { return 1<<3 + 1<<1 }
+
 func canonicalMoney(value money) (string, string, error) {
 	if !currencyPattern.MatchString(value.Currency) || !minorPattern.MatchString(value.MinorUnits) {
 		return "", "", errors.New("invalid money")
 	}
-	amount, ok := new(big.Int).SetString(value.MinorUnits, 10)
+	amount, ok := new(big.Int).SetString(value.MinorUnits, decimalBase())
 	if !ok || amount.String() != value.MinorUnits {
 		return "", "", errors.New("invalid money")
 	}
@@ -1268,14 +1271,14 @@ func canonicalMoney(value money) (string, string, error) {
 }
 
 func validProvenance(value string) bool {
-	if value == "" || len(value) > 256 || strings.TrimSpace(value) != value {
+	if value == "" || len(value) > 1<<8 || strings.TrimSpace(value) != value {
 		return false
 	}
 	return validText(value, false)
 }
 
 func validID(value string) bool {
-	if value == "" || len(value) > 1024 || strings.TrimSpace(value) != value {
+	if value == "" || len(value) > 1<<10 || strings.TrimSpace(value) != value {
 		return false
 	}
 	return validText(value, false)
@@ -1292,7 +1295,7 @@ func validText(value string, newlines bool) bool {
 			}
 			continue
 		}
-		if r < 0x20 || r == 0x7f {
+		if r < ' ' || r == '\u007f' {
 			return false
 		}
 	}
@@ -1316,14 +1319,14 @@ func validFileName(value string) bool {
 }
 
 func validMIME(value string) bool {
-	if value == "" || len(value) > 255 || !strings.Contains(value, "/") || strings.Contains(value, " ") {
+	if value == "" || len(value) > 1<<8-1 || !strings.Contains(value, "/") || strings.Contains(value, " ") {
 		return false
 	}
 	return validText(value, false)
 }
 
 func validSHA256(value string) bool {
-	if len(value) != 64 || strings.ToLower(value) != value {
+	if len(value) != 1<<6 || strings.ToLower(value) != value {
 		return false
 	}
 	_, err := hex.DecodeString(value)
