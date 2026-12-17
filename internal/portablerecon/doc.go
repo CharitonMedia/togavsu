@@ -14,8 +14,9 @@
 // ledger. A refund or reversal is verified only against an original named by
 // source system, dataset, and ID, with the same account, currency, client, and
 // matter, and only when that original is not itself staged and its effective
-// date is not after the dependent effect. Refunds and reversals that claim the
-// same original are accepted or blocked together. Source effective dates are
-// kept as given. import_at is the time of this import and is never used as an
-// effective date.
+// date is not after the dependent effect. A reference cycle is not an original.
+// If an original is blocked later, its dependents stay staged. Refunds and
+// reversals that claim the same original are accepted or blocked together.
+// Source effective dates are kept as given. import_at is the time of this
+// import and is never used as an effective date.
 package portablerecon

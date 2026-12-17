@@ -631,9 +631,7 @@ func resolveOriginals(rows []*row, rep *report) {
 			byKey[item.identity()] = append(byKey[item.identity()], item)
 		}
 	}
-	groups := map[provKey][]*row{}
-	var order []provKey
-	seen := map[provKey]bool{}
+	link := map[*row]*row{}
 	for _, item := range rows {
 		if !item.trust || (item.kind != trust.TypeRefund && item.kind != trust.TypeReversal) {
 			continue
@@ -643,6 +641,16 @@ func resolveOriginals(rows []*row, rep *report) {
 			rep.stage(CodeUnverifiedOriginal, item)
 			continue
 		}
+		link[item] = original
+	}
+	rejectCycles(link, rep)
+	groups := map[provKey][]*row{}
+	var order []provKey
+	seen := map[provKey]bool{}
+	for item, original := range link {
+		if item.stage {
+			continue
+		}
 		key := original.identity()
 		if !seen[key] {
 			seen[key] = true
@@ -650,15 +658,77 @@ func resolveOriginals(rows []*row, rep *report) {
 		}
 		groups[key] = append(groups[key], item)
 	}
+	sort.Slice(order, func(i, j int) bool {
+		if order[i].system != order[j].system {
+			return order[i].system < order[j].system
+		}
+		if order[i].dataset != order[j].dataset {
+			return order[i].dataset < order[j].dataset
+		}
+		return order[i].id < order[j].id
+	})
 	for _, key := range order {
 		original, ok := onlyRow(byKey[key])
-		if !ok {
+		if !ok || original.stage {
 			for _, item := range groups[key] {
 				rep.stage(CodeUnverifiedOriginal, item)
 			}
 			continue
 		}
 		settleGroup(original, groups[key], rep)
+	}
+	propagateStagedOriginals(link, rep)
+}
+
+// rejectCycles stages every refund or reversal that reaches itself through
+// original references. A pair cannot verify each other.
+func rejectCycles(link map[*row]*row, rep *report) {
+	for start := range link {
+		var path []*row
+		onPath := map[*row]bool{}
+		cur := start
+		var looped bool
+		for cur != nil && link[cur] != nil {
+			if onPath[cur] {
+				looped = true
+				break
+			}
+			onPath[cur] = true
+			path = append(path, cur)
+			cur = link[cur]
+		}
+		if !looped {
+			continue
+		}
+		inCycle := false
+		for _, item := range path {
+			if item == cur {
+				inCycle = true
+			}
+			if !inCycle {
+				continue
+			}
+			rep.stage(CodeUnverifiedOriginal, item)
+			delete(link, item)
+		}
+	}
+}
+
+// propagateStagedOriginals stages dependents after their original is blocked.
+// Settlement can stage an original that an earlier check had accepted.
+func propagateStagedOriginals(link map[*row]*row, rep *report) {
+	for {
+		var changed bool
+		for item, original := range link {
+			if item.stage || original == nil || !original.stage {
+				continue
+			}
+			rep.stage(CodeUnverifiedOriginal, item)
+			changed = true
+		}
+		if !changed {
+			return
+		}
 	}
 }
 

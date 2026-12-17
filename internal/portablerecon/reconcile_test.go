@@ -267,6 +267,69 @@ func TestRefundExceedsOriginal(t *testing.T) {
 	}
 }
 
+func TestStagedOriginalPropagatesAndCyclesFail(t *testing.T) {
+	req := load(t, "match.json")
+	req.Billing = nil
+	req.Links = nil
+	deposit := req.Effects[0]
+	deposit.AmountMinor = "100"
+	refund := TrustEffect{
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-refund-1",
+		Kind: "refund", AmountMinor: "-200", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-deposit-1",
+	}
+	reversal := TrustEffect{
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-reversal-1",
+		Kind: "reversal", AmountMinor: "200", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-07",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-refund-1",
+	}
+	later := reversal
+	later.SourceID = "tr-reversal-2"
+	later.AmountMinor = "-200"
+	later.EffectiveOn = "2026-01-08"
+	later.ReversesSourceID = "tr-reversal-1"
+	req.Effects = []TrustEffect{deposit, refund, reversal, later}
+	req.Statements[0].BalanceMinor = "100"
+	req.Statements[0].OpeningMinor = "0"
+	req.Controls[0].AmountMinor = "100"
+	res := run(t, req)
+	expectBlocked(t, res, CodeAmountConflict)
+	expectBlocked(t, res, CodeUnverifiedOriginal)
+	if res.Buckets[0].CountedMinor != "100" {
+		t.Fatalf("dependent of a staged refund was counted %#v", res.Buckets[0])
+	}
+	if contains(res.Buckets[0].CountedTrustIDs, "tr-refund-1") || contains(res.Buckets[0].CountedTrustIDs, "tr-reversal-1") || contains(res.Buckets[0].CountedTrustIDs, "tr-reversal-2") {
+		t.Fatalf("staged chain counted %#v", res.Buckets[0])
+	}
+
+	cycle := load(t, "match.json")
+	cycle.Billing = nil
+	cycle.Links = nil
+	refund = TrustEffect{
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-refund-1",
+		Kind: "refund", AmountMinor: "-100", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-05",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-reversal-1",
+	}
+	reversal = TrustEffect{
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-reversal-1",
+		Kind: "reversal", AmountMinor: "100", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-05",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-refund-1",
+	}
+	cycle.Effects = []TrustEffect{refund, reversal}
+	cycle.Statements[0].BalanceMinor = "0"
+	cycle.Statements[0].OpeningMinor = "0"
+	cycle.Controls[0].AmountMinor = "0"
+	res = run(t, cycle)
+	expectBlocked(t, res, CodeUnverifiedOriginal)
+	if res.Status == StatusReconciled || contains(res.Buckets[0].CountedTrustIDs, "tr-refund-1") || contains(res.Buckets[0].CountedTrustIDs, "tr-reversal-1") {
+		t.Fatalf("reference cycle reconciled %#v", res.Buckets[0])
+	}
+}
+
 func TestSameIDDifferentDatasets(t *testing.T) {
 	req := load(t, "match.json")
 	req.Billing = nil
