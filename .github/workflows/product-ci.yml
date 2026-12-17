@@ -10,7 +10,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# Same-repo pushes and pull requests run on the LawLab runners; pull requests from forks stay on GitHub's runners.
+# Product CI uses GitHub-hosted runners by default. Set TOGAVSU_PRODUCT_CI_OVERFLOW=lawlab
+# as a repository Actions variable to route trusted runs to LawLab during GitHub capacity constraints.
+# Fork pull requests always use GitHub-hosted runners.
 concurrency:
   # A newer push to the same pull request replaces this run. Only a first attempt joins the
   # pull request's group, so a retry of an older run can't cancel the current head's checks.
@@ -27,7 +29,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     needs: scope
     name: Supervisor suite
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: checkout
@@ -52,7 +54,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     needs: scope
     name: Supervisor checks and UI QC
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: checkout
@@ -91,7 +93,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     needs: scope
     name: Supervisor update under load
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: checkout
@@ -130,7 +132,7 @@ jobs:
       actions: read
       contents: read
     needs: [scope, supervisor-suite, supervisor-checks, supervisor-update-load]
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: checkout
@@ -154,7 +156,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     needs: scope
     name: Backup integration
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:17
@@ -221,7 +223,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     needs: scope
     name: Supervisor image
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: checkout
@@ -262,7 +264,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     needs: scope
     name: API bootstrap validation
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: checkout
@@ -297,7 +299,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     needs: scope
     name: Core image build
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: checkout
@@ -337,7 +339,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     needs: scope
     name: Core format and vet
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: checkout
@@ -361,7 +363,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.core-image.result == 'success' }}
     name: Core go tests ${{ matrix.shard }}/${{ matrix.total }}
     needs: [scope, core-image]
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -415,7 +417,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.core-image.result == 'success' }}
     name: Core race tests ${{ matrix.shard }}/${{ matrix.total }}
     needs: [scope, core-image]
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -469,7 +471,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.core-image.result == 'success' }}
     name: Core strict database run
     needs: [scope, core-image]
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:17
@@ -518,7 +520,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     needs: scope
     name: Core image cases
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:17
@@ -571,7 +573,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     needs: scope
     name: Core first run and demo build
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:17
@@ -631,7 +633,7 @@ jobs:
       actions: read
       contents: read
     needs: [scope, core-image, core-lint, core-go, core-race, core-strict, core-image-cases, core-first-run]
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: checkout
@@ -655,7 +657,7 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
     needs: scope
     name: API contract tests
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:17
@@ -701,7 +703,7 @@ jobs:
     # Runs in the QA image built from scripts/ci/qa-image, which already holds tesseract, its
     # English data and the DejaVu fonts; see qa-bootstrap.yml for how the image is cached.
     name: QA harness tests
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: checkout
