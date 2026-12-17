@@ -120,8 +120,9 @@ func Reconcile(ctx context.Context, req Request) (Result, error) {
 	if halted(ctx, req) {
 		return cancelledResult(req), ctx.Err()
 	}
-	resolveOriginals(rows, rep)
+	originals := resolveOriginals(rows, rep)
 	releaseBrokenPairs(rows, rep)
+	propagateStagedOriginals(originals, rep)
 	if halted(ctx, req) {
 		return cancelledResult(req), ctx.Err()
 	}
@@ -624,7 +625,7 @@ func namedProvenance(system, dataset, id string) bool {
 	return !padded(system) && !padded(dataset) && !padded(id)
 }
 
-func resolveOriginals(rows []*row, rep *report) {
+func resolveOriginals(rows []*row, rep *report) map[*row]*row {
 	byKey := map[provKey][]*row{}
 	for _, item := range rows {
 		if item.trust && namedProvenance(item.system, item.dataset, item.sourceID) {
@@ -675,9 +676,11 @@ func resolveOriginals(rows []*row, rep *report) {
 			}
 			continue
 		}
-		settleGroup(original, groups[key], rep)
+		deps := groups[key]
+		sort.Slice(deps, func(i, j int) bool { return deps[i].sourceID < deps[j].sourceID })
+		settleGroup(original, deps, rep)
 	}
-	propagateStagedOriginals(link, rep)
+	return link
 }
 
 // rejectCycles stages every refund or reversal that reaches itself through

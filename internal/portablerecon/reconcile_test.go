@@ -328,6 +328,70 @@ func TestStagedOriginalPropagatesAndCyclesFail(t *testing.T) {
 	if res.Status == StatusReconciled || contains(res.Buckets[0].CountedTrustIDs, "tr-refund-1") || contains(res.Buckets[0].CountedTrustIDs, "tr-reversal-1") {
 		t.Fatalf("reference cycle reconciled %#v", res.Buckets[0])
 	}
+	assertOrderIndependent(t, req)
+	assertOrderIndependent(t, cycle)
+
+	valid := load(t, "match.json")
+	valid.Billing = nil
+	valid.Links = nil
+	valid.Effects = []TrustEffect{deposit, {
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-refund-ok",
+		Kind: "refund", AmountMinor: "-40", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-deposit-1",
+	}, {
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-reversal-ok",
+		Kind: "reversal", AmountMinor: "40", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-07",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-refund-ok",
+	}}
+	valid.Statements[0].BalanceMinor = "100"
+	valid.Statements[0].OpeningMinor = "0"
+	valid.Controls[0].AmountMinor = "100"
+	got := run(t, valid)
+	if got.Status != StatusReconciled || got.Buckets[0].CountedMinor != "100" {
+		t.Fatalf("valid chain %s %#v %#v", got.Status, got.Buckets[0], got.Blockers)
+	}
+	if !contains(got.Buckets[0].CountedTrustIDs, "tr-refund-ok") || !contains(got.Buckets[0].CountedTrustIDs, "tr-reversal-ok") {
+		t.Fatalf("valid dependents dropped %#v", got.Buckets[0])
+	}
+	assertOrderIndependent(t, valid)
+
+	linked := load(t, "match.json")
+	linked.Effects = []TrustEffect{deposit, {
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-refund-link",
+		Kind: "refund", AmountMinor: "-40", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-deposit-1",
+	}}
+	linked.Billing[0].AmountMinor = "100"
+	linked.Billing[0].EffectiveOn = deposit.EffectiveOn
+	linked.Links[0].Proof = ProofConflict
+	linked.Statements[0].BalanceMinor = "100"
+	linked.Statements[0].OpeningMinor = "0"
+	linked.Controls[0].AmountMinor = "100"
+	got = run(t, linked)
+	expectBlocked(t, got, CodeUnverifiedOriginal)
+	if contains(got.Buckets[0].CountedTrustIDs, "tr-refund-link") || contains(got.Buckets[0].CountedTrustIDs, "tr-deposit-1") {
+		t.Fatalf("linked original stayed usable %#v", got.Buckets[0])
+	}
+	assertOrderIndependent(t, linked)
+}
+
+func assertOrderIndependent(t *testing.T, req Request) {
+	t.Helper()
+	if !reflect.DeepEqual(run(t, req), run(t, reverseEffects(req))) {
+		t.Fatal("input order changed the reconciliation")
+	}
+}
+
+func reverseEffects(req Request) Request {
+	effects := append([]TrustEffect(nil), req.Effects...)
+	for i, j := 0, len(effects)-1; i < j; i, j = i+1, j-1 {
+		effects[i], effects[j] = effects[j], effects[i]
+	}
+	req.Effects = effects
+	return req
 }
 
 func TestSameIDDifferentDatasets(t *testing.T) {
