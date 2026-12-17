@@ -408,6 +408,33 @@ func TestReadLimitsAndCancellation(t *testing.T) {
 	}
 }
 
+func TestQuoteErrorDoesNotHideReadFailure(t *testing.T) {
+	result, err := ReadCasesExport(context.Background(), &oneShot{data: "MyCase ID\nMC-1\nx\"", err: io.ErrUnexpectedEOF})
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("got %v, want truncated read", err)
+	}
+	if len(result.Matters) != 0 || len(result.Findings) != 0 || len(result.Unresolved) != 0 {
+		t.Fatal("quote error published rows from a failed read")
+	}
+	if strings.Contains(err.Error(), "MC-1") {
+		t.Fatal("truncated read echoed a source id")
+	}
+}
+
+type oneShot struct {
+	data string
+	err  error
+	sent bool
+}
+
+func (o *oneShot) Read(p []byte) (int, error) {
+	if o.sent {
+		return 0, io.EOF
+	}
+	o.sent = true
+	return copy(p, o.data), o.err
+}
+
 func TestReadErrorAfterRowsReturnsNoRows(t *testing.T) {
 	const text = "MyCase ID\nMC-5501\nMC-5502\n"
 	stop := strings.Index(text, "\n")

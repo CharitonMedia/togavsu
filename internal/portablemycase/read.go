@@ -410,6 +410,9 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 		return addFinding(ctx, result, Finding{Kind: kindNoHeader, Area: spec.area})
 	}
 	if err != nil {
+		if fault := limited.consume(); fault != nil {
+			return fault
+		}
 		if err := verifyMember(ctx, buffered); err != nil {
 			return err
 		}
@@ -440,6 +443,9 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 			return fmt.Errorf("%w", errTooManyRows)
 		}
 		if err != nil {
+			if fault := limited.consume(); fault != nil {
+				return fault
+			}
 			kind := kindParseStopped
 			if errors.Is(err, csv.ErrFieldCount) {
 				kind = kindRowWidth
@@ -917,10 +923,12 @@ type byteCap struct {
 	max        int64
 	decoded    *int64
 	decodedMax int64
+	fail       error
 }
 
 func (b *byteCap) Read(p []byte) (int, error) {
 	n, err := b.r.Read(p)
+	b.note(err)
 	b.n += int64(n)
 	if b.n > b.max {
 		return n, errMemberTooLarge
@@ -928,10 +936,28 @@ func (b *byteCap) Read(p []byte) (int, error) {
 	if b.decoded != nil {
 		*b.decoded += int64(n)
 		if *b.decoded > b.decodedMax {
+			b.note(errDecodedLimit)
 			return n, errDecodedLimit
 		}
 	}
 	return n, err
+}
+
+func (b *byteCap) note(err error) {
+	if b == nil || b.fail != nil || err == nil || errors.Is(err, io.EOF) {
+		return
+	}
+	b.fail = err
+}
+
+func (b *byteCap) consume() error {
+	if b == nil || b.fail == nil || errors.Is(b.fail, io.EOF) {
+		return nil
+	}
+	if hard, ok := hardRead(b.fail); ok {
+		return hard
+	}
+	return errUnreadable
 }
 
 func sortResult(result *Result) {
