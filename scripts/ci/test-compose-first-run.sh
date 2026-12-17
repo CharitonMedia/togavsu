@@ -44,7 +44,14 @@ fi
 # overrides only those host bindings, on loopback, below Linux's ephemeral range
 # (32768-60999) and clear of the backup (28080/28443) and module (29080/29443) ports.
 # Probes use the matching HTTPS base. Unset keeps 80/443 and https://localhost.
-if [ "${TOGAVSU_CI_HOSTED_PORTS:-0}" = 1 ]; then
+# Release acceptance is fail-closed: an inherited opt-in must not apply. The run keeps
+# compose.yaml's bindings and the base chosen above, which release acceptance leaves at
+# https://localhost.
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+  if [ "${TOGAVSU_CI_HOSTED_PORTS:-0}" = 1 ]; then
+    echo "release acceptance keeps shipped Caddy bindings; probes use $base"
+  fi
+elif [ "${TOGAVSU_CI_HOSTED_PORTS:-0}" = 1 ]; then
   http_port=27080
   https_port=27443
   cat >> "$work/marketplace-ci.yaml" <<EOF
@@ -57,6 +64,10 @@ EOF
     base=https://localhost:$https_port
   fi
   echo "hosted first-run publishes Caddy on 127.0.0.1:$http_port and 127.0.0.1:$https_port; probes use $base"
+fi
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && grep -q 'ports: !override' "$work/marketplace-ci.yaml"; then
+  echo "release acceptance refused a Caddy host-port override" >&2
+  exit 1
 fi
 compose() { "$docker" compose -p "$project" -f "$root/compose.yaml" -f "$work/marketplace-ci.yaml" "$@"; }
 cleanup() {
