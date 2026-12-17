@@ -120,9 +120,14 @@ func Reconcile(ctx context.Context, req Request) (Result, error) {
 	if halted(ctx, req) {
 		return cancelledResult(req), ctx.Err()
 	}
-	originals := resolveOriginals(rows, rep)
+	originals, err := resolveOriginals(ctx, rows, rep)
+	if err != nil {
+		return cancelledResult(req), err
+	}
 	releaseBrokenPairs(rows, rep)
-	propagateStagedOriginals(originals, rep)
+	if err := propagateStagedOriginals(ctx, originals, rep); err != nil {
+		return cancelledResult(req), err
+	}
 	if halted(ctx, req) {
 		return cancelledResult(req), ctx.Err()
 	}
@@ -582,11 +587,13 @@ func applyProof(trustItem, bill *row, proof string, rep *report) {
 			rep.stage(CodeConflictingLink, bill)
 			return
 		}
-		if trustItem.stage || bill.stage {
+		if trustItem.stage {
 			rep.stage(CodeUnverifiedLinkage, trustItem)
 			rep.stage(CodeUnverifiedLinkage, bill)
 			return
 		}
+		// A staged billing pair is applied in releaseBrokenPairs, after original
+		// references are built, so dependents can be invalidated with the original.
 		trustItem.pair = bill
 		trustItem.pairOK = true
 	case ProofUnverified, "":
@@ -625,7 +632,7 @@ func namedProvenance(system, dataset, id string) bool {
 	return !padded(system) && !padded(dataset) && !padded(id)
 }
 
-func resolveOriginals(rows []*row, rep *report) map[*row]*row {
+func resolveOriginals(ctx context.Context, rows []*row, rep *report) (map[*row]*row, error) {
 	byKey := map[provKey][]*row{}
 	for _, item := range rows {
 		if item.trust && namedProvenance(item.system, item.dataset, item.sourceID) {
@@ -644,7 +651,9 @@ func resolveOriginals(rows []*row, rep *report) map[*row]*row {
 		}
 		link[item] = original
 	}
-	rejectCycles(link, rep)
+	if err := rejectCycles(ctx, link, rep); err != nil {
+		return nil, err
+	}
 	groups := map[provKey][]*row{}
 	var order []provKey
 	seen := map[provKey]bool{}
@@ -680,59 +689,103 @@ func resolveOriginals(rows []*row, rep *report) map[*row]*row {
 		sort.Slice(deps, func(i, j int) bool { return deps[i].sourceID < deps[j].sourceID })
 		settleGroup(original, deps, rep)
 	}
-	return link
+	return link, nil
 }
 
 // rejectCycles stages every refund or reversal that reaches itself through
-// original references. A pair cannot verify each other.
-func rejectCycles(link map[*row]*row, rep *report) {
-	for start := range link {
+// original references. Each effect is walked once. A pair cannot verify each other.
+func rejectCycles(ctx context.Context, link map[*row]*row, rep *report) error {
+	done := map[*row]bool{}
+	nodes := make([]*row, 0, len(link))
+	for item := range link {
+		nodes = append(nodes, item)
+	}
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].sourceID < nodes[j].sourceID })
+	for _, start := range nodes {
+		if done[start] {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		visiting := map[*row]bool{}
 		var path []*row
-		onPath := map[*row]bool{}
 		cur := start
-		var looped bool
-		for cur != nil && link[cur] != nil {
-			if onPath[cur] {
-				looped = true
+		for cur != nil && !done[cur] {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if visiting[cur] {
+				inCycle := false
+				for _, item := range path {
+					if item == cur {
+						inCycle = true
+					}
+					if !inCycle {
+						continue
+					}
+					rep.stage(CodeUnverifiedOriginal, item)
+					delete(link, item)
+				}
 				break
 			}
-			onPath[cur] = true
+			visiting[cur] = true
 			path = append(path, cur)
 			cur = link[cur]
 		}
-		if !looped {
-			continue
-		}
-		inCycle := false
 		for _, item := range path {
-			if item == cur {
-				inCycle = true
-			}
-			if !inCycle {
-				continue
-			}
-			rep.stage(CodeUnverifiedOriginal, item)
-			delete(link, item)
+			done[item] = true
 		}
 	}
+	return nil
 }
 
-// propagateStagedOriginals stages dependents after their original is blocked.
-// Settlement can stage an original that an earlier check had accepted.
-func propagateStagedOriginals(link map[*row]*row, rep *report) {
-	for {
-		var changed bool
-		for item, original := range link {
-			if item.stage || original == nil || !original.stage {
-				continue
-			}
-			rep.stage(CodeUnverifiedOriginal, item)
-			changed = true
+// propagateStagedOriginals stages dependents of an original blocked by
+// settlement or by the later link check, then walks those dependents once.
+func propagateStagedOriginals(ctx context.Context, link map[*row]*row, rep *report) error {
+	dependents := map[*row][]*row{}
+	for item, original := range link {
+		if original == nil {
+			continue
 		}
-		if !changed {
-			return
+		dependents[original] = append(dependents[original], item)
+	}
+	for _, deps := range dependents {
+		sort.Slice(deps, func(i, j int) bool { return deps[i].sourceID < deps[j].sourceID })
+	}
+	var queue []*row
+	for original := range dependents {
+		if original.stage {
+			queue = append(queue, original)
 		}
 	}
+	sort.Slice(queue, func(i, j int) bool { return queue[i].sourceID < queue[j].sourceID })
+	queued := map[*row]bool{}
+	for _, item := range queue {
+		queued[item] = true
+	}
+	var index int
+	for index < len(queue) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		cur := queue[index]
+		index++
+		if !cur.stage {
+			continue
+		}
+		for _, dep := range dependents[cur] {
+			if !dep.stage {
+				rep.stage(CodeUnverifiedOriginal, dep)
+			}
+			if queued[dep] {
+				continue
+			}
+			queued[dep] = true
+			queue = append(queue, dep)
+		}
+	}
+	return nil
 }
 
 // verifiedOriginal accepts one unstaged original in the named source system

@@ -378,6 +378,63 @@ func TestStagedOriginalPropagatesAndCyclesFail(t *testing.T) {
 	assertOrderIndependent(t, linked)
 }
 
+func TestLinkCheckStagesOriginalBeforeSum(t *testing.T) {
+	req := load(t, "match.json")
+	deposit := req.Effects[0]
+	deposit.AmountMinor = "100"
+	req.Billing[0].AmountMinor = "100"
+	req.Billing[0].EffectiveOn = deposit.EffectiveOn
+	req.Billing[0].Replay = true
+	req.Links[0].Proof = ProofVerified
+	req.Effects = []TrustEffect{deposit, {
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-refund-link",
+		Kind: "refund", AmountMinor: "-40", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-deposit-1",
+	}, {
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-reversal-link",
+		Kind: "reversal", AmountMinor: "40", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-07",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-refund-link",
+	}, {
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-reversal-later",
+		Kind: "reversal", AmountMinor: "-40", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-08",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-reversal-link",
+	}}
+	req.Statements[0].BalanceMinor = "0"
+	req.Statements[0].OpeningMinor = "0"
+	req.Controls[0].AmountMinor = "0"
+	res := run(t, req)
+	expectBlocked(t, res, CodeUnverifiedLinkage)
+	expectBlocked(t, res, CodeUnverifiedOriginal)
+	if res.Buckets[0].CountedMinor != "0" {
+		t.Fatalf("counted %#v", res.Buckets[0])
+	}
+	for _, id := range []string{"tr-deposit-1", "tr-refund-link", "tr-reversal-link", "tr-reversal-later"} {
+		if contains(res.Buckets[0].CountedTrustIDs, id) {
+			t.Fatalf("%s counted after the link check staged the original %#v", id, res.Buckets[0])
+		}
+	}
+	assertOrderIndependent(t, req)
+}
+
+func TestGraphWalkHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	first := &row{sourceID: "tr-refund-1"}
+	second := &row{sourceID: "tr-reversal-1"}
+	link := map[*row]*row{first: second, second: first}
+	if err := rejectCycles(ctx, link, &report{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("rejectCycles err %v", err)
+	}
+	first.stage = true
+	straight := map[*row]*row{second: first}
+	if err := propagateStagedOriginals(ctx, straight, &report{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("propagate err %v", err)
+	}
+}
+
 func assertOrderIndependent(t *testing.T, req Request) {
 	t.Helper()
 	if !reflect.DeepEqual(run(t, req), run(t, reverseEffects(req))) {
