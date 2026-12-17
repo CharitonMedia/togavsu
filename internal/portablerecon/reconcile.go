@@ -128,6 +128,7 @@ func Reconcile(ctx context.Context, req Request) (Result, error) {
 	if err := propagateStagedOriginals(ctx, originals, rep); err != nil {
 		return cancelledResult(req), err
 	}
+	releaseBrokenPairs(rows, rep)
 	if halted(ctx, req) {
 		return cancelledResult(req), ctx.Err()
 	}
@@ -654,6 +655,9 @@ func resolveOriginals(ctx context.Context, rows []*row, rep *report) (map[*row]*
 	if err := rejectCycles(ctx, link, rep); err != nil {
 		return nil, err
 	}
+	// A billing pair that is already staged must leave settlement. The original
+	// reference stays in the graph so later propagation can still reach dependents.
+	stageKnownPairFailures(rows, rep)
 	groups := map[provKey][]*row{}
 	var order []provKey
 	seen := map[provKey]bool{}
@@ -897,6 +901,15 @@ func rowCount(rows []*row) int {
 func stageAll(rep *report, code string, rows []*row) {
 	for _, item := range rows {
 		rep.stage(code, item)
+	}
+}
+
+func stageKnownPairFailures(rows []*row, rep *report) {
+	for _, item := range rows {
+		if !item.trust || !item.pairOK || item.pair == nil || item.stage || !item.pair.stage {
+			continue
+		}
+		rep.stage(CodeUnverifiedLinkage, item)
 	}
 }
 

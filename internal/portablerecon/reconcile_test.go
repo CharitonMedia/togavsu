@@ -378,6 +378,76 @@ func TestStagedOriginalPropagatesAndCyclesFail(t *testing.T) {
 	assertOrderIndependent(t, linked)
 }
 
+func TestBrokenPairDoesNotSpoilSiblingRefund(t *testing.T) {
+	req := load(t, "match.json")
+	deposit := req.Effects[0]
+	deposit.AmountMinor = "100"
+	req.Effects = []TrustEffect{deposit, {
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-refund-bad",
+		Kind: "refund", AmountMinor: "-60", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-deposit-1",
+	}, {
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-refund-ok",
+		Kind: "refund", AmountMinor: "-60", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-deposit-1",
+	}}
+	req.Billing = []BillingEffect{{
+		SourceSystem: "synthetic-source", Dataset: "billing-fixture", SourceID: "bill-bad",
+		Kind: "refund", AmountMinor: "-60", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06", Replay: true,
+	}}
+	req.Links = []Link{{TrustSourceID: "tr-refund-bad", BillingSourceID: "bill-bad", Proof: ProofVerified}}
+	req.Statements[0].BalanceMinor = "40"
+	req.Statements[0].OpeningMinor = "0"
+	req.Controls[0].AmountMinor = "40"
+	res := run(t, req)
+	if res.Buckets[0].CountedMinor != "40" || !contains(res.Buckets[0].CountedTrustIDs, "tr-refund-ok") || contains(res.Buckets[0].CountedTrustIDs, "tr-refund-bad") {
+		t.Fatalf("sibling refund %#v blockers %#v", res.Buckets[0], res.Blockers)
+	}
+}
+
+func TestPropagatedRefundReleasesItsBillingPair(t *testing.T) {
+	req := load(t, "match.json")
+	deposit := req.Effects[0]
+	deposit.AmountMinor = "100"
+	req.Effects = []TrustEffect{deposit, {
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "a-refund",
+		Kind: "refund", AmountMinor: "-200", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-deposit-1",
+	}, {
+		SourceSystem: "synthetic-source", Dataset: "trust-fixture", SourceID: "tr-reversal-1",
+		Kind: "reversal", AmountMinor: "200", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-07",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "a-refund",
+	}}
+	req.Billing = []BillingEffect{{
+		SourceSystem: "synthetic-source", Dataset: "billing-fixture", SourceID: "bill-refund",
+		Kind: "refund", AmountMinor: "-200", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+	}, {
+		SourceSystem: "synthetic-source", Dataset: "billing-fixture", SourceID: "bill-reversal",
+		Kind: "reversal", AmountMinor: "200", Currency: "USD", AccountID: "acct-trust-1",
+		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-07",
+	}}
+	req.Links = []Link{
+		{TrustSourceID: "a-refund", BillingSourceID: "bill-refund", Proof: ProofVerified},
+		{TrustSourceID: "tr-reversal-1", BillingSourceID: "bill-reversal", Proof: ProofVerified},
+	}
+	req.Statements[0].BalanceMinor = "100"
+	req.Statements[0].OpeningMinor = "0"
+	req.Controls[0].AmountMinor = "100"
+	res := run(t, req)
+	if res.Buckets[0].CountedMinor != "100" || contains(res.Buckets[0].CountedTrustIDs, "a-refund") || contains(res.Buckets[0].CountedTrustIDs, "tr-reversal-1") {
+		t.Fatalf("propagated chain %#v", res.Buckets[0])
+	}
+	if contains(res.Buckets[0].PairedBillingIDs, "bill-refund") || contains(res.Buckets[0].PairedBillingIDs, "bill-reversal") {
+		t.Fatalf("broken billing pair still paired %#v", res.Buckets[0])
+	}
+}
+
 func TestLinkCheckStagesOriginalBeforeSum(t *testing.T) {
 	req := load(t, "match.json")
 	deposit := req.Effects[0]
