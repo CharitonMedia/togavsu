@@ -312,6 +312,37 @@ func sampleRequest() ContactsRequest {
 	}
 }
 
+func TestWriteContactsKeepsMultilineCustomFields(t *testing.T) {
+	req := sampleRequest()
+	const note = "First line\r\nSecond line"
+	req.Contacts[1].CustomFields = append(req.Contacts[1].CustomFields, CustomField{
+		DefinitionID: "field-note", Key: "intake_note", Label: "Intake note", Type: "long_text", Value: note,
+	})
+	var buf bytes.Buffer
+	if err := WriteContacts(context.Background(), &buf, req); err != nil {
+		t.Fatal(err)
+	}
+	verifyArchive(t, buf.Bytes())
+	files := unzip(t, buf.Bytes())
+	if strings.Contains(files["data/contacts.jsonl"], "\r\nSecond") {
+		t.Fatal("jsonl record was split by a custom-field newline")
+	}
+	if !strings.Contains(files["data/contacts.jsonl"], `First line\r\nSecond line`) {
+		t.Fatal("jsonl dropped the multiline custom field")
+	}
+	if !strings.Contains(files["data/contacts.csv"], "\"First line\r\nSecond line\"") {
+		t.Fatalf("csv did not quote the multiline field: %s", files["data/contacts.csv"])
+	}
+	sealed := sampleRequest()
+	sealed.Contacts[1].CustomFields = append(sealed.Contacts[1].CustomFields, CustomField{
+		DefinitionID: "field-note", Key: "intake_note", Label: "Intake note", Type: "long_text", Value: "First line\nenc:v1:sealed-note",
+	})
+	buf.Reset()
+	if err := WriteContacts(context.Background(), &buf, sealed); !errors.Is(err, errSealed) || buf.Len() != 0 {
+		t.Fatalf("sealed multiline value: %v bytes=%d", err, buf.Len())
+	}
+}
+
 func TestWriteContactsRejectsDocumentsOnlyBeforeContactInput(t *testing.T) {
 	req := sampleRequest()
 	req.Categories = []string{"documents"}

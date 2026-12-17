@@ -220,7 +220,7 @@ func normalizeFields(fields []CustomField) error {
 			return err
 		}
 		if !field.Withheld {
-			if err := plainText(field.Value); err != nil {
+			if err := fieldValue(field.Value); err != nil {
 				return err
 			}
 		}
@@ -565,6 +565,16 @@ func validID(id string) error {
 
 func plainText(value string) error {
 	if strings.ContainsAny(value, "\r\n\x00") {
+		return errors.New("portableexport: invalid text")
+	}
+	return rejectSealed(value)
+}
+
+// fieldValue accepts the newlines practice stores in text and long-text custom
+// fields. JSON escapes them and the CSV writer quotes the cell. A NUL byte is
+// still refused, and a sealed value is still refused.
+func fieldValue(value string) error {
+	if strings.Contains(value, "\x00") {
 		return errors.New("portableexport: invalid text")
 	}
 	return rejectSealed(value)
