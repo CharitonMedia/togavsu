@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"math"
@@ -40,9 +39,8 @@ var errSize = errors.New("document size mismatch")
 var tokenPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 type archiveFiles struct {
-	members     map[string]*zip.File
-	checksums   map[string]string
-	checksumRaw []byte
+	members   map[string]*zip.File
+	checksums map[string]string
 }
 
 type rawExclusion struct {
@@ -76,48 +74,6 @@ func (r cancelReader) Read(buffer []byte) (int, error) {
 	return r.Reader.Read(buffer)
 }
 
-// Main validates one archive and writes the summary to stdout.
-func Main(ctx context.Context, args []string, stdout io.Writer) error {
-	flags := flag.NewFlagSet("verify-portable-documents", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	archive := flags.String("archive", "", "path to the portable ZIP")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	var noMore int
-	if *archive == "" || flags.NArg() != noMore {
-		return errors.New("usage: verify-portable-documents -archive archive.zip")
-	}
-	result, err := Open(ctx, *archive)
-	if err != nil {
-		if errors.Is(err, ErrInvalid) {
-			_, writeErr := io.WriteString(stdout, formatCodes(result))
-			if writeErr != nil {
-				return writeErr
-			}
-			return ErrInvalid
-		}
-		return err
-	}
-	_, err = io.WriteString(stdout, FormatResult(result))
-	return err
-}
-
-func formatCodes(result Result) string {
-	seen := map[string]struct{}{}
-	var text strings.Builder
-	text.WriteString("document validation failed\n")
-	for _, finding := range result.Findings {
-		if _, ok := seen[finding.Code]; ok {
-			continue
-		}
-		seen[finding.Code] = struct{}{}
-		text.WriteString(finding.Code)
-		text.WriteString("\n")
-	}
-	return text.String()
-}
-
 func openArchive(input io.ReaderAt, size int64) (*archiveFiles, error) {
 	reader, err := zip.NewReader(input, size)
 	if err != nil {
@@ -142,46 +98,34 @@ func (a *archiveFiles) rejectOversized() error {
 	return nil
 }
 
-func (a *archiveFiles) pinChecksums(ctx context.Context) error {
-	body, sums, err := readChecksums(ctx, a.members["checksums.sha256"])
+func (a *archiveFiles) loadChecksums(ctx context.Context) error {
+	sums, err := readChecksums(ctx, a.members["checksums.sha256"])
 	if err != nil {
 		return err
 	}
-	a.checksumRaw = body
 	a.checksums = sums
 	return nil
 }
 
-func (a *archiveFiles) confirmChecksumPin(ctx context.Context) error {
-	body, _, err := readChecksums(ctx, a.members["checksums.sha256"])
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(body, a.checksumRaw) {
-		return errors.New("source changed between checks")
-	}
-	return nil
-}
-
-func readChecksums(ctx context.Context, member *zip.File) ([]byte, map[string]string, error) {
+func readChecksums(ctx context.Context, member *zip.File) (map[string]string, error) {
 	if member == nil {
-		return nil, nil, errors.New("missing archive member")
+		return nil, errors.New("missing archive member")
 	}
 	if member.UncompressedSize64 > maxChecksumBytes {
-		return nil, nil, errors.New("checksums exceed read ceiling")
+		return nil, errors.New("checksums exceed read ceiling")
 	}
 	input, err := member.Open()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer input.Close()
 	body, err := io.ReadAll(io.LimitReader(cancelReader{ctx, input}, maxChecksumBytes+1))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var ceiling = maxChecksumBytes
 	if len(body) > ceiling {
-		return nil, nil, errors.New("checksums exceed read ceiling")
+		return nil, errors.New("checksums exceed read ceiling")
 	}
 	lines := bufio.NewScanner(bytes.NewReader(body))
 	lines.Buffer(nil, math.MaxUint16)
@@ -189,17 +133,17 @@ func readChecksums(ctx context.Context, member *zip.File) ([]byte, map[string]st
 	for lines.Scan() {
 		hash, name, ok := strings.Cut(lines.Text(), "  ")
 		if !ok || !validDigest(hash) || name == "" {
-			return nil, nil, errors.New("invalid checksum")
+			return nil, errors.New("invalid checksum")
 		}
 		if _, exists := sums[name]; exists {
-			return nil, nil, errors.New("duplicate checksum")
+			return nil, errors.New("duplicate checksum")
 		}
 		sums[name] = hash
 	}
 	if err := lines.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return body, sums, nil
+	return sums, nil
 }
 
 func (c *checker) manifest() (map[string]json.RawMessage, error) {

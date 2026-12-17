@@ -1,13 +1,13 @@
 // Package portabledocuments validates original file versions and renditions
 // inside a portable business archive.
 //
-// Validation is read-only. It pins the archive directory and checksum list,
-// reuses the merged portable schema check, and then pairs file, version, and
-// rendition records with those pinned members. Bytes consumed after the pin
-// are checked against it, so a source that changes between the reads fails
-// closed. Results keep digests, sizes, and record IDs. They do not keep
-// archive payloads, display names, or incoming names. The command summary
-// does not print record IDs.
+// Validation is read-only. The caller supplies one immutable archive and keeps
+// it unchanged for the whole call. This package does not open ordinary files
+// and does not try to prove that a mutable source stayed still. It reuses the
+// merged portable schema check on that input, then pairs file, version, and
+// rendition records with the archive members and their checksums. Results keep
+// digests, sizes, and record IDs. They do not keep archive payloads, display
+// names, or incoming names.
 //
 // The archive contract already fixes the member layout
 // documents/<file-id>/<version-id>/original and

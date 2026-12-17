@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
@@ -101,12 +100,13 @@ type planned struct {
 	size   uint64
 }
 
-// Validate checks document metadata and bytes in a portable ZIP.
+// Validate checks document metadata and bytes in one portable ZIP.
 //
-// The directory and checksum list are pinned before the shared schema check.
-// Later reads use that pin. A source that changes between the two reads fails
-// closed. Declared members above the read ceiling are rejected before they
-// are opened.
+// input is caller-owned and must stay immutable for the whole call. The same
+// input is the schema check and the document read. An ordinary file is not
+// accepted here, because this package cannot prove a mutable source stayed on
+// one revision. Declared members above the read ceiling are rejected from the
+// directory before their bodies are opened.
 func Validate(ctx context.Context, input io.ReaderAt, size int64) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -118,9 +118,6 @@ func Validate(ctx context.Context, input io.ReaderAt, size int64) (Result, error
 	if err := archive.rejectOversized(); err != nil {
 		return Result{}, err
 	}
-	if err := archive.pinChecksums(ctx); err != nil {
-		return Result{}, sanitize(err)
-	}
 	header, err := portabledata.VerifyCoreSchemas(ctx, input, size)
 	if err != nil {
 		return Result{}, sanitize(err)
@@ -128,27 +125,10 @@ func Validate(ctx context.Context, input io.ReaderAt, size int64) (Result, error
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if err := archive.confirmChecksumPin(ctx); err != nil {
+	if err := archive.loadChecksums(ctx); err != nil {
 		return Result{}, sanitize(err)
 	}
 	return validatePinned(ctx, archive, header.Completeness)
-}
-
-// Open validates a regular file without writing it.
-func Open(ctx context.Context, path string) (Result, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return Result{}, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return Result{}, err
-	}
-	if !info.Mode().IsRegular() {
-		return Result{}, errors.New("archive must be a regular file")
-	}
-	return Validate(ctx, file, info.Size())
 }
 
 // FormatResult renders a successful validation without filenames, payloads,

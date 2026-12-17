@@ -11,8 +11,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -367,81 +365,18 @@ func TestValidateRejectsDeclaredBytesAboveCeiling(t *testing.T) {
 	}
 }
 
-func TestValidateDetectsSourceChangedBetweenReads(t *testing.T) {
-	changed := "Changed synthetic bytes!!"
-	first := positiveCase().build(t)
-	second := mutate(positiveCase(), func(c *archiveCase) {
-		old := versionLine("ver-1", "file-1", 1, originalBody, true, false)
-		next := versionLine("ver-1", "file-1", 1, changed, true, false)
-		c.streams["file_versions"] = strings.Replace(c.streams["file_versions"], old, next, 1)
-		c.blobs["documents/file-1/ver-1/original"] = changed
-	}).build(t)
-	alone, err := Validate(context.Background(), bytes.NewReader(second), int64(len(second)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if alone.Versions != 3 {
-		t.Fatalf("replacement archive %+v", alone)
-	}
-	ctx := context.Background()
-	counter := &countReader{r: bytes.NewReader(first)}
-	size := int64(len(first))
-	pinned, err := openArchive(counter, size)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := pinned.rejectOversized(); err != nil {
-		t.Fatal(err)
-	}
-	if err := pinned.pinChecksums(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := portabledata.VerifyCoreSchemas(ctx, counter, size); err != nil {
-		t.Fatal(err)
-	}
-	if counter.n == 0 {
-		t.Fatal("prefix did not read the archive")
-	}
-	flip := &flipAfter{first: first, second: second, after: counter.n}
-	result, err := Validate(ctx, flip, size)
-	if err == nil {
-		t.Fatalf("accepted a source changed between reads: %+v", result)
-	}
-	if strings.Contains(err.Error(), sentinel) || strings.Contains(err.Error(), changed) {
-		t.Fatalf("error retained archive text: %v", err)
-	}
-}
-
-func TestMainReadsArchiveWithoutWriting(t *testing.T) {
+func TestValidateImmutableBytes(t *testing.T) {
 	docs := positiveDocs(t)
-	dir := t.TempDir()
-	path := filepath.Join(dir, "archive.zip")
-	if err := os.WriteFile(path, docs.bytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(path)
+	result, err := Validate(context.Background(), docs.reader, docs.size)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stdout bytes.Buffer
-	if err := Main(context.Background(), []string{"-archive", path}, &stdout); err != nil {
-		t.Fatal(err)
+	if result.Completeness != "complete" || result.Versions != 3 || result.Renditions != 1 {
+		t.Fatalf("result %+v", result)
 	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(before, after) {
-		t.Fatal("validator changed the archive")
-	}
-	if !strings.Contains(stdout.String(), "complete") || strings.Contains(stdout.String(), sentinel) {
-		t.Fatalf("stdout %q", stdout.String())
-	}
-	if err := Main(context.Background(), []string{"-archive", dir}, &stdout); err == nil {
-		t.Fatal("directory was accepted")
-	}
-	if err := Main(context.Background(), nil, &stdout); err == nil {
-		t.Fatal("missing archive was accepted")
+	text := FormatResult(result)
+	if strings.Contains(text, sentinel) || strings.Contains(text, "file-1") || strings.Contains(text, "ver-1") {
+		t.Fatalf("summary identified a record: %s", text)
 	}
 }
 
@@ -682,32 +617,6 @@ func countHits(archive []byte, at int64, run func(io.ReaderAt, int64)) int {
 	reader := &hitReader{r: bytes.NewReader(archive), at: at}
 	run(reader, int64(len(archive)))
 	return reader.hits
-}
-
-type countReader struct {
-	r io.ReaderAt
-	n int
-}
-
-func (r *countReader) ReadAt(p []byte, off int64) (int, error) {
-	r.n++
-	return r.r.ReadAt(p, off)
-}
-
-type flipAfter struct {
-	first  []byte
-	second []byte
-	after  int
-	reads  int
-}
-
-func (f *flipAfter) ReadAt(p []byte, off int64) (int, error) {
-	f.reads++
-	src := f.first
-	if f.reads > f.after {
-		src = f.second
-	}
-	return bytes.NewReader(src).ReadAt(p, off)
 }
 
 type cancelOnHit struct {
