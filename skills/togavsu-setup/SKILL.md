@@ -162,7 +162,7 @@ In PowerShell, end that with `| Select-String -NotMatch 'TOGAVSU SETUP CODE:'`. 
 3. With the person's yes, trust the certificate on this computer with the release's script, so their browser stops showing Not secure. It adds one certificate to the computer's trusted list, for every user.
    - Linux: `sh deploy/trust/trust-local-certificate.sh`, as the same user that ran `docker compose up`, with `sudo` in front only if you started the stack with `sudo`. The script asks Docker as that user, so it reaches the same stack, and runs `sudo` itself only to add the certificate. It prints the fingerprint it trusted; that must equal the one from 2. If `sudo` asks for a password, don't ask the person for it: give them the command to run themselves.
    - Windows: `powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1 -Address localhost -Fingerprint <the SHA-256 fingerprint from 2>`, in PowerShell opened as administrator. If this session isn't an administrator, give the person that command to run themselves. The script downloads the certificate from this computer and trusts it only when its fingerprint matches.
-   - If the script stops, show the person what it said. It trusts nothing unless it says so.
+   - If the script stops, show the person what it said, and report this computer's trust as the script describes it. Don't assume nothing changed: on Linux, a run that fails late can leave the certificate file in place with trust unknown, and its message then says so and how to finish or undo it.
    - If the install folder has no `deploy/trust` folder, the release came out before the scripts. Skip this item and say in the report that the browser will show Not secure until the certificate is trusted by hand (By hand, under Certificates in the install guide on `main`).
 
 Your own API calls use the copied file whether or not the computer trusts the certificate. [reference/api.md](reference/api.md) shows how.
@@ -251,7 +251,7 @@ End with a short report in plain words:
 - The backup made, the test restore result, the nightly time, and where backups are kept.
 - If `.env` already existed and you passed the domain on the command line, say that every later `docker compose` command needs `TOGAVSU_DOMAIN` set the same way.
 - What the person still has to do:
-  - on a local certificate, trust it on each staff computer. Give the address, the SHA-256 fingerprint, and the SHA-1 thumbprint from step 5, and point them to Certificates in the install guide: copy the script from `deploy/trust` to the staff computer (the `.ps1` for Windows, the `.sh` for Mac and Linux) and run it with the address and the fingerprint. Say too whether this computer trusts it yet;
+  - on a local certificate, trust it on each staff computer. Give the address, the SHA-256 fingerprint, and the SHA-1 thumbprint from step 5, and point them to Certificates in the install guide: copy the script from `deploy/trust` to the staff computer (the `.ps1` for Windows, the `.sh` for Mac and Linux) and run it with the address and the fingerprint. If the install folder has no `deploy/trust` folder, say so, and point them instead to Older installs under Certificates in the install guide on `main`: until the install is updated, staff follow By hand there with the kept `togavsu-local-root.crt`. Say too whether this computer trusts it yet;
   - keep the backup passphrase safe;
   - add a backup destination off this computer;
   - finish anything left from the steps above.
