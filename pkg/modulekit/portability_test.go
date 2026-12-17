@@ -81,6 +81,7 @@ func TestParsePortabilityRejectsABadDeclaration(t *testing.T) {
 		{name: "duplicate role", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[` + exporterCapability("matter-clock.targets") + `,` + exporterCapability("matter-clock.notes") + `]}`, want: "duplicate role"},
 		{name: "capabilities true", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":true}`, want: "capabilities must be an array"},
 		{name: "capabilities object", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":{}}`, want: "capabilities must be an array"},
+		{name: "capabilities null", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":null}`, want: "capabilities must be an array"},
 		{name: "schemas true", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":true,"scopes":["firm"],"schemas":true}]}`, want: "schemas must be an array"},
 		{name: "schemas object", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":true,"scopes":["firm"],"schemas":{}}]}`, want: "schemas must be an array"},
 	}
@@ -96,6 +97,34 @@ func TestParsePortabilityRejectsABadDeclaration(t *testing.T) {
 	over := bytes.Repeat([]byte(" "), 1<<20+1)
 	if _, err := modulekit.ParsePortability(over); err == nil {
 		t.Fatal("oversized declaration was accepted")
+	}
+}
+
+func TestNonArrayCapabilitiesDoNotNegotiate(t *testing.T) {
+	for _, raw := range []string{
+		`{"module_id":"matter-clock","module_version":"1.0.0","capabilities":true}`,
+		`{"module_id":"matter-clock","module_version":"1.0.0","capabilities":{}}`,
+		`{"module_id":"matter-clock","module_version":"1.0.0","capabilities":null}`,
+	} {
+		doc, err := modulekit.ParsePortability([]byte(raw))
+		var pe *modulekit.PortabilityError
+		calls := 0
+		if doc != nil {
+			out := modulekit.ValidatePortability(context.Background(), doc, firmRequest(), func(context.Context, modulekit.PortabilityDeclaration, modulekit.PortabilityCapability, modulekit.PortabilityRequest) error {
+				calls++
+				return nil
+			})
+			if calls != 0 || out.Code == modulekit.PortabilityReady {
+				t.Fatalf("%s negotiated: calls %d %+v", raw, calls, out)
+			}
+		}
+		if doc != nil || !errors.As(err, &pe) || pe.Code != modulekit.PortabilityInvalidDeclaration || calls != 0 {
+			t.Fatalf("%s: doc %+v error %v calls %d", raw, doc, err, calls)
+		}
+	}
+	doc, err := modulekit.ParsePortability([]byte("{}"))
+	if err != nil || doc != nil {
+		t.Fatalf("absent declaration: %+v %v", doc, err)
 	}
 }
 

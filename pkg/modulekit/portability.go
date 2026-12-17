@@ -483,7 +483,10 @@ func jsonObject(raw []byte) (map[string]json.RawMessage, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	start, err := dec.Token()
-	if err != nil || start != json.Delim('{') {
+	if err != nil {
+		return nil, declarationErr("", "declaration must be a JSON object")
+	}
+	if start != json.Delim('{') {
 		return nil, declarationErr("", "declaration must be a JSON object")
 	}
 	fields := map[string]json.RawMessage{}
@@ -506,7 +509,10 @@ func jsonObject(raw []byte) (map[string]json.RawMessage, error) {
 		fields[name] = value
 	}
 	end, err := dec.Token()
-	if err != nil || end != json.Delim('}') {
+	if err != nil {
+		return nil, declarationErr("", "declaration must be a JSON object")
+	}
+	if end != json.Delim('}') {
 		return nil, declarationErr("", "declaration must be a JSON object")
 	}
 	if _, err := dec.Token(); err != io.EOF {
