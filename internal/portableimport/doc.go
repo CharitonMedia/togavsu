@@ -1,15 +1,13 @@
 // Package portableimport builds a deterministic preview of portable core records.
 //
-// Stage verifies the archive with portabledata before it accepts any record.
-// Accepted records keep the source system, dataset, entity, and original ID.
-// The same facts stage once; a later export of those facts is unchanged, and a
-// different projection conflicts without replacing the stored one. Malformed
-// records, unsupported records, duplicate identities, and missing dependencies
-// are reported. Nothing in this package writes domain rows, trust or billing
-// ledgers, file bytes, audit history, or module schemas.
+// Stage copies the supplied archive once and checks that snapshot. Declaration
+// checks use portabledata.VerifyCoreSchemas. Record-shape checks are separate
+// and do not treat a self-declared source system or dataset as an authorized
+// binding. A store holds one job until a verified binding exists, so a second
+// archive cannot merge into it or read its projections.
 //
-// Destination matter walls, attorney-only redaction, and file authorization are
-// not evaluated here. A withheld reference is kept without a hidden ID.
-// CommitAllowed is always false. Transactional commit, durable recovery, and
-// the administrator preview are later work.
+// Caller-visible results omit record projections, archive member paths, and
+// unrecognized source text. Caller authorization and encrypted durable staging
+// are follow-up work. CommitAllowed is always false. This package does not
+// write domain rows, ledgers, file bytes, audit history, or module schemas.
 package portableimport

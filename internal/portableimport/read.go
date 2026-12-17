@@ -50,13 +50,13 @@ type parsedArchive struct {
 	dataset         string
 	exportID        string
 	completeness    string
-	provenanceOK    bool
+	snapshotDigest  string
 	coverage        []EntityCoverage
 	open            map[string]*decoded
 	held            map[string]*decoded
 	findings        []Finding
-	modules         []string
-	tables          []string
+	moduleCount     int
+	tableCount      int
 	projectionBytes int
 }
 
@@ -149,7 +149,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	if err := ctx.Err(); err != nil {
 		return parsedArchive{}, err
 	}
-	if _, err := portabledata.VerifyCoreInventory(ctx, archive, size); err != nil {
+	if _, err := portabledata.VerifyCoreSchemas(ctx, archive, size); err != nil {
 		return parsedArchive{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -171,19 +171,15 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	for name := range members {
 		switch {
 		case strings.HasPrefix(name, "modules/"):
-			parsed.modules = append(parsed.modules, name)
+			parsed.moduleCount++
 		case strings.HasPrefix(name, "data/") && strings.HasSuffix(name, ".csv"):
-			parsed.tables = append(parsed.tables, name)
+			parsed.tableCount++
 		case strings.HasPrefix(name, "documents/"):
 			documents[name] = struct{}{}
 		}
 	}
-	sort.Strings(parsed.modules)
-	sort.Strings(parsed.tables)
-	if len(parsed.modules) > 0 {
-		if err := parsed.addFinding(lim, Finding{
-			Code: "module_data_excluded", Message: fmt.Sprintf("excluded %d module members from core staging", len(parsed.modules)),
-		}); err != nil {
+	if parsed.moduleCount > 0 {
+		if err := parsed.addFinding(lim, Finding{Code: "module_data_excluded"}); err != nil {
 			return parsedArchive{}, err
 		}
 	}
@@ -199,17 +195,14 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 		if !supportedEntity(entity.Entity) {
 			entity.Status = "unsupported"
 			entity.Held = entity.Declared
-			if err := parsed.addFinding(lim, Finding{
-				Code: "unsupported_entity", Entity: entity.Entity,
-				Message: fmt.Sprintf("core entity %q is not staged (%d records)", entity.Entity, entity.Declared),
-			}); err != nil {
+			if err := parsed.addFinding(lim, Finding{Code: "unsupported_entity", Entity: entity.Entity}); err != nil {
 				return parsedArchive{}, err
 			}
 			continue
 		}
 		member := members["data/"+entity.Entity+".jsonl"]
 		if member == nil {
-			return parsedArchive{}, fmt.Errorf("missing record stream for core entity %q", entity.Entity)
+			return parsedArchive{}, errors.New("missing record stream")
 		}
 		if err := parsed.readStream(ctx, member, entity.Entity, lim, members, checksums); err != nil {
 			return parsedArchive{}, err
@@ -254,7 +247,7 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File) erro
 		} `json:"entities"`
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
-		return fmt.Errorf("read manifest: %w", err)
+		return errors.New("read manifest")
 	}
 	if doc.Entities == nil {
 		return errors.New("manifest entities must be an array")
@@ -265,18 +258,17 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File) erro
 	seen := map[string]struct{}{}
 	for i, entity := range doc.Entities {
 		if _, ok := seen[entity.Name]; ok {
-			return fmt.Errorf("duplicate core entity %q", entity.Name)
+			return errors.New("duplicate core entity")
 		}
 		seen[entity.Name] = struct{}{}
 		p.coverage[i] = EntityCoverage{Entity: entity.Name, Declared: entity.Count}
 	}
-	if validProvenance(doc.SourceSystem) && validProvenance(doc.SourceDatasetID) {
-		p.provenanceOK = true
+	if validProvenance(doc.SourceSystem) {
 		p.system = doc.SourceSystem
-		p.dataset = doc.SourceDatasetID
-		return nil
 	}
-	p.findings = append(p.findings, Finding{Code: "missing_provenance", Message: "source system and dataset must be nonempty before any record is staged"})
+	if validProvenance(doc.SourceDatasetID) {
+		p.dataset = doc.SourceDatasetID
+	}
 	return nil
 }
 
@@ -320,7 +312,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
-		return fmt.Errorf("read %s: %w", member.Name, err)
+		return fmt.Errorf("read record stream: %w", err)
 	}
 	return nil
 }
@@ -342,26 +334,12 @@ func (p *parsedArchive) finishCoverage() error {
 		entity.Ready = ready[entity.Entity]
 		entity.Held = held[entity.Entity]
 		if entity.Ready+entity.Held != entity.Declared {
-			return fmt.Errorf("core entity %q staged %d of %d records", entity.Entity, entity.Ready+entity.Held, entity.Declared)
+			return errors.New("record count does not match the declared stream")
 		}
 		if entity.Held > 0 {
 			entity.Status = "held"
 		} else {
 			entity.Status = "ready"
-		}
-	}
-	if p.provenanceOK {
-		return nil
-	}
-	for i := range p.coverage {
-		entity := &p.coverage[i]
-		if entity.Status == "unsupported" {
-			continue
-		}
-		entity.Held += entity.Ready
-		entity.Ready = 0
-		if entity.Declared > 0 {
-			entity.Status = "held"
 		}
 	}
 	return nil
@@ -376,16 +354,9 @@ func (p *parsedArchive) noteUnreferenced(lim limits, documents map[string]struct
 			}
 		}
 	}
-	var missing []string
 	for path := range documents {
 		if _, ok := referenced[path]; !ok {
-			missing = append(missing, path)
-		}
-	}
-	sort.Strings(missing)
-	for _, path := range missing {
-		if err := p.addFinding(lim, Finding{Code: "unreferenced_document", Message: path + " is not referenced by a file version"}); err != nil {
-			return err
+			return p.addFinding(lim, Finding{Code: "unreferenced_document"})
 		}
 	}
 	return nil
@@ -1036,7 +1007,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 	member := members[memberPath]
 	if member == nil {
 		body.holdCode = "missing_dependency"
-		body.holdMessage = "missing " + memberPath
+		body.holdMessage = "a required dependency is missing"
 		return body, nil
 	}
 	if checksums[memberPath] != row.SHA256 {
@@ -1190,7 +1161,7 @@ func heldDecode(entity string, line []byte, field string, err error) (*decoded, 
 		return heldRow(entity, id, "unsupported_field", fmt.Sprintf("field %q is not staged", field)), nil
 	}
 	if !validID(id) {
-		return nil, fmt.Errorf("read %s record: %w", entity, err)
+		return nil, errors.New("record does not match the staged shape")
 	}
 	return heldRow(entity, id, "malformed_record", "record does not match the staged fields"), nil
 }

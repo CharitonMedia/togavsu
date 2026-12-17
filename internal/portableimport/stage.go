@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -17,27 +17,50 @@ const (
 	defaultMaxProjectionBytes = 32 << 20
 	defaultMaxFindings        = 10000
 	defaultMaxMembers         = 256 << 10
-	defaultMaxExportAttempts  = 32
+	defaultMaxArchiveBytes    = 32 << 20
 
-	authorizationNotEvaluated  = "not_evaluated"
-	schemaValidationNotApplied = "not_applied"
+	authorizationNotEvaluated = "not_evaluated"
+	sourceBindingUnverified   = "unverified"
+	declarationPassed         = "passed"
+	recordShapePassed         = "passed"
+	recordShapeFindings       = "findings"
+	schemaKeywordsNotApplied  = "not_applied"
 )
+
+// errJobScope is returned when a second archive is offered to a job that has
+// no verified source binding. The error carries no staged record contents.
+var errJobScope = errors.New("unverified staging job already has an archive")
+
+// beforePublish runs with the store lock held, after the next job is built and
+// before it replaces the published job. Tests use it to cancel in that window.
+var beforePublish = func(ctx context.Context) error { return ctx.Err() }
 
 // Store holds accepted portable records in process memory.
 //
-// ponytail: ceiling: a restart drops accepted identities, so rerun safety holds
-// only inside this process. Upgrade path: persist identity, canonical projection,
-// and export attempts in core-owned storage. trigger: the commit slice has to
+// ponytail: ceiling: the job and its projections live only in this process, so a
+// restart drops them and they are not encrypted at rest. Upgrade path: persist
+// the verified snapshot digest and projections in core-owned encrypted storage
+// after a verified source binding exists. trigger: the commit slice has to
 // resume a preview after the process exits.
 type Store struct {
 	mu sync.Mutex
 
-	records            map[string]storedRecord
+	// job is published only after the snapshot is verified and the caller is
+	// still active. It stays internal until a verified binding exists.
+	job                *stagingJob
 	maxRecords         int
 	maxProjectionBytes int
 	maxFindings        int
 	maxMembers         int
-	maxExportAttempts  int
+	maxArchiveBytes    int
+}
+
+type stagingJob struct {
+	snapshot       string
+	records        map[string]storedRecord
+	claimedSystem  string
+	claimedDataset string
+	exportID       string
 }
 
 type storedRecord struct {
@@ -54,20 +77,18 @@ type limits struct {
 	projectionBytes int
 	findings        int
 	members         int
-	exportAttempts  int
+	archiveBytes    int
 }
 
-// Identity is the stable import identity. The archive export ID is an attempt,
-// not part of the identity.
+// Identity is the record identity inside one staging job. A self-declared
+// source system or dataset is not part of it and is not an authorized binding.
 type Identity struct {
-	SourceSystem    string `json:"source_system,omitempty"`
-	SourceDatasetID string `json:"source_dataset_id,omitempty"`
-	Entity          string `json:"entity"`
-	SourceID        string `json:"source_id"`
+	Entity   string `json:"entity"`
+	SourceID string `json:"source_id"`
 }
 
 func (id Identity) key() string {
-	return id.SourceSystem + "\x00" + id.SourceDatasetID + "\x00" + id.Entity + "\x00" + id.SourceID
+	return id.Entity + "\x00" + id.SourceID
 }
 
 func lessIdentity(a, b Identity) bool {
@@ -77,30 +98,22 @@ func lessIdentity(a, b Identity) bool {
 	if a.Entity != b.Entity {
 		return a.Entity < b.Entity
 	}
-	if a.SourceID != b.SourceID {
-		return a.SourceID < b.SourceID
-	}
-	if a.SourceSystem != b.SourceSystem {
-		return a.SourceSystem < b.SourceSystem
-	}
-	return a.SourceDatasetID < b.SourceDatasetID
+	return a.SourceID < b.SourceID
 }
 
-// StagedRecord is one source record in a preview. Held and conflict records are
-// reported here and are not inserted. Posting blocked means this slice did not
-// post the record.
+// StagedRecord is the caller-visible result for one source record. The
+// projection stays in the job and is not returned here.
 type StagedRecord struct {
-	Identity       Identity        `json:"identity"`
-	Disposition    string          `json:"disposition"`
-	Projection     json.RawMessage `json:"projection,omitempty"`
-	Posting        string          `json:"posting"`
-	PostingReason  string          `json:"posting_reason,omitempty"`
-	Reconciliation string          `json:"reconciliation,omitempty"`
-	ExportIDs      []string        `json:"export_ids"`
+	Identity       Identity `json:"identity"`
+	Disposition    string   `json:"disposition"`
+	Posting        string   `json:"posting"`
+	PostingReason  string   `json:"posting_reason,omitempty"`
+	Reconciliation string   `json:"reconciliation,omitempty"`
+	ExportIDs      []string `json:"export_ids"`
 }
 
-// Finding is one explicit staging exception. Field values that were refused are
-// not copied into the message.
+// Finding is one record-shape exception. Messages are fixed and do not include
+// archive paths or unrecognized source text.
 type Finding struct {
 	Code     string `json:"code"`
 	Entity   string `json:"entity,omitempty"`
@@ -117,98 +130,179 @@ type EntityCoverage struct {
 	Status   string `json:"status"`
 }
 
-// Preview is the result of one stage attempt. ContentDigest covers accepted
-// store contents after the attempt, so an identical rerun keeps the same digest.
-// DomainWrites is always 0 and CommitAllowed is always false.
+// Preview is the caller-visible result of one stage attempt. DeclarationCheck
+// reports VerifyCoreSchemas. RecordShapeCheck reports this package's shape
+// findings. Claimed source fields are not a binding. ContentDigest identifies
+// the published job and does not include record projections. DomainWrites is
+// always 0 and CommitAllowed is always false.
 type Preview struct {
-	SourceSystem        string           `json:"source_system,omitempty"`
-	SourceDatasetID     string           `json:"source_dataset_id,omitempty"`
-	ExportID            string           `json:"export_id"`
-	Completeness        string           `json:"completeness"`
-	Coverage            []EntityCoverage `json:"coverage"`
-	Records             []StagedRecord   `json:"records"`
-	Findings            []Finding        `json:"findings"`
-	ExcludedModulePaths []string         `json:"excluded_module_paths"`
-	IgnoredTabularViews []string         `json:"ignored_tabular_views"`
-	SchemaValidation    string           `json:"schema_validation"`
-	ContentDigest       string           `json:"content_digest"`
-	DomainWrites        int              `json:"domain_writes"`
-	CommitAllowed       bool             `json:"commit_allowed"`
-	ReviewBlocked       bool             `json:"review_blocked"`
-	Authorization       string           `json:"authorization"`
+	ClaimedSourceSystem    string           `json:"claimed_source_system,omitempty"`
+	ClaimedSourceDatasetID string           `json:"claimed_source_dataset_id,omitempty"`
+	SourceBinding          string           `json:"source_binding"`
+	ExportID               string           `json:"export_id"`
+	Completeness           string           `json:"completeness"`
+	DeclarationCheck       string           `json:"declaration_check"`
+	RecordShapeCheck       string           `json:"record_shape_check"`
+	SchemaKeywords         string           `json:"schema_keywords"`
+	Coverage               []EntityCoverage `json:"coverage"`
+	Records                []StagedRecord   `json:"records"`
+	Findings               []Finding        `json:"findings"`
+	ExcludedModuleMembers  int              `json:"excluded_module_members"`
+	IgnoredTabularViews    int              `json:"ignored_tabular_views"`
+	ContentDigest          string           `json:"content_digest"`
+	DomainWrites           int              `json:"domain_writes"`
+	CommitAllowed          bool             `json:"commit_allowed"`
+	ReviewBlocked          bool             `json:"review_blocked"`
+	Authorization          string           `json:"authorization"`
 }
 
 // NewStore returns an empty in-memory stage store with the default bounds.
 func NewStore() *Store {
 	return &Store{
-		records:            map[string]storedRecord{},
 		maxRecords:         defaultMaxRecords,
 		maxProjectionBytes: defaultMaxProjectionBytes,
 		maxFindings:        defaultMaxFindings,
 		maxMembers:         defaultMaxMembers,
-		maxExportAttempts:  defaultMaxExportAttempts,
+		maxArchiveBytes:    defaultMaxArchiveBytes,
 	}
 }
 
 func (s *Store) currentLimits() limits {
-	return limits{s.maxRecords, s.maxProjectionBytes, s.maxFindings, s.maxMembers, s.maxExportAttempts}
+	return limits{s.maxRecords, s.maxProjectionBytes, s.maxFindings, s.maxMembers, s.maxArchiveBytes}
 }
 
-// Stage verifies the archive and merges supported records into the store.
-// Verification failures, cancellation, and bound failures leave the store unchanged.
+// Stage copies archive once, checks that snapshot, and publishes one job.
+// A later call with the same snapshot reports the job unchanged. A different
+// snapshot is refused until a verified binding exists. Cancellation before
+// publication leaves the published job unchanged.
 func (s *Store) Stage(ctx context.Context, archive io.ReaderAt, size int64) (Preview, error) {
 	if err := ctx.Err(); err != nil {
 		return Preview{}, err
 	}
 	lim := s.currentLimits()
-	parsed, err := readArchive(ctx, archive, size, lim)
+	snapshot, err := snapshotArchive(ctx, archive, size, int64(lim.archiveBytes))
 	if err != nil {
 		return Preview{}, err
 	}
+	parsed, err := readArchive(ctx, bytes.NewReader(snapshot), int64(len(snapshot)), lim)
+	if err != nil {
+		return Preview{}, err
+	}
+	sum := sha256.Sum256(snapshot)
+	parsed.snapshotDigest = hex.EncodeToString(sum[:])
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.apply(parsed, lim)
+	if err := ctx.Err(); err != nil {
+		return Preview{}, err
+	}
+	return s.apply(ctx, parsed, lim)
 }
 
-func (s *Store) apply(in parsedArchive, lim limits) (Preview, error) {
-	next := cloneRecords(s.records)
-	findings := append([]Finding(nil), in.findings...)
-	records := make([]StagedRecord, 0, len(in.open)+len(in.held))
-	if in.provenanceOK {
-		for _, row := range sortedDecoded(in.open) {
-			staged, extra, err := mergeRecord(next, row, in, lim)
-			if err != nil {
-				return Preview{}, err
-			}
-			if extra != nil {
-				findings = append(findings, *extra)
-			}
-			records = append(records, staged)
+func snapshotArchive(ctx context.Context, archive io.ReaderAt, size, max int64) ([]byte, error) {
+	if size < 0 || size > max {
+		return nil, fmt.Errorf("portable import archive limit exceeded")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, size)
+	var got int64
+	for got < size {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if len(next) > lim.records {
-			return Preview{}, fmt.Errorf("portable import record limit exceeded")
+		n, err := archive.ReadAt(buf[got:], got)
+		got += int64(n)
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if storedProjectionBytes(next) > lim.projectionBytes {
-			return Preview{}, fmt.Errorf("portable import projection limit exceeded")
+		if got == size {
+			return buf, nil
 		}
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			return nil, io.ErrUnexpectedEOF
+		}
+	}
+	return buf, nil
+}
+
+func (s *Store) apply(ctx context.Context, in parsedArchive, lim limits) (Preview, error) {
+	if s.job != nil && s.job.snapshot != in.snapshotDigest {
+		return Preview{}, errJobScope
+	}
+	disposition := "unchanged"
+	records := map[string]storedRecord{}
+	var built *stagingJob
+	if s.job != nil {
+		records = s.job.records
 	} else {
-		for _, row := range sortedDecoded(in.open) {
-			records = append(records, previewRecord(row, in, "held", []string{in.exportID}))
+		job, err := newJob(in, lim)
+		if err != nil {
+			return Preview{}, err
 		}
+		built = job
+		records = job.records
+		disposition = "inserted"
 	}
-	for _, row := range sortedDecoded(in.held) {
-		records = append(records, previewRecord(row, in, "held", []string{in.exportID}))
-		if row.holdCode != "" {
-			findings = append(findings, Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID, Message: row.holdMessage})
-		}
-	}
-	if len(findings) > lim.findings {
+	preview := publicPreview(in, records, disposition)
+	if len(preview.Findings) > lim.findings {
 		return Preview{}, fmt.Errorf("portable import finding limit exceeded")
 	}
-	if in.provenanceOK {
-		s.records = next
+	if built != nil {
+		if err := ctx.Err(); err != nil {
+			return Preview{}, err
+		}
+		if err := beforePublish(ctx); err != nil {
+			return Preview{}, err
+		}
+		s.job = built
 	}
-	sort.Slice(records, func(i, j int) bool { return lessIdentity(records[i].Identity, records[j].Identity) })
+	return preview, nil
+}
+
+func newJob(in parsedArchive, lim limits) (*stagingJob, error) {
+	records := make(map[string]storedRecord, len(in.open))
+	total := 0
+	for _, row := range in.open {
+		if len(records)+1 > lim.records {
+			return nil, fmt.Errorf("portable import record limit exceeded")
+		}
+		total += len(row.projection)
+		if total > lim.projectionBytes {
+			return nil, fmt.Errorf("portable import projection limit exceeded")
+		}
+		id := Identity{row.entity, row.sourceID}
+		records[id.key()] = storedRecord{
+			identity: id, projection: bytes.Clone(row.projection),
+			posting: row.posting, postingReason: row.postingReason, reconciliation: row.reconciliation,
+			exportIDs: []string{in.exportID},
+		}
+	}
+	return &stagingJob{
+		snapshot: in.snapshotDigest, records: records,
+		claimedSystem: in.system, claimedDataset: in.dataset, exportID: in.exportID,
+	}, nil
+}
+
+func publicPreview(in parsedArchive, records map[string]storedRecord, readyDisposition string) Preview {
+	findings := make([]Finding, 0, len(in.findings)+len(in.held))
+	for _, finding := range in.findings {
+		findings = append(findings, Finding{Code: finding.Code, Entity: finding.Entity, SourceID: finding.SourceID, Message: shapeMessage(finding.Code)})
+	}
+	staged := make([]StagedRecord, 0, len(in.open)+len(in.held))
+	for _, row := range sortedDecoded(in.open) {
+		staged = append(staged, publicRecord(row, readyDisposition, []string{in.exportID}))
+	}
+	for _, row := range sortedDecoded(in.held) {
+		staged = append(staged, publicRecord(row, "held", []string{in.exportID}))
+		if row.holdCode != "" {
+			findings = append(findings, Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID, Message: shapeMessage(row.holdCode)})
+		}
+	}
+	sort.Slice(staged, func(i, j int) bool { return lessIdentity(staged[i].Identity, staged[j].Identity) })
 	sort.Slice(findings, func(i, j int) bool {
 		if findings[i].Code != findings[j].Code {
 			return findings[i].Code < findings[j].Code
@@ -221,24 +315,18 @@ func (s *Store) apply(in parsedArchive, lim limits) (Preview, error) {
 		}
 		return findings[i].Message < findings[j].Message
 	})
-	preview := Preview{
-		ExportID:            in.exportID,
-		Completeness:        in.completeness,
-		Coverage:            append([]EntityCoverage(nil), in.coverage...),
-		Records:             records,
-		Findings:            findings,
-		ExcludedModulePaths: append([]string(nil), in.modules...),
-		IgnoredTabularViews: append([]string(nil), in.tables...),
-		SchemaValidation:    schemaValidationNotApplied,
-		ContentDigest:       digestRecords(s.records),
-		DomainWrites:        0,
-		CommitAllowed:       false,
-		ReviewBlocked:       len(findings) > 0,
-		Authorization:       authorizationNotEvaluated,
+	shape := recordShapePassed
+	if len(findings) > 0 {
+		shape = recordShapeFindings
 	}
-	if in.provenanceOK {
-		preview.SourceSystem = in.system
-		preview.SourceDatasetID = in.dataset
+	preview := Preview{
+		ClaimedSourceSystem: in.system, ClaimedSourceDatasetID: in.dataset,
+		SourceBinding: sourceBindingUnverified, ExportID: in.exportID, Completeness: in.completeness,
+		DeclarationCheck: declarationPassed, RecordShapeCheck: shape, SchemaKeywords: schemaKeywordsNotApplied,
+		Coverage: append([]EntityCoverage(nil), in.coverage...), Records: staged, Findings: findings,
+		ExcludedModuleMembers: in.moduleCount, IgnoredTabularViews: in.tableCount,
+		ContentDigest: digestRecords(records), DomainWrites: 0, CommitAllowed: false,
+		ReviewBlocked: len(findings) > 0, Authorization: authorizationNotEvaluated,
 	}
 	if preview.Coverage == nil {
 		preview.Coverage = []EntityCoverage{}
@@ -249,101 +337,50 @@ func (s *Store) apply(in parsedArchive, lim limits) (Preview, error) {
 	if preview.Findings == nil {
 		preview.Findings = []Finding{}
 	}
-	if preview.ExcludedModulePaths == nil {
-		preview.ExcludedModulePaths = []string{}
-	}
-	if preview.IgnoredTabularViews == nil {
-		preview.IgnoredTabularViews = []string{}
-	}
-	return preview, nil
+	return preview
 }
 
-func mergeRecord(next map[string]storedRecord, row *decoded, in parsedArchive, lim limits) (StagedRecord, *Finding, error) {
-	id := Identity{in.system, in.dataset, row.entity, row.sourceID}
-	existing, ok := next[id.key()]
-	if !ok {
-		if len(next)+1 > lim.records {
-			return StagedRecord{}, nil, fmt.Errorf("portable import record limit exceeded")
-		}
-		stored := storedRecord{
-			identity: id, projection: bytes.Clone(row.projection),
-			posting: row.posting, postingReason: row.postingReason, reconciliation: row.reconciliation,
-			exportIDs: []string{in.exportID},
-		}
-		next[id.key()] = stored
-		return previewRecord(row, in, "inserted", stored.exportIDs), nil, nil
-	}
-	if bytes.Equal(existing.projection, row.projection) {
-		exports, remembered := rememberExport(existing.exportIDs, in.exportID, lim.exportAttempts)
-		if remembered {
-			existing.exportIDs = exports
-			next[id.key()] = existing
-		}
-		staged := previewRecord(row, in, "unchanged", existing.exportIDs)
-		if !remembered {
-			return staged, &Finding{Code: "attempt_limit", Entity: row.entity, SourceID: row.sourceID, Message: "export attempt was not recorded"}, nil
-		}
-		return staged, nil, nil
-	}
-	shown := *row
-	shown.projection = existing.projection
-	shown.posting = existing.posting
-	shown.postingReason = existing.postingReason
-	shown.reconciliation = existing.reconciliation
-	finding := Finding{Code: "conflicting_rerun", Entity: row.entity, SourceID: row.sourceID, Message: "source identity is already staged with a different projection"}
-	return previewRecord(&shown, in, "conflict", existing.exportIDs), &finding, nil
-}
-
-func rememberExport(ids []string, id string, limit int) ([]string, bool) {
-	for _, existing := range ids {
-		if existing == id {
-			return ids, true
-		}
-	}
-	if len(ids) >= limit {
-		return ids, false
-	}
-	next := append(append([]string(nil), ids...), id)
-	sort.Strings(next)
-	return next, true
-}
-
-func previewRecord(row *decoded, in parsedArchive, disposition string, exportIDs []string) StagedRecord {
+func publicRecord(row *decoded, disposition string, exportIDs []string) StagedRecord {
 	ids := append([]string(nil), exportIDs...)
 	if ids == nil {
 		ids = []string{}
 	}
-	var projection json.RawMessage
-	if len(row.projection) > 0 {
-		projection = json.RawMessage(bytes.Clone(row.projection))
-	}
 	return StagedRecord{
-		Identity:       Identity{in.system, in.dataset, row.entity, row.sourceID},
-		Disposition:    disposition,
-		Projection:     projection,
-		Posting:        row.posting,
-		PostingReason:  row.postingReason,
-		Reconciliation: row.reconciliation,
-		ExportIDs:      ids,
+		Identity: Identity{row.entity, row.sourceID}, Disposition: disposition,
+		Posting: row.posting, PostingReason: row.postingReason, Reconciliation: row.reconciliation,
+		ExportIDs: ids,
 	}
 }
 
-func cloneRecords(in map[string]storedRecord) map[string]storedRecord {
-	out := make(map[string]storedRecord, len(in))
-	for key, row := range in {
-		row.projection = bytes.Clone(row.projection)
-		row.exportIDs = append([]string(nil), row.exportIDs...)
-		out[key] = row
+func shapeMessage(code string) string {
+	switch code {
+	case "malformed_record":
+		return "record does not match the staged shape"
+	case "unsupported_field":
+		return "record has a field that is not staged"
+	case "unsupported_entity":
+		return "core entity is not staged"
+	case "missing_dependency":
+		return "a required dependency is missing"
+	case "withheld_required_reference":
+		return "a required reference is withheld"
+	case "checksum_mismatch":
+		return "file version checksum does not match"
+	case "size_mismatch":
+		return "file version size does not match"
+	case "reconciliation_mismatch":
+		return "financial records do not reconcile"
+	case "unsupported_posting":
+		return "record cannot be posted by the current destination path"
+	case "partial_payment_discloses_total":
+		return "partial payment included an amount that was not staged"
+	case "module_data_excluded":
+		return "module members were excluded from core staging"
+	case "unreferenced_document":
+		return "a document member is not referenced by a staged file version"
+	default:
+		return "record was not staged"
 	}
-	return out
-}
-
-func storedProjectionBytes(records map[string]storedRecord) int {
-	total := 0
-	for _, row := range records {
-		total += len(row.projection)
-	}
-	return total
 }
 
 func digestRecords(records map[string]storedRecord) string {
@@ -354,10 +391,6 @@ func digestRecords(records map[string]storedRecord) string {
 	sort.Slice(rows, func(i, j int) bool { return lessIdentity(rows[i].identity, rows[j].identity) })
 	hash := sha256.New()
 	for _, row := range rows {
-		hash.Write([]byte(row.identity.SourceSystem))
-		hash.Write([]byte{0})
-		hash.Write([]byte(row.identity.SourceDatasetID))
-		hash.Write([]byte{0})
 		hash.Write([]byte(row.identity.Entity))
 		hash.Write([]byte{0})
 		hash.Write([]byte(row.identity.SourceID))

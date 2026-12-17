@@ -18,11 +18,12 @@ import (
 )
 
 const (
-	bigMinor     = "9007199254740993"
-	documentBody = "DOCUMENT-BYTES-NOT-STAGED"
-	csvBody      = "CSV-BODY-NOT-STAGED"
-	schemaBody   = "SCHEMA-BODY-NOT-STAGED"
-	moduleBody   = "MODULE-BODY-NOT-STAGED"
+	bigMinor      = "9007199254740993"
+	documentBody  = "DOCUMENT-BYTES-NOT-STAGED"
+	csvBody       = "CSV-BODY-NOT-STAGED"
+	schemaBody    = "SCHEMA-BODY-NOT-STAGED"
+	moduleBody    = "MODULE-BODY-NOT-STAGED"
+	bundledSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`
 )
 
 func TestStagePositiveCoreSet(t *testing.T) {
@@ -33,72 +34,58 @@ func TestStagePositiveCoreSet(t *testing.T) {
 	if preview.ReviewBlocked || len(preview.Findings) != 0 {
 		t.Fatalf("findings %#v", preview.Findings)
 	}
-	if preview.Completeness != "complete" || preview.SourceSystem != "synthetic-system" || preview.SourceDatasetID != "dataset-1" {
+	if preview.Completeness != "complete" || preview.ClaimedSourceSystem != "synthetic-system" || preview.ClaimedSourceDatasetID != "dataset-1" || preview.SourceBinding != sourceBindingUnverified {
 		t.Fatalf("provenance %+v", preview)
 	}
-	if len(preview.Records) != 15 || len(first.records) != 15 {
-		t.Fatalf("records %d stored %d", len(preview.Records), len(first.records))
+	if preview.DeclarationCheck != declarationPassed || preview.RecordShapeCheck != recordShapePassed || preview.SchemaKeywords != schemaKeywordsNotApplied {
+		t.Fatalf("evidence %+v", preview)
+	}
+	if len(preview.Records) != 15 || jobCount(first) != 15 {
+		t.Fatalf("records %d stored %d", len(preview.Records), jobCount(first))
 	}
 	for _, record := range preview.Records {
 		if record.Disposition != "inserted" || len(record.ExportIDs) != 1 || record.ExportIDs[0] != "export-1" {
 			t.Fatalf("disposition %+v", record)
 		}
 	}
-	assertCoreProjection(t, preview)
+	assertCoreProjection(t, first, preview)
 	second := NewStore()
 	again := mustStage(t, second, raw)
-	if again.ContentDigest != preview.ContentDigest || again.ContentDigest != digestRecords(first.records) {
-		t.Fatalf("digests %s %s %s", preview.ContentDigest, again.ContentDigest, digestRecords(first.records))
+	if again.ContentDigest != preview.ContentDigest || again.ContentDigest != digestRecords(first.job.records) {
+		t.Fatalf("digests %s %s %s", preview.ContentDigest, again.ContentDigest, digestRecords(first.job.records))
 	}
 	rerun := mustStage(t, first, raw)
-	if rerun.ContentDigest != preview.ContentDigest || len(first.records) != 15 {
-		t.Fatalf("rerun changed the store: %d %s", len(first.records), rerun.ContentDigest)
+	if rerun.ContentDigest != preview.ContentDigest || jobCount(first) != 15 {
+		t.Fatalf("rerun changed the store: %d %s", jobCount(first), rerun.ContentDigest)
 	}
 	for _, record := range rerun.Records {
 		if record.Disposition != "unchanged" || len(record.ExportIDs) != 1 {
 			t.Fatalf("rerun disposition %+v", record)
 		}
 	}
-	encoded := previewJSON(t, preview)
-	for _, absent := range []string{documentBody, csvBody, schemaBody, "2026-12-17"} {
-		if strings.Contains(encoded, absent) {
-			t.Fatalf("preview contains %q", absent)
+	assertHidden(t, preview, documentBody, csvBody, schemaBody, "2026-12-17", "documents/", "data/contacts.csv", "Synthetic Client")
+	if preview.IgnoredTabularViews != 1 || preview.ExcludedModuleMembers != 0 {
+		t.Fatalf("coverage views %d modules %d", preview.IgnoredTabularViews, preview.ExcludedModuleMembers)
+	}
+}
+
+func TestStageSecondArchiveDoesNotMerge(t *testing.T) {
+	store := NewStore()
+	first := mustStage(t, store, contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`))
+	for _, line := range []string{
+		`{"kind":"person","display_name":"Ada","id":"c1"}`,
+		`{"id":"c1","display_name":"Grace","kind":"person"}`,
+	} {
+		preview, err := stage(t, store, contactArchive(t, "export-2", line))
+		if !errors.Is(err, errJobScope) || len(preview.Records) != 0 || preview.ContentDigest != "" {
+			t.Fatalf("err %v preview %+v", err, preview)
+		}
+		if strings.Contains(err.Error(), "Ada") || strings.Contains(err.Error(), "Grace") {
+			t.Fatalf("error exposed source text: %v", err)
 		}
 	}
-	if preview.IgnoredTabularViews[0] != "data/contacts.csv" || preview.SchemaValidation != schemaValidationNotApplied {
-		t.Fatalf("coverage views %#v", preview.IgnoredTabularViews)
-	}
-}
-
-func TestStageRerunRemembersDistinctExport(t *testing.T) {
-	store := NewStore()
-	first := mustStage(t, store, contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`))
-	second := mustStage(t, store, contactArchive(t, "export-2", `{"kind":"person","display_name":"Ada","id":"c1"}`))
-	if second.ContentDigest != first.ContentDigest || len(store.records) != 1 {
-		t.Fatalf("stored %d digest changed", len(store.records))
-	}
-	record := findRecord(t, second, "contacts", "c1")
-	if record.Disposition != "unchanged" || strings.Join(record.ExportIDs, ",") != "export-1,export-2" {
-		t.Fatalf("export attempts %+v", record)
-	}
-	if second.ReviewBlocked {
-		t.Fatalf("findings %#v", second.Findings)
-	}
-}
-
-func TestStageConflictKeepsStoredProjection(t *testing.T) {
-	store := NewStore()
-	first := mustStage(t, store, contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`))
-	second := mustStage(t, store, contactArchive(t, "export-2", `{"id":"c1","display_name":"Grace","kind":"person"}`))
-	if second.ContentDigest != first.ContentDigest || !second.ReviewBlocked {
-		t.Fatal("conflict changed the digest or stayed reviewable")
-	}
-	record := findRecord(t, second, "contacts", "c1")
-	if record.Disposition != "conflict" || !strings.Contains(string(record.Projection), "Ada") || strings.Contains(string(record.Projection), "Grace") {
-		t.Fatalf("projection %+v", record)
-	}
-	if !hasFinding(second, "conflicting_rerun", "contacts", "c1") || len(store.records) != 1 {
-		t.Fatalf("findings %#v", second.Findings)
+	if jobCount(store) != 1 || !strings.Contains(string(jobProjection(store, "contacts", "c1")), "Ada") || first.ContentDigest != digestRecords(store.job.records) {
+		t.Fatal("job changed or exposed the other archive")
 	}
 }
 
@@ -108,16 +95,17 @@ func TestStageMissingDependency(t *testing.T) {
 	}})
 	store := NewStore()
 	preview := mustStage(t, store, raw)
-	if len(store.records) != 0 || !preview.ReviewBlocked {
+	if jobCount(store) != 0 || !preview.ReviewBlocked || preview.DeclarationCheck != declarationPassed || preview.RecordShapeCheck != recordShapeFindings {
 		t.Fatal("missing dependency was accepted")
 	}
 	record := findRecord(t, preview, "invoices", "invoice-1")
 	if record.Disposition != "held" || !hasFinding(preview, "missing_dependency", "invoices", "invoice-1") {
 		t.Fatalf("record %+v findings %#v", record, preview.Findings)
 	}
+	assertHidden(t, preview, "matter-missing")
 	again := mustStage(t, store, raw)
-	if len(store.records) != 0 || len(again.Records) != 1 {
-		t.Fatalf("rerun stored %d records %d", len(store.records), len(again.Records))
+	if jobCount(store) != 0 || len(again.Records) != 1 {
+		t.Fatalf("rerun stored %d records %d", jobCount(store), len(again.Records))
 	}
 }
 
@@ -135,8 +123,8 @@ func TestStageMalformedAndUnsupported(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := NewStore()
 			preview := mustStage(t, store, buildArchive(t, archiveOptions{streams: map[string]string{tc.entity: jsonl(tc.line)}}))
-			if len(store.records) != 0 || !hasFinding(preview, tc.code, tc.entity, "") {
-				t.Fatalf("stored %d findings %#v", len(store.records), preview.Findings)
+			if jobCount(store) != 0 || !hasFinding(preview, tc.code, tc.entity, "") || preview.DeclarationCheck != declarationPassed {
+				t.Fatalf("stored %d findings %#v", jobCount(store), preview.Findings)
 			}
 			if tc.absent != "" && strings.Contains(previewJSON(t, preview), tc.absent) {
 				t.Fatalf("preview kept %s", tc.absent)
@@ -151,7 +139,7 @@ func TestStageUnsupportedEntity(t *testing.T) {
 	preview := mustStage(t, store, buildArchive(t, archiveOptions{streams: map[string]string{
 		"widgets": jsonl(`{"id":"widget-1","name":"Synthetic"}`),
 	}}))
-	if len(preview.Records) != 0 || len(store.records) != 0 || !preview.ReviewBlocked {
+	if len(preview.Records) != 0 || jobCount(store) != 0 || !preview.ReviewBlocked {
 		t.Fatal("unsupported entity was staged")
 	}
 	if !hasFinding(preview, "unsupported_entity", "widgets", "") || preview.Coverage[0].Status != "unsupported" || preview.Coverage[0].Held != 1 {
@@ -167,14 +155,14 @@ func TestStagePartialPaymentRejectsTotal(t *testing.T) {
 	}})
 	store := NewStore()
 	preview := mustStage(t, store, raw)
-	if _, ok := store.records[Identity{"synthetic-system", "dataset-1", "payments", "payment-1"}.key()]; ok {
+	if jobProjection(store, "payments", "payment-1") != nil {
 		t.Fatal("disclosed partial total was stored")
 	}
 	if !hasFinding(preview, "partial_payment_discloses_total", "payments", "payment-1") || strings.Contains(previewJSON(t, preview), "434343") {
 		t.Fatalf("findings %#v", preview.Findings)
 	}
-	if len(store.records) != 2 {
-		t.Fatalf("stored %d", len(store.records))
+	if jobCount(store) != 2 {
+		t.Fatalf("stored %d", jobCount(store))
 	}
 }
 
@@ -186,14 +174,15 @@ func TestStageReconciliationMatchWithoutPosting(t *testing.T) {
 		t.Fatalf("findings %#v", preview.Findings)
 	}
 	payment := findRecord(t, preview, "payments", "payment-1")
-	if payment.Posting != "blocked" || payment.Reconciliation != "matched" || payment.PostingReason != "domain_commit_not_in_this_slice" || !strings.Contains(string(payment.Projection), `"minor_units":"10000"`) {
+	if payment.Posting != "blocked" || payment.Reconciliation != "matched" || payment.PostingReason != "domain_commit_not_in_this_slice" || !strings.Contains(string(jobProjection(store, "payments", "payment-1")), `"minor_units":"10000"`) {
 		t.Fatalf("payment %+v", payment)
 	}
-	if preview.DomainWrites != 0 || preview.CommitAllowed || len(store.records) != 6 {
-		t.Fatalf("stored %d writes %d", len(store.records), preview.DomainWrites)
+	assertHidden(t, preview, `"minor_units":"10000"`)
+	if preview.DomainWrites != 0 || preview.CommitAllowed || jobCount(store) != 6 {
+		t.Fatalf("stored %d writes %d", jobCount(store), preview.DomainWrites)
 	}
 	rerun := mustStage(t, store, raw)
-	if len(store.records) != 6 || !allDisposition(rerun, "unchanged") {
+	if jobCount(store) != 6 || !allDisposition(rerun, "unchanged") {
 		t.Fatal("rerun duplicated the payment")
 	}
 }
@@ -204,7 +193,7 @@ func TestStageReconciliationMismatch(t *testing.T) {
 	if !hasFinding(preview, "reconciliation_mismatch", "payments", "payment-1") {
 		t.Fatalf("findings %#v", preview.Findings)
 	}
-	if _, ok := store.records[Identity{"synthetic-system", "dataset-1", "payments", "payment-1"}.key()]; ok {
+	if jobProjection(store, "payments", "payment-1") != nil {
 		t.Fatal("unreconciled payment was stored")
 	}
 	assertNoCommit(t, preview)
@@ -223,7 +212,7 @@ func TestStageCrossMatterPayment(t *testing.T) {
 	if !hasFinding(preview, "unsupported_posting", "payments", "payment-1") {
 		t.Fatalf("findings %#v", preview.Findings)
 	}
-	if _, ok := store.records[Identity{"synthetic-system", "dataset-1", "payments", "payment-1"}.key()]; ok {
+	if jobProjection(store, "payments", "payment-1") != nil {
 		t.Fatal("cross-matter payment was accepted")
 	}
 	again := mustStage(t, store, raw)
@@ -249,9 +238,10 @@ func TestStageFileFailures(t *testing.T) {
 		streams := mapsClone(base)
 		streams["file_versions"] = version(good, len(body))
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
-		if !hasFinding(preview, "missing_dependency", "file_versions", "ver-1") || !strings.Contains(findingMessage(preview, "missing_dependency"), "documents/file-1/ver-1/original") {
+		if !hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
 			t.Fatalf("findings %#v", preview.Findings)
 		}
+		assertHidden(t, preview, "documents/file-1/ver-1/original")
 	})
 	t.Run("checksum", func(t *testing.T) {
 		streams := mapsClone(base)
@@ -277,10 +267,11 @@ func TestStageModuleMembersAreExcluded(t *testing.T) {
 		streams: map[string]string{"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`)},
 		extra:   map[string]string{"modules/sample/data/rows.jsonl": moduleBody},
 	}))
-	if !hasFinding(preview, "module_data_excluded", "", "") || preview.ExcludedModulePaths[0] != "modules/sample/data/rows.jsonl" {
-		t.Fatalf("findings %#v paths %#v", preview.Findings, preview.ExcludedModulePaths)
+	if !hasFinding(preview, "module_data_excluded", "", "") || preview.ExcludedModuleMembers != 1 {
+		t.Fatalf("findings %#v count %d", preview.Findings, preview.ExcludedModuleMembers)
 	}
-	if strings.Contains(previewJSON(t, preview), moduleBody) || len(store.records) != 1 {
+	assertHidden(t, preview, moduleBody, "modules/sample/data/rows.jsonl")
+	if jobCount(store) != 1 {
 		t.Fatal("module payload was staged")
 	}
 }
@@ -295,18 +286,24 @@ func TestStageUnreferencedDocument(t *testing.T) {
 	}
 }
 
-func TestStageMissingProvenanceDoesNotStore(t *testing.T) {
+func TestStageUnverifiedClaimDoesNotBind(t *testing.T) {
 	store := NewStore()
 	preview := mustStage(t, store, buildArchive(t, archiveOptions{
 		omitProvenance: true,
 		streams:        map[string]string{"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`)},
 	}))
-	if len(store.records) != 0 || !hasFinding(preview, "missing_provenance", "", "") || preview.SourceSystem != "" {
-		t.Fatalf("stored %d preview %+v", len(store.records), preview.Findings)
+	if jobCount(store) != 1 || preview.SourceBinding != sourceBindingUnverified || preview.ClaimedSourceSystem != "" || preview.ReviewBlocked {
+		t.Fatalf("stored %d preview %+v", jobCount(store), preview)
 	}
-	record := findRecord(t, preview, "contacts", "c1")
-	if record.Disposition != "held" || preview.Coverage[0].Status != "held" {
-		t.Fatalf("record %+v coverage %+v", record, preview.Coverage)
+	other, err := stage(t, store, buildArchive(t, archiveOptions{
+		system: "other-system", dataset: "dataset-1",
+		streams: map[string]string{"contacts": jsonl(`{"id":"c2","display_name":"Grace","kind":"person"}`)},
+	}))
+	if !errors.Is(err, errJobScope) || len(other.Records) != 0 || jobProjection(store, "contacts", "c2") != nil {
+		t.Fatalf("err %v stored %d", err, jobCount(store))
+	}
+	if !strings.Contains(string(jobProjection(store, "contacts", "c1")), "Ada") {
+		t.Fatal("first job was replaced")
 	}
 }
 
@@ -318,8 +315,8 @@ func TestStageWithheldReference(t *testing.T) {
 		if !hasFinding(preview, "withheld_required_reference", "matters", "matter-1") {
 			t.Fatalf("findings %#v", preview.Findings)
 		}
-		if !strings.Contains(string(findRecord(t, preview, "matters", "matter-1").Projection), "outside_scope") {
-			t.Fatal("withheld reason was dropped")
+		if findRecord(t, preview, "matters", "matter-1").Disposition != "held" {
+			t.Fatal("withheld matter was accepted")
 		}
 	})
 	t.Run("hidden id", func(t *testing.T) {
@@ -349,7 +346,7 @@ func TestStageExplicitEmptyCoverage(t *testing.T) {
 func TestStageEmptyArchive(t *testing.T) {
 	store := NewStore()
 	preview := mustStage(t, store, buildArchive(t, archiveOptions{}))
-	if preview.ReviewBlocked || len(preview.Records) != 0 || len(store.records) != 0 || preview.CommitAllowed {
+	if preview.ReviewBlocked || len(preview.Records) != 0 || jobCount(store) != 0 || preview.CommitAllowed {
 		t.Fatalf("preview %+v", preview)
 	}
 	again := mustStage(t, store, buildArchive(t, archiveOptions{}))
@@ -363,8 +360,8 @@ func TestStageDuplicateIDRejected(t *testing.T) {
 	_, err := stage(t, store, buildArchive(t, archiveOptions{streams: map[string]string{
 		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`, `{"id":"c1","display_name":"Grace","kind":"person"}`),
 	}}))
-	if err == nil || !strings.Contains(err.Error(), "duplicate record ID") || len(store.records) != 0 {
-		t.Fatalf("err %v stored %d", err, len(store.records))
+	if err == nil || !strings.Contains(err.Error(), "duplicate record ID") || jobCount(store) != 0 {
+		t.Fatalf("err %v stored %d", err, jobCount(store))
 	}
 }
 
@@ -374,14 +371,14 @@ func TestStageCancellation(t *testing.T) {
 	if _, err := stage(t, store, raw); err != nil {
 		t.Fatal(err)
 	}
-	digest := digestRecords(store.records)
+	digest := digestRecords(store.job.records)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	reader := bytes.NewReader(raw)
 	if _, err := store.Stage(ctx, reader, reader.Size()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v", err)
 	}
-	if digestRecords(store.records) != digest {
+	if digestRecords(store.job.records) != digest {
 		t.Fatal("cancelled stage changed the store")
 	}
 	ctx, cancel = context.WithCancel(context.Background())
@@ -389,7 +386,7 @@ func TestStageCancellation(t *testing.T) {
 	if _, err := store.Stage(ctx, wrapper, int64(len(raw))); !errors.Is(err, context.Canceled) {
 		t.Fatalf("mid-read err %v", err)
 	}
-	if digestRecords(store.records) != digest || len(store.records) != 1 {
+	if digestRecords(store.job.records) != digest || jobCount(store) != 1 {
 		t.Fatal("mid-read cancellation changed the store")
 	}
 }
@@ -401,26 +398,26 @@ func TestStageLimits(t *testing.T) {
 	t.Run("records", func(t *testing.T) {
 		store := NewStore()
 		store.maxRecords = 1
-		if _, err := stage(t, store, two); err == nil || !strings.Contains(err.Error(), "record limit") || len(store.records) != 0 {
-			t.Fatalf("err %v stored %d", err, len(store.records))
+		if _, err := stage(t, store, two); err == nil || !strings.Contains(err.Error(), "record limit") || jobCount(store) != 0 {
+			t.Fatalf("err %v stored %d", err, jobCount(store))
 		}
 	})
 	t.Run("store capacity", func(t *testing.T) {
 		store := NewStore()
 		mustStage(t, store, contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`))
 		store.maxRecords = 1
-		if _, err := stage(t, store, contactArchive(t, "export-2", `{"id":"c2","display_name":"Grace","kind":"person"}`)); err == nil || !strings.Contains(err.Error(), "record limit") {
+		if _, err := stage(t, store, contactArchive(t, "export-2", `{"id":"c2","display_name":"Grace","kind":"person"}`)); !errors.Is(err, errJobScope) {
 			t.Fatal(err)
 		}
-		if len(store.records) != 1 {
-			t.Fatalf("stored %d", len(store.records))
+		if jobCount(store) != 1 {
+			t.Fatalf("stored %d", jobCount(store))
 		}
 	})
 	t.Run("projection", func(t *testing.T) {
 		store := NewStore()
 		store.maxProjectionBytes = 1
-		if _, err := stage(t, store, contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`)); err == nil || !strings.Contains(err.Error(), "projection limit") || len(store.records) != 0 {
-			t.Fatalf("err %v stored %d", err, len(store.records))
+		if _, err := stage(t, store, contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`)); err == nil || !strings.Contains(err.Error(), "projection limit") || jobCount(store) != 0 {
+			t.Fatalf("err %v stored %d", err, jobCount(store))
 		}
 	})
 	t.Run("members", func(t *testing.T) {
@@ -437,18 +434,15 @@ func TestStageLimits(t *testing.T) {
 			streams: map[string]string{"widgets": jsonl(`{"id":"widget-1"}`)},
 			extra:   map[string]string{"modules/sample/data/rows.jsonl": moduleBody},
 		})
-		if _, err := stage(t, store, raw); err == nil || !strings.Contains(err.Error(), "finding limit") || len(store.records) != 0 {
-			t.Fatalf("err %v stored %d", err, len(store.records))
+		if _, err := stage(t, store, raw); err == nil || !strings.Contains(err.Error(), "finding limit") || jobCount(store) != 0 {
+			t.Fatalf("err %v stored %d", err, jobCount(store))
 		}
 	})
-	t.Run("attempts", func(t *testing.T) {
+	t.Run("archive", func(t *testing.T) {
 		store := NewStore()
-		store.maxExportAttempts = 1
-		first := mustStage(t, store, contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`))
-		second := mustStage(t, store, contactArchive(t, "export-2", `{"id":"c1","display_name":"Ada","kind":"person"}`))
-		record := findRecord(t, second, "contacts", "c1")
-		if !hasFinding(second, "attempt_limit", "contacts", "c1") || len(record.ExportIDs) != 1 || second.ContentDigest != first.ContentDigest {
-			t.Fatalf("record %+v findings %#v", record, second.Findings)
+		store.maxArchiveBytes = 8
+		if _, err := stage(t, store, contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`)); err == nil || !strings.Contains(err.Error(), "archive limit") || store.job != nil {
+			t.Fatalf("err %v", err)
 		}
 	})
 }
@@ -459,8 +453,8 @@ func TestStageBadArchiveDoesNotDropStore(t *testing.T) {
 	_, err := stage(t, store, buildArchive(t, archiveOptions{streams: map[string]string{
 		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`, `{"id":"c1","display_name":"Ada","kind":"person"}`),
 	}}))
-	if err == nil || len(store.records) != 1 {
-		t.Fatalf("err %v stored %d", err, len(store.records))
+	if err == nil || jobCount(store) != 1 {
+		t.Fatalf("err %v stored %d", err, jobCount(store))
 	}
 }
 
@@ -484,8 +478,68 @@ func TestStageConcurrentRerun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(store.records) != 1 {
-		t.Fatalf("stored %d", len(store.records))
+	if jobCount(store) != 1 {
+		t.Fatalf("stored %d", jobCount(store))
+	}
+}
+
+func TestStageChangedSourceUsesVerifiedSnapshot(t *testing.T) {
+	first := contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`)
+	rest := contactArchive(t, "export-1", `{"id":"c1","display_name":"Grace","kind":"person"}`)
+	source := &switchAfter{first: first, rest: rest}
+	store := NewStore()
+	reader := source
+	preview, err := store.Stage(context.Background(), reader, int64(len(first)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.secondPass {
+		t.Fatal("staging read the supplied source again after the snapshot")
+	}
+	if !strings.Contains(string(jobProjection(store, "contacts", "c1")), "Ada") || strings.Contains(string(jobProjection(store, "contacts", "c1")), "Grace") {
+		t.Fatal("snapshot did not stay on the first read")
+	}
+	assertHidden(t, preview, "Grace")
+}
+
+func TestStageCancelBeforePublish(t *testing.T) {
+	raw := contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`)
+	store := NewStore()
+	ctx, cancel := context.WithCancel(context.Background())
+	previous := beforePublish
+	beforePublish = func(ctx context.Context) error {
+		if store.mu.TryLock() {
+			store.mu.Unlock()
+			t.Fatal("publication lock was not held")
+		}
+		cancel()
+		return ctx.Err()
+	}
+	t.Cleanup(func() { beforePublish = previous })
+	reader := bytes.NewReader(raw)
+	preview, err := store.Stage(ctx, reader, int64(len(raw)))
+	if !errors.Is(err, context.Canceled) || store.job != nil || len(preview.Records) != 0 {
+		t.Fatalf("err %v job %v", err, store.job != nil)
+	}
+}
+
+func TestStageDeclarationCheckIsSeparate(t *testing.T) {
+	store := NewStore()
+	_, err := stage(t, store, buildArchive(t, archiveOptions{
+		schema:  `{"type":"object","required":[],"properties":{"id":{"type":"string"}}}`,
+		streams: map[string]string{"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`)},
+	}))
+	if err == nil || !strings.Contains(err.Error(), "must require id") || store.job != nil {
+		t.Fatalf("err %v", err)
+	}
+	if strings.Contains(err.Error(), "Ada") {
+		t.Fatal("declaration error included source text")
+	}
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person","ssn":"999-00-1234"}`),
+	}}))
+	if preview.DeclarationCheck != declarationPassed || preview.RecordShapeCheck != recordShapeFindings {
+		t.Fatalf("checks %s %s", preview.DeclarationCheck, preview.RecordShapeCheck)
 	}
 }
 
@@ -523,7 +577,7 @@ func TestStageTransferIsNotPosted(t *testing.T) {
 	}
 }
 
-func assertCoreProjection(t *testing.T, preview Preview) {
+func assertCoreProjection(t *testing.T, store *Store, preview Preview) {
 	t.Helper()
 	var previous string
 	for _, record := range preview.Records {
@@ -532,29 +586,27 @@ func assertCoreProjection(t *testing.T, preview Preview) {
 		}
 		previous = record.Identity.Entity
 	}
-	line := findRecord(t, preview, "invoice_lines", "line-1")
-	if !strings.Contains(string(line.Projection), bigMinor) {
-		t.Fatalf("line %s", line.Projection)
+	if !strings.Contains(string(jobProjection(store, "invoice_lines", "line-1")), bigMinor) {
+		t.Fatal("internal line dropped the exact amount")
 	}
 	payment := findRecord(t, preview, "payments", "payment-1")
-	if payment.Posting != "blocked" || payment.PostingReason != "partial_payment" || payment.Reconciliation != "partial" || strings.Contains(string(payment.Projection), "minor_units") {
+	if payment.Posting != "blocked" || payment.PostingReason != "partial_payment" || payment.Reconciliation != "partial" || strings.Contains(string(jobProjection(store, "payments", "payment-1")), "minor_units") {
 		t.Fatalf("payment %+v", payment)
 	}
-	entry := findRecord(t, preview, "trust_ledger", "entry-1")
-	reversal := findRecord(t, preview, "trust_ledger", "entry-2")
-	if !strings.Contains(string(entry.Projection), "2020-01-15") || !strings.Contains(string(reversal.Projection), "2020-02-01") {
-		t.Fatalf("dates %s %s", entry.Projection, reversal.Projection)
+	if !strings.Contains(string(jobProjection(store, "trust_ledger", "entry-1")), "2020-01-15") || !strings.Contains(string(jobProjection(store, "trust_ledger", "entry-2")), "2020-02-01") {
+		t.Fatal("internal ledger dropped the source effective date")
 	}
+	entry := findRecord(t, preview, "trust_ledger", "entry-1")
 	if entry.Posting != "blocked" || entry.PostingReason != "ledger_append_not_in_this_slice" {
 		t.Fatalf("ledger posting %+v", entry)
 	}
 	version := findRecord(t, preview, "file_versions", "ver-1")
-	if !strings.Contains(string(version.Projection), "documents/file-1/ver-1/original") || version.Posting != "not_applicable" {
+	if version.Posting != "not_applicable" || !strings.Contains(string(jobProjection(store, "file_versions", "ver-1")), "documents/file-1/ver-1/original") {
 		t.Fatalf("version %+v", version)
 	}
-	file := findRecord(t, preview, "files", "file-1")
-	if !strings.Contains(string(file.Projection), "outside_scope") || strings.Contains(string(file.Projection), `"id":"contact-hidden"`) {
-		t.Fatalf("file %s", file.Projection)
+	file := jobProjection(store, "files", "file-1")
+	if !strings.Contains(string(file), "outside_scope") || strings.Contains(string(file), `"id":"contact-hidden"`) {
+		t.Fatalf("file %s", file)
 	}
 	for _, entity := range []string{"invoices", "invoice_lines", "payment_allocations"} {
 		for _, record := range preview.Records {
@@ -592,7 +644,7 @@ func coreArchive(t *testing.T, exportID string) []byte {
 		extra: map[string]string{
 			"documents/file-1/ver-1/original": documentBody,
 			"data/contacts.csv":               csvBody,
-			"schemas/contacts.schema.json":    schemaBody,
+			"schemas/marker.txt":              schemaBody,
 		},
 	})
 }
@@ -613,10 +665,10 @@ func paymentArchive(t *testing.T, total, first, second string) []byte {
 }
 
 type archiveOptions struct {
-	system, dataset, exportID, completeness string
-	streams                                 map[string]string
-	extra                                   map[string]string
-	omitProvenance                          bool
+	system, dataset, exportID, completeness, schema string
+	streams                                         map[string]string
+	extra                                           map[string]string
+	omitProvenance                                  bool
 }
 
 func contactArchive(t *testing.T, exportID, line string) []byte {
@@ -641,17 +693,22 @@ func buildArchive(t *testing.T, opt archiveOptions) []byte {
 		}
 	}
 	type entityCount struct {
-		Name  string `json:"name"`
-		Count uint64 `json:"count"`
+		Name   string `json:"name"`
+		Count  uint64 `json:"count"`
+		Schema string `json:"schema"`
 	}
 	names := make([]string, 0, len(opt.streams))
 	for name := range opt.streams {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	schemaText := bundledSchema
+	if opt.schema != "" {
+		schemaText = opt.schema
+	}
 	entities := make([]entityCount, 0, len(names))
 	for _, name := range names {
-		entities = append(entities, entityCount{Name: name, Count: recordCount(opt.streams[name])})
+		entities = append(entities, entityCount{Name: name, Count: recordCount(opt.streams[name]), Schema: "schemas/" + name + ".schema.json"})
 	}
 	manifest := map[string]any{
 		"format": "togavsu-portable-data", "format_version": 1, "export_id": opt.exportID,
@@ -672,6 +729,9 @@ func buildArchive(t *testing.T, opt archiveOptions) []byte {
 	}
 	for path, body := range opt.extra {
 		members[path] = body
+	}
+	for _, name := range names {
+		members["schemas/"+name+".schema.json"] = schemaText
 	}
 	var buffer bytes.Buffer
 	var checksums strings.Builder
@@ -764,13 +824,54 @@ func hasFinding(preview Preview, code, entity, id string) bool {
 	return false
 }
 
-func findingMessage(preview Preview, code string) string {
-	for _, finding := range preview.Findings {
-		if finding.Code == code {
-			return finding.Message
+func jobCount(store *Store) int {
+	if store.job == nil {
+		return 0
+	}
+	return len(store.job.records)
+}
+
+func jobProjection(store *Store, entity, id string) []byte {
+	if store.job == nil {
+		return nil
+	}
+	row, ok := store.job.records[Identity{entity, id}.key()]
+	if !ok {
+		return nil
+	}
+	return row.projection
+}
+
+func assertHidden(t *testing.T, preview Preview, hidden ...string) {
+	t.Helper()
+	body := previewJSON(t, preview)
+	for _, text := range hidden {
+		if strings.Contains(body, text) {
+			t.Fatalf("caller-visible preview contains %q", text)
 		}
 	}
-	return ""
+}
+
+type switchAfter struct {
+	first, rest []byte
+	sawZero     bool
+	secondPass  bool
+}
+
+func (s *switchAfter) ReadAt(p []byte, off int64) (int, error) {
+	src := s.first
+	if s.sawZero && off == 0 {
+		src = s.rest
+		s.secondPass = true
+	}
+	if off < 0 || off >= int64(len(src)) {
+		return 0, io.EOF
+	}
+	n := copy(p, src[off:])
+	if off == 0 {
+		s.sawZero = true
+	}
+	return n, nil
 }
 
 func coverage(t *testing.T, preview Preview, entity string) EntityCoverage {
