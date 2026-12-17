@@ -384,10 +384,11 @@ func (c *checker) links() error {
 		from, fromOK := c.requiredRef(fields["from_file"], entityFiles, entityLinks, id)
 		to, toOK := c.requiredRef(fields["to_file"], entityFiles, entityLinks, id)
 		kind, kindOK := parseString(fields["kind"])
-		if !kindOK || !validLinkKind(kind) || !fromOK || !toOK || from == "" || to == "" {
-			if kindOK && !validLinkKind(kind) {
-				c.add(codeContradictory, entityLinks, id)
-			}
+		if !kindOK || !validLinkKind(kind) {
+			c.add(codeContradictory, entityLinks, id)
+			return nil
+		}
+		if !fromOK || !toOK || from == "" || to == "" {
 			return nil
 		}
 		return nil

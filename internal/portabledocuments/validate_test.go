@@ -128,6 +128,32 @@ func TestValidateScopeExclusion(t *testing.T) {
 	assertClean(t, err, result, FormatResult(result))
 }
 
+func TestValidateRejectsUntypedFileLink(t *testing.T) {
+	positive := positiveCase()
+	const link = `{"id":"link-1","from_file":{"entity":"files","id":"file-2"},"to_file":{"entity":"files","id":"file-1"}`
+	cases := []struct {
+		name string
+		link string
+	}{
+		{name: "missing kind", link: link + `}`},
+		{name: "null kind", link: link + `,"kind":null}`},
+		{name: "empty kind", link: link + `,"kind":""}`},
+		{name: "non-string kind", link: link + `,"kind":1}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := mutate(positive, func(c *archiveCase) {
+				c.streams["file_links"] = tc.link
+			}).build(t)
+			result, err := Validate(context.Background(), bytes.NewReader(body), int64(len(body)))
+			if err == nil || !strings.Contains(err.Error(), "contradictory") {
+				t.Fatalf("got %v, result %+v", err, result)
+			}
+			assertClean(t, err, result, "")
+		})
+	}
+}
+
 func TestValidateFailures(t *testing.T) {
 	positive := positiveCase()
 	cases := []struct {
