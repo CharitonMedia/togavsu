@@ -82,7 +82,8 @@ const (
 
 // Request is the normalized input. Every amount is already a signed base-10
 // integer string of minor units. Limit is the caller's maximum count of trust
-// effects plus billing effects; this package has no firm default for it.
+// effects, billing effects, statements, controls, and links together. This
+// package has no firm default for it.
 type Request struct {
 	ImportAt     time.Time       `json:"import_at"`
 	Limit        int             `json:"limit"`
@@ -98,18 +99,20 @@ type Request struct {
 // TrustEffect is one staged trust movement. EffectiveOn is the source
 // effective date. Description and names are not accepted.
 type TrustEffect struct {
-	SourceSystem     string `json:"source_system"`
-	Dataset          string `json:"dataset"`
-	SourceID         string `json:"source_id"`
-	Kind             string `json:"kind"`
-	AmountMinor      string `json:"amount_minor"`
-	Currency         string `json:"currency"`
-	AccountID        string `json:"account_id"`
-	ClientID         string `json:"client_id"`
-	MatterID         string `json:"matter_id"`
-	EffectiveOn      string `json:"effective_on"`
-	ReversesSourceID string `json:"reverses_source_id,omitempty"`
-	Replay           bool   `json:"replay,omitempty"`
+	SourceSystem         string `json:"source_system"`
+	Dataset              string `json:"dataset"`
+	SourceID             string `json:"source_id"`
+	Kind                 string `json:"kind"`
+	AmountMinor          string `json:"amount_minor"`
+	Currency             string `json:"currency"`
+	AccountID            string `json:"account_id"`
+	ClientID             string `json:"client_id"`
+	MatterID             string `json:"matter_id"`
+	EffectiveOn          string `json:"effective_on"`
+	ReversesSourceSystem string `json:"reverses_source_system,omitempty"`
+	ReversesDataset      string `json:"reverses_dataset,omitempty"`
+	ReversesSourceID     string `json:"reverses_source_id,omitempty"`
+	Replay               bool   `json:"replay,omitempty"`
 }
 
 // BillingEffect is a staged billing movement that may pair with a trust effect.

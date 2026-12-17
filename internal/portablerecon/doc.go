@@ -11,7 +11,11 @@
 //
 // Amounts are signed minor units. Deposit amounts are credits, and withdrawal,
 // transfer-to-operating, and refund amounts are debits, matching the trust
-// ledger. A reversal must be the exact opposite of a verified original effect.
-// Source effective dates are kept as given. import_at is the time of this
-// import and is never used as an effective date.
+// ledger. A refund or reversal is verified only against an original named by
+// source system, dataset, and ID, with the same account, currency, client, and
+// matter, and only when that original is not itself staged and its effective
+// date is not after the dependent effect. Refunds and reversals that claim the
+// same original are accepted or blocked together. Source effective dates are
+// kept as given. import_at is the time of this import and is never used as an
+// effective date.
 package portablerecon

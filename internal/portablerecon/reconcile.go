@@ -39,25 +39,27 @@ type target struct {
 }
 
 type row struct {
-	system    string
-	dataset   string
-	sourceID  string
-	kind      string
-	amount    domain.Cents
-	amountOK  bool
-	currency  string
-	account   string
-	client    string
-	matter    string
-	effective string
-	reverses  string
-	replay    bool
-	trust     bool
-	stage     bool
-	bucket    *target
-	placed    bool
-	pair      *row
-	pairOK    bool
+	system          string
+	dataset         string
+	sourceID        string
+	kind            string
+	amount          domain.Cents
+	amountOK        bool
+	currency        string
+	account         string
+	client          string
+	matter          string
+	effective       string
+	reversesSystem  string
+	reversesDataset string
+	reverses        string
+	replay          bool
+	trust           bool
+	stage           bool
+	bucket          *target
+	placed          bool
+	pair            *row
+	pairOK          bool
 }
 
 type report struct {
@@ -97,27 +99,46 @@ func Reconcile(ctx context.Context, req Request) (Result, error) {
 	if ctx == nil {
 		return Result{}, errNilContext
 	}
-	if req.Cancelled || ctx.Err() != nil {
+	if halted(ctx, req) {
 		return cancelledResult(req), ctx.Err()
 	}
 	if overLimit(req) {
-		return blockedResult(req, CodeBoundExceeded), nil
+		return boundResult(req), nil
 	}
 	rep := &report{}
 	rows := buildRows(req, rep)
+	if halted(ctx, req) {
+		return cancelledResult(req), ctx.Err()
+	}
 	markDuplicates(rows, rep)
 	targets := buildTargets(req, rep)
+	if halted(ctx, req) {
+		return cancelledResult(req), ctx.Err()
+	}
 	placeRows(rows, targets, rep)
 	resolveLinks(req, rows, rep)
+	if halted(ctx, req) {
+		return cancelledResult(req), ctx.Err()
+	}
 	resolveOriginals(rows, rep)
 	releaseBrokenPairs(rows, rep)
+	if halted(ctx, req) {
+		return cancelledResult(req), ctx.Err()
+	}
 	global := applyGlobals(req, rep)
 	buckets := compare(rows, targets, rep, global)
+	if halted(ctx, req) {
+		return cancelledResult(req), ctx.Err()
+	}
 	return finish(req, buckets, rep, global), nil
 }
 
+func halted(ctx context.Context, req Request) bool {
+	return req.Cancelled || ctx.Err() != nil
+}
+
 func overLimit(req Request) bool {
-	return len(req.Effects)+len(req.Billing) > req.Limit
+	return len(req.Effects)+len(req.Billing)+len(req.Statements)+len(req.Controls)+len(req.Links) > req.Limit
 }
 
 func cancelledResult(req Request) Result {
@@ -130,17 +151,20 @@ func cancelledResult(req Request) Result {
 	}
 }
 
-func blockedResult(req Request, code string) Result {
+func boundResult(req Request) Result {
 	return Result{
 		Status:   StatusBlocked,
 		ImportAt: req.ImportAt,
 		Buckets:  []Bucket{},
-		Blockers: []Blocker{{Code: code, SourceIDs: []string{}}},
-		Dates:    listDates(req),
+		Blockers: []Blocker{{Code: CodeBoundExceeded, SourceIDs: []string{}}},
+		Dates:    []Dated{},
 	}
 }
 
 func listDates(req Request) []Dated {
+	if overLimit(req) {
+		return []Dated{}
+	}
 	out := make([]Dated, 0)
 	for _, e := range req.Effects {
 		out = append(out, Dated{Stream: StreamTrust, SourceID: e.SourceID, EffectiveOn: e.EffectiveOn, ImportAt: req.ImportAt})
@@ -158,7 +182,8 @@ func buildRows(req Request, rep *report) []*row {
 		item := &row{
 			system: e.SourceSystem, dataset: e.Dataset, sourceID: e.SourceID, kind: e.Kind,
 			currency: e.Currency, account: e.AccountID, client: e.ClientID, matter: e.MatterID,
-			effective: e.EffectiveOn, reverses: e.ReversesSourceID, replay: e.Replay, trust: true,
+			effective: e.EffectiveOn, reversesSystem: e.ReversesSourceSystem, reversesDataset: e.ReversesDataset,
+			reverses: e.ReversesSourceID, replay: e.Replay, trust: true,
 		}
 		prepare(item, e.AmountMinor, true, rep)
 		rows = append(rows, item)
@@ -582,33 +607,101 @@ func sameEconomics(trustItem, bill *row) bool {
 		trustItem.effective == bill.effective
 }
 
+type provKey struct {
+	system  string
+	dataset string
+	id      string
+}
+
+func (item *row) identity() provKey {
+	return provKey{system: item.system, dataset: item.dataset, id: item.sourceID}
+}
+
+func namedProvenance(system, dataset, id string) bool {
+	if blank(system) || blank(dataset) || blank(id) {
+		return false
+	}
+	return !padded(system) && !padded(dataset) && !padded(id)
+}
+
 func resolveOriginals(rows []*row, rep *report) {
-	byID := map[string][]*row{}
+	byKey := map[provKey][]*row{}
 	for _, item := range rows {
-		if item.trust && item.sourceID != "" {
-			byID[item.sourceID] = append(byID[item.sourceID], item)
+		if item.trust && namedProvenance(item.system, item.dataset, item.sourceID) {
+			byKey[item.identity()] = append(byKey[item.identity()], item)
 		}
 	}
-	var needs []*row
+	groups := map[provKey][]*row{}
+	var order []provKey
+	seen := map[provKey]bool{}
 	for _, item := range rows {
-		if !item.trust {
+		if !item.trust || (item.kind != trust.TypeRefund && item.kind != trust.TypeReversal) {
 			continue
 		}
-		if item.kind != trust.TypeRefund && item.kind != trust.TypeReversal {
-			continue
-		}
-		needs = append(needs, item)
-	}
-	sort.Slice(needs, func(i, j int) bool { return needs[i].sourceID < needs[j].sourceID })
-	remaining := map[string]domain.Cents{}
-	for _, item := range needs {
-		original, ok := verifiedOriginal(item, byID)
-		if !ok || original == item {
+		original, ok := verifiedOriginal(item, byKey, rep)
+		if !ok {
 			rep.stage(CodeUnverifiedOriginal, item)
 			continue
 		}
+		key := original.identity()
+		if !seen[key] {
+			seen[key] = true
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], item)
+	}
+	for _, key := range order {
+		original, ok := onlyRow(byKey[key])
+		if !ok {
+			for _, item := range groups[key] {
+				rep.stage(CodeUnverifiedOriginal, item)
+			}
+			continue
+		}
+		settleGroup(original, groups[key], rep)
+	}
+}
+
+// verifiedOriginal accepts one unstaged original in the named source system
+// and dataset. A bare source ID is not a reference. The original's own
+// provenance is never copied from the dependent effect.
+func verifiedOriginal(item *row, byKey map[provKey][]*row, rep *report) (*row, bool) {
+	if !namedProvenance(item.reversesSystem, item.reversesDataset, item.reverses) {
+		return nil, false
+	}
+	key := provKey{system: item.reversesSystem, dataset: item.reversesDataset, id: item.reverses}
+	if key == item.identity() {
+		return nil, false
+	}
+	chosen, ok := onlyRow(byKey[key])
+	if !ok || chosen.replay || chosen.stage || item.stage || !chosen.amountOK || !item.amountOK {
+		return nil, false
+	}
+	if chosen.currency != item.currency || chosen.account != item.account || chosen.client != item.client || chosen.matter != item.matter {
+		return nil, false
+	}
+	if !chronologyOK(chosen.effective, item.effective) {
+		rep.stage(CodeDateMismatch, item)
+		return nil, false
+	}
+	return chosen, true
+}
+
+func chronologyOK(original, dependent string) bool {
+	if !canonicalDate(original) || !canonicalDate(dependent) {
+		return false
+	}
+	return dependent >= original
+}
+
+// settleGroup accepts every shape-valid refund and reversal of one original,
+// or blocks all of them. It does not keep a subset chosen by source ID order.
+func settleGroup(original *row, deps []*row, rep *report) {
+	var refunds []*row
+	var reversals []*row
+	for _, item := range deps {
 		if item.kind == trust.TypeReversal {
-			if original.kind == trust.TypeReversal || !original.amountOK || !item.amountOK {
+			if original.kind == trust.TypeReversal {
 				rep.stage(CodeUnverifiedOriginal, item)
 				continue
 			}
@@ -619,49 +712,66 @@ func resolveOriginals(rows []*row, rep *report) {
 			}
 			if item.amount != opposite {
 				rep.stage(CodeAmountConflict, item)
+				continue
 			}
+			reversals = append(reversals, item)
 			continue
 		}
-		if !original.amountOK || !item.amountOK || !credit(original.amount) || credit(item.amount) {
+		if !credit(original.amount) || credit(item.amount) {
 			rep.stage(CodeUnverifiedOriginal, item)
 			continue
 		}
-		origMag, err := magnitude(original.amount)
+		refunds = append(refunds, item)
+	}
+	reversalCount := rowCount(reversals)
+	refundCount := rowCount(refunds)
+	var none int
+	if reversalCount > oneCount || (reversalCount == oneCount && refundCount != none) {
+		stageAll(rep, CodeAmountConflict, reversals)
+		stageAll(rep, CodeAmountConflict, refunds)
+		return
+	}
+	if reversalCount == oneCount || refundCount == none {
+		return
+	}
+	var total domain.Cents
+	for _, item := range refunds {
+		mag, err := magnitude(item.amount)
 		if err != nil {
-			rep.stage(CodeOverflow, item)
-			continue
+			stageAll(rep, CodeOverflow, refunds)
+			return
 		}
-		refundMag, err := magnitude(item.amount)
+		next, err := total.Add(mag)
 		if err != nil {
-			rep.stage(CodeOverflow, item)
-			continue
+			stageAll(rep, CodeOverflow, refunds)
+			return
 		}
-		left, seen := remaining[original.sourceID]
-		if !seen {
-			left = origMag
-		}
-		next, err := left.Sub(refundMag)
-		var zero domain.Cents
-		if err != nil || next < zero {
-			rep.stage(CodeAmountConflict, item)
-			continue
-		}
-		remaining[original.sourceID] = next
+		total = next
+	}
+	origMag, err := magnitude(original.amount)
+	if err != nil {
+		stageAll(rep, CodeOverflow, refunds)
+		return
+	}
+	left, err := origMag.Sub(total)
+	var zero domain.Cents
+	if err != nil || left < zero {
+		stageAll(rep, CodeAmountConflict, refunds)
 	}
 }
 
-func verifiedOriginal(item *row, byID map[string][]*row) (*row, bool) {
-	if item.reverses == "" || item.reverses == item.sourceID {
-		return nil, false
+func rowCount(rows []*row) int {
+	var n int
+	for range rows {
+		n++
 	}
-	chosen, ok := onlyRow(byID[item.reverses])
-	if !ok || chosen.replay || !chosen.amountOK {
-		return nil, false
+	return n
+}
+
+func stageAll(rep *report, code string, rows []*row) {
+	for _, item := range rows {
+		rep.stage(code, item)
 	}
-	if chosen.currency != item.currency || chosen.account != item.account || chosen.client != item.client || chosen.matter != item.matter {
-		return nil, false
-	}
-	return chosen, true
 }
 
 func releaseBrokenPairs(rows []*row, rep *report) {
