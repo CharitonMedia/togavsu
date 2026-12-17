@@ -19,7 +19,7 @@ const (
 // VerifyCoreRecordStreams checks the manifest header and the structure and ID
 // uniqueness of core JSONL streams. It checksums the same bytes it parses.
 func VerifyCoreRecordStreams(ctx context.Context, input io.ReaderAt, size int64) (ManifestHeader, error) {
-	return verifyManifestHeader(ctx, input, size, make(map[string]int))
+	return verifyManifestHeader(ctx, input, size, &coreInventory{counts: make(map[string]int)})
 }
 
 func checkCoreMember(ctx context.Context, member *zip.File, output io.Writer) (int, error) {
