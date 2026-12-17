@@ -413,9 +413,11 @@ func decodeCapability(raw json.RawMessage, path string) (PortabilityCapability, 
 	if !ok {
 		return PortabilityCapability{}, declarationErr(path+".enabled", "enabled is required")
 	}
-	if err := json.Unmarshal(enabled, &capability.Enabled); err != nil {
+	var enabledValue *bool
+	if err := json.Unmarshal(enabled, &enabledValue); err != nil || enabledValue == nil {
 		return PortabilityCapability{}, declarationErr(path+".enabled", "enabled must be true or false")
 	}
+	capability.Enabled = *enabledValue
 	if raw, ok := fields["scopes"]; ok {
 		if err := json.Unmarshal(raw, &capability.Scopes); err != nil {
 			return PortabilityCapability{}, declarationErr(path+".scopes", "scopes must be an array of strings")

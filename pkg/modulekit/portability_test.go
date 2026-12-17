@@ -82,6 +82,7 @@ func TestParsePortabilityRejectsABadDeclaration(t *testing.T) {
 		{name: "capabilities true", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":true}`, want: "capabilities must be an array"},
 		{name: "capabilities object", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":{}}`, want: "capabilities must be an array"},
 		{name: "capabilities null", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":null}`, want: "capabilities must be an array"},
+		{name: "enabled null", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":null,"scopes":["firm"],"schemas":[{"entity":"matter-clock.targets","schema_version":1}]}]}`, want: "enabled must be true or false"},
 		{name: "schemas true", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":true,"scopes":["firm"],"schemas":true}]}`, want: "schemas must be an array"},
 		{name: "schemas object", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":true,"scopes":["firm"],"schemas":{}}]}`, want: "schemas must be an array"},
 	}
@@ -105,6 +106,7 @@ func TestNonArrayCapabilitiesDoNotNegotiate(t *testing.T) {
 		`{"module_id":"matter-clock","module_version":"1.0.0","capabilities":true}`,
 		`{"module_id":"matter-clock","module_version":"1.0.0","capabilities":{}}`,
 		`{"module_id":"matter-clock","module_version":"1.0.0","capabilities":null}`,
+		`{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":null,"scopes":["firm"],"schemas":[{"entity":"matter-clock.targets","schema_version":1}]}]}`,
 	} {
 		doc, err := modulekit.ParsePortability([]byte(raw))
 		var pe *modulekit.PortabilityError
