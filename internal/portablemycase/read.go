@@ -397,7 +397,7 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 		}
 	}
 	reader := csv.NewReader(buffered)
-	reader.ReuseRecord = false
+	reader.ReuseRecord = true
 	reader.FieldsPerRecord = -1
 	header, err := reader.Read()
 	if errors.Is(err, errDecodedLimit) || errors.Is(err, errMemberTooLarge) {
@@ -558,6 +558,16 @@ func safeMemberName(name string) bool {
 	return utf8.ValidString(name)
 }
 
+func mappedHeaderBudget(known map[string]headerField) int {
+	var spare int
+	for _, field := range known {
+		if field.mode == modeMap {
+			spare++
+		}
+	}
+	return spare
+}
+
 func fieldsFor(kind areaKind) map[string]headerField {
 	switch kind {
 	case kindPeople:
@@ -573,7 +583,11 @@ func fieldsFor(kind areaKind) map[string]headerField {
 
 func planColumns(ctx context.Context, result *Result, spec memberSpec, header []string) ([]plannedColumn, error) {
 	known := fieldsFor(spec.kind)
-	seen := make(map[string]struct{}, len(header))
+	spare := mappedHeaderBudget(known)
+	if len(header) > spare && retained(result)+len(header)-spare > maxRetained {
+		return nil, errRetainedLimit
+	}
+	seen := make(map[string]struct{})
 	repeated := make(map[string]bool)
 	for _, column := range header {
 		if column == "" || !utf8.ValidString(column) {
@@ -585,44 +599,46 @@ func planColumns(ctx context.Context, result *Result, spec memberSpec, header []
 		}
 		seen[column] = struct{}{}
 	}
-	columns := make([]plannedColumn, len(header))
+	columns := make([]plannedColumn, 0)
 	sawID := false
 	for i, column := range header {
-		columns[i].column = i + 1
+		planned := plannedColumn{column: i + 1}
 		if column == "" || !utf8.ValidString(column) {
-			columns[i].reason = kindHeaderBlank
+			planned.reason = kindHeaderBlank
 			if column != "" {
-				columns[i].reason = kindHeaderNotUTF8
+				planned.reason = kindHeaderNotUTF8
 			}
-			if err := addFinding(ctx, result, Finding{Kind: columns[i].reason, Area: spec.area, Column: columns[i].column}); err != nil {
+			if err := addFinding(ctx, result, Finding{Kind: planned.reason, Area: spec.area, Column: planned.column}); err != nil {
 				return nil, err
 			}
+			columns = append(columns, planned)
 			continue
 		}
 		field, ok := known[column]
-		columns[i].field = field
+		planned.field = field
 		switch {
 		case ok && field.mode == modeMap && repeated[column]:
-			columns[i].reason = kindHeaderAmbiguous
+			planned.reason = kindHeaderAmbiguous
 		case repeated[column]:
-			columns[i].reason = kindHeaderRepeated
+			planned.reason = kindHeaderRepeated
 		case ok && field.mode == modeRelationship:
-			columns[i].reason = kindRelationship
+			planned.reason = kindRelationship
 		case ok && field.mode == modeUnresolved:
-			columns[i].reason = kindUnresolvedCol
+			planned.reason = kindUnresolvedCol
 		case ok && field.mode == modeMap:
-			columns[i].mapped = true
+			planned.mapped = true
 			if field.field == fieldSourceID {
 				sawID = true
 			}
 		default:
-			columns[i].reason = kindUnsupportedCol
+			planned.reason = kindUnsupportedCol
 		}
-		if columns[i].reason != "" {
-			if err := addFinding(ctx, result, Finding{Kind: columns[i].reason, Area: spec.area, Column: columns[i].column}); err != nil {
+		if planned.reason != "" {
+			if err := addFinding(ctx, result, Finding{Kind: planned.reason, Area: spec.area, Column: planned.column}); err != nil {
 				return nil, err
 			}
 		}
+		columns = append(columns, planned)
 	}
 	if known != nil && !sawID {
 		if err := addFinding(ctx, result, Finding{Kind: kindIDColumnMissing, Area: spec.area}); err != nil {

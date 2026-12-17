@@ -277,9 +277,12 @@ func TestAggregateBudgetAndCancellation(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	_, err = ReadContactsExport(ctx, &cancelReader{reader: strings.NewReader(readTestdata(t, "people.csv")), cancel: cancel})
+	result, err = ReadContactsExport(ctx, &cancelReader{reader: strings.NewReader(readTestdata(t, "people.csv")), cancel: cancel})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v, want cancellation", err)
+	}
+	if len(result.Contacts) != 0 || len(result.Findings) != 0 || len(result.Unresolved) != 0 {
+		t.Fatal("canceled read returned a partial result")
 	}
 	empty := bytes.NewReader(nil)
 	canceled, cancelBackup := context.WithCancel(context.Background())
