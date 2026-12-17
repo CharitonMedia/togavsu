@@ -566,24 +566,58 @@ func TestStageAllocationCurrencyMatchesInvoice(t *testing.T) {
 	store := NewStore()
 	preview := mustStage(t, store, raw)
 	payment := findRecord(t, preview, "payments", "payment-1")
-	if !preview.ReviewBlocked || payment.Reconciliation == "matched" || payment.Disposition != "held" || !hasFinding(preview, "reconciliation_mismatch", "payments", "payment-1") {
-		t.Fatalf("payment %+v findings %#v", payment, preview.Findings)
+	allocation := findRecord(t, preview, "payment_allocations", "alloc-1")
+	if preview.CommitAllowed || !preview.ReviewBlocked || payment.Reconciliation == "matched" || payment.Disposition != "held" || allocation.Disposition != "held" {
+		t.Fatalf("payment %+v allocation %+v blocked %v", payment, allocation, preview.ReviewBlocked)
 	}
-	if jobProjection(store, "payments", "payment-1") != nil {
+	if !hasFinding(preview, "reconciliation_mismatch", "payments", "payment-1") || !hasFinding(preview, "reconciliation_mismatch", "payment_allocations", "alloc-1") {
+		t.Fatalf("findings %#v", preview.Findings)
+	}
+	assertGenericFinding(t, preview, "USD", "EUR", "10000")
+	if jobProjection(store, "payments", "payment-1") != nil || jobProjection(store, "payment_allocations", "alloc-1") != nil {
 		t.Fatal("cross-currency payment was stored")
 	}
 }
 
+func TestStagePartialCrossCurrencyStaysClosed(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":             jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"invoices":            jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"EUR"}`),
+		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":true}`),
+		"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"6000","currency":"USD"}}`),
+	}}))
+	payment := findRecord(t, preview, "payments", "payment-1")
+	if preview.CommitAllowed || !preview.ReviewBlocked || payment.Disposition != "held" || payment.Reconciliation == "partial" {
+		t.Fatalf("partial payment %+v blocked %v", payment, preview.ReviewBlocked)
+	}
+}
+
 func TestStageHoldReasonIsStable(t *testing.T) {
-	raw := buildArchive(t, archiveOptions{streams: map[string]string{
-		"invoices":      jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-missing"},"number":"1001","issued_on":"2024-03-01","currency":"USD"}`),
-		"invoice_lines": jsonl(`{"id":"line-1","invoice":{"entity":"invoices","id":"invoice-1"},"description":"Fees","amount":{"minor_units":"100","currency":"EUR"}}`),
-	}})
-	for i := 0; i < 25; i++ {
-		preview := mustStage(t, NewStore(), raw)
-		line := findRecord(t, preview, "invoice_lines", "line-1")
-		if line.Disposition != "held" || !hasFinding(preview, "missing_dependency", "invoice_lines", "line-1") || hasFinding(preview, "reconciliation_mismatch", "invoice_lines", "line-1") {
-			t.Fatalf("run %d line %+v findings %#v", i, line, preview.Findings)
+	orders := [][]string{
+		{"matters", "invoices", "invoice_lines", "notes", "payments", "payment_allocations"},
+		{"payment_allocations", "payments", "notes", "invoice_lines", "invoices", "matters"},
+		{"invoice_lines", "notes", "payment_allocations", "matters", "payments", "invoices"},
+		{"notes", "payments", "invoices", "matters", "invoice_lines", "payment_allocations"},
+	}
+	for _, order := range orders {
+		open := map[string]*decoded{}
+		for _, entity := range order {
+			row := transitiveRow(entity)
+			open[recordKey(row.entity, row.sourceID)] = row
+		}
+		held := map[string]*decoded{}
+		if err := settle(open, held); err != nil {
+			t.Fatal(err)
+		}
+		for _, entity := range order {
+			row := held[recordKey(entity, transitiveRow(entity).sourceID)]
+			if row == nil || row.holdCode != "missing_dependency" {
+				t.Fatalf("order %v %s held as %v", order, entity, row)
+			}
+		}
+		if len(open) != 0 {
+			t.Fatalf("order %v left %d records open", order, len(open))
 		}
 	}
 }
@@ -855,6 +889,36 @@ func hasFinding(preview Preview, code, entity, id string) bool {
 		}
 	}
 	return false
+}
+
+func transitiveRow(entity string) *decoded {
+	switch entity {
+	case "matters":
+		return &decoded{entity: entity, sourceID: "matter-1", deps: []depRef{{entity: "contacts", id: "missing"}}}
+	case "invoices":
+		return &decoded{entity: entity, sourceID: "invoice-1", currency: "USD", matterID: "matter-1", deps: []depRef{{entity: "matters", id: "matter-1"}}}
+	case "invoice_lines":
+		return &decoded{entity: entity, sourceID: "line-1", currency: "EUR", invoiceID: "invoice-1", deps: []depRef{{entity: "invoices", id: "invoice-1"}}}
+	case "notes":
+		return &decoded{entity: entity, sourceID: "note-1", deps: []depRef{{entity: "matters", id: "matter-1"}}}
+	case "payments":
+		return &decoded{entity: entity, sourceID: "payment-1", currency: "USD", matterID: "matter-1", deps: []depRef{{entity: "matters", id: "matter-1"}}}
+	case "payment_allocations":
+		return &decoded{entity: entity, sourceID: "alloc-1", currency: "USD", paymentID: "payment-1", invoiceID: "invoice-1", deps: []depRef{{entity: "payments", id: "payment-1"}, {entity: "invoices", id: "invoice-1"}}}
+	default:
+		return &decoded{entity: entity, sourceID: "row-1"}
+	}
+}
+
+func assertGenericFinding(t *testing.T, preview Preview, hidden ...string) {
+	t.Helper()
+	for _, finding := range preview.Findings {
+		for _, text := range hidden {
+			if strings.Contains(finding.Message, text) {
+				t.Fatalf("finding message %q contains %q", finding.Message, text)
+			}
+		}
+	}
 }
 
 func jobCount(store *Store) int {
