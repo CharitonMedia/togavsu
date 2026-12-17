@@ -400,8 +400,8 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 	reader.ReuseRecord = true
 	reader.FieldsPerRecord = -1
 	header, err := reader.Read()
-	if errors.Is(err, errDecodedLimit) || errors.Is(err, errMemberTooLarge) {
-		return err
+	if hard, ok := hardRead(err); ok {
+		return hard
 	}
 	if errors.Is(err, io.EOF) {
 		return addFinding(ctx, result, Finding{Kind: kindNoHeader, Area: spec.area})
@@ -426,17 +426,17 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 		if errors.Is(err, io.EOF) {
 			break
 		}
-		if errors.Is(err, errDecodedLimit) || errors.Is(err, errMemberTooLarge) {
-			return err
+		if hard, ok := hardRead(err); ok {
+			return hard
 		}
 		rowNumber++
 		if rowNumber > maxRows {
 			return fmt.Errorf("%w", errTooManyRows)
 		}
 		if err != nil {
-			kind := kindRowWidth
-			if !errors.Is(err, csv.ErrFieldCount) {
-				kind = kindParseStopped
+			kind := kindParseStopped
+			if errors.Is(err, csv.ErrFieldCount) {
+				kind = kindRowWidth
 			}
 			if err := addFinding(ctx, result, Finding{Kind: kind, Area: spec.area, Row: rowNumber}); err != nil {
 				return err
@@ -470,6 +470,23 @@ func finishIDs(ctx context.Context, result *Result, kind areaKind, contactFrom, 
 	default:
 		return nil
 	}
+}
+
+func hardRead(err error) (error, bool) {
+	if err == nil || errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	var parse *csv.ParseError
+	if errors.As(err, &parse) {
+		return nil, false
+	}
+	if errors.Is(err, errDecodedLimit) || errors.Is(err, errMemberTooLarge) {
+		return err, true
+	}
+	if errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("%w: %w", errUnreadable, err), true
+	}
+	return errUnreadable, true
 }
 
 func addFinding(ctx context.Context, result *Result, finding Finding) error {

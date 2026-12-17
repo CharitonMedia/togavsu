@@ -408,6 +408,44 @@ func TestReadLimitsAndCancellation(t *testing.T) {
 	}
 }
 
+func TestBadZipChecksumReturnsNoRows(t *testing.T) {
+	const body = "MyCase ID,Open Date\nMC-4401,2026-01-02\n"
+	archive := zipWithBadCRC(t, "cases.csv", body)
+	result, err := ReadBackup(context.Background(), archive, int64(archive.Len()))
+	if !errors.Is(err, zip.ErrChecksum) {
+		t.Fatalf("got %v, want checksum error", err)
+	}
+	if len(result.Matters) != 0 || len(result.Findings) != 0 || len(result.Unresolved) != 0 {
+		t.Fatal("checksum failure returned a partial result")
+	}
+	if strings.Contains(err.Error(), "MC-4401") || strings.Contains(err.Error(), "cases.csv") {
+		t.Fatal("checksum error echoed source text")
+	}
+}
+
+func zipWithBadCRC(t *testing.T, name, body string) *bytes.Reader {
+	t.Helper()
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	writer, err := archive.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(writer, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := buffer.Bytes()
+	index := bytes.LastIndex(raw, []byte{0x50, 0x4b, 0x01, 0x02})
+	if index < 0 || index+20 > len(raw) {
+		t.Fatal("central directory header not found")
+	}
+	raw[index+16] ^= 0xff
+	return bytes.NewReader(raw)
+}
+
 func TestBackupOpenFailure(t *testing.T) {
 	reader := bytes.NewReader([]byte("not a zip"))
 	_, err := ReadBackup(context.Background(), reader, reader.Size())
