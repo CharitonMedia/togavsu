@@ -70,12 +70,16 @@ var (
 	maxMemberBytes int64 = 32 << 20
 	maxRows              = 100 * 1000
 	maxMembers           = 1 << 7
+	// maxRetained bounds mapped rows, unresolved cells, and diagnostics
+	// together. A per-member cap does not.
+	maxRetained = 1 << 20
 )
 
 var (
 	errMemberTooLarge = errors.New("mycase export member exceeds size limit")
 	errTooManyRows    = errors.New("mycase export member exceeds row limit")
 	errUnreadable     = errors.New("mycase backup member unreadable")
+	errRetainedLimit  = errors.New("mycase export exceeds retained result limit")
 )
 
 // Finding is one diagnostic. Kind is a reason code. Area is a known area
@@ -88,14 +92,12 @@ type Finding struct {
 	Column int    `json:"column,omitempty"`
 }
 
-// Unresolved is a cell this slice does not map. Value is retained data, not a
-// diagnostic.
+// Unresolved records where a cell was left unmapped. The raw cell is not kept.
 type Unresolved struct {
 	Area   string `json:"area"`
 	Row    int    `json:"row"`
 	Column int    `json:"column"`
 	Reason string `json:"reason"`
-	Value  string `json:"value"`
 }
 
 // Contact is a person row with a unique MyCase ID. Empty strings are source
@@ -268,12 +270,16 @@ func ReadBackup(ctx context.Context, input io.ReaderAt, size int64) (Result, err
 		spec, recognized, csvFile := classifyMember(member.Name)
 		position := index + 1
 		if !recognized {
-			result.Findings = append(result.Findings, Finding{Kind: kindMemberUnknown, Column: position})
+			if err := addFinding(ctx, &result, Finding{Kind: kindMemberUnknown, Column: position}); err != nil {
+				return Result{}, err
+			}
 			continue
 		}
 		present[spec.area] = true
 		if !csvFile {
-			result.Findings = append(result.Findings, Finding{Kind: kindMemberNotCSV, Area: spec.area, Column: position})
+			if err := addFinding(ctx, &result, Finding{Kind: kindMemberNotCSV, Area: spec.area, Column: position}); err != nil {
+				return Result{}, err
+			}
 			continue
 		}
 		body, err := member.Open()
@@ -288,14 +294,20 @@ func ReadBackup(ctx context.Context, input io.ReaderAt, size int64) (Result, err
 		if closeErr != nil {
 			return Result{}, errUnreadable
 		}
-		appendArea(&result, spec, rows, unresolved, findings)
-	}
-	for _, area := range documentedAreas() {
-		if !present[area] {
-			result.Findings = append(result.Findings, Finding{Kind: kindAreaAbsent, Area: area})
+		if err := appendArea(ctx, &result, spec, rows, unresolved, findings); err != nil {
+			return Result{}, err
 		}
 	}
-	result.Findings = append(result.Findings, backupCoverageFindings()...)
+	var trailing []Finding
+	for _, area := range documentedAreas() {
+		if !present[area] {
+			trailing = append(trailing, Finding{Kind: kindAreaAbsent, Area: area})
+		}
+	}
+	trailing = append(trailing, backupCoverageFindings()...)
+	if err := addFindings(ctx, &result, trailing); err != nil {
+		return Result{}, err
+	}
 	sortResult(&result)
 	return result, nil
 }
@@ -341,11 +353,12 @@ func readSingleCSV(ctx context.Context, input io.Reader, spec memberSpec) (Resul
 		return Result{}, err
 	}
 	result := newResult()
-	appendArea(&result, spec, rows, unresolved, findings)
-	result.Findings = append(result.Findings,
-		Finding{Kind: kindScopeUnknown},
-		Finding{Kind: kindWritesNone},
-	)
+	if err := appendArea(ctx, &result, spec, rows, unresolved, findings); err != nil {
+		return Result{}, err
+	}
+	if err := addFindings(ctx, &result, []Finding{{Kind: kindScopeUnknown}, {Kind: kindWritesNone}}); err != nil {
+		return Result{}, err
+	}
 	sortResult(&result)
 	return result, nil
 }
@@ -360,7 +373,14 @@ type areaRows struct {
 	matters   []Matter
 }
 
-func appendArea(result *Result, spec memberSpec, rows areaRows, unresolved []Unresolved, findings []Finding) {
+func appendArea(ctx context.Context, result *Result, spec memberSpec, rows areaRows, unresolved []Unresolved, findings []Finding) error {
+	extra := len(rows.contacts) + len(rows.companies) + len(rows.matters) + len(unresolved) + len(findings)
+	if spec.kind == kindDocument || spec.kind == kindLedger {
+		extra++
+	}
+	if err := reserve(ctx, result, extra); err != nil {
+		return err
+	}
 	result.Contacts = append(result.Contacts, rows.contacts...)
 	result.Companies = append(result.Companies, rows.companies...)
 	result.Matters = append(result.Matters, rows.matters...)
@@ -372,6 +392,33 @@ func appendArea(result *Result, spec memberSpec, rows areaRows, unresolved []Unr
 	if spec.kind == kindLedger {
 		result.Findings = append(result.Findings, Finding{Kind: kindLedgerUnposted, Area: spec.area})
 	}
+	return nil
+}
+
+func addFinding(ctx context.Context, result *Result, finding Finding) error {
+	return addFindings(ctx, result, []Finding{finding})
+}
+
+func addFindings(ctx context.Context, result *Result, findings []Finding) error {
+	if err := reserve(ctx, result, len(findings)); err != nil {
+		return err
+	}
+	result.Findings = append(result.Findings, findings...)
+	return nil
+}
+
+func reserve(ctx context.Context, result *Result, extra int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if retained(result)+extra > maxRetained {
+		return errRetainedLimit
+	}
+	return nil
+}
+
+func retained(result *Result) int {
+	return len(result.Contacts) + len(result.Companies) + len(result.Matters) + len(result.Unresolved) + len(result.Findings)
 }
 
 func backupCoverageFindings() []Finding {
@@ -637,7 +684,7 @@ func holdRecord(area string, row int, columns []plannedColumn, raw []string, fin
 			reason = kindUnsupportedCol
 		}
 		record.unresolved = append(record.unresolved, Unresolved{
-			Area: area, Row: row, Column: column.column, Reason: reason, Value: value,
+			Area: area, Row: row, Column: column.column, Reason: reason,
 		})
 	}
 	if sawContact {

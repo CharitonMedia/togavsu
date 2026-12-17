@@ -20,5 +20,7 @@
 // area, and attorney headers stay unresolved. Repeated mapped headers are
 // ambiguous and are not chosen. Repeated unsupported headers do not block the
 // mapped fields. Diagnostics use area codes, positions, and reason codes.
+// Unverified cells are not copied into the result. Mapped rows, unresolved
+// positions, and diagnostics share one fixed ceiling.
 // Nothing here writes a domain record.
 package portablemycase

@@ -44,14 +44,14 @@ func TestNativeBackupMapsVerifiedContactFields(t *testing.T) {
 	if result.Matters[0].SourceID != "MC-2001" {
 		t.Fatalf("matter %+v", result.Matters[0])
 	}
-	if !hasUnresolved(result, areaContacts, kindRelationship, "Example Workshop") {
-		t.Fatal("person company was mapped or dropped")
+	if !hasUnresolved(result, areaContacts, kindRelationship, 5) {
+		t.Fatal("person company position was dropped")
 	}
-	if !hasUnresolved(result, areaMatters, kindUnresolvedCol, "2026-01-02") || !hasUnresolved(result, areaMatters, kindUnresolvedCol, "Example Area") {
-		t.Fatal("case columns were interpreted or dropped")
+	if !hasUnresolved(result, areaMatters, kindUnresolvedCol, 2) || !hasUnresolved(result, areaMatters, kindUnresolvedCol, 3) {
+		t.Fatal("case column positions were dropped")
 	}
-	if !hasUnresolved(result, areaMatters, kindHeaderRepeated, "North") || !hasUnresolved(result, areaMatters, kindHeaderRepeated, "West") {
-		t.Fatal("repeated attorney columns were interpreted or dropped")
+	if !hasUnresolved(result, areaMatters, kindHeaderRepeated, 4) || !hasUnresolved(result, areaMatters, kindHeaderRepeated, 7) {
+		t.Fatal("repeated attorney positions were dropped")
 	}
 	assertFinding(t, result, kindHeaderRepeated, areaMatters, 0, 4)
 	assertFinding(t, result, kindHeaderRepeated, areaMatters, 0, 5)
@@ -62,11 +62,14 @@ func TestNativeBackupMapsVerifiedContactFields(t *testing.T) {
 	}
 	assertFinding(t, result, kindAreaAbsent, areaAccountActivity, 0, 0)
 	assertFinding(t, result, kindWritesNone, "", 0, 0)
-	findings := mustJSON(t, result.Findings)
-	for _, leaked := range []string{"Lead Attorney", "Originating Attorney", "North", "MC-2001", "credentials", "not-a-secret", "people.csv", "First Name"} {
-		if strings.Contains(findings, leaked) {
-			t.Fatalf("finding leaked %q", leaked)
+	encoded := mustJSON(t, result)
+	for _, leaked := range []string{"Unverified Shop", "2026-01-02", "Example Area", "North", "South", "East", "West", "synthetic.pdf", "deposit", "12.50", "not-a-secret", "credentials", "Lead Attorney", "First Name", "people.csv"} {
+		if strings.Contains(encoded, leaked) {
+			t.Fatalf("result leaked %q", leaked)
 		}
+	}
+	if !strings.Contains(encoded, "MC-1001") || !strings.Contains(encoded, "Example Workshop") {
+		t.Fatal("mapped source text missing")
 	}
 }
 
@@ -89,16 +92,19 @@ func TestPublicVariantAndAmbiguousHeaders(t *testing.T) {
 	if contact.SourceID != "MC-1002" || contact.GivenName != nil || *contact.FamilyName != "Example" {
 		t.Fatalf("ambiguous contact %+v", contact)
 	}
-	if !hasUnresolved(ambiguous, areaContacts, kindHeaderAmbiguous, "Left") || !hasUnresolved(ambiguous, areaContacts, kindHeaderAmbiguous, "Right") {
-		t.Fatal("ambiguous names were chosen or dropped")
+	if !hasUnresolved(ambiguous, areaContacts, kindHeaderAmbiguous, 2) || !hasUnresolved(ambiguous, areaContacts, kindHeaderAmbiguous, 3) {
+		t.Fatal("ambiguous name positions were dropped")
 	}
 	assertFinding(t, ambiguous, kindHeaderAmbiguous, areaContacts, 0, 2)
 	assertFinding(t, ambiguous, kindHeaderAmbiguous, areaContacts, 0, 3)
-	findings := mustJSON(t, ambiguous.Findings)
-	for _, leaked := range []string{"First Name", "Left", "Right", "MC-1002"} {
-		if strings.Contains(findings, leaked) {
-			t.Fatalf("finding leaked %q", leaked)
+	encoded := mustJSON(t, ambiguous)
+	for _, leaked := range []string{"First Name", "Left", "Right"} {
+		if strings.Contains(encoded, leaked) {
+			t.Fatalf("result leaked %q", leaked)
 		}
+	}
+	if !strings.Contains(encoded, "MC-1002") {
+		t.Fatal("mapped source id missing")
 	}
 }
 
@@ -113,9 +119,8 @@ func TestRepeatedAndMissingIDsAreNotReplaced(t *testing.T) {
 	assertFinding(t, result, kindIDRepeated, areaMatters, 1, 0)
 	assertFinding(t, result, kindIDRepeated, areaMatters, 2, 0)
 	assertFinding(t, result, kindIDMissing, areaMatters, 3, 0)
-	findings := mustJSON(t, result.Findings)
-	if strings.Contains(findings, "MC-2002") {
-		t.Fatal("repeated source id was copied into a finding")
+	if strings.Contains(mustJSON(t, result), "MC-2002") {
+		t.Fatal("repeated source id was kept")
 	}
 	blank, err := ReadContactsExport(context.Background(), strings.NewReader("First Name,Last Name\nRowan,Example\n"))
 	if err != nil {
@@ -248,6 +253,57 @@ func TestUnderscoreMemberNameMatchesDocumentedArea(t *testing.T) {
 	}
 }
 
+func TestAggregateBudgetAndCancellation(t *testing.T) {
+	one, err := ReadContactsExport(context.Background(), strings.NewReader(readTestdata(t, "people.csv")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := maxRetained
+	t.Cleanup(func() { maxRetained = previous })
+	maxRetained = retained(&one)
+	archive := zipMembers(t, map[string]string{
+		"people.csv":    readTestdata(t, "people.csv"),
+		"companies.csv": readTestdata(t, "companies.csv"),
+	})
+	result, err := ReadBackup(context.Background(), archive, int64(archive.Len()))
+	if !errors.Is(err, errRetainedLimit) {
+		t.Fatalf("got %v, want retained limit", err)
+	}
+	if len(result.Contacts) != 0 || len(result.Companies) != 0 || len(result.Unresolved) != 0 || len(result.Findings) != 0 {
+		t.Fatal("budget failure returned a partial result")
+	}
+	if strings.Contains(err.Error(), "Unverified Shop") || strings.Contains(err.Error(), "MC-1001") {
+		t.Fatal("budget error echoed source text")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err = ReadContactsExport(ctx, &cancelReader{reader: strings.NewReader(readTestdata(t, "people.csv")), cancel: cancel})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want cancellation", err)
+	}
+	empty := bytes.NewReader(nil)
+	canceled, cancelBackup := context.WithCancel(context.Background())
+	cancelBackup()
+	result, err = ReadBackup(canceled, empty, empty.Size())
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want cancellation", err)
+	}
+	if len(result.Findings) != 0 {
+		t.Fatal("canceled backup returned diagnostics")
+	}
+}
+
+type cancelReader struct {
+	reader io.Reader
+	cancel context.CancelFunc
+}
+
+func (r *cancelReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	r.cancel()
+	return n, err
+}
+
 func TestReadLimitsAndCancellation(t *testing.T) {
 	previousBytes, previousRows := maxMemberBytes, maxRows
 	t.Cleanup(func() {
@@ -351,9 +407,9 @@ func finding(result Result, kind, area string) *Finding {
 	return nil
 }
 
-func hasUnresolved(result Result, area, reason, value string) bool {
+func hasUnresolved(result Result, area, reason string, column int) bool {
 	for _, item := range result.Unresolved {
-		if item.Area == area && item.Reason == reason && item.Value == value {
+		if item.Area == area && item.Reason == reason && item.Column == column {
 			return true
 		}
 	}
