@@ -408,6 +408,99 @@ func TestReadLimitsAndCancellation(t *testing.T) {
 	}
 }
 
+func TestReadErrorAfterRowsReturnsNoRows(t *testing.T) {
+	const text = "MyCase ID\nMC-5501\nMC-5502\n"
+	stop := strings.Index(text, "\n")
+	stop = stop + 1 + strings.Index(text[stop+1:], "\n") + 1
+	result, err := ReadContactsExport(context.Background(), &stopAfter{data: text, stop: stop})
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("got %v, want truncated read", err)
+	}
+	if len(result.Contacts) != 0 || len(result.Findings) != 0 {
+		t.Fatal("truncated read returned a partial result")
+	}
+	if strings.Contains(err.Error(), "MC-5501") {
+		t.Fatal("truncated read echoed a source id")
+	}
+}
+
+type stopAfter struct {
+	data string
+	stop int
+	n    int
+}
+
+func (s *stopAfter) Read(p []byte) (int, error) {
+	if s.n >= s.stop {
+		return 0, io.ErrUnexpectedEOF
+	}
+	n := copy(p, s.data[s.n:s.stop])
+	s.n += n
+	if s.n >= s.stop {
+		return n, io.ErrUnexpectedEOF
+	}
+	return n, nil
+}
+
+func TestSyntaxStopStillChecksZipChecksum(t *testing.T) {
+	const body = "MyCase ID\nMC-6601\n\"broken\n"
+	archive := zipWithBadCRC(t, "cases.csv", body)
+	result, err := ReadBackup(context.Background(), archive, int64(archive.Len()))
+	if !errors.Is(err, zip.ErrChecksum) {
+		t.Fatalf("got %v, want checksum error", err)
+	}
+	if len(result.Matters) != 0 || len(result.Findings) != 0 {
+		t.Fatal("syntax stop hid a checksum failure")
+	}
+}
+
+func TestEarlierMemberDroppedWhenLaterChecksumFails(t *testing.T) {
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	writeZip(t, archive, "people.csv", readTestdata(t, "people.csv"), 0)
+	writeZip(t, archive, "trust activity.csv", "Date\n2026-01-02\n", 0)
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := buffer.Bytes()
+	if !corruptNamedCRC(t, raw, "trust activity.csv") {
+		t.Fatal("later member header not found")
+	}
+	reader := bytes.NewReader(raw)
+	result, err := ReadBackup(context.Background(), reader, reader.Size())
+	if !errors.Is(err, zip.ErrChecksum) {
+		t.Fatalf("got %v, want checksum error", err)
+	}
+	if len(result.Contacts) != 0 || len(result.Findings) != 0 || len(result.Unresolved) != 0 {
+		t.Fatal("later checksum failure kept an earlier member")
+	}
+	if strings.Contains(err.Error(), "Rowan") || strings.Contains(err.Error(), "trust activity.csv") {
+		t.Fatal("checksum error echoed source text")
+	}
+}
+
+func corruptNamedCRC(t *testing.T, raw []byte, name string) bool {
+	t.Helper()
+	sig := []byte{0x50, 0x4b, 0x01, 0x02}
+	for search := 0; search < len(raw); {
+		i := bytes.Index(raw[search:], sig)
+		if i < 0 {
+			return false
+		}
+		i += search
+		if i+46 > len(raw) {
+			return false
+		}
+		nameLen := int(raw[i+28]) | int(raw[i+29])<<8
+		if i+46+nameLen <= len(raw) && string(raw[i+46:i+46+nameLen]) == name {
+			raw[i+16] ^= 0xff
+			return true
+		}
+		search = i + 4
+	}
+	return false
+}
+
 func TestBadZipChecksumReturnsNoRows(t *testing.T) {
 	const body = "MyCase ID,Open Date\nMC-4401,2026-01-02\n"
 	archive := zipWithBadCRC(t, "cases.csv", body)

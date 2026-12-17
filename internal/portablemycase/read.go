@@ -404,9 +404,15 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 		return hard
 	}
 	if errors.Is(err, io.EOF) {
+		if err := verifyMember(buffered); err != nil {
+			return err
+		}
 		return addFinding(ctx, result, Finding{Kind: kindNoHeader, Area: spec.area})
 	}
 	if err != nil {
+		if err := verifyMember(buffered); err != nil {
+			return err
+		}
 		return addFinding(ctx, result, Finding{Kind: kindMalformed, Area: spec.area})
 	}
 	columns, err := planColumns(ctx, result, spec, header)
@@ -442,6 +448,9 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 				return err
 			}
 			if kind == kindParseStopped {
+				if err := verifyMember(buffered); err != nil {
+					return err
+				}
 				break
 			}
 			continue
@@ -476,17 +485,40 @@ func hardRead(err error) (error, bool) {
 	if err == nil || errors.Is(err, io.EOF) {
 		return nil, false
 	}
-	var parse *csv.ParseError
-	if errors.As(err, &parse) {
-		return nil, false
-	}
 	if errors.Is(err, errDecodedLimit) || errors.Is(err, errMemberTooLarge) {
 		return err, true
 	}
 	if errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return fmt.Errorf("%w: %w", errUnreadable, err), true
 	}
+	if csvSyntax(err) {
+		return nil, false
+	}
 	return errUnreadable, true
+}
+
+func csvSyntax(err error) bool {
+	var parse *csv.ParseError
+	if !errors.As(err, &parse) || parse == nil {
+		return false
+	}
+	switch {
+	case errors.Is(parse.Err, csv.ErrFieldCount), errors.Is(parse.Err, csv.ErrBareQuote), errors.Is(parse.Err, csv.ErrQuote):
+		return !errors.Is(parse.Err, zip.ErrChecksum) && !errors.Is(parse.Err, zip.ErrFormat) && !errors.Is(parse.Err, io.ErrUnexpectedEOF)
+	default:
+		return false
+	}
+}
+
+func verifyMember(r io.Reader) error {
+	_, err := io.Copy(io.Discard, r)
+	if err == nil || errors.Is(err, io.EOF) {
+		return nil
+	}
+	if hard, ok := hardRead(err); ok {
+		return hard
+	}
+	return errUnreadable
 }
 
 func addFinding(ctx context.Context, result *Result, finding Finding) error {
