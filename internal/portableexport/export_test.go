@@ -82,7 +82,7 @@ func TestWriteContactsVerifiesStableProjection(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &row); err != nil {
 		t.Fatal(err)
 	}
-	if row.CreatedAt != "2024-05-06T13:08:09Z" || row.SSN != "123-45-6789" || row.Emails[0].ID != "email-a" || row.Emails[0].Primary {
+	if row.CreatedAt != "2024-05-06T13:08:09Z" || row.SSN != "idn-sample-7" || row.Emails[0].ID != "email-a" || row.Emails[0].Primary {
 		t.Fatalf("row: %+v", row)
 	}
 	var withheld bool
@@ -100,7 +100,7 @@ func TestWriteContactsVerifiesStableProjection(t *testing.T) {
 	if !withheld {
 		t.Fatal("missing withheld custom field")
 	}
-	if strings.Contains(files["data/contacts.csv"], "123-45-6789") || !strings.Contains(files["data/contacts.csv"], `"'=Example, Person"`) || !strings.Contains(files["data/contacts.csv"], "ada@example.com") || strings.Contains(files["data/contacts.csv"], "other@example.com") {
+	if strings.Contains(files["data/contacts.csv"], "idn-sample-7") || !strings.Contains(files["data/contacts.csv"], `"'=Example, Person"`) || !strings.Contains(files["data/contacts.csv"], "ada@example.com") || strings.Contains(files["data/contacts.csv"], "other@example.com") {
 		t.Fatalf("csv projection: %s", files["data/contacts.csv"])
 	}
 	if !strings.Contains(files["data/contacts.csv"], "'+16605550100") || strings.Contains(files["data/contacts.csv"], "+16605550199") {
@@ -113,14 +113,10 @@ func TestWriteContactsVerifiesStableProjection(t *testing.T) {
 
 func TestWriteContactsPartialCoverage(t *testing.T) {
 	req := sampleRequest()
-	req.Categories = []string{"contacts", "matters"}
-	req.Gaps = []Gap{{Code: "source_offline", Detail: "history source offline"}}
+	req.Categories = []string{"contacts", "documents", "caller-secret-category"}
+	req.Gaps = []CoverageCode{CoverageSourceOffline}
 	req.Contacts[1].HistoryUnavailable = true
-	req.Contacts[1].Emails = nil
-	req.Contacts[1].Phones = nil
-	req.Contacts[1].Addresses = nil
-	req.Contacts[1].Tags = nil
-	req.Contacts[1].Identifier = Identifier{Plain: "123-45-6789", Unavailable: true}
+	req.Contacts[1].Identifier = Identifier{Plain: "idn-hidden-unavailable", Unavailable: true}
 	var buf bytes.Buffer
 	if err := WriteContacts(context.Background(), &buf, req); err != nil {
 		t.Fatal(err)
@@ -143,8 +139,19 @@ func TestWriteContactsPartialCoverage(t *testing.T) {
 			t.Fatalf("missing %s in %+v", code, manifest.Warnings)
 		}
 	}
-	if strings.Contains(buf.String(), "123-45-6789") || strings.Contains(files["data/contacts.jsonl"], "email-z") {
-		t.Fatal("unavailable history or identifier was published")
+	for _, warning := range manifest.Warnings {
+		if warning.Code == "unsupported_category" && warning.Detail != "documents" && warning.Detail != "other" {
+			t.Fatalf("warning copied caller text: %+v", warning)
+		}
+	}
+	var sawDocuments bool
+	for _, exclusion := range manifest.Exclusions {
+		if exclusion.Source == "documents" {
+			sawDocuments = true
+		}
+	}
+	if sawDocuments || strings.Contains(buf.String(), "caller-secret-category") || strings.Contains(buf.String(), "idn-hidden-unavailable") || strings.Contains(files["data/contacts.jsonl"], "email-z") {
+		t.Fatal("requested documents were excluded, or hidden text was published")
 	}
 	if !strings.Contains(files["data/contacts.jsonl"], `"history":{"reason":"unavailable_source"}`) {
 		t.Fatal("unavailable history was not explicit")
@@ -153,13 +160,13 @@ func TestWriteContactsPartialCoverage(t *testing.T) {
 
 func TestWriteContactsOmitsRedactedIdentifier(t *testing.T) {
 	req := sampleRequest()
-	req.Contacts[1].Identifier = Identifier{Plain: "123-45-6789", Included: false}
+	req.Contacts[1].Identifier = Identifier{Plain: "idn-redacted-sample", Included: false}
 	var buf bytes.Buffer
 	if err := WriteContacts(context.Background(), &buf, req); err != nil {
 		t.Fatal(err)
 	}
 	verifyArchive(t, buf.Bytes())
-	if strings.Contains(buf.String(), "123-45-6789") || strings.Contains(buf.String(), "unavailable_identifier") {
+	if strings.Contains(buf.String(), "idn-redacted-sample") || strings.Contains(buf.String(), "unavailable_identifier") {
 		t.Fatal("redacted identifier changed coverage or leaked")
 	}
 }
@@ -187,16 +194,6 @@ func TestWriteContactsCancellationPublishesNothing(t *testing.T) {
 	var buf bytes.Buffer
 	if err := WriteContacts(ctx, &buf, sampleRequest()); !errors.Is(err, context.Canceled) || buf.Len() != 0 {
 		t.Fatalf("write: %v bytes=%d", err, buf.Len())
-	}
-	blob, err := buildContacts(context.Background(), sampleRequest())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel = context.WithCancel(context.Background())
-	cancel()
-	buf.Reset()
-	if err := publish(ctx, &buf, blob); !errors.Is(err, context.Canceled) || buf.Len() != 0 {
-		t.Fatalf("publish: %v bytes=%d", err, buf.Len())
 	}
 }
 
@@ -228,11 +225,9 @@ func TestWriteContactsRejectsUnpublishableInput(t *testing.T) {
 		{name: "bad kind", edit: func(r *ContactsRequest) { r.Contacts[0].Kind = "firm" }, text: "kind"},
 		{name: "bad date", edit: func(r *ContactsRequest) { r.Contacts[0].DateOfBirth = "May 4" }, text: "date"},
 		{name: "empty export", edit: func(r *ContactsRequest) { r.ExportID = "" }, text: "export_id"},
-		{name: "gap leaks withheld id", edit: func(r *ContactsRequest) {
-			r.Gaps = []Gap{{Code: "note", Detail: "see contact-walled"}}
-		}, text: "withheld"},
+		{name: "unknown gap", edit: func(r *ContactsRequest) { r.Gaps = []CoverageCode{"hidden-gap-token"} }, text: "coverage gap"},
 		{name: "bad phone", edit: func(r *ContactsRequest) { r.Contacts[0].Phones[0].PhoneE164 = "660-555-0100" }, text: "phone"},
-		{name: "history rows", edit: func(r *ContactsRequest) { r.Contacts[0].HistoryUnavailable = true }, text: "history"},
+		{name: "missing source", edit: func(r *ContactsRequest) { r.Source.DatasetID = "" }, text: "source_dataset_id"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -247,6 +242,9 @@ func TestWriteContactsRejectsUnpublishableInput(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.text != "" && !strings.Contains(err.Error(), tc.text) {
+				t.Fatal(err)
+			}
+			if strings.Contains(err.Error(), "hidden-gap-token") {
 				t.Fatal(err)
 			}
 		})
@@ -267,13 +265,13 @@ func TestCommandVerifiesWrittenArchive(t *testing.T) {
 	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("go", "run", "./cmd/verify-portable-integrity", "-archive", path, "-core-inventory")
+	cmd := exec.Command("go", "run", "./cmd/verify-portable-integrity", "-archive", path, "-core-schemas")
 	cmd.Dir = filepath.Join(filepath.Dir(file), "..", "..")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("verifier: %v\n%s", err, out)
 	}
-	if !bytes.Contains(out, []byte("Declared completeness: partial.")) {
+	if !bytes.Contains(out, []byte("Declared completeness: partial.")) || !bytes.Contains(out, []byte("Bundled core schema declarations verified.")) {
 		t.Fatalf("verifier output: %s", out)
 	}
 }
@@ -293,10 +291,10 @@ func sampleRequest() ContactsRequest {
 		},
 		Addresses:  []Address{{ID: "addr-1", Label: "office", Primary: true, Line1: "1 Main", City: "Kirksville", Region: "MO", PostalCode: "63501", Country: "US", EffectiveFrom: "2020-01-01"}},
 		Tags:       []Tag{{ID: "tag-1", Tag: "client"}},
-		Identifier: Identifier{Plain: "123-45-6789", Included: true},
+		Identifier: Identifier{Plain: "idn-sample-7", Included: true},
 		CustomFields: []CustomField{
 			{DefinitionID: "field-other", Key: "other_contact", Label: "Other contact", Type: "contact", Value: "contact-b"},
-			{DefinitionID: "field-hidden", Key: "related_contact", Label: "Related contact", Type: "contact", Value: "contact-walled", Withheld: true},
+			{DefinitionID: "field-hidden", Key: "related_contact", Label: "Related contact", Type: "contact", Withheld: true},
 			{DefinitionID: "field-employer", Key: "employer", Label: "Employer", Type: "text", Value: "Example Firm"},
 		},
 	}
@@ -308,9 +306,79 @@ func sampleRequest() ContactsRequest {
 	}
 	return ContactsRequest{
 		ExportID: "synthetic-contacts", ApplicationVersion: "dev",
+		Source:    SourceIdentity{System: "sample-system", DatasetID: "dataset-sample-1"},
 		CreatedAt: time.Date(2026, 12, 16, 9, 30, 0, 125_000_000, time.FixedZone("CST", -6*3600)),
 		Contacts:  []Contact{other, ada},
 	}
+}
+
+func TestWriteContactsRejectsDocumentsOnlyBeforeContactInput(t *testing.T) {
+	req := sampleRequest()
+	req.Categories = []string{"documents"}
+	req.Contacts[0].ID = "sentinel-hidden-id"
+	req.Contacts[0].FullName = "sentinel-hidden-name"
+	req.Contacts[0].Kind = "not-a-kind"
+	var buf bytes.Buffer
+	err := WriteContacts(context.Background(), &buf, req)
+	if !errors.Is(err, errScope) || buf.Len() != 0 || strings.Contains(err.Error(), "sentinel-hidden") {
+		t.Fatalf("err=%v bytes=%d", err, buf.Len())
+	}
+}
+
+func TestWriteContactsPreservesCallerSourceIdentity(t *testing.T) {
+	first := sampleRequest()
+	second := sampleRequest()
+	second.ExportID = "export-sample-other"
+	second.CreatedAt = first.CreatedAt.Add(time.Hour)
+	var a, b bytes.Buffer
+	if err := WriteContacts(context.Background(), &a, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteContacts(context.Background(), &b, second); err != nil {
+		t.Fatal(err)
+	}
+	left := manifestOf(t, a.Bytes())
+	right := manifestOf(t, b.Bytes())
+	if left.SourceSystem != "sample-system" || left.SourceDatasetID != "dataset-sample-1" {
+		t.Fatalf("source: %+v", left)
+	}
+	if left.SourceSystem != right.SourceSystem || left.SourceDatasetID != right.SourceDatasetID {
+		t.Fatalf("source changed across exports: %+v %+v", left, right)
+	}
+	if left.SourceDatasetID == left.ExportID || right.SourceDatasetID == right.ExportID {
+		t.Fatal("source dataset id was copied from the export id")
+	}
+}
+
+func TestWriteContactsHiddenValuesDoNotChangeBytes(t *testing.T) {
+	left := sampleRequest()
+	right := sampleRequest()
+	left.Contacts[0].HistoryUnavailable = true
+	left.Contacts[0].Emails[0].Email = "history-hidden-left@example.test"
+	right.Contacts[0].HistoryUnavailable = true
+	right.Contacts[0].Emails = nil
+	right.Contacts[0].Phones = nil
+	left.Contacts[1].Identifier = Identifier{Plain: "hidden-plain-alpha", Included: false}
+	right.Contacts[1].Identifier = Identifier{Plain: "enc:v1:hidden-plain-beta", Included: false}
+	left.Contacts[1].CustomFields[1].Value = "link-hidden-alpha"
+	right.Contacts[1].CustomFields[1].Value = "link-hidden-beta"
+	var a, b bytes.Buffer
+	if err := WriteContacts(context.Background(), &a, left); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteContacts(context.Background(), &b, right); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(a.Bytes(), b.Bytes()) {
+		t.Fatal("unauthorized values changed the archive")
+	}
+	text := a.String()
+	for _, hidden := range []string{"history-hidden-left", "hidden-plain-alpha", "hidden-plain-beta", "link-hidden-alpha", "link-hidden-beta", sealPrefix} {
+		if strings.Contains(text, hidden) {
+			t.Fatalf("published %s", hidden)
+		}
+	}
+	verifyArchive(t, a.Bytes())
 }
 
 func verifyArchive(t *testing.T, blob []byte) portabledata.ManifestHeader {
@@ -328,11 +396,25 @@ func verifyArchive(t *testing.T, blob []byte) portabledata.ManifestHeader {
 		t.Fatal(err)
 	}
 	reader = bytes.NewReader(blob)
-	header, err := portabledata.VerifyCoreInventory(context.Background(), reader, reader.Size())
+	if _, err := portabledata.VerifyCoreInventory(context.Background(), reader, reader.Size()); err != nil {
+		t.Fatal(err)
+	}
+	reader = bytes.NewReader(blob)
+	header, err := portabledata.VerifyCoreSchemas(context.Background(), reader, reader.Size())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return header
+}
+
+func manifestOf(t *testing.T, blob []byte) manifestDoc {
+	t.Helper()
+	files := unzip(t, blob)
+	var manifest manifestDoc
+	if err := json.Unmarshal([]byte(files["manifest.json"]), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	return manifest
 }
 
 func unzip(t *testing.T, blob []byte) map[string]string {

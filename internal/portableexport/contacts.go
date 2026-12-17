@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,42 +14,48 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-func normalizeContacts(ctx context.Context, contacts []Contact) ([]Contact, error) {
-	out := make([]Contact, 0, len(contacts))
-	for _, contact := range contacts {
+func contactOrder(ctx context.Context, contacts []Contact) ([]int, error) {
+	if len(contacts) > maxStreamIDs {
+		return nil, errors.New("portableexport: record stream exceeds id limit")
+	}
+	order := make([]int, len(contacts))
+	seen := make(map[string]struct{}, len(contacts))
+	var idBytes int
+	for i := range contacts {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		next, err := normalizeContact(contact)
-		if err != nil {
+		if err := validateContact(contacts[i]); err != nil {
 			return nil, err
 		}
-		out = append(out, next)
-	}
-	slices.SortFunc(out, func(a, b Contact) int { return strings.Compare(a.ID, b.ID) })
-	for i := 1; i < len(out); i++ {
-		if out[i].ID == out[i-1].ID {
+		idBytes += len(contacts[i].ID)
+		if idBytes > maxStreamIDBytes {
+			return nil, errors.New("portableexport: record stream exceeds id limit")
+		}
+		if _, ok := seen[contacts[i].ID]; ok {
 			return nil, errDuplicate
 		}
+		seen[contacts[i].ID] = struct{}{}
+		order[i] = i
 	}
-	return out, nil
+	slices.SortFunc(order, func(a, b int) int { return strings.Compare(contacts[a].ID, contacts[b].ID) })
+	return order, nil
 }
 
-func normalizeContact(contact Contact) (Contact, error) {
+func validateContact(contact Contact) error {
 	if err := validID(contact.ID); err != nil {
-		return Contact{}, err
+		return err
 	}
 	if contact.Kind != "person" && contact.Kind != "organization" {
-		return Contact{}, fmt.Errorf("portableexport: kind %q", contact.Kind)
+		return errors.New("portableexport: kind must be person or organization")
 	}
 	if contact.Identifier.Included && contact.Identifier.Unavailable {
-		return Contact{}, errors.New("portableexport: identifier cannot be both included and unavailable")
+		return errors.New("portableexport: identifier cannot be both included and unavailable")
 	}
-	if err := rejectSealed(contact.Identifier.Plain); err != nil {
-		return Contact{}, err
-	}
-	if contact.HistoryUnavailable && (len(contact.Emails) > 0 || len(contact.Phones) > 0 || len(contact.Addresses) > 0 || len(contact.Tags) > 0) {
-		return Contact{}, errors.New("portableexport: unavailable history still contains rows")
+	if contact.Identifier.Included {
+		if err := rejectSealed(contact.Identifier.Plain); err != nil {
+			return err
+		}
 	}
 	for _, value := range []string{
 		contact.FullName, contact.GivenName, contact.MiddleName, contact.FamilyName, contact.PreferredName,
@@ -56,58 +63,44 @@ func normalizeContact(contact Contact) (Contact, error) {
 		contact.Source, contact.CreatedModuleID, contact.CreatedWorkflowID,
 	} {
 		if err := plainText(value); err != nil {
-			return Contact{}, err
+			return err
 		}
 	}
 	for _, value := range []string{contact.DateOfBirth, contact.DateOfDeath, contact.FormationDate} {
 		if err := dateOrEmpty(value); err != nil {
-			return Contact{}, err
+			return err
 		}
 	}
-	created, err := utcTimestamp(contact.CreatedAt)
-	if err != nil {
-		return Contact{}, fmt.Errorf("portableexport: contact created_at: %w", err)
+	if _, err := utcTimestamp(contact.CreatedAt); err != nil {
+		return fmt.Errorf("portableexport: contact created_at: %w", err)
 	}
-	updated, err := utcTimestamp(contact.UpdatedAt)
-	if err != nil {
-		return Contact{}, fmt.Errorf("portableexport: contact updated_at: %w", err)
+	if _, err := utcTimestamp(contact.UpdatedAt); err != nil {
+		return fmt.Errorf("portableexport: contact updated_at: %w", err)
 	}
 	if err := validID(contact.CreatedBy); err != nil {
-		return Contact{}, err
+		return err
 	}
-	contact.CreatedAt, err = time.Parse(time.RFC3339Nano, created)
-	if err != nil {
-		return Contact{}, err
-	}
-	contact.UpdatedAt, err = time.Parse(time.RFC3339Nano, updated)
-	if err != nil {
-		return Contact{}, err
-	}
-	contact.Emails = slices.Clone(contact.Emails)
-	contact.Phones = slices.Clone(contact.Phones)
-	contact.Addresses = slices.Clone(contact.Addresses)
-	contact.Tags = slices.Clone(contact.Tags)
-	contact.CustomFields = slices.Clone(contact.CustomFields)
-	if err := normalizeEmails(contact.Emails); err != nil {
-		return Contact{}, err
-	}
-	if err := normalizePhones(contact.Phones); err != nil {
-		return Contact{}, err
-	}
-	if err := normalizeAddresses(contact.Addresses); err != nil {
-		return Contact{}, err
-	}
-	if err := normalizeTags(contact.Tags); err != nil {
-		return Contact{}, err
+	if !contact.HistoryUnavailable {
+		if err := normalizeEmails(contact.Emails); err != nil {
+			return err
+		}
+		if err := normalizePhones(contact.Phones); err != nil {
+			return err
+		}
+		if err := normalizeAddresses(contact.Addresses); err != nil {
+			return err
+		}
+		if err := normalizeTags(contact.Tags); err != nil {
+			return err
+		}
 	}
 	if err := normalizeFields(contact.CustomFields); err != nil {
-		return Contact{}, err
+		return err
 	}
-	return contact, nil
+	return nil
 }
 
 func normalizeEmails(emails []Email) error {
-	slices.SortFunc(emails, func(a, b Email) int { return strings.Compare(a.ID, b.ID) })
 	seen := map[string]struct{}{}
 	for i := range emails {
 		if err := validID(emails[i].ID); err != nil {
@@ -137,7 +130,6 @@ func normalizeEmails(emails []Email) error {
 }
 
 func normalizePhones(phones []Phone) error {
-	slices.SortFunc(phones, func(a, b Phone) int { return strings.Compare(a.ID, b.ID) })
 	seen := map[string]struct{}{}
 	for i := range phones {
 		if err := validID(phones[i].ID); err != nil {
@@ -150,11 +142,9 @@ func normalizePhones(phones []Phone) error {
 		if err := plainText(phones[i].Label); err != nil {
 			return err
 		}
-		canonical, err := domain.ParseE164(phones[i].PhoneE164)
-		if err != nil {
+		if _, err := domain.ParseE164(phones[i].PhoneE164); err != nil {
 			return errors.New("portableexport: invalid phone")
 		}
-		phones[i].PhoneE164 = canonical
 		if err := dateOrEmpty(phones[i].EffectiveFrom); err != nil {
 			return err
 		}
@@ -166,7 +156,6 @@ func normalizePhones(phones []Phone) error {
 }
 
 func normalizeAddresses(addresses []Address) error {
-	slices.SortFunc(addresses, func(a, b Address) int { return strings.Compare(a.ID, b.ID) })
 	seen := map[string]struct{}{}
 	for i := range addresses {
 		if err := validID(addresses[i].ID); err != nil {
@@ -192,7 +181,6 @@ func normalizeAddresses(addresses []Address) error {
 }
 
 func normalizeTags(tags []Tag) error {
-	slices.SortFunc(tags, func(a, b Tag) int { return strings.Compare(a.ID, b.ID) })
 	seen := map[string]struct{}{}
 	for _, tag := range tags {
 		if err := validID(tag.ID); err != nil {
@@ -210,7 +198,6 @@ func normalizeTags(tags []Tag) error {
 }
 
 func normalizeFields(fields []CustomField) error {
-	slices.SortFunc(fields, func(a, b CustomField) int { return strings.Compare(a.DefinitionID, b.DefinitionID) })
 	seen := map[string]struct{}{}
 	for _, field := range fields {
 		if err := validID(field.DefinitionID); err != nil {
@@ -232,8 +219,10 @@ func normalizeFields(fields []CustomField) error {
 		if err := requiredToken("custom field type", field.Type); err != nil {
 			return err
 		}
-		if err := plainText(field.Value); err != nil {
-			return err
+		if !field.Withheld {
+			if err := plainText(field.Value); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -245,17 +234,33 @@ var secretKeys = map[string]struct{}{
 	"core_field_key": {}, "core_setup_code": {},
 }
 
-func encodeContacts(contacts []Contact) ([]byte, error) {
-	var buf []byte
-	for _, contact := range contacts {
-		line, err := encodeContact(contact)
-		if err != nil {
-			return nil, err
+func writeJSONL(ctx context.Context, w io.Writer, contacts []Contact, order []int) error {
+	for _, index := range order {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		buf = append(buf, line...)
-		buf = append(buf, '\n')
+		line, err := encodeContact(contacts[index])
+		if err != nil {
+			return err
+		}
+		if len(line) > maxRecordLine {
+			return errors.New("portableexport: record exceeds size limit")
+		}
+		line = append(line, '\n')
+		if err := writeAll(w, line); err != nil {
+			return err
+		}
 	}
-	return buf, nil
+	return nil
+}
+
+func idOrder(n int, id func(int) string) []int {
+	idx := make([]int, n)
+	for i := range idx {
+		idx[i] = i
+	}
+	slices.SortFunc(idx, func(a, b int) int { return strings.Compare(id(a), id(b)) })
+	return idx
 }
 
 func encodeContact(contact Contact) ([]byte, error) {
@@ -339,25 +344,31 @@ type tagRecord struct {
 }
 
 func encodeEmails(emails []Email) []emailRecord {
-	out := make([]emailRecord, len(emails))
-	for i, email := range emails {
-		out[i] = emailRecord{ID: email.ID, Label: email.Label, Primary: email.Primary, Email: email.Email, EffectiveFrom: email.EffectiveFrom, EffectiveTo: email.EffectiveTo}
+	order := idOrder(len(emails), func(i int) string { return emails[i].ID })
+	out := make([]emailRecord, len(order))
+	for n, i := range order {
+		email := emails[i]
+		out[n] = emailRecord{ID: email.ID, Label: email.Label, Primary: email.Primary, Email: email.Email, EffectiveFrom: email.EffectiveFrom, EffectiveTo: email.EffectiveTo}
 	}
 	return out
 }
 
 func encodePhones(phones []Phone) []phoneRecord {
-	out := make([]phoneRecord, len(phones))
-	for i, phone := range phones {
-		out[i] = phoneRecord{ID: phone.ID, Label: phone.Label, Primary: phone.Primary, PhoneE164: phone.PhoneE164, EffectiveFrom: phone.EffectiveFrom, EffectiveTo: phone.EffectiveTo}
+	order := idOrder(len(phones), func(i int) string { return phones[i].ID })
+	out := make([]phoneRecord, len(order))
+	for n, i := range order {
+		phone := phones[i]
+		out[n] = phoneRecord{ID: phone.ID, Label: phone.Label, Primary: phone.Primary, PhoneE164: phone.PhoneE164, EffectiveFrom: phone.EffectiveFrom, EffectiveTo: phone.EffectiveTo}
 	}
 	return out
 }
 
 func encodeAddresses(addresses []Address) []addressRecord {
-	out := make([]addressRecord, len(addresses))
-	for i, address := range addresses {
-		out[i] = addressRecord{
+	order := idOrder(len(addresses), func(i int) string { return addresses[i].ID })
+	out := make([]addressRecord, len(order))
+	for n, i := range order {
+		address := addresses[i]
+		out[n] = addressRecord{
 			ID: address.ID, Label: address.Label, Primary: address.Primary, Line1: address.Line1, Line2: address.Line2,
 			City: address.City, Region: address.Region, PostalCode: address.PostalCode, Country: address.Country,
 			EffectiveFrom: address.EffectiveFrom, EffectiveTo: address.EffectiveTo,
@@ -367,9 +378,10 @@ func encodeAddresses(addresses []Address) []addressRecord {
 }
 
 func encodeTags(tags []Tag) []tagRecord {
-	out := make([]tagRecord, len(tags))
-	for i, tag := range tags {
-		out[i] = tagRecord{ID: tag.ID, Tag: tag.Tag}
+	order := idOrder(len(tags), func(i int) string { return tags[i].ID })
+	out := make([]tagRecord, len(order))
+	for n, i := range order {
+		out[n] = tagRecord{ID: tags[i].ID, Tag: tags[i].Tag}
 	}
 	return out
 }
@@ -395,33 +407,39 @@ type withheldR struct {
 }
 
 func encodeFields(fields []CustomField) ([]byte, error) {
-	out := make([]any, len(fields))
-	for i, field := range fields {
+	order := idOrder(len(fields), func(i int) string { return fields[i].DefinitionID })
+	out := make([]any, len(order))
+	for n, i := range order {
+		field := fields[i]
 		if field.Withheld {
-			out[i] = withheldField{
+			out[n] = withheldField{
 				DefinitionID: field.DefinitionID, Key: field.Key, Label: field.Label, Type: field.Type,
 				Withheld: withheldR{Reason: "outside_authorized_scope"},
 			}
 			continue
 		}
-		out[i] = shownField{DefinitionID: field.DefinitionID, Key: field.Key, Label: field.Label, Type: field.Type, Value: field.Value}
+		out[n] = shownField{DefinitionID: field.DefinitionID, Key: field.Key, Label: field.Label, Type: field.Type, Value: field.Value}
 	}
 	return marshalJSON(out)
 }
 
-func encodeCSV(contacts []Contact) ([]byte, error) {
+func writeCSV(ctx context.Context, w io.Writer, contacts []Contact, order []int) error {
 	columns, err := customColumns(contacts)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	header := []string{"id", "kind", "full_name", "given_name", "middle_name", "family_name", "preferred_name", "primary_email", "primary_phone", "archived"}
 	for _, column := range columns {
 		header = append(header, column.label+" ["+column.id+"]")
 	}
-	var csv strings.Builder
-	csv.WriteString(csvJoin(header))
-	csv.WriteString("\r\n")
-	for _, contact := range contacts {
+	if err := writeAll(w, []byte(csvJoin(header)+"\r\n")); err != nil {
+		return err
+	}
+	for _, index := range order {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		contact := contacts[index]
 		row := []string{
 			contact.ID, contact.Kind, contact.FullName, contact.GivenName, contact.MiddleName, contact.FamilyName,
 			contact.PreferredName, primaryEmail(contact), primaryPhone(contact), strconv.FormatBool(contact.Archived),
@@ -429,10 +447,11 @@ func encodeCSV(contacts []Contact) ([]byte, error) {
 		for _, column := range columns {
 			row = append(row, fieldCell(contact, column.id))
 		}
-		csv.WriteString(csvJoin(row))
-		csv.WriteString("\r\n")
+		if err := writeAll(w, []byte(csvJoin(row)+"\r\n")); err != nil {
+			return err
+		}
 	}
-	return []byte(csv.String()), nil
+	return nil
 }
 
 type fieldColumn struct{ id, label string }
@@ -556,15 +575,15 @@ func dateOrEmpty(value string) error {
 		return nil
 	}
 	if _, err := time.Parse(time.DateOnly, value); err != nil {
-		return fmt.Errorf("portableexport: date %q", value)
+		return errors.New("portableexport: invalid date")
 	}
 	return nil
 }
 
 type jsonObject struct {
-	buf bytes.Buffer
-	n   int
-	err error
+	buf   bytes.Buffer
+	comma bool
+	err   error
 }
 
 // The object builder stores raw JSON. Keys are ASCII field names.
@@ -581,10 +600,10 @@ func (o *jsonObject) val(key string, value any) {
 }
 
 func (o *jsonObject) raw(key string, raw []byte) {
-	if o.n > 0 {
+	if o.comma {
 		o.buf.WriteByte(',')
 	}
-	o.n++
+	o.comma = true
 	o.buf.WriteString(strconv.Quote(key))
 	o.buf.WriteByte(':')
 	o.buf.Write(raw)

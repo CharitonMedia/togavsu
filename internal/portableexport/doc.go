@@ -21,9 +21,12 @@
 // projection already holds readable plaintext. Staff redaction hides whether
 // an identifier exists, so that case stays Included false and does not add a
 // warning. A sensitive reader whose plaintext cannot be recovered sets
-// Identifier.Unavailable. Record the export audit from the service after
-// WriteContacts returns nil. Publish by writing to a temporary file and
-// renaming it only after success.
+// Identifier.Unavailable. Pass SourceIdentity from the firm's authorized
+// dataset record; do not invent it in this package. Record the export audit
+// from the service after WriteContacts returns nil. Give WriteContacts the
+// caller's unpublished encrypted sink. Discard that sink when WriteContacts
+// returns an error. Do not write a temporary ZIP or send archive bytes on an
+// HTTP response from this package.
 //
 // AC-003, AC-006, AC-036, AC-038 and AC-039 constrain this slice. The writer
 // publishes only the projection it is given, writes no trust ledger, module

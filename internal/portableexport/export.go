@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,15 +16,21 @@ import (
 )
 
 const (
-	formatID      = "togavsu-portable-data"
-	formatVersion = 1
-	contactEntity = "contacts"
-	schemaPath    = "schemas/contacts.schema.json"
-	dataPath      = "data/contacts.jsonl"
-	csvPath       = "data/contacts.csv"
-	manifestName  = "manifest.json"
-	readmeName    = "README.txt"
-	checksumName  = "checksums.sha256"
+	formatID         = "togavsu-portable-data"
+	formatVersion    = 1 << 0
+	contactEntity    = "contacts"
+	schemaPath       = "schemas/contacts.schema.json"
+	dataPath         = "data/contacts.jsonl"
+	csvPath          = "data/contacts.csv"
+	manifestName     = "manifest.json"
+	readmeName       = "README.txt"
+	checksumName     = "checksums.sha256"
+	maxRecordLine    = 1 << 20
+	maxManifestBytes = 1 << 20
+	maxStreamIDs     = 256 << 10
+	maxStreamIDBytes = 16 << 20
+	// archiveMode is rw-r--r--, the regular-file mode the verifier accepts.
+	archiveMode = 1<<8 | 1<<7 | 1<<5 | 1<<2
 	// sealPrefix is the contact sealer's marker. This package never opens it.
 	sealPrefix = "enc:v1:"
 )
@@ -32,25 +39,37 @@ var (
 	errSealed    = errors.New("portableexport: sealed value")
 	errDuplicate = errors.New("portableexport: duplicate id")
 	errSecret    = errors.New("portableexport: secret field")
+	errScope     = errors.New("portableexport: contacts category is not requested")
+	errShort     = errors.New("portableexport: short write")
+	errGap       = errors.New("portableexport: unknown coverage gap")
 )
 
 // ContactsRequest is the authorized contacts projection to archive.
 // Categories names the caller's requested categories. An empty list means
-// contacts only. Any other category stays out of the ZIP and is warned.
+// contacts only. A request that does not include contacts is refused before
+// any contact value is read.
 type ContactsRequest struct {
 	ExportID           string
 	ApplicationVersion string
 	CreatedAt          time.Time
+	Source             SourceIdentity
 	Categories         []string
-	Gaps               []Gap
+	Gaps               []CoverageCode
 	Contacts           []Contact
 }
 
-// Gap is a caller-declared coverage gap. Detail must not carry record ids or secrets.
-type Gap struct {
-	Code   string
-	Detail string
+// SourceIdentity is the authorized source of the dataset. The writer copies
+// these fields and does not derive them from the export id, a name, or a row.
+type SourceIdentity struct {
+	System    string
+	DatasetID string
 }
+
+// CoverageCode selects an approved coverage gap. Manifest text for each code is fixed.
+type CoverageCode string
+
+// CoverageSourceOffline reports that a requested contact source could not be read.
+const CoverageSourceOffline CoverageCode = "source_offline"
 
 // Contact is one authorized person or organization, without ciphertext.
 type Contact struct {
@@ -135,8 +154,8 @@ type Tag struct {
 	Tag string
 }
 
-// CustomField is one authorized custom value. Withheld writes a reason and
-// drops Value, including when Value still holds a hidden contact id.
+// CustomField is one authorized custom value. Withheld writes a fixed reason
+// and ignores Value, so a hidden link does not change the archive or its success.
 type CustomField struct {
 	DefinitionID string
 	Key          string
@@ -146,260 +165,293 @@ type CustomField struct {
 	Withheld     bool
 }
 
-// WriteContacts writes one contacts archive. On error, discard any bytes
-// already written to dst; a failed write is not a published archive.
-//
-// ponytail: ceiling: the ZIP is assembled in memory and published in one write. Upgrade path: stream members to an encrypted temp file and publish by rename. trigger: a contacts export exceeds the memory available to the core process, or this writer gains document bytes.
+// WriteContacts streams one contacts archive into dst. dst is the caller's
+// unpublished encrypted sink. This function does not store the ZIP and does
+// not publish it to a response. A returned error means the sink must be
+// discarded; bytes already written are not an archive. Record lines and the
+// manifest stop at the offline verifier's published bounds, 1 MiB each, with
+// at most 262,144 record ids and 16 MiB of id text in the contacts stream.
 func WriteContacts(ctx context.Context, dst io.Writer, req ContactsRequest) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if dst == nil {
 		return errors.New("portableexport: destination required")
 	}
-	blob, err := buildContacts(ctx, req)
-	if err != nil {
-		return err
-	}
-	return publish(ctx, dst, blob)
-}
-
-func publish(ctx context.Context, dst io.Writer, blob []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	n, err := dst.Write(blob)
-	if err != nil {
-		return fmt.Errorf("publish archive: %w", err)
-	}
-	if n != len(blob) {
-		return errors.New("publish archive: short write")
-	}
-	return nil
-}
-
-func buildContacts(ctx context.Context, req ContactsRequest) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	prepared, err := prepare(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	members := []member{
-		{readmeName, []byte(readmeText)},
-		{csvPath, prepared.csv},
-		{dataPath, prepared.jsonl},
-		{manifestName, prepared.manifest},
-		{schemaPath, []byte(contactSchema)},
-	}
-	slices.SortFunc(members, func(a, b member) int { return strings.Compare(a.name, b.name) })
-	var sums strings.Builder
-	for _, member := range members {
-		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(member.body), member.name)
-	}
-	members = append(members, member{checksumName, []byte(sums.String())})
-	return zipMembers(prepared.created, members)
-}
-
-type member struct {
-	name string
-	body []byte
-}
-
-func zipMembers(modified time.Time, members []member) ([]byte, error) {
-	var buf bytes.Buffer
-	archive := zip.NewWriter(&buf)
-	for _, member := range members {
-		header := &zip.FileHeader{Name: member.name, Method: zip.Store, Modified: modified}
-		header.SetMode(0o644)
-		writer, err := archive.CreateHeader(header)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := writer.Write(member.body); err != nil {
-			return nil, err
-		}
-	}
-	if err := archive.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-type preparedArchive struct {
-	created  time.Time
-	manifest []byte
-	jsonl    []byte
-	csv      []byte
-}
-
-func prepare(ctx context.Context, req ContactsRequest) (preparedArchive, error) {
 	created, err := utcTimestamp(req.CreatedAt)
 	if err != nil {
-		return preparedArchive{}, fmt.Errorf("portableexport: created_at: %w", err)
-	}
-	if err := requiredToken("export_id", req.ExportID); err != nil {
-		return preparedArchive{}, err
-	}
-	if err := requiredToken("application_version", req.ApplicationVersion); err != nil {
-		return preparedArchive{}, err
-	}
-	contacts, err := normalizeContacts(ctx, req.Contacts)
-	if err != nil {
-		return preparedArchive{}, err
-	}
-	categories, extra, err := classifyCategories(req.Categories)
-	if err != nil {
-		return preparedArchive{}, err
-	}
-	forbidden := forbiddenText(contacts)
-	for _, category := range categories {
-		if containsAny(category, forbidden) {
-			return preparedArchive{}, errors.New("portableexport: category contains a withheld value")
-		}
-	}
-	warnings := baselineWarnings(extra)
-	if slices.ContainsFunc(contacts, func(c Contact) bool { return c.HistoryUnavailable }) {
-		warnings = append(warnings, reason{Code: "unavailable_contact_history", Detail: "contact history could not be read"})
-	}
-	if slices.ContainsFunc(contacts, func(c Contact) bool { return c.Identifier.Unavailable }) {
-		warnings = append(warnings, reason{Code: "unavailable_identifier", Detail: "authorized identifier could not be represented"})
-	}
-	for _, gap := range req.Gaps {
-		if !validCode(gap.Code) || gap.Detail == "" || strings.ContainsAny(gap.Detail, "\r\n\x00") {
-			return preparedArchive{}, errors.New("portableexport: invalid coverage gap")
-		}
-		if err := rejectSealed(gap.Detail); err != nil {
-			return preparedArchive{}, err
-		}
-		if containsAny(gap.Detail, forbidden) {
-			return preparedArchive{}, errors.New("portableexport: coverage gap contains a withheld value")
-		}
-		warnings = append(warnings, reason{Code: gap.Code, Detail: gap.Detail})
-	}
-	slices.SortFunc(warnings, func(a, b reason) int {
-		if n := strings.Compare(a.Code, b.Code); n != 0 {
-			return n
-		}
-		return strings.Compare(a.Detail, b.Detail)
-	})
-	jsonl, err := encodeContacts(contacts)
-	if err != nil {
-		return preparedArchive{}, err
-	}
-	table, err := encodeCSV(contacts)
-	if err != nil {
-		return preparedArchive{}, err
-	}
-	manifest, err := marshalJSON(manifestDoc{
-		Format: formatID, FormatVersion: formatVersion, ExportID: req.ExportID,
-		ApplicationVersion: req.ApplicationVersion, CreatedAt: created, Completeness: "partial",
-		Scope:    scopeDoc{Categories: categories},
-		Entities: []entityDoc{{Name: contactEntity, Count: len(contacts), Schema: schemaPath, SchemaVersion: formatVersion}},
-		Exclusions: []reason{
-			{Source: "documents", Reason: "not_requested"},
-			{Source: "modules", Reason: "not_requested"},
-			{Source: "other_core_entities", Reason: "contacts_writer"},
-		},
-		Warnings: warnings,
-		Modules:  []struct{}{},
-	})
-	if err != nil {
-		return preparedArchive{}, err
+		return fmt.Errorf("portableexport: created_at: %w", err)
 	}
 	when, err := time.Parse(time.RFC3339Nano, created)
 	if err != nil {
-		return preparedArchive{}, err
+		return err
 	}
-	return preparedArchive{created: when, manifest: manifest, jsonl: jsonl, csv: table}, nil
+	if err := requiredToken("export_id", req.ExportID); err != nil {
+		return err
+	}
+	if err := requiredToken("application_version", req.ApplicationVersion); err != nil {
+		return err
+	}
+	if err := requiredToken("source_system", req.Source.System); err != nil {
+		return err
+	}
+	if err := requiredToken("source_dataset_id", req.Source.DatasetID); err != nil {
+		return err
+	}
+	scope, err := classifyScope(req.Categories)
+	if err != nil {
+		return err
+	}
+	if !scope.contacts {
+		return errScope
+	}
+	order, err := contactOrder(ctx, req.Contacts)
+	if err != nil {
+		return err
+	}
+	warnings, err := coverageWarnings(scope, req.Contacts, req.Gaps)
+	if err != nil {
+		return err
+	}
+	manifest, err := manifestBytes(req, created, len(order), scope, warnings)
+	if err != nil {
+		return err
+	}
+	if len(manifest) > maxManifestBytes {
+		return errors.New("portableexport: manifest exceeds size limit")
+	}
+	return streamArchive(ctx, fullWriter{dst}, when, req, order, manifest)
 }
 
-func classifyCategories(categories []string) (requested, extra []string, err error) {
+type requestScope struct {
+	contacts  bool
+	documents bool
+	modules   bool
+	other     bool
+}
+
+func classifyScope(categories []string) (requestScope, error) {
 	if len(categories) == 0 {
-		return []string{contactEntity}, nil, nil
+		return requestScope{contacts: true}, nil
 	}
+	var scope requestScope
 	seen := map[string]struct{}{}
 	for _, category := range categories {
 		if category == "" || category != strings.TrimSpace(category) || strings.ContainsAny(category, "\r\n\x00/") {
-			return nil, nil, errors.New("portableexport: invalid category")
+			return requestScope{}, errors.New("portableexport: invalid category")
 		}
 		if err := rejectSealed(category); err != nil {
-			return nil, nil, err
+			return requestScope{}, err
 		}
 		if _, ok := seen[category]; ok {
 			continue
 		}
 		seen[category] = struct{}{}
-		requested = append(requested, category)
-		if category != contactEntity {
-			extra = append(extra, category)
+		switch category {
+		case contactEntity:
+			scope.contacts = true
+		case "documents":
+			scope.documents = true
+		case "modules":
+			scope.modules = true
+		default:
+			scope.other = true
 		}
 	}
-	slices.Sort(extra)
-	return requested, extra, nil
+	return scope, nil
 }
 
-func baselineWarnings(extra []string) []reason {
-	warnings := []reason{
-		{Code: "omitted_dependency", Detail: "matter_parties"},
-		{Code: "unreconciled_source", Detail: "practice_records"},
-	}
-	for _, category := range extra {
-		warnings = append(warnings, reason{Code: "unsupported_category", Detail: category})
-	}
-	return warnings
-}
-
-func forbiddenText(contacts []Contact) []string {
+func scopeCategories(scope requestScope) []string {
 	var out []string
-	add := func(value string) {
-		if value != "" {
-			out = append(out, value)
-		}
+	if scope.contacts {
+		out = append(out, contactEntity)
 	}
-	for _, contact := range contacts {
-		add(contact.ID)
-		if !contact.Identifier.Included || contact.Identifier.Unavailable {
-			add(contact.Identifier.Plain)
-		}
-		for _, field := range contact.CustomFields {
-			add(field.DefinitionID)
-			if field.Withheld {
-				add(field.Value)
-			}
-		}
-		for _, email := range contact.Emails {
-			add(email.ID)
-		}
-		for _, phone := range contact.Phones {
-			add(phone.ID)
-		}
-		for _, address := range contact.Addresses {
-			add(address.ID)
-		}
-		for _, tag := range contact.Tags {
-			add(tag.ID)
-		}
+	if scope.documents {
+		out = append(out, "documents")
+	}
+	if scope.modules {
+		out = append(out, "modules")
+	}
+	if scope.other {
+		out = append(out, "other")
 	}
 	return out
 }
 
-// containsAny reports whether text is exactly one of parts, or contains a long part.
-// Short values match only the whole string so a single letter cannot reject an unrelated gap.
-func containsAny(text string, parts []string) bool {
-	for _, part := range parts {
-		if part == "" {
-			continue
-		}
-		if text == part || len(part) >= 8 && strings.Contains(text, part) {
-			return true
+func exclusionsFor(scope requestScope) []reason {
+	var out []reason
+	if !scope.documents {
+		out = append(out, reason{Source: "documents", Reason: "not_requested"})
+	}
+	if !scope.modules {
+		out = append(out, reason{Source: "modules", Reason: "not_requested"})
+	}
+	out = append(out, reason{Source: "other_core_entities", Reason: "contacts_writer"})
+	return out
+}
+
+func coverageWarnings(scope requestScope, contacts []Contact, gaps []CoverageCode) ([]reason, error) {
+	warnings := []reason{
+		{Code: "omitted_dependency", Detail: "matter_parties"},
+		{Code: "unreconciled_source", Detail: "practice_records"},
+	}
+	if scope.documents {
+		warnings = append(warnings, reason{Code: "unsupported_category", Detail: "documents"})
+	}
+	if scope.modules {
+		warnings = append(warnings, reason{Code: "unsupported_category", Detail: "modules"})
+	}
+	if scope.other {
+		warnings = append(warnings, reason{Code: "unsupported_category", Detail: "other"})
+	}
+	for _, contact := range contacts {
+		if contact.HistoryUnavailable {
+			warnings = append(warnings, reason{Code: "unavailable_contact_history", Detail: "contact history could not be read"})
+			break
 		}
 	}
-	return false
+	for _, contact := range contacts {
+		if contact.Identifier.Unavailable {
+			warnings = append(warnings, reason{Code: "unavailable_identifier", Detail: "authorized identifier could not be represented"})
+			break
+		}
+	}
+	for _, gap := range gaps {
+		warning, err := gapWarning(gap)
+		if err != nil {
+			return nil, err
+		}
+		warnings = append(warnings, warning)
+	}
+	slices.SortFunc(warnings, func(a, b reason) int {
+		if a.Code != b.Code {
+			return strings.Compare(a.Code, b.Code)
+		}
+		return strings.Compare(a.Detail, b.Detail)
+	})
+	return warnings, nil
+}
+
+func gapWarning(code CoverageCode) (reason, error) {
+	switch code {
+	case CoverageSourceOffline:
+		return reason{Code: "source_offline", Detail: "requested contact source could not be read"}, nil
+	default:
+		return reason{}, errGap
+	}
+}
+
+func manifestBytes(req ContactsRequest, created string, count int, scope requestScope, warnings []reason) ([]byte, error) {
+	return marshalJSON(manifestDoc{
+		Format: formatID, FormatVersion: formatVersion, ExportID: req.ExportID,
+		SourceSystem: req.Source.System, SourceDatasetID: req.Source.DatasetID,
+		ApplicationVersion: req.ApplicationVersion, CreatedAt: created, Completeness: "partial",
+		Scope:      scopeDoc{Categories: scopeCategories(scope)},
+		Entities:   []entityDoc{{Name: contactEntity, Count: count, Schema: schemaPath, SchemaVersion: formatVersion}},
+		Exclusions: exclusionsFor(scope),
+		Warnings:   warnings,
+		Modules:    []struct{}{},
+	})
+}
+
+type digestLine struct {
+	name string
+	sum  string
+}
+
+func streamArchive(ctx context.Context, dst io.Writer, modified time.Time, req ContactsRequest, order []int, manifest []byte) error {
+	archive := zip.NewWriter(dst)
+	var sums []digestLine
+	write := func(name string, body func(io.Writer) error) error {
+		sum, err := writeHashed(ctx, archive, modified, name, body)
+		if err != nil {
+			return err
+		}
+		sums = append(sums, digestLine{name: name, sum: sum})
+		return nil
+	}
+	if err := write(readmeName, func(w io.Writer) error { return writeAll(w, []byte(readmeText)) }); err != nil {
+		return err
+	}
+	if err := write(csvPath, func(w io.Writer) error { return writeCSV(ctx, w, req.Contacts, order) }); err != nil {
+		return err
+	}
+	if err := write(dataPath, func(w io.Writer) error { return writeJSONL(ctx, w, req.Contacts, order) }); err != nil {
+		return err
+	}
+	if err := write(manifestName, func(w io.Writer) error { return writeAll(w, manifest) }); err != nil {
+		return err
+	}
+	if err := write(schemaPath, func(w io.Writer) error { return writeAll(w, []byte(contactSchema)) }); err != nil {
+		return err
+	}
+	slices.SortFunc(sums, func(a, b digestLine) int { return strings.Compare(a.name, b.name) })
+	var checksums strings.Builder
+	for _, line := range sums {
+		fmt.Fprintf(&checksums, "%s  %s\n", line.sum, line.name)
+	}
+	if err := writeStored(ctx, archive, modified, checksumName, []byte(checksums.String())); err != nil {
+		return err
+	}
+	return archive.Close()
+}
+
+func writeHashed(ctx context.Context, archive *zip.Writer, modified time.Time, name string, body func(io.Writer) error) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	out, err := newMember(archive, modified, name)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.New()
+	if err := body(io.MultiWriter(out, sum)); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+func writeStored(ctx context.Context, archive *zip.Writer, modified time.Time, name string, body []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	out, err := newMember(archive, modified, name)
+	if err != nil {
+		return err
+	}
+	return writeAll(out, body)
+}
+
+func newMember(archive *zip.Writer, modified time.Time, name string) (io.Writer, error) {
+	header := &zip.FileHeader{Name: name, Method: zip.Store, Modified: modified}
+	header.SetMode(archiveMode)
+	return archive.CreateHeader(header)
+}
+
+func writeAll(w io.Writer, body []byte) error {
+	_, err := w.Write(body)
+	return err
+}
+
+type fullWriter struct{ w io.Writer }
+
+func (f fullWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if err != nil {
+		return n, err
+	}
+	if n != len(p) {
+		return n, errShort
+	}
+	return n, nil
 }
 
 type manifestDoc struct {
 	Format             string      `json:"format"`
 	FormatVersion      int         `json:"format_version"`
 	ExportID           string      `json:"export_id"`
+	SourceSystem       string      `json:"source_system"`
+	SourceDatasetID    string      `json:"source_dataset_id"`
 	ApplicationVersion string      `json:"application_version"`
 	CreatedAt          string      `json:"created_at"`
 	Completeness       string      `json:"completeness"`
@@ -456,19 +508,6 @@ func requiredToken(name, value string) error {
 	return rejectSealed(value)
 }
 
-func validCode(code string) bool {
-	if code == "" || code[0] < 'a' || code[0] > 'z' {
-		return false
-	}
-	for _, r := range code[1:] {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' {
-			continue
-		}
-		return false
-	}
-	return true
-}
-
 func rejectSealed(value string) error {
 	if strings.Contains(value, sealPrefix) {
 		return errSealed
@@ -481,15 +520,15 @@ Format: togavsu-portable-data version 1
 
 This ZIP is a business export of authorized contacts. It is not a TOGAVBK1 backup and cannot restore an installation.
 
-manifest.json records the requested scope, entity counts, bundled schema path, exclusions, warnings and completeness. partial means a named gap remains. This contacts writer always reports partial: matter_parties are omitted so matter ids are not published without a matters stream, and practice_records contact copies are not compared here. Warnings do not include withheld record identifiers or secret values.
+manifest.json records the source system, source dataset id, requested scope, entity counts, bundled schema path, exclusions, warnings and completeness. partial means a named gap remains. This contacts writer always reports partial: matter_parties are omitted so matter ids are not published without a matters stream, and practice_records contact copies are not compared here. Warnings use fixed reason codes and do not include caller text, withheld record identifiers, or secret values. Exclusions name options that were not requested.
 
 data/contacts.jsonl is authoritative: one UTF-8 JSON object per line, with the contact's native id. schemas/contacts.schema.json is the bundled schema for that stream. data/contacts.csv is a tabular view of the same contacts, with spreadsheet formula protection. The CSV omits attorney-only identifiers even when the JSONL includes an authorized value.
 
 Verify the archive before trusting it:
 
-  go run ./cmd/verify-portable-integrity -archive archive.zip -core-inventory
+  go run ./cmd/verify-portable-integrity -archive archive.zip -core-schemas
 
-A failed write is not a published archive. Discard any partial bytes when the writer returns an error.
+The caller supplies an unpublished encrypted sink. A failed write is not a published archive. Discard the sink when the writer returns an error.
 `
 
 const contactSchema = `{"type":"object","required":["id","kind","archived"],"properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["person","organization"]},"archived":{"type":"boolean"},"ssn_ein":{"type":"string"},"emails":{"type":"array"},"phones":{"type":"array"},"addresses":{"type":"array"},"tags":{"type":"array"},"custom_fields":{"type":"array"},"history":{"type":"object"}}}`
