@@ -31,26 +31,26 @@ type ManifestHeader struct {
 // VerifyManifestHeader verifies member integrity, then validates the manifest
 // header from the same bytes used to calculate its checksum.
 func VerifyManifestHeader(ctx context.Context, input io.ReaderAt, size int64) (ManifestHeader, error) {
-	return verifyManifestHeader(ctx, input, size, false)
+	return verifyManifestHeader(ctx, input, size, nil)
 }
 
-func verifyManifestHeader(ctx context.Context, input io.ReaderAt, size int64, coreRecords bool) (ManifestHeader, error) {
-	var contents bytes.Buffer
-	if err := verifyIntegrity(ctx, input, size, &contents, coreRecords); err != nil {
-		return ManifestHeader{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return ManifestHeader{}, err
-	}
-	return parseManifestHeader(contents.Bytes())
-}
-
-func parseManifestHeader(contents []byte) (ManifestHeader, error) {
-	fields, err := readJSONObject(contents, "manifest")
+func verifyManifestHeader(ctx context.Context, input io.ReaderAt, size int64, coreCounts map[string]int) (ManifestHeader, error) {
+	fields, err := verifiedManifestFields(ctx, input, size, coreCounts)
 	if err != nil {
 		return ManifestHeader{}, err
 	}
 	return validateManifestFields(fields)
+}
+
+func verifiedManifestFields(ctx context.Context, input io.ReaderAt, size int64, coreCounts map[string]int) (map[string]json.RawMessage, error) {
+	var contents bytes.Buffer
+	if err := verifyIntegrity(ctx, input, size, &contents, coreCounts); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return readJSONObject(contents.Bytes(), "manifest")
 }
 
 func readJSONObject(contents []byte, label string) (map[string]json.RawMessage, error) {

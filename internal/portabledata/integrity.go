@@ -26,10 +26,10 @@ var archivePath = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 // checksums without extracting files. It verifies integrity, not authenticity,
 // manifest semantics, record coverage, or authorization.
 func VerifyIntegrity(ctx context.Context, input io.ReaderAt, size int64) error {
-	return verifyIntegrity(ctx, input, size, nil, false)
+	return verifyIntegrity(ctx, input, size, nil, nil)
 }
 
-func verifyIntegrity(ctx context.Context, input io.ReaderAt, size int64, manifest io.Writer, coreRecords bool) error {
+func verifyIntegrity(ctx context.Context, input io.ReaderAt, size int64, manifest io.Writer, coreCounts map[string]int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -81,8 +81,8 @@ func verifyIntegrity(ctx context.Context, input io.ReaderAt, size int64, manifes
 			}
 			output = io.MultiWriter(hashWriter, manifest)
 		}
-		if coreRecords && path.Dir(name) == "data" && path.Ext(name) == ".jsonl" {
-			err = checkCoreMember(ctx, member, output)
+		if coreCounts != nil && path.Dir(name) == "data" && path.Ext(name) == ".jsonl" {
+			coreCounts[name], err = checkCoreMember(ctx, member, output)
 		} else {
 			err = copyMember(ctx, member, output)
 		}
