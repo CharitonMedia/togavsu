@@ -1,0 +1,1416 @@
+package portableimport
+
+import (
+	"archive/zip"
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/portabledata"
+)
+
+const maxRecordLine = 1 << 20
+
+var supportedOrder = []string{
+	"contacts",
+	"matters",
+	"matter_parties",
+	"notes",
+	"time_entries",
+	"invoices",
+	"invoice_lines",
+	"payments",
+	"payment_allocations",
+	"trust_accounts",
+	"trust_ledger",
+	"files",
+	"file_versions",
+}
+
+var (
+	currencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
+	minorPattern    = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
+	entityPattern   = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	segmentPattern  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
+
+type parsedArchive struct {
+	system          string
+	dataset         string
+	exportID        string
+	completeness    string
+	provenanceOK    bool
+	coverage        []EntityCoverage
+	open            map[string]*decoded
+	held            map[string]*decoded
+	findings        []Finding
+	modules         []string
+	tables          []string
+	projectionBytes int
+}
+
+type decoded struct {
+	entity         string
+	sourceID       string
+	projection     []byte
+	deps           []depRef
+	posting        string
+	postingReason  string
+	reconciliation string
+	matterID       string
+	paymentID      string
+	invoiceID      string
+	accountID      string
+	currency       string
+	amount         string
+	partial        bool
+	member         string
+	holdCode       string
+	holdMessage    string
+}
+
+type depRef struct {
+	entity string
+	id     string
+}
+
+type ref struct {
+	Entity   string `json:"entity"`
+	ID       string `json:"id"`
+	Withheld bool   `json:"withheld"`
+	Reason   string `json:"reason"`
+}
+
+type refProjection struct {
+	Entity   string `json:"entity"`
+	ID       string `json:"id,omitempty"`
+	Withheld bool   `json:"withheld,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+type money struct {
+	MinorUnits string `json:"minor_units"`
+	Currency   string `json:"currency"`
+}
+
+type moneyProjection struct {
+	MinorUnits string `json:"minor_units"`
+	Currency   string `json:"currency"`
+}
+
+func entityRank(name string) int {
+	for i, entity := range supportedOrder {
+		if entity == name {
+			return i
+		}
+	}
+	return len(supportedOrder)
+}
+
+func supportedEntity(name string) bool {
+	return entityRank(name) < len(supportedOrder)
+}
+
+func recordKey(entity, id string) string {
+	return entity + "\x00" + id
+}
+
+func sortedDecoded(rows map[string]*decoded) []*decoded {
+	out := make([]*decoded, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool { return decodedLess(out[i], out[j]) })
+	return out
+}
+
+func decodedLess(a, b *decoded) bool {
+	if rank, other := entityRank(a.entity), entityRank(b.entity); rank != other {
+		return rank < other
+	}
+	if a.entity != b.entity {
+		return a.entity < b.entity
+	}
+	return a.sourceID < b.sourceID
+}
+
+func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limits) (parsedArchive, error) {
+	if err := ctx.Err(); err != nil {
+		return parsedArchive{}, err
+	}
+	if _, err := portabledata.VerifyCoreInventory(ctx, archive, size); err != nil {
+		return parsedArchive{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return parsedArchive{}, err
+	}
+	members, err := zipMembers(archive, size, lim)
+	if err != nil {
+		return parsedArchive{}, err
+	}
+	parsed := parsedArchive{open: map[string]*decoded{}, held: map[string]*decoded{}}
+	if err := parsed.readManifest(ctx, members["manifest.json"]); err != nil {
+		return parsedArchive{}, err
+	}
+	checksums, err := readChecksums(ctx, members["checksums.sha256"])
+	if err != nil {
+		return parsedArchive{}, err
+	}
+	documents := map[string]struct{}{}
+	for name := range members {
+		switch {
+		case strings.HasPrefix(name, "modules/"):
+			parsed.modules = append(parsed.modules, name)
+		case strings.HasPrefix(name, "data/") && strings.HasSuffix(name, ".csv"):
+			parsed.tables = append(parsed.tables, name)
+		case strings.HasPrefix(name, "documents/"):
+			documents[name] = struct{}{}
+		}
+	}
+	sort.Strings(parsed.modules)
+	sort.Strings(parsed.tables)
+	if len(parsed.modules) > 0 {
+		if err := parsed.addFinding(lim, Finding{
+			Code: "module_data_excluded", Message: fmt.Sprintf("excluded %d module members from core staging", len(parsed.modules)),
+		}); err != nil {
+			return parsedArchive{}, err
+		}
+	}
+	var declaredTotal uint64
+	for _, entity := range parsed.coverage {
+		declaredTotal += entity.Declared
+		if declaredTotal > uint64(lim.records) {
+			return parsedArchive{}, fmt.Errorf("portable import record limit exceeded")
+		}
+	}
+	for i := range parsed.coverage {
+		entity := &parsed.coverage[i]
+		if !supportedEntity(entity.Entity) {
+			entity.Status = "unsupported"
+			entity.Held = entity.Declared
+			if err := parsed.addFinding(lim, Finding{
+				Code: "unsupported_entity", Entity: entity.Entity,
+				Message: fmt.Sprintf("core entity %q is not staged (%d records)", entity.Entity, entity.Declared),
+			}); err != nil {
+				return parsedArchive{}, err
+			}
+			continue
+		}
+		member := members["data/"+entity.Entity+".jsonl"]
+		if member == nil {
+			return parsedArchive{}, fmt.Errorf("missing record stream for core entity %q", entity.Entity)
+		}
+		if err := parsed.readStream(ctx, member, entity.Entity, lim, members, checksums); err != nil {
+			return parsedArchive{}, err
+		}
+	}
+	if err := settle(parsed.open, parsed.held); err != nil {
+		return parsedArchive{}, err
+	}
+	finishOpen(parsed.open)
+	if err := parsed.finishCoverage(); err != nil {
+		return parsedArchive{}, err
+	}
+	if err := parsed.noteUnreferenced(lim, documents); err != nil {
+		return parsedArchive{}, err
+	}
+	sort.Slice(parsed.coverage, func(i, j int) bool { return coverageLess(parsed.coverage[i], parsed.coverage[j]) })
+	return parsed, nil
+}
+
+func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if member == nil {
+		return errors.New("missing manifest")
+	}
+	if member.UncompressedSize64 > 1<<20 {
+		return errors.New("manifest exceeds size limit")
+	}
+	body, err := readAll(member)
+	if err != nil {
+		return err
+	}
+	var doc struct {
+		ExportID        string `json:"export_id"`
+		Completeness    string `json:"completeness"`
+		SourceSystem    string `json:"source_system"`
+		SourceDatasetID string `json:"source_dataset_id"`
+		Entities        []struct {
+			Name  string `json:"name"`
+			Count uint64 `json:"count"`
+		} `json:"entities"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return fmt.Errorf("read manifest: %w", err)
+	}
+	if doc.Entities == nil {
+		return errors.New("manifest entities must be an array")
+	}
+	p.exportID = doc.ExportID
+	p.completeness = doc.Completeness
+	p.coverage = make([]EntityCoverage, len(doc.Entities))
+	seen := map[string]struct{}{}
+	for i, entity := range doc.Entities {
+		if _, ok := seen[entity.Name]; ok {
+			return fmt.Errorf("duplicate core entity %q", entity.Name)
+		}
+		seen[entity.Name] = struct{}{}
+		p.coverage[i] = EntityCoverage{Entity: entity.Name, Declared: entity.Count}
+	}
+	if validProvenance(doc.SourceSystem) && validProvenance(doc.SourceDatasetID) {
+		p.provenanceOK = true
+		p.system = doc.SourceSystem
+		p.dataset = doc.SourceDatasetID
+		return nil
+	}
+	p.findings = append(p.findings, Finding{Code: "missing_provenance", Message: "source system and dataset must be nonempty before any record is staged"})
+	return nil
+}
+
+func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity string, lim limits, members map[string]*zip.File, checksums map[string]string) error {
+	input, err := member.Open()
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	lines := bufio.NewScanner(cancelReader{ctx, input})
+	lines.Buffer(nil, maxRecordLine+len("\r\n"))
+	for lines.Scan() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		line := lines.Bytes()
+		if len(bytes.TrimSpace(line)) == 0 {
+			return errors.New("empty record")
+		}
+		row, err := decodeRecord(entity, append([]byte(nil), line...), members, checksums)
+		if err != nil {
+			return err
+		}
+		if err := p.addProjection(lim, len(row.projection)); err != nil {
+			return err
+		}
+		key := recordKey(row.entity, row.sourceID)
+		if _, exists := p.open[key]; exists {
+			return errors.New("duplicate record ID")
+		}
+		if _, exists := p.held[key]; exists {
+			return errors.New("duplicate record ID")
+		}
+		if row.holdCode != "" {
+			p.held[key] = row
+		} else {
+			p.open[key] = row
+		}
+	}
+	if err := lines.Err(); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		return fmt.Errorf("read %s: %w", member.Name, err)
+	}
+	return nil
+}
+
+func (p *parsedArchive) finishCoverage() error {
+	ready := map[string]uint64{}
+	held := map[string]uint64{}
+	for _, row := range p.open {
+		ready[row.entity]++
+	}
+	for _, row := range p.held {
+		held[row.entity]++
+	}
+	for i := range p.coverage {
+		entity := &p.coverage[i]
+		if entity.Status == "unsupported" {
+			continue
+		}
+		entity.Ready = ready[entity.Entity]
+		entity.Held = held[entity.Entity]
+		if entity.Ready+entity.Held != entity.Declared {
+			return fmt.Errorf("core entity %q staged %d of %d records", entity.Entity, entity.Ready+entity.Held, entity.Declared)
+		}
+		if entity.Held > 0 {
+			entity.Status = "held"
+		} else {
+			entity.Status = "ready"
+		}
+	}
+	if p.provenanceOK {
+		return nil
+	}
+	for i := range p.coverage {
+		entity := &p.coverage[i]
+		if entity.Status == "unsupported" {
+			continue
+		}
+		entity.Held += entity.Ready
+		entity.Ready = 0
+		if entity.Declared > 0 {
+			entity.Status = "held"
+		}
+	}
+	return nil
+}
+
+func (p *parsedArchive) noteUnreferenced(lim limits, documents map[string]struct{}) error {
+	referenced := map[string]struct{}{}
+	for _, rows := range []map[string]*decoded{p.open, p.held} {
+		for _, row := range rows {
+			if row.member != "" {
+				referenced[row.member] = struct{}{}
+			}
+		}
+	}
+	var missing []string
+	for path := range documents {
+		if _, ok := referenced[path]; !ok {
+			missing = append(missing, path)
+		}
+	}
+	sort.Strings(missing)
+	for _, path := range missing {
+		if err := p.addFinding(lim, Finding{Code: "unreferenced_document", Message: path + " is not referenced by a file version"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *parsedArchive) addFinding(lim limits, finding Finding) error {
+	p.findings = append(p.findings, finding)
+	if len(p.findings) > lim.findings {
+		return fmt.Errorf("portable import finding limit exceeded")
+	}
+	return nil
+}
+
+func (p *parsedArchive) addProjection(lim limits, n int) error {
+	p.projectionBytes += n
+	if p.projectionBytes > lim.projectionBytes {
+		return fmt.Errorf("portable import projection limit exceeded")
+	}
+	return nil
+}
+
+func settle(open, held map[string]*decoded) error {
+	guard := len(open) + len(held) + 1
+	for i := 0; i < guard; i++ {
+		moved := false
+		for key, row := range open {
+			code, message := blockReason(row, open, held)
+			if code == "" {
+				continue
+			}
+			row.holdCode = code
+			row.holdMessage = message
+			held[key] = row
+			delete(open, key)
+			moved = true
+		}
+		if !moved {
+			return nil
+		}
+	}
+	return errors.New("dependency resolution did not settle")
+}
+
+func finishOpen(open map[string]*decoded) {
+	for _, row := range open {
+		switch row.entity {
+		case "payments":
+			if row.partial {
+				row.reconciliation = "partial"
+			} else {
+				row.reconciliation = "matched"
+			}
+		case "trust_ledger", "invoices", "invoice_lines", "payment_allocations":
+			row.reconciliation = "not_checked"
+		}
+	}
+}
+
+func blockReason(row *decoded, open, held map[string]*decoded) (string, string) {
+	for _, dep := range row.deps {
+		if _, ok := open[recordKey(dep.entity, dep.id)]; !ok {
+			return "missing_dependency", "missing " + dep.entity + " " + dep.id
+		}
+	}
+	switch row.entity {
+	case "invoice_lines":
+		if invoice := open[recordKey("invoices", row.invoiceID)]; invoice != nil && invoice.currency != row.currency {
+			return "reconciliation_mismatch", "currency does not match the invoice"
+		}
+	case "trust_ledger":
+		if account := open[recordKey("trust_accounts", row.accountID)]; account != nil && account.currency != row.currency {
+			return "reconciliation_mismatch", "currency does not match the trust account"
+		}
+	case "payments":
+		return paymentReason(row, open, held)
+	}
+	return "", ""
+}
+
+func paymentReason(row *decoded, open, held map[string]*decoded) (string, string) {
+	if spansMatters(row, open, held) {
+		return "unsupported_posting", "payment allocations span more than one matter"
+	}
+	if row.partial {
+		return "", ""
+	}
+	for _, alloc := range held {
+		if alloc.entity == "payment_allocations" && alloc.paymentID == row.sourceID {
+			return "reconciliation_mismatch", "a payment allocation is not ready"
+		}
+	}
+	total := new(big.Int)
+	currency := ""
+	count := 0
+	for _, alloc := range open {
+		if alloc.entity != "payment_allocations" || alloc.paymentID != row.sourceID {
+			continue
+		}
+		if currency == "" {
+			currency = alloc.currency
+		} else if currency != alloc.currency {
+			return "reconciliation_mismatch", "allocation currencies do not match"
+		}
+		amount, ok := new(big.Int).SetString(alloc.amount, 10)
+		if !ok {
+			return "reconciliation_mismatch", "allocation amount is invalid"
+		}
+		total.Add(total, amount)
+		count++
+	}
+	if count == 0 {
+		if row.amount != "0" {
+			return "reconciliation_mismatch", "allocations do not equal the payment amount"
+		}
+		return "", ""
+	}
+	if currency != row.currency || total.String() != row.amount {
+		return "reconciliation_mismatch", "allocations do not equal the payment amount"
+	}
+	return "", ""
+}
+
+func spansMatters(row *decoded, open, held map[string]*decoded) bool {
+	for _, rows := range []map[string]*decoded{open, held} {
+		for _, alloc := range rows {
+			if alloc.entity != "payment_allocations" || alloc.paymentID != row.sourceID {
+				continue
+			}
+			invoice := open[recordKey("invoices", alloc.invoiceID)]
+			if invoice == nil {
+				invoice = held[recordKey("invoices", alloc.invoiceID)]
+			}
+			if invoice != nil && invoice.matterID != "" && invoice.matterID != row.matterID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func decodeRecord(entity string, line []byte, members map[string]*zip.File, checksums map[string]string) (*decoded, error) {
+	switch entity {
+	case "contacts":
+		return decodeContact(line)
+	case "matters":
+		return decodeMatter(line)
+	case "matter_parties":
+		return decodeParty(line)
+	case "notes":
+		return decodeNote(line)
+	case "time_entries":
+		return decodeTime(line)
+	case "invoices":
+		return decodeInvoice(line)
+	case "invoice_lines":
+		return decodeLine(line)
+	case "payments":
+		return decodePayment(line)
+	case "payment_allocations":
+		return decodeAllocation(line)
+	case "trust_accounts":
+		return decodeTrustAccount(line)
+	case "trust_ledger":
+		return decodeTrustEntry(line)
+	case "files":
+		return decodeFile(line)
+	case "file_versions":
+		return decodeFileVersion(line, members, checksums)
+	default:
+		return nil, fmt.Errorf("unsupported entity %q reached the decoder", entity)
+	}
+}
+
+func decodeContact(line []byte) (*decoded, error) {
+	var row struct {
+		ID          string `json:"id"`
+		DisplayName string `json:"display_name"`
+		Kind        string `json:"kind"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("contacts", line, field, err)
+	}
+	if !validID(row.ID) || strings.TrimSpace(row.DisplayName) == "" || !validText(row.DisplayName, false) || (row.Kind != "person" && row.Kind != "organization") {
+		return heldRow("contacts", row.ID, "malformed_record", "contact fields are invalid"), nil
+	}
+	return accepted("contacts", row.ID, contactBody{ID: row.ID, DisplayName: row.DisplayName, Kind: row.Kind}, nil, false)
+}
+
+func decodeMatter(line []byte) (*decoded, error) {
+	var row struct {
+		ID     string `json:"id"`
+		Title  string `json:"title"`
+		Client ref    `json:"client"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("matters", line, field, err)
+	}
+	if !validID(row.ID) || strings.TrimSpace(row.Title) == "" || !validText(row.Title, false) {
+		return heldRow("matters", row.ID, "malformed_record", "matter fields are invalid"), nil
+	}
+	client, deps, code, message, ok := requiredRef(row.Client, "contacts")
+	if !ok && code == "malformed_record" {
+		return heldRow("matters", row.ID, code, message), nil
+	}
+	body, err := accepted("matters", row.ID, matterBody{ID: row.ID, Title: row.Title, Client: client}, deps, false)
+	if err != nil || body == nil {
+		return body, err
+	}
+	if !ok {
+		body.holdCode, body.holdMessage = code, message
+	}
+	return body, nil
+}
+
+func decodeParty(line []byte) (*decoded, error) {
+	var row struct {
+		ID      string `json:"id"`
+		Matter  ref    `json:"matter"`
+		Contact ref    `json:"contact"`
+		Role    string `json:"role"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("matter_parties", line, field, err)
+	}
+	if !validID(row.ID) || strings.TrimSpace(row.Role) == "" || !validText(row.Role, false) {
+		return heldRow("matter_parties", row.ID, "malformed_record", "matter party fields are invalid"), nil
+	}
+	matter, matterDeps, code, message, ok := requiredRef(row.Matter, "matters")
+	if !ok && code == "malformed_record" {
+		return heldRow("matter_parties", row.ID, code, message), nil
+	}
+	contact, contactDeps, contactCode, contactMessage, contactOK := requiredRef(row.Contact, "contacts")
+	if !contactOK && contactCode == "malformed_record" {
+		return heldRow("matter_parties", row.ID, contactCode, contactMessage), nil
+	}
+	body, err := accepted("matter_parties", row.ID, partyBody{ID: row.ID, Matter: matter, Contact: contact, Role: row.Role}, append(matterDeps, contactDeps...), false)
+	if err != nil || body == nil {
+		return body, err
+	}
+	if !ok {
+		body.holdCode, body.holdMessage = code, message
+	} else if !contactOK {
+		body.holdCode, body.holdMessage = contactCode, contactMessage
+	}
+	return body, nil
+}
+
+func decodeNote(line []byte) (*decoded, error) {
+	var row struct {
+		ID     string `json:"id"`
+		Matter ref    `json:"matter"`
+		Body   string `json:"body"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("notes", line, field, err)
+	}
+	if !validID(row.ID) || !validText(row.Body, true) {
+		return heldRow("notes", row.ID, "malformed_record", "note fields are invalid"), nil
+	}
+	matter, deps, code, message, ok := requiredRef(row.Matter, "matters")
+	if !ok && code == "malformed_record" {
+		return heldRow("notes", row.ID, code, message), nil
+	}
+	body, err := accepted("notes", row.ID, noteBody{ID: row.ID, Matter: matter, Body: row.Body}, deps, false)
+	if err != nil || body == nil {
+		return body, err
+	}
+	if !ok {
+		body.holdCode, body.holdMessage = code, message
+	}
+	return body, nil
+}
+
+func decodeTime(line []byte) (*decoded, error) {
+	var row struct {
+		ID          string `json:"id"`
+		Matter      ref    `json:"matter"`
+		WorkDate    string `json:"work_date"`
+		Minutes     uint32 `json:"minutes"`
+		Description string `json:"description"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("time_entries", line, field, err)
+	}
+	if !validID(row.ID) || !validDate(row.WorkDate) || !validText(row.Description, true) {
+		return heldRow("time_entries", row.ID, "malformed_record", "time entry fields are invalid"), nil
+	}
+	matter, deps, code, message, ok := requiredRef(row.Matter, "matters")
+	if !ok && code == "malformed_record" {
+		return heldRow("time_entries", row.ID, code, message), nil
+	}
+	body, err := accepted("time_entries", row.ID, timeBody{ID: row.ID, Matter: matter, WorkDate: row.WorkDate, Minutes: row.Minutes, Description: row.Description}, deps, false)
+	if err != nil || body == nil {
+		return body, err
+	}
+	if !ok {
+		body.holdCode, body.holdMessage = code, message
+	}
+	return body, nil
+}
+
+func decodeInvoice(line []byte) (*decoded, error) {
+	var row struct {
+		ID       string `json:"id"`
+		Matter   ref    `json:"matter"`
+		Number   string `json:"number"`
+		IssuedOn string `json:"issued_on"`
+		Currency string `json:"currency"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("invoices", line, field, err)
+	}
+	if !validID(row.ID) || strings.TrimSpace(row.Number) == "" || !validText(row.Number, false) || !validDate(row.IssuedOn) || !currencyPattern.MatchString(row.Currency) {
+		return heldRow("invoices", row.ID, "malformed_record", "invoice fields are invalid"), nil
+	}
+	matter, deps, code, message, ok := requiredRef(row.Matter, "matters")
+	if !ok && code == "malformed_record" {
+		return heldRow("invoices", row.ID, code, message), nil
+	}
+	body, err := accepted("invoices", row.ID, invoiceBody{ID: row.ID, Matter: matter, Number: row.Number, IssuedOn: row.IssuedOn, Currency: row.Currency}, deps, false)
+	if err != nil || body == nil {
+		return body, err
+	}
+	body.currency = row.Currency
+	if matter.ID != "" {
+		body.matterID = matter.ID
+	}
+	if !ok {
+		body.holdCode, body.holdMessage = code, message
+	}
+	return body, nil
+}
+
+func decodeLine(line []byte) (*decoded, error) {
+	var row struct {
+		ID          string `json:"id"`
+		Invoice     ref    `json:"invoice"`
+		Description string `json:"description"`
+		Amount      money  `json:"amount"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("invoice_lines", line, field, err)
+	}
+	if !validID(row.ID) || !validText(row.Description, true) {
+		return heldRow("invoice_lines", row.ID, "malformed_record", "invoice line fields are invalid"), nil
+	}
+	amount, currency, moneyErr := canonicalMoney(row.Amount)
+	invoice, deps, code, message, ok := requiredRef(row.Invoice, "invoices")
+	if moneyErr != nil || (!ok && code == "malformed_record") {
+		if moneyErr != nil {
+			return heldRow("invoice_lines", row.ID, "malformed_record", "invoice line amount is invalid"), nil
+		}
+		return heldRow("invoice_lines", row.ID, code, message), nil
+	}
+	body, err := accepted("invoice_lines", row.ID, lineBody{ID: row.ID, Invoice: invoice, Description: row.Description, Amount: moneyProjection{amount, currency}}, deps, false)
+	if err != nil || body == nil {
+		return body, err
+	}
+	body.invoiceID = invoice.ID
+	body.currency = currency
+	body.amount = amount
+	if !ok {
+		body.holdCode, body.holdMessage = code, message
+	}
+	return body, nil
+}
+
+func decodePayment(line []byte) (*decoded, error) {
+	var row struct {
+		ID            string `json:"id"`
+		Matter        ref    `json:"matter"`
+		Amount        *money `json:"amount"`
+		Partial       bool   `json:"partial"`
+		EffectiveDate string `json:"effective_date"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("payments", line, field, err)
+	}
+	if !validID(row.ID) || !optionalDate(row.EffectiveDate) {
+		return heldRow("payments", row.ID, "malformed_record", "payment fields are invalid"), nil
+	}
+	matter, deps, code, message, ok := requiredRef(row.Matter, "matters")
+	if !ok && code == "malformed_record" {
+		return heldRow("payments", row.ID, code, message), nil
+	}
+	proj := paymentBody{ID: row.ID, Matter: matter, Partial: row.Partial, EffectiveDate: row.EffectiveDate}
+	body, err := accepted("payments", row.ID, proj, deps, row.Partial)
+	if err != nil || body == nil {
+		return body, err
+	}
+	body.partial = row.Partial
+	body.matterID = matter.ID
+	if row.Partial && row.Amount != nil {
+		body.holdCode = "partial_payment_discloses_total"
+		body.holdMessage = "partial payment includes an amount and that amount was not staged"
+		return body, nil
+	}
+	if !row.Partial {
+		if row.Amount == nil {
+			return heldRow("payments", row.ID, "malformed_record", "payment amount is required"), nil
+		}
+		amount, currency, moneyErr := canonicalMoney(*row.Amount)
+		if moneyErr != nil {
+			return heldRow("payments", row.ID, "malformed_record", "payment amount is invalid"), nil
+		}
+		proj.Amount = &moneyProjection{amount, currency}
+		encoded, err := project(proj)
+		if err != nil {
+			return nil, err
+		}
+		body.projection = encoded
+		body.amount = amount
+		body.currency = currency
+	}
+	if !ok {
+		body.holdCode, body.holdMessage = code, message
+	}
+	return body, nil
+}
+
+func decodeAllocation(line []byte) (*decoded, error) {
+	var row struct {
+		ID      string `json:"id"`
+		Payment ref    `json:"payment"`
+		Invoice ref    `json:"invoice"`
+		Amount  money  `json:"amount"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("payment_allocations", line, field, err)
+	}
+	if !validID(row.ID) {
+		return heldRow("payment_allocations", row.ID, "malformed_record", "allocation fields are invalid"), nil
+	}
+	amount, currency, moneyErr := canonicalMoney(row.Amount)
+	payment, paymentDeps, code, message, ok := requiredRef(row.Payment, "payments")
+	if moneyErr != nil || (!ok && code == "malformed_record") {
+		if moneyErr != nil {
+			return heldRow("payment_allocations", row.ID, "malformed_record", "allocation amount is invalid"), nil
+		}
+		return heldRow("payment_allocations", row.ID, code, message), nil
+	}
+	invoice, invoiceDeps, invoiceCode, invoiceMessage, invoiceOK := requiredRef(row.Invoice, "invoices")
+	if !invoiceOK && invoiceCode == "malformed_record" {
+		return heldRow("payment_allocations", row.ID, invoiceCode, invoiceMessage), nil
+	}
+	body, err := accepted("payment_allocations", row.ID, allocationBody{
+		ID: row.ID, Payment: payment, Invoice: invoice, Amount: moneyProjection{amount, currency},
+	}, append(paymentDeps, invoiceDeps...), false)
+	if err != nil || body == nil {
+		return body, err
+	}
+	body.paymentID = payment.ID
+	body.invoiceID = invoice.ID
+	body.amount = amount
+	body.currency = currency
+	if !ok {
+		body.holdCode, body.holdMessage = code, message
+	} else if !invoiceOK {
+		body.holdCode, body.holdMessage = invoiceCode, invoiceMessage
+	}
+	return body, nil
+}
+
+func decodeTrustAccount(line []byte) (*decoded, error) {
+	var row struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Currency string `json:"currency"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("trust_accounts", line, field, err)
+	}
+	if !validID(row.ID) || strings.TrimSpace(row.Name) == "" || !validText(row.Name, false) || !currencyPattern.MatchString(row.Currency) {
+		return heldRow("trust_accounts", row.ID, "malformed_record", "trust account fields are invalid"), nil
+	}
+	body, err := accepted("trust_accounts", row.ID, trustAccountBody{ID: row.ID, Name: row.Name, Currency: row.Currency}, nil, false)
+	if err != nil || body == nil {
+		return body, err
+	}
+	body.currency = row.Currency
+	return body, nil
+}
+
+func decodeTrustEntry(line []byte) (*decoded, error) {
+	var row struct {
+		ID            string `json:"id"`
+		Account       ref    `json:"account"`
+		Amount        money  `json:"amount"`
+		Kind          string `json:"kind"`
+		EffectiveDate string `json:"effective_date"`
+		ReversalOf    *ref   `json:"reversal_of"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("trust_ledger", line, field, err)
+	}
+	if !validID(row.ID) || !validDate(row.EffectiveDate) {
+		return heldRow("trust_ledger", row.ID, "malformed_record", "trust entry fields are invalid"), nil
+	}
+	amount, currency, moneyErr := canonicalMoney(row.Amount)
+	account, deps, code, message, ok := requiredRef(row.Account, "trust_accounts")
+	if moneyErr != nil || (!ok && code == "malformed_record") {
+		if moneyErr != nil {
+			return heldRow("trust_ledger", row.ID, "malformed_record", "trust entry amount is invalid"), nil
+		}
+		return heldRow("trust_ledger", row.ID, code, message), nil
+	}
+	proj := trustEntryBody{ID: row.ID, Account: account, Amount: moneyProjection{amount, currency}, Kind: row.Kind, EffectiveDate: row.EffectiveDate}
+	switch row.Kind {
+	case "deposit", "withdrawal", "refund", "adjustment":
+		if row.ReversalOf != nil {
+			return heldRow("trust_ledger", row.ID, "malformed_record", "trust entry reversal does not match its kind"), nil
+		}
+	case "reversal":
+		if row.ReversalOf == nil {
+			return heldRow("trust_ledger", row.ID, "malformed_record", "trust reversal requires a target"), nil
+		}
+		target, targetDeps, targetCode, targetMessage, targetOK := requiredRef(*row.ReversalOf, "trust_ledger")
+		if !targetOK && targetCode == "malformed_record" {
+			return heldRow("trust_ledger", row.ID, targetCode, targetMessage), nil
+		}
+		if targetOK && target.ID == row.ID {
+			return heldRow("trust_ledger", row.ID, "malformed_record", "trust reversal cannot target itself"), nil
+		}
+		proj.ReversalOf = &target
+		deps = append(deps, targetDeps...)
+		if ok && !targetOK {
+			code, message, ok = targetCode, targetMessage, false
+		}
+	case "transfer":
+		body, err := accepted("trust_ledger", row.ID, proj, deps, false)
+		if err != nil || body == nil {
+			return body, err
+		}
+		body.holdCode = "unsupported_posting"
+		body.holdMessage = "transfer needs both accounts and was not staged as a ledger write"
+		return body, nil
+	default:
+		return heldRow("trust_ledger", row.ID, "malformed_record", "trust entry kind is invalid"), nil
+	}
+	body, err := accepted("trust_ledger", row.ID, proj, deps, false)
+	if err != nil || body == nil {
+		return body, err
+	}
+	body.accountID = account.ID
+	body.currency = currency
+	body.amount = amount
+	if !ok {
+		body.holdCode, body.holdMessage = code, message
+	}
+	return body, nil
+}
+
+func decodeFile(line []byte) (*decoded, error) {
+	var row struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Matter  *ref   `json:"matter"`
+		Contact *ref   `json:"contact"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("files", line, field, err)
+	}
+	if !validID(row.ID) || !validFileName(row.Name) {
+		return heldRow("files", row.ID, "malformed_record", "file fields are invalid"), nil
+	}
+	proj := fileBody{ID: row.ID, Name: row.Name}
+	var deps []depRef
+	anchors := 0
+	holdCode, holdMessage := "", ""
+	if row.Matter != nil {
+		matter, matterDeps, code, message, ok := requiredRef(*row.Matter, "matters")
+		if !ok && code == "malformed_record" {
+			return heldRow("files", row.ID, code, message), nil
+		}
+		proj.Matter = &matter
+		if ok {
+			anchors++
+			deps = append(deps, matterDeps...)
+		} else {
+			holdCode, holdMessage = code, message
+		}
+	}
+	if row.Contact != nil {
+		contact, contactDeps, code, message, ok := requiredRef(*row.Contact, "contacts")
+		if !ok && code == "malformed_record" {
+			return heldRow("files", row.ID, code, message), nil
+		}
+		proj.Contact = &contact
+		if ok {
+			anchors++
+			deps = append(deps, contactDeps...)
+		} else if holdCode == "" {
+			holdCode, holdMessage = code, message
+		}
+	}
+	if anchors == 0 && holdCode == "" {
+		return heldRow("files", row.ID, "malformed_record", "file needs a matter or a contact"), nil
+	}
+	body, err := accepted("files", row.ID, proj, deps, false)
+	if err != nil || body == nil {
+		return body, err
+	}
+	if proj.Matter != nil && proj.Matter.ID != "" {
+		body.matterID = proj.Matter.ID
+	}
+	if anchors == 0 {
+		body.holdCode, body.holdMessage = holdCode, holdMessage
+	}
+	return body, nil
+}
+
+func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[string]string) (*decoded, error) {
+	var row struct {
+		ID     string `json:"id"`
+		File   ref    `json:"file"`
+		SHA256 string `json:"sha256"`
+		Size   uint64 `json:"size"`
+		MIME   string `json:"mime"`
+	}
+	if field, err := decodeStrict(line, &row); err != nil {
+		return heldDecode("file_versions", line, field, err)
+	}
+	if !validID(row.ID) || !validSHA256(row.SHA256) || !validMIME(row.MIME) {
+		return heldRow("file_versions", row.ID, "malformed_record", "file version fields are invalid"), nil
+	}
+	file, deps, code, message, ok := requiredRef(row.File, "files")
+	if !ok && code == "malformed_record" {
+		return heldRow("file_versions", row.ID, code, message), nil
+	}
+	memberPath, pathOK := documentPath(file.ID, row.ID)
+	proj := fileVersionBody{ID: row.ID, File: file, SHA256: row.SHA256, Size: row.Size, MIME: row.MIME, Member: memberPath}
+	body, err := accepted("file_versions", row.ID, proj, deps, false)
+	if err != nil || body == nil {
+		return body, err
+	}
+	if pathOK {
+		body.member = memberPath
+	}
+	if !ok {
+		body.holdCode, body.holdMessage = code, message
+		return body, nil
+	}
+	if !pathOK {
+		body.holdCode = "malformed_record"
+		body.holdMessage = "file version path is invalid"
+		return body, nil
+	}
+	member := members[memberPath]
+	if member == nil {
+		body.holdCode = "missing_dependency"
+		body.holdMessage = "missing " + memberPath
+		return body, nil
+	}
+	if checksums[memberPath] != row.SHA256 {
+		body.holdCode = "checksum_mismatch"
+		body.holdMessage = "file version checksum does not match the archive member"
+		return body, nil
+	}
+	if member.UncompressedSize64 != row.Size {
+		body.holdCode = "size_mismatch"
+		body.holdMessage = "file version size does not match the archive member"
+	}
+	return body, nil
+}
+
+type contactBody struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name"`
+	Kind        string `json:"kind"`
+}
+
+type matterBody struct {
+	ID     string        `json:"id"`
+	Title  string        `json:"title"`
+	Client refProjection `json:"client"`
+}
+
+type partyBody struct {
+	ID      string        `json:"id"`
+	Matter  refProjection `json:"matter"`
+	Contact refProjection `json:"contact"`
+	Role    string        `json:"role"`
+}
+
+type noteBody struct {
+	ID     string        `json:"id"`
+	Matter refProjection `json:"matter"`
+	Body   string        `json:"body"`
+}
+
+type timeBody struct {
+	ID          string        `json:"id"`
+	Matter      refProjection `json:"matter"`
+	WorkDate    string        `json:"work_date"`
+	Minutes     uint32        `json:"minutes"`
+	Description string        `json:"description"`
+}
+
+type invoiceBody struct {
+	ID       string        `json:"id"`
+	Matter   refProjection `json:"matter"`
+	Number   string        `json:"number"`
+	IssuedOn string        `json:"issued_on"`
+	Currency string        `json:"currency"`
+}
+
+type lineBody struct {
+	ID          string          `json:"id"`
+	Invoice     refProjection   `json:"invoice"`
+	Description string          `json:"description"`
+	Amount      moneyProjection `json:"amount"`
+}
+
+type paymentBody struct {
+	ID            string           `json:"id"`
+	Matter        refProjection    `json:"matter"`
+	Partial       bool             `json:"partial"`
+	EffectiveDate string           `json:"effective_date,omitempty"`
+	Amount        *moneyProjection `json:"amount,omitempty"`
+}
+
+type allocationBody struct {
+	ID      string          `json:"id"`
+	Payment refProjection   `json:"payment"`
+	Invoice refProjection   `json:"invoice"`
+	Amount  moneyProjection `json:"amount"`
+}
+
+type trustAccountBody struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Currency string `json:"currency"`
+}
+
+type trustEntryBody struct {
+	ID            string          `json:"id"`
+	Account       refProjection   `json:"account"`
+	Amount        moneyProjection `json:"amount"`
+	Kind          string          `json:"kind"`
+	EffectiveDate string          `json:"effective_date"`
+	ReversalOf    *refProjection  `json:"reversal_of,omitempty"`
+}
+
+type fileBody struct {
+	ID      string         `json:"id"`
+	Name    string         `json:"name"`
+	Matter  *refProjection `json:"matter,omitempty"`
+	Contact *refProjection `json:"contact,omitempty"`
+}
+
+type fileVersionBody struct {
+	ID     string        `json:"id"`
+	File   refProjection `json:"file"`
+	SHA256 string        `json:"sha256"`
+	Size   uint64        `json:"size"`
+	MIME   string        `json:"mime"`
+	Member string        `json:"member,omitempty"`
+}
+
+func accepted(entity, id string, body any, deps []depRef, partial bool) (*decoded, error) {
+	encoded, err := project(body)
+	if err != nil {
+		return nil, err
+	}
+	posting, reason := classifyPosting(entity, partial)
+	if deps == nil {
+		deps = []depRef{}
+	}
+	return &decoded{entity: entity, sourceID: id, projection: encoded, deps: deps, posting: posting, postingReason: reason}, nil
+}
+
+func classifyPosting(entity string, partial bool) (string, string) {
+	switch entity {
+	case "trust_ledger":
+		return "blocked", "ledger_append_not_in_this_slice"
+	case "invoices", "invoice_lines", "payment_allocations":
+		return "blocked", "domain_commit_not_in_this_slice"
+	case "payments":
+		if partial {
+			return "blocked", "partial_payment"
+		}
+		return "blocked", "domain_commit_not_in_this_slice"
+	default:
+		return "not_applicable", ""
+	}
+}
+
+func project(body any) ([]byte, error) {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("projection: %w", err)
+	}
+	return encoded, nil
+}
+
+func heldDecode(entity string, line []byte, field string, err error) (*decoded, error) {
+	id := probeID(line)
+	if field != "" {
+		if id == "" {
+			return nil, errors.New("record ID must be a nonempty string")
+		}
+		return heldRow(entity, id, "unsupported_field", fmt.Sprintf("field %q is not staged", field)), nil
+	}
+	if !validID(id) {
+		return nil, fmt.Errorf("read %s record: %w", entity, err)
+	}
+	return heldRow(entity, id, "malformed_record", "record does not match the staged fields"), nil
+}
+
+func heldRow(entity, id, code, message string) *decoded {
+	posting, reason := classifyPosting(entity, false)
+	return &decoded{entity: entity, sourceID: id, holdCode: code, holdMessage: message, posting: posting, postingReason: reason}
+}
+
+func requiredRef(value ref, expected string) (refProjection, []depRef, string, string, bool) {
+	if value.Entity != expected || !entityPattern.MatchString(value.Entity) {
+		return refProjection{}, nil, "malformed_record", "reference entity is invalid", false
+	}
+	if value.Withheld {
+		if value.ID != "" || strings.TrimSpace(value.Reason) == "" || !validText(value.Reason, false) || len(value.Reason) > 128 {
+			return refProjection{}, nil, "malformed_record", "withheld reference is invalid", false
+		}
+		return refProjection{Entity: value.Entity, Withheld: true, Reason: value.Reason}, nil, "withheld_required_reference", "required reference is withheld", false
+	}
+	if value.Reason != "" || !validID(value.ID) {
+		return refProjection{}, nil, "malformed_record", "reference is invalid", false
+	}
+	proj := refProjection{Entity: value.Entity, ID: value.ID}
+	return proj, []depRef{{entity: value.Entity, id: value.ID}}, "", "", true
+}
+
+func decodeStrict(line []byte, dest any) (string, error) {
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dest); err != nil {
+		if field, ok := unknownField(err); ok {
+			return field, err
+		}
+		return "", err
+	}
+	var extra struct{}
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return "", errors.New("trailing JSON")
+	}
+	return "", nil
+}
+
+func unknownField(err error) (string, bool) {
+	const prefix = "json: unknown field "
+	message := err.Error()
+	if !strings.HasPrefix(message, prefix) {
+		return "", false
+	}
+	field, err := strconv.Unquote(message[len(prefix):])
+	if err != nil {
+		return "", false
+	}
+	return field, true
+}
+
+func probeID(line []byte) string {
+	var probe struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(line, &probe); err != nil {
+		return ""
+	}
+	return probe.ID
+}
+
+func canonicalMoney(value money) (string, string, error) {
+	if !currencyPattern.MatchString(value.Currency) || !minorPattern.MatchString(value.MinorUnits) {
+		return "", "", errors.New("invalid money")
+	}
+	amount, ok := new(big.Int).SetString(value.MinorUnits, 10)
+	if !ok || amount.String() != value.MinorUnits {
+		return "", "", errors.New("invalid money")
+	}
+	return amount.String(), value.Currency, nil
+}
+
+func validProvenance(value string) bool {
+	if value == "" || len(value) > 256 || strings.TrimSpace(value) != value {
+		return false
+	}
+	return validText(value, false)
+}
+
+func validID(value string) bool {
+	if value == "" || len(value) > 1024 || strings.TrimSpace(value) != value {
+		return false
+	}
+	return validText(value, false)
+}
+
+func validText(value string, newlines bool) bool {
+	if strings.TrimSpace(value) == "" && value != "" {
+		return false
+	}
+	for _, r := range value {
+		if r == '\n' || r == '\t' {
+			if !newlines {
+				return false
+			}
+			continue
+		}
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func validDate(value string) bool {
+	parsed, err := time.Parse("2006-01-02", value)
+	return err == nil && parsed.Format("2006-01-02") == value
+}
+
+func optionalDate(value string) bool {
+	return value == "" || validDate(value)
+}
+
+func validFileName(value string) bool {
+	if strings.TrimSpace(value) == "" || strings.ContainsAny(value, "/\\") {
+		return false
+	}
+	return validText(value, false)
+}
+
+func validMIME(value string) bool {
+	if value == "" || len(value) > 255 || !strings.Contains(value, "/") || strings.Contains(value, " ") {
+		return false
+	}
+	return validText(value, false)
+}
+
+func validSHA256(value string) bool {
+	if len(value) != 64 || strings.ToLower(value) != value {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+func documentPath(fileID, versionID string) (string, bool) {
+	if !pathSegment(fileID) || !pathSegment(versionID) {
+		return "", false
+	}
+	return "documents/" + fileID + "/" + versionID + "/original", true
+}
+
+func pathSegment(value string) bool {
+	return segmentPattern.MatchString(value) && value != "." && value != ".."
+}
+
+func zipMembers(archive io.ReaderAt, size int64, lim limits) (map[string]*zip.File, error) {
+	reader, err := zip.NewReader(archive, size)
+	if err != nil {
+		return nil, fmt.Errorf("open portable ZIP: %w", err)
+	}
+	if len(reader.File) > lim.members {
+		return nil, fmt.Errorf("portable import member limit exceeded")
+	}
+	members := make(map[string]*zip.File, len(reader.File))
+	for _, member := range reader.File {
+		if members[member.Name] != nil {
+			return nil, fmt.Errorf("duplicate archive member %q", member.Name)
+		}
+		members[member.Name] = member
+	}
+	return members, nil
+}
+
+func readChecksums(ctx context.Context, member *zip.File) (map[string]string, error) {
+	if member == nil {
+		return nil, errors.New("missing checksums")
+	}
+	input, err := member.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer input.Close()
+	lines := bufio.NewScanner(cancelReader{ctx, input})
+	lines.Buffer(nil, 128<<10)
+	out := map[string]string{}
+	for lines.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		hash, name, ok := strings.Cut(lines.Text(), "  ")
+		if !ok || name == "" {
+			return nil, errors.New("invalid checksum")
+		}
+		out[name] = hash
+	}
+	if err := lines.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func readAll(member *zip.File) ([]byte, error) {
+	input, err := member.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer input.Close()
+	return io.ReadAll(input)
+}
+
+type cancelReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r cancelReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
+func coverageLess(a, b EntityCoverage) bool {
+	if rank, other := entityRank(a.Entity), entityRank(b.Entity); rank != other {
+		return rank < other
+	}
+	return a.Entity < b.Entity
+}
