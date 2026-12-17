@@ -115,19 +115,26 @@ func validateManifestFields(fields map[string]json.RawMessage) (ManifestHeader, 
 			return ManifestHeader{}, fmt.Errorf("invalid manifest field %q: %w", field.name, err)
 		}
 	}
+	if err := checkManifestHeader(header); err != nil {
+		return ManifestHeader{}, err
+	}
+	return header, nil
+}
+
+func checkManifestHeader(header ManifestHeader) error {
 	if header.Format != formatIdentifier {
-		return ManifestHeader{}, fmt.Errorf("unsupported manifest format")
+		return fmt.Errorf("unsupported manifest format")
 	}
 	if strings.TrimSpace(header.ExportID) == "" || strings.TrimSpace(header.ApplicationVersion) == "" {
-		return ManifestHeader{}, fmt.Errorf("manifest export ID and application version must be nonempty")
+		return fmt.Errorf("manifest export ID and application version must be nonempty")
 	}
 	if header.CreatedAt.IsZero() || !strings.HasSuffix(header.CreatedAt.Format(time.RFC3339Nano), "Z") {
-		return ManifestHeader{}, fmt.Errorf("manifest creation time must be a UTC timestamp")
+		return fmt.Errorf("manifest creation time must be a UTC timestamp")
 	}
 	switch header.Completeness {
 	case "complete", "partial":
-		return header, nil
+		return nil
 	default:
-		return ManifestHeader{}, fmt.Errorf("invalid manifest completeness")
+		return fmt.Errorf("invalid manifest completeness")
 	}
 }
