@@ -617,6 +617,8 @@ jobs:
           tags: togavsu-core:local
           cache-from: type=gha,scope=togavsu-core
       - name: First run on one Compose up
+        env:
+          TOGAVSU_CI_HOSTED_PORTS: "1"
         run: sh scripts/ci/test-compose-first-run.sh
       - name: Demo build tests
         run: sh scripts/ci/test-demo.sh

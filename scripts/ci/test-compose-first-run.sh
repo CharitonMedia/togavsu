@@ -39,6 +39,25 @@ if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RE
   . "$root/scripts/ci/tagged-core-compose.sh"
   tagged_core_compose_services "$docker" >> "$work/marketplace-ci.yaml"
 fi
+# GitHub-hosted Ubuntu already listens on TCP 443, and compose.yaml publishes Caddy on
+# 0.0.0.0:80 and 0.0.0.0:443. TOGAVSU_CI_HOSTED_PORTS=1 is the hosted-test opt-in: it
+# overrides only those host bindings, on loopback, below Linux's ephemeral range
+# (32768-60999) and clear of the backup (28080/28443) and module (29080/29443) ports.
+# Probes use the matching HTTPS base. Unset keeps 80/443 and https://localhost.
+if [ "${TOGAVSU_CI_HOSTED_PORTS:-0}" = 1 ]; then
+  http_port=27080
+  https_port=27443
+  cat >> "$work/marketplace-ci.yaml" <<EOF
+  caddy:
+    ports: !override
+      - "127.0.0.1:${http_port}:80"
+      - "127.0.0.1:${https_port}:443"
+EOF
+  if [ -z "${TOGAVSU_CI_BASE:-}" ]; then
+    base=https://localhost:$https_port
+  fi
+  echo "hosted first-run publishes Caddy on 127.0.0.1:$http_port and 127.0.0.1:$https_port; probes use $base"
+fi
 compose() { "$docker" compose -p "$project" -f "$root/compose.yaml" -f "$work/marketplace-ci.yaml" "$@"; }
 cleanup() {
   status=$?
