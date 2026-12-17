@@ -1817,9 +1817,19 @@ func secondRenameSQL(opID, fresh, orig string) string {
 	return "ALTER DATABASE " + fresh + " RENAME TO " + orig + "; UPDATE togavsu_restore_op SET state = 'committed' WHERE op_id = " + opLit + " AND state = 'owned'; COMMIT;"
 }
 
+// startSleeper opens an unrelated session that sleeps for two minutes and returns its
+// backend pid. Each sleeper carries its own tag in its query. Killing psql does not end
+// its backend, so sleepers from earlier tests stay in pg_stat_activity until their two
+// minutes run out; without the tag the lookup could return one of those, and it would
+// then end on its own partway through this test.
 func startSleeper(t *testing.T, psql, admin string) int {
 	t.Helper()
-	cmd := exec.Command(psql, "--dbname", admin, "--command", "SELECT pg_sleep(120)")
+	raw := make([]byte, 8)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	tag := "sleeper_" + hex.EncodeToString(raw)
+	cmd := exec.Command(psql, "--dbname", admin, "--command", "SELECT pg_sleep(120), '"+tag+"'")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -1831,7 +1841,7 @@ func startSleeper(t *testing.T, psql, admin string) int {
 	})
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		lines, err := psqlLines(context.Background(), psql, admin, "SELECT pid FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep(120)%' AND pid <> pg_backend_pid()")
+		lines, err := psqlLines(context.Background(), psql, admin, "SELECT pid FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep(120), ''"+tag+"''%' AND pid <> pg_backend_pid()")
 		if err == nil && len(lines) > 0 {
 			pid, conv := strconv.Atoi(lines[0])
 			if conv == nil {
