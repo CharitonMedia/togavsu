@@ -316,6 +316,32 @@ func TestPortableOriginalRejectsDeclaredAccess(t *testing.T) {
 	}
 }
 
+func TestPortableOriginalAllowsExplicitFalse(t *testing.T) {
+	e := files.OpenTestEnv(t)
+	ctx := context.Background()
+	body := zipArchive(t, map[string]string{
+		"matters": `{"id":"matter-1"}`,
+		"files":   `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"attorney_only":false,"shared_with_client":false,"library":false}`,
+		"file_versions": fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"number":1,"media_type":"application/pdf","size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`,
+			len(portableBody), shaHex([]byte(portableBody)), portableSavedAt),
+	}, map[string]string{"documents/file-1/ver-1/original": portableBody})
+	got, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), importRequest(body, string(e.OpenMatter()), "", portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-false"}, "Open.pdf"))
+	if err != nil || got.Repeated {
+		t.Fatalf("explicit false %+v %v", got, err)
+	}
+	var attorney, shared int
+	var library bool
+	if err := e.Pool().QueryRowContext(ctx, `SELECT attorney_only, shared_with_client, library FROM files WHERE id = $1`, string(got.FileID)).Scan(&attorney, &shared, &library); err != nil {
+		t.Fatal(err)
+	}
+	if attorney != 0 || shared != 0 || library || countRows(t, e, `SELECT count(*) FROM files`) != 1 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+		t.Fatal("explicit false did not import as an ordinary file")
+	}
+	if readVersion(t, e, e.Staff(), got.FileID, got.VersionID) != portableBody {
+		t.Fatal("explicit false changed the original bytes")
+	}
+}
+
 func TestPortableOriginalDestinationRejectsMedia(t *testing.T) {
 	e := files.OpenTestEnv(t)
 	ctx := context.Background()
