@@ -97467,6 +97467,7 @@
           "backups.restore_warning_minutes",
           "backups.unfinished_upload_hours",
           "backups.passphrase",
+          "migration.portable_staging_retention_hours",
           "api.webhook_attempts",
           "api.webhook_window_hours",
           "llms.show_firm_name",
@@ -111532,6 +111533,17 @@
       "minimum": 1,
       "maximum": 8760,
       "help": "Hours an unfinished backup upload waits before Togavsu deletes it. It counts from the last piece that arrived. Togavsu checks every hour and when a new piecewise upload starts. A piece that comes after that gets told the upload is gone, so the sender starts over."
+    },
+    {
+      "key": "migration.portable_staging_retention_hours",
+      "type": "integer",
+      "tab": "migration",
+      "default": 24,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 8760,
+      "help": "Hours Togavsu keeps encrypted portable archive staging before removing it."
     },
     {
       "key": "backups.passphrase",

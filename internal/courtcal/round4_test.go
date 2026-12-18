@@ -30,7 +30,10 @@ func TestRevokedAttachmentTimeLeavesTheResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(got)
+	// The wall-clock timestamps can contain the same digits as the event time.
+	payload := got
+	payload.CreatedAt, payload.UpdatedAt = time.Time{}, time.Time{}
+	raw, _ := json.Marshal(payload)
 	if got.Time != "" || !got.TimeFrom.IsZero() || strings.Contains(string(raw), "9:00") || strings.Contains(got.Fingerprint, "9:00") {
 		t.Fatalf("borrowed time still visible: %s", raw)
 	}
