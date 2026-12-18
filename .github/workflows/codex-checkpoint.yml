@@ -17,8 +17,7 @@ jobs:
         env:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: test "$HEAD_REPO" = "$REPO" && test "$BASE_REF" = main
+        run: test "$HEAD_REPO" = "$REPO"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -229,7 +228,7 @@ jobs:
           pr=json.load(urllib.request.urlopen(req))
           if pr["head"]["sha"]!=os.environ["HEAD_SHA"]:
               raise SystemExit("The PR head moved after this review started")
-          if pr["base"]["sha"]!=os.environ["BASE_SHA"] or pr["base"]["ref"]!="main":
+          if pr["base"]["sha"]!=os.environ["BASE_SHA"]:
               raise SystemExit("The PR base moved after this review started")
           task_labels=[x["name"].split(":",1)[1] for x in pr.get("labels",[]) if x["name"].startswith("togavsu-task:")]
           live="unassigned" if not task_labels else task_labels[0] if len(task_labels)==1 and task_labels[0]!="unassigned" else None
