@@ -88,9 +88,25 @@ func TestApproveReadyContactBindsRevision(t *testing.T) {
 	if containsPlaintext(t, fx.dir, secretName) || containsPlaintext(t, fx.dir, secretRaw) {
 		t.Fatal("staging kept contact or evidence text")
 	}
+	wantBinding := approvalAuditBinding{
+		PreviewRevision:   revision,
+		ArchiveDigest:     granted.ArchiveDigest,
+		ProfileID:         sel.ProfileID,
+		SourceSystem:      granted.SourceSystem,
+		DatasetID:         granted.DatasetID,
+		EvidenceReference: sel.EvidenceReference,
+		EvidenceRevision:  sel.EvidenceRevision,
+	}
 	for _, row := range fx.rows(t) {
-		if row.Entity == auditEntity && (strings.Contains(row.NewValue, secretName) || strings.Contains(row.NewValue, "c-ready") || strings.Contains(row.Reason, secretName)) {
+		if row.Entity != auditEntity {
+			continue
+		}
+		if strings.Contains(row.NewValue, secretName) || strings.Contains(row.NewValue, "c-ready") || strings.Contains(row.Reason, secretName) {
 			t.Fatalf("audit carried contact text %+v", row)
+		}
+		var binding approvalAuditBinding
+		if err := json.Unmarshal([]byte(row.NewValue), &binding); err != nil || binding != wantBinding {
+			t.Fatalf("audit binding %+v, want %+v: %v", binding, wantBinding, err)
 		}
 	}
 	stale := sel

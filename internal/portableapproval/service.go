@@ -564,6 +564,18 @@ func newOperation(approval portableimport.ContactApproval, principal domain.Prin
 	return approval, nil
 }
 
+// approvalAuditBinding contains the verified identifiers needed to audit an
+// approval after staging is gone. It excludes contacts and evidence contents.
+type approvalAuditBinding struct {
+	PreviewRevision   string `json:"preview_revision"`
+	ArchiveDigest     string `json:"archive_digest"`
+	ProfileID         string `json:"profile_id"`
+	SourceSystem      string `json:"source_system"`
+	DatasetID         string `json:"dataset_id"`
+	EvidenceReference string `json:"evidence_reference"`
+	EvidenceRevision  string `json:"evidence_revision"`
+}
+
 func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, phase string, approval portableimport.ContactApproval) error {
 	id := domain.ID(approval.IntentAuditID)
 	field := "approval_intent"
@@ -577,14 +589,29 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 	}
 	sum := sha256.Sum256([]byte(auditEntity + "\x00" + approval.FirmID + "\x00" + approval.JobID))
 	entityID := domain.ID(hex.EncodeToString(sum[:]))
+	value, err := json.Marshal(approvalAuditBinding{
+		PreviewRevision:   approval.Revision,
+		ArchiveDigest:     approval.ArchiveDigest,
+		ProfileID:         approval.ProfileID,
+		SourceSystem:      approval.SourceSystem,
+		DatasetID:         approval.DatasetID,
+		EvidenceReference: approval.EvidenceReference,
+		EvidenceRevision:  approval.EvidenceRevision,
+	})
+	if err != nil {
+		return fmt.Errorf("encode portable contact approval audit binding: %w", err)
+	}
 	reason := "contact import approval"
 	if phase != portableimport.ApprovalPhaseIntent {
 		intent, err := s.recorder.Get(ctx, domain.ID(approval.IntentAuditID))
 		if err != nil {
 			return fmt.Errorf("portable contact approval audit intent unavailable: %w", err)
 		}
+		// Older intents stored only the preview revision. Their outcome can
+		// still be appended using the binding in the encrypted seal.
+		matchesBinding := intent.NewValue == string(value) || intent.NewValue == approval.Revision
 		if intent.ActorID != domain.ID(approval.AdministratorID) || intent.Entity != auditEntity ||
-			intent.EntityID != entityID || intent.Field != "approval_intent" || intent.NewValue != approval.Revision {
+			intent.EntityID != entityID || intent.Field != "approval_intent" || !matchesBinding {
 			return errors.New("portable contact approval audit intent does not match the seal")
 		}
 		principal = domain.Principal{UserID: intent.ActorID, Source: domain.ActorSource(intent.Source)}
@@ -595,7 +622,7 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 	}
 	return s.record(ctx, principal, audit.Change{
 		ID: id, Entity: auditEntity, EntityID: entityID, Field: field,
-		New: approval.Revision, Reason: reason,
+		New: string(value), Reason: reason,
 	})
 }
 
