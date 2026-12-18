@@ -16,7 +16,8 @@
 // does not decide that the association is authorized.
 // CommitAllowed is always false. This package does not write domain rows,
 // ledgers, file bytes, audit history, or module schemas, and it has no
-// approval route.
+// approval route. A later boundary may seal one contact approval beside the
+// association. That seal does not by itself authorize a commit.
 //
 // The settings registry has no retention lifetime for this staging. Cleanup
 // removes sealed jobs, cancellation markers, and unpublished partials strictly
