@@ -97,6 +97,26 @@ const PortableApprovalRejected = "This contact approval could not be saved."
 // PortableApprovalStoredNotice is the redirect after a seal is published.
 const PortableApprovalStoredNotice = "Contact approval stored."
 
+// PortableContactCommitNotice is the redirect after the stored approval is written.
+const PortableContactCommitNotice = "Approved new contacts were committed."
+
+// PortableContactCommitRepeatedNotice is the redirect when that write was already stored.
+const PortableContactCommitRepeatedNotice = "Those approved contacts were already committed."
+
+// PortableContactCommitMissing means this upload has no published contact approval.
+const PortableContactCommitMissing = "No stored contact approval can be committed."
+
+// PortableContactCommitStale means the posted revision is not the stored approval.
+const PortableContactCommitStale = "The stored contact approval is no longer current."
+
+// PortableContactCommitRejected means the commit form or the writer refused the call.
+// The text does not include a storage error.
+const PortableContactCommitRejected = "This contact commit was refused."
+
+// PortableContactCommitConflict means the source identity or destination contact
+// does not match the approved facts.
+const PortableContactCommitConflict = "This contact commit conflicts with a stored contact."
+
 // PortableApprovalNone means this upload has no contact-approval seal.
 const PortableApprovalNone = "No contact approval is stored for this upload."
 
@@ -160,6 +180,10 @@ type PortableReviewPage struct {
 	ApprovalStored         string
 	ApprovalStoredRevision string
 	ApprovalStoredIDs      []string
+	// ContactCommit is true when a separate action may write the stored
+	// new-contact approval. CommitAllowed stays false: the preview itself
+	// still cannot commit.
+	ContactCommit bool
 }
 
 // PortableReviewAdmin is the core staging service behind the review screen.
@@ -185,6 +209,9 @@ type PortableReviewAdmin interface {
 	PreviewContacts(r *http.Request, p domain.Principal, job string) (PortableReviewPage, error)
 	// ApproveContacts stores the approval for the posted revision and selection.
 	ApproveContacts(r *http.Request, p domain.Principal, job string) error
+	// CommitContacts writes the stored approval. repeated is true when the
+	// call found that approval already committed and wrote nothing.
+	CommitContacts(r *http.Request, p domain.Principal, job string) (repeated bool, err error)
 }
 
 func (h *Handler) portableReviewRoutes(m *http.ServeMux) {
@@ -237,6 +264,28 @@ func (h *Handler) portableReviewRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST "+PortableReviewPath+"/{job}/contacts", func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, PortableApprovalFormBytes)
 		h.portableContactsPost(w, r)
+	})
+	m.HandleFunc("POST "+PortableReviewPath+"/{job}/contacts/commit", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, PortableApprovalFormBytes)
+		h.form(func(r *http.Request, p domain.Principal) (string, string, error) {
+			job := r.PathValue("job")
+			back := portableJobPath(job)
+			if err := admin(p); err != nil {
+				return back, "", err
+			}
+			if h.Portable == nil {
+				return back, "", portableReviewError(domain.CodeNotFound, PortableReviewUnavailable)
+			}
+			repeated, err := h.Portable.CommitContacts(r, p, job)
+			if err != nil {
+				return back, "", err
+			}
+			notice := PortableContactCommitNotice
+			if repeated {
+				notice = PortableContactCommitRepeatedNotice
+			}
+			return back, notice, nil
+		})(w, r)
 	})
 }
 

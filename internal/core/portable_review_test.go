@@ -216,7 +216,7 @@ func TestPortableReviewScreen(t *testing.T) {
 
 	blank := rh.do(http.MethodGet, dashboard.PortableReviewPath, reviewOwnerA, string(domain.RoleAdmin), nil, "")
 	blankBody := blank.Body.String()
-	if blank.Code != http.StatusOK || !strings.Contains(blankBody, "Stage for review") || !strings.Contains(blankBody, "This screen does not write firm records.") {
+	if blank.Code != http.StatusOK || !strings.Contains(blankBody, "Stage for review") || !strings.Contains(blankBody, "Approval does not write firm records.") {
 		t.Fatalf("upload screen: %d %s", blank.Code, blankBody)
 	}
 	if strings.Contains(blankBody, "Save independent evidence") || strings.Contains(blankBody, "Confirm source evidence") || strings.Contains(blankBody, ">Approve<") {

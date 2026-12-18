@@ -41,6 +41,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
+	"github.com/CharitonMedia/togavsu/internal/portablecommit"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -183,7 +184,10 @@ type App struct {
 	portableSource *portablesource.Service
 	// portableApproval approves eligible new contacts on the review screen.
 	// It does not write firm records.
-	portableApproval  *portableapproval.Service
+	portableApproval *portableapproval.Service
+	// portableCommit writes the stored new-contact approval. Approval stays a
+	// separate step and cannot commit.
+	portableCommit    *portablecommit.Service
 	stopAuditRecovery context.CancelFunc
 	auditRecoveryDone chan struct{}
 	stopDocs          context.CancelFunc
@@ -480,7 +484,8 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	// The field key seals portable-import previews on the data volume. The
 	// review screen can approve eligible new contacts from that repository.
-	// Commit stays closed, and this does not add a schema migration.
+	// Commit is a separate action for that stored approval. This does not add
+	// a schema migration.
 	staging, err := openPortableStaging(dataDir, cfg.Key)
 	if err != nil {
 		return fail(err)
@@ -496,6 +501,11 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableApproval = contactApproval
+	contactCommit, err := openPortableCommit(staging, contactApproval, app.Practice, store, aud)
+	if err != nil {
+		return fail(err)
+	}
+	app.portableCommit = contactCommit
 	docs, err := openFiles(ctx, pool, aud, reg, store, app.Practice.Policy.Walls, cfg.Key, dataDir, now, sysMail)
 	if err != nil {
 		return fail(err)

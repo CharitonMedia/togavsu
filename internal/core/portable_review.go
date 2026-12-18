@@ -29,7 +29,8 @@ const portableArchiveMax = 32 << 20
 
 // portableReviewAdmin serves the administrator review screen from the encrypted
 // staging repository. Source evidence review and confirmation use the
-// association service. Approval and domain writes stay closed.
+// association service. Contact approval does not write firm records. Commit is
+// a separate action for a stored new-contact approval.
 type portableReviewAdmin struct {
 	app *App
 }

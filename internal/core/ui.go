@@ -54,7 +54,9 @@ func portableContactForm(path string) bool {
 		return false
 	}
 	_, suffix, ok := strings.Cut(rest, "/")
-	return ok && suffix == "contacts"
+	// Commit is a separate post. It uses the same leading-csrf read so sign-in
+	// does not parse the body before the handler's cap.
+	return ok && (suffix == "contacts" || suffix == "contacts/commit")
 }
 
 func urlencodedCSRF(r *http.Request) string {
