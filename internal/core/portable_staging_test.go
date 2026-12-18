@@ -30,7 +30,7 @@ func TestOpenPortableStagingRejectsUnavailableKey(t *testing.T) {
 }
 
 func TestOpenPortableStagingUsesTheDataVolume(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "new-install", "data")
 	key := bytes.Repeat([]byte{7}, 32)
 	repo, err := openPortableStaging(dir, key)
 	if err != nil {

@@ -310,6 +310,39 @@ func TestRegistrationAuditsBeforePublicationAndDeduplicatesRetry(t *testing.T) {
 	}
 }
 
+func TestEvidenceOutcomeMustRecoverBeforeConfirmationOrSupersession(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _ := newRepo(t)
+	rec := newAudit(t)
+	recorder := &outcomeGate{inner: rec.svc, field: "registration_published"}
+	svc, _ := newService(t, repo, firmName, recorder)
+	admin := testAdmin(t)
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+		t.Fatal(err)
+	}
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	recorder.fail = true
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revCurrent)); err == nil {
+		t.Fatal("registration acknowledged the failed outcome")
+	}
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("confirmation without the evidence outcome: %v", err)
+	}
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revNext)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("supersession without the evidence outcome: %v", err)
+	}
+	recorder.fail = false
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revCurrent)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revNext)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAuditFailureLeavesNoAssociation(t *testing.T) {
 	ctx := context.Background()
 	repo, _, dir := newRepo(t)
@@ -926,6 +959,7 @@ func auditFieldValues(t *testing.T, mem *audit.Memory, field string) string {
 type outcomeGate struct {
 	inner Recorder
 	fail  bool
+	field string
 }
 
 func (o *outcomeGate) Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error) {
@@ -933,7 +967,11 @@ func (o *outcomeGate) Get(ctx context.Context, id domain.ID) (domain.AuditEntry,
 }
 
 func (o *outcomeGate) Record(ctx context.Context, who domain.Principal, change audit.Change) (domain.AuditEntry, error) {
-	if o.fail && change.Field == auditFieldPublished {
+	field := o.field
+	if field == "" {
+		field = auditFieldPublished
+	}
+	if o.fail && change.Field == field {
 		return domain.AuditEntry{}, errors.New("outcome audit stopped")
 	}
 	return o.inner.Record(ctx, who, change)

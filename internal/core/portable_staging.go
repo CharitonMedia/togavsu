@@ -1,6 +1,8 @@
 package core
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
@@ -16,7 +18,15 @@ func openPortableStaging(dataDir string, key []byte) (*portableimport.Repository
 	if dataDir == "" {
 		dataDir = DataDir
 	}
-	return portableimport.OpenRepository(filepath.Join(dataDir, portableImportDir), key)
+	root := filepath.Join(dataDir, portableImportDir)
+	repo, err := portableimport.OpenRepository(root, key)
+	if !errors.Is(err, os.ErrNotExist) {
+		return repo, err
+	}
+	if err := os.MkdirAll(dataDir, os.ModePerm&0o700); err != nil {
+		return nil, err
+	}
+	return portableimport.OpenRepository(root, key)
 }
 
 // PortableStaging returns the encrypted preview repository opened with the

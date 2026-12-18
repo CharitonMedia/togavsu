@@ -274,6 +274,11 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(pub
 		return err
 	}
 	installingThis := hasMarker && marker.Revision == evidence.Revision
+	if hasMarker && hasCurrent && marker.Revision == current && !installingThis {
+		// The current revision still needs its publication audit. Preserve
+		// its recovery marker until an exact retry completes it.
+		return ErrAssociationConflict
+	}
 	if slices.Contains(pointer.Superseded, evidence.Revision) || (acked && hasCurrent && current != evidence.Revision && !installingThis) {
 		return ErrEvidenceNotCurrent
 	}
@@ -526,6 +531,13 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 	current, currentOK, err := r.currentRevision(scope.Owner, reference)
 	if err != nil {
 		return Association{}, err
+	}
+	marker, hasMarker, err := r.readInstalling(scope.Owner, reference)
+	if err != nil {
+		return Association{}, err
+	}
+	if currentOK && hasMarker && marker.Revision == current {
+		return Association{}, ErrNotPublished
 	}
 	pending, pendingOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBindingPending)
 	if err != nil && !errors.Is(err, ErrCorrupt) {
