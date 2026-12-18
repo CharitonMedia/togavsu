@@ -202,7 +202,7 @@ func planPreparation(ctx context.Context, prep *Preparation, mappings Mappings) 
 		Findings:      listed,
 		Exclusions:    exclusions,
 		Renditions:    prep.Renditions,
-		DomainWrites:  0,
+		DomainWrites:  int(0),
 		CommitAllowed: false,
 		ReviewBlocked: true,
 	}, nil
@@ -269,16 +269,15 @@ func currentIsLast(current string, versions []VersionPlan) bool {
 }
 
 func highest(codes []string) string {
-	rank := map[string]int{codeContradictory: 3, codeWithheld: 2, codeUnresolved: 1}
-	best := ""
-	bestRank := 0
-	for _, code := range codes {
-		if rank[code] > bestRank {
-			best = code
-			bestRank = rank[code]
+	// Earlier codes outrank later ones. An empty code is not a finding.
+	for _, want := range []string{codeContradictory, codeWithheld, codeUnresolved} {
+		for _, code := range codes {
+			if code == want {
+				return want
+			}
 		}
 	}
-	return best
+	return ""
 }
 
 func resolveAnchor(ref Reference, index map[string]indexedDestination) Anchor {
