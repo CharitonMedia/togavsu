@@ -412,7 +412,9 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 	if err := writeStamp(dir, fileCancelled, stateCancelled, r.clock()); err != nil {
 		return err
 	}
-	for _, name := range []string{filePublished, filePending, fileMeta, fileBinding, fileBindingPending} {
+	for _, name := range []string{filePublished, filePending, fileMeta, fileBinding, fileBindingPending,
+		string(SourceIntakeMarker), string(SourceReviewMarker),
+		string(SourceIntakeMarker) + stampPartialExt, string(SourceReviewMarker) + stampPartialExt} {
 		if err := removeIfExists(filepath.Join(dir, name)); err != nil {
 			return err
 		}

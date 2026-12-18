@@ -178,6 +178,48 @@ func TestPortableSourceConfirmation(t *testing.T) {
 	}
 }
 
+func TestPortableSourceRejectsUndisplayableEvidence(t *testing.T) {
+	rh := newReviewHarness(t)
+	job := rh.stageJob(reviewOwnerA, syntheticArchive(t))
+	for _, payload := range []string{"evidence\x00payload", string([]byte{0xff})} {
+		form := sourceIntakeForm()
+		form.Set("evidence_payload", payload)
+		assertSafeRedirect(t, rh.postForm(reviewOwnerA, sourcePath(job), form), dashboard.PortableSourceRejected)
+	}
+	form := sourceIntakeForm()
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, sourcePath(job), form), "Independent evidence saved.")
+
+	ctx := context.Background()
+	scope := portableimport.Scope{Owner: rh.repo.InstallationID(), Job: job}
+	value, ok, err := rh.repo.ReadSourceMarker(ctx, scope, portableimport.SourceIntakeMarker)
+	if err != nil || !ok || string(value) != reviewProfileID+"\n"+reviewEvidenceRef+"\n"+reviewRevision {
+		t.Fatalf("private intake marker missing: %v %v", ok, err)
+	}
+	rows, err := rh.audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_stage", EntityID: domain.ID(job), Field: sourceIntakeField})
+	if err != nil || len(rows) != 1 || rows[0].NewValue != "recorded" {
+		t.Fatalf("staging audit marker: %+v %v", rows, err)
+	}
+
+	admin := reviewPrincipal(reviewOwnerA)
+	if err := rh.source.RegisterEvidence(ctx, admin, portableimport.Evidence{
+		FirmID: scope.Owner, Reference: reviewEvidenceRef, Revision: reviewRevisionNext,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset,
+		Payload: []byte("evidence\x00payload"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rh.repo.WriteSourceMarker(ctx, scope, portableimport.SourceIntakeMarker,
+		[]byte(reviewProfileID+"\n"+reviewEvidenceRef+"\n"+reviewRevisionNext), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	page := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "")
+	if strings.Contains(page.Body.String(), "Record evidence review") {
+		t.Fatal("review action offered for evidence the page cannot show")
+	}
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, reviewPath(job), url.Values{"csrf": {reviewCSRF}}), dashboard.PortableSourceUnavailable)
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}}), dashboard.PortableSourceUnavailable)
+}
+
 func TestPortableSourcePartialAuditRetry(t *testing.T) {
 	store := &failOnceAudit{Memory: audit.NewMemory(), field: "source_association_published"}
 	rh := newReviewHarnessStore(t, store)
@@ -361,7 +403,7 @@ func TestConfirmedUploadKeepsOriginalRevision(t *testing.T) {
 		t.Fatalf("binding %+v %v", binding, err)
 	}
 	rows, err := rh.audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "source_intake"})
-	if err != nil || len(rows) == 0 || !strings.HasSuffix(rows[len(rows)-1].NewValue, "\n"+reviewRevision) {
+	if err != nil || len(rows) == 0 || rows[len(rows)-1].NewValue != "recorded" {
 		t.Fatalf("intake marker changed: %+v %v", rows, err)
 	}
 	again := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "").Body.String()
@@ -449,7 +491,7 @@ func TestIntakePublicationSerializesWithConfirmation(t *testing.T) {
 	}
 
 	rows, err := rh.audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "source_intake"})
-	if err != nil || len(rows) == 0 || !strings.HasSuffix(rows[len(rows)-1].NewValue, "\n"+reviewRevision) {
+	if err != nil || len(rows) == 0 || rows[len(rows)-1].NewValue != "recorded" {
 		t.Fatalf("marker changed before the stale attempt: %+v %v", rows, err)
 	}
 	if err := rh.source.RegisterEvidence(ctx, who, portableimport.Evidence{
@@ -467,7 +509,7 @@ func TestIntakePublicationSerializesWithConfirmation(t *testing.T) {
 		t.Fatalf("newer revision after confirmation: %v", err)
 	}
 	rows, err = rh.audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "source_intake"})
-	if err != nil || len(rows) == 0 || !strings.HasSuffix(rows[len(rows)-1].NewValue, "\n"+reviewRevision) {
+	if err != nil || len(rows) == 0 || rows[len(rows)-1].NewValue != "recorded" {
 		t.Fatalf("marker %+v %v", rows, err)
 	}
 	reopenedRepo, err := openPortableStaging(rh.dir, key)
