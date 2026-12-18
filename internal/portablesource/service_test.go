@@ -577,6 +577,105 @@ func TestConfirmationRechecksAdministratorBeforePublication(t *testing.T) {
 	}
 }
 
+func TestDemotedReviewerDoesNotAuthorizeAnotherAdministrator(t *testing.T) {
+	ctx := context.Background()
+	repo, key, dir := newRepo(t)
+	installID := repo.InstallationID()
+	rec := newAudit(t)
+	reviewer := testAdmin(t)
+	confirmer := reviewer
+	var err error
+	confirmer.UserID, err = domain.ComposeV7(1_767_225_600_000, 4, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminRoles, err := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	staffRoles, err := domain.MarshalRoles([]domain.Role{domain.RoleStaff})
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := &userMap{users: map[domain.ID]domain.User{
+		reviewer.UserID:  {Meta: domain.Meta{ID: reviewer.UserID}, Roles: adminRoles, Active: true},
+		confirmer.UserID: {Meta: domain.Meta{ID: confirmer.UserID}, Roles: adminRoles, Active: true},
+	}}
+	gate, err := NewInstallGate(users, installID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(repo, gate, rec.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterProfile(ctx, reviewer, portableimport.Profile{
+		FirmID: installID, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	registered := evidence(revCurrent)
+	registered.FirmID = installID
+	registerFixtureEvidence(t, svc, reviewer, registered)
+	stageJob(t, repo, installID, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
+	stageJob(t, repo, installID, jobTwo, syntheticArchive(t, "export-2", verifiedSys, verifiedSet))
+	reviewStagedEvidence(t, svc, reviewer, installID, jobOne, registered)
+	original, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: "portable_import_evidence_review"})
+	if err != nil || len(original) != 1 || original[0].ActorID != reviewer.UserID {
+		t.Fatalf("review audit %+v err %v", original, err)
+	}
+	request := Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}
+	demoted := users.users[reviewer.UserID]
+	demoted.Roles = staffRoles
+	users.users[reviewer.UserID] = demoted
+	if _, err := svc.Confirm(ctx, confirmer, request); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("demoted reviewer authorized another administrator: %v", err)
+	}
+	disabled := demoted
+	disabled.Roles = adminRoles
+	disabled.Active = false
+	users.users[reviewer.UserID] = disabled
+	reopened, err := portableimport.OpenRepository(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := New(reopened, gate, rec.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := again.Confirm(ctx, confirmer, request); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("disabled reviewer authorized confirmation after reopen: %v", err)
+	}
+	if _, ok, err := reopened.Association(ctx, portableimport.Scope{Owner: installID, Job: jobOne}); err != nil || ok {
+		t.Fatalf("revoked review published a binding: found %v, err %v", ok, err)
+	}
+	reviewStagedEvidence(t, again, confirmer, installID, jobOne, registered)
+	reviews, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: "portable_import_evidence_review"})
+	if err != nil || len(reviews) != 2 {
+		t.Fatalf("fresh review rewrote history: %+v err %v", reviews, err)
+	}
+	kept := false
+	for _, row := range reviews {
+		if row.ID == original[0].ID && row.ActorID == reviewer.UserID && row.NewValue == original[0].NewValue {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Fatalf("original review changed: %+v", reviews)
+	}
+	got, err := again.Confirm(ctx, confirmer, request)
+	if err != nil || got.CommitAllowed || got.Authorization != authorizationNotEvaluated || got.EvidenceRevision != revCurrent {
+		t.Fatalf("fresh review %+v err %v", got, err)
+	}
+	if _, err := again.Confirm(ctx, confirmer, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobTwo, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("fresh review authorized a different upload: %v", err)
+	}
+	recalled, err := again.Recall(ctx, confirmer, installID, jobOne)
+	if err != nil || recalled.ArchiveDigest != got.ArchiveDigest || recalled.CommitAllowed {
+		t.Fatalf("completed binding changed %+v err %v", recalled, err)
+	}
+}
+
 func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 	ctx := context.Background()
 	repo, key, dir := newRepo(t)
