@@ -264,6 +264,44 @@ func TestPendingBindingCannotBeSupersededByAnotherEvidenceReference(t *testing.T
 	}
 }
 
+func TestRegistrationRetriesSyncExistingAncestorEntries(t *testing.T) {
+	ctx := context.Background()
+	profile := Profile{FirmID: "firm", ID: "profile", Namespace: "synthetic.namespace"}
+	evidence := Evidence{
+		FirmID: profile.FirmID, Reference: "evidence", Revision: "rev-1",
+		Namespace: profile.Namespace, SourceSystem: "verified-system", DatasetID: "verified-dataset",
+	}
+	for _, tc := range []struct {
+		name string
+		save func(*Repository) error
+	}{
+		{"profile", func(repo *Repository) error { return repo.SaveProfile(ctx, profile) }},
+		{"evidence", func(repo *Repository) error { return repo.SaveEvidence(ctx, evidence) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newStagingRepo(t)
+			syncFailure := errors.New("repository root sync failed")
+			previous := persistDir
+			t.Cleanup(func() { persistDir = previous })
+			persistDir = func(dir string) error {
+				if dir == repo.root {
+					return syncFailure
+				}
+				return previous(dir)
+			}
+			for attempt := 1; attempt <= 2; attempt++ {
+				if err := tc.save(repo); !errors.Is(err, syncFailure) {
+					t.Fatalf("attempt %d returned %v, want root sync failure", attempt, err)
+				}
+			}
+			persistDir = previous
+			if err := tc.save(repo); err != nil {
+				t.Fatalf("registration did not recover: %v", err)
+			}
+		})
+	}
+}
+
 func TestCleanupWaitsForTheEvidenceInstallLock(t *testing.T) {
 	dir := t.TempDir()
 	key := stagingKey(7)

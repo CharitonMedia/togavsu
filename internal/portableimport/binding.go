@@ -153,6 +153,9 @@ func (r *Repository) SaveProfile(ctx context.Context, profile Profile) error {
 	}
 	defer unlock()
 	path := r.profilePath(profile.FirmID, profile.ID)
+	if err := r.prepareBindingDirectory(filepath.Dir(path)); err != nil {
+		return err
+	}
 	have, ok, err := readSealed(r.key, profileAAD(profile.FirmID, profile.ID), path)
 	if err != nil && !errors.Is(err, ErrCorrupt) {
 		return err
@@ -224,6 +227,9 @@ func (r *Repository) SaveEvidence(ctx context.Context, evidence Evidence) error 
 
 func (r *Repository) saveEvidence(evidence Evidence, raw []byte) error {
 	dir := r.evidenceDir(evidence.FirmID, evidence.Reference)
+	if err := r.prepareBindingDirectory(dir); err != nil {
+		return err
+	}
 	current, hasCurrent, err := r.currentRevision(evidence.FirmID, evidence.Reference)
 	if err != nil {
 		return err
@@ -783,6 +789,22 @@ func readSealed(key, aad []byte, path string) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	return plain, true, nil
+}
+
+// prepareBindingDirectory makes every entry below the repository root
+// durable, including directories left visible by a failed earlier sync.
+func (r *Repository) prepareBindingDirectory(dir string) error {
+	if err := mkdirDurable(dir); err != nil {
+		return err
+	}
+	for parent := filepath.Dir(dir); ; parent = filepath.Dir(parent) {
+		if err := persistDir(parent); err != nil {
+			return err
+		}
+		if parent == filepath.Clean(r.root) {
+			return nil
+		}
+	}
 }
 
 // replaceSealed installs sealed bytes by writing a synced temporary file and
