@@ -37,7 +37,10 @@
 // its MyCase ID. Open Date, Practice Area, and the attorney headers stay
 // unresolved, so the archive does not invent a title, opened date, practice
 // area, client role, destination status, access grant, or matter wall, and it
-// does not write a matter party. Other areas are reported and are not
+// does not write a matter party. Each kept case reports the unavailable title,
+// the unavailable client, and the unestablished party link as separate gaps.
+// The archive repeats each of those reasons once, without source cell text.
+// Other areas are reported and are not
 // canonical records. Caller-supplied source metadata is copied and is not
 // treated as verified. The archive does not post or approve domain rows.
 package portablemycase

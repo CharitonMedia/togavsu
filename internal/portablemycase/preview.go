@@ -24,6 +24,8 @@ const (
 	gapMalformed         = "identity_malformed"
 	gapUnusable          = "identity_unusable"
 	gapUnsupported       = "unsupported_entity"
+	gapTitle             = "matter_title_unavailable"
+	gapClient            = "matter_client_unavailable"
 	gapParty             = "party_link_unestablished"
 	maxPreviewLine       = 1 << 20
 	maxPreviewID         = 1 << 10
@@ -425,7 +427,7 @@ func selectMatters(drafts []matterDraft) ([][]byte, []RecordRef, []Gap, error) {
 		accepted++
 		idBytes += len(draft.id)
 		gaps = append(gaps, draft.gaps...)
-		gaps = append(gaps, Gap{Code: gapParty, Area: draft.ref.Area, Row: draft.ref.Row, SourceID: draft.ref.SourceID})
+		gaps = append(gaps, matterHoldGaps(draft.ref)...)
 		kept = append(kept, draft)
 	}
 	sort.Slice(kept, func(i, j int) bool { return kept[i].id < kept[j].id })
@@ -443,6 +445,18 @@ func selectMatters(drafts []matterDraft) ([][]byte, []RecordRef, []Gap, error) {
 		refs = append(refs, draft.ref)
 	}
 	return lines, refs, gaps, nil
+}
+
+// matterHoldGaps reports the three reasons a kept case is not a ready matter.
+// The codes stay separate: a missing title, a missing client, and no party
+// link. Archive warnings repeat each code once, so the per-case rows do not
+// multiply source text into the manifest.
+func matterHoldGaps(ref RecordRef) []Gap {
+	return []Gap{
+		{Code: gapTitle, Area: ref.Area, Row: ref.Row, Field: "title", SourceID: ref.SourceID},
+		{Code: gapClient, Area: ref.Area, Row: ref.Row, Field: "client", SourceID: ref.SourceID},
+		{Code: gapParty, Area: ref.Area, Row: ref.Row, SourceID: ref.SourceID},
+	}
 }
 
 func hasGapCode(gaps []Gap, code string) bool {
@@ -508,7 +522,9 @@ func previewWarnings(report Report) []previewWarning {
 		gapMalformed:       "A MyCase ID was not a usable canonical identity.",
 		gapUnusable:        "A MyCase row had no usable ID.",
 		gapUnsupported:     "A MyCase area other than contacts, companies, or matters was not staged.",
-		gapParty:           "The confirmed MyCase cases export does not establish a party link, so no matter party is staged. Client role, opened date, practice area, destination status, access grant, and matter wall membership are not mapped.",
+		gapTitle:           "No confirmed MyCase case column provides the required matter title, so the title is not staged.",
+		gapClient:          "No confirmed MyCase case column provides the required client reference, so the client is not staged.",
+		gapParty:           "The confirmed MyCase cases export does not establish a party link, so no matter party is staged. Party role, opened date, practice area, destination status, access grant, and matter wall membership are not mapped.",
 		kindRelationship:   "A MyCase relationship column is not a verified contact link and was not staged.",
 		kindHeaderRepeated: "A repeated MyCase header is ambiguous and was not mapped.",
 		kindMemberUnknown:  "A backup member was not a recognized MyCase area.",
@@ -649,6 +665,7 @@ A canonical contact id is the MyCase area, a colon, and the MyCase ID, so a pers
 A person's full name joins the nonempty mapped given, middle, and family parts with one space. It is omitted when no name column was mapped or the MyCase ID cannot be used as a contact identity.
 A company full name is the mapped company cell. Phone text and archived text are not copied.
 A canonical matter id is matters, a colon, and the MyCase ID. The confirmed cases export maps that id only. Open date, practice area, and attorney headers stay unresolved, so this archive does not establish a party link and does not add a client role, date, destination status, access grant, or matter wall.
+A kept matter names a missing title, a missing client, and an unestablished party link as separate warnings. Each warning is one fixed reason and does not repeat a source cell.
 Records outside contacts, companies, and matters are not canonical records.
 Completeness is partial. This archive does not post or approve domain records.
 `

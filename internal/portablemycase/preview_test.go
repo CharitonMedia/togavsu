@@ -343,13 +343,16 @@ func TestPreviewCasesAndContactsHoldMissingAndAmbiguousLinks(t *testing.T) {
 		"lead_attorney", "originating_attorney", "opened_on", "practice_area", "matter_parties",
 	)
 	for _, id := range []string{"MC-7101", "MC-8802", "  MC-8805"} {
-		if !hasGap(report, gapParty, id) {
-			t.Fatalf("missing party gap for %s in %+v", id, report.Gaps)
+		for _, code := range []string{gapTitle, gapClient, gapParty} {
+			if gapCount(report, code, id) != 1 {
+				t.Fatalf("gap %s for %s count %d in %+v", code, id, gapCount(report, code, id), report.Gaps)
+			}
 		}
 	}
-	if hasGap(report, gapParty, "MC-8803") || hasGap(report, gapUnsupported, "MC-7101") {
+	if hasGap(report, gapParty, "MC-8803") || hasGap(report, gapTitle, "MC-8803") || hasGap(report, gapClient, "MC-8803") || hasGap(report, gapUnsupported, "MC-7101") {
 		t.Fatalf("gaps %+v", report.Gaps)
 	}
+	assertDistinctHoldWarnings(t, preview)
 	if !hasFindingKind(report, kindIDMissing) || !hasFindingKind(report, kindIDRepeated) || !hasFindingKind(report, kindRelationship) {
 		t.Fatalf("findings %+v", report.Findings)
 	}
@@ -731,12 +734,59 @@ func archiveMember(t *testing.T, archive []byte, name string) []byte {
 }
 
 func hasGap(report Report, code, sourceID string) bool {
+	return gapCount(report, code, sourceID) > 0
+}
+
+func gapCount(report Report, code, sourceID string) int {
+	var count int
 	for _, gap := range report.Gaps {
 		if gap.Code == code && gap.SourceID == sourceID {
-			return true
+			count++
 		}
 	}
-	return false
+	return count
+}
+
+func assertDistinctHoldWarnings(t *testing.T, archive []byte) {
+	t.Helper()
+	var doc struct {
+		Warnings []struct {
+			Code   string `json:"code"`
+			Detail string `json:"detail"`
+		} `json:"warnings"`
+	}
+	if err := json.Unmarshal(archiveMember(t, archive, "manifest.json"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	details := map[string]string{}
+	for _, warning := range doc.Warnings {
+		counts[warning.Code]++
+		details[warning.Code] = warning.Detail
+	}
+	title, client, party := details[gapTitle], details[gapClient], details[gapParty]
+	if counts[gapTitle] != 1 || counts[gapClient] != 1 || counts[gapParty] != 1 {
+		t.Fatalf("warning counts title %d client %d party %d", counts[gapTitle], counts[gapClient], counts[gapParty])
+	}
+	if title == "" || client == "" || party == "" || title == client || title == party || client == party {
+		t.Fatalf("warnings title %q client %q party %q", title, client, party)
+	}
+	if strings.Contains(title, "client") || strings.Contains(title, "party") || !strings.Contains(title, "title") {
+		t.Fatalf("title warning %q", title)
+	}
+	if strings.Contains(client, "title") || strings.Contains(client, "party") || !strings.Contains(client, "client") {
+		t.Fatalf("client warning %q", client)
+	}
+	if strings.Contains(party, "title") || strings.Contains(party, "client") || !strings.Contains(party, "party") {
+		t.Fatalf("party warning %q", party)
+	}
+	for _, hidden := range []string{"MC-7101", "MC-7102", "Synthetic Area", "Unverified Shop", "Nobody", "2024-02-02"} {
+		for _, detail := range []string{title, client, party} {
+			if strings.Contains(detail, hidden) {
+				t.Fatalf("warning %q repeated %q", detail, hidden)
+			}
+		}
+	}
 }
 
 func hasFindingKind(report Report, kind string) bool {
