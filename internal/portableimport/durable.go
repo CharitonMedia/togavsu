@@ -406,6 +406,9 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 		return err
 	}
 	dir := r.scopePath(scope)
+	if err := checkContactApprovalRemoval(dir); err != nil {
+		return err
+	}
 	if err := writeStamp(dir, fileCancelled, stateCancelled, r.clock()); err != nil {
 		return err
 	}
@@ -965,6 +968,11 @@ func scopeDirName(name string) bool {
 }
 
 func cleanupDir(dir string, cutoff time.Time) (bool, bool, error) {
+	if err := checkContactApprovalRemoval(dir); errors.Is(err, ErrApprovalAuditPending) {
+		return false, false, nil
+	} else if err != nil {
+		return false, false, err
+	}
 	if at, ok := markerTime(dir); ok {
 		if at.Before(cutoff) {
 			if err := removeScopeDir(dir); err != nil {

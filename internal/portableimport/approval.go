@@ -15,6 +15,7 @@ import (
 const (
 	fileContactApproval        = "contact-approval"
 	fileContactApprovalPending = "contact-approval.pending"
+	fileContactApprovalAudited = "contact-approval.audited"
 
 	// ApprovalPhaseIntent is recorded before the contact approval seal is published.
 	ApprovalPhaseIntent = AssociationPhaseIntent
@@ -28,6 +29,9 @@ const (
 // ErrApprovalConflict means a stored contact approval differs from the one
 // being written. The stored bytes are left unchanged.
 var ErrApprovalConflict = errors.New("portable import contact approval conflicts")
+
+// ErrApprovalAuditPending means cancellation must wait for audit recovery.
+var ErrApprovalAuditPending = errors.New("portable import contact approval audit is pending")
 
 // ContactApproval is the sealed record of one explicit contacts approval.
 // It carries digests and source ids, not contact projections.
@@ -79,6 +83,18 @@ func SetContactApprovalBarrier(publish func() error) {
 // scope has none. A cancelled scope fails closed. The preview seal is not
 // rewritten, and CommitAllowed is not a field of this record.
 func (r *Repository) ContactApproval(ctx context.Context, scope Scope) (ContactApproval, bool, error) {
+	return r.contactApproval(ctx, scope, nil)
+}
+
+// RecoverContactApprovalOutcome records publication under the staging scope lock.
+func (r *Repository) RecoverContactApprovalOutcome(ctx context.Context, scope Scope, phase func(string, ContactApproval) error) (ContactApproval, bool, error) {
+	if phase == nil {
+		return ContactApproval{}, false, ErrScope
+	}
+	return r.contactApproval(ctx, scope, phase)
+}
+
+func (r *Repository) contactApproval(ctx context.Context, scope Scope, phase func(string, ContactApproval) error) (ContactApproval, bool, error) {
 	body, err := r.load(ctx, scope)
 	if err != nil {
 		return ContactApproval{}, false, err
@@ -88,6 +104,9 @@ func (r *Repository) ContactApproval(ctx context.Context, scope Scope) (ContactA
 		return ContactApproval{}, false, err
 	}
 	defer unlock()
+	if r.cancelled(scope) {
+		return ContactApproval{}, false, ErrCancelled
+	}
 	approval, ok, err := r.readContactApproval(scope, body.SnapshotDigest, fileContactApproval)
 	if err != nil || !ok {
 		return ContactApproval{}, false, err
@@ -97,6 +116,11 @@ func (r *Repository) ContactApproval(ctx context.Context, scope Scope) (ContactA
 	}
 	if err := persistDir(r.scopePath(scope)); err != nil {
 		return ContactApproval{}, false, err
+	}
+	if phase != nil {
+		if err := r.recordContactApprovalOutcome(scope, approval, phase); err != nil {
+			return ContactApproval{}, false, err
+		}
 	}
 	return approval, true, nil
 }
@@ -189,7 +213,7 @@ func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, ap
 		if err := persistDir(r.scopePath(scope)); err != nil {
 			return ContactApproval{}, err
 		}
-		if err := phase(ApprovalPhaseOutcome, published); err != nil {
+		if err := r.recordContactApprovalOutcome(scope, published, phase); err != nil {
 			return ContactApproval{}, err
 		}
 		return published, nil
@@ -245,7 +269,7 @@ func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, ap
 	if err := r.publishContactPending(scope, staged); err != nil {
 		return ContactApproval{}, err
 	}
-	if err := phase(ApprovalPhaseOutcome, staged); err != nil {
+	if err := r.recordContactApprovalOutcome(scope, staged, phase); err != nil {
 		return ContactApproval{}, err
 	}
 	return staged, nil
@@ -283,6 +307,13 @@ func (r *Repository) publishContactPending(scope Scope, approval ContactApproval
 	if !ok || !sameContactApproval(pending, approval) || pending.OperationID != approval.OperationID {
 		return ErrApprovalConflict
 	}
+	// Invalidate the previous seal's audit receipt before replacing the seal.
+	if err := removeIfExists(filepath.Join(dir, fileContactApprovalAudited)); err != nil {
+		return err
+	}
+	if err := persistDir(dir); err != nil {
+		return err
+	}
 	if err := os.Rename(filepath.Join(dir, fileContactApprovalPending), filepath.Join(dir, fileContactApproval)); err != nil {
 		return err
 	}
@@ -304,12 +335,34 @@ func (r *Repository) readContactApproval(scope Scope, digest, name string) (Cont
 	return approval, true, nil
 }
 
+func (r *Repository) recordContactApprovalOutcome(scope Scope, approval ContactApproval, phase func(string, ContactApproval) error) error {
+	if err := phase(ApprovalPhaseOutcome, approval); err != nil {
+		return err
+	}
+	return writeStamp(r.scopePath(scope), fileContactApprovalAudited, "audited", r.clock())
+}
+
+func checkContactApprovalRemoval(dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, fileContactApproval)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	_, err := os.Stat(filepath.Join(dir, fileContactApprovalAudited))
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrApprovalAuditPending
+	}
+	return err
+}
+
 func (r *Repository) removeContactApprovals(dir string) error {
 	for _, name := range []string{
 		fileContactApproval,
 		fileContactApprovalPending,
 		fileContactApproval + stampPartialExt,
 		fileContactApprovalPending + stampPartialExt,
+		fileContactApprovalAudited,
+		fileContactApprovalAudited + stampPartialExt,
 	} {
 		if err := removeIfExists(filepath.Join(dir, name)); err != nil {
 			return err

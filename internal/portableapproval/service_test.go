@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -371,6 +372,9 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	ctx := context.Background()
 	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
 	sel := fx.selection("c-ready")
+	scope := portableimport.Scope{Owner: fx.install, Job: fx.job}
+	reviewer := testPrincipal(t, 5)
+	fx.user(reviewer, domain.RoleAdmin, true)
 	revision, err := fx.approval.Revision(ctx, fx.admin, sel)
 	if err != nil {
 		t.Fatal(err)
@@ -384,7 +388,7 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	if _, err := svc.Approve(ctx, fx.admin, sel); err == nil || strings.Contains(err.Error(), secretName) {
 		t.Fatalf("blocked outcome: %v", err)
 	}
-	stored, ok, err := fx.repo.ContactApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	stored, ok, err := fx.repo.ContactApproval(ctx, scope)
 	if err != nil || !ok || stored.Revision != revision {
 		t.Fatalf("seal after failed outcome ok=%v err=%v", ok, err)
 	}
@@ -400,24 +404,36 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Revalidate(ctx, fx.admin, sel); err == nil {
+	if _, err := svc.Revalidate(ctx, reviewer, sel); err == nil {
 		t.Fatal("revalidate returned a grant without the outcome")
 	}
+	if err := fx.repo.Cancel(ctx, scope); !errors.Is(err, portableimport.ErrApprovalAuditPending) {
+		t.Fatalf("cancel with missing outcome: %v", err)
+	}
+	if result, err := fx.repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil || result.RemovedJobs != 0 {
+		t.Fatalf("cleanup with missing outcome: %+v %v", result, err)
+	}
 	blocked.block = false
-	granted, err := svc.Revalidate(ctx, fx.admin, sel)
+	granted, err := svc.Revalidate(ctx, reviewer, sel)
 	if err != nil || granted.Revision != revision || granted.CommitAllowed || granted.DomainWrites != 0 {
 		t.Fatalf("recovered grant %+v %v", granted, err)
 	}
-	if _, err := svc.Revalidate(ctx, fx.admin, sel); err != nil {
+	if _, err := svc.Revalidate(ctx, reviewer, sel); err != nil {
 		t.Fatal(err)
 	}
 	if countField(t, fx, "approval_published") != 1 || countField(t, fx, "approval_intent") != 1 {
 		t.Fatalf("published %d intent %d", countField(t, fx, "approval_published"), countField(t, fx, "approval_intent"))
 	}
 	for _, row := range fx.rows(t) {
-		if row.Field == "approval_published" && string(row.ID) != stored.OutcomeAuditID {
+		if row.Field == "approval_published" && (string(row.ID) != stored.OutcomeAuditID || row.ActorID != fx.admin.UserID) {
 			t.Fatalf("outcome id %s stored %s", row.ID, stored.OutcomeAuditID)
 		}
+	}
+	if err := fx.repo.Cancel(ctx, scope); err != nil {
+		t.Fatalf("cancel after recovery: %v", err)
+	}
+	if _, err := fx.repo.Resume(ctx, scope); !errors.Is(err, portableimport.ErrCancelled) {
+		t.Fatalf("resume after cancellation: %v", err)
 	}
 }
 
@@ -445,6 +461,8 @@ func TestStaleRefreshRecoversPriorOutcome(t *testing.T) {
 		t.Fatalf("first seal ok=%v %+v err=%v", ok, stored, err)
 	}
 	priorOutcome := stored.OutcomeAuditID
+	replacementAdmin := testPrincipal(t, 5)
+	fx.user(replacementAdmin, domain.RoleAdmin, true)
 	fx.contracts.contract.TableVersion = "2151"
 	fresh, err := svc.Revision(ctx, fx.admin, fx.selection("c-ready"))
 	if err != nil || fresh == revision {
@@ -452,7 +470,7 @@ func TestStaleRefreshRecoversPriorOutcome(t *testing.T) {
 	}
 	replacement := fx.selection("c-ready")
 	replacement.Revision = fresh
-	if _, err := svc.Approve(ctx, fx.admin, replacement); err == nil {
+	if _, err := svc.Approve(ctx, replacementAdmin, replacement); err == nil {
 		t.Fatal("refresh replaced the seal before the prior outcome was stored")
 	}
 	reopened, err := portableimport.OpenRepository(fx.dir, fx.key)
@@ -472,13 +490,16 @@ func TestStaleRefreshRecoversPriorOutcome(t *testing.T) {
 		t.Fatal("prior outcome was stored while the recorder was blocked")
 	}
 	blocked.block = false
-	granted, err := svc.Approve(ctx, fx.admin, replacement)
+	granted, err := svc.Approve(ctx, replacementAdmin, replacement)
 	if err != nil || granted.Revision != fresh || granted.TableVersion != "2151" || granted.CommitAllowed || granted.DomainWrites != 0 {
 		t.Fatalf("refresh %+v %v", granted, err)
 	}
 	foundPrior := false
 	for _, row := range fx.rows(t) {
 		if row.Field == "approval_published" && string(row.ID) == priorOutcome {
+			if row.ActorID != fx.admin.UserID {
+				t.Fatalf("recovered outcome was attributed to %s", row.ActorID)
+			}
 			foundPrior = true
 		}
 	}

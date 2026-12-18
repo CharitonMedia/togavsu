@@ -207,7 +207,9 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 	if sel.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
-	stored, ok, err := s.repo.ContactApproval(ctx, portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID})
+	stored, ok, err := s.repo.RecoverContactApprovalOutcome(ctx, portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}, func(phase string, approval portableimport.ContactApproval) error {
+		return s.auditPhase(ctx, principal, phase, approval)
+	})
 	if err != nil {
 		return Grant{}, lookupErr(err)
 	}
@@ -231,9 +233,6 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 		if err := s.guardSensitive(ctx, domain.ID(stored.AdministratorID), true); err != nil {
 			return Grant{}, ErrStale
 		}
-	}
-	if err := s.auditPhase(ctx, principal, portableimport.ApprovalPhaseOutcome, stored); err != nil {
-		return Grant{}, err
 	}
 	return grantFrom(derived), nil
 }
@@ -577,9 +576,26 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 		field = "approval_abandoned"
 	}
 	sum := sha256.Sum256([]byte(auditEntity + "\x00" + approval.FirmID + "\x00" + approval.JobID))
+	entityID := domain.ID(hex.EncodeToString(sum[:]))
+	reason := "contact import approval"
+	if phase != portableimport.ApprovalPhaseIntent {
+		intent, err := s.recorder.Get(ctx, domain.ID(approval.IntentAuditID))
+		if err != nil {
+			return fmt.Errorf("portable contact approval audit intent unavailable: %w", err)
+		}
+		if intent.ActorID != domain.ID(approval.AdministratorID) || intent.Entity != auditEntity ||
+			intent.EntityID != entityID || intent.Field != "approval_intent" || intent.NewValue != approval.Revision {
+			return errors.New("portable contact approval audit intent does not match the seal")
+		}
+		principal = domain.Principal{UserID: intent.ActorID, Source: domain.ActorSource(intent.Source)}
+		for _, role := range strings.Split(intent.Role, ",") {
+			principal.Roles = append(principal.Roles, domain.Role(role))
+		}
+		reason = intent.Reason
+	}
 	return s.record(ctx, principal, audit.Change{
-		ID: id, Entity: auditEntity, EntityID: domain.ID(hex.EncodeToString(sum[:])), Field: field,
-		New: approval.Revision, Reason: "contact import approval",
+		ID: id, Entity: auditEntity, EntityID: entityID, Field: field,
+		New: approval.Revision, Reason: reason,
 	})
 }
 
