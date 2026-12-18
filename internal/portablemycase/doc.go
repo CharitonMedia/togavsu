@@ -24,4 +24,15 @@
 // position, and diagnostic is counted before it is kept, and decoded bytes are
 // counted across every member.
 // Nothing here writes a domain record.
+//
+// BuildPreview projects the mapped contact and company rows into a partial
+// canonical contacts archive. The contacts-stream id is the MyCase area, a
+// colon, and the MyCase ID unchanged, so a person and a company may share a
+// MyCase ID. A person's full_name is the nonempty mapped name parts in given,
+// middle, and family order, separated by one space. A company's full_name is
+// the mapped Company cell. Phone text and archived text stay out of that
+// archive: the export does not establish their encoding, and a phone row would
+// need a source identity the export does not provide. Other areas are reported
+// and are not canonical records. Caller-supplied source metadata is copied and
+// is not treated as verified. The archive does not post or approve domain rows.
 package portablemycase

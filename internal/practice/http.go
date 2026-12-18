@@ -230,6 +230,7 @@ type page struct {
 	NoteFrom       string
 	NoteTo         string
 	Contacts       []domain.Contact
+	CanExportZIP   bool
 	Contact        domain.Contact
 	PhoneRows      []PhoneRow
 	Activity       []ActivityGroup
@@ -527,7 +528,10 @@ func (h *Handler) contactsPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "contacts.html", page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows})
+	h.render(w, r, "contacts.html", page{
+		Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows,
+		CanExportZIP: canDownloadContactsArchive(p),
+	})
 }
 
 func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
