@@ -301,7 +301,7 @@ func TestPortableContactApprovalLargeSelection(t *testing.T) {
 		t.Fatal("large page disclosed the identifier")
 	}
 	allForm := approveAllForm(t, body)
-	if strings.Contains(allForm, "source_id") || len(allForm) > dashboard.PortableApprovalFormBytes {
+	if strings.Contains(allForm, "source_id") || len(allForm) > 64<<10 {
 		t.Fatalf("approve-all form is not bounded: %d bytes", len(allForm))
 	}
 	revision := approvalRevision(t, allForm)
@@ -327,6 +327,45 @@ func TestPortableContactApprovalLargeSelection(t *testing.T) {
 	}
 	subset := url.Values{"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {revision}, "source_id": {firstID}}
 	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), subset), dashboard.PortableApprovalStale)
+}
+
+func TestPortableContactApprovalLargeSubset(t *testing.T) {
+	const count = 1500
+	rh := newReviewHarness(t)
+	bindContactApproval(t, rh)
+	job := confirmReady(t, rh, approvalBulkArchive(t, count))
+	csrf := url.Values{"csrf": {reviewCSRF}}
+	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), csrf)
+	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
+	allRevision := approvalRevision(t, rh.follow(reviewOwnerA, confirmed).Body.String())
+	ids := make([]string, 0, count-1)
+	for i := 1; i < count; i++ {
+		ids = append(ids, approvalBulkID(i))
+	}
+	form := url.Values{"csrf": {reviewCSRF}, "intent": {"preview"}, "revision": {allRevision}, "source_id": ids}
+	if len(form.Encode()) <= 64<<10 {
+		t.Fatal("subset fixture did not exceed the old form limit")
+	}
+	preview := rh.postForm(reviewOwnerA, approvalPath(job), form)
+	if preview.Code != http.StatusOK {
+		t.Fatalf("subset preview: status %d, notice %q", preview.Code, approvalMessage(preview))
+	}
+	revision := approvalRevision(t, preview.Body.String())
+	if revision == allRevision {
+		t.Fatal("subset preview retained the full-selection revision")
+	}
+	form.Set("intent", "approve")
+	form.Set("revision", revision)
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), form), dashboard.PortableApprovalStoredNotice)
+	stored, ok, err := rh.repo.ContactApproval(context.Background(), approvalScope(t, rh, job))
+	if err != nil || !ok || stored.Revision != revision || len(stored.Contacts) != len(ids) {
+		t.Fatalf("subset seal: stored=%v contacts=%d err=%v", ok, len(stored.Contacts), err)
+	}
+	for i, contact := range stored.Contacts {
+		if contact.SourceID != ids[i] {
+			t.Fatalf("subset seal differed from the selected IDs at index %d", i)
+		}
+	}
 }
 
 func approveAllForm(t *testing.T, body string) string {

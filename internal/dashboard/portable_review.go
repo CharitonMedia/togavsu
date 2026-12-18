@@ -9,6 +9,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 // PortableReviewPath is the administrator review screen for one staged portable archive.
@@ -77,9 +78,10 @@ const (
 // cancel still apply. The text carries no job, owner, or evidence fields.
 const PortableSourceEarlier = "Stage this archive again to record independent evidence. Reload and cancel still work for this upload."
 
-// PortableApprovalFormBytes caps the contact-approval form. It carries a
-// revision and source ids, not an archive or an evidence payload.
-const PortableApprovalFormBytes = 64 << 10
+// PortableApprovalFormBytes bounds an explicit subset by the staged data
+// limit. URL encoding can triple ID bytes, and normalized records have more
+// non-ID bytes than the per-ID form overhead. Approve-all submits no IDs.
+const PortableApprovalFormBytes = 3*portableimport.MaxProjectionBytes + (64 << 10)
 
 // PortableApprovalStale means the posted revision is not the revision derived now.
 const PortableApprovalStale = "The contact approval revision is no longer current."
