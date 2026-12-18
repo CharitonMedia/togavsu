@@ -60,7 +60,8 @@ func MigrationRanges() []MigrationRange {
 		// portable-contacts-commit is the next free block, proposed for the
 		// integration lead. It holds the new-contact commit reservation only.
 		{Task: "portable-contacts-commit", Min: 2420, Max: 2429},
-		// portable-document-write holds the single-original provenance row.
+		// portable-document-write holds original provenance. 2430 is one row per
+		// source file. 2431 records each version of a contiguous history.
 		// Proposed for the integration lead after 2429 was confirmed free.
 		{Task: "portable-document-write", Min: 2430, Max: 2439},
 	}
