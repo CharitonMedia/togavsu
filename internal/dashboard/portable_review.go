@@ -29,34 +29,21 @@ const PortableReviewRejected = "The archive could not be staged."
 // PortableReviewTooLarge is the bounded-upload failure.
 const PortableReviewTooLarge = "The archive is larger than this review can accept."
 
-// PortableException is one safe exception group. It has no source identifier.
-type PortableException struct {
-	Code    string
-	Message string
-	Count   int
-}
-
-// PortableReviewPage is the review screen. It carries aggregate status and safe
-// exceptions. It has no record projections, source identifiers, or protected
-// counts while authorization is unevaluated.
+// PortableReviewPage carries archive-level status. Record findings, counts,
+// and source identifiers stay in encrypted staging.
 type PortableReviewPage struct {
-	Job                   string
-	Unavailable           bool
-	Cancelled             bool
-	Staged                bool
-	SourceBinding         string
-	Completeness          string
-	DeclarationCheck      string
-	RecordShapeCheck      string
-	SchemaKeywords        string
-	ReviewBlocked         bool
-	CommitAllowed         bool
-	DomainWrites          int
-	Authorization         string
-	ExcludedModuleMembers int
-	IgnoredTabularViews   int
-	Exceptions            []PortableException
-	ProtectedWithheld     bool
+	Job               string
+	Unavailable       bool
+	Cancelled         bool
+	Staged            bool
+	SourceBinding     string
+	Completeness      string
+	DeclarationCheck  string
+	SchemaKeywords    string
+	CommitAllowed     bool
+	DomainWrites      int
+	Authorization     string
+	ProtectedWithheld bool
 }
 
 // PortableReviewAdmin is the core staging service behind the review screen.

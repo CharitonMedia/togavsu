@@ -74,11 +74,57 @@ func TestPublicReviewOmitsProtectedAggregates(t *testing.T) {
 	if !page.ProtectedWithheld || page.CommitAllowed || page.DomainWrites != 0 || page.Authorization != "not_evaluated" {
 		t.Fatalf("status %+v", page)
 	}
-	if len(page.Exceptions) != 2 || page.Exceptions[0].Message != "record does not match the staged shape" || page.Exceptions[1].Message != "record was not staged" {
-		t.Fatalf("exceptions %+v", page.Exceptions)
+	preview.Findings = nil
+	preview.RecordShapeCheck = "passed"
+	preview.ReviewBlocked = false
+	if clean := publicReview("abc", preview); clean != page {
+		t.Fatalf("review exposes record-level differences: %+v vs %+v", page, clean)
 	}
-	if page.Exceptions[0].Code == "" || strings.Contains(page.Exceptions[1].Code, reviewSecretWho) {
-		t.Fatal(page.Exceptions)
+}
+
+func TestPortableReviewCancellationRetriesCleanup(t *testing.T) {
+	rh := newReviewHarness(t)
+	job, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := syntheticArchive(t)
+	scope := portableimport.Scope{Owner: reviewOwnerA, Job: job}
+	if _, err := rh.repo.Stage(context.Background(), scope, bytes.NewReader(archive), int64(len(archive))); err != nil {
+		t.Fatal(err)
+	}
+	var pending string
+	err = filepath.WalkDir(filepath.Join(rh.dir, portableImportDir), func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry.Name() == "published" && !entry.IsDir() {
+			pending = filepath.Join(filepath.Dir(path), "pending")
+		}
+		return err
+	})
+	if err != nil || pending == "" {
+		t.Fatalf("staged snapshot not found: %v", err)
+	}
+	if err := os.Mkdir(pending, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(pending, "blocker")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cancelPath := dashboard.PortableReviewPath + "/" + job + "/cancel"
+	form := url.Values{"csrf": {reviewCSRF}}
+	failed := rh.postForm(reviewOwnerA, cancelPath, form)
+	if strings.Contains(failed.Header().Get("Location"), "notice=") {
+		t.Fatalf("cancel acknowledged failed cleanup: %s", failed.Header().Get("Location"))
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	retried := rh.postForm(reviewOwnerA, cancelPath, form)
+	if !strings.Contains(retried.Header().Get("Location"), "notice=") {
+		t.Fatalf("retry did not acknowledge cleanup: %s", retried.Header().Get("Location"))
+	}
+	if _, err := os.Stat(pending); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retry left pending staging behind: %v", err)
 	}
 }
 
@@ -123,10 +169,13 @@ func TestPortableReviewScreen(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatal(body)
 	}
-	for _, want := range []string{"Review status", "not_evaluated", "Protected record counts and source identifiers stay hidden", "record does not match the staged shape", "Commit is not available", "Cancel review", "Reload", reviewCSRF} {
+	for _, want := range []string{"Review status", "not_evaluated", "Record-level findings, counts, and source identifiers are hidden", "Commit is not available", "Cancel review", "Reload", reviewCSRF} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q\n%s", want, body)
 		}
+	}
+	if strings.Contains(body, "record does not match the staged shape") {
+		t.Fatal("page disclosed a protected exception")
 	}
 	for _, secret := range reviewSecrets(archive) {
 		if strings.Contains(body, secret) {

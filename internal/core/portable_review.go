@@ -10,7 +10,6 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"sort"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
@@ -122,10 +121,7 @@ func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job st
 		return reviewUnavailable()
 	}
 	_, err := repo.Resume(r.Context(), scope)
-	if errors.Is(err, portableimport.ErrCancelled) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, portableimport.ErrCancelled) {
 		return reviewFailure(err)
 	}
 	if err := repo.Cancel(r.Context(), scope); err != nil {
@@ -199,22 +195,14 @@ func noDomainWrites(n int) bool {
 func publicReview(job string, preview portableimport.Preview) dashboard.PortableReviewPage {
 	page := dashboard.PortableReviewPage{
 		Job: job, Staged: true, ProtectedWithheld: true,
-		SourceBinding:         allow(preview.SourceBinding, "unverified"),
-		Completeness:          allow(preview.Completeness, "complete", "partial"),
-		DeclarationCheck:      allow(preview.DeclarationCheck, "passed"),
-		RecordShapeCheck:      allow(preview.RecordShapeCheck, "passed", "findings"),
-		SchemaKeywords:        allow(preview.SchemaKeywords, "not_applied"),
-		Authorization:         allow(preview.Authorization, "not_evaluated"),
-		ReviewBlocked:         preview.ReviewBlocked,
-		ExcludedModuleMembers: preview.ExcludedModuleMembers,
-		IgnoredTabularViews:   preview.IgnoredTabularViews,
-		Exceptions:            safeExceptions(preview.Findings),
+		SourceBinding:    allow(preview.SourceBinding, "unverified"),
+		Completeness:     allow(preview.Completeness, "complete", "partial"),
+		DeclarationCheck: allow(preview.DeclarationCheck, "passed"),
+		SchemaKeywords:   allow(preview.SchemaKeywords, "not_applied"),
+		Authorization:    allow(preview.Authorization, "not_evaluated"),
 	}
 	if page.Authorization == "" {
 		page.Authorization = "not_evaluated"
-	}
-	if page.Exceptions == nil {
-		page.Exceptions = []dashboard.PortableException{}
 	}
 	return page
 }
@@ -226,52 +214,6 @@ func allow(value string, ok ...string) string {
 		}
 	}
 	return ""
-}
-
-// fixedFinding is the importer's fixed exception text. Anything else is folded
-// into the generic line so a stored preview cannot surface source text.
-var fixedFinding = map[string]string{
-	"malformed_record":                "record does not match the staged shape",
-	"unsupported_field":               "record has a field that is not staged",
-	"unsupported_entity":              "core entity is not staged",
-	"missing_dependency":              "a required dependency is missing",
-	"withheld_required_reference":     "a required reference is withheld",
-	"checksum_mismatch":               "file version checksum does not match",
-	"size_mismatch":                   "file version size does not match",
-	"reconciliation_mismatch":         "financial records do not reconcile",
-	"unsupported_posting":             "record cannot be posted by the current destination path",
-	"partial_payment_discloses_total": "partial payment included an amount that was not staged",
-	"module_data_excluded":            "module members were excluded from core staging",
-	"unreferenced_document":           "a document member is not referenced by a staged file version",
-}
-
-const withheldFinding = "record was not staged"
-
-func safeExceptions(findings []portableimport.Finding) []dashboard.PortableException {
-	counts := map[string]int{}
-	var order []string
-	add := func(code, message string) {
-		key := code + "\x00" + message
-		if _, seen := counts[key]; !seen {
-			order = append(order, key)
-		}
-		counts[key]++
-	}
-	for _, finding := range findings {
-		message, ok := fixedFinding[finding.Code]
-		if !ok || finding.Message != message || strings.Contains(finding.Code, "\x00") {
-			add("other", withheldFinding)
-			continue
-		}
-		add(finding.Code, message)
-	}
-	sort.Strings(order)
-	out := make([]dashboard.PortableException, 0, len(order))
-	for _, key := range order {
-		code, message, _ := strings.Cut(key, "\x00")
-		out = append(out, dashboard.PortableException{Code: code, Message: message, Count: counts[key]})
-	}
-	return out
 }
 
 func readBoundedArchive(r *http.Request, max int64) ([]byte, error) {
