@@ -82,6 +82,49 @@ func TestPublicReviewOmitsProtectedAggregates(t *testing.T) {
 	}
 }
 
+func TestPortableStagingCleanupRemovesFailedAndExpiredUploads(t *testing.T) {
+	rh := newReviewHarness(t)
+	ctx := context.Background()
+	reg, err := settings.New(settings.NewMemory(), nopAuditor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{portableStaging: rh.repo, Settings: reg}
+	archive := syntheticArchive(t)
+	var scopes []portableimport.Scope
+	for range 2 {
+		job, err := newOpaqueJob()
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope := portableimport.Scope{Owner: reviewOwnerA, Job: job}
+		if _, err := rh.repo.Stage(ctx, scope, bytes.NewReader(archive), int64(len(archive))); err != nil {
+			t.Fatal(err)
+		}
+		scopes = append(scopes, scope)
+	}
+	disconnected, cancel := context.WithCancel(ctx)
+	cancel()
+	cancelFailedPortableUpload(disconnected, rh.repo, scopes[0])
+	if _, err := rh.repo.Resume(ctx, scopes[0]); !errors.Is(err, portableimport.ErrCancelled) {
+		t.Fatalf("stage survived a failed upload cleanup: %v", err)
+	}
+	if err := app.sweepPortableStaging(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rh.repo.Resume(ctx, scopes[1]); err != nil {
+		t.Fatalf("cleanup deleted a recent stage: %v", err)
+	}
+	if err := app.sweepPortableStaging(ctx, time.Now().AddDate(0, 0, 2)); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range scopes {
+		if _, err := rh.repo.Resume(ctx, scope); !errors.Is(err, portableimport.ErrNotPublished) {
+			t.Fatalf("expired staging is still present: %v", err)
+		}
+	}
+}
+
 func TestPortableReviewCancellationRetriesCleanup(t *testing.T) {
 	rh := newReviewHarness(t)
 	job, err := newOpaqueJob()

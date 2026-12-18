@@ -2,15 +2,19 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -83,13 +87,33 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	scope := portableimport.Scope{Owner: reviewOwner(p), Job: job}
 	preview, err := repo.Stage(r.Context(), scope, bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
+		cancelFailedPortableUpload(r.Context(), repo, scope)
 		return "", stageFailure(err)
 	}
 	if !reviewStillClosed(preview) {
-		_ = repo.Cancel(r.Context(), scope)
+		cancelFailedPortableUpload(r.Context(), repo, scope)
 		return "", reviewRejected()
 	}
 	return job, nil
+}
+
+func cancelFailedPortableUpload(ctx context.Context, repo *portableimport.Repository, scope portableimport.Scope) {
+	if err := repo.CancelIfPresent(context.WithoutCancel(ctx), scope); err != nil {
+		log.Printf("core: portable staging could not clean up a failed upload: %v", err)
+	}
+}
+
+func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
+	hours, err := a.intSetting(ctx, "migration.portable_staging_retention_hours")
+	if err != nil {
+		return err
+	}
+	keep, err := time.ParseDuration(strconv.Itoa(hours) + "h")
+	if err != nil {
+		return err
+	}
+	_, err = a.portableStaging.Cleanup(ctx, now.Add(-keep))
+	return err
 }
 
 func (a *portableReviewAdmin) Reload(r *http.Request, p domain.Principal, job string) error {
