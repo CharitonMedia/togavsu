@@ -53,6 +53,11 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	sourceAdmin := roundTripAdmin(source.adminID)
 	created := createRoundTripContacts(t, ctx, source.app.Practice, sourceAdmin)
+	for _, saved := range created {
+		if saved.row.FullName == roundTripOrg && saved.row.SSNEINCiphertext != "" {
+			t.Fatal("organization fixture stored an identifier")
+		}
+	}
 
 	var refused bytes.Buffer
 	staffID := str(t, source.staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")

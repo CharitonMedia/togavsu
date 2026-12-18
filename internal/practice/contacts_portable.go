@@ -3,6 +3,7 @@ package practice
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strconv"
 	"strings"
@@ -10,6 +11,14 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableexport"
 )
+
+// errUnreadableIdentifier means a stored SSN or EIN could not be opened. The
+// text deliberately has no contact id, ciphertext, or plaintext.
+var errUnreadableIdentifier = errors.New("portable contact export: a stored identifier could not be read")
+
+// portableExportAfterContacts, when set, runs after the contact list is read
+// and before channel and field reads. Tests use it to attempt a concurrent write.
+var portableExportAfterContacts func()
 
 // PortableContacts names the dataset an administrator is exporting.
 // SourceSystem and DatasetID are copied into the archive. This service does
@@ -28,8 +37,12 @@ type PortableContacts struct {
 // definitions keep their stored values. A value this commit cannot store,
 // including a retired field or an ended email or phone, stays in the archive
 // so approval refuses that contact instead of committing a partial row. A
-// source user id is not a destination mapping, so created_by stays empty and
-// the commit service records the committing administrator.
+// stored identifier that cannot be opened fails the export: the canonical
+// contact line has no per-contact unavailable marker, so publishing the row
+// would commit it as if it had no identifier. A source user id is not a
+// destination mapping, so created_by stays empty and the commit service
+// records the committing administrator. Contacts, history, tags, and fields
+// come from one committed snapshot when the store can take one.
 func (s *Service) WritePortableContacts(ctx context.Context, p domain.Principal, in PortableContacts, dst io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -55,9 +68,44 @@ func (s *Service) WritePortableContacts(ctx context.Context, p domain.Principal,
 	if version == "" {
 		version = "dev"
 	}
+	var buf bytes.Buffer
+	publish := func(ctx context.Context, snap *Service) error {
+		contacts, err := snap.portableContacts(ctx, p)
+		if err != nil {
+			return err
+		}
+		if err := portableexport.WriteContacts(ctx, &buf, portableexport.ContactsRequest{
+			ExportID: exportID, ApplicationVersion: version, CreatedAt: snap.clock(),
+			Source:   portableexport.SourceIdentity{System: in.SourceSystem, DatasetID: in.DatasetID},
+			Contacts: contacts,
+		}); err != nil {
+			return err
+		}
+		return snap.record(ctx, p, []change{{
+			Entity: "contact_export", EntityID: domain.ID(exportID), Field: "portable_contacts",
+			New: strconv.Itoa(len(contacts)), SkipEvent: true,
+		}})
+	}
+	if durable, ok := s.db.(*Durable); ok {
+		if err := durable.Transact(ctx, s, func(ctx context.Context, snap *Service) error {
+			return publish(ctx, snap)
+		}); err != nil {
+			return err
+		}
+	} else if err := publish(ctx, s); err != nil {
+		return err
+	}
+	_, err := io.Copy(dst, &buf)
+	return err
+}
+
+func (s *Service) portableContacts(ctx context.Context, p domain.Principal) ([]portableexport.Contact, error) {
 	rows, err := s.ListContacts(ctx, p)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if portableExportAfterContacts != nil {
+		portableExportAfterContacts()
 	}
 	visible := make(map[domain.ID]bool, len(rows))
 	for _, row := range rows {
@@ -67,27 +115,11 @@ func (s *Service) WritePortableContacts(ctx context.Context, p domain.Principal,
 	for _, row := range rows {
 		contact, err := s.portableContact(ctx, p, row, visible)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		contacts = append(contacts, contact)
 	}
-	var buf bytes.Buffer
-	err = portableexport.WriteContacts(ctx, &buf, portableexport.ContactsRequest{
-		ExportID: exportID, ApplicationVersion: version, CreatedAt: s.clock(),
-		Source:   portableexport.SourceIdentity{System: in.SourceSystem, DatasetID: in.DatasetID},
-		Contacts: contacts,
-	})
-	if err != nil {
-		return err
-	}
-	if err := s.record(ctx, p, []change{{
-		Entity: "contact_export", EntityID: domain.ID(exportID), Field: "portable_contacts",
-		New: strconv.Itoa(len(contacts)), SkipEvent: true,
-	}}); err != nil {
-		return err
-	}
-	_, err = io.Copy(dst, &buf)
-	return err
+	return contacts, nil
 }
 
 func (s *Service) portableContact(ctx context.Context, p domain.Principal, row domain.Contact, visible map[domain.ID]bool) (portableexport.Contact, error) {
@@ -130,7 +162,9 @@ func (s *Service) portableContact(ctx context.Context, p domain.Principal, row d
 	case row.SSNEINCiphertext != "":
 		contact.Identifier = portableexport.Identifier{Plain: row.SSNEINCiphertext, Included: true}
 	case stored.SSNEINCiphertext != "":
-		contact.Identifier = portableexport.Identifier{Unavailable: true}
+		// The canonical line cannot say this contact's identifier is unavailable.
+		// Omitting it would let approval commit the contact with no identifier.
+		return portableexport.Contact{}, errUnreadableIdentifier
 	}
 	return contact, nil
 }

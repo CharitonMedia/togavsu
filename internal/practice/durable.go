@@ -252,7 +252,10 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 	if d.unitOf(ctx) != nil {
 		return ctx, func(err error) error { return err }
 	}
-	d.wmu.Lock()
+	if !d.wmu.TryLock() {
+		noteMutationWait()
+		d.wmu.Lock()
+	}
 	u := &unit{d: d}
 	return context.WithValue(ctx, unitKey{}, u), func(err error) error {
 		defer d.wmu.Unlock()
