@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -66,6 +67,10 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 		return page, nil
 	}
 	page = publicReview(job, preview)
+	if !a.installOwned(scope) {
+		page.EvidenceState = dashboard.PortableEvidenceEarlier
+		return page, nil
+	}
 	return a.decorateSource(r.Context(), p, scope, page), nil
 }
 
@@ -190,22 +195,65 @@ func (a *portableReviewAdmin) repo() *portableimport.Repository {
 	return a.app.PortableStaging()
 }
 
-// ownedScope authorizes the administrator, then the installation and the
-// staging actor, before any staging lookup. An invalid job, a missing upload,
-// and another administrator's upload all fail the same way.
+// ownedScope checks the administrator and the staged-upload actor before it
+// looks at a repository scope. The installation scope is used when that upload
+// is present. Otherwise the uploader's earlier user-id scope is used. A missing
+// upload and another administrator's upload fail before either lookup.
 func (a *portableReviewAdmin) ownedScope(ctx context.Context, p domain.Principal, job string) (portableimport.Scope, bool) {
-	if reviewAdmin(p) != nil {
-		return portableimport.Scope{}, false
-	}
-	scope, ok := a.installScope(job)
-	if !ok || a.app == nil || a.app.Audit == nil {
+	if reviewAdmin(p) != nil || a.app == nil || a.app.Audit == nil || !validReviewJob(job) || a.repo() == nil {
 		return portableimport.Scope{}, false
 	}
 	actor, ok := a.stagedActor(ctx, job)
 	if !ok || actor != p.UserID {
 		return portableimport.Scope{}, false
 	}
-	return scope, true
+	if scope, ok := a.installScope(job); ok {
+		present, err := a.scopePresent(ctx, scope)
+		if present {
+			return scope, true
+		}
+		if err != nil {
+			return portableimport.Scope{}, false
+		}
+	}
+	legacy, ok := a.legacyScope(p, job)
+	if !ok {
+		return portableimport.Scope{}, false
+	}
+	present, err := a.scopePresent(ctx, legacy)
+	if err != nil || !present {
+		return portableimport.Scope{}, false
+	}
+	return legacy, true
+}
+
+func (a *portableReviewAdmin) legacyScope(p domain.Principal, job string) (portableimport.Scope, bool) {
+	owner := string(p.UserID)
+	repo := a.repo()
+	if repo == nil || owner == "" || strings.Contains(owner, "\x00") || owner == repo.InstallationID() {
+		return portableimport.Scope{}, false
+	}
+	return portableimport.Scope{Owner: owner, Job: job}, true
+}
+
+func (a *portableReviewAdmin) installOwned(scope portableimport.Scope) bool {
+	repo := a.repo()
+	return repo != nil && validInstallID(scope.Owner) && scope.Owner == repo.InstallationID()
+}
+
+func (a *portableReviewAdmin) scopePresent(ctx context.Context, scope portableimport.Scope) (bool, error) {
+	repo := a.repo()
+	if repo == nil {
+		return false, reviewUnavailable()
+	}
+	_, err := repo.Resume(ctx, scope)
+	if err == nil || errors.Is(err, portableimport.ErrCancelled) {
+		return true, nil
+	}
+	if errors.Is(err, portableimport.ErrNotPublished) {
+		return false, nil
+	}
+	return false, err
 }
 
 // installScope is the destination installation and the opaque job. The

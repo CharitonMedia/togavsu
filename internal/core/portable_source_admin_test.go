@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -245,6 +247,125 @@ func TestPortableSourceRaceAndRetention(t *testing.T) {
 	expired := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "")
 	if strings.Contains(expired.Body.String(), "is confirmed") || strings.Contains(expired.Body.String(), reviewEvidenceSecret) {
 		t.Fatal("expired upload still presented confirmed evidence")
+	}
+}
+
+func TestLegacyOwnerScopeKeepsReviewAndCancel(t *testing.T) {
+	rh := newReviewHarness(t)
+	ctx := context.Background()
+	job, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := syntheticArchive(t)
+	scope := portableimport.Scope{Owner: reviewOwnerA, Job: job}
+	if _, err := rh.repo.Stage(ctx, scope, bytes.NewReader(archive), int64(len(archive))); err != nil {
+		t.Fatal(err)
+	}
+	unattributed := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "")
+	if !strings.Contains(unattributed.Body.String(), dashboard.PortableReviewUnavailable) || strings.Contains(unattributed.Body.String(), dashboard.PortableSourceEarlier) {
+		t.Fatal("legacy upload was shown before its uploader was attributed")
+	}
+	if _, err := rh.audit.Record(ctx, reviewPrincipal(reviewOwnerA), audit.Change{
+		Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "state", New: "staged",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "")
+	body := page.Body.String()
+	if page.Code != http.StatusOK || !strings.Contains(body, dashboard.PortableSourceEarlier) || !strings.Contains(body, "Reload") || !strings.Contains(body, "Cancel review") {
+		t.Fatalf("legacy page: %d %s", page.Code, body)
+	}
+	if strings.Contains(body, "Save independent evidence") || strings.Contains(body, "Confirm source evidence") || strings.Contains(body, ">Approve<") || strings.Contains(body, "Save newer evidence revision") {
+		t.Fatal("legacy upload offered evidence confirmation")
+	}
+	for _, secret := range reviewSecrets(archive) {
+		if strings.Contains(body, secret) {
+			t.Fatalf("legacy page disclosed %q", secret)
+		}
+	}
+	reloaded := rh.postForm(reviewOwnerA, dashboard.PortableReviewPath+"/"+job+"/reload", url.Values{"csrf": {reviewCSRF}})
+	if reloaded.Code != http.StatusSeeOther || !strings.Contains(reloaded.Header().Get("Location"), "notice=") {
+		t.Fatalf("legacy reload: %s", reloaded.Header().Get("Location"))
+	}
+	unknown := strings.Repeat("ab", sha256.Size)
+	missing := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+unknown, reviewOwnerA, string(domain.RoleAdmin), nil, "")
+	other := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerB, string(domain.RoleAdmin), nil, "")
+	if reviewCard(missing.Body.String()) == "" || reviewCard(missing.Body.String()) != reviewCard(other.Body.String()) || !strings.Contains(other.Body.String(), dashboard.PortableReviewUnavailable) {
+		t.Fatal("wrong owner could distinguish the legacy upload")
+	}
+	denied := rh.postForm(reviewOwnerB, dashboard.PortableReviewPath+"/"+job+"/cancel", url.Values{"csrf": {reviewCSRF}})
+	assertSafeRedirect(t, denied, dashboard.PortableReviewUnavailable)
+	if _, err := rh.repo.Resume(ctx, scope); err != nil {
+		t.Fatal("wrong-owner cancel changed the legacy upload")
+	}
+	blocked := rh.postForm(reviewOwnerA, sourcePath(job), sourceIntakeForm())
+	assertSafeRedirect(t, blocked, dashboard.PortableSourceEarlier)
+	if _, ok, err := rh.repo.Profile(ctx, rh.repo.InstallationID(), reviewProfileID); err != nil || ok {
+		t.Fatalf("legacy intake stored a profile: ok=%v err=%v", ok, err)
+	}
+	cancelled := rh.postForm(reviewOwnerA, dashboard.PortableReviewPath+"/"+job+"/cancel", url.Values{"csrf": {reviewCSRF}})
+	if cancelled.Code != http.StatusSeeOther || !strings.Contains(cancelled.Header().Get("Location"), "notice=") {
+		t.Fatalf("legacy cancel: %s", cancelled.Header().Get("Location"))
+	}
+	after := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "")
+	if !strings.Contains(after.Body.String(), dashboard.PortableReviewCancelled) {
+		t.Fatalf("legacy cancelled page: %s", after.Body.String())
+	}
+}
+
+func TestConfirmedUploadKeepsOriginalRevision(t *testing.T) {
+	rh := newReviewHarness(t)
+	ctx := context.Background()
+	job := confirmReady(t, rh, syntheticArchive(t))
+	admin := reviewPrincipal(reviewOwnerA)
+	install := rh.repo.InstallationID()
+	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
+	if err := rh.source.RegisterEvidence(ctx, admin, portableimport.Evidence{
+		FirmID: install, Reference: reviewEvidenceRef, Revision: reviewRevisionNext,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset,
+		Payload: []byte(reviewNewerEvidence),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "").Body.String()
+	for _, want := range []string{"is confirmed", "associated", "not_evaluated", "Commit is not available", reviewEvidenceSecret} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q\n%s", want, body)
+		}
+	}
+	for _, absent := range []string{reviewNewerEvidence, "Save newer evidence revision", "no longer current", ">Approve<", "Confirm source evidence"} {
+		if strings.Contains(body, absent) {
+			t.Fatalf("confirmed page offered %q", absent)
+		}
+	}
+	const replacement = "third-evidence-secret-9f3c"
+	rejected := rh.postForm(reviewOwnerA, sourcePath(job), url.Values{
+		"csrf": {reviewCSRF}, "evidence_revision": {"rev-3"}, "evidence_payload": {replacement},
+	})
+	assertSafeRedirect(t, rejected, dashboard.PortableSourceConflict)
+	if strings.Contains(rejected.Header().Get("Location"), replacement) || strings.Contains(rejected.Header().Get("Location"), reviewRevisionNext) {
+		t.Fatalf("replacement redirect: %s", rejected.Header().Get("Location"))
+	}
+	current, ok, err := rh.repo.CurrentEvidenceRevision(ctx, install, reviewEvidenceRef)
+	if err != nil || !ok || current != reviewRevisionNext {
+		t.Fatalf("current revision %q ok=%v err=%v", current, ok, err)
+	}
+	if _, stored, err := rh.repo.Evidence(ctx, install, reviewEvidenceRef, "rev-3"); err != nil || stored {
+		t.Fatalf("bound upload stored a replacement: ok=%v err=%v", stored, err)
+	}
+	binding, err := rh.source.Recall(ctx, admin, install, job)
+	if err != nil || binding.EvidenceRevision != reviewRevision || binding.CommitAllowed || binding.DomainWrites != 0 || binding.Authorization != "not_evaluated" {
+		t.Fatalf("binding %+v %v", binding, err)
+	}
+	rows, err := rh.audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "source_intake"})
+	if err != nil || len(rows) == 0 || !strings.HasSuffix(rows[len(rows)-1].NewValue, "\n"+reviewRevision) {
+		t.Fatalf("intake marker changed: %+v %v", rows, err)
+	}
+	again := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "").Body.String()
+	if !strings.Contains(again, "is confirmed") || !strings.Contains(again, reviewEvidenceSecret) || strings.Contains(again, replacement) || strings.Contains(again, "Save newer evidence revision") {
+		t.Fatalf("status after rejected replacement: %s", again)
 	}
 }
 

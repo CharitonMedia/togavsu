@@ -40,6 +40,9 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 	if err := r.ParseForm(); err != nil {
 		return sourceReadError(err)
 	}
+	if err := a.refuseBoundIntake(r.Context(), p, install, job); err != nil {
+		return err
+	}
 	marker, hasMarker, err := a.readIntake(r.Context(), job)
 	if err != nil {
 		return sourceAuditError()
@@ -132,6 +135,9 @@ func (a *portableReviewAdmin) readySource(r *http.Request, p domain.Principal, j
 	if !ok {
 		return portableimport.Scope{}, "", reviewUnavailable()
 	}
+	if !a.installOwned(scope) {
+		return portableimport.Scope{}, "", sourceEarlier()
+	}
 	return scope, scope.Owner, nil
 }
 
@@ -144,6 +150,24 @@ func (a *portableReviewAdmin) source() *portablesource.Service {
 
 func (a *portableReviewAdmin) decorateSource(ctx context.Context, p domain.Principal, scope portableimport.Scope, page dashboard.PortableReviewPage) dashboard.PortableReviewPage {
 	if a.source() == nil {
+		return page
+	}
+	binding, bound, err := a.recallClosed(ctx, p, scope.Owner, page.Job)
+	if err != nil {
+		if errors.Is(err, errBoundOpen) {
+			page.Unavailable = true
+			page.Staged = false
+			page.EvidenceState = ""
+			page.EvidencePayload = ""
+		}
+		return page
+	}
+	if bound {
+		page.EvidenceState = dashboard.PortableEvidenceConfirmed
+		page.SourceBinding = "associated"
+		page.Authorization = "not_evaluated"
+		page.CommitAllowed = false
+		page.EvidencePayload = a.evidenceTextFor(ctx, scope.Owner, binding.EvidenceReference, binding.EvidenceRevision)
 		return page
 	}
 	marker, hasMarker, err := a.readIntake(ctx, page.Job)
@@ -166,24 +190,36 @@ func (a *portableReviewAdmin) decorateSource(ctx context.Context, p domain.Princ
 	if reviewed, ok := a.reviewRecorded(ctx, page.Job, marker.revision); ok && reviewed {
 		page.EvidenceState = dashboard.PortableEvidenceReviewed
 	}
-	binding, err := a.source().Recall(ctx, p, scope.Owner, page.Job)
-	if err != nil || !confirmedBinding(binding, scope.Owner, page.Job, marker) {
-		if err == nil && (binding.CommitAllowed || !noDomainWrites(binding.DomainWrites) || binding.Authorization != "not_evaluated") {
-			page.Unavailable = true
-			page.Staged = false
-			page.EvidenceState = ""
-			page.EvidencePayload = ""
-			return page
-		}
-		page.EvidencePayload = a.evidenceText(ctx, scope.Owner, marker)
-		return page
-	}
-	page.EvidenceState = dashboard.PortableEvidenceConfirmed
-	page.SourceBinding = "associated"
-	page.Authorization = "not_evaluated"
-	page.CommitAllowed = false
 	page.EvidencePayload = a.evidenceText(ctx, scope.Owner, marker)
 	return page
+}
+
+func (a *portableReviewAdmin) recallClosed(ctx context.Context, p domain.Principal, install, job string) (portablesource.Binding, bool, error) {
+	binding, err := a.source().Recall(ctx, p, install, job)
+	if errors.Is(err, portablesource.ErrUnavailable) {
+		return portablesource.Binding{}, false, nil
+	}
+	if err != nil {
+		return portablesource.Binding{}, false, err
+	}
+	if binding.FirmID != install || binding.JobID != job || binding.SourceBinding != "associated" {
+		return portablesource.Binding{}, false, nil
+	}
+	if binding.CommitAllowed || !noDomainWrites(binding.DomainWrites) || binding.Authorization != "not_evaluated" {
+		return portablesource.Binding{}, false, errBoundOpen
+	}
+	return binding, true, nil
+}
+
+func (a *portableReviewAdmin) refuseBoundIntake(ctx context.Context, p domain.Principal, install, job string) error {
+	_, bound, err := a.recallClosed(ctx, p, install, job)
+	if err != nil {
+		return sourceAuditError()
+	}
+	if bound {
+		return sourceConflict()
+	}
+	return nil
 }
 
 func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Principal, scope portableimport.Scope, install string, marker sourceIntake) error {
@@ -194,6 +230,9 @@ func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Princi
 	}
 	if len(payload) > sourcePayloadMax {
 		return sourceTooLarge()
+	}
+	if err := a.refuseBoundIntake(r.Context(), p, install, scope.Job); err != nil {
+		return err
 	}
 	stale, err := a.evidenceStale(r.Context(), install, marker)
 	if err != nil {
@@ -299,7 +338,11 @@ func (a *portableReviewAdmin) evidenceStale(ctx context.Context, install string,
 }
 
 func (a *portableReviewAdmin) evidenceText(ctx context.Context, install string, marker sourceIntake) string {
-	evidence, ok, err := a.repo().Evidence(ctx, install, marker.reference, marker.revision)
+	return a.evidenceTextFor(ctx, install, marker.reference, marker.revision)
+}
+
+func (a *portableReviewAdmin) evidenceTextFor(ctx context.Context, install, reference, revision string) string {
+	evidence, ok, err := a.repo().Evidence(ctx, install, reference, revision)
 	if err != nil || !ok || len(evidence.Payload) == 0 || len(evidence.Payload) > sourcePayloadMax {
 		return ""
 	}
@@ -434,6 +477,12 @@ func sourceFailure(err error) error {
 	default:
 		return sourceAuditError()
 	}
+}
+
+var errBoundOpen = errors.New("portable source binding is not closed")
+
+func sourceEarlier() error {
+	return &domain.APIError{Code: domain.CodeConflict, Message: dashboard.PortableSourceEarlier}
 }
 
 func sourceUnavailable() error {

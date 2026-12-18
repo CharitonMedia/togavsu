@@ -66,7 +66,14 @@ const (
 	PortableEvidenceConfirmed = "confirmed"
 	// PortableEvidenceStale means the intake revision is no longer current.
 	PortableEvidenceStale = "stale"
+	// PortableEvidenceEarlier means the upload was staged under the previous
+	// owner scope and cannot record source evidence.
+	PortableEvidenceEarlier = "earlier"
 )
+
+// PortableSourceEarlier tells the owner to stage the archive again. Reload and
+// cancel still apply. The text carries no job, owner, or evidence fields.
+const PortableSourceEarlier = "Stage this archive again to record independent evidence. Reload and cancel still work for this upload."
 
 // PortableReviewPage carries archive-level status. Record findings, counts,
 // and source identifiers stay in encrypted staging. EvidencePayload is the

@@ -47,6 +47,8 @@
 <p role="status">Independent evidence is stored for this upload. Review that evidence before confirmation.</p>
 {{if .EvidencePayload}}<pre>{{.EvidencePayload}}</pre>{{end}}
 <form method="post" action="/admin/portable-import/{{.Job}}/source/review"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Record evidence review</button></form>
+{{else if eq .EvidenceState "earlier"}}
+<p role="status">Stage this archive again to record independent evidence. Reload and cancel still work for this upload.</p>
 {{else if eq .EvidenceState "stale"}}
 <p role="status">The stored evidence revision is no longer current. This upload is not confirmed.</p>
 <form method="post" action="/admin/portable-import/{{.Job}}/source" class="form-grid">
