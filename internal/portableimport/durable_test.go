@@ -797,6 +797,36 @@ func TestOpenRequiresExistingRepositoryParent(t *testing.T) {
 	}
 }
 
+func TestInstallationIDSurvivesReopenAndIsolatesDirectories(t *testing.T) {
+	parent := t.TempDir()
+	first, err := OpenRepository(filepath.Join(parent, "staging-a"), stagingKey(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := first.InstallationID()
+	if id == "" {
+		t.Fatal("missing installation id")
+	}
+	reopened, err := OpenRepository(first.root, stagingKey(7))
+	if err != nil || reopened.InstallationID() != id {
+		t.Fatalf("reopen %q err %v", reopened.InstallationID(), err)
+	}
+	second, err := OpenRepository(filepath.Join(parent, "staging-b"), stagingKey(7))
+	if err != nil || second.InstallationID() == "" || second.InstallationID() == id {
+		t.Fatalf("other install %q err %v", second.InstallationID(), err)
+	}
+	if err := os.WriteFile(filepath.Join(first.root, fileInstallID), []byte("not-an-install-id\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenRepository(first.root, stagingKey(7)); err == nil || !strings.Contains(err.Error(), "installation identity") {
+		t.Fatalf("corrupt identity opened: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(first.root, fileInstallID))
+	if err != nil || string(raw) != "not-an-install-id\n" {
+		t.Fatalf("invalid identity was replaced: %q err %v", raw, err)
+	}
+}
+
 func TestOpenRetriesVisibleLockAncestor(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "staging-locks")

@@ -17,8 +17,12 @@
 // published row is written after it. Neither row is deleted or rewritten. A
 // restart finishes a pending publication or appends the missing published row
 // before the association is returned. CommitAllowed stays false. This package
-// does not write domain rows and it has no HTTP route. The destination firm
-// is the settings value firm.name.
-// The install has no firm UUID, so a renamed firm fails closed against an
-// association stored under the previous name.
+// does not write domain rows and it has no HTTP route. The destination
+// identity is the installation id stored in the staging repository. It is
+// not the editable firm name. This branch has not been released, and earlier
+// commits on it addressed associations by that name. There is no on-disk
+// migration from those names. A different administrator resumes a pending
+// operation only after an explicit same-job authorization. The original
+// intent row stays as written, and the published row names the administrator
+// who finishes it.
 package portablesource

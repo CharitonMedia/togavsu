@@ -29,6 +29,7 @@ const (
 	filePublished   = "published"
 	fileMeta        = "meta.json"
 	fileCancelled   = "cancelled"
+	fileInstallID   = "install-id"
 	stampPartialExt = ".partial"
 	statePublished  = "published"
 	stateCancelled  = "cancelled"
@@ -104,9 +105,10 @@ type CleanupResult struct {
 // This store is not a schema migration. MigrationRanges has no portable-import
 // block, and the integration lead owns any future number.
 type Repository struct {
-	root string
-	key  []byte
-	now  func() time.Time
+	root      string
+	key       []byte
+	now       func() time.Time
+	installID string
 }
 
 type durableBody struct {
@@ -151,7 +153,92 @@ func OpenRepository(dir string, key []byte) (*Repository, error) {
 	if err := mkdirDurable(filepath.Join(dir, scopeLockDir), dir); err != nil {
 		return nil, err
 	}
-	return &Repository{root: dir, key: append([]byte(nil), key...), now: time.Now}, nil
+	repo := &Repository{root: dir, key: append([]byte(nil), key...), now: time.Now}
+	id, err := loadInstallID(dir)
+	if err != nil {
+		return nil, err
+	}
+	repo.installID = id
+	return repo, nil
+}
+
+// InstallationID is the stable destination identity for this repository.
+// It is created once under the repository directory and does not change when
+// a firm display name changes. Two repositories receive different ids.
+func (r *Repository) InstallationID() string {
+	if r == nil {
+		return ""
+	}
+	return r.installID
+}
+
+func loadInstallID(root string) (string, error) {
+	unlock, err := lockDir(root)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	path := filepath.Join(root, fileInstallID)
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		id, parseErr := parseInstallID(raw)
+		if parseErr != nil {
+			return "", parseErr
+		}
+		if err := persistDir(root); err != nil {
+			return "", err
+		}
+		return id, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	id, err := newInstallID()
+	if err != nil {
+		return "", err
+	}
+	tmp := path + stampPartialExt
+	if err := removeIfExists(tmp); err != nil {
+		return "", err
+	}
+	if err := writeNewFile(tmp, []byte(id+"\n")); err != nil {
+		return "", err
+	}
+	err = os.Link(tmp, path)
+	_ = os.Remove(tmp)
+	if errors.Is(err, os.ErrExist) {
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return "", readErr
+		}
+		return parseInstallID(raw)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := persistDir(root); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func newInstallID() (string, error) {
+	buf := make([]byte, sha256.Size>>1)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func parseInstallID(raw []byte) (string, error) {
+	id := strings.TrimSuffix(string(raw), "\n")
+	if len(id) != hex.EncodedLen(sha256.Size>>1) || strings.TrimSpace(id) != id {
+		return "", errors.New("portable import installation identity is invalid")
+	}
+	if _, err := hex.DecodeString(id); err != nil {
+		return "", errors.New("portable import installation identity is invalid")
+	}
+	return id, nil
 }
 
 // Stage copies archive once, checks that snapshot, and publishes one preview

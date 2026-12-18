@@ -345,6 +345,120 @@ func TestPublicationFailureRecoversAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
+	ctx := context.Background()
+	repo, key, dir := newRepo(t)
+	installID := repo.InstallationID()
+	rec := newAudit(t)
+	initiator := testAdmin(t)
+	replacement := initiator
+	var err error
+	replacement.UserID, err = domain.ComposeV7(1_767_225_600_000, 4, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staffID, err := domain.ComposeV7(1_767_225_600_000, 4, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminRoles, err := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	staffRoles, err := domain.MarshalRoles([]domain.Role{domain.RoleStaff})
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := &userMap{users: map[domain.ID]domain.User{
+		initiator.UserID:   {Meta: domain.Meta{ID: initiator.UserID}, Roles: adminRoles, Active: true},
+		replacement.UserID: {Meta: domain.Meta{ID: replacement.UserID}, Roles: adminRoles, Active: true},
+		staffID:            {Meta: domain.Meta{ID: staffID}, Roles: staffRoles, Active: true},
+	}}
+	gate, err := NewInstallGate(users, installID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(repo, gate, rec.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterProfile(ctx, initiator, portableimport.Profile{FirmID: installID, ID: profileID, Namespace: namespaceOK}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterEvidence(ctx, initiator, portableimport.Evidence{
+		FirmID: installID, Reference: evidenceRef, Revision: revCurrent, Namespace: namespaceOK,
+		SourceSystem: verifiedSys, DatasetID: verifiedSet,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stageJob(t, repo, installID, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	t.Cleanup(func() { portableimport.SetRecoveryBarriers(nil, nil) })
+	portableimport.SetRecoveryBarriers(func() error { return errors.New("publish stopped") }, nil)
+	if _, err := svc.Confirm(ctx, initiator, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); err == nil {
+		t.Fatal("publish was acknowledged")
+	}
+	rows, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
+	if err != nil || len(rows) != 1 || rows[0].ActorID != initiator.UserID || rows[0].Field != auditFieldIntent {
+		t.Fatalf("intent %+v err %v", rows, err)
+	}
+	intentValue := rows[0].NewValue
+	users.users[initiator.UserID] = domain.User{Meta: domain.Meta{ID: initiator.UserID}, Roles: adminRoles, Active: false}
+	if _, err := svc.Confirm(ctx, initiator, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("inactive initiator: %v", err)
+	}
+	staff := replacement
+	staff.UserID = staffID
+	staff.Roles = []domain.Role{domain.RoleStaff}
+	if _, err := svc.Confirm(ctx, staff, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("staff: %v", err)
+	}
+	if _, err := svc.Confirm(ctx, replacement, Confirmation{FirmID: otherFirm, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("other firm: %v", err)
+	}
+	if namedFile(t, dir, fileBindingName) || !namedFile(t, dir, filePendingName) {
+		t.Fatal("rejected takeover changed the pending operation")
+	}
+	closed, err := New(repo, nameGate{firm: installID}, rec.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := closed.Confirm(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("takeover without explicit job authority: %v", err)
+	}
+	portableimport.SetRecoveryBarriers(nil, nil)
+	reopened, err := portableimport.OpenRepository(dir, key)
+	if err != nil || reopened.InstallationID() != installID {
+		t.Fatalf("reopen id %q err %v", reopened.InstallationID(), err)
+	}
+	again, err := New(reopened, gate, rec.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := again.Confirm(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent})
+	if err != nil || got.CommitAllowed || got.AdministratorID != string(initiator.UserID) || got.FirmID != installID {
+		t.Fatalf("recovered %+v err %v", got, err)
+	}
+	published := readNamed(t, dir, fileBindingName)
+	rows, err = rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("audit %+v err %v", rows, err)
+	}
+	for _, row := range rows {
+		if row.Field == auditFieldIntent && (row.ActorID != initiator.UserID || row.NewValue != intentValue) {
+			t.Fatalf("intent changed: actor %s value %s", row.ActorID, row.NewValue)
+		}
+		if row.Field == auditFieldPublished && row.ActorID != replacement.UserID {
+			t.Fatalf("recovery actor %s", row.ActorID)
+		}
+	}
+	if _, err := again.Confirm(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("published binding changed: %v", err)
+	}
+	if !bytes.Equal(published, readNamed(t, dir, fileBindingName)) {
+		t.Fatal("published bytes changed")
+	}
+}
+
 func TestInstallGateMatchesFirmBeforeUserLookup(t *testing.T) {
 	ctx := context.Background()
 	admin := testAdmin(t)
@@ -353,21 +467,40 @@ func TestInstallGateMatchesFirmBeforeUserLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	spy := &userSpy{user: domain.User{Meta: domain.Meta{ID: admin.UserID}, Roles: roles, Active: true}}
-	gate, err := NewInstallGate(spy)
+	const installID = "0123456789abcdef0123456789abcdef"
+	gate, err := NewInstallGate(spy, installID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewInstallGate(nil); err == nil {
+	if _, err := NewInstallGate(nil, installID); err == nil {
 		t.Fatal("missing user directory was accepted")
+	}
+	if _, err := NewInstallGate(spy, ""); err == nil {
+		t.Fatal("empty installation identity was accepted")
+	}
+	if _, err := NewInstallGate(spy, "Renamed Firm"); err == nil {
+		t.Fatal("firm display name was accepted as the installation identity")
 	}
 	if err := gate.Allows(ctx, admin, otherFirm); !errors.Is(err, ErrUnavailable) || spy.calls != 0 {
 		t.Fatalf("err %v calls %d", err, spy.calls)
 	}
-	if err := gate.Allows(ctx, admin, InstallFirmID); err != nil || spy.calls != 1 {
+	if err := gate.Allows(ctx, admin, installID); err != nil || spy.calls != 1 {
 		t.Fatalf("err %v calls %d", err, spy.calls)
 	}
+	jobs, ok := gate.(interface {
+		AllowsJob(context.Context, domain.Principal, string, string) error
+	})
+	if !ok {
+		t.Fatal("installation gate does not authorize a job takeover")
+	}
+	if err := jobs.AllowsJob(ctx, admin, installID, jobOne); err != nil {
+		t.Fatal(err)
+	}
+	if err := jobs.AllowsJob(ctx, admin, otherFirm, jobOne); !errors.Is(err, ErrUnavailable) {
+		t.Fatal(err)
+	}
 	spy.user.Active = false
-	if err := gate.Allows(ctx, admin, InstallFirmID); !errors.Is(err, ErrUnavailable) {
+	if err := gate.Allows(ctx, admin, installID); !errors.Is(err, ErrUnavailable) {
 		t.Fatal(err)
 	}
 }
@@ -806,6 +939,42 @@ func stageJob(t *testing.T, repo *portableimport.Repository, firm, job string, r
 	}
 }
 
+func readNamed(t *testing.T, root, name string) []byte {
+	t.Helper()
+	var found []byte
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && entry.Name() == name && found == nil {
+			found, err = os.ReadFile(path)
+		}
+		return err
+	})
+	if found == nil {
+		t.Fatalf("missing %s", name)
+	}
+	return found
+}
+
+type nameGate struct{ firm string }
+
+func (g nameGate) Allows(_ context.Context, _ domain.Principal, firmID string) error {
+	if firmID != g.firm {
+		return ErrUnavailable
+	}
+	return nil
+}
+
+type userMap struct {
+	users map[domain.ID]domain.User
+}
+
+func (m *userMap) Get(_ context.Context, id domain.ID) (domain.User, error) {
+	user, ok := m.users[id]
+	if !ok {
+		return domain.User{}, repository.ErrNotFound
+	}
+	return user, nil
+}
+
 type allowFirm struct {
 	firm string
 	n    int
@@ -814,6 +983,13 @@ type allowFirm struct {
 func (g *allowFirm) Allows(_ context.Context, _ domain.Principal, firmID string) error {
 	g.n++
 	if firmID != g.firm {
+		return ErrUnavailable
+	}
+	return nil
+}
+
+func (g *allowFirm) AllowsJob(_ context.Context, _ domain.Principal, firmID, jobID string) error {
+	if firmID != g.firm || jobID == "" || strings.Contains(jobID, "\x00") {
 		return ErrUnavailable
 	}
 	return nil
@@ -840,7 +1016,7 @@ func (s *touchStore) SaveEvidence(context.Context, portableimport.Evidence) erro
 func (s *touchStore) Association(context.Context, portableimport.Scope) (portableimport.Association, bool, error) {
 	return portableimport.Association{}, false, s.bump()
 }
-func (s *touchStore) ConfirmBinding(context.Context, portableimport.Scope, string, string, portableimport.Association, func(string, portableimport.Association) error) (portableimport.Association, error) {
+func (s *touchStore) ConfirmBinding(context.Context, portableimport.Scope, string, string, portableimport.Association, func(string, portableimport.Association) error, func(portableimport.Association) error) (portableimport.Association, error) {
 	return portableimport.Association{}, s.bump()
 }
 

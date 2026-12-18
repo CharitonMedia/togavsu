@@ -48,7 +48,7 @@ type Store interface {
 	Evidence(ctx context.Context, firmID, reference, revision string) (portableimport.Evidence, bool, error)
 	SaveEvidence(ctx context.Context, evidence portableimport.Evidence) error
 	Association(ctx context.Context, scope portableimport.Scope) (portableimport.Association, bool, error)
-	ConfirmBinding(ctx context.Context, scope portableimport.Scope, reference, revision string, assoc portableimport.Association, phase func(string, portableimport.Association) error) (portableimport.Association, error)
+	ConfirmBinding(ctx context.Context, scope portableimport.Scope, reference, revision string, assoc portableimport.Association, phase func(string, portableimport.Association) error, takeover func(portableimport.Association) error) (portableimport.Association, error)
 }
 
 // Recorder appends and reads audit rows. *audit.Service implements it.
@@ -171,6 +171,8 @@ func (s *Service) Confirm(ctx context.Context, principal domain.Principal, req C
 	}
 	stored, err := s.store.ConfirmBinding(ctx, scope, req.EvidenceReference, req.EvidenceRevision, assoc, func(phase string, got portableimport.Association) error {
 		return s.auditPhase(ctx, principal, phase, got)
+	}, func(pending portableimport.Association) error {
+		return s.authorizeTakeover(ctx, principal, req, pending)
 	})
 	if err != nil {
 		return Binding{}, confirmErr(err)
@@ -200,6 +202,22 @@ func (s *Service) Recall(ctx context.Context, principal domain.Principal, firmID
 		return Binding{}, err
 	}
 	return bindingFrom(assoc), nil
+}
+
+func (s *Service) authorizeTakeover(ctx context.Context, principal domain.Principal, req Confirmation, pending portableimport.Association) error {
+	if pending.FirmID != req.FirmID || pending.JobID != req.JobID || pending.EvidenceReference != req.EvidenceReference || pending.EvidenceRevision != req.EvidenceRevision {
+		return ErrUnavailable
+	}
+	gate, ok := s.gate.(interface {
+		AllowsJob(context.Context, domain.Principal, string, string) error
+	})
+	if !ok {
+		return ErrUnavailable
+	}
+	if err := gate.AllowsJob(ctx, principal, pending.FirmID, pending.JobID); err != nil {
+		return ErrUnavailable
+	}
+	return nil
 }
 
 func (s *Service) authorize(ctx context.Context, principal domain.Principal, firmID string) error {

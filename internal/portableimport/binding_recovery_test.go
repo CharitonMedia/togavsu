@@ -23,7 +23,7 @@ func TestRecoveredPublicationSyncsBeforeOutcome(t *testing.T) {
 		phases = append(phases, name)
 		return nil
 	}
-	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, phase); err != nil {
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, phase, nil); err != nil {
 		t.Fatal(err)
 	}
 	previous := persistDir
@@ -36,7 +36,7 @@ func TestRecoveredPublicationSyncsBeforeOutcome(t *testing.T) {
 		return previous(dir)
 	}
 	phases = nil
-	_, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, phase)
+	_, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, phase, nil)
 	if err == nil || !strings.Contains(err.Error(), "sync stopped") || len(phases) != 0 {
 		t.Fatalf("err %v phases %v", err, phases)
 	}
@@ -45,7 +45,7 @@ func TestRecoveredPublicationSyncsBeforeOutcome(t *testing.T) {
 	}
 	persistDir = previous
 	phases = nil
-	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, phase); err != nil {
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, phase, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(phases) != 1 || phases[0] != AssociationPhaseOutcome {
@@ -75,7 +75,7 @@ func TestTornPendingOperationIsReplaced(t *testing.T) {
 	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error {
 		t.Fatal("audit ran before a durable pending file")
 		return nil
-	}); err == nil || !strings.Contains(err.Error(), "disk full") {
+	}, nil); err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(pending); !os.IsNotExist(err) {
@@ -88,7 +88,7 @@ func TestTornPendingOperationIsReplaced(t *testing.T) {
 	if err := os.WriteFile(pending, []byte("torn-pending-operation"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error { return nil }); err != nil {
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error { return nil }, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := repo.Association(context.Background(), scope)
@@ -116,7 +116,7 @@ func TestInterruptedPendingRetriesAfterReopen(t *testing.T) {
 	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error {
 		t.Fatal("intent was recorded before the pending file was installed")
 		return nil
-	}); err == nil || !strings.Contains(err.Error(), "disk full") {
+	}, nil); err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Fatal(err)
 	}
 	durableWrite = previous
@@ -124,7 +124,7 @@ func TestInterruptedPendingRetriesAfterReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reopened.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error { return nil }); err != nil {
+	if _, err := reopened.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error { return nil }, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := reopened.Association(context.Background(), scope)
@@ -140,7 +140,7 @@ func TestStalePendingAllowsTheCurrentRevision(t *testing.T) {
 	previous := beforeAssociationPublish
 	t.Cleanup(func() { beforeAssociationPublish = previous })
 	beforeAssociationPublish = func() error { return errors.New("publish stopped") }
-	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error { return nil }); err == nil || !strings.Contains(err.Error(), "publish stopped") {
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error { return nil }, nil); err == nil || !strings.Contains(err.Error(), "publish stopped") {
 		t.Fatal(err)
 	}
 	beforeAssociationPublish = previous
@@ -160,7 +160,7 @@ func TestStalePendingAllowsTheCurrentRevision(t *testing.T) {
 		phases = append(phases, name+":"+got.EvidenceRevision)
 		return nil
 	}
-	if _, err := reopened.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, phase); !errors.Is(err, ErrEvidenceNotCurrent) {
+	if _, err := reopened.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, phase, nil); !errors.Is(err, ErrEvidenceNotCurrent) {
 		t.Fatal(err)
 	}
 	if len(phases) != 1 || phases[0] != AssociationPhaseAbandoned+":"+assoc.EvidenceRevision {
@@ -170,7 +170,7 @@ func TestStalePendingAllowsTheCurrentRevision(t *testing.T) {
 	assoc.OperationID = "operation-2"
 	assoc.IntentAuditID = "intent-2"
 	assoc.OutcomeAuditID = "outcome-2"
-	if _, err := reopened.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, next.Revision, assoc, phase); err != nil {
+	if _, err := reopened.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, next.Revision, assoc, phase, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := reopened.Association(context.Background(), scope)
@@ -241,7 +241,7 @@ func TestPendingBindingCannotBeSupersededByAnotherEvidenceReference(t *testing.T
 	first := stagedAssociation(t, repo, scope)
 	interrupted := errors.New("intent interrupted")
 	if _, err := repo.ConfirmBinding(ctx, scope, first.EvidenceReference, first.EvidenceRevision, first,
-		func(string, Association) error { return interrupted }); !errors.Is(err, interrupted) {
+		func(string, Association) error { return interrupted }, nil); !errors.Is(err, interrupted) {
 		t.Fatalf("first confirmation: %v", err)
 	}
 
@@ -255,10 +255,10 @@ func TestPendingBindingCannotBeSupersededByAnotherEvidenceReference(t *testing.T
 		t.Fatal(err)
 	}
 	record := func(string, Association) error { return nil }
-	if _, err := repo.ConfirmBinding(ctx, scope, other.EvidenceReference, other.EvidenceRevision, other, record); !errors.Is(err, ErrAssociationConflict) {
+	if _, err := repo.ConfirmBinding(ctx, scope, other.EvidenceReference, other.EvidenceRevision, other, record, nil); !errors.Is(err, ErrAssociationConflict) {
 		t.Fatalf("confirmation with unrelated evidence: %v", err)
 	}
-	got, err := repo.ConfirmBinding(ctx, scope, first.EvidenceReference, first.EvidenceRevision, first, record)
+	got, err := repo.ConfirmBinding(ctx, scope, first.EvidenceReference, first.EvidenceRevision, first, record, nil)
 	if err != nil || got != first {
 		t.Fatalf("recovered original confirmation %+v: %v", got, err)
 	}

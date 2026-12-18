@@ -373,7 +373,7 @@ func (r *Repository) Association(ctx context.Context, scope Scope) (Association,
 // binding is not replaced when a later revision becomes current; only its
 // outcome phase runs. Pending bytes are left in place when publication does
 // not finish.
-func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference, revision string, assoc Association, phase func(string, Association) error) (Association, error) {
+func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference, revision string, assoc Association, phase func(string, Association) error, takeover func(Association) error) (Association, error) {
 	if err := r.available(); err != nil {
 		return Association{}, err
 	}
@@ -458,9 +458,17 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 	}
 	staged := assoc
 	if pendingOK {
-		// The service has authorized the retrying administrator. Resume the
-		// original intent unchanged and let the audit callback identify who
-		// performs this attempt.
+		// A different administrator resumes this pending operation only after
+		// the caller explicitly authorizes that takeover for this job. The
+		// stored administrator and intent stay as first written.
+		if pending.AdministratorID != assoc.AdministratorID {
+			if takeover == nil {
+				return Association{}, ErrAssociationConflict
+			}
+			if err := takeover(pending); err != nil {
+				return Association{}, err
+			}
+		}
 		retry := assoc
 		retry.AdministratorID = pending.AdministratorID
 		if !sameBinding(pending, retry) || !validLabel(pending.OperationID) || !validLabel(pending.IntentAuditID) || !validLabel(pending.OutcomeAuditID) {

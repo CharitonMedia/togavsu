@@ -2,14 +2,13 @@ package portablesource
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
-
-// InstallFirmID is the destination scope inside one installation's own
-// staging repository. It is independent of the firm's editable display name.
-const InstallFirmID = "local-installation"
 
 // FirmGate reports whether a principal administers one destination firm.
 // An implementation must not read staged archives or evidence.
@@ -23,23 +22,36 @@ type UserDirectory interface {
 }
 
 type installGate struct {
-	users UserDirectory
+	users     UserDirectory
+	installID string
 }
 
-// NewInstallGate checks the local installation scope and the stored user.
-func NewInstallGate(users UserDirectory) (FirmGate, error) {
+// NewInstallGate checks the persisted installation identity and the stored user.
+// installID is the repository's installation identity, not an editable firm name.
+func NewInstallGate(users UserDirectory, installID string) (FirmGate, error) {
 	if users == nil {
 		return nil, errors.New("portable source firm access requires a user directory")
 	}
-	return installGate{users: users}, nil
+	if !validInstallID(installID) {
+		return nil, errors.New("portable source firm access requires the installation identity")
+	}
+	return installGate{users: users, installID: installID}, nil
 }
 
-// Allows checks the installation scope before looking up the administrator.
+func validInstallID(id string) bool {
+	if strings.TrimSpace(id) != id {
+		return false
+	}
+	decoded, err := hex.DecodeString(id)
+	return err == nil && len(decoded) == sha256.Size>>1
+}
+
+// Allows checks the installation identity before looking up the administrator.
 func (g installGate) Allows(ctx context.Context, principal domain.Principal, firmID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if firmID != InstallFirmID {
+	if firmID != g.installID {
 		return ErrUnavailable
 	}
 	user, err := g.users.Get(ctx, principal.UserID)
@@ -55,4 +67,13 @@ func (g installGate) Allows(ctx context.Context, principal domain.Principal, fir
 		return ErrUnavailable
 	}
 	return nil
+}
+
+// AllowsJob authorizes one administrator to resume an existing job in this
+// installation. A different firm or an empty job is not a takeover.
+func (g installGate) AllowsJob(ctx context.Context, principal domain.Principal, firmID, jobID string) error {
+	if jobID == "" || len(jobID) > 1<<8 || strings.TrimSpace(jobID) != jobID || strings.Contains(jobID, "\x00") {
+		return ErrUnavailable
+	}
+	return g.Allows(ctx, principal, firmID)
 }

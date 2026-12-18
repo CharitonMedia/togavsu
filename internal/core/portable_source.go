@@ -20,7 +20,8 @@ func openPortableSource(repo *portableimport.Repository, aud *audit.Service, use
 	if repo == nil || aud == nil || users == nil {
 		return nil, errors.New("portable source association requires staging, audit, and user access")
 	}
-	gate, err := portablesource.NewInstallGate(users)
+	installID := repo.InstallationID()
+	gate, err := portablesource.NewInstallGate(users, installID)
 	if err != nil {
 		return nil, err
 	}
