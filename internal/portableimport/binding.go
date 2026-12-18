@@ -445,6 +445,54 @@ func (r *Repository) CurrentEvidenceRevision(ctx context.Context, firmID, refere
 	return r.currentRevision(firmID, reference)
 }
 
+// MutateUnbound runs record while this scope lock is held and no association
+// is published or pending. ConfirmBinding takes that same scope lock, so a
+// confirmation cannot land between the check and record. record must not
+// acquire this scope lock again.
+func (r *Repository) MutateUnbound(ctx context.Context, scope Scope, record func() error) error {
+	if err := r.available(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if record == nil {
+		return ErrScope
+	}
+	release, err := r.lockScope(scope, false)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if r.cancelled(scope) {
+		return ErrCancelled
+	}
+	body, ok, err := r.publishedBody(scope)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotPublished
+	}
+	for _, name := range []string{fileBinding, fileBindingPending} {
+		assoc, bound, err := r.readAssociation(scope, body.SnapshotDigest, name)
+		if err != nil {
+			return err
+		}
+		if !bound {
+			continue
+		}
+		if !associationMatches(scope, body.SnapshotDigest, assoc) {
+			return ErrCorrupt
+		}
+		return ErrAssociationConflict
+	}
+	return record()
+}
+
 // Association reads the published binding. ok is false when this scope has
 // no binding. A cancelled scope fails closed.
 func (r *Repository) Association(ctx context.Context, scope Scope) (Association, bool, error) {

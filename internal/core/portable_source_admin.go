@@ -61,11 +61,11 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 		if err := a.registerIntake(r.Context(), p, install, fields); err != nil {
 			return err
 		}
+		// The upload mutex is held and the scope lock is not. A competing
+		// review or confirmation can take the scope lock only after it
+		// acquires this mutex.
 		sourceMarkerGate()
-		if err := a.refuseBoundIntake(r.Context(), p, install, job); err != nil {
-			return err
-		}
-		return a.writeMarker(r.Context(), p, job, sourceIntakeField, in.profile+"\n"+in.reference+"\n"+in.revision)
+		return a.publishUnbound(r.Context(), scope, p, job, in.profile+"\n"+in.reference+"\n"+in.revision)
 	}
 	if sourceFormHasIdentity(r) {
 		_, fields, err := readInitialIntake(r)
@@ -87,6 +87,8 @@ func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Pri
 	if err != nil {
 		return err
 	}
+	unlock := a.lockJob(job)
+	defer unlock()
 	marker, evidence, profile, digest, err := a.currentEvidence(r.Context(), scope, install, job)
 	if err != nil {
 		return err
@@ -268,7 +270,26 @@ func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Princi
 	if scope.Job != r.PathValue("job") {
 		return sourceAuditError()
 	}
-	return a.writeMarker(r.Context(), p, scope.Job, sourceIntakeField, marker.profile+"\n"+marker.reference+"\n"+revision)
+	return a.publishUnbound(r.Context(), scope, p, scope.Job, marker.profile+"\n"+marker.reference+"\n"+revision)
+}
+
+// publishUnbound writes the intake marker only while the scope lock shows that
+// this upload is still unbound. The caller already holds lockJob and must not
+// take it again.
+func (a *portableReviewAdmin) publishUnbound(ctx context.Context, scope portableimport.Scope, p domain.Principal, job, value string) error {
+	err := a.repo().MutateUnbound(ctx, scope, func() error {
+		return a.writeMarker(ctx, p, job, sourceIntakeField, value)
+	})
+	if errors.Is(err, portableimport.ErrAssociationConflict) {
+		return sourceConflict()
+	}
+	if errors.Is(err, portableimport.ErrNotPublished) || errors.Is(err, portableimport.ErrCancelled) || errors.Is(err, portableimport.ErrScope) {
+		return sourceUnavailable()
+	}
+	if err != nil {
+		return sourceAuditError()
+	}
+	return nil
 }
 
 func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Principal, install string, in intakeFields) error {

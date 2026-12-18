@@ -374,11 +374,19 @@ func TestIntakePublicationSerializesWithConfirmation(t *testing.T) {
 	job := rh.stageJob(reviewOwnerA, syntheticArchive(t))
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	waiting := make(chan struct{})
+	var once sync.Once
 	sourceMarkerGate = func() {
 		close(entered)
 		<-release
 	}
-	t.Cleanup(func() { sourceMarkerGate = func() {} })
+	sourceJobWait = func() {
+		once.Do(func() { close(waiting) })
+	}
+	t.Cleanup(func() {
+		sourceMarkerGate = func() {}
+		sourceJobWait = func() {}
+	})
 
 	firstDone := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
@@ -394,7 +402,12 @@ func TestIntakePublicationSerializesWithConfirmation(t *testing.T) {
 		form.Set("evidence_payload", "racer-evidence-secret")
 		secondDone <- rh.postForm(reviewOwnerA, sourcePath(job), form)
 	}()
+	<-waiting
+	reviewDone := make(chan *httptest.ResponseRecorder, 1)
 	confirmDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		reviewDone <- rh.postForm(reviewOwnerA, reviewPath(job), url.Values{"csrf": {reviewCSRF}})
+	}()
 	go func() {
 		confirmDone <- rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
 	}()
@@ -402,15 +415,17 @@ func TestIntakePublicationSerializesWithConfirmation(t *testing.T) {
 
 	first := <-firstDone
 	second := <-secondDone
+	reviewed := <-reviewDone
 	early := <-confirmDone
 	assertSafeRedirect(t, first, "Independent evidence saved.")
 	assertSafeRedirect(t, second, dashboard.PortableSourceConflict)
-	assertSafeRedirect(t, early, dashboard.PortableSourceUnavailable)
+	assertSafeRedirect(t, reviewed, "Evidence review recorded.")
 	if strings.Contains(second.Header().Get("Location"), "racer-evidence-secret") || strings.Contains(second.Header().Get("Location"), "rev-racer") {
 		t.Fatalf("racer redirect: %s", second.Header().Get("Location"))
 	}
-	reviewed := rh.postForm(reviewOwnerA, reviewPath(job), url.Values{"csrf": {reviewCSRF}})
-	assertSafeRedirect(t, reviewed, "Evidence review recorded.")
+	if !strings.Contains(early.Header().Get("Location"), url.QueryEscape("Source evidence confirmed.")) {
+		assertSafeRedirect(t, early, dashboard.PortableSourceUnavailable)
+	}
 	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
 	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
 
@@ -428,7 +443,19 @@ func TestIntakePublicationSerializesWithConfirmation(t *testing.T) {
 	if _, stored, err := rh.repo.Evidence(ctx, install, "evidence-racer", "rev-racer"); err != nil || stored {
 		t.Fatalf("racer intake stored: ok=%v err=%v", stored, err)
 	}
-	body := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "").Body.String()
+	reopened, err := openPortableSource(rh.repo, rh.audit, rh.users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recalled, err := reopened.Recall(ctx, admin, install, job)
+	if err != nil || recalled.EvidenceRevision != binding.EvidenceRevision || recalled.EvidenceReference != binding.EvidenceReference || recalled.CommitAllowed || recalled.DomainWrites != 0 {
+		t.Fatalf("reopened binding %+v %v", recalled, err)
+	}
+	reloaded := rh.postForm(reviewOwnerA, dashboard.PortableReviewPath+"/"+job+"/reload", url.Values{"csrf": {reviewCSRF}})
+	if reloaded.Code != http.StatusSeeOther || !strings.Contains(reloaded.Header().Get("Location"), "notice=") {
+		t.Fatalf("reload: %s", reloaded.Header().Get("Location"))
+	}
+	body := rh.follow(reviewOwnerA, reloaded).Body.String()
 	if !strings.Contains(body, "is confirmed") || strings.Contains(body, "Save newer evidence revision") || strings.Contains(body, ">Approve<") || strings.Contains(body, "racer-evidence-secret") {
 		t.Fatal("confirmed page changed after the racing intake")
 	}

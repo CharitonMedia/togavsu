@@ -37,8 +37,18 @@ type portableReviewAdmin struct {
 	jobs  map[string]*sync.Mutex
 }
 
-// lockJob is the per-upload exclusion shared by intake publication and
-// confirmation. The caller releases it when the operation finishes.
+// sourceJobWait runs when an upload operation finds the per-upload mutex busy.
+// Tests use it to see that a competing call is waiting. It must not take the mutex.
+var sourceJobWait = func() {}
+
+// lockJob excludes intake publication, evidence review, and confirmation for
+// one upload. Acquire it before any repository lock and release it before
+// returning. Do not call lockJob again while holding it: the mutex is not
+// reentrant. Repository methods then take their own root, evidence, and scope
+// flocks and release them before they return. MutateUnbound and ConfirmBinding
+// share the scope flock, which is the cross-process exclusion for publishing
+// an intake marker and a source association. Those flocks are never held when
+// lockJob is called.
 func (a *portableReviewAdmin) lockJob(job string) func() {
 	a.jobMu.Lock()
 	if a.jobs == nil {
@@ -50,7 +60,10 @@ func (a *portableReviewAdmin) lockJob(job string) func() {
 		a.jobs[job] = lock
 	}
 	a.jobMu.Unlock()
-	lock.Lock()
+	if !lock.TryLock() {
+		sourceJobWait()
+		lock.Lock()
+	}
 	return lock.Unlock
 }
 
