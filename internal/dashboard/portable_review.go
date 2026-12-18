@@ -44,7 +44,6 @@ type PortableReviewPage struct {
 	DomainWrites       int
 	Authorization      string
 	ProtectedWithheld  bool
-	ReviewBlocked      bool
 	ModuleDataExcluded bool
 	UnsupportedTypes   bool
 }

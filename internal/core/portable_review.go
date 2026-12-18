@@ -245,7 +245,6 @@ func noDomainWrites(n int) bool {
 func publicReview(job string, preview portableimport.Preview) dashboard.PortableReviewPage {
 	page := dashboard.PortableReviewPage{
 		Job: job, Staged: true, ProtectedWithheld: true,
-		ReviewBlocked:    preview.ReviewBlocked,
 		SourceBinding:    allow(preview.SourceBinding, "unverified"),
 		Completeness:     allow(preview.Completeness, "complete", "partial"),
 		DeclarationCheck: allow(preview.DeclarationCheck, "passed"),
@@ -253,7 +252,7 @@ func publicReview(job string, preview portableimport.Preview) dashboard.Portable
 		Authorization:    allow(preview.Authorization, "not_evaluated"),
 	}
 	// Only show exceptions derived from archive members or the manifest.
-	// Record-derived findings can reveal protected data even without an ID.
+	// Even the presence of a record-derived finding is protected.
 	for _, finding := range preview.Findings {
 		switch finding.Code {
 		case "module_data_excluded":

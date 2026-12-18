@@ -72,13 +72,20 @@ func TestPublicReviewOmitsProtectedAggregates(t *testing.T) {
 			t.Fatalf("review JSON disclosed %q: %s", secret, raw)
 		}
 	}
-	if !page.ProtectedWithheld || !page.ReviewBlocked || page.CommitAllowed || page.DomainWrites != 0 || page.Authorization != "not_evaluated" {
+	if !page.ProtectedWithheld || page.CommitAllowed || page.DomainWrites != 0 || page.Authorization != "not_evaluated" {
 		t.Fatalf("status %+v", page)
 	}
 	preview.Findings = []portableimport.Finding{{Code: "reconciliation_mismatch", Entity: "invoices", SourceID: reviewSecretAlt}}
 	if changed := publicReview("abc", preview); changed != page {
 		t.Fatalf("review exposes record-level differences: %+v vs %+v", page, changed)
 	}
+	preview.Findings = nil
+	preview.ReviewBlocked = false
+	preview.RecordShapeCheck = "passed"
+	if clean := publicReview("abc", preview); clean != page {
+		t.Fatalf("review exposes whether protected findings exist: %+v vs %+v", clean, page)
+	}
+	preview.ReviewBlocked = true
 	preview.Findings = append(preview.Findings,
 		portableimport.Finding{Code: "module_data_excluded", Message: reviewSecretWho},
 		portableimport.Finding{Code: "unsupported_entity", Entity: reviewSecretID, Message: reviewSecretAlt},
@@ -228,12 +235,13 @@ func TestPortableReviewScreen(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatal(body)
 	}
-	for _, want := range []string{"Review status", "not_evaluated", "Record-level findings, counts, and source identifiers are hidden", "This archive needs attention", "validate the export", "Commit is not available", "Cancel review", "Reload", reviewCSRF} {
+	for _, want := range []string{"Review status", "not_evaluated", "Record-level findings, counts, and source identifiers are hidden", "validate the export", "Commit is not available", "Cancel review", "Reload", reviewCSRF} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q\n%s", want, body)
 		}
 	}
 	if strings.Contains(body, "record does not match the staged shape") ||
+		strings.Contains(body, "Archive format notices") ||
 		strings.Contains(body, "excludes module data") ||
 		strings.Contains(body, "manifest declares a data type") {
 		t.Fatal("page disclosed a protected exception")
