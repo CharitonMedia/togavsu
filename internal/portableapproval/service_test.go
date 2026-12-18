@@ -157,8 +157,15 @@ func TestDriftBlocksRevalidation(t *testing.T) {
 	replacement := fx.selection("c-ready")
 	replacement.Revision = fresh
 	granted, err := fx.approval.Approve(ctx, fx.admin, replacement)
-	if err != nil || granted.TableVersion != "2151" || granted.DomainWrites != 0 || granted.CommitAllowed {
+	if err != nil || granted.TableVersion != "2151" || granted.Revision != fresh || granted.DomainWrites != 0 || granted.CommitAllowed {
 		t.Fatalf("fresh approval %+v %v", granted, err)
+	}
+	refreshed, ok, err := fx.repo.ContactApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	if err != nil || !ok || refreshed.Revision != fresh || refreshed.TableVersion != "2151" || refreshed.AdministratorID != string(fx.admin.UserID) {
+		t.Fatalf("stale refresh seal ok=%v %+v err=%v", ok, refreshed, err)
+	}
+	if countField(t, fx, "approval_intent") < 2 || countField(t, fx, "approval_published") < 2 {
+		t.Fatal("stale refresh rewrote the earlier audit rows")
 	}
 	if _, err := fx.approval.Revalidate(ctx, fx.admin, sel); !errors.Is(err, ErrStale) {
 		t.Fatalf("old revision still granted: %v", err)
@@ -384,6 +391,15 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	if countField(t, fx, "approval_published") != 0 {
 		t.Fatal("outcome row was stored")
 	}
+	reopened, err := portableimport.OpenRepository(fx.dir, fx.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.repo = reopened
+	svc, err = New(fx.repo, fx.users, fx.contracts, blocked)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.Revalidate(ctx, fx.admin, sel); err == nil {
 		t.Fatal("revalidate returned a grant without the outcome")
 	}
@@ -395,8 +411,13 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	if _, err := svc.Revalidate(ctx, fx.admin, sel); err != nil {
 		t.Fatal(err)
 	}
-	if countField(t, fx, "approval_published") != 1 {
-		t.Fatalf("published rows %d", countField(t, fx, "approval_published"))
+	if countField(t, fx, "approval_published") != 1 || countField(t, fx, "approval_intent") != 1 {
+		t.Fatalf("published %d intent %d", countField(t, fx, "approval_published"), countField(t, fx, "approval_intent"))
+	}
+	for _, row := range fx.rows(t) {
+		if row.Field == "approval_published" && string(row.ID) != stored.OutcomeAuditID {
+			t.Fatalf("outcome id %s stored %s", row.ID, stored.OutcomeAuditID)
+		}
 	}
 }
 

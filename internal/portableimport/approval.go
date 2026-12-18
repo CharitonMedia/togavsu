@@ -226,6 +226,13 @@ func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, ap
 	if !currentOK || current != staged.EvidenceRevision {
 		return ContactApproval{}, ErrEvidenceNotCurrent
 	}
+	publishedNow, publishedNowOK, err := r.readContactApproval(scope, staged.ArchiveDigest, fileContactApproval)
+	if err != nil {
+		return ContactApproval{}, err
+	}
+	if publishedNowOK && !sameContactApproval(publishedNow, staged) && approvalStillLive(publishedNow, staged, current, currentOK) {
+		return ContactApproval{}, ErrApprovalConflict
+	}
 	if err := r.publishContactPending(scope, staged); err != nil {
 		return ContactApproval{}, err
 	}
