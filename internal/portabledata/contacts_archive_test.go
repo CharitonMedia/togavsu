@@ -1,0 +1,69 @@
+package portabledata
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestContactsArchiveRoundTrip(t *testing.T) {
+	for _, contacts := range [][]ContactRecord{
+		nil,
+		{{ID: "0001", Kind: "person", FullName: "Synthetic \n名", Archived: true}},
+	} {
+		var buffer bytes.Buffer
+		ctx := context.Background()
+		created := time.Date(2026, time.December, 17, 9, 0, 0, 0, time.UTC)
+		if err := WriteContactsArchive(ctx, &buffer, "synthetic-export", "dev", created, contacts); err != nil {
+			t.Fatal(err)
+		}
+		reader := bytes.NewReader(buffer.Bytes())
+		header, err := VerifyCoreSchemas(ctx, reader, reader.Size())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Completeness != "partial" || header.ExportID != "synthetic-export" || !header.CreatedAt.Equal(created) {
+			t.Fatalf("unexpected header: %+v", header)
+		}
+		archive, err := zip.NewReader(reader, reader.Size())
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := archive.Open("data/contacts.jsonl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoder := json.NewDecoder(data)
+		for _, want := range contacts {
+			var got ContactRecord
+			if err := decoder.Decode(&got); err != nil || got != want {
+				t.Fatalf("got %+v, %v, want %+v", got, err, want)
+			}
+		}
+		if decoder.More() {
+			t.Fatal("unexpected contact record")
+		}
+		if err := data.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestContactsArchiveRejectsDuplicateAndCanceledExport(t *testing.T) {
+	var buffer bytes.Buffer
+	created := time.Now().UTC()
+	contacts := []ContactRecord{{ID: "same"}, {ID: "same"}}
+	if err := WriteContactsArchive(context.Background(), &buffer, "synthetic", "dev", created, contacts); err == nil {
+		t.Fatal("accepted duplicate contact ID")
+	}
+	buffer.Reset()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := WriteContactsArchive(ctx, &buffer, "synthetic", "dev", created, nil); !errors.Is(err, context.Canceled) || buffer.Len() != 0 {
+		t.Fatalf("canceled write yielded %v and %d bytes", err, buffer.Len())
+	}
+}

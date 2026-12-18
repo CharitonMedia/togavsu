@@ -4,6 +4,8 @@ PR #222 proposes this contract for the firm export and the normalized records us
 
 ## Archive and record format
 
+The core writer can generate a partial Contacts ZIP with stable IDs, contact kind, full name, and archive status. It takes rows from its caller and leaves authorization and publishing to the application. The round-trip test verifies the generated ZIP with the offline schema and inventory checks.
+
 Run `go run ./cmd/verify-portable-integrity -archive archive.zip` from the repository to check the ZIP member names, member types, and SHA-256 digests offline. The command requires a digest for every member other than `checksums.sha256`. Archive integrity is one prerequisite for import. Manifest completeness, entity schemas, record relationships, and authorization require additional validation.
 
 Add `-manifest-header` to validate the manifest header and print the declared completeness. The header requires a UTF-8 JSON object with unique top-level keys, format `togavsu-portable-data`, integer format version `1`, nonempty export ID and application version, a UTC creation timestamp, and completeness `complete` or `partial`. The header check accepts manifests up to 1 MiB and reads the same bytes it verifies against the checksum.
