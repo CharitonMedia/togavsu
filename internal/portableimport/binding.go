@@ -131,6 +131,12 @@ func (r *Repository) PublishedDigest(ctx context.Context, scope Scope) (string, 
 // SaveProfile stores a profile for its firm. The same profile can be saved
 // again. A different profile with the same id is a conflict.
 func (r *Repository) SaveProfile(ctx context.Context, profile Profile) error {
+	return r.SaveProfileWithAudit(ctx, profile, nil)
+}
+
+// SaveProfileWithAudit records intent before installation and the outcome
+// after the directory entry is durable. A retry can finish a missing outcome.
+func (r *Repository) SaveProfileWithAudit(ctx context.Context, profile Profile, record func(published bool) error) error {
 	if err := r.available(); err != nil {
 		return err
 	}
@@ -165,11 +171,25 @@ func (r *Repository) SaveProfile(ctx context.Context, profile Profile) error {
 		if !bytes.Equal(have, raw) {
 			return ErrAssociationConflict
 		}
-		return persistDir(filepath.Dir(path))
+		if err := persistDir(filepath.Dir(path)); err != nil {
+			return err
+		}
+	} else {
+		if record != nil {
+			if err := record(false); err != nil {
+				return err
+			}
+		}
+		// A corrupt final file may have been acknowledged. Only install a
+		// new profile when its final path is absent.
+		if err := replaceSealed(filepath.Dir(path), r.root, filepath.Base(path), sealed); err != nil {
+			return err
+		}
 	}
-	// Install a new profile atomically. A corrupt final file may have already
-	// been acknowledged and cannot be replaced by registration.
-	return replaceSealed(filepath.Dir(path), r.root, filepath.Base(path), sealed)
+	if record != nil {
+		return record(true)
+	}
+	return nil
 }
 
 // Profile reads one profile. A missing profile reports ok false.
@@ -205,6 +225,12 @@ func (r *Repository) Profile(ctx context.Context, firmID, profileID string) (Pro
 // The evidence-reference lock is the same file ConfirmBinding holds, so a
 // reopened repository serializes registration with publication.
 func (r *Repository) SaveEvidence(ctx context.Context, evidence Evidence) error {
+	return r.SaveEvidenceWithAudit(ctx, evidence, nil)
+}
+
+// SaveEvidenceWithAudit records intent and durable publication with the prior
+// revision, under the evidence-reference lock used to advance the pointer.
+func (r *Repository) SaveEvidenceWithAudit(ctx context.Context, evidence Evidence, record func(published bool, previous string) error) error {
 	if err := r.available(); err != nil {
 		return err
 	}
@@ -223,10 +249,10 @@ func (r *Repository) SaveEvidence(ctx context.Context, evidence Evidence) error 
 		return err
 	}
 	defer unlock()
-	return r.saveEvidence(evidence, raw)
+	return r.saveEvidence(evidence, raw, record)
 }
 
-func (r *Repository) saveEvidence(evidence Evidence, raw []byte) error {
+func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(published bool, previous string) error) error {
 	dir := r.evidenceDir(evidence.FirmID, evidence.Reference)
 	if err := r.prepareBindingDirectory(dir); err != nil {
 		return err
@@ -259,6 +285,15 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte) error {
 		if err := persistDir(dir); err != nil {
 			return err
 		}
+		if record != nil {
+			previous := ""
+			if n := len(pointer.Superseded); n > 0 {
+				previous = pointer.Superseded[n-1]
+			}
+			if err := record(true, previous); err != nil {
+				return err
+			}
+		}
 		if hasMarker && marker.Revision == evidence.Revision {
 			return r.clearInstalling(evidence.FirmID, evidence.Reference)
 		}
@@ -266,16 +301,7 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte) error {
 	}
 	// This revision was being installed and never became current.
 	if hasMarker && marker.Revision == evidence.Revision {
-		if err := r.ensureRevision(evidence, raw); err != nil {
-			return err
-		}
-		if err := beforeEvidenceCurrent(); err != nil {
-			return err
-		}
-		if err := r.advanceCurrent(evidence, pointer); err != nil {
-			return err
-		}
-		return r.clearInstalling(evidence.FirmID, evidence.Reference)
+		return r.publishEvidence(evidence, raw, pointer, record)
 	}
 	have, exists, err := readSealed(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision), filepath.Join(dir, idHash(evidence.Revision)))
 	if err != nil {
@@ -296,6 +322,15 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte) error {
 	if err := r.writeInstalling(evidence.FirmID, evidence.Reference, evidence.Revision, replaces); err != nil {
 		return err
 	}
+	return r.publishEvidence(evidence, raw, pointer, record)
+}
+
+func (r *Repository) publishEvidence(evidence Evidence, raw []byte, pointer evidencePointer, record func(published bool, previous string) error) error {
+	if record != nil {
+		if err := record(false, pointer.Revision); err != nil {
+			return err
+		}
+	}
 	if err := r.ensureRevision(evidence, raw); err != nil {
 		return err
 	}
@@ -304,6 +339,11 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte) error {
 	}
 	if err := r.advanceCurrent(evidence, pointer); err != nil {
 		return err
+	}
+	if record != nil {
+		if err := record(true, pointer.Revision); err != nil {
+			return err
+		}
 	}
 	return r.clearInstalling(evidence.FirmID, evidence.Reference)
 }

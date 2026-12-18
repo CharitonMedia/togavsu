@@ -262,12 +262,61 @@ func TestSupersededEvidenceAndConflictDoNotRelink(t *testing.T) {
 	}
 }
 
+func TestRegistrationAuditsBeforePublicationAndDeduplicatesRetry(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _ := newRepo(t)
+	admin := testAdmin(t)
+	profile := portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}
+	broken, _ := newService(t, repo, firmName, failRecorder{})
+	if err := broken.RegisterProfile(ctx, admin, profile); err == nil {
+		t.Fatal("profile registration succeeded without audit")
+	}
+	if err := broken.RegisterEvidence(ctx, admin, evidence(revOld)); err == nil {
+		t.Fatal("evidence registration succeeded without audit")
+	}
+	if _, ok, err := repo.Profile(ctx, firmName, profileID); err != nil || ok {
+		t.Fatalf("profile became visible: found %v, err %v", ok, err)
+	}
+	if _, ok, err := repo.CurrentEvidenceRevision(ctx, firmName, evidenceRef); err != nil || ok {
+		t.Fatalf("evidence became current: found %v, err %v", ok, err)
+	}
+
+	rec := newAudit(t)
+	svc, _ := newService(t, repo, firmName, rec.svc)
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := svc.RegisterProfile(ctx, admin, profile); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.RegisterEvidence(ctx, admin, evidence(revOld)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revCurrent)); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: "portable_import_evidence", Field: "registration_published"})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("evidence publication rows %+v, err %v", rows, err)
+	}
+	for _, row := range rows {
+		if row.ActorID != admin.UserID || (row.NewValue == revCurrent && row.OldValue != revOld) ||
+			strings.Contains(row.NewValue, rawEvidence) {
+			t.Fatalf("incorrect evidence audit row: %+v", row)
+		}
+	}
+	rows, err = rec.mem.Rows(ctx, audit.RowQuery{Entity: "portable_import_profile", Field: "registration_published"})
+	if err != nil || len(rows) != 1 || rows[0].ActorID != admin.UserID {
+		t.Fatalf("profile publication rows %+v, err %v", rows, err)
+	}
+}
+
 func TestAuditFailureLeavesNoAssociation(t *testing.T) {
 	ctx := context.Background()
 	repo, _, dir := newRepo(t)
 	svc, _ := newService(t, repo, firmName, failRecorder{})
 	admin := testAdmin(t)
-	prepare(t, svc, admin)
+	setup, _ := newService(t, repo, firmName, newAudit(t).svc)
+	prepare(t, setup, admin)
 	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
 	_, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
 	if err == nil || !strings.Contains(err.Error(), "audit failed") {
@@ -1058,11 +1107,15 @@ func (s *touchStore) PublishedDigest(context.Context, portableimport.Scope) (str
 func (s *touchStore) Profile(context.Context, string, string) (portableimport.Profile, bool, error) {
 	return portableimport.Profile{}, false, s.bump()
 }
-func (s *touchStore) SaveProfile(context.Context, portableimport.Profile) error { return s.bump() }
+func (s *touchStore) SaveProfileWithAudit(context.Context, portableimport.Profile, func(bool) error) error {
+	return s.bump()
+}
 func (s *touchStore) Evidence(context.Context, string, string, string) (portableimport.Evidence, bool, error) {
 	return portableimport.Evidence{}, false, s.bump()
 }
-func (s *touchStore) SaveEvidence(context.Context, portableimport.Evidence) error { return s.bump() }
+func (s *touchStore) SaveEvidenceWithAudit(context.Context, portableimport.Evidence, func(bool, string) error) error {
+	return s.bump()
+}
 func (s *touchStore) Association(context.Context, portableimport.Scope) (portableimport.Association, bool, error) {
 	return portableimport.Association{}, false, s.bump()
 }

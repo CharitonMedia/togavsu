@@ -3,6 +3,7 @@ package portablesource
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -44,9 +45,9 @@ var ErrConflict = errors.New("portable source association conflicts with the sto
 type Store interface {
 	PublishedDigest(ctx context.Context, scope portableimport.Scope) (string, error)
 	Profile(ctx context.Context, firmID, profileID string) (portableimport.Profile, bool, error)
-	SaveProfile(ctx context.Context, profile portableimport.Profile) error
+	SaveProfileWithAudit(ctx context.Context, profile portableimport.Profile, record func(bool) error) error
 	Evidence(ctx context.Context, firmID, reference, revision string) (portableimport.Evidence, bool, error)
-	SaveEvidence(ctx context.Context, evidence portableimport.Evidence) error
+	SaveEvidenceWithAudit(ctx context.Context, evidence portableimport.Evidence, record func(bool, string) error) error
 	Association(ctx context.Context, scope portableimport.Scope) (portableimport.Association, bool, error)
 	ConfirmBinding(ctx context.Context, scope portableimport.Scope, reference, revision string, assoc portableimport.Association, phase func(string, portableimport.Association) error, takeover func(portableimport.Association) error) (portableimport.Association, error)
 }
@@ -112,7 +113,10 @@ func (s *Service) RegisterProfile(ctx context.Context, principal domain.Principa
 	if !acceptable(profile.ID) || !acceptable(profile.Namespace) {
 		return ErrUnavailable
 	}
-	if err := s.store.SaveProfile(ctx, profile); err != nil {
+	err := s.store.SaveProfileWithAudit(ctx, profile, func(published bool) error {
+		return s.auditRegistration(ctx, principal, published, "portable_import_profile", profile.FirmID, profile.ID, "", profile.Namespace, "")
+	})
+	if err != nil {
 		return writeErr(err)
 	}
 	return nil
@@ -128,8 +132,44 @@ func (s *Service) RegisterEvidence(ctx context.Context, principal domain.Princip
 	if !acceptable(evidence.Reference) || !acceptable(evidence.Revision) || !acceptable(evidence.Namespace) || !acceptable(evidence.SourceSystem) || !acceptable(evidence.DatasetID) {
 		return ErrUnavailable
 	}
-	if err := s.store.SaveEvidence(ctx, evidence); err != nil {
+	payloadDigest := sha256.Sum256(evidence.Payload)
+	fingerprint := strings.Join([]string{evidence.Namespace, evidence.SourceSystem, evidence.DatasetID, hex.EncodeToString(payloadDigest[:])}, "\x00")
+	err := s.store.SaveEvidenceWithAudit(ctx, evidence, func(published bool, previous string) error {
+		return s.auditRegistration(ctx, principal, published, "portable_import_evidence", evidence.FirmID, evidence.Reference, previous, evidence.Revision, fingerprint)
+	})
+	if err != nil {
 		return writeErr(err)
+	}
+	return nil
+}
+
+func (s *Service) auditRegistration(ctx context.Context, principal domain.Principal, published bool, entity, firm, reference, previous, value, fingerprint string) error {
+	field := "registration_intent"
+	if published {
+		field = "registration_published"
+	}
+	entityHash := sha256.Sum256([]byte(strings.Join([]string{entity, firm, reference}, "\x00")))
+	entityID := domain.ID(hex.EncodeToString(entityHash[:]))
+	rowHash := sha256.Sum256([]byte(strings.Join([]string{string(entityID), field, previous, value, fingerprint}, "\x00")))
+	id, err := domain.ComposeV7(binary.BigEndian.Uint64(rowHash[:8])>>16,
+		binary.BigEndian.Uint16(rowHash[6:8])&0xfff, binary.BigEndian.Uint64(rowHash[8:16])&((1<<62)-1))
+	if err != nil {
+		return err
+	}
+	if _, err := s.recorder.Get(ctx, id); err == nil {
+		return nil
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return fmt.Errorf("portable registration audit failed: %w", err)
+	}
+	_, err = s.recorder.Record(ctx, principal, audit.Change{
+		ID: id, Entity: entity, EntityID: entityID, Field: field, Old: previous, New: value,
+		Reason: "manual source registration",
+	})
+	if err != nil {
+		if _, getErr := s.recorder.Get(ctx, id); getErr == nil {
+			return nil
+		}
+		return fmt.Errorf("portable registration audit failed: %w", err)
 	}
 	return nil
 }
