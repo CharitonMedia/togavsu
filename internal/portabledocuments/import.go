@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"mime"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
@@ -167,15 +169,18 @@ func readyReview(review Review, identity Identity) error {
 }
 
 func displayName(name string) bool {
-	if name == "" || len(name) > nameLimit || strings.ContainsAny(name, "/\\") || controls(name) {
+	if strings.TrimSpace(name) == "" || len(name) > nameLimit {
 		return false
 	}
-	for _, r := range name {
-		if !unicode.IsSpace(r) {
-			return true
-		}
+	return utf8.ValidString(name) && !strings.ContainsAny(name, "/\\\x00")
+}
+
+func declaredMedia(value string) bool {
+	if value == "" || len(value) > nameLimit || controls(value) {
+		return false
 	}
-	return false
+	_, _, err := mime.ParseMediaType(value)
+	return err == nil
 }
 
 func controls(value string) bool {
@@ -252,7 +257,7 @@ func oneOriginal(handoff *Handoff, review Review) (DocumentPlan, VersionPlan, er
 	if err != nil || folder != document.Folder.DestinationID {
 		return DocumentPlan{}, VersionPlan{}, ErrRejected
 	}
-	if version.SHA256 == "" || version.MediaType == "" || controls(version.MediaType) || spaces(version.MediaType) {
+	if version.SHA256 == "" || !declaredMedia(version.MediaType) {
 		return DocumentPlan{}, VersionPlan{}, ErrRejected
 	}
 	return document, version, nil

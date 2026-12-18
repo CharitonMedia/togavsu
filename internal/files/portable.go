@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"mime"
 	"strings"
 	"unicode"
 
@@ -187,22 +188,34 @@ func validSHA(value string) bool {
 }
 
 func validMediaType(value string) bool {
-	if value == "" || len(value) > maxName || hasControl(value) {
+	if value == "" || len(value) > maxName || controls(value) {
 		return false
 	}
-	return true
+	// ParseMediaType accepts parameter whitespace, such as "charset=utf-8".
+	// The declared text is what provenance stores; parsing does not rewrite it.
+	_, _, err := mime.ParseMediaType(value)
+	return err == nil
 }
 
 func portableToken(value string) bool {
-	if value == "" || value == "." || value == ".." || len(value) > maxName || strings.ContainsAny(value, "/\\") || hasControl(value) {
+	if value == "" || value == "." || value == ".." || len(value) > maxName || strings.ContainsAny(value, "/\\") || controls(value) || spaces(value) {
 		return false
 	}
 	return true
 }
 
-func hasControl(value string) bool {
+func controls(value string) bool {
 	for _, r := range value {
-		if unicode.IsControl(r) || unicode.IsSpace(r) {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func spaces(value string) bool {
+	for _, r := range value {
+		if unicode.IsSpace(r) {
 			return true
 		}
 	}

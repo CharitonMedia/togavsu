@@ -38,7 +38,7 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-1"}
-	body := singleArchive(t, "file-1", "ver-1", "matter-1", "folder-1", portableBody)
+	body := singleArchive(t, "file-1", "ver-1", "matter-1", "folder-1", "application/pdf", portableBody)
 	rejected := importRequest(body, string(e.OpenMatter()), string(folder.ID), id, "Letter.pdf")
 	rejected.Mappings.Matters = append(rejected.Mappings.Matters, portabledocuments.Mapping{SourceID: "matter-1", DestinationID: string(e.WalledMatter())})
 	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), rejected); !errors.Is(err, portabledocuments.ErrRejected) {
@@ -100,7 +100,7 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 		t.Fatalf("name changed to %q (%v)", name, err)
 	}
 
-	changed := singleArchive(t, "file-1", "ver-1", "matter-1", "folder-1", portableChanged)
+	changed := singleArchive(t, "file-1", "ver-1", "matter-1", "folder-1", "application/pdf", portableChanged)
 	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), importRequest(changed, string(e.OpenMatter()), string(folder.ID), id, "Letter.pdf")); !errors.Is(err, files.ErrPortableConflict) {
 		t.Fatalf("changed source: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 
 	token := e.Staff()
 	token.Source = domain.SourceAPIToken
-	apiBody := singleArchive(t, "file-api", "ver-api", "matter-1", "folder-1", "synthetic-api-original")
+	apiBody := singleArchive(t, "file-api", "ver-api", "matter-1", "folder-1", "application/pdf", "synthetic-api-original")
 	api, err := portabledocuments.Import(ctx, e.Service(), token, importRequest(apiBody, string(e.OpenMatter()), string(folder.ID), portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-api"}, "Api.pdf"))
 	if err != nil || api.Repeated || api.FileID == got.FileID {
 		t.Fatalf("api token import %+v %v", api, err)
@@ -135,7 +135,7 @@ func TestPortableOriginalAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := singleArchive(t, "file-1", "ver-1", "matter-1", "folder-1", portableBody)
+	body := singleArchive(t, "file-1", "ver-1", "matter-1", "folder-1", "application/pdf", portableBody)
 	id := portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-1"}
 	beforeFiles := countRows(t, e, `SELECT count(*) FROM files`)
 	cases := []struct {
@@ -170,7 +170,7 @@ func TestPortableOriginalInterruptedWrite(t *testing.T) {
 	e := files.OpenTestEnv(t)
 	ctx := context.Background()
 	before := diskObjects(t, filepath.Join(e.Root(), "local"))
-	body := singleArchive(t, "file-1", "ver-1", "matter-1", "", portableBody)
+	body := singleArchive(t, "file-1", "ver-1", "matter-1", "", "application/pdf", portableBody)
 	req := importRequest(body, string(e.OpenMatter()), "", portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-1"}, "Letter.pdf")
 	interrupted := errors.New("interrupted write")
 	files.SetPortableImportFault(func() error {
@@ -231,6 +231,47 @@ func TestPortableOriginalStorageBoundary(t *testing.T) {
 	})
 	if !slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), before) || countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
 		t.Fatal("rejected bytes left a file or object")
+	}
+}
+
+func TestPortableOriginalParameterizedMedia(t *testing.T) {
+	e := files.OpenTestEnv(t)
+	ctx := context.Background()
+	const declared = "text/plain; charset=utf-8"
+	const text = "synthetic-parameterized-text"
+	id := portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-text"}
+	body := singleArchive(t, "file-text", "ver-text", "matter-1", "", declared, text)
+	req := importRequest(body, string(e.OpenMatter()), "", id, "Note.txt")
+	got, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
+	if err != nil || got.Repeated {
+		t.Fatalf("import %+v %v", got, err)
+	}
+	var stored string
+	if err := e.Pool().QueryRowContext(ctx, `SELECT media_type FROM file_versions WHERE id = $1`, string(got.VersionID)).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != declared || readVersion(t, e, e.Staff(), got.FileID, got.VersionID) != text {
+		t.Fatalf("stored media %q body changed", stored)
+	}
+	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
+	if err != nil || !again.Repeated || again.FileID != got.FileID || again.VersionID != got.VersionID {
+		t.Fatalf("replay %+v %v", again, err)
+	}
+	if err := e.Pool().QueryRowContext(ctx, `SELECT media_type FROM portable_document_provenance WHERE file_id = $1`, string(got.FileID)).Scan(&stored); err != nil || stored != declared {
+		t.Fatalf("provenance media %q %v", stored, err)
+	}
+
+	malformed := singleArchive(t, "file-bad", "ver-bad", "matter-1", "", "text/plain; charset", text)
+	before := countRows(t, e, `SELECT count(*) FROM portable_document_provenance`)
+	filesBefore := countRows(t, e, `SELECT count(*) FROM files`)
+	badID := id
+	badID.DatasetID = "dataset-bad"
+	_, err = portabledocuments.Import(ctx, e.Service(), e.Staff(), importRequest(malformed, string(e.OpenMatter()), "", badID, "Bad.txt"))
+	if err == nil {
+		t.Fatal("malformed media type was stored")
+	}
+	if countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != before || countRows(t, e, `SELECT count(*) FROM files`) != filesBefore {
+		t.Fatal("malformed media type wrote a file")
 	}
 }
 
@@ -339,14 +380,14 @@ func importRequest(body []byte, matter, folder string, id portabledocuments.Iden
 	return portabledocuments.ImportRequest{Archive: bytes.NewReader(body), Size: int64(len(body)), Mappings: mappings, Identity: id, Review: review}
 }
 
-func singleArchive(t *testing.T, fileID, versionID, matterID, folderID, body string) []byte {
+func singleArchive(t *testing.T, fileID, versionID, matterID, folderID, media, body string) []byte {
 	t.Helper()
 	folder := "null"
 	streams := map[string]string{
 		"matters": `{"id":"` + matterID + `"}`,
 		"files":   `{"id":"` + fileID + `","current_version":{"entity":"file_versions","id":"` + versionID + `"},"matter":{"entity":"matters","id":"` + matterID + `"},"contact":null,"folder":null}`,
-		"file_versions": fmt.Sprintf(`{"id":%q,"file":{"entity":"files","id":%q},"number":1,"media_type":"application/pdf","size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`,
-			versionID, fileID, len(body), shaHex([]byte(body)), portableSavedAt),
+		"file_versions": fmt.Sprintf(`{"id":%q,"file":{"entity":"files","id":%q},"number":1,"media_type":%q,"size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`,
+			versionID, fileID, media, len(body), shaHex([]byte(body)), portableSavedAt),
 	}
 	if folderID != "" {
 		folder = `{"entity":"folders","id":"` + folderID + `"}`
