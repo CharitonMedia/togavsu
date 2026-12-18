@@ -46,7 +46,7 @@ func TestOpenPortableStagingUsesTheDataVolume(t *testing.T) {
 }
 
 func TestOpenPortableSourceRefusesMissingDependencies(t *testing.T) {
-	_, err := openPortableSource(nil, nil, nil, nil)
+	_, err := openPortableSource(nil, nil, nil)
 	if err == nil {
 		t.Fatal("missing firm, audit, and staging dependencies were accepted")
 	}

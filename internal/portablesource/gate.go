@@ -7,17 +7,14 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-const firmNameKey = "firm.name"
+// InstallFirmID is the destination scope inside one installation's own
+// staging repository. It is independent of the firm's editable display name.
+const InstallFirmID = "local-installation"
 
 // FirmGate reports whether a principal administers one destination firm.
 // An implementation must not read staged archives or evidence.
 type FirmGate interface {
 	Allows(ctx context.Context, principal domain.Principal, firmID string) error
-}
-
-// FirmName reads the install firm name. *settings.Registry implements it.
-type FirmName interface {
-	Get(ctx context.Context, key string) (string, error)
 }
 
 // UserDirectory reads one user. The identity user store implements it.
@@ -26,30 +23,23 @@ type UserDirectory interface {
 }
 
 type installGate struct {
-	names FirmName
 	users UserDirectory
 }
 
-// NewInstallGate checks the settings firm name and the stored user.
-// A nil dependency is refused. There is no mode that skips either check.
-func NewInstallGate(names FirmName, users UserDirectory) (FirmGate, error) {
-	if names == nil || users == nil {
-		return nil, errors.New("portable source firm access requires the firm name setting and user directory")
+// NewInstallGate checks the local installation scope and the stored user.
+func NewInstallGate(users UserDirectory) (FirmGate, error) {
+	if users == nil {
+		return nil, errors.New("portable source firm access requires a user directory")
 	}
-	return installGate{names: names, users: users}, nil
+	return installGate{users: users}, nil
 }
 
-// Allows compares firmID with firm.name before it reads the user. A mismatch
-// or an unavailable setting returns ErrUnavailable and does not read the user.
+// Allows checks the installation scope before looking up the administrator.
 func (g installGate) Allows(ctx context.Context, principal domain.Principal, firmID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !acceptable(firmID) {
-		return ErrUnavailable
-	}
-	name, err := g.names.Get(ctx, firmNameKey)
-	if err != nil || name == "" || name != firmID {
+	if firmID != InstallFirmID {
 		return ErrUnavailable
 	}
 	user, err := g.users.Get(ctx, principal.UserID)

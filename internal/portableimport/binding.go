@@ -458,7 +458,12 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 	}
 	staged := assoc
 	if pendingOK {
-		if !sameBinding(pending, assoc) || !validLabel(pending.OperationID) || !validLabel(pending.IntentAuditID) || !validLabel(pending.OutcomeAuditID) {
+		// The service has authorized the retrying administrator. Resume the
+		// original intent unchanged and let the audit callback identify who
+		// performs this attempt.
+		retry := assoc
+		retry.AdministratorID = pending.AdministratorID
+		if !sameBinding(pending, retry) || !validLabel(pending.OperationID) || !validLabel(pending.IntentAuditID) || !validLabel(pending.OutcomeAuditID) {
 			return Association{}, ErrAssociationConflict
 		}
 		staged = pending

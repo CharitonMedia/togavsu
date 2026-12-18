@@ -8,20 +8,19 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablesource"
-	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // openPortableSource wires the association service to the encrypted staging
-// repository, the audit log, the firm name setting, and the user directory.
+// repository, the audit log, and the user directory.
 // A missing dependency fails startup. This does not add an HTTP route or a
 // schema migration.
-func openPortableSource(repo *portableimport.Repository, aud *audit.Service, reg *settings.Registry, users interface {
+func openPortableSource(repo *portableimport.Repository, aud *audit.Service, users interface {
 	Get(context.Context, domain.ID) (domain.User, error)
 }) (*portablesource.Service, error) {
-	if repo == nil || aud == nil || reg == nil || users == nil {
-		return nil, errors.New("portable source association requires staging, audit, settings, and user access")
+	if repo == nil || aud == nil || users == nil {
+		return nil, errors.New("portable source association requires staging, audit, and user access")
 	}
-	gate, err := portablesource.NewInstallGate(reg, users)
+	gate, err := portablesource.NewInstallGate(users)
 	if err != nil {
 		return nil, err
 	}

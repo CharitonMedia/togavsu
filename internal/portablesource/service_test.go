@@ -21,7 +21,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/repository"
-	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 const (
@@ -316,8 +315,13 @@ func TestPublicationFailureRecoversAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, _ := newService(t, reopened, firmName, rec.svc)
-	got, err := again.Confirm(ctx, admin, confirm(jobOne, revCurrent))
-	if err != nil || got.CommitAllowed || got.EvidenceRevision != revCurrent {
+	recoveryAdmin := admin
+	recoveryAdmin.UserID, err = domain.ComposeV7(1_767_225_600_000, 4, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := again.Confirm(ctx, recoveryAdmin, confirm(jobOne, revCurrent))
+	if err != nil || got.CommitAllowed || got.EvidenceRevision != revCurrent || got.AdministratorID != string(admin.UserID) {
 		t.Fatalf("recovered %+v err %v", got, err)
 	}
 	rows, err = rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
@@ -327,6 +331,9 @@ func TestPublicationFailureRecoversAcrossRestart(t *testing.T) {
 	for _, row := range rows {
 		if row.ID == intentID && row.NewValue != intentValue {
 			t.Fatalf("intent row changed: %s", row.NewValue)
+		}
+		if row.Field == auditFieldPublished && row.ActorID != recoveryAdmin.UserID {
+			t.Fatalf("outcome attributed to %s, want %s", row.ActorID, recoveryAdmin.UserID)
 		}
 	}
 	if _, err := again.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err != nil {
@@ -341,35 +348,26 @@ func TestPublicationFailureRecoversAcrossRestart(t *testing.T) {
 func TestInstallGateMatchesFirmBeforeUserLookup(t *testing.T) {
 	ctx := context.Background()
 	admin := testAdmin(t)
-	mem := settings.NewMemory()
-	if err := mem.Put(ctx, "firm.name", firmName, time.Unix(1_700_000_000, 0).UTC(), admin.UserID); err != nil {
-		t.Fatal(err)
-	}
-	rec := newAudit(t)
-	reg, err := settings.New(mem, rec.svc)
-	if err != nil {
-		t.Fatal(err)
-	}
 	roles, err := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
 	spy := &userSpy{user: domain.User{Meta: domain.Meta{ID: admin.UserID}, Roles: roles, Active: true}}
-	gate, err := NewInstallGate(reg, spy)
+	gate, err := NewInstallGate(spy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewInstallGate(nil, spy); err == nil {
-		t.Fatal("missing firm name source was accepted")
+	if _, err := NewInstallGate(nil); err == nil {
+		t.Fatal("missing user directory was accepted")
 	}
 	if err := gate.Allows(ctx, admin, otherFirm); !errors.Is(err, ErrUnavailable) || spy.calls != 0 {
 		t.Fatalf("err %v calls %d", err, spy.calls)
 	}
-	if err := gate.Allows(ctx, admin, firmName); err != nil || spy.calls != 1 {
+	if err := gate.Allows(ctx, admin, InstallFirmID); err != nil || spy.calls != 1 {
 		t.Fatalf("err %v calls %d", err, spy.calls)
 	}
 	spy.user.Active = false
-	if err := gate.Allows(ctx, admin, firmName); !errors.Is(err, ErrUnavailable) {
+	if err := gate.Allows(ctx, admin, InstallFirmID); !errors.Is(err, ErrUnavailable) {
 		t.Fatal(err)
 	}
 }

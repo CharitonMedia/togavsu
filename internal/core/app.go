@@ -481,7 +481,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableStaging = staging
-	source, err := openPortableSource(staging, aud, reg, users)
+	source, err := openPortableSource(staging, aud, users)
 	if err != nil {
 		return fail(err)
 	}
