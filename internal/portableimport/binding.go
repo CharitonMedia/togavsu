@@ -47,6 +47,19 @@ func SetRecoveryBarriers(publish, current func() error) {
 	beforeEvidenceCurrent = current
 }
 
+// SetScopeSyncFailureForTest makes sync of a scope directory return err.
+// Other directories still sync. The returned function restores the previous sync.
+func SetScopeSyncFailureForTest(err error) func() {
+	previous := persistDir
+	persistDir = func(dir string) error {
+		if scopeDirName(filepath.Base(dir)) {
+			return err
+		}
+		return previous(dir)
+	}
+	return func() { persistDir = previous }
+}
+
 // ErrAssociationConflict means a stored association or evidence revision
 // differs from the one being written. The stored bytes are left unchanged.
 var ErrAssociationConflict = errors.New("portable import association conflicts")
@@ -743,6 +756,11 @@ func readSealed(key, aad []byte, path string) ([]byte, bool, error) {
 	return plain, true, nil
 }
 
+// createSealed creates one new sealed file and does not replace an existing
+// name. Import profiles and immutable evidence revisions use it. Pending
+// association bytes, the evidence current pointer, and the install marker use
+// replaceSealed. Their temporary files end in .partial. Cleanup removes those
+// temps once they are older than the caller's cutoff.
 func createSealed(dir, name string, sealed []byte) error {
 	if err := mkdirDurable(dir); err != nil {
 		return err

@@ -365,7 +365,63 @@ func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResu
 			result.RemovedPartials++
 		}
 	}
+	// Abandoned .partial files from evidence and profile installs live outside
+	// scope directories. The sealed records stay. Only temps older than cutoff go.
+	removed, err := reclaimAbandonedTemps(r.root, cutoff)
+	if err != nil {
+		return result, err
+	}
+	result.RemovedPartials += removed
 	return result, nil
+}
+
+func reclaimAbandonedTemps(root string, cutoff time.Time) (int, error) {
+	var removed int
+	for _, name := range []string{dirEvidence, dirProfiles} {
+		n, err := reclaimPartials(filepath.Join(root, name), cutoff)
+		removed += n
+		if err != nil {
+			return removed, err
+		}
+	}
+	return removed, nil
+}
+
+func reclaimPartials(dir string, cutoff time.Time) (int, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var removed int
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if entry.IsDir() {
+			n, err := reclaimPartials(path, cutoff)
+			removed += n
+			if err != nil {
+				return removed, err
+			}
+			continue
+		}
+		if !strings.HasSuffix(entry.Name(), stampPartialExt) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return removed, err
+		}
+		if !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
 }
 
 func (r *Repository) load(ctx context.Context, scope Scope) (durableBody, error) {

@@ -187,7 +187,10 @@ func (s *Service) Recall(ctx context.Context, principal domain.Principal, firmID
 	}
 	assoc, ok, err := s.store.Association(ctx, portableimport.Scope{Owner: firmID, Job: jobID})
 	if err != nil {
-		return Binding{}, lookupErr(err)
+		if errors.Is(err, portableimport.ErrNotPublished) || errors.Is(err, portableimport.ErrCancelled) || errors.Is(err, portableimport.ErrScope) || errors.Is(err, portableimport.ErrCorrupt) {
+			return Binding{}, ErrUnavailable
+		}
+		return Binding{}, err
 	}
 	if !ok || assoc.FirmID != firmID || assoc.JobID != jobID {
 		return Binding{}, ErrUnavailable

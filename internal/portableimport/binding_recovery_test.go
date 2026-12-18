@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRecoveredPublicationSyncsBeforeOutcome(t *testing.T) {
@@ -96,6 +97,90 @@ func TestTornPendingOperationIsReplaced(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(repo.scopePath(scope), fileBinding))
 	if err != nil || bytes.Contains(raw, []byte("torn-pending-operation")) {
 		t.Fatal("published file kept the torn bytes")
+	}
+}
+
+func TestInterruptedPendingRetriesAfterReopen(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	assoc := stagedAssociation(t, repo, scope)
+	previous := durableWrite
+	t.Cleanup(func() { durableWrite = previous })
+	durableWrite = func(path string, data []byte) error {
+		if strings.Contains(filepath.Base(path), fileBindingPending) {
+			return errors.New("disk full")
+		}
+		return previous(path, data)
+	}
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error {
+		t.Fatal("intent was recorded before the pending file was installed")
+		return nil
+	}); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatal(err)
+	}
+	durableWrite = previous
+	reopened, err := OpenRepository(repo.root, stagingKey(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := reopened.Association(context.Background(), scope)
+	if err != nil || !ok || got.OperationID != assoc.OperationID {
+		t.Fatalf("association %+v ok %v err %v", got, ok, err)
+	}
+}
+
+func TestCleanupReclaimsAbandonedPartialFiles(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	assoc := stagedAssociation(t, repo, scope)
+	old := time.Now().Add(-2 * time.Hour)
+	fresh := time.Now()
+	scopePartial := filepath.Join(repo.scopePath(scope), "binding.pending"+stampPartialExt)
+	evidenceDir := repo.evidenceDir(scope.Owner, assoc.EvidenceReference)
+	evidencePartial := filepath.Join(evidenceDir, "current"+stampPartialExt)
+	freshPartial := filepath.Join(evidenceDir, "installing"+stampPartialExt)
+	for _, path := range []string{scopePartial, evidencePartial, freshPartial} {
+		if err := os.WriteFile(path, []byte("abandoned-sealed-temp"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(scopePartial, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(evidencePartial, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(freshPartial, fresh, fresh); err != nil {
+		t.Fatal(err)
+	}
+	revision := filepath.Join(evidenceDir, idHash(assoc.EvidenceRevision))
+	if _, err := os.Stat(revision); err != nil {
+		t.Fatal(err)
+	}
+	result, err := repo.Cleanup(context.Background(), time.Now().Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RemovedPartials < 2 {
+		t.Fatalf("removed %d", result.RemovedPartials)
+	}
+	if _, err := os.Stat(scopePartial); !os.IsNotExist(err) {
+		t.Fatal("old scope temp remained", err)
+	}
+	if _, err := os.Stat(evidencePartial); !os.IsNotExist(err) {
+		t.Fatal("old evidence temp remained", err)
+	}
+	if _, err := os.Stat(freshPartial); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo.scopePath(scope), filePublished)); err != nil {
+		t.Fatal(err)
 	}
 }
 

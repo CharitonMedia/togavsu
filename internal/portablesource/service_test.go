@@ -550,6 +550,55 @@ func TestInterruptedRegistrationRetriesAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestRecallDoesNotRecordOutcomeBeforeScopeSync(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _ := newRepo(t)
+	rec := newAudit(t)
+	admin := testAdmin(t)
+	recorder := &outcomeGate{inner: rec.svc, fail: true}
+	svc, err := New(repo, &allowFirm{firm: firmName}, recorder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare(t, svc, admin)
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err == nil || !strings.Contains(err.Error(), "audit failed") {
+		t.Fatal(err)
+	}
+	if auditCount(t, rec.mem, auditFieldPublished) != 0 {
+		t.Fatal("published outcome was recorded when the outcome audit failed")
+	}
+	restore := portableimport.SetScopeSyncFailureForTest(errors.New("sync stopped"))
+	defer restore()
+	if _, err := svc.Recall(ctx, admin, firmName, jobOne); err == nil || !strings.Contains(err.Error(), "sync stopped") {
+		t.Fatal(err)
+	}
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err == nil || !strings.Contains(err.Error(), "sync stopped") {
+		t.Fatal(err)
+	}
+	if auditCount(t, rec.mem, auditFieldPublished) != 0 {
+		t.Fatal("published outcome was recorded before the directory sync")
+	}
+	restore()
+	recorder.fail = false
+	got, err := svc.Recall(ctx, admin, firmName, jobOne)
+	if err != nil || got.CommitAllowed || got.EvidenceRevision != revCurrent {
+		t.Fatalf("recovered %+v err %v", got, err)
+	}
+	if auditCount(t, rec.mem, auditFieldPublished) != 1 || auditCount(t, rec.mem, auditFieldIntent) != 1 {
+		t.Fatal("audit pair was not idempotent after sync")
+	}
+}
+
+func auditCount(t *testing.T, mem *audit.Memory, field string) int {
+	t.Helper()
+	rows, err := mem.Rows(context.Background(), audit.RowQuery{Entity: auditEntity, Field: field})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(rows)
+}
+
 func TestOutcomeFailureIsNotAcknowledged(t *testing.T) {
 	ctx := context.Background()
 	repo, _, dir := newRepo(t)
