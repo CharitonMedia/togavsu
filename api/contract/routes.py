@@ -1182,6 +1182,7 @@ def _practice(api: Contract) -> None:
         include=True,
         csv=True,
         filters=["q", "archived", "tag", "kind", "custom", "email", "phone"],
+        list_zip=True,
         events={"created": "contact.created", "updated": "contact.updated", "archived": "contact.archived"},
         extra_access={"attorney_only": ["identifier"]},
     )

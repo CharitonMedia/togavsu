@@ -79,12 +79,20 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "d4a871a43f9eacb605f51634c8def86897218d83e8cf32a9ba2713393e170b89",
+    "api/openapi/v1/openapi.json": "f8b86eb5e0ff59ed21d901fd0ca76dcbef9cb97f3c3be7469127d4f863f84782",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
-    "api/openapi/v1/mcp-tools.json": "8f8017897a68f21da3fc9facfcefe6aec803453fa927d875709369026350738e",
+    "api/openapi/v1/mcp-tools.json": "a78bf313132cc8a446c461f79e6baa92a6c166468c68cc2dc96198aa716f890d",
     "docs/api/coverage.md": "ebae457a0a6a4b64b4d2e742b6fc995409ef7f65ccb7a537e9d9ea798ecb1300"
   },
   "intentional_generated_deltas": [
+    {
+      "id": "portable-contacts-zip",
+      "files": [
+        "api/openapi/v1/openapi.json",
+        "api/openapi/v1/mcp-tools.json"
+      ],
+      "change": "The administrator Contacts ZIP download advertises application/zip and uses the bounded base64 MCP response."
+    },
     {
       "id": "lawlab-second-round-search-mail",
       "files": [
