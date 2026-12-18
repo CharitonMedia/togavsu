@@ -273,6 +273,44 @@ func TestRegistrationCannotReplaceCorruptCurrentEvidence(t *testing.T) {
 	}
 }
 
+func TestRegistrationCannotRecreateMissingSupersededEvidence(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	first := Evidence{
+		FirmID: testScope().Owner, Reference: "evidence", Revision: "rev-1",
+		Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "verified-dataset",
+	}
+	for _, revision := range []string{"rev-1", "rev-2", "rev-3"} {
+		evidence := first
+		evidence.Revision = revision
+		if err := repo.SaveEvidence(ctx, evidence); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened, err := OpenRepository(repo.root, stagingKey(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, revision := range []string{"rev-1", "rev-2"} {
+		path := filepath.Join(repo.evidenceDir(first.FirmID, first.Reference), idHash(revision))
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		replacement := first
+		replacement.Revision, replacement.DatasetID = revision, "replacement-dataset"
+		if err := reopened.SaveEvidence(ctx, replacement); !errors.Is(err, ErrEvidenceNotCurrent) {
+			t.Fatalf("recreating %s returned %v, want superseded error", revision, err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("registration recreated %s: %v", revision, err)
+		}
+	}
+	current, ok, err := reopened.CurrentEvidenceRevision(ctx, first.FirmID, first.Reference)
+	if err != nil || !ok || current != "rev-3" {
+		t.Fatalf("current = %q, found %v, err %v", current, ok, err)
+	}
+}
+
 func TestPendingBindingCannotBeSupersededByAnotherEvidenceReference(t *testing.T) {
 	ctx := context.Background()
 	repo := newStagingRepo(t)

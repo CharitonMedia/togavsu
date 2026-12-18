@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -230,9 +231,13 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte) error {
 	if err := r.prepareBindingDirectory(dir); err != nil {
 		return err
 	}
-	current, hasCurrent, err := r.currentRevision(evidence.FirmID, evidence.Reference)
+	pointer, hasCurrent, err := r.readCurrent(evidence.FirmID, evidence.Reference)
 	if err != nil {
 		return err
+	}
+	current := pointer.Revision
+	if slices.Contains(pointer.Superseded, evidence.Revision) {
+		return ErrEvidenceNotCurrent
 	}
 	marker, hasMarker, err := r.readInstalling(evidence.FirmID, evidence.Reference)
 	if err != nil {
@@ -267,7 +272,7 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte) error {
 		if err := beforeEvidenceCurrent(); err != nil {
 			return err
 		}
-		if err := r.writeCurrent(evidence.FirmID, evidence.Reference, evidence.Revision); err != nil {
+		if err := r.advanceCurrent(evidence, pointer); err != nil {
 			return err
 		}
 		return r.clearInstalling(evidence.FirmID, evidence.Reference)
@@ -297,7 +302,7 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte) error {
 	if err := beforeEvidenceCurrent(); err != nil {
 		return err
 	}
-	if err := r.writeCurrent(evidence.FirmID, evidence.Reference, evidence.Revision); err != nil {
+	if err := r.advanceCurrent(evidence, pointer); err != nil {
 		return err
 	}
 	return r.clearInstalling(evidence.FirmID, evidence.Reference)
@@ -566,17 +571,27 @@ func (r *Repository) readAssociation(scope Scope, digest, name string) (Associat
 }
 
 func (r *Repository) currentRevision(firmID, reference string) (string, bool, error) {
+	pointer, ok, err := r.readCurrent(firmID, reference)
+	return pointer.Revision, ok, err
+}
+
+// Store superseded IDs with the current pointer so publishing a successor
+// cannot lose the predecessor's identity if its evidence file goes missing.
+type evidencePointer struct {
+	Revision   string   `json:"revision"`
+	Superseded []string `json:"superseded,omitempty"`
+}
+
+func (r *Repository) readCurrent(firmID, reference string) (evidencePointer, bool, error) {
 	raw, ok, err := readSealed(r.key, currentAAD(firmID, reference), filepath.Join(r.evidenceDir(firmID, reference), fileCurrent))
 	if err != nil || !ok {
-		return "", false, err
+		return evidencePointer{}, false, err
 	}
-	var pointer struct {
-		Revision string `json:"revision"`
-	}
+	var pointer evidencePointer
 	if json.Unmarshal(raw, &pointer) != nil || !validLabel(pointer.Revision) {
-		return "", false, ErrCorrupt
+		return evidencePointer{}, false, ErrCorrupt
 	}
-	return pointer.Revision, true, nil
+	return pointer, true, nil
 }
 
 func (r *Repository) ensureRevision(evidence Evidence, raw []byte) error {
@@ -634,18 +649,20 @@ func (r *Repository) clearInstalling(firmID, reference string) error {
 	return persistDir(dir)
 }
 
-func (r *Repository) writeCurrent(firmID, reference, revision string) error {
-	raw, err := json.Marshal(struct {
-		Revision string `json:"revision"`
-	}{Revision: revision})
+func (r *Repository) advanceCurrent(evidence Evidence, pointer evidencePointer) error {
+	if pointer.Revision != "" {
+		pointer.Superseded = append(pointer.Superseded, pointer.Revision)
+	}
+	pointer.Revision = evidence.Revision
+	raw, err := json.Marshal(pointer)
 	if err != nil {
 		return ErrCorrupt
 	}
-	sealed, err := sealWith(r.key, currentAAD(firmID, reference), raw)
+	sealed, err := sealWith(r.key, currentAAD(evidence.FirmID, evidence.Reference), raw)
 	if err != nil {
 		return err
 	}
-	return replaceSealed(r.evidenceDir(firmID, reference), r.root, fileCurrent, sealed)
+	return replaceSealed(r.evidenceDir(evidence.FirmID, evidence.Reference), r.root, fileCurrent, sealed)
 }
 
 func (r *Repository) profilePath(firmID, profileID string) string {
