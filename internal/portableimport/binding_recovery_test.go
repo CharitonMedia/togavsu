@@ -179,7 +179,7 @@ func TestStalePendingAllowsTheCurrentRevision(t *testing.T) {
 	}
 }
 
-func TestTruncatedUnpublishedEvidenceAndProfileRetry(t *testing.T) {
+func TestTruncatedUnpublishedEvidenceRecoversAndCorruptProfileFailsClosed(t *testing.T) {
 	repo := newStagingRepo(t)
 	scope := testScope()
 	evidence := Evidence{
@@ -225,17 +225,14 @@ func TestTruncatedUnpublishedEvidenceAndProfileRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := reopened.SaveProfile(context.Background(), profile); err != nil {
-		t.Fatal(err)
-	}
-	got, ok, err := reopened.Profile(context.Background(), profile.FirmID, profile.ID)
-	if err != nil || !ok || got != profile {
-		t.Fatalf("profile %+v ok %v err %v", got, ok, err)
-	}
 	other := profile
 	other.Namespace = "other.namespace"
-	if err := reopened.SaveProfile(context.Background(), other); !errors.Is(err, ErrAssociationConflict) {
-		t.Fatal(err)
+	if err := reopened.SaveProfile(context.Background(), other); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("replacement profile returned %v, want corruption error", err)
+	}
+	profileBytes, err := os.ReadFile(profilePath)
+	if err != nil || !bytes.Equal(profileBytes, []byte("torn-profile")) {
+		t.Fatalf("registration changed the corrupt profile: %v", err)
 	}
 }
 

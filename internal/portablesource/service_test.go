@@ -320,7 +320,10 @@ func TestPublicationFailureRecoversAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := again.Confirm(ctx, recoveryAdmin, confirm(jobOne, revCurrent))
+	if _, err := again.Confirm(ctx, recoveryAdmin, confirm(jobOne, revCurrent)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("ordinary confirmation took over a pending job: %v", err)
+	}
+	got, err := again.TakeOverConfirmation(ctx, recoveryAdmin, confirm(jobOne, revCurrent))
 	if err != nil || got.CommitAllowed || got.EvidenceRevision != revCurrent || got.AdministratorID != string(admin.UserID) {
 		t.Fatalf("recovered %+v err %v", got, err)
 	}
@@ -392,6 +395,10 @@ func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	stageJob(t, repo, installID, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	request := Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}
+	if _, err := svc.TakeOverConfirmation(ctx, replacement, request); !errors.Is(err, ErrConflict) {
+		t.Fatalf("takeover without a pending confirmation: %v", err)
+	}
 	t.Cleanup(func() { portableimport.SetRecoveryBarriers(nil, nil) })
 	portableimport.SetRecoveryBarriers(func() error { return errors.New("publish stopped") }, nil)
 	if _, err := svc.Confirm(ctx, initiator, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); err == nil {
@@ -409,7 +416,7 @@ func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 	staff := replacement
 	staff.UserID = staffID
 	staff.Roles = []domain.Role{domain.RoleStaff}
-	if _, err := svc.Confirm(ctx, staff, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrUnavailable) {
+	if _, err := svc.TakeOverConfirmation(ctx, staff, request); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("staff: %v", err)
 	}
 	if _, err := svc.Confirm(ctx, replacement, Confirmation{FirmID: otherFirm, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrUnavailable) {
@@ -422,7 +429,7 @@ func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := closed.Confirm(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrUnavailable) {
+	if _, err := closed.TakeOverConfirmation(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("takeover without explicit job authority: %v", err)
 	}
 	portableimport.SetRecoveryBarriers(nil, nil)
@@ -434,7 +441,7 @@ func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := again.Confirm(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent})
+	got, err := again.TakeOverConfirmation(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent})
 	if err != nil || got.CommitAllowed || got.AdministratorID != string(initiator.UserID) || got.FirmID != installID {
 		t.Fatalf("recovered %+v err %v", got, err)
 	}

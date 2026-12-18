@@ -157,7 +157,7 @@ func (r *Repository) SaveProfile(ctx context.Context, profile Profile) error {
 		return err
 	}
 	have, ok, err := readSealed(r.key, profileAAD(profile.FirmID, profile.ID), path)
-	if err != nil && !errors.Is(err, ErrCorrupt) {
+	if err != nil {
 		return err
 	}
 	if ok {
@@ -166,8 +166,8 @@ func (r *Repository) SaveProfile(ctx context.Context, profile Profile) error {
 		}
 		return persistDir(filepath.Dir(path))
 	}
-	// A truncated profile file is not a completed record. Replace it from a
-	// synced temporary file. A readable different profile stays a conflict.
+	// Install a new profile atomically. A corrupt final file may have already
+	// been acknowledged and cannot be replaced by registration.
 	return replaceSealed(filepath.Dir(path), r.root, filepath.Base(path), sealed)
 }
 
@@ -490,8 +490,13 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 		if err := persistDir(r.scopePath(scope)); err != nil {
 			return Association{}, err
 		}
-	} else if err := r.writePending(scope, staged); err != nil {
-		return Association{}, err
+	} else {
+		if takeover != nil {
+			return Association{}, ErrAssociationConflict
+		}
+		if err := r.writePending(scope, staged); err != nil {
+			return Association{}, err
+		}
 	}
 	if err := phase(AssociationPhaseIntent, staged); err != nil {
 		return Association{}, err

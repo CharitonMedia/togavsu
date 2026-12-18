@@ -137,6 +137,18 @@ func (s *Service) RegisterEvidence(ctx context.Context, principal domain.Princip
 // Confirm binds the published digest for this job. The digest is read from
 // the sealed snapshot after the firm, profile, and evidence checks.
 func (s *Service) Confirm(ctx context.Context, principal domain.Principal, req Confirmation) (Binding, error) {
+	return s.confirm(ctx, principal, req, nil)
+}
+
+// TakeOverConfirmation lets an authorized administrator explicitly resume
+// another administrator's pending confirmation for the specified job.
+func (s *Service) TakeOverConfirmation(ctx context.Context, principal domain.Principal, req Confirmation) (Binding, error) {
+	return s.confirm(ctx, principal, req, func(pending portableimport.Association) error {
+		return s.authorizeTakeover(ctx, principal, req, pending)
+	})
+}
+
+func (s *Service) confirm(ctx context.Context, principal domain.Principal, req Confirmation, takeover func(portableimport.Association) error) (Binding, error) {
 	if err := s.authorize(ctx, principal, req.FirmID); err != nil {
 		return Binding{}, err
 	}
@@ -171,9 +183,7 @@ func (s *Service) Confirm(ctx context.Context, principal domain.Principal, req C
 	}
 	stored, err := s.store.ConfirmBinding(ctx, scope, req.EvidenceReference, req.EvidenceRevision, assoc, func(phase string, got portableimport.Association) error {
 		return s.auditPhase(ctx, principal, phase, got)
-	}, func(pending portableimport.Association) error {
-		return s.authorizeTakeover(ctx, principal, req, pending)
-	})
+	}, takeover)
 	if err != nil {
 		return Binding{}, confirmErr(err)
 	}
