@@ -199,6 +199,35 @@ func TestDriftBlocksRevalidation(t *testing.T) {
 	}
 }
 
+func TestOfferReadsTheStagedJobOnce(t *testing.T) {
+	ctx := context.Background()
+	for _, count := range []int{2, 8} {
+		lines := make([]string, count)
+		for i := range count {
+			lines[i] = contactLine(fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1), secretName, "")
+		}
+		fx := newFixture(t, archive(t, "export-scale", lines...))
+		var reads int
+		restore := portableimport.SetPublishedBodyHook(func() { reads++ })
+		offer, err := fx.approval.Offer(ctx, fx.admin, fx.selection())
+		restore()
+		if err != nil || len(offer.Eligible) != count || !offer.Current || offer.CommitAllowed || offer.DomainWrites != 0 {
+			t.Fatalf("%d contacts: offer %+v err %v", count, offer, err)
+		}
+		if reads != 1 {
+			t.Fatalf("%d contacts decrypted the staged job %d times", count, reads)
+		}
+		reads = 0
+		restore = portableimport.SetPublishedBodyHook(func() { reads++ })
+		one := fx.selection(fmt.Sprintf("00000000-0000-4000-8000-%012d", 1))
+		revision, err := fx.approval.Revision(ctx, fx.admin, one)
+		restore()
+		if err != nil || revision == "" || reads != 1 {
+			t.Fatalf("%d contacts: revision %s reads %d err %v", count, revision, reads, err)
+		}
+	}
+}
+
 func TestShownContactKeepsIdentifierValueOut(t *testing.T) {
 	raw := []byte(`{"kind":"person","full_name":"Ada <b>Lovelace</b>","ssn_ein":"ssn-secret-value"}`)
 	admin := domain.Principal{UserID: "admin", Roles: []domain.Role{domain.RoleAdmin}}

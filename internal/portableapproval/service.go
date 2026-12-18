@@ -191,15 +191,19 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	if sel.FirmID != s.installID {
 		return Offer{}, ErrUnavailable
 	}
-	offer, err := s.storedOffer(ctx, sel)
-	if err != nil {
-		return Offer{}, err
-	}
 	bound, err := s.boundPreview(ctx, sel)
 	if err != nil {
-		if len(sel.SourceIDs) == 0 && (errors.Is(err, ErrStale) || errors.Is(err, ErrDenied)) {
-			return offer, nil
+		if len(sel.SourceIDs) != 0 || (!errors.Is(err, ErrStale) && !errors.Is(err, ErrDenied)) {
+			return Offer{}, err
 		}
+		offer, storedErr := s.storedOffer(ctx, sel)
+		if storedErr != nil {
+			return Offer{}, storedErr
+		}
+		return offer, nil
+	}
+	offer, err := s.storedForDigest(ctx, sel, bound.digest)
+	if err != nil {
 		return Offer{}, err
 	}
 	shown, err := s.eligibleShown(ctx, principal, bound)
@@ -245,17 +249,28 @@ func (s *Service) storedOffer(ctx context.Context, sel Selection) (Offer, error)
 	if err != nil {
 		return Offer{}, lookupErr(err)
 	}
+	return offerFromStored(stored, state), nil
+}
+
+func (s *Service) storedForDigest(ctx context.Context, sel Selection, digest string) (Offer, error) {
+	stored, state, err := s.repo.ContactApprovalForDigest(ctx, portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}, digest)
+	if err != nil {
+		return Offer{}, lookupErr(err)
+	}
+	return offerFromStored(stored, state), nil
+}
+
+func offerFromStored(stored portableimport.ContactApproval, state string) Offer {
 	offer := Offer{StoredState: state, CommitAllowed: false, DomainWrites: int(0)}
 	if state == portableimport.ContactApprovalNone {
-		offer.StoredState = portableimport.ContactApprovalNone
-		return offer, nil
+		return offer
 	}
 	offer.StoredRevision = stored.Revision
 	offer.StoredSourceIDs = make([]string, len(stored.Contacts))
 	for i, contact := range stored.Contacts {
 		offer.StoredSourceIDs[i] = contact.SourceID
 	}
-	return offer, nil
+	return offer
 }
 
 // Revision derives the preview revision for this selection. It does not store
@@ -483,11 +498,15 @@ func (s *Service) deriveFrom(ctx context.Context, sel Selection, bound boundPrev
 
 func (s *Service) boundPreview(ctx context.Context, sel Selection) (boundPreviewResult, error) {
 	scope := portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}
-	assoc, ok, err := s.repo.Association(ctx, scope)
+	preview, digest, projections, err := s.repo.StagedContacts(ctx, scope)
 	if err != nil {
 		return boundPreviewResult{}, lookupErr(err)
 	}
-	if !ok || !bindingMatches(assoc, sel) {
+	assoc, ok, err := s.repo.AssociationForDigest(ctx, scope, digest)
+	if err != nil {
+		return boundPreviewResult{}, lookupErr(err)
+	}
+	if !ok || !bindingMatches(assoc, sel) || digest != assoc.ArchiveDigest {
 		return boundPreviewResult{}, Denial{Reason: ReasonUnverified}
 	}
 	current, currentOK, err := s.repo.CurrentEvidenceRevision(ctx, sel.FirmID, sel.EvidenceReference)
@@ -496,13 +515,6 @@ func (s *Service) boundPreview(ctx context.Context, sel Selection) (boundPreview
 	}
 	if !currentOK || current != assoc.EvidenceRevision {
 		return boundPreviewResult{}, ErrStale
-	}
-	digest, err := s.repo.PublishedDigest(ctx, scope)
-	if err != nil {
-		return boundPreviewResult{}, lookupErr(err)
-	}
-	if digest != assoc.ArchiveDigest {
-		return boundPreviewResult{}, Denial{Reason: ReasonUnverified}
 	}
 	evidence, evidenceOK, err := s.repo.Evidence(ctx, sel.FirmID, sel.EvidenceReference, sel.EvidenceRevision)
 	if err != nil {
@@ -517,10 +529,6 @@ func (s *Service) boundPreview(ctx context.Context, sel Selection) (boundPreview
 	}
 	if !profileOK || profile.ID != assoc.ProfileID || profile.SourceSystem != assoc.SourceSystem || profile.DatasetID != assoc.DatasetID || profile.Namespace != assoc.Namespace {
 		return boundPreviewResult{}, Denial{Reason: ReasonUnverified}
-	}
-	preview, projections, err := s.repo.ContactSnapshot(ctx, scope)
-	if err != nil {
-		return boundPreviewResult{}, lookupErr(err)
 	}
 	return boundPreviewResult{scope: scope, assoc: assoc, preview: preview, digest: digest, projections: projections}, nil
 }

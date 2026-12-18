@@ -357,13 +357,13 @@ func (r *Repository) Resume(ctx context.Context, scope Scope) (Preview, error) {
 	return body.Preview, nil
 }
 
-// ContactSnapshot returns the published preview and every contact projection
-// from one read of the staged job. Callers reuse the map instead of reading
-// the job again for each contact. A missing record is absent from the map.
-func (r *Repository) ContactSnapshot(ctx context.Context, scope Scope) (Preview, map[string][]byte, error) {
+// StagedContacts reads, decrypts, and verifies the published job once. The
+// digest and contact projections come from that same snapshot. A missing
+// contact is absent from the map.
+func (r *Repository) StagedContacts(ctx context.Context, scope Scope) (Preview, string, map[string][]byte, error) {
 	body, err := r.load(ctx, scope)
 	if err != nil {
-		return Preview{}, nil, err
+		return Preview{}, "", nil, err
 	}
 	projections := make(map[string][]byte, len(body.Records))
 	for _, row := range body.Records {
@@ -372,7 +372,15 @@ func (r *Repository) ContactSnapshot(ctx context.Context, scope Scope) (Preview,
 		}
 		projections[row.SourceID] = append([]byte(nil), row.Projection...)
 	}
-	return body.Preview, projections, nil
+	return body.Preview, body.SnapshotDigest, projections, nil
+}
+
+// ContactSnapshot returns the published preview and every contact projection
+// from one read of the staged job. Callers reuse the map instead of reading
+// the job again for each contact. A missing record is absent from the map.
+func (r *Repository) ContactSnapshot(ctx context.Context, scope Scope) (Preview, map[string][]byte, error) {
+	preview, _, projections, err := r.StagedContacts(ctx, scope)
+	return preview, projections, err
 }
 
 // Projection returns one stored projection for an authorized scope. A missing
@@ -809,7 +817,23 @@ func (r *Repository) cancelled(scope Scope) bool {
 	return err == nil
 }
 
+// publishedBodyHook counts or observes each decrypt of a published staged job.
+// Production leaves it empty. Tests use it to catch a return to per-contact reads.
+var publishedBodyHook = func() {}
+
+// SetPublishedBodyHook installs that observer. A nil function clears it.
+// The returned function restores the previous observer.
+func SetPublishedBodyHook(fn func()) func() {
+	previous := publishedBodyHook
+	if fn == nil {
+		fn = func() {}
+	}
+	publishedBodyHook = fn
+	return func() { publishedBodyHook = previous }
+}
+
 func (r *Repository) publishedBody(scope Scope) (durableBody, bool, error) {
+	publishedBodyHook()
 	raw, err := os.ReadFile(filepath.Join(r.scopePath(scope), filePublished))
 	if errors.Is(err, os.ErrNotExist) {
 		return durableBody{}, false, nil

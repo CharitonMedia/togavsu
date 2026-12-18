@@ -384,7 +384,7 @@ func approveAllForm(t *testing.T, body string) string {
 }
 
 func approvalBulkID(n int) string {
-	return fmt.Sprintf("cnt-%032d", n)
+	return fmt.Sprintf("00000000-0000-4000-8000-%012d", n)
 }
 
 func approvalBulkArchive(t *testing.T, count int) []byte {
