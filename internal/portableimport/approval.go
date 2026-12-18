@@ -371,6 +371,23 @@ func (r *Repository) removeContactApprovals(dir string) error {
 	return nil
 }
 
+// LockedAssociation reads the published binding. The caller must already hold
+// the scope lock. Association locks again and would deadlock that caller.
+func (r *Repository) LockedAssociation(scope Scope) (Association, bool, error) {
+	body, ok, err := r.publishedBody(scope)
+	if err != nil || !ok {
+		return Association{}, false, err
+	}
+	assoc, ok, err := r.readAssociation(scope, body.SnapshotDigest, fileBinding)
+	if err != nil || !ok {
+		return Association{}, false, err
+	}
+	if !associationMatches(scope, body.SnapshotDigest, assoc) {
+		return Association{}, false, ErrCorrupt
+	}
+	return assoc, true, nil
+}
+
 func approvalStillLive(published, next ContactApproval, current string, currentOK bool) bool {
 	if !currentOK || published.EvidenceRevision != current || next.EvidenceRevision != current {
 		return false

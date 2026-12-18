@@ -88,25 +88,16 @@ func TestApproveReadyContactBindsRevision(t *testing.T) {
 	if containsPlaintext(t, fx.dir, secretName) || containsPlaintext(t, fx.dir, secretRaw) {
 		t.Fatal("staging kept contact or evidence text")
 	}
-	wantBinding := approvalAuditBinding{
-		PreviewRevision:   revision,
-		ArchiveDigest:     granted.ArchiveDigest,
-		ProfileID:         sel.ProfileID,
-		SourceSystem:      granted.SourceSystem,
-		DatasetID:         granted.DatasetID,
-		EvidenceReference: sel.EvidenceReference,
-		EvidenceRevision:  sel.EvidenceRevision,
-	}
 	for _, row := range fx.rows(t) {
 		if row.Entity != auditEntity {
 			continue
 		}
-		if strings.Contains(row.NewValue, secretName) || strings.Contains(row.NewValue, "c-ready") || strings.Contains(row.Reason, secretName) {
-			t.Fatalf("audit carried contact text %+v", row)
+		if strings.Contains(row.NewValue, secretName) || strings.Contains(row.NewValue, "c-ready") || strings.Contains(row.Reason, secretName) || strings.Contains(row.NewValue, verifiedSet) {
+			t.Fatalf("audit carried protected text %+v", row)
 		}
-		var binding approvalAuditBinding
-		if err := json.Unmarshal([]byte(row.NewValue), &binding); err != nil || binding != wantBinding {
-			t.Fatalf("audit binding %+v, want %+v: %v", binding, wantBinding, err)
+		trace := parseTrace(t, row.NewValue)
+		if trace["revision"] != revision || trace["profile"] != profileID || trace["evidence"] != evidenceRef || trace["evidence_revision"] != revCurrent || trace["binding"] == "" {
+			t.Fatalf("audit trace %+v", trace)
 		}
 	}
 	stale := sel
@@ -535,6 +526,49 @@ func TestStaleRefreshRecoversPriorOutcome(t *testing.T) {
 	}
 }
 
+func TestOutcomeTraceSurvivesCleanup(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	sel := fx.approveReady(t, "c-ready")
+	if _, err := fx.repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.repo.Resume(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job}); !errors.Is(err, portableimport.ErrNotPublished) && !errors.Is(err, portableimport.ErrCancelled) {
+		t.Fatalf("staging remained: %v", err)
+	}
+	var outcome domain.AuditEntry
+	for _, row := range fx.rows(t) {
+		if row.Entity == auditEntity && row.Field == "approval_published" {
+			outcome = row
+			break
+		}
+	}
+	if outcome.ID.IsZero() || outcome.ActorID != fx.admin.UserID {
+		t.Fatalf("outcome %+v", outcome)
+	}
+	trace := parseTrace(t, outcome.NewValue)
+	if trace["revision"] != sel.Revision || trace["profile"] != profileID || trace["evidence"] != evidenceRef || trace["evidence_revision"] != revCurrent {
+		t.Fatalf("trace %+v", trace)
+	}
+	binding, err := fx.audit.Get(ctx, domain.ID(trace["binding"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := parseTrace(t, binding.NewValue)
+	if linked["profile"] != profileID || linked["system"] != verifiedSys || linked["dataset"] != verifiedSet || linked["evidence"] != evidenceRef || linked["revision"] != revCurrent {
+		t.Fatalf("binding trace %+v", linked)
+	}
+	for _, row := range fx.rows(t) {
+		blob := row.OldValue + "\n" + row.NewValue + "\n" + row.Reason
+		if strings.Contains(blob, secretRaw) || strings.Contains(blob, secretName) || strings.Contains(blob, "c-ready") {
+			t.Fatalf("audit leaked protected text in %s", row.Field)
+		}
+		if row.Entity == auditEntity && strings.Contains(blob, verifiedSet) {
+			t.Fatalf("approval audit copied the dataset id: %s", row.NewValue)
+		}
+	}
+}
+
 func TestApprovalSourcesDoNotImportWriters(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -725,6 +759,19 @@ func (b *blockOutcome) Record(ctx context.Context, principal domain.Principal, c
 		return domain.AuditEntry{}, errors.New("outcome stopped")
 	}
 	return b.base.Record(ctx, principal, change)
+}
+
+func parseTrace(t *testing.T, value string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, part := range strings.Fields(value) {
+		key, val, ok := strings.Cut(part, "=")
+		if !ok || key == "" || val == "" {
+			t.Fatalf("trace part %q in %q", part, value)
+		}
+		out[key] = val
+	}
+	return out
 }
 
 func countField(t *testing.T, fx *fixture, field string) int {

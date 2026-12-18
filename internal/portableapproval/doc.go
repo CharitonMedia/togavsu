@@ -14,9 +14,13 @@
 // 2150_contact_creation_provenance.sql. This package does not invent row ids
 // or row versions to fill that gap.
 //
-// Sensitive approval bytes stay in the encrypted staging seal. The audit row
-// records the revision and the binding coordinates, not projections, names, or
-// identifiers from inside a contact. CommitAllowed stays false. There is no
+// Sensitive approval bytes stay in the encrypted staging seal. An approval
+// audit value is `revision`, `profile`, `evidence`, `evidence_revision`, and
+// `binding`. `binding` is the published source-association audit id. That row
+// holds the verified source system, dataset, and evidence revision, and it
+// remains after the staging scope is cancelled or removed. The approval value
+// does not include evidence payload, contact names, source contact ids, or the
+// dataset id. CommitAllowed stays false. There is no
 // HTTP route and no domain write. Wider entities stay outside this boundary.
 // A later transactional writer is expected to call Revalidate and to insert
 // only the granted contacts through the normal contact service.
