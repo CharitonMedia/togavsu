@@ -78,7 +78,7 @@ func (s *Service) assignContact(ctx context.Context, grant portableapproval.Gran
 		return ErrConflict
 	}
 	n, err := result.RowsAffected()
-	if err != nil || n != 1 {
+	if err != nil || n != int64(one) {
 		return ErrConflict
 	}
 	return nil

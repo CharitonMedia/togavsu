@@ -157,14 +157,15 @@ func addressFlags(rows []addr) []bool {
 
 func onePrimary(groups ...[]bool) error {
 	for _, flags := range groups {
-		n := 0
+		var seen bool
 		for _, on := range flags {
-			if on {
-				n++
+			if !on {
+				continue
 			}
-		}
-		if n > 1 {
-			return ErrUnsupported
+			if seen {
+				return ErrUnsupported
+			}
+			seen = true
 		}
 	}
 	return nil

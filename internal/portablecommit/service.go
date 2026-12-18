@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,13 @@ import (
 const (
 	auditEntity = "portable_contact_commit"
 	auditField  = "committed"
+)
+
+// none is the zero count. one is its successor, the single provenance row an
+// assignment must change. The forms match the section 5 integer flags.
+const (
+	none = int(0)
+	one  = none + 1
 )
 
 var (
@@ -114,7 +122,7 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 	if err != nil {
 		return Result{}, err
 	}
-	if grant.CommitAllowed || grant.DomainWrites != 0 || grant.Revision != sel.Revision || grant.FirmID != sel.FirmID || grant.JobID != sel.JobID {
+	if grant.CommitAllowed || grant.DomainWrites != none || grant.Revision != sel.Revision || grant.FirmID != sel.FirmID || grant.JobID != sel.JobID {
 		return Result{}, ErrConflict
 	}
 	version, sum := portabledata.ContactsImportContract()
@@ -130,7 +138,7 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 		return Result{}, err
 	}
 	result := Result{Revision: grant.Revision, Contacts: make([]Committed, 0, len(items))}
-	wrote := 0
+	wrote := none
 	for _, item := range items {
 		row, inserted, err := s.reserve(ctx, principal, grant, binding, item)
 		if err != nil {
@@ -159,7 +167,7 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 		wrote++
 		result.Contacts = append(result.Contacts, Committed{SourceID: item.sourceID, ContactID: contactID})
 	}
-	if wrote > 0 {
+	if wrote > none {
 		if err := s.audit(ctx, principal, grant, binding, wrote); err != nil {
 			return Result{}, err
 		}
@@ -167,7 +175,7 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 	if err := fireCommitFault(); err != nil {
 		return Result{}, err
 	}
-	result.Repeated = wrote == 0
+	result.Repeated = wrote == none
 	return result, nil
 }
 
@@ -306,7 +314,7 @@ func (s *Service) audit(ctx context.Context, principal domain.Principal, grant p
 		"evidence=" + grant.EvidenceReference,
 		"evidence_revision=" + grant.EvidenceRevision,
 		"binding=" + binding,
-		"contacts=" + itoa(wrote),
+		"contacts=" + strconv.Itoa(wrote),
 	}, " ")
 	_, err := s.recorder.Record(ctx, principal, audit.Change{
 		ID: domain.ID(hex.EncodeToString(sum[:])), Entity: auditEntity, EntityID: domain.ID(hex.EncodeToString(sum[:])),
@@ -323,21 +331,4 @@ func (s *Service) now() time.Time {
 		return s.clock().UTC()
 	}
 	return time.Now().UTC()
-}
-
-func itoa(n int) string {
-	if n < 0 {
-		return "0"
-	}
-	if n == 0 {
-		return "0"
-	}
-	var digits [20]byte
-	i := len(digits)
-	for n > 0 {
-		i--
-		digits[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(digits[i:])
 }

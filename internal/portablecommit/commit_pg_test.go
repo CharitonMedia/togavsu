@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -504,7 +505,7 @@ func assertProtectedAudit(t *testing.T, pool *sql.DB, revision string, wrote int
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"revision=" + revision, "profile=" + profileID, "evidence=" + evidenceRef, "evidence_revision=" + revCurrent, "binding=", "contacts=" + itoa(wrote)} {
+	for _, part := range []string{"revision=" + revision, "profile=" + profileID, "evidence=" + evidenceRef, "evidence_revision=" + revCurrent, "binding=", "contacts=" + strconv.Itoa(wrote)} {
 		if !strings.Contains(commitTrace, part) {
 			t.Fatalf("commit audit %q missing %s", commitTrace, part)
 		}
