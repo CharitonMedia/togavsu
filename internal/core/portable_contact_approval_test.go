@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -540,20 +541,24 @@ func TestPortableContactApprovalRealAuthSubset(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatalf("review %d", page.Code)
 	}
-	excluded := approvalBulkID(count)
+	shown := renderedSelectionFormFrom(t, page.Body.String())
+	if shown.OfferRevision == "" || shown.Revision == "" {
+		t.Fatal("review page omitted a rendered revision")
+	}
+	excluded := shown.Picks[len(shown.Picks)-1]
+	checked := make([]int, 0, len(shown.Picks)-1)
 	wide := url.Values{}
-	for i := 1; i < count; i++ {
-		wide.Add("source_id", approvalBulkID(i))
+	for _, pick := range shown.Picks {
+		if pick.Index == excluded.Index {
+			continue
+		}
+		checked = append(checked, pick.Index)
+		wide.Add("source_id", pick.ID)
 	}
 	if len(wide.Encode()) <= dashboard.PortableApprovalFormBytes {
 		t.Fatal("uuid subset fits in the approval body budget")
 	}
-	mask := subsetMask(count - 1)
-	allRevision := approvalRevision(t, page.Body.String())
-	previewForm := url.Values{
-		"csrf": {login.CSRFToken}, "intent": {"preview"}, "revision": {allRevision},
-		"offer_revision": {allRevision}, "mask": {mask},
-	}
+	previewForm := shown.values("preview", browserSelectionMask(len(shown.Picks), checked))
 	if len(previewForm.Encode()) > dashboard.PortableApprovalFormBytes {
 		t.Fatalf("compact request is %d bytes", len(previewForm.Encode()))
 	}
@@ -561,28 +566,147 @@ func TestPortableContactApprovalRealAuthSubset(t *testing.T) {
 	if preview.Code != http.StatusOK {
 		t.Fatalf("preview %d %s", preview.Code, preview.Header().Get("Location"))
 	}
-	previewBody := preview.Body.String()
-	revision := approvalRevision(t, previewBody)
-	selected := checkedApprovalIDs(t, previewBody)
-	if len(selected) != count-1 || selectedContains(selected, excluded) {
-		t.Fatalf("previewed selection %d excluded %v", len(selected), selectedContains(selected, excluded))
+	previewed := renderedSelectionFormFrom(t, preview.Body.String())
+	if previewed.OfferRevision != shown.OfferRevision {
+		t.Fatal("subset preview changed the rendered full offer revision")
 	}
-	approved := authForm(routes, approvalPath(job), url.Values{
-		"csrf": {login.CSRFToken}, "intent": {"approve"}, "revision": {revision},
-		"offer_revision": {allRevision}, "mask": {mask},
-	}, session)
+	if previewed.Revision == "" || previewed.Revision == previewed.OfferRevision {
+		t.Fatal("subset revision is not distinct from the full offer revision")
+	}
+	var selected []string
+	var previewChecked []int
+	for _, pick := range previewed.Picks {
+		if pick.Index == excluded.Index {
+			if pick.Checked || pick.ID != excluded.ID {
+				t.Fatalf("excluded contact rendered as %+v", pick)
+			}
+			continue
+		}
+		if !pick.Checked {
+			t.Fatalf("preview left %s unchecked", pick.ID)
+		}
+		previewChecked = append(previewChecked, pick.Index)
+		selected = append(selected, pick.ID)
+	}
+	if len(selected) != count-1 {
+		t.Fatalf("previewed selection %d", len(selected))
+	}
+	approveForm := previewed.values("approve", browserSelectionMask(len(previewed.Picks), previewChecked))
+	if len(approveForm.Encode()) > dashboard.PortableApprovalFormBytes {
+		t.Fatalf("approval request is %d bytes", len(approveForm.Encode()))
+	}
+	reject := func(form url.Values, why string) {
+		t.Helper()
+		rec := authForm(routes, approvalPath(job), form, session)
+		if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), url.QueryEscape(dashboard.PortableApprovalStale)) {
+			t.Fatalf("%s: %d %s", why, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	staleRevision := previewed.values("approve", approveForm.Get("mask"))
+	staleRevision.Set("revision", strings.Repeat("cd", 32))
+	reject(staleRevision, "stale revision")
+	editedOffer := previewed.values("approve", approveForm.Get("mask"))
+	editedOffer.Set("offer_revision", strings.Repeat("ab", 32))
+	reject(editedOffer, "edited offer revision")
+	clearedOffer := previewed.values("approve", approveForm.Get("mask"))
+	clearedOffer.Set("offer_revision", "")
+	reject(clearedOffer, "empty offer revision")
+	editedSelection := previewed.values("approve", browserSelectionMask(len(previewed.Picks), previewChecked[1:]))
+	reject(editedSelection, "edited selection")
+	if _, ok, err := repo.ContactApproval(ctx, portableimport.Scope{Owner: repo.InstallationID(), Job: job}); err != nil || ok {
+		t.Fatalf("rejected approval stored a seal ok=%v err=%v", ok, err)
+	}
+	approved := authForm(routes, approvalPath(job), approveForm, session)
 	if approved.Code != http.StatusSeeOther || !strings.Contains(approved.Header().Get("Location"), url.QueryEscape(dashboard.PortableApprovalStoredNotice)) {
 		t.Fatalf("approve %d %s", approved.Code, approved.Header().Get("Location"))
 	}
 	stored, ok, err := repo.ContactApproval(ctx, portableimport.Scope{Owner: repo.InstallationID(), Job: job})
-	if err != nil || !ok || stored.Revision != revision || len(stored.Contacts) != len(selected) {
-		t.Fatalf("seal ok=%v contacts %d revision match %v err=%v", ok, len(stored.Contacts), stored.Revision == revision, err)
+	if err != nil || !ok || stored.Revision != previewed.Revision || len(stored.Contacts) != len(selected) {
+		t.Fatalf("seal ok=%v contacts %d revision match %v err=%v", ok, len(stored.Contacts), stored.Revision == previewed.Revision, err)
 	}
 	for i, contact := range stored.Contacts {
 		if contact.SourceID != selected[i] {
 			t.Fatalf("seal %s previewed %s", contact.SourceID, selected[i])
 		}
 	}
+}
+
+type renderedPick struct {
+	Index   int
+	ID      string
+	Checked bool
+}
+
+type renderedSelectionForm struct {
+	CSRF, Revision, OfferRevision string
+	Picks                         []renderedPick
+}
+
+func (f renderedSelectionForm) values(intent, mask string) url.Values {
+	return url.Values{
+		"csrf": {f.CSRF}, "revision": {f.Revision}, "offer_revision": {f.OfferRevision},
+		"intent": {intent}, "mask": {mask},
+	}
+}
+
+// browserSelectionMask is the formdata handler in portable-contact-selection.js.
+// Bit i of the ordered checkboxes is set when that box is checked, and the
+// bytes are raw base64url. The script removes the pick fields before the post.
+func browserSelectionMask(count int, picks []int) string {
+	raw := make([]byte, (count+7)>>3)
+	for _, index := range picks {
+		raw[index>>3] |= 1 << (index & 7)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func renderedSelectionFormFrom(t *testing.T, body string) renderedSelectionForm {
+	t.Helper()
+	const start = `<form id="approve-selected-contacts"`
+	i := strings.Index(body, start)
+	if i < 0 {
+		t.Fatal("selection form missing")
+	}
+	form := body[i:]
+	if j := strings.Index(form, "</form>"); j >= 0 {
+		form = form[:j]
+	}
+	if !strings.Contains(body, `src="/ui/static/portable-contact-selection.js"`) {
+		t.Fatal("selection script missing")
+	}
+	out := renderedSelectionForm{
+		CSRF: hiddenInput(t, form, "csrf"), Revision: hiddenInput(t, form, "revision"),
+		OfferRevision: hiddenInput(t, form, "offer_revision"),
+	}
+	re := regexp.MustCompile(`name="pick" value="([0-9]+)"( checked)?> <code>([^<]*)</code>`)
+	for _, match := range re.FindAllStringSubmatch(form, -1) {
+		n, err := strconv.Atoi(match[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Picks = append(out.Picks, renderedPick{
+			Index: n, ID: html.UnescapeString(match[3]), Checked: match[2] != "",
+		})
+	}
+	if len(out.Picks) == 0 {
+		t.Fatal("selection form has no contacts")
+	}
+	return out
+}
+
+func hiddenInput(t *testing.T, form, name string) string {
+	t.Helper()
+	marker := `<input type="hidden" name="` + name + `" value="`
+	i := strings.Index(form, marker)
+	if i < 0 {
+		t.Fatalf("hidden %s missing", name)
+	}
+	rest := form[i+len(marker):]
+	j := strings.Index(rest, `"`)
+	if j < 0 {
+		t.Fatalf("hidden %s unclosed", name)
+	}
+	return html.UnescapeString(rest[:j])
 }
 
 func checkedApprovalIDs(t *testing.T, body string) []string {
