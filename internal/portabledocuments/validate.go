@@ -97,11 +97,12 @@ type relation struct {
 }
 
 type fileRec struct {
-	id      string
-	current string
-	matter  relation
-	contact relation
-	folder  relation
+	id         string
+	current    string
+	matter     relation
+	contact    relation
+	folder     relation
+	restricted bool
 }
 
 type linkRec struct {
@@ -271,12 +272,41 @@ func (c *checker) files() (map[string]fileRec, error) {
 		if !ok {
 			return nil
 		}
-		records[id] = fileRec{id: id, current: current, matter: matter, contact: contact, folder: folder}
+		restricted, accessOK := unsupportedAccess(fields)
+		if !accessOK {
+			c.add(codeContradictory, entityFiles, id)
+			return nil
+		}
+		records[id] = fileRec{id: id, current: current, matter: matter, contact: contact, folder: folder, restricted: restricted}
 		return nil
 	})
 	c.fileRows = records
 	c.remember(entityFiles, keysOf(records))
 	return records, err
+}
+
+// unsupportedAccess reports whether a file declares an access flag this
+// import cannot preserve. A true attorney-only, client-share, or library flag
+// would be dropped on a plain matter file and broaden who can read it. A
+// false or absent flag matches the file this slice writes. Any other value is
+// not a boolean and is refused.
+func unsupportedAccess(fields map[string]json.RawMessage) (bool, bool) {
+	restricted := false
+	for _, key := range []string{"attorney_only", "shared_with_client", "library"} {
+		raw, present := fields[key]
+		if !present || len(raw) == 0 {
+			continue
+		}
+		switch string(raw) {
+		case "true":
+			restricted = true
+		case "false":
+		default:
+			// null and every other present value are ambiguous, not absent.
+			return false, false
+		}
+	}
+	return restricted, true
 }
 
 func keysOf(records map[string]fileRec) map[string]struct{} {

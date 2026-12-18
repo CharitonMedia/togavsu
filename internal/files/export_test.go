@@ -1,0 +1,39 @@
+package files
+
+import (
+	"database/sql"
+	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// TestEnv is the synthetic file install used by external package tests.
+type TestEnv struct {
+	e *env
+}
+
+// OpenTestEnv builds one synthetic firm with the file service and its database.
+func OpenTestEnv(t *testing.T) *TestEnv {
+	t.Helper()
+	return &TestEnv{e: newEnv(t)}
+}
+
+func (x *TestEnv) Service() *Service          { return x.e.svc }
+func (x *TestEnv) Pool() *sql.DB              { return x.e.pool }
+func (x *TestEnv) Root() string               { return x.e.root }
+func (x *TestEnv) Staff() domain.Principal    { return x.e.staff }
+func (x *TestEnv) Outsider() domain.Principal { return x.e.outsider }
+func (x *TestEnv) Client() domain.Principal   { return x.e.client }
+func (x *TestEnv) Accountant() domain.Principal {
+	return x.e.accountant
+}
+func (x *TestEnv) OpenMatter() domain.ID   { return x.e.open }
+func (x *TestEnv) WalledMatter() domain.ID { return x.e.walled }
+func (x *TestEnv) Notified() int           { return len(x.e.versions) }
+
+func (x *TestEnv) Create(p domain.Principal, name string, matter domain.ID, body string) FileView {
+	return x.e.create(p, NewFile{Name: name, MatterID: matter}, body)
+}
+
+// SetPortableImportFault installs the rollback barrier for one import test.
+func SetPortableImportFault(fn func() error) { portableImportFault = fn }
