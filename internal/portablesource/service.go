@@ -467,20 +467,7 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 	}
 	_, err := s.recorder.Record(ctx, principal, audit.Change{
 		ID: id, Entity: auditEntity, EntityID: bindingEntityID(assoc), Field: field,
-		New: strings.Join([]string{
-			"outcome=" + label,
-			"operation=" + assoc.OperationID,
-			"digest=" + assoc.ArchiveDigest,
-			"firm=" + assoc.FirmID,
-			"job=" + assoc.JobID,
-			"profile=" + assoc.ProfileID,
-			"namespace=" + assoc.Namespace,
-			"system=" + assoc.SourceSystem,
-			"dataset=" + assoc.DatasetID,
-			"evidence=" + assoc.EvidenceReference,
-			"revision=" + assoc.EvidenceRevision,
-			"administrator=" + assoc.AdministratorID,
-		}, " "),
+		New: associationAuditValue(assoc, label),
 		Reason: "manual source evidence association",
 	})
 	if err == nil {
@@ -490,6 +477,31 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 		return nil
 	}
 	return fmt.Errorf("portable source association audit failed: %w", err)
+}
+
+// MatchesPublishedAssociationAudit checks that a retained audit row records
+// the publication of this exact binding.
+func MatchesPublishedAssociationAudit(row domain.AuditEntry, assoc portableimport.Association) bool {
+	return row.ID == domain.ID(assoc.OutcomeAuditID) && row.Entity == auditEntity &&
+		row.EntityID == bindingEntityID(assoc) && row.Field == auditFieldPublished &&
+		row.NewValue == associationAuditValue(assoc, "published")
+}
+
+func associationAuditValue(assoc portableimport.Association, label string) string {
+	return strings.Join([]string{
+		"outcome=" + label,
+		"operation=" + assoc.OperationID,
+		"digest=" + assoc.ArchiveDigest,
+		"firm=" + assoc.FirmID,
+		"job=" + assoc.JobID,
+		"profile=" + assoc.ProfileID,
+		"namespace=" + assoc.Namespace,
+		"system=" + assoc.SourceSystem,
+		"dataset=" + assoc.DatasetID,
+		"evidence=" + assoc.EvidenceReference,
+		"revision=" + assoc.EvidenceRevision,
+		"administrator=" + assoc.AdministratorID,
+	}, " ")
 }
 
 func newOperation(assoc portableimport.Association) (portableimport.Association, error) {

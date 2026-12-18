@@ -375,6 +375,107 @@ func TestLiveApprovalRejectsADifferentSelection(t *testing.T) {
 	}
 }
 
+func TestApprovalRequiresPublishedSourceAudit(t *testing.T) {
+	ctx := context.Background()
+	raw := archive(t, "export-1", contactLine("c-ready", secretName, ""))
+	fx := newFixture(t, raw)
+	sel := fx.selection("c-ready")
+	sel.JobID = "job-without-source-audit"
+	fx.stage(t, sel.JobID, raw)
+	fx.review(t, sel.JobID, raw)
+
+	gate, err := portablesource.NewInstallGate(fx.users, fx.install)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := &blockOutcome{base: fx.audit, block: true, blockField: "source_association_published"}
+	source, err := portablesource.New(fx.repo, gate, recorder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = source.Confirm(ctx, fx.admin, portablesource.Confirmation{
+		FirmID: sel.FirmID, ProfileID: sel.ProfileID, JobID: sel.JobID,
+		EvidenceReference: sel.EvidenceReference, EvidenceRevision: sel.EvidenceRevision,
+	})
+	if err == nil {
+		t.Fatal("source confirmation acknowledged a missing outcome")
+	}
+	scope := portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}
+	assoc, ok, err := fx.repo.Association(ctx, scope)
+	if err != nil || !ok {
+		t.Fatalf("source seal missing: %v", err)
+	}
+	if _, err := fx.audit.Get(ctx, domain.ID(assoc.OutcomeAuditID)); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("source outcome should be missing: %v", err)
+	}
+	sel.Revision, err = fx.approval.Revision(ctx, fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grant, err := fx.approval.Approve(ctx, fx.admin, sel); err == nil || grant.Revision != "" {
+		t.Fatalf("approval with missing source outcome: %+v %v", grant, err)
+	}
+	if _, ok, err := fx.repo.ContactApproval(ctx, scope); err != nil || ok {
+		t.Fatalf("approval seal was unexpectedly published: %v %v", ok, err)
+	}
+	if _, err := fx.repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if countField(t, fx, "approval_published") != 0 {
+		t.Fatal("audit contained a publication with a dangling binding reference")
+	}
+}
+
+func TestRevalidateRecoversLegacyApprovalIntent(t *testing.T) {
+	for _, block := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending=%t", block), func(t *testing.T) {
+			ctx := context.Background()
+			fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+			sel := fx.selection("c-ready")
+			derived, err := fx.approval.derive(ctx, sel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sel.Revision = derived.revision
+			approval := derived.approval
+			legacy, err := json.Marshal(legacyApprovalAuditBinding{
+				PreviewRevision:   sel.Revision,
+				ArchiveDigest:     approval.ArchiveDigest,
+				ProfileID:         approval.ProfileID,
+				SourceSystem:      approval.SourceSystem,
+				DatasetID:         approval.DatasetID,
+				EvidenceReference: approval.EvidenceReference,
+				EvidenceRevision:  approval.EvidenceRevision,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			recorder := &blockOutcome{base: fx.audit, block: block, legacyIntent: string(legacy)}
+			svc, err := New(fx.repo, fx.users, fx.contracts, recorder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.Approve(ctx, fx.admin, sel); (err != nil) != block {
+				t.Fatalf("approve: %v", err)
+			}
+			repo, err := portableimport.OpenRepository(fx.dir, fx.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc, err = New(repo, fx.users, fx.contracts, fx.audit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if grant, err := svc.Revalidate(ctx, fx.admin, sel); err != nil || grant.Revision != sel.Revision {
+				t.Fatalf("legacy revalidation: %+v %v", grant, err)
+			}
+			if countField(t, fx, "approval_published") != 1 || countField(t, fx, "approval_intent") != 1 {
+				t.Fatal("expected exactly one publication and one intent after recovery")
+			}
+		})
+	}
+}
+
 func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	ctx := context.Background()
 	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
@@ -746,8 +847,10 @@ func (fx *fixture) rows(t *testing.T) []domain.AuditEntry {
 }
 
 type blockOutcome struct {
-	base  Recorder
-	block bool
+	base         Recorder
+	block        bool
+	blockField   string
+	legacyIntent string
 }
 
 func (b *blockOutcome) Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error) {
@@ -755,8 +858,15 @@ func (b *blockOutcome) Get(ctx context.Context, id domain.ID) (domain.AuditEntry
 }
 
 func (b *blockOutcome) Record(ctx context.Context, principal domain.Principal, change audit.Change) (domain.AuditEntry, error) {
-	if b.block && change.Field == "approval_published" {
+	field := b.blockField
+	if field == "" {
+		field = "approval_published"
+	}
+	if b.block && change.Field == field {
 		return domain.AuditEntry{}, errors.New("outcome stopped")
+	}
+	if b.legacyIntent != "" && change.Field == "approval_intent" {
+		change.New = b.legacyIntent
 	}
 	return b.base.Record(ctx, principal, change)
 }
