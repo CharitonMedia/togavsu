@@ -464,10 +464,12 @@ func TestPreparationScalesByFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	// One check before grouping, one per version while grouping, one per file,
-	// one per version while reading that file's bucket, and one before the result
-	// is returned. A scan of every version for every file would be much larger.
+	// one per version while reading that file's bucket, one before links, one
+	// per link while copying, and one after the links are sorted. A scan of
+	// every version for every file would be much larger.
 	versions := files * perFile
-	wantVisits := 2 + files + 2*versions
+	links := len(check.linkRows)
+	wantVisits := 2 + files + 2*versions + links + 1
 	if visits.visits != wantVisits {
 		t.Fatalf("context checks %d, want %d", visits.visits, wantVisits)
 	}
@@ -525,12 +527,15 @@ func TestPreparationCancelsDuringWork(t *testing.T) {
 	const files = 64
 	const perFile = 3
 	versions := files * perFile
+	const links = 2
 	cases := []struct {
 		name   string
 		failAt int
 	}{
 		{name: "during grouping", failAt: 2},
 		{name: "after the first file", failAt: 1 + versions + 1 + perFile + 1},
+		{name: "during link copy", failAt: 2 + files + 2*versions + 1},
+		{name: "after link sort", failAt: 2 + files + 2*versions + links + 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -323,7 +323,11 @@ func (c *checker) preparation(result Result) (*Preparation, error) {
 	if len(attached) != len(c.versionRows) {
 		return nil, errors.New("document validation failed")
 	}
-	prep.Links = preparedLinks(c.linkRows)
+	links, err := c.preparedLinks(c.linkRows)
+	if err != nil {
+		return nil, err
+	}
+	prep.Links = links
 	return prep, nil
 }
 
@@ -403,15 +407,21 @@ func fileApproved(file fileRec, versions []Version) bool {
 	return current
 }
 
-func preparedLinks(rows []linkRec) []Link {
+func (c *checker) preparedLinks(rows []linkRec) ([]Link, error) {
 	links := make([]Link, 0, len(rows))
 	for _, row := range rows {
+		if err := c.ctx.Err(); err != nil {
+			return nil, err
+		}
 		links = append(links, Link{ID: row.id, FromFile: row.from, ToFile: row.to, Kind: row.kind})
 	}
 	slices.SortFunc(links, func(a, b Link) int {
 		return strings.Compare(a.ID, b.ID)
 	})
-	return links
+	if err := c.ctx.Err(); err != nil {
+		return nil, err
+	}
+	return links, nil
 }
 
 func (rel relation) reference() Reference {
