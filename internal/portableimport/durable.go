@@ -1047,7 +1047,8 @@ func lockFile(path string) (func(), error) {
 // records inside it, or the repository root's parent when creating the root.
 // Entries that already exist are synced again, parent before child, so a
 // retry finishes a parent sync that failed after the directory was created.
-// The walk stops at bound.
+// Ancestors created above bound retry their own parent sync once and stop.
+// The record walk stops at bound.
 func mkdirDurable(path, bound string) error {
 	path = filepath.Clean(path)
 	bound = filepath.Clean(bound)
@@ -1080,30 +1081,31 @@ func mkdirDurable(path, bound string) error {
 	return syncOwned(path, bound)
 }
 
-// ensureExisting creates bound and any missing parent below the first
-// directory that already exists. An existing bound is left in place; its
-// caller syncs it through syncOwned.
+// ensureExisting creates bound and any missing parent down to the first
+// directory that already exists. A directory that is already visible still
+// syncs its parent once: this call may have created that directory on an
+// earlier attempt and then failed while syncing the parent. The walk does
+// not continue above that parent.
 func ensureExisting(bound string) error {
 	bound = filepath.Clean(bound)
-	if _, err := os.Stat(bound); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
 	parent := filepath.Dir(bound)
 	if parent == bound {
-		return fmt.Errorf("durable directory %s has no parent", bound)
+		if _, err := os.Stat(bound); err != nil {
+			return err
+		}
+		return nil
 	}
-	if err := ensureExisting(parent); err != nil {
+	if _, err := os.Stat(bound); errors.Is(err, os.ErrNotExist) {
+		if err := ensureExisting(parent); err != nil {
+			return err
+		}
+		if err := os.Mkdir(bound, fsModeDir); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
-	if err := os.Mkdir(bound, fsModeDir); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	if err := persistDir(parent); err != nil {
-		return err
-	}
-	return persistDir(bound)
+	return persistDir(parent)
 }
 
 // syncOwned syncs bound and every directory from bound down through path.

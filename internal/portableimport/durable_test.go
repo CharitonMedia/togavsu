@@ -759,6 +759,58 @@ func TestDurableRepositoryRootParentIsSynced(t *testing.T) {
 	}
 }
 
+func TestOpenRetriesCreatedParentSync(t *testing.T) {
+	existing := t.TempDir()
+	parent := filepath.Join(existing, "new-parent")
+	root := filepath.Join(parent, "staging")
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	syncFailure := errors.New("existing ancestor sync failed")
+	persistDir = func(dir string) error {
+		if dir == existing {
+			return syncFailure
+		}
+		return previous(dir)
+	}
+	if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, syncFailure) {
+		t.Fatalf("open returned %v, want the created parent sync to fail", err)
+	}
+	if _, err := os.Stat(parent); err != nil {
+		t.Fatalf("created parent was not visible after the failed sync: %v", err)
+	}
+	if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, syncFailure) {
+		t.Fatalf("retry acknowledged the repository while %s was not durable: %v", existing, err)
+	}
+	persistDir = previous
+	if _, err := OpenRepository(root, stagingKey(7)); err != nil {
+		t.Fatal(err)
+	}
+
+	nested := t.TempDir()
+	outer := filepath.Join(nested, "outer")
+	inner := filepath.Join(outer, "inner")
+	nestedRoot := filepath.Join(inner, "staging")
+	persistDir = func(dir string) error {
+		if dir == nested {
+			return syncFailure
+		}
+		return previous(dir)
+	}
+	if _, err := OpenRepository(nestedRoot, stagingKey(7)); !errors.Is(err, syncFailure) {
+		t.Fatalf("nested open returned %v", err)
+	}
+	if _, err := os.Stat(outer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenRepository(nestedRoot, stagingKey(7)); !errors.Is(err, syncFailure) {
+		t.Fatalf("nested retry acknowledged the repository: %v", err)
+	}
+	persistDir = previous
+	if _, err := OpenRepository(nestedRoot, stagingKey(7)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOpenRetriesVisibleLockAncestor(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "staging-locks")
