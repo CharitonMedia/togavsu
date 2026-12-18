@@ -278,18 +278,64 @@ func TestPortableOriginalParameterizedMedia(t *testing.T) {
 func TestPortableOriginalRejectsDeclaredAccess(t *testing.T) {
 	e := files.OpenTestEnv(t)
 	ctx := context.Background()
-	body := zipArchive(t, map[string]string{
-		"matters": `{"id":"matter-1"}`,
-		"files":   `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"attorney_only":true}`,
-		"file_versions": fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"number":1,"media_type":"application/pdf","size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`,
-			len(portableBody), shaHex([]byte(portableBody)), portableSavedAt),
-	}, map[string]string{"documents/file-1/ver-1/original": portableBody})
-	_, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), importRequest(body, string(e.OpenMatter()), "", portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-access"}, "Secret.pdf"))
-	if err == nil {
-		t.Fatal("attorney-only source was stored without the flag")
+	beforeBytes := diskObjects(t, filepath.Join(e.Root(), "local"))
+	audits := countRows(t, e, `SELECT count(*) FROM audit_log WHERE entity = 'file'`)
+	cases := []struct {
+		name  string
+		files string
+	}{
+		{name: "attorney-only", files: `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"attorney_only":true}`},
+		{name: "client-share", files: `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"shared_with_client":true}`},
+		{name: "ambiguous", files: `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"attorney_only":"yes"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := zipArchive(t, map[string]string{
+				"matters": `{"id":"matter-1"}`,
+				"files":   tc.files,
+				"file_versions": fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"number":1,"media_type":"application/pdf","size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`,
+					len(portableBody), shaHex([]byte(portableBody)), portableSavedAt),
+			}, map[string]string{"documents/file-1/ver-1/original": portableBody})
+			_, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), importRequest(body, string(e.OpenMatter()), "", portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-" + tc.name}, "Secret.pdf"))
+			if err == nil {
+				t.Fatal("restricted source was stored")
+			}
+		})
 	}
 	if countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
-		t.Fatal("restricted source wrote a file")
+		t.Fatal("restricted source wrote a file or provenance")
+	}
+	if countRows(t, e, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != audits {
+		t.Fatal("restricted source wrote a success audit")
+	}
+	if !slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), beforeBytes) {
+		t.Fatal("restricted source left stored bytes")
+	}
+}
+
+func TestPortableOriginalDestinationRejectsMedia(t *testing.T) {
+	e := files.OpenTestEnv(t)
+	ctx := context.Background()
+	beforeBytes := diskObjects(t, filepath.Join(e.Root(), "local"))
+	payload := []byte("synthetic-destination-media")
+	sum := sha256.Sum256(payload)
+	base := files.PortableOriginal{
+		Name: "Note.txt", MatterID: e.OpenMatter(), Size: int64(len(payload)), SHA256: hex.EncodeToString(sum[:]),
+		InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-dest",
+		SourceFileID: "file-1", SourceVersionID: "ver-1", ArchiveSHA256: hex.EncodeToString(sum[:]),
+	}
+	for _, media := range []string{"text", "attachment; filename=x"} {
+		in := base
+		in.MediaType = media
+		if _, err := e.Service().ImportPortableOriginal(ctx, e.Staff(), in, bytes.NewReader(payload)); err == nil {
+			t.Fatalf("stored %q", media)
+		}
+	}
+	if countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 || countRows(t, e, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != 0 {
+		t.Fatal("rejected media type wrote a destination")
+	}
+	if !slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), beforeBytes) {
+		t.Fatal("rejected media type left stored bytes")
 	}
 }
 
