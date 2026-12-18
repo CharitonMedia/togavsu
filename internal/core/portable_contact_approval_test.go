@@ -550,7 +550,10 @@ func TestPortableContactApprovalRealAuthSubset(t *testing.T) {
 	}
 	mask := subsetMask(count - 1)
 	allRevision := approvalRevision(t, page.Body.String())
-	previewForm := url.Values{"csrf": {login.CSRFToken}, "intent": {"preview"}, "revision": {allRevision}, "mask": {mask}}
+	previewForm := url.Values{
+		"csrf": {login.CSRFToken}, "intent": {"preview"}, "revision": {allRevision},
+		"offer_revision": {allRevision}, "mask": {mask},
+	}
 	if len(previewForm.Encode()) > dashboard.PortableApprovalFormBytes {
 		t.Fatalf("compact request is %d bytes", len(previewForm.Encode()))
 	}
@@ -565,7 +568,8 @@ func TestPortableContactApprovalRealAuthSubset(t *testing.T) {
 		t.Fatalf("previewed selection %d excluded %v", len(selected), selectedContains(selected, excluded))
 	}
 	approved := authForm(routes, approvalPath(job), url.Values{
-		"csrf": {login.CSRFToken}, "intent": {"approve"}, "revision": {revision}, "mask": {mask},
+		"csrf": {login.CSRFToken}, "intent": {"approve"}, "revision": {revision},
+		"offer_revision": {allRevision}, "mask": {mask},
 	}, session)
 	if approved.Code != http.StatusSeeOther || !strings.Contains(approved.Header().Get("Location"), url.QueryEscape(dashboard.PortableApprovalStoredNotice)) {
 		t.Fatalf("approve %d %s", approved.Code, approved.Header().Get("Location"))
