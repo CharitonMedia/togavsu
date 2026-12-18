@@ -37,3 +37,19 @@ func fireBeforeWrite() error {
 	}
 	return box.fn()
 }
+
+// visibleBarrier runs after the import has staged its private projection and
+// before that projection is committed. Production leaves it empty.
+var visibleBarrier atomic.Value
+
+func setVisibleBarrier(fn func() error) {
+	visibleBarrier.Store(faultBox{fn: fn})
+}
+
+func fireVisibleBarrier() error {
+	box, _ := visibleBarrier.Load().(faultBox)
+	if box.fn == nil {
+		return nil
+	}
+	return box.fn()
+}

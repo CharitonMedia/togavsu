@@ -154,6 +154,101 @@ func TestCommitConcurrentReplay(t *testing.T) {
 	}
 }
 
+func TestReadersMissUncommittedImport(t *testing.T) {
+	ctx := context.Background()
+	for _, rollback := range []bool{false, true} {
+		name := "commit"
+		if rollback {
+			name = "rollback"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, richLine(sourceID, secretName, ""))
+			if _, err := w.contacts.CreateContact(ctx, w.admin, practice.ContactInput{Kind: "person", FullName: "Already There"}); err != nil {
+				t.Fatal(err)
+			}
+			sel := w.approve(t, sourceID)
+			release := make(chan struct{})
+			saw := make(chan struct{})
+			setVisibleBarrier(func() error {
+				close(saw)
+				<-release
+				if rollback {
+					return errors.New("rollback import")
+				}
+				return nil
+			})
+			t.Cleanup(func() { setVisibleBarrier(nil) })
+			done := make(chan error, 1)
+			go func() {
+				_, err := w.commit.Commit(context.Background(), w.admin, sel)
+				done <- err
+			}()
+			<-saw
+			if seen, email := importVisible(t, w, secretName); seen || email {
+				t.Fatalf("uncommitted import visible contact=%v email=%v", seen, email)
+			}
+			if !importVisibleName(t, w, "Already There") {
+				t.Fatal("committed contact hidden during import")
+			}
+			close(release)
+			err := <-done
+			if rollback {
+				if err == nil {
+					t.Fatal("rollback import succeeded")
+				}
+				if seen, email := importVisible(t, w, secretName); seen || email {
+					t.Fatalf("rolled-back import stayed visible contact=%v email=%v", seen, email)
+				}
+				if !importVisibleName(t, w, "Already There") {
+					t.Fatal("committed contact missing after rollback")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			setVisibleBarrier(nil)
+			if seen, email := importVisible(t, w, secretName); !seen || !email {
+				t.Fatalf("committed import missing contact=%v email=%v", seen, email)
+			}
+			again, err := w.commit.Commit(ctx, w.admin, sel)
+			if err != nil || !again.Repeated {
+				t.Fatalf("replay %+v %v", again, err)
+			}
+		})
+	}
+}
+
+func importVisible(t *testing.T, w *world, name string) (contact bool, email bool) {
+	t.Helper()
+	rows, err := w.contacts.ListContacts(context.Background(), w.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.FullName != name {
+			continue
+		}
+		contact = true
+		emails, err := w.contacts.ListEmails(context.Background(), w.admin, row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range emails {
+			if item.Email == "synthetic@example.test" {
+				email = true
+			}
+		}
+	}
+	return contact, email
+}
+
+func importVisibleName(t *testing.T, w *world, name string) bool {
+	t.Helper()
+	seen, _ := importVisible(t, w, name)
+	return seen
+}
+
 func TestCommitRollsBack(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t, richLine(sourceID, secretName, secretSSN))

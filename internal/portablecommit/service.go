@@ -205,6 +205,9 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 			return Result{}, err
 		}
 	}
+	if err := fireVisibleBarrier(); err != nil {
+		return Result{}, err
+	}
 	if err := fireCommitFault(); err != nil {
 		return Result{}, err
 	}
