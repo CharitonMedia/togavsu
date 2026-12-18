@@ -12,12 +12,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -446,6 +451,220 @@ func subsetMask(count int) string {
 		raw[i>>3] |= 1 << (i & 7)
 	}
 	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func TestPortableContactApprovalRealAuthSubset(t *testing.T) {
+	const count = 1500
+	ctx := context.Background()
+	ids := newApprovalIdentity(t)
+	login, err := ids.Login(ctx, "ada@example.test", "correct-horse-battery")
+	if err != nil || login.SessionToken == "" || login.CSRFToken == "" || login.User.ID.IsZero() {
+		t.Fatal(login, err)
+	}
+	dir := t.TempDir()
+	repo, err := openPortableStaging(dir, bytes.Repeat([]byte{9}, sha256.Size))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aud, err := audit.New(audit.NewMemory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := &reviewDirectory{users: map[domain.ID]domain.User{
+		login.User.ID: {Meta: domain.Meta{ID: login.User.ID}, Active: true, Roles: roles},
+	}}
+	source, err := openPortableSource(repo, aud, users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := portableapproval.New(repo, users, nil, aud)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Identity: ids}
+	reg, err := settings.New(settings.NewMemory(), nopAuditor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dash, err := dashboard.New(dashboard.Deps{Store: dashboard.NewMemory(), Settings: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := dashboard.NewHandler(dash, nil, func(r *http.Request) (domain.Principal, error) {
+		if r.Method == http.MethodPost && portableContactForm(r.URL.Path) && r.PostForm != nil {
+			t.Fatal("approval auth parsed the form before the handler")
+		}
+		caller, err := app.authenticateRequest(r, false)
+		if err != nil {
+			return domain.Principal{}, err
+		}
+		if portableContactForm(r.URL.Path) && r.PostForm != nil {
+			t.Fatal("authenticateRequest parsed the approval form")
+		}
+		return caller.Principal, nil
+	}, func(*http.Request) string { return login.CSRFToken }, static.FS, shell.FS, dashtpl.FS, admin.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.Portable = &portableReviewAdmin{app: &App{
+		portableStaging: repo, Audit: aud, portableSource: source, portableApproval: approval,
+	}}
+	routes := handler.Routes()
+	session := &http.Cookie{Name: sessionCookie, Value: login.SessionToken}
+
+	staged := authDo(routes, multipartRequest(t, dashboard.PortableReviewPath, login.CSRFToken, approvalBulkArchive(t, count)), session)
+	if staged.Code != http.StatusSeeOther {
+		t.Fatalf("stage %d %s %s", staged.Code, staged.Header().Get("Location"), staged.Body.String())
+	}
+	job := strings.Trim(strings.TrimPrefix(strings.Split(staged.Header().Get("Location"), "?")[0], dashboard.PortableReviewPath), "/")
+	intake := sourceIntakeForm()
+	intake.Set("csrf", login.CSRFToken)
+	for _, step := range []struct {
+		path, notice string
+		form         url.Values
+	}{
+		{sourcePath(job), "Independent evidence saved.", intake},
+		{reviewPath(job), "Evidence review recorded.", url.Values{"csrf": {login.CSRFToken}}},
+		{confirmPath(job), "Source evidence confirmed.", url.Values{"csrf": {login.CSRFToken}}},
+	} {
+		rec := authForm(routes, step.path, step.form, session)
+		if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), url.QueryEscape(step.notice)) {
+			t.Fatalf("%s: %d %s", step.path, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	page := authForm(routes, dashboard.PortableReviewPath+"/"+job, nil, session)
+	if page.Code != http.StatusOK {
+		t.Fatalf("review %d", page.Code)
+	}
+	excluded := approvalBulkID(count)
+	wide := url.Values{}
+	for i := 1; i < count; i++ {
+		wide.Add("source_id", approvalBulkID(i))
+	}
+	if len(wide.Encode()) <= dashboard.PortableApprovalFormBytes {
+		t.Fatal("uuid subset fits in the approval body budget")
+	}
+	mask := subsetMask(count - 1)
+	allRevision := approvalRevision(t, page.Body.String())
+	previewForm := url.Values{"csrf": {login.CSRFToken}, "intent": {"preview"}, "revision": {allRevision}, "mask": {mask}}
+	if len(previewForm.Encode()) > dashboard.PortableApprovalFormBytes {
+		t.Fatalf("compact request is %d bytes", len(previewForm.Encode()))
+	}
+	preview := authForm(routes, approvalPath(job), previewForm, session)
+	if preview.Code != http.StatusOK {
+		t.Fatalf("preview %d %s", preview.Code, preview.Header().Get("Location"))
+	}
+	previewBody := preview.Body.String()
+	revision := approvalRevision(t, previewBody)
+	selected := checkedApprovalIDs(t, previewBody)
+	if len(selected) != count-1 || selectedContains(selected, excluded) {
+		t.Fatalf("previewed selection %d excluded %v", len(selected), selectedContains(selected, excluded))
+	}
+	approved := authForm(routes, approvalPath(job), url.Values{
+		"csrf": {login.CSRFToken}, "intent": {"approve"}, "revision": {revision}, "mask": {mask},
+	}, session)
+	if approved.Code != http.StatusSeeOther || !strings.Contains(approved.Header().Get("Location"), url.QueryEscape(dashboard.PortableApprovalStoredNotice)) {
+		t.Fatalf("approve %d %s", approved.Code, approved.Header().Get("Location"))
+	}
+	stored, ok, err := repo.ContactApproval(ctx, portableimport.Scope{Owner: repo.InstallationID(), Job: job})
+	if err != nil || !ok || stored.Revision != revision || len(stored.Contacts) != len(selected) {
+		t.Fatalf("seal ok=%v contacts %d revision match %v err=%v", ok, len(stored.Contacts), stored.Revision == revision, err)
+	}
+	for i, contact := range stored.Contacts {
+		if contact.SourceID != selected[i] {
+			t.Fatalf("seal %s previewed %s", contact.SourceID, selected[i])
+		}
+	}
+}
+
+func checkedApprovalIDs(t *testing.T, body string) []string {
+	t.Helper()
+	idRe := regexp.MustCompile(`00000000-0000-4000-8000-[0-9]{12}`)
+	var ordered []string
+	seen := map[string]struct{}{}
+	for _, id := range idRe.FindAllString(body, -1) {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ordered = append(ordered, id)
+	}
+	var selected []string
+	for _, match := range regexp.MustCompile(`name="pick" value="([0-9]+)" checked`).FindAllStringSubmatch(body, -1) {
+		n, err := strconv.Atoi(match[1])
+		if err != nil || n < 0 || n >= len(ordered) {
+			t.Fatalf("pick %q of %d", match[1], len(ordered))
+		}
+		selected = append(selected, ordered[n])
+	}
+	return selected
+}
+
+func selectedContains(ids []string, want string) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
+}
+
+func authForm(routes http.Handler, path string, form url.Values, session *http.Cookie) *httptest.ResponseRecorder {
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req := httptest.NewRequest(http.MethodGet, path, body)
+	if form != nil {
+		req = httptest.NewRequest(http.MethodPost, path, body)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	return authDo(routes, req, session)
+}
+
+func authDo(routes http.Handler, req *http.Request, session *http.Cookie) *httptest.ResponseRecorder {
+	req.AddCookie(session)
+	rec := httptest.NewRecorder()
+	routes.ServeHTTP(rec, req)
+	return rec
+}
+
+type approvalResetMail struct{}
+
+func (approvalResetMail) SendPasswordReset(string, string) error { return nil }
+
+func newApprovalIdentity(t *testing.T) *identity.Service {
+	t.Helper()
+	aud, err := audit.New(audit.NewMemory(), func() time.Time { return time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := settings.New(settings.NewMemory(), aud)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := identity.NewMemory()
+	svc, err := identity.New(identity.Deps{
+		Users: mem.Users(), Sessions: mem.Sessions(), Passwords: mem.Passwords(),
+		TOTP: mem.TOTP(), Recovery: mem.Recovery(), Tokens: mem.Tokens(),
+		Audit: aud, Settings: reg, Key: bytes.Repeat([]byte{7}, 32), Now: func() time.Time {
+			return time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC)
+		}, Mail: approvalResetMail{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Setup(context.Background(), identity.SetupInput{
+		FirmName: "Synthetic Firm", TimeZone: "UTC", AdminName: "Ada Admin",
+		AdminEmail: "ada@example.test", Password: "correct-horse-battery", BackupPassphrase: "backup-passphrase",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return svc
 }
 
 func approveAllForm(t *testing.T, body string) string {

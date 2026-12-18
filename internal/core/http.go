@@ -15,6 +15,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
@@ -261,28 +262,35 @@ func (a *App) authenticateRequest(r *http.Request, recheck bool) (identity.Calle
 		in.CSRF = r.Header.Get("X-CSRF-Token")
 		// Receipt forms reach the password-change gate before billing can parse them.
 		// Probe only a small prefix; billing parses the complete body after auth.
-		if in.CSRF == "" && (receiptFormPath(r.URL.Path) || bankImportFormPath(r.URL.Path) || captureFormPath(r.URL.Path) || courtImportFormPath(r.URL.Path)) && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		if in.CSRF == "" && (receiptFormPath(r.URL.Path) || bankImportFormPath(r.URL.Path) || captureFormPath(r.URL.Path) || courtImportFormPath(r.URL.Path) || r.URL.Path == dashboard.PortableReviewPath) && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 			in.CSRF = receiptFormCSRF(r)
 		}
 		if in.CSRF == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
-			// ParseForm keeps its existing size limit. Save exactly the bytes it
-			// consumes so the frame proxy can forward the original encoded body.
-			var body bytes.Buffer
-			original := r.Body
-			if original != nil {
-				r.Body = io.NopCloser(io.TeeReader(original, &body))
+			if portableContactForm(r.URL.Path) {
+				// Do not ParseForm here. The wrapped reader would make the
+				// handler's later ParseForm use the 10 MiB urlencoded ceiling
+				// instead of the approval form's own cap.
+				in.CSRF = urlencodedCSRF(r)
+			} else {
+				// ParseForm keeps its existing size limit. Save exactly the bytes it
+				// consumes so the frame proxy can forward the original encoded body.
+				var body bytes.Buffer
+				original := r.Body
+				if original != nil {
+					r.Body = io.NopCloser(io.TeeReader(original, &body))
+				}
+				err := r.ParseForm()
+				if original != nil {
+					r.Body = struct {
+						io.Reader
+						io.Closer
+					}{bytes.NewReader(body.Bytes()), original}
+				}
+				if err != nil {
+					return identity.Caller{}, domain.Invalid("body", "invalid or oversized form body")
+				}
+				in.CSRF = r.Form.Get("csrf")
 			}
-			err := r.ParseForm()
-			if original != nil {
-				r.Body = struct {
-					io.Reader
-					io.Closer
-				}{bytes.NewReader(body.Bytes()), original}
-			}
-			if err != nil {
-				return identity.Caller{}, domain.Invalid("body", "invalid or oversized form body")
-			}
-			in.CSRF = r.Form.Get("csrf")
 		}
 	}
 	// CORE-32: core-signed public-page credential as Authorization bearer. Limited to
