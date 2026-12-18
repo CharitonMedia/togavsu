@@ -191,7 +191,13 @@ func (r *Repository) Stage(ctx context.Context, scope Scope, archive io.ReaderAt
 		if body.SnapshotDigest != digest {
 			return Preview{}, errJobScope
 		}
-		return body.Preview, nil
+		// The published file can be visible after rename while this directory
+		// sync is still failing. A same-archive retry must sync it before
+		// acknowledging the preview. A different archive stays a conflict.
+		if err := ctx.Err(); err != nil {
+			return Preview{}, err
+		}
+		return acknowledgePublication(r.scopePath(scope), body.Preview)
 	}
 	adopted, ok, err := r.adoptPending(scope, digest)
 	if err != nil {
@@ -244,7 +250,7 @@ func (r *Repository) Stage(ctx context.Context, scope Scope, archive io.ReaderAt
 	if err := r.commitPending(scope); err != nil {
 		return Preview{}, err
 	}
-	return stored, nil
+	return acknowledgePublication(dir, stored)
 }
 
 // Resume returns the published preview for scope. It checks the scope binding,
@@ -528,7 +534,13 @@ func (r *Repository) adoptPending(scope Scope, digest string) (Preview, bool, er
 	if err := r.commitPending(scope); err != nil {
 		return Preview{}, false, err
 	}
-	return body.Preview, true, nil
+	// commitPending synced after rename. Sync again here so this return is
+	// not an acknowledgement unless the scope directory sync still succeeds.
+	preview, err := acknowledgePublication(r.scopePath(scope), body.Preview)
+	if err != nil {
+		return Preview{}, false, err
+	}
+	return preview, true, nil
 }
 
 func (r *Repository) commitPending(scope Scope) error {
@@ -537,9 +549,21 @@ func (r *Repository) commitPending(scope Scope) error {
 		return err
 	}
 	// The sealed preview is already the published record. A stamp failure
-	// leaves retention to the published file's own time.
+	// leaves retention to the published file's own time. The following sync
+	// is what makes the rename durable; its failure keeps Stage from
+	// acknowledging the publication.
 	_ = writeStamp(dir, fileMeta, statePublished, r.clock())
 	return persistDir(dir)
+}
+
+// acknowledgePublication syncs the scope directory and only then returns the
+// preview. Callers use it for a publication that is already visible, including
+// a same-archive retry after a sync failure.
+func acknowledgePublication(dir string, preview Preview) (Preview, error) {
+	if err := persistDir(dir); err != nil {
+		return Preview{}, err
+	}
+	return preview, nil
 }
 
 func previewJob(in parsedArchive, lim limits) (Preview, *stagingJob, error) {

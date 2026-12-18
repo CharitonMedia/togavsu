@@ -676,6 +676,52 @@ func TestDurableDirectorySyncOrderAndFailure(t *testing.T) {
 	}
 }
 
+func TestDurableRetrySyncsVisiblePublication(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	raw := markerArchive(t)
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	persistDir = func(dir string) error {
+		if dir == repo.scopePath(scope) {
+			if _, err := os.Stat(filepath.Join(dir, filePublished)); err == nil {
+				return errors.New("injected directory sync failure")
+			}
+		}
+		return previous(dir)
+	}
+	_, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	if err == nil || strings.Contains(err.Error(), diskMarker) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(publishedPath(repo, scope)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	if err == nil || strings.Contains(err.Error(), diskMarker) {
+		t.Fatalf("retry acknowledged publication while sync failed: %v", err)
+	}
+	other := contactArchive(t, "export-2", `{"id":"c2","display_name":"Grace","kind":"person"}`)
+	_, err = repo.Stage(context.Background(), scope, bytes.NewReader(other), int64(len(other)))
+	if !errors.Is(err, errJobScope) || strings.Contains(err.Error(), "Grace") || strings.Contains(err.Error(), diskMarker) {
+		t.Fatalf("conflict %v", err)
+	}
+	persistDir = previous
+	preview, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenRepository(repo.root, stagingKey(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := reopened.Resume(context.Background(), scope)
+	if err != nil || previewJSON(t, resumed) != previewJSON(t, preview) {
+		t.Fatalf("reopen %v", err)
+	}
+	assertNoPlaintext(t, repo.root, raw)
+}
+
 func TestDurableRepositoryRootParentIsSynced(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "staging-root")
