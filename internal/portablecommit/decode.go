@@ -16,6 +16,7 @@ var supportedProjectionKeys = map[string]struct{}{
 	"date_of_birth": {}, "date_of_death": {}, "entity_type": {}, "formation_state": {},
 	"formation_date": {}, "archived": {}, "source": {}, "created_at": {}, "updated_at": {},
 	"emails": {}, "phones": {}, "addresses": {}, "tags": {}, "ssn_ein": {},
+	"created_by": {}, "created_module_id": {}, "created_workflow_id": {}, "custom_fields": {},
 }
 
 type projection struct {
@@ -43,6 +44,11 @@ type projection struct {
 	Addresses      []addr  `json:"addresses"`
 	Tags           []tag   `json:"tags"`
 	SSN            string  `json:"ssn_ein"`
+
+	CreatedBy         json.RawMessage `json:"created_by"`
+	CreatedModuleID   json.RawMessage `json:"created_module_id"`
+	CreatedWorkflowID json.RawMessage `json:"created_workflow_id"`
+	CustomFields      json.RawMessage `json:"custom_fields"`
 }
 
 type email struct {
@@ -102,6 +108,16 @@ func decodeProjection(sourceID string, raw []byte) (projection, error) {
 		return projection{}, ErrUnsupported
 	}
 	if dec.More() {
+		return projection{}, ErrUnsupported
+	}
+	// The exporter emits empty values for optional fields. Only empty
+	// metadata can be ignored because populated values require mappings.
+	for _, value := range []json.RawMessage{body.CreatedBy, body.CreatedModuleID, body.CreatedWorkflowID} {
+		if value != nil && string(value) != `""` {
+			return projection{}, ErrUnsupported
+		}
+	}
+	if body.CustomFields != nil && string(body.CustomFields) != "[]" {
 		return projection{}, ErrUnsupported
 	}
 	if body.ID != sourceID {

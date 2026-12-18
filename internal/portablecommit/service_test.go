@@ -21,8 +21,12 @@ func TestProjectionRefusesUnsupportedFields(t *testing.T) {
 	if _, err := decodeProjection("c1", ok); err != nil {
 		t.Fatal(err)
 	}
+	emptyMetadata := []byte(`{"id":"c1","kind":"person","full_name":"Ada","created_by":"","created_module_id":"","created_workflow_id":"","custom_fields":[]}`)
+	if _, err := decodeProjection("c1", emptyMetadata); err != nil {
+		t.Fatalf("empty export metadata: %v", err)
+	}
 	for _, raw := range []string{
-		`{"id":"c1","kind":"person","full_name":"Ada","custom_fields":[]}`,
+		`{"id":"c1","kind":"person","full_name":"Ada","custom_fields":[{"definition_id":"field-1","value":"x"}]}`,
 		`{"id":"c1","kind":"person","full_name":"Ada","created_by":"user-1"}`,
 		`{"id":"c1","kind":"person","full_name":"Ada","created_module_id":"mod"}`,
 		`{"id":"c1","kind":"person","full_name":"Ada","created_workflow_id":"wf"}`,

@@ -48,7 +48,9 @@ const (
 
 func TestCommitApprovedContact(t *testing.T) {
 	ctx := context.Background()
-	w := newWorld(t, richLine(sourceID, secretName, secretSSN))
+	line := strings.TrimSuffix(richLine(sourceID, secretName, secretSSN), "}") +
+		`,"created_module_id":"","created_workflow_id":"","custom_fields":[]}`
+	w := newWorld(t, line)
 	existing, err := w.contacts.CreateContact(ctx, w.admin, practice.ContactInput{Kind: "person", FullName: secretName})
 	if err != nil {
 		t.Fatal(err)
