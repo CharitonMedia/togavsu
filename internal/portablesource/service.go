@@ -69,6 +69,18 @@ type Confirmation struct {
 	EvidenceRevision  string
 }
 
+// EvidenceReview attests that an administrator examined independent source
+// material and checked its identity and payload before confirmation.
+type EvidenceReview struct {
+	FirmID        string
+	Reference     string
+	Revision      string
+	Namespace     string
+	SourceSystem  string
+	DatasetID     string
+	PayloadSHA256 string
+}
+
 // Binding is the stored association. CommitAllowed is always false and
 // Authorization stays not_evaluated. SourceSystem and DatasetID come from
 // the evidence record.
@@ -150,28 +162,74 @@ func (s *Service) auditRegistration(ctx context.Context, principal domain.Princi
 	}
 	entityHash := sha256.Sum256([]byte(strings.Join([]string{entity, firm, reference}, "\x00")))
 	entityID := domain.ID(hex.EncodeToString(entityHash[:]))
-	rowHash := sha256.Sum256([]byte(strings.Join([]string{string(entityID), field, previous, value, fingerprint}, "\x00")))
-	id, err := domain.ComposeV7(binary.BigEndian.Uint64(rowHash[:sha256.Size>>2])>>(sha256.Size>>1),
-		binary.BigEndian.Uint16(rowHash[(sha256.Size>>2)-(1<<1):sha256.Size>>2])&0xfff, binary.BigEndian.Uint64(rowHash[sha256.Size>>2:sha256.Size>>1])&((1<<62)-1))
+	id, err := sourceAuditID(string(entityID), field, previous, value, fingerprint)
 	if err != nil {
 		return err
 	}
-	if _, err := s.recorder.Get(ctx, id); err == nil {
-		return nil
-	} else if !errors.Is(err, repository.ErrNotFound) {
-		return fmt.Errorf("portable registration audit failed: %w", err)
-	}
-	_, err = s.recorder.Record(ctx, principal, audit.Change{
+	return s.recordSourceAudit(ctx, principal, audit.Change{
 		ID: id, Entity: entity, EntityID: entityID, Field: field, Old: previous, New: value,
 		Reason: "manual source registration",
 	})
+}
+
+func sourceAuditID(parts ...string) (domain.ID, error) {
+	rowHash := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return domain.ComposeV7(binary.BigEndian.Uint64(rowHash[:sha256.Size>>2])>>(sha256.Size>>1),
+		binary.BigEndian.Uint16(rowHash[(sha256.Size>>2)-(1<<1):sha256.Size>>2])&0xfff, binary.BigEndian.Uint64(rowHash[sha256.Size>>2:sha256.Size>>1])&((1<<62)-1))
+}
+
+func (s *Service) recordSourceAudit(ctx context.Context, principal domain.Principal, change audit.Change) error {
+	if _, err := s.recorder.Get(ctx, change.ID); err == nil {
+		return nil
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return fmt.Errorf("portable source audit failed: %w", err)
+	}
+	_, err := s.recorder.Record(ctx, principal, change)
 	if err != nil {
-		if _, getErr := s.recorder.Get(ctx, id); getErr == nil {
+		if _, getErr := s.recorder.Get(ctx, change.ID); getErr == nil {
 			return nil
 		}
-		return fmt.Errorf("portable registration audit failed: %w", err)
+		return fmt.Errorf("portable source audit failed: %w", err)
 	}
 	return nil
+}
+
+// RecordEvidenceReview records an explicit manual review of the exact sealed
+// revision. Registration and matching archive labels alone confer no review.
+func (s *Service) RecordEvidenceReview(ctx context.Context, principal domain.Principal, review EvidenceReview) error {
+	if err := s.authorize(ctx, principal, review.FirmID); err != nil {
+		return err
+	}
+	evidence, ok, err := s.store.Evidence(ctx, review.FirmID, review.Reference, review.Revision)
+	if err != nil {
+		return lookupErr(err)
+	}
+	if !ok || len(evidence.Payload) == 0 || evidence.FirmID != review.FirmID ||
+		evidence.Reference != review.Reference || evidence.Revision != review.Revision ||
+		evidence.Namespace != review.Namespace || evidence.SourceSystem != review.SourceSystem || evidence.DatasetID != review.DatasetID {
+		return ErrMismatch
+	}
+	digest := sha256.Sum256(evidence.Payload)
+	if review.PayloadSHA256 != hex.EncodeToString(digest[:]) {
+		return ErrMismatch
+	}
+	change, err := evidenceReviewChange(evidence)
+	if err != nil {
+		return err
+	}
+	return s.recordSourceAudit(ctx, principal, change)
+}
+
+func evidenceReviewChange(evidence portableimport.Evidence) (audit.Change, error) {
+	entity := "portable_import_evidence_review"
+	entityHash := sha256.Sum256([]byte(strings.Join([]string{entity, evidence.FirmID, evidence.Reference}, "\x00")))
+	entityID := domain.ID(hex.EncodeToString(entityHash[:]))
+	digest := sha256.Sum256(evidence.Payload)
+	id, err := sourceAuditID(string(entityID), evidence.Revision, evidence.Namespace, evidence.SourceSystem, evidence.DatasetID, hex.EncodeToString(digest[:]))
+	return audit.Change{
+		ID: id, Entity: entity, EntityID: entityID, Field: "independent_source_review", New: evidence.Revision,
+		Reason: "administrator attested to independent source evidence review",
+	}, err
 }
 
 // Confirm binds the published digest for this job. The digest is read from
@@ -211,6 +269,20 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 	}
 	if profile.Namespace != evidence.Namespace || profile.SourceSystem != evidence.SourceSystem || profile.DatasetID != evidence.DatasetID {
 		return Binding{}, ErrMismatch
+	}
+	if len(evidence.Payload) == 0 {
+		return Binding{}, ErrUnavailable
+	}
+	review, err := evidenceReviewChange(evidence)
+	if err != nil {
+		return Binding{}, err
+	}
+	row, err := s.recorder.Get(ctx, review.ID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return Binding{}, fmt.Errorf("portable source review lookup failed: %w", err)
+	}
+	if err != nil || row.ActorID.IsZero() || row.Entity != review.Entity || row.EntityID != review.EntityID || row.Field != review.Field || row.NewValue != review.New {
+		return Binding{}, ErrUnavailable
 	}
 	scope := portableimport.Scope{Owner: req.FirmID, Job: req.JobID}
 	digest, err := s.store.PublishedDigest(ctx, scope)
