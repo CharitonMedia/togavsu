@@ -158,7 +158,7 @@ func (r *Repository) SaveProfile(ctx context.Context, profile Profile) error {
 		if !bytes.Equal(have, raw) {
 			return ErrAssociationConflict
 		}
-		return nil
+		return persistDir(filepath.Dir(path))
 	}
 	// A truncated profile file is not a completed record. Replace it from a
 	// synced temporary file. A readable different profile stays a conflict.
@@ -421,6 +421,9 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 	if err != nil {
 		return Association{}, err
 	}
+	if !currentOK || current != revision {
+		return Association{}, ErrEvidenceNotCurrent
+	}
 	pending, pendingOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBindingPending)
 	if err != nil && !errors.Is(err, ErrCorrupt) {
 		return Association{}, err
@@ -431,16 +434,10 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 		}
 		pendingOK = false
 	}
-	// A pending operation whose revision is no longer current can never be
-	// published. Drop the file and leave its intent audit row unchanged.
-	if pendingOK && currentOK && current != pending.EvidenceRevision {
-		if err := r.discardPending(scope); err != nil {
-			return Association{}, err
-		}
+	// The current pointer only applies to the evidence reference we locked.
+	// Atomically replace its superseded pending operation and keep its intent.
+	if pendingOK && pending.EvidenceReference == reference && pending.EvidenceRevision != revision {
 		pendingOK = false
-	}
-	if !currentOK || current != revision {
-		return Association{}, ErrEvidenceNotCurrent
 	}
 	staged := assoc
 	if pendingOK {

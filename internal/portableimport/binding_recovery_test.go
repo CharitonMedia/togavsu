@@ -214,6 +214,36 @@ func TestTruncatedEvidenceAndProfileRetry(t *testing.T) {
 	}
 }
 
+func TestPendingBindingCannotBeSupersededByAnotherEvidenceReference(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	scope := testScope()
+	first := stagedAssociation(t, repo, scope)
+	interrupted := errors.New("intent interrupted")
+	if _, err := repo.ConfirmBinding(ctx, scope, first.EvidenceReference, first.EvidenceRevision, first,
+		func(string, Association) error { return interrupted }); !errors.Is(err, interrupted) {
+		t.Fatalf("first confirmation: %v", err)
+	}
+
+	other := first
+	other.EvidenceReference, other.EvidenceRevision = "evidence-2", "rev-2"
+	other.OperationID, other.IntentAuditID, other.OutcomeAuditID = "operation-2", "intent-2", "outcome-2"
+	if err := repo.SaveEvidence(ctx, Evidence{
+		FirmID: scope.Owner, Reference: other.EvidenceReference, Revision: other.EvidenceRevision,
+		Namespace: other.Namespace, SourceSystem: other.SourceSystem, DatasetID: other.DatasetID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	record := func(string, Association) error { return nil }
+	if _, err := repo.ConfirmBinding(ctx, scope, other.EvidenceReference, other.EvidenceRevision, other, record); !errors.Is(err, ErrAssociationConflict) {
+		t.Fatalf("confirmation with unrelated evidence: %v", err)
+	}
+	got, err := repo.ConfirmBinding(ctx, scope, first.EvidenceReference, first.EvidenceRevision, first, record)
+	if err != nil || got != first {
+		t.Fatalf("recovered original confirmation %+v: %v", got, err)
+	}
+}
+
 func TestCleanupWaitsForTheEvidenceInstallLock(t *testing.T) {
 	dir := t.TempDir()
 	key := stagingKey(7)
