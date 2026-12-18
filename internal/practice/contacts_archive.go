@@ -1,6 +1,7 @@
 package practice
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -98,6 +99,6 @@ func (h *Handler) contactsArchive(w http.ResponseWriter, r *http.Request, p doma
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="contacts.zip"`)
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.Header().Set("Content-Length", fmt.Sprint(size))
 	_, _ = io.Copy(w, io.NewSectionReader(file, int64(0), size))
 }
