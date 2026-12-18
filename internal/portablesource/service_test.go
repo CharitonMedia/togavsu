@@ -55,6 +55,18 @@ func TestConfirmBindsDigestFromEvidence(t *testing.T) {
 	raw := syntheticArchive(t, "export-1", verifiedSys, verifiedSet)
 	stageJob(t, repo, firmName, jobOne, raw)
 	reviewStagedEvidence(t, svc, admin, firmName, jobOne, evidence(revCurrent))
+	otherEvidence := evidence("rev-9")
+	otherEvidence.Reference = "evidence-2"
+	if err := svc.RegisterEvidence(ctx, admin, otherEvidence); err != nil {
+		t.Fatal(err)
+	}
+	otherConfirm := confirm(jobOne, "rev-9")
+	otherConfirm.EvidenceReference = otherEvidence.Reference
+	_, revisionErr := svc.Confirm(ctx, admin, otherConfirm)
+	_, foreignErr := svc.Confirm(ctx, admin, Confirmation{FirmID: otherFirm, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent})
+	if !errors.Is(revisionErr, ErrUnavailable) || revisionErr.Error() != foreignErr.Error() || strings.Contains(revisionErr.Error(), rawEvidence) {
+		t.Fatalf("revision %v foreign %v", revisionErr, foreignErr)
+	}
 	got, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
 	if err != nil {
 		t.Fatal(err)
