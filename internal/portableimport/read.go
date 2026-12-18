@@ -208,7 +208,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			return parsedArchive{}, err
 		}
 	}
-	if err := settle(parsed.open, parsed.held); err != nil {
+	if err := settle(ctx, parsed.open, parsed.held); err != nil {
 		return parsedArchive{}, err
 	}
 	finishOpen(parsed.open)
@@ -378,13 +378,28 @@ func (p *parsedArchive) addProjection(lim limits, n int) error {
 	return nil
 }
 
-func settle(open, held map[string]*decoded) error {
+type paymentAllocations struct {
+	open map[string][]*decoded
+	held map[string][]*decoded
+}
+
+func settle(ctx context.Context, open, held map[string]*decoded) error {
 	guard := len(open) + len(held) + 1
 	for i := 0; i < guard; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// Dependencies settle before financial checks so a missing parent
 		// always wins over a currency mismatch on the same record.
-		movedDeps := holdSorted(open, held, dependencyReason)
-		movedMoney := holdSorted(open, held, financialReason)
+		movedDeps, err := holdSorted(ctx, open, held, paymentAllocations{}, dependencyReason)
+		if err != nil {
+			return err
+		}
+		allocs := paymentAllocations{open: indexPaymentAllocations(open), held: indexPaymentAllocations(held)}
+		movedMoney, err := holdSorted(ctx, open, held, allocs, financialReason)
+		if err != nil {
+			return err
+		}
 		if !movedDeps && !movedMoney {
 			return nil
 		}
@@ -392,10 +407,24 @@ func settle(open, held map[string]*decoded) error {
 	return errors.New("dependency resolution did not settle")
 }
 
-func holdSorted(open, held map[string]*decoded, reason func(*decoded, map[string]*decoded, map[string]*decoded) string) bool {
+func indexPaymentAllocations(rows map[string]*decoded) map[string][]*decoded {
+	out := map[string][]*decoded{}
+	for _, row := range rows {
+		if row.entity != "payment_allocations" {
+			continue
+		}
+		out[row.paymentID] = append(out[row.paymentID], row)
+	}
+	return out
+}
+
+func holdSorted(ctx context.Context, open, held map[string]*decoded, allocs paymentAllocations, reason func(*decoded, map[string]*decoded, map[string]*decoded, paymentAllocations) string) (bool, error) {
 	moved := false
 	for _, row := range sortedDecoded(open) {
-		code := reason(row, open, held)
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		code := reason(row, open, held, allocs)
 		if code == "" {
 			continue
 		}
@@ -404,10 +433,10 @@ func holdSorted(open, held map[string]*decoded, reason func(*decoded, map[string
 		delete(open, recordKey(row.entity, row.sourceID))
 		moved = true
 	}
-	return moved
+	return moved, nil
 }
 
-func dependencyReason(row *decoded, open, _ map[string]*decoded) string {
+func dependencyReason(row *decoded, open, _ map[string]*decoded, _ paymentAllocations) string {
 	for _, dep := range row.deps {
 		if _, ok := open[recordKey(dep.entity, dep.id)]; !ok {
 			return "missing_dependency"
@@ -431,7 +460,7 @@ func finishOpen(open map[string]*decoded) {
 	}
 }
 
-func financialReason(row *decoded, open, held map[string]*decoded) string {
+func financialReason(row *decoded, open, held map[string]*decoded, allocs paymentAllocations) string {
 	switch row.entity {
 	case "invoice_lines", "payment_allocations":
 		if invoice := open[recordKey("invoices", row.invoiceID)]; invoice != nil && invoice.currency != row.currency {
@@ -442,34 +471,31 @@ func financialReason(row *decoded, open, held map[string]*decoded) string {
 			return "reconciliation_mismatch"
 		}
 	case "payments":
-		code, _ := paymentReason(row, open, held)
+		code, _ := paymentReason(row, open, held, allocs)
 		return code
 	}
 	return ""
 }
 
-func paymentReason(row *decoded, open, held map[string]*decoded) (string, string) {
-	if spansMatters(row, open, held) {
+func paymentReason(row *decoded, open, held map[string]*decoded, allocs paymentAllocations) (string, string) {
+	openAllocs := allocs.open[row.sourceID]
+	heldAllocs := allocs.held[row.sourceID]
+	if spansMatters(row, open, held, openAllocs, heldAllocs) {
 		return "unsupported_posting", "payment allocations span more than one matter"
 	}
-	if allocationCurrencyMismatch(row, open) {
+	if allocationCurrencyMismatch(row, open, openAllocs) {
 		return "reconciliation_mismatch", "allocation currency does not match the invoice"
 	}
 	if row.partial {
 		return "", ""
 	}
-	for _, alloc := range held {
-		if alloc.entity == "payment_allocations" && alloc.paymentID == row.sourceID {
-			return "reconciliation_mismatch", "a payment allocation is not ready"
-		}
+	if len(heldAllocs) != 0 {
+		return "reconciliation_mismatch", "a payment allocation is not ready"
 	}
 	total := new(big.Int)
 	currency := ""
 	var count int
-	for _, alloc := range open {
-		if alloc.entity != "payment_allocations" || alloc.paymentID != row.sourceID {
-			continue
-		}
+	for _, alloc := range openAllocs {
 		if currency == "" {
 			currency = alloc.currency
 		} else if currency != alloc.currency {
@@ -494,11 +520,8 @@ func paymentReason(row *decoded, open, held map[string]*decoded) (string, string
 	return "", ""
 }
 
-func allocationCurrencyMismatch(payment *decoded, open map[string]*decoded) bool {
-	for _, alloc := range open {
-		if alloc.entity != "payment_allocations" || alloc.paymentID != payment.sourceID {
-			continue
-		}
+func allocationCurrencyMismatch(payment *decoded, open map[string]*decoded, allocs []*decoded) bool {
+	for _, alloc := range allocs {
 		invoice := open[recordKey("invoices", alloc.invoiceID)]
 		if invoice == nil || invoice.currency == alloc.currency && (payment.currency == "" || payment.currency == invoice.currency) {
 			continue
@@ -508,12 +531,9 @@ func allocationCurrencyMismatch(payment *decoded, open map[string]*decoded) bool
 	return false
 }
 
-func spansMatters(row *decoded, open, held map[string]*decoded) bool {
-	for _, rows := range []map[string]*decoded{open, held} {
-		for _, alloc := range rows {
-			if alloc.entity != "payment_allocations" || alloc.paymentID != row.sourceID {
-				continue
-			}
+func spansMatters(row *decoded, open, held map[string]*decoded, groups ...[]*decoded) bool {
+	for _, allocs := range groups {
+		for _, alloc := range allocs {
 			invoice := open[recordKey("invoices", alloc.invoiceID)]
 			if invoice == nil {
 				invoice = held[recordKey("invoices", alloc.invoiceID)]

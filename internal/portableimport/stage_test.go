@@ -607,7 +607,7 @@ func TestStageHoldReasonIsStable(t *testing.T) {
 			open[recordKey(row.entity, row.sourceID)] = row
 		}
 		held := map[string]*decoded{}
-		if err := settle(open, held); err != nil {
+		if err := settle(context.Background(), open, held); err != nil {
 			t.Fatal(err)
 		}
 		for _, entity := range order {
@@ -619,6 +619,44 @@ func TestStageHoldReasonIsStable(t *testing.T) {
 		if len(open) != 0 {
 			t.Fatalf("order %v left %d records open", order, len(open))
 		}
+	}
+}
+
+func TestStagePaymentsUseOnlyTheirAllocations(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":  jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"invoices": jsonl(
+			`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"USD"}`,
+			`{"id":"invoice-2","matter":{"entity":"matters","id":"matter-1"},"number":"1002","issued_on":"2024-03-01","currency":"USD"}`,
+		),
+		"payments": jsonl(
+			`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"1000","currency":"USD"}}`,
+			`{"id":"payment-2","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"2000","currency":"USD"}}`,
+		),
+		"payment_allocations": jsonl(
+			`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"1000","currency":"USD"}}`,
+			`{"id":"alloc-2","payment":{"entity":"payments","id":"payment-2"},"invoice":{"entity":"invoices","id":"invoice-2"},"amount":{"minor_units":"2000","currency":"USD"}}`,
+		),
+	}}))
+	if preview.ReviewBlocked {
+		t.Fatalf("findings %#v", preview.Findings)
+	}
+	for _, id := range []string{"payment-1", "payment-2"} {
+		payment := findRecord(t, preview, "payments", id)
+		if payment.Disposition != "inserted" || payment.Reconciliation != "matched" {
+			t.Fatalf("%s %+v", id, payment)
+		}
+	}
+}
+
+func TestSettleHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	open := map[string]*decoded{recordKey("notes", "note-1"): transitiveRow("notes")}
+	held := map[string]*decoded{}
+	if err := settle(ctx, open, held); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v", err)
 	}
 }
 
