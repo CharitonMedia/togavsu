@@ -574,6 +574,45 @@ func TestCleanupReclaimsAbandonedPartialFiles(t *testing.T) {
 	}
 }
 
+func TestEvidenceAcknowledgmentRecoversFromInterruptedTemporaryWrite(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	evidence := Evidence{
+		FirmID: testScope().Owner, Reference: "evidence", Revision: "rev-1",
+		Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "verified-dataset",
+	}
+	path := ackPath(repo.evidenceDir(evidence.FirmID, evidence.Reference), evidence.Revision)
+	stopped := errors.New("acknowledgment write interrupted")
+	previous := durableWrite
+	t.Cleanup(func() { durableWrite = previous })
+	durableWrite = func(name string, data []byte) error {
+		if name == path || name == path+stampPartialExt {
+			if err := previous(name, []byte("partial acknowledgment")); err != nil {
+				return err
+			}
+			return stopped
+		}
+		return previous(name, data)
+	}
+	if err := repo.SaveEvidence(ctx, evidence); !errors.Is(err, stopped) {
+		t.Fatalf("registration returned %v, want interrupted write", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("interrupted write left a final acknowledgment: %v", err)
+	}
+	durableWrite = previous
+	reopened, err := OpenRepository(repo.root, stagingKey(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.SaveEvidence(ctx, evidence); err != nil {
+		t.Fatalf("registration could not resume: %v", err)
+	}
+	if current, ok, err := reopened.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference); err != nil || !ok || current != evidence.Revision {
+		t.Fatalf("current %q found %v: %v", current, ok, err)
+	}
+}
+
 func TestAcknowledgedRevisionStaysImmutableAfterSupersession(t *testing.T) {
 	ctx := context.Background()
 	repo := newStagingRepo(t)

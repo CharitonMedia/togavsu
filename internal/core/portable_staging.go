@@ -1,7 +1,7 @@
 package core
 
 import (
-	"errors"
+	"crypto/sha256"
 	"os"
 	"path/filepath"
 
@@ -15,18 +15,52 @@ import (
 const portableImportDir = "portable-import"
 
 func openPortableStaging(dataDir string, key []byte) (*portableimport.Repository, error) {
-	if dataDir == "" {
-		dataDir = DataDir
+	if len(key) != sha256.Size {
+		return nil, portableimport.ErrKeyUnavailable
 	}
-	root := filepath.Join(dataDir, portableImportDir)
-	repo, err := portableimport.OpenRepository(root, key)
-	if !errors.Is(err, os.ErrNotExist) {
-		return repo, err
+	if dataDir == "" || filepath.Clean(dataDir) == DataDir {
+		// The standard data volume is provisioned by the installation.
+		return portableimport.OpenRepository(filepath.Join(DataDir, portableImportDir), key)
 	}
-	if err := os.MkdirAll(dataDir, os.ModePerm&0o700); err != nil {
+	if err := provisionPortableDataPath(dataDir, syncPortableDirectory); err != nil {
 		return nil, err
 	}
-	return portableimport.OpenRepository(root, key)
+	return portableimport.OpenRepository(filepath.Join(dataDir, portableImportDir), key)
+}
+
+func provisionPortableDataPath(dataDir string, syncDirectory func(string) error) error {
+	if err := os.MkdirAll(dataDir, os.ModePerm&0o700); err != nil {
+		return err
+	}
+	dir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return err
+	}
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	// A prior attempt may have created an ancestor and failed to sync its
+	// parent. Sync existing entries on retries as well as on the first open.
+	for {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		if err := syncDirectory(parent); err != nil {
+			return err
+		}
+		dir = parent
+	}
+}
+
+func syncPortableDirectory(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 // PortableStaging returns the encrypted preview repository opened with the

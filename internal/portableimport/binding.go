@@ -743,7 +743,7 @@ func (r *Repository) acknowledge(evidence Evidence, raw []byte) error {
 		return err
 	}
 	path := ackPath(dir, evidence.Revision)
-	if err := writeNewFile(path, sealed); err != nil {
+	if err := installSealed(dir, r.root, filepath.Base(path), sealed, os.Link); err != nil {
 		if !errors.Is(err, os.ErrExist) {
 			return err
 		}
@@ -756,7 +756,7 @@ func (r *Repository) acknowledge(evidence Evidence, raw []byte) error {
 		}
 		return persistDir(dir)
 	}
-	return persistDir(dir)
+	return nil
 }
 
 func (r *Repository) ensureRevision(evidence Evidence, raw []byte) error {
@@ -1024,6 +1024,10 @@ func (r *Repository) prepareBindingDirectory(dir string) error {
 // the caller before this runs. Temporary files end in .partial and Cleanup
 // removes those older than the caller's cutoff.
 func replaceSealed(dir, bound, name string, sealed []byte) error {
+	return installSealed(dir, bound, name, sealed, os.Rename)
+}
+
+func installSealed(dir, bound, name string, sealed []byte, publish func(string, string) error) error {
 	if err := mkdirDurable(dir, bound); err != nil {
 		return err
 	}
@@ -1038,8 +1042,11 @@ func replaceSealed(dir, bound, name string, sealed []byte) error {
 	if err := beforeSealRename(path); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := publish(tmp, path); err != nil {
 		_ = os.Remove(tmp)
+		return err
+	}
+	if err := removeIfExists(tmp); err != nil {
 		return err
 	}
 	return persistDir(dir)
