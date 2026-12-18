@@ -10,6 +10,21 @@ import (
 	"testing"
 )
 
+func TestStreamAcceptsIDMatchesCoreCeiling(t *testing.T) {
+	if !StreamAcceptsID(0, maxStreamIDBytes-1, 1) {
+		t.Fatal("last accepted ID byte was rejected")
+	}
+	if StreamAcceptsID(0, maxStreamIDBytes, 1) {
+		t.Fatal("ID past the byte ceiling was accepted")
+	}
+	if !StreamAcceptsID(maxStreamIDs-1, 0, 1) {
+		t.Fatal("last accepted ID count was rejected")
+	}
+	if StreamAcceptsID(maxStreamIDs, 0, 1) {
+		t.Fatal("ID past the count ceiling was accepted")
+	}
+}
+
 func TestVerifyCoreRecordStreams(t *testing.T) {
 	const manifest = `{"format":"togavsu-portable-data","format_version":1,"export_id":"synthetic","application_version":"dev","created_at":"2026-12-16T15:30:00Z","completeness":"partial"}`
 	const valid = `{"id":"item-1","minor_units":"9007199254740993"}`
