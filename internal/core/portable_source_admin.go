@@ -394,7 +394,7 @@ func (a *portableReviewAdmin) evidenceText(ctx context.Context, install string, 
 }
 
 func displayableEvidence(payload []byte) bool {
-	return len(payload) > 0 && utf8.Valid(payload) && bytes.IndexByte(payload, 0) < 0
+	return len(payload) != 0 && utf8.Valid(payload) && !bytes.ContainsRune(payload, '\x00')
 }
 
 func (a *portableReviewAdmin) evidenceTextFor(ctx context.Context, install, reference, revision string) string {
