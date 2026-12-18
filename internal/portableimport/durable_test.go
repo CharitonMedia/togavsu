@@ -760,7 +760,8 @@ func TestDurableRepositoryRootParentIsSynced(t *testing.T) {
 }
 
 func TestOpenRequiresExistingRepositoryParent(t *testing.T) {
-	parent := filepath.Join(t.TempDir(), "missing-parent")
+	existing := t.TempDir()
+	parent := filepath.Join(existing, "missing-parent")
 	root := filepath.Join(parent, "staging")
 	for attempt := 1; attempt <= 2; attempt++ {
 		if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, os.ErrNotExist) {
@@ -773,6 +774,24 @@ func TestOpenRequiresExistingRepositoryParent(t *testing.T) {
 	if err := os.Mkdir(parent, fsModeDir); err != nil {
 		t.Fatal(err)
 	}
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	syncFailure := errors.New("parent sync failed")
+	persistDir = func(dir string) error {
+		if dir == parent {
+			return syncFailure
+		}
+		return previous(dir)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, syncFailure) {
+			t.Fatalf("attempt %d returned %v, want the parent sync to keep failing", attempt, err)
+		}
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatalf("repository directory was not visible after the failed parent sync: %v", err)
+	}
+	persistDir = previous
 	if _, err := OpenRepository(root, stagingKey(7)); err != nil {
 		t.Fatalf("opening under a caller-provided parent: %v", err)
 	}
