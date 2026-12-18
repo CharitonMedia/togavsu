@@ -69,11 +69,9 @@ func (g installGate) Allows(ctx context.Context, principal domain.Principal, fir
 	return nil
 }
 
-// AllowsJob authorizes one administrator to resume an existing job in this
-// installation. A different firm or an empty job is not a takeover.
-func (g installGate) AllowsJob(ctx context.Context, principal domain.Principal, firmID, jobID string) error {
-	if jobID == "" || len(jobID) > 1<<8 || strings.TrimSpace(jobID) != jobID || strings.Contains(jobID, "\x00") {
-		return ErrUnavailable
-	}
-	return g.Allows(ctx, principal, firmID)
+// AllowsTakeover reports whether this actor may finish one pending operation.
+// No job-scoped grant is wired into core, so another administrator is refused
+// even when the job id is present and the actor is an administrator.
+func (g installGate) AllowsTakeover(context.Context, domain.Principal, string, string, string, string) error {
+	return ErrUnavailable
 }

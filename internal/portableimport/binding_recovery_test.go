@@ -194,10 +194,6 @@ func TestTruncatedUnpublishedEvidenceRecoversAndCorruptProfileFailsClosed(t *tes
 		t.Fatalf("interrupted installation returned %v", err)
 	}
 	beforeEvidenceCurrent = previous
-	revision := filepath.Join(repo.evidenceDir(evidence.FirmID, evidence.Reference), idHash(evidence.Revision))
-	if err := os.WriteFile(revision, []byte("torn-evidence-revision"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	reopened, err := OpenRepository(repo.root, stagingKey(7))
 	if err != nil {
 		t.Fatal(err)
@@ -209,15 +205,37 @@ func TestTruncatedUnpublishedEvidenceRecoversAndCorruptProfileFailsClosed(t *tes
 	if err != nil || !ok || current != evidence.Revision {
 		t.Fatalf("current %s ok %v err %v", current, ok, err)
 	}
-	raw, err := os.ReadFile(revision)
-	if err != nil || bytes.Contains(raw, []byte("torn-evidence-revision")) {
-		t.Fatal("truncated evidence revision remained")
+	revision := filepath.Join(repo.evidenceDir(evidence.FirmID, evidence.Reference), idHash(evidence.Revision))
+	brokenRevision := []byte("torn-evidence-revision")
+	if err := os.WriteFile(revision, brokenRevision, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.SaveEvidence(context.Background(), evidence); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("damaged revision returned %v", err)
+	}
+	if gotRevision, err := os.ReadFile(revision); err != nil || !bytes.Equal(gotRevision, brokenRevision) {
+		t.Fatal("damaged evidence revision was replaced", err)
 	}
 	profile := Profile{FirmID: scope.Owner, ID: "profile-1", Namespace: "synthetic.namespace"}
+	profilePath := repo.profilePath(profile.FirmID, profile.ID)
+	previousRename := beforeSealRename
+	t.Cleanup(func() { beforeSealRename = previousRename })
+	beforeSealRename = func(path string) error {
+		if path == profilePath {
+			return errors.New("profile rename stopped")
+		}
+		return nil
+	}
+	if err := repo.SaveProfile(context.Background(), profile); err == nil || !strings.Contains(err.Error(), "profile rename stopped") {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(profilePath); !os.IsNotExist(err) {
+		t.Fatal("interrupted profile install left a final file", err)
+	}
+	beforeSealRename = previousRename
 	if err := repo.SaveProfile(context.Background(), profile); err != nil {
 		t.Fatal(err)
 	}
-	profilePath := repo.profilePath(profile.FirmID, profile.ID)
 	if err := os.WriteFile(profilePath, []byte("torn-profile"), 0o600); err != nil {
 		t.Fatal(err)
 	}

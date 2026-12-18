@@ -323,7 +323,10 @@ func TestPublicationFailureRecoversAcrossRestart(t *testing.T) {
 	if _, err := again.Confirm(ctx, recoveryAdmin, confirm(jobOne, revCurrent)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("ordinary confirmation took over a pending job: %v", err)
 	}
-	got, err := again.TakeOverConfirmation(ctx, recoveryAdmin, confirm(jobOne, revCurrent))
+	if _, err := again.TakeOverConfirmation(ctx, recoveryAdmin, confirm(jobOne, revCurrent)); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("another administrator was approved without a job grant: %v", err)
+	}
+	got, err := again.Confirm(ctx, admin, confirm(jobOne, revCurrent))
 	if err != nil || got.CommitAllowed || got.EvidenceRevision != revCurrent || got.AdministratorID != string(admin.UserID) {
 		t.Fatalf("recovered %+v err %v", got, err)
 	}
@@ -335,8 +338,8 @@ func TestPublicationFailureRecoversAcrossRestart(t *testing.T) {
 		if row.ID == intentID && row.NewValue != intentValue {
 			t.Fatalf("intent row changed: %s", row.NewValue)
 		}
-		if row.Field == auditFieldPublished && row.ActorID != recoveryAdmin.UserID {
-			t.Fatalf("outcome attributed to %s, want %s", row.ActorID, recoveryAdmin.UserID)
+		if row.Field == auditFieldPublished && row.ActorID != admin.UserID {
+			t.Fatalf("outcome attributed to %s, want %s", row.ActorID, admin.UserID)
 		}
 	}
 	if _, err := again.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err != nil {
@@ -437,11 +440,29 @@ func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 	if err != nil || reopened.InstallationID() != installID {
 		t.Fatalf("reopen id %q err %v", reopened.InstallationID(), err)
 	}
-	again, err := New(reopened, gate, rec.svc)
+	ordinary, err := New(reopened, gate, rec.svc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := again.TakeOverConfirmation(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent})
+	if _, err := ordinary.TakeOverConfirmation(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("ordinary administrator took over the job: %v", err)
+	}
+	operationID := ""
+	for _, part := range strings.Fields(intentValue) {
+		if strings.HasPrefix(part, "operation=") {
+			operationID = strings.TrimPrefix(part, "operation=")
+		}
+	}
+	if operationID == "" {
+		t.Fatal("intent did not name the pending operation")
+	}
+	granted, err := New(reopened, operationGrant{
+		install: installID, owner: installID, job: jobOne, operation: operationID, actor: replacement.UserID, users: users,
+	}, rec.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := granted.TakeOverConfirmation(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent})
 	if err != nil || got.CommitAllowed || got.AdministratorID != string(initiator.UserID) || got.FirmID != installID {
 		t.Fatalf("recovered %+v err %v", got, err)
 	}
@@ -458,7 +479,7 @@ func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 			t.Fatalf("recovery actor %s", row.ActorID)
 		}
 	}
-	if _, err := again.Confirm(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrConflict) {
+	if _, err := granted.Confirm(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("published binding changed: %v", err)
 	}
 	if !bytes.Equal(published, readNamed(t, dir, fileBindingName)) {
@@ -494,16 +515,13 @@ func TestInstallGateMatchesFirmBeforeUserLookup(t *testing.T) {
 	if err := gate.Allows(ctx, admin, installID); err != nil || spy.calls != 1 {
 		t.Fatalf("err %v calls %d", err, spy.calls)
 	}
-	jobs, ok := gate.(interface {
-		AllowsJob(context.Context, domain.Principal, string, string) error
+	takeover, ok := gate.(interface {
+		AllowsTakeover(context.Context, domain.Principal, string, string, string, string) error
 	})
 	if !ok {
-		t.Fatal("installation gate does not authorize a job takeover")
+		t.Fatal("installation gate does not expose takeover")
 	}
-	if err := jobs.AllowsJob(ctx, admin, installID, jobOne); err != nil {
-		t.Fatal(err)
-	}
-	if err := jobs.AllowsJob(ctx, admin, otherFirm, jobOne); !errors.Is(err, ErrUnavailable) {
+	if err := takeover.AllowsTakeover(ctx, admin, installID, installID, jobOne, "operation"); !errors.Is(err, ErrUnavailable) {
 		t.Fatal(err)
 	}
 	spy.user.Active = false
@@ -995,11 +1013,36 @@ func (g *allowFirm) Allows(_ context.Context, _ domain.Principal, firmID string)
 	return nil
 }
 
-func (g *allowFirm) AllowsJob(_ context.Context, _ domain.Principal, firmID, jobID string) error {
-	if firmID != g.firm || jobID == "" || strings.Contains(jobID, "\x00") {
+type operationGrant struct {
+	install, owner, job, operation string
+	actor                          domain.ID
+	users                          *userMap
+}
+
+func (g operationGrant) Allows(ctx context.Context, principal domain.Principal, firmID string) error {
+	if firmID != g.install {
+		return ErrUnavailable
+	}
+	user, err := g.users.Get(ctx, principal.UserID)
+	if err != nil || !user.Active || user.ID != principal.UserID {
+		return ErrUnavailable
+	}
+	roles, err := domain.ParseRoles(user.Roles)
+	if err != nil {
+		return ErrUnavailable
+	}
+	stored := domain.Principal{UserID: user.ID, Roles: roles}
+	if !stored.HasRole(domain.RoleAdmin) {
 		return ErrUnavailable
 	}
 	return nil
+}
+
+func (g operationGrant) AllowsTakeover(ctx context.Context, principal domain.Principal, installID, owner, jobID, operationID string) error {
+	if principal.UserID != g.actor || installID != g.install || owner != g.owner || jobID != g.job || operationID != g.operation {
+		return ErrUnavailable
+	}
+	return g.Allows(ctx, principal, installID)
 }
 
 type touchStore struct{ n int }

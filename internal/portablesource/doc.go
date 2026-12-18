@@ -21,8 +21,9 @@
 // identity is the installation id stored in the staging repository. It is
 // not the editable firm name. This branch has not been released, and earlier
 // commits on it addressed associations by that name. There is no on-disk
-// migration from those names. A different administrator resumes a pending
-// operation only after an explicit same-job authorization. The original
-// intent row stays as written, and the published row names the administrator
-// who finishes it.
+// migration from those names. Another administrator can finish a pending
+// operation only when a grant names that actor, installation, owner, job,
+// and operation. Core has no such grant, so takeover is refused. The
+// initiating administrator can retry. The original intent row stays as
+// written.
 package portablesource

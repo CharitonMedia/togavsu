@@ -215,16 +215,19 @@ func (s *Service) Recall(ctx context.Context, principal domain.Principal, firmID
 }
 
 func (s *Service) authorizeTakeover(ctx context.Context, principal domain.Principal, req Confirmation, pending portableimport.Association) error {
-	if pending.FirmID != req.FirmID || pending.JobID != req.JobID || pending.EvidenceReference != req.EvidenceReference || pending.EvidenceRevision != req.EvidenceRevision {
+	if pending.FirmID != req.FirmID || pending.JobID != req.JobID || pending.EvidenceReference != req.EvidenceReference || pending.EvidenceRevision != req.EvidenceRevision || pending.OperationID == "" || pending.AdministratorID == "" || pending.AdministratorID == string(principal.UserID) {
 		return ErrUnavailable
 	}
 	gate, ok := s.gate.(interface {
-		AllowsJob(context.Context, domain.Principal, string, string) error
+		AllowsTakeover(context.Context, domain.Principal, string, string, string, string) error
 	})
 	if !ok {
 		return ErrUnavailable
 	}
-	if err := gate.AllowsJob(ctx, principal, pending.FirmID, pending.JobID); err != nil {
+	if err := gate.AllowsTakeover(ctx, principal, pending.FirmID, pending.FirmID, pending.JobID, pending.OperationID); err != nil {
+		return ErrUnavailable
+	}
+	if err := s.authorize(ctx, principal, pending.FirmID); err != nil {
 		return ErrUnavailable
 	}
 	return nil

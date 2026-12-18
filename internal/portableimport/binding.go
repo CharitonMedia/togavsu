@@ -598,7 +598,7 @@ func (r *Repository) ensureRevision(evidence Evidence, raw []byte) error {
 	dir := r.evidenceDir(evidence.FirmID, evidence.Reference)
 	path := filepath.Join(dir, idHash(evidence.Revision))
 	have, ok, err := readSealed(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision), path)
-	if err != nil && !errors.Is(err, ErrCorrupt) {
+	if err != nil {
 		return err
 	}
 	if ok {
@@ -611,9 +611,8 @@ func (r *Repository) ensureRevision(evidence Evidence, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	// Missing and truncated revision files are installed by rename. A readable
-	// revision with different bytes remains a conflict. A later retry syncs the
-	// directory again before treating a readable file as installed.
+	// A missing revision is installed by rename. A file that does not open is
+	// left in place. A readable revision with different bytes remains a conflict.
 	return replaceSealed(dir, r.root, idHash(evidence.Revision), sealed)
 }
 
