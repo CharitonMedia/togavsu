@@ -1134,15 +1134,15 @@ func lockFile(path string) (func(), error) {
 
 // ProvisionDirectory creates path beneath the deepest existing directory and
 // syncs that anchor and every directory down through path. The anchor is
-// recorded before any child is created. A later call uses that record, so a
-// visible child is not treated as proof that its parent entry was synced.
-// The walk does not continue above the anchor.
+// recorded before any child is created. A later call, including one reached
+// through a symlink or a directory beneath the recorded path, uses that
+// record. A visible child is not treated as proof that its parent entry was
+// synced. The walk does not continue above the anchor.
 func ProvisionDirectory(path string) error {
-	path, err := filepath.Abs(path)
+	path, err := canonicalProvisionPath(path)
 	if err != nil {
 		return err
 	}
-	path = filepath.Clean(path)
 	anchor, err := findProvisionAnchor(path)
 	if err != nil {
 		return err
@@ -1155,6 +1155,34 @@ func ProvisionDirectory(path string) error {
 	return mkdirDurable(path, anchor)
 }
 
+func canonicalProvisionPath(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	path = filepath.Clean(path)
+	existing, err := deepestExisting(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		return "", err
+	}
+	resolved = filepath.Clean(resolved)
+	if existing == path {
+		return resolved, nil
+	}
+	rel, err := filepath.Rel(existing, path)
+	if err != nil {
+		return "", err
+	}
+	if !withinOwned(existing, path) {
+		return "", errors.New("portable import provision path escaped its anchor")
+	}
+	return filepath.Clean(filepath.Join(resolved, rel)), nil
+}
+
 func findProvisionAnchor(path string) (string, error) {
 	existing, err := deepestExisting(path)
 	if err != nil {
@@ -1162,12 +1190,14 @@ func findProvisionAnchor(path string) (string, error) {
 	}
 	cur := existing
 	for {
-		claimed, err := provisionClaims(cur, path)
+		claims, err := provisionRecord(cur)
 		if err != nil {
 			return "", err
 		}
-		if claimed {
-			return cur, nil
+		for _, claim := range claims {
+			if withinOwned(claim, path) || withinOwned(path, claim) {
+				return cur, nil
+			}
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -1198,30 +1228,35 @@ func deepestExisting(path string) (string, error) {
 	}
 }
 
-func provisionClaims(dir, path string) (bool, error) {
+func provisionRecord(dir string) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, fileProvisionList))
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if len(raw) == 0 {
-		return false, errors.New("portable import provision anchor is invalid")
+		return nil, errors.New("portable import provision anchor is invalid")
 	}
-	found := false
+	var claims []string
 	for _, line := range strings.Split(string(raw), "\n") {
 		if line == "" {
 			continue
 		}
-		if !filepath.IsAbs(line) || line != filepath.Clean(line) || strings.Contains(line, "\n") {
-			return false, errors.New("portable import provision anchor is invalid")
+		if !filepath.IsAbs(line) || line != filepath.Clean(line) {
+			return nil, errors.New("portable import provision anchor is invalid")
 		}
-		if line == path {
-			found = true
+		resolved, err := canonicalProvisionPath(line)
+		if err != nil {
+			return nil, err
 		}
+		claims = append(claims, resolved)
 	}
-	return found, nil
+	if len(claims) == 0 {
+		return nil, errors.New("portable import provision anchor is invalid")
+	}
+	return claims, nil
 }
 
 func recordProvisioned(anchor, path string) error {
@@ -1233,12 +1268,14 @@ func recordProvisioned(anchor, path string) error {
 		return err
 	}
 	defer unlock()
-	claimed, err := provisionClaims(anchor, path)
+	claims, err := provisionRecord(anchor)
 	if err != nil {
 		return err
 	}
-	if claimed {
-		return persistDir(anchor)
+	for _, claim := range claims {
+		if claim == path {
+			return persistDir(anchor)
+		}
 	}
 	marker := filepath.Join(anchor, fileProvisionList)
 	raw, err := os.ReadFile(marker)

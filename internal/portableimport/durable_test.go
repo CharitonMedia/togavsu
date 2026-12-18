@@ -828,7 +828,7 @@ func TestInstallationIDSurvivesReopenAndIsolatesDirectories(t *testing.T) {
 }
 
 func TestProvisionDirectoryRetriesNestedAncestors(t *testing.T) {
-	existing, err := filepath.Abs(t.TempDir())
+	existing, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -881,6 +881,62 @@ func TestProvisionDirectoryRetriesNestedAncestors(t *testing.T) {
 	above := filepath.Dir(existing)
 	if synced[above] {
 		t.Fatalf("synced the anchor parent %s", above)
+	}
+}
+
+func TestProvisionDirectoryKeepsAnchorAcrossAliasAndChild(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(base, "new-install")
+	data := filepath.Join(nested, "data")
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	stopped := errors.New("ancestor sync stopped")
+	persistDir = func(dir string) error {
+		if dir == base {
+			if _, statErr := os.Stat(nested); statErr == nil {
+				return stopped
+			}
+		}
+		return previous(dir)
+	}
+	if err := ProvisionDirectory(data); !errors.Is(err, stopped) {
+		t.Fatalf("first provision returned %v", err)
+	}
+	alias := filepath.Join(t.TempDir(), "base-alias")
+	if err := os.Symlink(base, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := ProvisionDirectory(filepath.Join(alias, "new-install", "data")); !errors.Is(err, stopped) {
+		t.Fatalf("symlink retry returned %v", err)
+	}
+	if err := ProvisionDirectory(filepath.Join(data, "child")); !errors.Is(err, stopped) {
+		t.Fatalf("child retry returned %v", err)
+	}
+	other := filepath.Join(t.TempDir(), "elsewhere")
+	if err := ProvisionDirectory(other); err != nil {
+		t.Fatalf("unrelated directory returned %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, fileProvisionList)); err != nil {
+		t.Fatal(err)
+	}
+	synced := map[string]bool{}
+	persistDir = func(dir string) error {
+		synced[dir] = true
+		return previous(dir)
+	}
+	if err := ProvisionDirectory(filepath.Join(alias, "new-install", "data", "child")); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{base, nested, data, filepath.Join(data, "child")} {
+		if !synced[dir] {
+			t.Fatalf("synced %#v, missing %s", synced, dir)
+		}
+	}
+	if synced[filepath.Dir(base)] || synced[filepath.Dir(alias)] {
+		t.Fatalf("synced outside the recorded anchor: %#v", synced)
 	}
 }
 
