@@ -10,8 +10,15 @@
 // row names the digest, firm, profile, evidence reference, and administrator,
 // and it does not contain the evidence payload.
 //
-// CommitAllowed stays false. This package does not write domain rows and it
-// has no HTTP route. The destination firm is the settings value firm.name.
+// Confirmation holds the evidence-reference lock and the staging scope lock,
+// in that order after the repository root lock, while it rechecks the current
+// revision and publishes the association. Registration uses that same evidence
+// lock. An intent audit row is written before publication and a separate
+// published row is written after it. Neither row is deleted or rewritten. A
+// restart finishes a pending publication or appends the missing published row
+// before the association is returned. CommitAllowed stays false. This package
+// does not write domain rows and it has no HTTP route. The destination firm
+// is the settings value firm.name.
 // The install has no firm UUID, so a renamed firm fails closed against an
 // association stored under the previous name.
 package portablesource

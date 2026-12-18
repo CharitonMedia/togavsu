@@ -13,12 +13,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -81,7 +83,7 @@ func TestConfirmBindsDigestFromEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].Field != auditField || strings.Contains(rows[0].NewValue, rawEvidence) || strings.Contains(rows[0].NewValue, claimedSys) || !strings.Contains(rows[0].NewValue, verifiedSys) || !strings.Contains(rows[0].NewValue, wantDigest) {
+	if len(rows) != 2 || !auditPair(rows, wantDigest) {
 		t.Fatalf("audit %+v", rows)
 	}
 	if plaintext(t, dir, rawEvidence) || plaintext(t, dir, verifiedSys) || plaintext(t, dir, claimedSys) {
@@ -197,8 +199,8 @@ func TestReplayAndReopenKeepTheAssociation(t *testing.T) {
 		t.Fatalf("replay %+v want %+v", second, first)
 	}
 	rows, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("rows %d err %v", len(rows), err)
+	if err != nil || len(rows) != 2 || !auditPair(rows, first.ArchiveDigest) {
+		t.Fatalf("rows %+v err %v", rows, err)
 	}
 	reopened, err := portableimport.OpenRepository(dir, key)
 	if err != nil {
@@ -278,41 +280,61 @@ func TestAuditFailureLeavesNoAssociation(t *testing.T) {
 	if _, err := svc.Recall(ctx, admin, firmName, jobOne); !errors.Is(err, ErrUnavailable) {
 		t.Fatal(err)
 	}
-	if namedFile(t, dir, fileBindingName) || namedFile(t, dir, filePendingName) {
-		t.Fatal("audit failure left a binding file")
+	if namedFile(t, dir, fileBindingName) {
+		t.Fatal("audit failure published a binding")
 	}
 }
 
-func TestPersistFailureLeavesNoAssociation(t *testing.T) {
+func TestPublicationFailureRecoversAcrossRestart(t *testing.T) {
 	ctx := context.Background()
-	repo, _, dir := newRepo(t)
+	repo, key, dir := newRepo(t)
 	rec := newAudit(t)
 	admin := testAdmin(t)
-	stageOnly := &failStage{Store: repo}
-	svc, _ := newService(t, stageOnly, firmName, rec.svc)
+	svc, _ := newService(t, repo, firmName, rec.svc)
 	prepare(t, svc, admin)
 	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
-	_, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
-	if err == nil || !strings.Contains(err.Error(), "not stored") {
+	t.Cleanup(func() { portableimport.SetRecoveryBarriers(nil, nil) })
+	portableimport.SetRecoveryBarriers(func() error { return errors.New("publish stopped") }, nil)
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err == nil || !strings.Contains(err.Error(), "publish stopped") {
 		t.Fatal(err)
 	}
 	rows, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
-	if err != nil || len(rows) != 0 {
-		t.Fatalf("audit rows %d err %v", len(rows), err)
+	if err != nil || len(rows) != 1 || rows[0].Field != auditFieldIntent || !strings.Contains(rows[0].NewValue, "outcome=intent") || strings.Contains(rows[0].NewValue, rawEvidence) {
+		t.Fatalf("intent %+v err %v", rows, err)
 	}
-
-	rec = newAudit(t)
-	publish := &failPublish{Store: repo}
-	svc, _ = newService(t, publish, firmName, rec.svc)
-	_, err = svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
-	if err == nil || !strings.Contains(err.Error(), "not stored") {
+	intentID := rows[0].ID
+	intentValue := rows[0].NewValue
+	if _, err := svc.Recall(ctx, admin, firmName, jobOne); err == nil {
+		t.Fatal("recall acknowledged an unpublished association")
+	}
+	if namedFile(t, dir, fileBindingName) || !namedFile(t, dir, filePendingName) {
+		t.Fatal("pending operation was dropped or published")
+	}
+	portableimport.SetRecoveryBarriers(nil, nil)
+	reopened, err := portableimport.OpenRepository(dir, key)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, readErr := repo.Association(ctx, portableimport.Scope{Owner: firmName, Job: jobOne}); readErr != nil || ok {
-		t.Fatalf("published ok %v err %v", ok, readErr)
+	again, _ := newService(t, reopened, firmName, rec.svc)
+	got, err := again.Confirm(ctx, admin, confirm(jobOne, revCurrent))
+	if err != nil || got.CommitAllowed || got.EvidenceRevision != revCurrent {
+		t.Fatalf("recovered %+v err %v", got, err)
 	}
-	if namedFile(t, dir, fileBindingName) || namedFile(t, dir, filePendingName) {
-		t.Fatal("publish failure left a binding file")
+	rows, err = rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
+	if err != nil || len(rows) != 2 || !auditPair(rows, got.ArchiveDigest) {
+		t.Fatalf("recovered audit %+v err %v", rows, err)
+	}
+	for _, row := range rows {
+		if row.ID == intentID && row.NewValue != intentValue {
+			t.Fatalf("intent row changed: %s", row.NewValue)
+		}
+	}
+	if _, err := again.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("retry wrote more audit rows: %+v err %v", rows, err)
 	}
 }
 
@@ -370,6 +392,239 @@ func TestConfirmationCarriesNoProvenanceInputs(t *testing.T) {
 	if len(fields) != 0 {
 		t.Fatalf("confirmation accepts %v", fields)
 	}
+}
+
+func TestConcurrentRegistrationWaitsForTheEvidenceLock(t *testing.T) {
+	ctx := context.Background()
+	repo, key, dir := newRepo(t)
+	rec := newAudit(t)
+	admin := testAdmin(t)
+	svc, _ := newService(t, repo, firmName, rec.svc)
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revOld)); err != nil {
+		t.Fatal(err)
+	}
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	reopened, err := portableimport.OpenRepository(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := newService(t, reopened, firmName, rec.svc)
+	held := make(chan struct{})
+	release := make(chan struct{})
+	var holdOnce sync.Once
+	var releaseOnce sync.Once
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		portableimport.SetRecoveryBarriers(nil, nil)
+	})
+	portableimport.SetRecoveryBarriers(func() error {
+		holdOnce.Do(func() { close(held) })
+		<-release
+		return nil
+	}, nil)
+	confirmDone := make(chan error, 1)
+	go func() {
+		_, err := svc.Confirm(ctx, admin, confirm(jobOne, revOld))
+		confirmDone <- err
+	}()
+	<-held
+	registerDone := make(chan error, 1)
+	go func() {
+		registerDone <- other.RegisterEvidence(ctx, admin, evidence(revCurrent))
+	}()
+	select {
+	case err := <-registerDone:
+		t.Fatalf("registration proceeded while confirmation held the evidence lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	releaseOnce.Do(func() { close(release) })
+	if err := <-confirmDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-registerDone; err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Recall(ctx, admin, firmName, jobOne)
+	if err != nil || got.EvidenceRevision != revOld || got.CommitAllowed {
+		t.Fatalf("binding %+v err %v", got, err)
+	}
+	current, ok, err := reopened.CurrentEvidenceRevision(ctx, firmName, evidenceRef)
+	if err != nil || !ok || current != revCurrent {
+		t.Fatalf("current %s ok %v err %v", current, ok, err)
+	}
+}
+
+func TestConfirmRejectsRevisionAdvancedBeforePublication(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _ := newRepo(t)
+	admin := testAdmin(t)
+	svc, _ := newService(t, repo, firmName, newAudit(t).svc)
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revOld)); err != nil {
+		t.Fatal(err)
+	}
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	held := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		portableimport.SetRecoveryBarriers(nil, nil)
+	})
+	portableimport.SetRecoveryBarriers(nil, func() error {
+		close(held)
+		<-release
+		return nil
+	})
+	registerDone := make(chan error, 1)
+	go func() {
+		registerDone <- svc.RegisterEvidence(ctx, admin, evidence(revCurrent))
+	}()
+	<-held
+	confirmDone := make(chan error, 1)
+	go func() {
+		_, err := svc.Confirm(ctx, admin, confirm(jobOne, revOld))
+		confirmDone <- err
+	}()
+	select {
+	case err := <-confirmDone:
+		t.Fatalf("confirmation proceeded while registration held the evidence lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	releaseOnce.Do(func() { close(release) })
+	if err := <-registerDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-confirmDone; !errors.Is(err, ErrSuperseded) {
+		t.Fatal(err)
+	}
+	if _, ok, err := repo.Association(ctx, portableimport.Scope{Owner: firmName, Job: jobOne}); err != nil || ok {
+		t.Fatalf("superseded confirmation stored ok %v err %v", ok, err)
+	}
+}
+
+func TestInterruptedRegistrationRetriesAcrossRestart(t *testing.T) {
+	ctx := context.Background()
+	repo, key, dir := newRepo(t)
+	admin := testAdmin(t)
+	svc, _ := newService(t, repo, firmName, newAudit(t).svc)
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revOld)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { portableimport.SetRecoveryBarriers(nil, nil) })
+	portableimport.SetRecoveryBarriers(nil, func() error { return errors.New("current pointer stopped") })
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revCurrent)); err == nil || !strings.Contains(err.Error(), "current pointer stopped") {
+		t.Fatal(err)
+	}
+	current, ok, err := repo.CurrentEvidenceRevision(ctx, firmName, evidenceRef)
+	if err != nil || !ok || current != revOld {
+		t.Fatalf("current %s ok %v err %v", current, ok, err)
+	}
+	portableimport.SetRecoveryBarriers(nil, nil)
+	reopened, err := portableimport.OpenRepository(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := newService(t, reopened, firmName, newAudit(t).svc)
+	if err := again.RegisterEvidence(ctx, admin, evidence(revCurrent)); err != nil {
+		t.Fatal(err)
+	}
+	current, ok, err = reopened.CurrentEvidenceRevision(ctx, firmName, evidenceRef)
+	if err != nil || !ok || current != revCurrent {
+		t.Fatalf("retried current %s ok %v err %v", current, ok, err)
+	}
+	if err := again.RegisterEvidence(ctx, admin, evidence(revOld)); !errors.Is(err, ErrSuperseded) {
+		t.Fatal(err)
+	}
+	current, ok, err = reopened.CurrentEvidenceRevision(ctx, firmName, evidenceRef)
+	if err != nil || !ok || current != revCurrent {
+		t.Fatalf("superseded retry moved current to %s ok %v err %v", current, ok, err)
+	}
+}
+
+func TestOutcomeFailureIsNotAcknowledged(t *testing.T) {
+	ctx := context.Background()
+	repo, _, dir := newRepo(t)
+	rec := newAudit(t)
+	admin := testAdmin(t)
+	gate := &allowFirm{firm: firmName}
+	recorder := &outcomeGate{inner: rec.svc, fail: true}
+	svc, err := New(repo, gate, recorder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare(t, svc, admin)
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err == nil || !strings.Contains(err.Error(), "audit failed") {
+		t.Fatal(err)
+	}
+	if !namedFile(t, dir, fileBindingName) {
+		t.Fatal("published association was removed after the outcome audit failed")
+	}
+	if _, err := svc.Recall(ctx, admin, firmName, jobOne); err == nil {
+		t.Fatal("recall acknowledged an association whose outcome audit is missing")
+	}
+	intent := auditFieldValues(t, rec.mem, auditFieldIntent)
+	recorder.fail = false
+	got, err := svc.Recall(ctx, admin, firmName, jobOne)
+	if err != nil || got.CommitAllowed || got.EvidenceRevision != revCurrent {
+		t.Fatalf("recovered %+v err %v", got, err)
+	}
+	if auditFieldValues(t, rec.mem, auditFieldIntent) != intent {
+		t.Fatal("intent audit row was rewritten")
+	}
+	if !strings.Contains(auditFieldValues(t, rec.mem, auditFieldPublished), "outcome=published") {
+		t.Fatal("published outcome was not recorded")
+	}
+}
+
+func auditPair(rows []domain.AuditEntry, digest string) bool {
+	var intent, published bool
+	for _, row := range rows {
+		if strings.Contains(row.NewValue, rawEvidence) || strings.Contains(row.NewValue, claimedSys) || !strings.Contains(row.NewValue, digest) || !strings.Contains(row.NewValue, verifiedSys) {
+			return false
+		}
+		switch row.Field {
+		case auditFieldIntent:
+			intent = strings.Contains(row.NewValue, "outcome=intent")
+		case auditFieldPublished:
+			published = strings.Contains(row.NewValue, "outcome=published")
+		}
+	}
+	return intent && published
+}
+
+func auditFieldValues(t *testing.T, mem *audit.Memory, field string) string {
+	t.Helper()
+	rows, err := mem.Rows(context.Background(), audit.RowQuery{Entity: auditEntity, Field: field})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("field %s rows %+v err %v", field, rows, err)
+	}
+	return rows[0].NewValue
+}
+
+type outcomeGate struct {
+	inner Recorder
+	fail  bool
+}
+
+func (o *outcomeGate) Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error) {
+	return o.inner.Get(ctx, id)
+}
+
+func (o *outcomeGate) Record(ctx context.Context, who domain.Principal, change audit.Change) (domain.AuditEntry, error) {
+	if o.fail && change.Field == auditFieldPublished {
+		return domain.AuditEntry{}, errors.New("outcome audit stopped")
+	}
+	return o.inner.Record(ctx, who, change)
 }
 
 func prepare(t *testing.T, svc *Service, admin domain.Principal) {
@@ -476,21 +731,12 @@ func (s *touchStore) SaveProfile(context.Context, portableimport.Profile) error 
 func (s *touchStore) Evidence(context.Context, string, string, string) (portableimport.Evidence, bool, error) {
 	return portableimport.Evidence{}, false, s.bump()
 }
-func (s *touchStore) CurrentEvidenceRevision(context.Context, string, string) (string, bool, error) {
-	return "", false, s.bump()
-}
 func (s *touchStore) SaveEvidence(context.Context, portableimport.Evidence) error { return s.bump() }
 func (s *touchStore) Association(context.Context, portableimport.Scope) (portableimport.Association, bool, error) {
 	return portableimport.Association{}, false, s.bump()
 }
-func (s *touchStore) StageAssociation(context.Context, portableimport.Scope, portableimport.Association) error {
-	return s.bump()
-}
-func (s *touchStore) PublishAssociation(context.Context, portableimport.Scope, portableimport.Association) error {
-	return s.bump()
-}
-func (s *touchStore) DropStagedAssociation(context.Context, portableimport.Scope, portableimport.Association) error {
-	return s.bump()
+func (s *touchStore) ConfirmBinding(context.Context, portableimport.Scope, string, string, portableimport.Association, func(string, portableimport.Association) error) (portableimport.Association, error) {
+	return portableimport.Association{}, s.bump()
 }
 
 type digestCounter struct {
@@ -503,22 +749,14 @@ func (d *digestCounter) PublishedDigest(ctx context.Context, scope portableimpor
 	return d.Store.PublishedDigest(ctx, scope)
 }
 
-type failStage struct{ Store }
-
-func (f failStage) StageAssociation(context.Context, portableimport.Scope, portableimport.Association) error {
-	return errors.New("disk full")
-}
-
-type failPublish struct{ Store }
-
-func (f failPublish) PublishAssociation(context.Context, portableimport.Scope, portableimport.Association) error {
-	return errors.New("disk full")
-}
-
 type failRecorder struct{}
 
 func (failRecorder) Record(context.Context, domain.Principal, audit.Change) (domain.AuditEntry, error) {
 	return domain.AuditEntry{}, errors.New("audit store closed")
+}
+
+func (failRecorder) Get(context.Context, domain.ID) (domain.AuditEntry, error) {
+	return domain.AuditEntry{}, repository.ErrNotFound
 }
 
 type userSpy struct {

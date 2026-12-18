@@ -16,7 +16,36 @@ const (
 	dirEvidence        = "evidence"
 	dirProfiles        = "profiles"
 	fileCurrent        = "current"
+	fileInstalling     = "installing"
+	evidenceLockPrefix = "ev-"
+
+	// AssociationPhaseIntent is recorded before publication. It is not a completed binding.
+	AssociationPhaseIntent = "intent"
+	// AssociationPhaseOutcome is recorded only after the association file is durable.
+	AssociationPhaseOutcome = "outcome"
 )
+
+// beforeAssociationPublish runs while the evidence-reference lock and the scope
+// lock are held, after the intent phase and before the association is published.
+// Tests use it to stop between those steps.
+var beforeAssociationPublish = func() error { return nil }
+
+// beforeEvidenceCurrent runs while the evidence-reference lock is held, after
+// the revision file and install marker are durable and before current moves.
+var beforeEvidenceCurrent = func() error { return nil }
+
+// SetRecoveryBarriers installs those test seams. A nil function is a no-op.
+// Production callers leave both unset.
+func SetRecoveryBarriers(publish, current func() error) {
+	if publish == nil {
+		publish = func() error { return nil }
+	}
+	if current == nil {
+		current = func() error { return nil }
+	}
+	beforeAssociationPublish = publish
+	beforeEvidenceCurrent = current
+}
 
 // ErrAssociationConflict means a stored association or evidence revision
 // differs from the one being written. The stored bytes are left unchanged.
@@ -59,6 +88,11 @@ type Association struct {
 	EvidenceReference string `json:"evidence_reference"`
 	EvidenceRevision  string `json:"evidence_revision"`
 	AdministratorID   string `json:"administrator_id"`
+	// OperationID, IntentAuditID, and OutcomeAuditID are the durable identity of
+	// one confirmation. They are chosen once and reused across reopen.
+	OperationID    string `json:"operation_id,omitempty"`
+	IntentAuditID  string `json:"intent_audit_id,omitempty"`
+	OutcomeAuditID string `json:"outcome_audit_id,omitempty"`
 }
 
 // PublishedDigest is the immutable SHA-256 of the published archive snapshot.
@@ -139,9 +173,11 @@ func (r *Repository) Profile(ctx context.Context, firmID, profileID string) (Pro
 	return profile, true, nil
 }
 
-// SaveEvidence stores one immutable revision and, when this write is new or
-// already current, points the reference at it. Saving an older revision does
-// not move that pointer.
+// SaveEvidence stores one immutable revision and points the reference at it.
+// An interrupted install of this same revision finishes on retry. A revision
+// that is already behind the current pointer is not made current again.
+// The evidence-reference lock is the same file ConfirmBinding holds, so a
+// reopened repository serializes registration with publication.
 func (r *Repository) SaveEvidence(ctx context.Context, evidence Evidence) error {
 	if err := r.available(); err != nil {
 		return err
@@ -156,41 +192,75 @@ func (r *Repository) SaveEvidence(ctx context.Context, evidence Evidence) error 
 	if err != nil {
 		return ErrCorrupt
 	}
-	unlock, err := lockDir(r.root)
+	unlock, err := r.lockEvidence(evidence.FirmID, evidence.Reference)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	return r.saveEvidence(evidence, raw)
+}
+
+func (r *Repository) saveEvidence(evidence Evidence, raw []byte) error {
 	dir := r.evidenceDir(evidence.FirmID, evidence.Reference)
-	name := idHash(evidence.Revision)
-	aad := evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision)
-	have, ok, err := readSealed(r.key, aad, filepath.Join(dir, name))
-	if err != nil {
-		return err
-	}
-	wroteNew := false
-	if ok {
-		if !bytes.Equal(have, raw) {
-			return ErrAssociationConflict
-		}
-	} else {
-		sealed, err := sealWith(r.key, aad, raw)
-		if err != nil {
-			return err
-		}
-		if err := createSealed(dir, name, sealed); err != nil {
-			return err
-		}
-		wroteNew = true
-	}
 	current, hasCurrent, err := r.currentRevision(evidence.FirmID, evidence.Reference)
 	if err != nil {
 		return err
 	}
-	if hasCurrent && current != evidence.Revision && !wroteNew {
-		return ErrEvidenceNotCurrent
+	marker, hasMarker, err := r.readInstalling(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
 	}
-	return r.writeCurrent(evidence.FirmID, evidence.Reference, evidence.Revision)
+	if hasCurrent && current == evidence.Revision {
+		if err := r.ensureRevision(evidence, raw); err != nil {
+			return err
+		}
+		if hasMarker && marker.Revision == evidence.Revision {
+			return r.clearInstalling(evidence.FirmID, evidence.Reference)
+		}
+		return nil
+	}
+	// This revision was being installed and never became current.
+	if hasMarker && marker.Revision == evidence.Revision {
+		if err := r.ensureRevision(evidence, raw); err != nil {
+			return err
+		}
+		if err := beforeEvidenceCurrent(); err != nil {
+			return err
+		}
+		if err := r.writeCurrent(evidence.FirmID, evidence.Reference, evidence.Revision); err != nil {
+			return err
+		}
+		return r.clearInstalling(evidence.FirmID, evidence.Reference)
+	}
+	have, exists, err := readSealed(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision), filepath.Join(dir, idHash(evidence.Revision)))
+	if err != nil {
+		return err
+	}
+	if exists {
+		if !bytes.Equal(have, raw) {
+			return ErrAssociationConflict
+		}
+		if hasCurrent && current != evidence.Revision {
+			return ErrEvidenceNotCurrent
+		}
+	}
+	replaces := ""
+	if hasCurrent {
+		replaces = current
+	}
+	if err := r.writeInstalling(evidence.FirmID, evidence.Reference, evidence.Revision, replaces); err != nil {
+		return err
+	}
+	if err := r.ensureRevision(evidence, raw); err != nil {
+		return err
+	}
+	if err := beforeEvidenceCurrent(); err != nil {
+		return err
+	}
+	if err := r.writeCurrent(evidence.FirmID, evidence.Reference, evidence.Revision); err != nil {
+		return err
+	}
+	return r.clearInstalling(evidence.FirmID, evidence.Reference)
 }
 
 // Evidence reads one revision. ok is false when that revision is absent.
@@ -261,132 +331,125 @@ func (r *Repository) Association(ctx context.Context, scope Scope) (Association,
 	return assoc, true, nil
 }
 
-// StageAssociation writes a pending binding for the published digest. An
-// equal published or pending binding is left in place. A different one conflicts.
-func (r *Repository) StageAssociation(ctx context.Context, scope Scope, assoc Association) error {
-	return r.withAssociation(ctx, scope, assoc, func(dir, digest string) error {
-		published, ok, err := r.readAssociation(scope, digest, fileBinding)
-		if err != nil {
-			return err
-		}
-		if ok {
-			if !sameAssociation(published, assoc) {
-				return ErrAssociationConflict
-			}
-			return nil
-		}
-		pending, ok, err := r.readAssociation(scope, digest, fileBindingPending)
-		if err != nil {
-			return err
-		}
-		if ok {
-			if !sameAssociation(pending, assoc) {
-				return ErrAssociationConflict
-			}
-			return nil
-		}
-		raw, err := json.Marshal(assoc)
-		if err != nil {
-			return ErrCorrupt
-		}
-		sealed, err := sealWith(r.key, associationAAD(scope, digest), raw)
-		if err != nil {
-			return err
-		}
-		return createSealed(dir, fileBindingPending, sealed)
-	})
-}
-
-// PublishAssociation makes a matching pending binding the published one.
-// Publishing the same binding again succeeds and does not replace it.
-func (r *Repository) PublishAssociation(ctx context.Context, scope Scope, assoc Association) error {
-	return r.withAssociation(ctx, scope, assoc, func(dir, digest string) error {
-		published, ok, err := r.readAssociation(scope, digest, fileBinding)
-		if err != nil {
-			return err
-		}
-		if ok {
-			if !sameAssociation(published, assoc) {
-				return ErrAssociationConflict
-			}
-			pending, pendingOK, err := r.readAssociation(scope, digest, fileBindingPending)
-			if err != nil {
-				return err
-			}
-			if pendingOK && !sameAssociation(pending, assoc) {
-				return ErrAssociationConflict
-			}
-			if pendingOK {
-				if err := removeIfExists(filepath.Join(dir, fileBindingPending)); err != nil {
-					return err
-				}
-			}
-			return persistDir(dir)
-		}
-		pending, ok, err := r.readAssociation(scope, digest, fileBindingPending)
-		if err != nil {
-			return err
-		}
-		if !ok || !sameAssociation(pending, assoc) {
-			return ErrAssociationConflict
-		}
-		if err := os.Rename(filepath.Join(dir, fileBindingPending), filepath.Join(dir, fileBinding)); err != nil {
-			return err
-		}
-		return persistDir(dir)
-	})
-}
-
-// DropStagedAssociation removes a pending binding only when it matches.
-// A different pending binding is left in place and reported as a conflict.
-func (r *Repository) DropStagedAssociation(ctx context.Context, scope Scope, assoc Association) error {
-	return r.withAssociation(ctx, scope, assoc, func(dir, digest string) error {
-		pending, ok, err := r.readAssociation(scope, digest, fileBindingPending)
-		if err != nil || !ok {
-			return err
-		}
-		if !sameAssociation(pending, assoc) {
-			return ErrAssociationConflict
-		}
-		if err := removeIfExists(filepath.Join(dir, fileBindingPending)); err != nil {
-			return err
-		}
-		return persistDir(dir)
-	})
-}
-
-func (r *Repository) withAssociation(ctx context.Context, scope Scope, assoc Association, fn func(dir, digest string) error) error {
+// ConfirmBinding checks that revision is still current and publishes assoc as
+// one operation. Lock order is the repository root, then the evidence-reference
+// file, then the scope file. The root lock is released before phase runs, and
+// the other two are held until phase returns. A reopened repository uses the
+// same files. phase is called with AssociationPhaseIntent before publication
+// and AssociationPhaseOutcome after the published file is durable. A published
+// binding is not replaced when a later revision becomes current; only its
+// outcome phase runs. Pending bytes are left in place when publication does
+// not finish.
+func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference, revision string, assoc Association, phase func(string, Association) error) (Association, error) {
 	if err := r.available(); err != nil {
-		return err
+		return Association{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return Association{}, err
+	}
+	if phase == nil || reference != assoc.EvidenceReference || revision != assoc.EvidenceRevision {
+		return Association{}, ErrScope
 	}
 	if err := checkScope(scope); err != nil || !associationMatches(scope, assoc.ArchiveDigest, assoc) {
-		return ErrScope
+		return Association{}, ErrScope
 	}
-	unlock, err := r.lockScope(scope, false)
+	if !validLabel(assoc.OperationID) || !validLabel(assoc.IntentAuditID) || !validLabel(assoc.OutcomeAuditID) {
+		return Association{}, ErrScope
+	}
+	unlock, err := r.lockEvidenceAndScope(scope, reference)
 	if err != nil {
-		return err
+		return Association{}, err
 	}
 	defer unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return Association{}, err
 	}
 	if r.cancelled(scope) {
-		return ErrCancelled
+		return Association{}, ErrCancelled
 	}
 	body, ok, err := r.publishedBody(scope)
 	if err != nil {
-		return err
+		return Association{}, err
 	}
 	if !ok {
-		return ErrNotPublished
+		return Association{}, ErrNotPublished
 	}
 	if body.SnapshotDigest != assoc.ArchiveDigest {
+		return Association{}, ErrAssociationConflict
+	}
+	published, publishedOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBinding)
+	if err != nil {
+		return Association{}, err
+	}
+	if publishedOK {
+		if !sameBinding(published, assoc) || !validLabel(published.OperationID) || !validLabel(published.IntentAuditID) || !validLabel(published.OutcomeAuditID) {
+			return Association{}, ErrAssociationConflict
+		}
+		if err := phase(AssociationPhaseOutcome, published); err != nil {
+			return Association{}, err
+		}
+		return published, nil
+	}
+	current, currentOK, err := r.currentRevision(scope.Owner, reference)
+	if err != nil {
+		return Association{}, err
+	}
+	if !currentOK || current != revision {
+		return Association{}, ErrEvidenceNotCurrent
+	}
+	pending, pendingOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBindingPending)
+	if err != nil {
+		return Association{}, err
+	}
+	staged := assoc
+	if pendingOK {
+		if !sameBinding(pending, assoc) || !validLabel(pending.OperationID) || !validLabel(pending.IntentAuditID) || !validLabel(pending.OutcomeAuditID) {
+			return Association{}, ErrAssociationConflict
+		}
+		staged = pending
+	} else if err := r.writePending(scope, staged); err != nil {
+		return Association{}, err
+	}
+	if err := phase(AssociationPhaseIntent, staged); err != nil {
+		return Association{}, err
+	}
+	if err := beforeAssociationPublish(); err != nil {
+		return Association{}, err
+	}
+	if err := r.publishPending(scope, staged); err != nil {
+		return Association{}, err
+	}
+	if err := phase(AssociationPhaseOutcome, staged); err != nil {
+		return Association{}, err
+	}
+	return staged, nil
+}
+
+func (r *Repository) writePending(scope Scope, assoc Association) error {
+	raw, err := json.Marshal(assoc)
+	if err != nil {
+		return ErrCorrupt
+	}
+	sealed, err := sealWith(r.key, associationAAD(scope, assoc.ArchiveDigest), raw)
+	if err != nil {
+		return err
+	}
+	return createSealed(r.scopePath(scope), fileBindingPending, sealed)
+}
+
+func (r *Repository) publishPending(scope Scope, assoc Association) error {
+	dir := r.scopePath(scope)
+	pending, ok, err := r.readAssociation(scope, assoc.ArchiveDigest, fileBindingPending)
+	if err != nil {
+		return err
+	}
+	if !ok || !sameBinding(pending, assoc) || pending.OperationID != assoc.OperationID {
 		return ErrAssociationConflict
 	}
-	return fn(r.scopePath(scope), body.SnapshotDigest)
+	if err := os.Rename(filepath.Join(dir, fileBindingPending), filepath.Join(dir, fileBinding)); err != nil {
+		return err
+	}
+	return persistDir(dir)
 }
 
 func (r *Repository) readAssociation(scope Scope, digest, name string) (Association, bool, error) {
@@ -415,6 +478,58 @@ func (r *Repository) currentRevision(firmID, reference string) (string, bool, er
 	return pointer.Revision, true, nil
 }
 
+func (r *Repository) ensureRevision(evidence Evidence, raw []byte) error {
+	dir := r.evidenceDir(evidence.FirmID, evidence.Reference)
+	path := filepath.Join(dir, idHash(evidence.Revision))
+	have, ok, err := readSealed(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision), path)
+	if err != nil {
+		return err
+	}
+	if ok {
+		if !bytes.Equal(have, raw) {
+			return ErrAssociationConflict
+		}
+		return nil
+	}
+	sealed, err := sealWith(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision), raw)
+	if err != nil {
+		return err
+	}
+	return createSealed(dir, idHash(evidence.Revision), sealed)
+}
+
+func (r *Repository) readInstalling(firmID, reference string) (installMarker, bool, error) {
+	raw, ok, err := readSealed(r.key, installingAAD(firmID, reference), filepath.Join(r.evidenceDir(firmID, reference), fileInstalling))
+	if err != nil || !ok {
+		return installMarker{}, false, err
+	}
+	var marker installMarker
+	if json.Unmarshal(raw, &marker) != nil || !validLabel(marker.Revision) {
+		return installMarker{}, false, ErrCorrupt
+	}
+	return marker, true, nil
+}
+
+func (r *Repository) writeInstalling(firmID, reference, revision, replaces string) error {
+	raw, err := json.Marshal(installMarker{Revision: revision, Replaces: replaces})
+	if err != nil {
+		return ErrCorrupt
+	}
+	sealed, err := sealWith(r.key, installingAAD(firmID, reference), raw)
+	if err != nil {
+		return err
+	}
+	return replaceSealed(r.evidenceDir(firmID, reference), fileInstalling, sealed)
+}
+
+func (r *Repository) clearInstalling(firmID, reference string) error {
+	dir := r.evidenceDir(firmID, reference)
+	if err := removeIfExists(filepath.Join(dir, fileInstalling)); err != nil {
+		return err
+	}
+	return persistDir(dir)
+}
+
 func (r *Repository) writeCurrent(firmID, reference, revision string) error {
 	raw, err := json.Marshal(struct {
 		Revision string `json:"revision"`
@@ -437,6 +552,92 @@ func (r *Repository) evidenceDir(firmID, reference string) string {
 	return filepath.Join(r.root, dirEvidence, idHash(firmID), idHash(reference))
 }
 
+type installMarker struct {
+	Revision string `json:"revision"`
+	Replaces string `json:"replaces,omitempty"`
+}
+
+func (r *Repository) lockEvidence(firmID, reference string) (func(), error) {
+	releaseRoot, err := lockDir(r.root)
+	if err != nil {
+		return nil, err
+	}
+	rootHeld := true
+	defer func() {
+		if rootHeld {
+			releaseRoot()
+		}
+	}()
+	releaseEvidence, err := r.lockEvidenceFile(firmID, reference)
+	if err != nil {
+		return nil, err
+	}
+	rootHeld = false
+	releaseRoot()
+	return releaseEvidence, nil
+}
+
+func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func(), error) {
+	// Root, then the evidence reference, then the scope. Drop root once both
+	// later locks are held so cleanup can take root and wait on the scope.
+	releaseRoot, err := lockDir(r.root)
+	if err != nil {
+		return nil, err
+	}
+	rootHeld := true
+	defer func() {
+		if rootHeld {
+			releaseRoot()
+		}
+	}()
+	releaseEvidence, err := r.lockEvidenceFile(scope.Owner, reference)
+	if err != nil {
+		return nil, err
+	}
+	heldEvidence := true
+	defer func() {
+		if heldEvidence {
+			releaseEvidence()
+		}
+	}()
+	if err := os.MkdirAll(filepath.Join(r.root, scopeLockDir), fsModeDir); err != nil {
+		return nil, err
+	}
+	releaseScope, err := lockFile(r.scopeLockPath(scope))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(r.scopePath(scope)); err != nil {
+		releaseScope()
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrNotPublished
+		}
+		return nil, err
+	}
+	rootHeld = false
+	releaseRoot()
+	heldEvidence = false
+	return func() {
+		releaseScope()
+		releaseEvidence()
+	}, nil
+}
+
+func (r *Repository) lockEvidenceFile(firmID, reference string) (func(), error) {
+	locks := filepath.Join(r.root, scopeLockDir)
+	if err := os.MkdirAll(locks, fsModeDir); err != nil {
+		return nil, err
+	}
+	if err := persistDir(locks); err != nil {
+		return nil, err
+	}
+	return lockFile(r.evidenceLockPath(firmID, reference))
+}
+
+func (r *Repository) evidenceLockPath(firmID, reference string) string {
+	return filepath.Join(r.root, scopeLockDir, evidenceLockPrefix+idHash(firmID, reference))
+}
+
 func associationMatches(scope Scope, digest string, assoc Association) bool {
 	return assoc.FirmID == scope.Owner && assoc.JobID == scope.Job && assoc.ArchiveDigest == digest &&
 		validLabel(assoc.ProfileID) && validLabel(assoc.Namespace) && validLabel(assoc.SourceSystem) &&
@@ -444,7 +645,9 @@ func associationMatches(scope Scope, digest string, assoc Association) bool {
 		validLabel(assoc.AdministratorID) && validLabel(digest)
 }
 
-func sameAssociation(a, b Association) bool {
+func sameBinding(a, b Association) bool {
+	a.OperationID, a.IntentAuditID, a.OutcomeAuditID = "", "", ""
+	b.OperationID, b.IntentAuditID, b.OutcomeAuditID = "", "", ""
 	return a == b
 }
 
@@ -473,6 +676,10 @@ func evidenceAAD(firmID, reference, revision string) []byte {
 
 func currentAAD(firmID, reference string) []byte {
 	return boundAAD("evidence-current", firmID, reference)
+}
+
+func installingAAD(firmID, reference string) []byte {
+	return boundAAD("evidence-installing", firmID, reference)
 }
 
 func associationAAD(scope Scope, digest string) []byte {

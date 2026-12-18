@@ -11,13 +11,15 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/repository"
 )
 
 const (
 	sourceBindingAssociated   = "associated"
 	authorizationNotEvaluated = "not_evaluated"
 	auditEntity               = "portable_import_binding"
-	auditField                = "source_association"
+	auditFieldIntent          = "source_association_intent"
+	auditFieldPublished       = "source_association_published"
 )
 
 // ErrUnavailable means the caller cannot see this association. The same error
@@ -43,17 +45,16 @@ type Store interface {
 	Profile(ctx context.Context, firmID, profileID string) (portableimport.Profile, bool, error)
 	SaveProfile(ctx context.Context, profile portableimport.Profile) error
 	Evidence(ctx context.Context, firmID, reference, revision string) (portableimport.Evidence, bool, error)
-	CurrentEvidenceRevision(ctx context.Context, firmID, reference string) (string, bool, error)
 	SaveEvidence(ctx context.Context, evidence portableimport.Evidence) error
 	Association(ctx context.Context, scope portableimport.Scope) (portableimport.Association, bool, error)
-	StageAssociation(ctx context.Context, scope portableimport.Scope, assoc portableimport.Association) error
-	PublishAssociation(ctx context.Context, scope portableimport.Scope, assoc portableimport.Association) error
-	DropStagedAssociation(ctx context.Context, scope portableimport.Scope, assoc portableimport.Association) error
+	ConfirmBinding(ctx context.Context, scope portableimport.Scope, reference, revision string, assoc portableimport.Association, phase func(string, portableimport.Association) error) (portableimport.Association, error)
 }
 
-// Recorder appends one audit row. *audit.Service implements it.
+// Recorder appends and reads audit rows. *audit.Service implements it.
+// Get reports repository.ErrNotFound when the id is absent.
 type Recorder interface {
 	Record(ctx context.Context, who domain.Principal, change audit.Change) (domain.AuditEntry, error)
+	Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error)
 }
 
 // Confirmation names the destination firm, import profile, staged job, and
@@ -155,13 +156,6 @@ func (s *Service) Confirm(ctx context.Context, principal domain.Principal, req C
 	if !ok || evidence.FirmID != req.FirmID || evidence.Reference != req.EvidenceReference || evidence.Revision != req.EvidenceRevision {
 		return Binding{}, ErrUnavailable
 	}
-	current, currentOK, err := s.store.CurrentEvidenceRevision(ctx, req.FirmID, req.EvidenceReference)
-	if err != nil {
-		return Binding{}, lookupErr(err)
-	}
-	if !currentOK || current != req.EvidenceRevision {
-		return Binding{}, ErrSuperseded
-	}
 	if profile.Namespace != evidence.Namespace {
 		return Binding{}, ErrMismatch
 	}
@@ -170,41 +164,17 @@ func (s *Service) Confirm(ctx context.Context, principal domain.Principal, req C
 	if err != nil {
 		return Binding{}, lookupErr(err)
 	}
-	assoc := associationFrom(req, profile, evidence, digest, principal)
-	existing, ok, err := s.store.Association(ctx, scope)
+	assoc, err := newOperation(associationFrom(req, profile, evidence, digest, principal))
 	if err != nil {
-		return Binding{}, lookupErr(err)
+		return Binding{}, err
 	}
-	if ok {
-		if existing == assoc {
-			return bindingFrom(assoc), nil
-		}
-		return Binding{}, ErrConflict
+	stored, err := s.store.ConfirmBinding(ctx, scope, req.EvidenceReference, req.EvidenceRevision, assoc, func(phase string, got portableimport.Association) error {
+		return s.auditPhase(ctx, principal, phase, got)
+	})
+	if err != nil {
+		return Binding{}, confirmErr(err)
 	}
-	if err := s.store.StageAssociation(ctx, scope, assoc); err != nil {
-		if errors.Is(err, portableimport.ErrAssociationConflict) {
-			return Binding{}, ErrConflict
-		}
-		if errors.Is(err, portableimport.ErrNotPublished) || errors.Is(err, portableimport.ErrCancelled) {
-			return Binding{}, ErrUnavailable
-		}
-		return Binding{}, fmt.Errorf("portable source association was not stored: %w", err)
-	}
-	if _, err := s.recorder.Record(ctx, principal, auditChange(assoc)); err != nil {
-		dropErr := s.store.DropStagedAssociation(ctx, scope, assoc)
-		if dropErr != nil {
-			return Binding{}, fmt.Errorf("portable source association audit failed: %w", errors.Join(err, dropErr))
-		}
-		return Binding{}, fmt.Errorf("portable source association audit failed: %w", err)
-	}
-	if err := s.store.PublishAssociation(ctx, scope, assoc); err != nil {
-		_ = s.store.DropStagedAssociation(ctx, scope, assoc)
-		if errors.Is(err, portableimport.ErrAssociationConflict) {
-			return Binding{}, ErrConflict
-		}
-		return Binding{}, fmt.Errorf("portable source association was not stored: %w", err)
-	}
-	return bindingFrom(assoc), nil
+	return bindingFrom(stored), nil
 }
 
 // Recall returns the stored association after the same firm check.
@@ -221,6 +191,9 @@ func (s *Service) Recall(ctx context.Context, principal domain.Principal, firmID
 	}
 	if !ok || assoc.FirmID != firmID || assoc.JobID != jobID {
 		return Binding{}, ErrUnavailable
+	}
+	if err := s.auditPhase(ctx, principal, portableimport.AssociationPhaseOutcome, assoc); err != nil {
+		return Binding{}, err
 	}
 	return bindingFrom(assoc), nil
 }
@@ -283,12 +256,28 @@ func bindingFrom(assoc portableimport.Association) Binding {
 	}
 }
 
-func auditChange(assoc portableimport.Association) audit.Change {
-	return audit.Change{
-		Entity:   auditEntity,
-		EntityID: bindingEntityID(assoc),
-		Field:    auditField,
+func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, phase string, assoc portableimport.Association) error {
+	id := domain.ID(assoc.IntentAuditID)
+	field := auditFieldIntent
+	label := "intent"
+	if phase == portableimport.AssociationPhaseOutcome {
+		id = domain.ID(assoc.OutcomeAuditID)
+		field = auditFieldPublished
+		label = "published"
+	}
+	if id.IsZero() || !acceptable(assoc.OperationID) {
+		return fmt.Errorf("portable source association audit failed: operation identity is missing")
+	}
+	if _, err := s.recorder.Get(ctx, id); err == nil {
+		return nil
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return fmt.Errorf("portable source association audit failed: %w", err)
+	}
+	_, err := s.recorder.Record(ctx, principal, audit.Change{
+		ID: id, Entity: auditEntity, EntityID: bindingEntityID(assoc), Field: field,
 		New: strings.Join([]string{
+			"outcome=" + label,
+			"operation=" + assoc.OperationID,
 			"digest=" + assoc.ArchiveDigest,
 			"firm=" + assoc.FirmID,
 			"job=" + assoc.JobID,
@@ -301,6 +290,52 @@ func auditChange(assoc portableimport.Association) audit.Change {
 			"administrator=" + assoc.AdministratorID,
 		}, " "),
 		Reason: "manual source evidence association",
+	})
+	if err == nil {
+		return nil
+	}
+	if _, getErr := s.recorder.Get(ctx, id); getErr == nil {
+		return nil
+	}
+	return fmt.Errorf("portable source association audit failed: %w", err)
+}
+
+func newOperation(assoc portableimport.Association) (portableimport.Association, error) {
+	if acceptable(assoc.OperationID) && acceptable(assoc.IntentAuditID) && acceptable(assoc.OutcomeAuditID) {
+		return assoc, nil
+	}
+	operation, err := domain.NewID()
+	if err != nil {
+		return portableimport.Association{}, err
+	}
+	intent, err := domain.NewID()
+	if err != nil {
+		return portableimport.Association{}, err
+	}
+	outcome, err := domain.NewID()
+	if err != nil {
+		return portableimport.Association{}, err
+	}
+	assoc.OperationID = string(operation)
+	assoc.IntentAuditID = string(intent)
+	assoc.OutcomeAuditID = string(outcome)
+	return assoc, nil
+}
+
+func confirmErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, portableimport.ErrEvidenceNotCurrent):
+		return ErrSuperseded
+	case errors.Is(err, portableimport.ErrAssociationConflict):
+		return ErrConflict
+	case errors.Is(err, portableimport.ErrNotPublished), errors.Is(err, portableimport.ErrCancelled), errors.Is(err, portableimport.ErrScope), errors.Is(err, portableimport.ErrCorrupt):
+		return ErrUnavailable
+	case errors.Is(err, portableimport.ErrKeyUnavailable):
+		return err
+	default:
+		return err
 	}
 }
 
