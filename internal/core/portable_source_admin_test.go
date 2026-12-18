@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableapproval"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -175,6 +177,67 @@ func TestPortableSourceConfirmation(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), reviewEvidenceSecret) || strings.Contains(logs.String(), reviewNewerEvidence) || strings.Contains(logs.String(), reviewSecretWho) {
 		t.Fatalf("log disclosed evidence: %s", logs.String())
+	}
+}
+
+func TestPortableAdminSourceConfirmationFeedsContactApproval(t *testing.T) {
+	ctx := context.Background()
+	rh := newReviewHarness(t)
+	admin := reviewPrincipal(reviewOwnerA)
+	// Source user IDs require a destination mapping. Use an archive with
+	// no creator claim so the contact is eligible for approval.
+	archive := rewriteContactLine(t, syntheticArchive(t), func(line []byte) []byte {
+		var contact map[string]json.RawMessage
+		if err := json.Unmarshal(line, &contact); err != nil {
+			t.Fatal(err)
+		}
+		delete(contact, "created_by")
+		line, err := json.Marshal(contact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append(line, '\n')
+	})
+	job := confirmReady(t, rh, archive)
+	sel := portableapproval.Selection{
+		FirmID: rh.repo.InstallationID(), JobID: job, ProfileID: reviewProfileID,
+		EvidenceReference: reviewEvidenceRef, EvidenceRevision: reviewRevision,
+		SourceIDs: []string{reviewSecretID},
+	}
+	approvals, err := portableapproval.New(rh.repo, rh.users, nil, rh.audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revision, err := approvals.Revision(ctx, admin, sel); !errors.Is(err, portableapproval.ErrDenied) || revision != "" {
+		t.Fatalf("review without source confirmation yielded an approval revision: %v", err)
+	}
+	csrf := url.Values{"csrf": {reviewCSRF}}
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), csrf), "Source evidence confirmed.")
+	sel.Revision, err = approvals.Revision(ctx, admin, sel)
+	if err != nil || sel.Revision == "" {
+		var denial portableapproval.Denial
+		if errors.As(err, &denial) {
+			t.Fatalf("confirmed upload didn't yield a revision: %s", denial.Reason)
+		}
+		t.Fatalf("confirmed upload didn't yield a revision: %v", err)
+	}
+	grant, err := approvals.Approve(ctx, admin, sel)
+	if err != nil || grant.Revision != sel.Revision || grant.DomainWrites != 0 || grant.CommitAllowed ||
+		len(grant.Contacts) != 1 || grant.Contacts[0].SourceID != reviewSecretID {
+		t.Fatalf("confirmed upload didn't yield the expected contacts-only approval: %v", err)
+	}
+	if checked, err := approvals.Revalidate(ctx, admin, sel); err != nil || checked.Revision != sel.Revision {
+		t.Fatalf("approval for unchanged source evidence did not revalidate: %v", err)
+	}
+	if err := rh.source.RegisterEvidence(ctx, admin, portableimport.Evidence{
+		FirmID: sel.FirmID, Reference: reviewEvidenceRef, Revision: reviewRevisionNext,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset,
+		Payload: []byte(reviewNewerEvidence),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if checked, err := approvals.Revalidate(ctx, admin, sel); err == nil || checked.Revision != "" {
+		t.Fatal("approval revalidated after its source evidence was superseded")
 	}
 }
 
