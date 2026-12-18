@@ -684,9 +684,8 @@ func principalFromAudit(row domain.AuditEntry) domain.Principal {
 
 // approvalTrace is the plaintext approval audit value. It names the revision,
 // profile id, and evidence reference, and points at the published source-binding
-// audit row, which records the source system and dataset without the payload.
-// The binding row is appended from the stored association when publication of
-// the source outcome was interrupted.
+// audit row. Source system, dataset, and evidence payload stay on that row.
+// Approval does not write that row. A source retry must append it first.
 func (s *Service) approvalTrace(ctx context.Context, approval portableimport.ContactApproval) (string, error) {
 	assoc, ok, err := s.repo.LockedAssociation(portableimport.Scope{Owner: approval.FirmID, Job: approval.JobID})
 	if err != nil || !ok || assoc.OutcomeAuditID == "" {
@@ -710,42 +709,12 @@ func (s *Service) approvalTrace(ctx context.Context, approval portableimport.Con
 }
 
 func (s *Service) ensureBindingPublished(ctx context.Context, assoc portableimport.Association) error {
-	published, err := portablesource.AssociationAuditChange(portableimport.AssociationPhaseOutcome, assoc)
-	if err != nil {
-		return fmt.Errorf("portable contact approval audit failed: %w", err)
-	}
-	row, err := s.recorder.Get(ctx, published.ID)
-	if err == nil {
-		if !portablesource.MatchesPublishedAssociationAudit(row, assoc) {
-			return errors.New("portable contact approval audit failed: verified binding audit does not match the seal")
-		}
-		return nil
-	}
-	if !errors.Is(err, repository.ErrNotFound) {
-		return fmt.Errorf("portable contact approval audit failed: %w", err)
-	}
-	intentChange, err := portablesource.AssociationAuditChange(portableimport.AssociationPhaseIntent, assoc)
-	if err != nil {
-		return fmt.Errorf("portable contact approval audit failed: %w", err)
-	}
-	intent, err := s.recorder.Get(ctx, intentChange.ID)
+	row, err := s.recorder.Get(ctx, domain.ID(assoc.OutcomeAuditID))
 	if err != nil {
 		return fmt.Errorf("portable contact approval audit failed: source binding publication is not durable: %w", err)
 	}
-	if intent.ActorID != domain.ID(assoc.AdministratorID) || intent.Entity != intentChange.Entity ||
-		intent.EntityID != intentChange.EntityID || intent.Field != intentChange.Field || intent.NewValue != intentChange.New {
-		return errors.New("portable contact approval audit failed: source binding intent does not match the seal")
-	}
-	published.Reason = intent.Reason
-	if err := s.record(ctx, principalFromAudit(intent), published); err != nil {
-		return err
-	}
-	row, err = s.recorder.Get(ctx, published.ID)
-	if err != nil {
-		return fmt.Errorf("portable contact approval audit failed: %w", err)
-	}
 	if !portablesource.MatchesPublishedAssociationAudit(row, assoc) {
-		return errors.New("portable contact approval audit failed: verified binding audit does not match the seal")
+		return errors.New("portable contact approval audit failed: source binding outcome does not match the seal")
 	}
 	return nil
 }

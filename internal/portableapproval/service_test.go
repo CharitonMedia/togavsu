@@ -453,20 +453,54 @@ func TestApprovalRequiresPublishedSourceAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grant, err := fx.approval.Approve(ctx, fx.admin, sel)
-	if err != nil || grant.Revision != sel.Revision || grant.CommitAllowed || grant.DomainWrites != 0 {
-		t.Fatalf("approval did not recover the source publication: %+v %v", grant, err)
+	if _, err := fx.approval.Approve(ctx, fx.admin, sel); err == nil || strings.Contains(err.Error(), secretName) || strings.Contains(err.Error(), verifiedSet) {
+		t.Fatalf("approval accepted a dangling binding: %v", err)
+	}
+	if _, ok, err := fx.repo.ContactApproval(ctx, scope); err != nil || ok {
+		t.Fatalf("approval seal was published without a source outcome: %v %v", ok, err)
+	}
+	if countField(t, fx, "approval_published") != 0 {
+		t.Fatal("a dangling approval was stored")
+	}
+	if _, err := fx.audit.Get(ctx, domain.ID(assoc.OutcomeAuditID)); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("source publication appeared before retry: %v", err)
+	}
+	retried, err := portablesource.New(fx.repo, gate, fx.audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := retried.Confirm(ctx, fx.admin, portablesource.Confirmation{
+		FirmID: sel.FirmID, ProfileID: sel.ProfileID, JobID: sel.JobID,
+		EvidenceReference: sel.EvidenceReference, EvidenceRevision: sel.EvidenceRevision,
+	}); err != nil {
+		t.Fatal(err)
 	}
 	published, err := fx.audit.Get(ctx, domain.ID(assoc.OutcomeAuditID))
 	if err != nil || published.ActorID != fx.admin.UserID || !portablesource.MatchesPublishedAssociationAudit(published, assoc) {
-		t.Fatalf("recovered source publication %+v %v", published, err)
+		t.Fatalf("source retry did not keep the original actor: %+v %v", published.ActorID, err)
+	}
+	grant, err := fx.approval.Approve(ctx, fx.admin, sel)
+	if err != nil || grant.Revision != sel.Revision || grant.CommitAllowed || grant.DomainWrites != 0 {
+		t.Fatalf("approval after source retry: %+v %v", grant, err)
 	}
 	if _, err := fx.repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	kept, err := fx.audit.Get(ctx, domain.ID(assoc.OutcomeAuditID))
+	outcome := rowByField(t, fx, "approval_published")
+	trace := parseTrace(t, outcome.NewValue)
+	if trace["binding"] != assoc.OutcomeAuditID || trace["profile"] != profileID || trace["evidence"] != evidenceRef || trace["evidence_revision"] != revCurrent || trace["revision"] != sel.Revision {
+		t.Fatalf("trace %+v", trace)
+	}
+	kept, err := fx.audit.Get(ctx, domain.ID(trace["binding"]))
 	if err != nil || kept.NewValue != published.NewValue {
-		t.Fatalf("source publication did not survive cleanup: %+v %v", kept, err)
+		t.Fatalf("source publication did not survive cleanup: %v", err)
+	}
+	linked := parseTrace(t, kept.NewValue)
+	if linked["system"] != verifiedSys || linked["dataset"] != verifiedSet || linked["profile"] != profileID || linked["revision"] != revCurrent {
+		t.Fatalf("linked binding %+v", linked)
+	}
+	if strings.Contains(outcome.NewValue, verifiedSet) || strings.Contains(outcome.NewValue, secretRaw) || strings.Contains(outcome.NewValue, secretName) || strings.Contains(outcome.NewValue, "c-ready") {
+		t.Fatal("approval trace copied protected text")
 	}
 }
 
@@ -731,8 +765,9 @@ func TestLegacyJSONIntentRecoversAcrossReopen(t *testing.T) {
 			t.Fatalf("published %d intent %d", countField(t, fx, "approval_published"), countField(t, fx, "approval_intent"))
 		}
 		intent := rowByField(t, fx, "approval_intent")
-		if string(intent.ID) != sealed.IntentAuditID || !strings.HasPrefix(intent.NewValue, "{") {
-			t.Fatalf("intent was rewritten: %+v", intent)
+		outcome := rowByField(t, fx, "approval_published")
+		if string(intent.ID) != sealed.IntentAuditID || !strings.HasPrefix(intent.NewValue, "{") || !strings.HasPrefix(outcome.NewValue, "{") {
+			t.Fatalf("completed history was rewritten")
 		}
 		if _, err := fx.approval.Revalidate(ctx, other, sel); err != nil {
 			t.Fatal(err)
@@ -755,8 +790,8 @@ func TestLegacyJSONIntentRecoversAcrossReopen(t *testing.T) {
 		if string(outcome.ID) != sealed.OutcomeAuditID || outcome.ActorID != fx.admin.UserID {
 			t.Fatalf("outcome %+v stored %s", outcome, sealed.OutcomeAuditID)
 		}
-		if strings.Contains(outcome.NewValue, verifiedSet) || strings.Contains(outcome.NewValue, secretName) {
-			t.Fatalf("recovered outcome copied protected text: %s", outcome.NewValue)
+		if !strings.Contains(outcome.NewValue, "binding=") || strings.Contains(outcome.NewValue, verifiedSet) || strings.Contains(outcome.NewValue, secretName) || strings.Contains(outcome.NewValue, secretRaw) || strings.Contains(outcome.NewValue, "c-ready") {
+			t.Fatal("recovered outcome was not the protected trace")
 		}
 		intent := rowByField(t, fx, "approval_intent")
 		if !strings.HasPrefix(intent.NewValue, "{") || !strings.Contains(intent.NewValue, sealed.Revision) {
@@ -797,59 +832,6 @@ func TestLegacyJSONIntentRecoversAcrossReopen(t *testing.T) {
 			t.Fatalf("prior intent was rewritten: %s", intent.NewValue)
 		}
 	})
-}
-
-func TestMissingBindingAuditRecoveredBeforeCleanup(t *testing.T) {
-	ctx := context.Background()
-	raw := archive(t, "export-1", contactLine("c-ready", secretName, ""))
-	fx := prepareFixture(t, raw, true)
-	assoc, ok, err := fx.repo.Association(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
-	if err != nil || !ok {
-		t.Fatalf("association ok=%v err=%v", ok, err)
-	}
-	if _, err := fx.audit.Get(ctx, domain.ID(assoc.OutcomeAuditID)); !errors.Is(err, repository.ErrNotFound) {
-		t.Fatalf("publication row already present: %v", err)
-	}
-	blocked := &blockField{base: fx.audit, field: "source_association_published"}
-	refused, err := New(fx.repo, fx.users, fx.contracts, blocked)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sel := fx.selection("c-ready")
-	revision, err := refused.Revision(ctx, fx.admin, sel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sel.Revision = revision
-	if _, err := refused.Approve(ctx, fx.admin, sel); err == nil || strings.Contains(err.Error(), secretName) {
-		t.Fatalf("approval acknowledged a missing binding audit: %v", err)
-	}
-	if countField(t, fx, "approval_published") != 0 || countAny(t, fx, "source_association_published") != 0 {
-		t.Fatal("a blocked binding recovery was stored")
-	}
-	grantedSel := fx.approveReady(t, "c-ready")
-	if _, err := fx.repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	outcome := rowByField(t, fx, "approval_published")
-	trace := parseTrace(t, outcome.NewValue)
-	if trace["binding"] != assoc.OutcomeAuditID || trace["profile"] != profileID || trace["evidence_revision"] != revCurrent || trace["revision"] != grantedSel.Revision {
-		t.Fatalf("trace %+v", trace)
-	}
-	binding, err := fx.audit.Get(ctx, domain.ID(trace["binding"]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if binding.ActorID != fx.admin.UserID || binding.Field != "source_association_published" {
-		t.Fatalf("binding row %+v", binding)
-	}
-	linked := parseTrace(t, binding.NewValue)
-	if linked["system"] != verifiedSys || linked["dataset"] != verifiedSet || linked["evidence"] != evidenceRef || linked["revision"] != revCurrent {
-		t.Fatalf("linked %+v", linked)
-	}
-	if strings.Contains(outcome.NewValue, verifiedSet) || strings.Contains(outcome.NewValue, secretRaw) || strings.Contains(outcome.NewValue, "c-ready") {
-		t.Fatalf("approval row copied protected text: %s", outcome.NewValue)
-	}
 }
 
 func TestApprovalSourcesDoNotImportWriters(t *testing.T) {

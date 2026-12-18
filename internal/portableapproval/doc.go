@@ -18,9 +18,11 @@
 // audit value is `revision`, `profile`, `evidence`, `evidence_revision`, and
 // `binding`. `binding` is the published source-association audit id. That row
 // holds the verified source system, dataset, and evidence revision, and it
-// remains after the staging scope is cancelled or removed. If that publication
-// row is missing, it is appended from the stored association and the original
-// association actor before the approval outcome is acknowledged. The approval
+// remains after the staging scope is cancelled or removed. Approval and
+// revalidation require that publication row to exist and match the sealed
+// binding. The original administrator's source retry appends a missing row.
+// Until that row matches, approval returns an error and does not publish
+// a contact seal. The approval
 // value does not include evidence payload, contact names, source contact ids,
 // or the dataset id. An older intent whose value is the JSON binding, or only
 // the preview revision, is accepted when it matches the seal and is not
