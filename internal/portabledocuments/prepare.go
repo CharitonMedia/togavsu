@@ -47,6 +47,8 @@ type File struct {
 	Folder         Reference `json:"folder"`
 	Versions       []Version `json:"versions"`
 	Approved       bool      `json:"approved"`
+	// restricted means the source declared an access flag this slice cannot keep.
+	restricted bool
 }
 
 // Version is one immutable source version. Original is OriginalVerified or
@@ -315,6 +317,7 @@ func (c *checker) preparation(result Result) (*Preparation, error) {
 			Folder:         file.folder.reference(),
 			Versions:       versions,
 			Approved:       fileApproved(file, versions),
+			restricted:     file.restricted,
 		})
 	}
 	if err := c.ctx.Err(); err != nil {

@@ -102,6 +102,17 @@ func TestImportRejectsClosedShapes(t *testing.T) {
 			t.Fatalf("err %v", err)
 		}
 	})
+	t.Run("attorney only", func(t *testing.T) {
+		restricted := planCase(t, `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"attorney_only":true}`, versionLine("ver-1", "file-1", 1, originalBody, false, false), "", map[string]string{
+			"documents/file-1/ver-1/original": originalBody,
+		})
+		_, err := Import(context.Background(), nil, staff, ImportRequest{
+			Archive: bytes.NewReader(restricted), Size: int64(len(restricted)), Mappings: mapped, Identity: id, Review: review,
+		})
+		if !errors.Is(err, ErrRejected) {
+			t.Fatalf("err %v", err)
+		}
+	})
 	t.Run("module", func(t *testing.T) {
 		module := staff
 		module.Source = domain.SourceModule

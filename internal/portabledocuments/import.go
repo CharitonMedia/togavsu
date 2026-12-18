@@ -179,8 +179,20 @@ func declaredMedia(value string) bool {
 	if value == "" || len(value) > nameLimit || controls(value) {
 		return false
 	}
-	_, _, err := mime.ParseMediaType(value)
-	return err == nil
+	parsed, _, err := mime.ParseMediaType(value)
+	return err == nil && mediaPair(parsed)
+}
+
+func mediaPair(parsed string) bool {
+	parts := strings.Split(parsed, "/")
+	var count int
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		count++
+	}
+	return count == one+one
 }
 
 func controls(value string) bool {

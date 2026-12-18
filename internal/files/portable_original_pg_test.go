@@ -261,7 +261,7 @@ func TestPortableOriginalParameterizedMedia(t *testing.T) {
 		t.Fatalf("provenance media %q %v", stored, err)
 	}
 
-	malformed := singleArchive(t, "file-bad", "ver-bad", "matter-1", "", "text/plain; charset", text)
+	malformed := singleArchive(t, "file-bad", "ver-bad", "matter-1", "", "text", text)
 	before := countRows(t, e, `SELECT count(*) FROM portable_document_provenance`)
 	filesBefore := countRows(t, e, `SELECT count(*) FROM files`)
 	badID := id
@@ -272,6 +272,24 @@ func TestPortableOriginalParameterizedMedia(t *testing.T) {
 	}
 	if countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != before || countRows(t, e, `SELECT count(*) FROM files`) != filesBefore {
 		t.Fatal("malformed media type wrote a file")
+	}
+}
+
+func TestPortableOriginalRejectsDeclaredAccess(t *testing.T) {
+	e := files.OpenTestEnv(t)
+	ctx := context.Background()
+	body := zipArchive(t, map[string]string{
+		"matters": `{"id":"matter-1"}`,
+		"files":   `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"attorney_only":true}`,
+		"file_versions": fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"number":1,"media_type":"application/pdf","size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`,
+			len(portableBody), shaHex([]byte(portableBody)), portableSavedAt),
+	}, map[string]string{"documents/file-1/ver-1/original": portableBody})
+	_, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), importRequest(body, string(e.OpenMatter()), "", portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-access"}, "Secret.pdf"))
+	if err == nil {
+		t.Fatal("attorney-only source was stored without the flag")
+	}
+	if countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
+		t.Fatal("restricted source wrote a file")
 	}
 }
 

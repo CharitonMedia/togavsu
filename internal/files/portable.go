@@ -191,10 +191,23 @@ func validMediaType(value string) bool {
 	if value == "" || len(value) > maxName || controls(value) {
 		return false
 	}
-	// ParseMediaType accepts parameter whitespace, such as "charset=utf-8".
-	// The declared text is what provenance stores; parsing does not rewrite it.
-	_, _, err := mime.ParseMediaType(value)
-	return err == nil
+	// ParseMediaType accepts parameter whitespace, such as "charset=utf-8", and
+	// also Content-Disposition values that have no subtype. The declared text
+	// is what provenance stores; parsing does not rewrite it.
+	parsed, _, err := mime.ParseMediaType(value)
+	return err == nil && mediaPair(parsed)
+}
+
+func mediaPair(parsed string) bool {
+	parts := strings.Split(parsed, "/")
+	var count int
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		count++
+	}
+	return count == int(zero)+1+1
 }
 
 func portableToken(value string) bool {

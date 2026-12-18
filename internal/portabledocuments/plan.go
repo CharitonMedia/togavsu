@@ -239,6 +239,9 @@ func documentCode(file File, matter, contact, folder Anchor, versions []VersionP
 	if !currentIsLast(file.CurrentVersion, versions) {
 		ranked = append(ranked, codeContradictory)
 	}
+	if file.restricted {
+		ranked = append(ranked, codeUnsupported)
+	}
 	ranked = append(ranked, matter.Code, contact.Code, folder.Code)
 	if folder.DestinationID != "" && matter.DestinationID == "" {
 		ranked = append(ranked, codeUnresolved)
@@ -270,7 +273,7 @@ func currentIsLast(current string, versions []VersionPlan) bool {
 
 func highest(codes []string) string {
 	// Earlier codes outrank later ones. An empty code is not a finding.
-	for _, want := range []string{codeContradictory, codeWithheld, codeUnresolved} {
+	for _, want := range []string{codeContradictory, codeUnsupported, codeWithheld, codeUnresolved} {
 		for _, code := range codes {
 			if code == want {
 				return want
