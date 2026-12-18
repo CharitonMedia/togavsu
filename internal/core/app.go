@@ -453,6 +453,10 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(err)
 	}
+	ph.ApplicationVersion = Version
+	ph.RefreshPrincipal = func(r *http.Request) (domain.Principal, error) {
+		return app.principal(r.WithContext(context.WithValue(r.Context(), callerKey{}, &callerMemo{})))
+	}
 	app.practice = ph.Routes()
 	dataDir, cli, dist := cfg.DataDir, cfg.WordcraftCLI, cfg.EditorDist
 	if dataDir == "" {

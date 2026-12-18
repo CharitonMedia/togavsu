@@ -27,6 +27,10 @@ type Handler struct {
 	Root      string
 	FS        fs.FS
 	Principal func(*http.Request) (domain.Principal, error)
+	// ApplicationVersion identifies the core build in portable archives.
+	ApplicationVersion string
+	// RefreshPrincipal reauthenticates a caller before publishing a portable archive.
+	RefreshPrincipal func(*http.Request) (domain.Principal, error)
 	// Panels adds the matter screen's module items (PRD 9.4, 9.9): enabled modules' matter
 	// tabs as framed pages and their extension rows for this matter, read as the viewer.
 	// The core sets it when it wires the module runtime; nil shows none.
