@@ -99,6 +99,8 @@ type CleanupResult struct {
 // claims. A later association file in that scope binds the snapshot digest to
 // independent evidence; writing it does not authorize the caller or allow
 // commit. There is no approval route, signature, or domain write.
+// A document approval seal may sit beside the contact approval seal. It does
+// not write a destination file.
 // Scope locks live outside the scope directory, so cleanup can remove a
 // scope without unlinking a lock a waiter still holds. Owner and job are
 // rejected when they contain a NUL, before any path or key binding is computed.
@@ -436,6 +438,9 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 	if err := checkContactApprovalRemoval(dir); err != nil {
 		return err
 	}
+	if err := checkDocumentApprovalRemoval(dir); err != nil {
+		return err
+	}
 	if err := writeStamp(dir, fileCancelled, stateCancelled, r.clock()); err != nil {
 		return err
 	}
@@ -447,6 +452,9 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 		}
 	}
 	if err := r.removeContactApprovals(dir); err != nil {
+		return err
+	}
+	if err := r.removeDocumentApprovals(dir); err != nil {
 		return err
 	}
 	return persistDir(dir)
@@ -625,6 +633,23 @@ func (r *Repository) load(ctx context.Context, scope Scope) (durableBody, error)
 		return durableBody{}, ErrNotPublished
 	}
 	return body, nil
+}
+
+// OpenSnapshot returns a copy of the published archive and its digest.
+// A cancelled or unpublished scope fails closed. The preview is not rewritten.
+func (r *Repository) OpenSnapshot(ctx context.Context, scope Scope) ([]byte, string, error) {
+	body, err := r.load(ctx, scope)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(body.Snapshot) == 0 || body.SnapshotDigest == "" {
+		return nil, "", ErrCorrupt
+	}
+	sum := sha256.Sum256(body.Snapshot)
+	if hex.EncodeToString(sum[:]) != body.SnapshotDigest {
+		return nil, "", ErrCorrupt
+	}
+	return append([]byte(nil), body.Snapshot...), body.SnapshotDigest, nil
 }
 
 func (r *Repository) available() error {
@@ -1103,6 +1128,11 @@ func scopeDirName(name string) bool {
 
 func cleanupDir(dir string, cutoff time.Time) (bool, bool, error) {
 	if err := checkContactApprovalRemoval(dir); errors.Is(err, ErrApprovalAuditPending) {
+		return false, false, nil
+	} else if err != nil {
+		return false, false, err
+	}
+	if err := checkDocumentApprovalRemoval(dir); errors.Is(err, ErrDocumentApprovalAuditPending) {
 		return false, false, nil
 	} else if err != nil {
 		return false, false, err

@@ -19,6 +19,7 @@ func OpenTestEnv(t *testing.T) *TestEnv {
 }
 
 func (x *TestEnv) Service() *Service          { return x.e.svc }
+func (x *TestEnv) Admin() domain.Principal    { return x.e.admin }
 func (x *TestEnv) Pool() *sql.DB              { return x.e.pool }
 func (x *TestEnv) Root() string               { return x.e.root }
 func (x *TestEnv) Staff() domain.Principal    { return x.e.staff }

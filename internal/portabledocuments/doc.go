@@ -58,6 +58,7 @@
 // both files are ready to insert and share one destination matter. Plan does
 // not write a file, a database row, a route, a permission, or a retention change.
 //
+// SupportedOriginal reports that same shape from a handoff and does not write.
 // Import is the one write in this package. It accepts a handoff with exactly
 // one new matter document whose only original is verified source version 1
 // and whose current version is that original. The caller supplies the

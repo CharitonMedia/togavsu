@@ -1,0 +1,457 @@
+package portableimport
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"mime"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	fileDocumentApproval        = "document-approval"
+	fileDocumentApprovalPending = "document-approval.pending"
+	fileDocumentApprovalAudited = "document-approval.audited"
+
+	// DocumentApprovalNone means this scope has no document-approval seal.
+	DocumentApprovalNone = "none"
+	// DocumentApprovalPending means a seal was started and has not been published.
+	DocumentApprovalPending = "pending"
+	// DocumentApprovalPublished means the document-approval seal is durable.
+	DocumentApprovalPublished = "published"
+)
+
+// ErrDocumentApprovalConflict means a stored document approval differs from
+// the one being written. The stored bytes are left unchanged.
+var ErrDocumentApprovalConflict = errors.New("portable import document approval conflicts")
+
+// ErrDocumentApprovalAuditPending means cancellation must wait for the
+// document approval audit recovery.
+var ErrDocumentApprovalAuditPending = errors.New("portable import document approval audit is pending")
+
+// DocumentApproval is the sealed record of one explicit original approval.
+// It carries the source identity, the original digest, and the reviewed
+// destination. It does not carry archive bytes.
+type DocumentApproval struct {
+	Revision          string `json:"revision"`
+	ArchiveDigest     string `json:"archive_digest"`
+	FirmID            string `json:"firm_id"`
+	JobID             string `json:"job_id"`
+	ProfileID         string `json:"profile_id"`
+	Namespace         string `json:"namespace"`
+	SourceSystem      string `json:"source_system"`
+	DatasetID         string `json:"dataset_id"`
+	EvidenceReference string `json:"evidence_reference"`
+	EvidenceRevision  string `json:"evidence_revision"`
+	AdministratorID   string `json:"administrator_id"`
+	OperationID       string `json:"operation_id"`
+	IntentAuditID     string `json:"intent_audit_id"`
+	OutcomeAuditID    string `json:"outcome_audit_id"`
+	SourceFileID      string `json:"source_file_id"`
+	SourceVersionID   string `json:"source_version_id"`
+	OriginalSHA256    string `json:"original_sha256"`
+	SizeBytes         uint64 `json:"size_bytes"`
+	MediaType         string `json:"media_type"`
+	MatterID          string `json:"matter_id"`
+	FolderID          string `json:"folder_id"`
+	DisplayName       string `json:"display_name"`
+}
+
+// beforeDocumentApprovalPublish runs while the evidence and scope locks are
+// held, after the intent phase and before the approval seal is published.
+// Tests stop between those steps. Production leaves it unset.
+var beforeDocumentApprovalPublish = func() error { return nil }
+
+// SetDocumentApprovalBarrier installs that test seam. A nil function is a no-op.
+func SetDocumentApprovalBarrier(publish func() error) {
+	if publish == nil {
+		publish = func() error { return nil }
+	}
+	beforeDocumentApprovalPublish = publish
+}
+
+// DocumentApproval reads the published document approval. ok is false when
+// this scope has none. A cancelled scope fails closed.
+func (r *Repository) DocumentApproval(ctx context.Context, scope Scope) (DocumentApproval, bool, error) {
+	return r.documentApproval(ctx, scope, nil)
+}
+
+// RecoverDocumentApprovalOutcome records publication under the staging scope lock.
+func (r *Repository) RecoverDocumentApprovalOutcome(ctx context.Context, scope Scope, phase func(string, DocumentApproval) error) (DocumentApproval, bool, error) {
+	if phase == nil {
+		return DocumentApproval{}, false, ErrScope
+	}
+	return r.documentApproval(ctx, scope, phase)
+}
+
+func (r *Repository) documentApproval(ctx context.Context, scope Scope, phase func(string, DocumentApproval) error) (DocumentApproval, bool, error) {
+	body, err := r.load(ctx, scope)
+	if err != nil {
+		return DocumentApproval{}, false, err
+	}
+	unlock, err := r.lockScope(scope, false)
+	if err != nil {
+		return DocumentApproval{}, false, err
+	}
+	defer unlock()
+	if r.cancelled(scope) {
+		return DocumentApproval{}, false, ErrCancelled
+	}
+	approval, ok, err := r.readDocumentApproval(scope, body.SnapshotDigest, fileDocumentApproval)
+	if err != nil || !ok {
+		return DocumentApproval{}, false, err
+	}
+	if approval.ArchiveDigest != body.SnapshotDigest || approval.FirmID != scope.Owner || approval.JobID != scope.Job {
+		return DocumentApproval{}, false, ErrCorrupt
+	}
+	if err := persistDir(r.scopePath(scope)); err != nil {
+		return DocumentApproval{}, false, err
+	}
+	if phase != nil {
+		if err := r.recordDocumentApprovalOutcome(scope, approval, phase); err != nil {
+			return DocumentApproval{}, false, err
+		}
+	}
+	return approval, true, nil
+}
+
+// PublishDocumentApproval stores approval after checking that its evidence
+// revision is still current. A published approval is live while its evidence
+// revision is still current and its original and destination match the request.
+// A different live approval is left in place. authorize runs before the pending
+// seal is written and again after beforeDocumentApprovalPublish. A different
+// administrator may abandon an unpublished approval only when canAbandon
+// confirms the original actor lost authority.
+func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, approval DocumentApproval, phase func(string, DocumentApproval) error, authorize func() error, canAbandon func(DocumentApproval) (bool, error)) (DocumentApproval, error) {
+	if err := r.available(); err != nil {
+		return DocumentApproval{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return DocumentApproval{}, err
+	}
+	if phase == nil || authorize == nil || !validDocumentApproval(scope, approval) {
+		return DocumentApproval{}, ErrScope
+	}
+	unlock, err := r.lockEvidenceAndScope(scope, approval.EvidenceReference)
+	if err != nil {
+		return DocumentApproval{}, err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return DocumentApproval{}, err
+	}
+	if r.cancelled(scope) {
+		return DocumentApproval{}, ErrCancelled
+	}
+	body, ok, err := r.publishedBody(scope)
+	if err != nil {
+		return DocumentApproval{}, err
+	}
+	if !ok || body.SnapshotDigest != approval.ArchiveDigest {
+		return DocumentApproval{}, ErrNotPublished
+	}
+	current, currentOK, err := r.currentRevision(scope.Owner, approval.EvidenceReference)
+	if err != nil {
+		return DocumentApproval{}, err
+	}
+	published, publishedOK, err := r.readDocumentApproval(scope, body.SnapshotDigest, fileDocumentApproval)
+	if err != nil {
+		return DocumentApproval{}, err
+	}
+	pending, pendingOK, err := r.readDocumentApproval(scope, body.SnapshotDigest, fileDocumentApprovalPending)
+	if err != nil && !errors.Is(err, ErrCorrupt) {
+		return DocumentApproval{}, err
+	}
+	if errors.Is(err, ErrCorrupt) {
+		if err := r.discardDocumentPending(scope); err != nil {
+			return DocumentApproval{}, err
+		}
+		pendingOK = false
+	}
+	if pendingOK && currentOK && pending.EvidenceRevision != current {
+		if err := phase(ApprovalPhaseAbandoned, pending); err != nil {
+			return DocumentApproval{}, err
+		}
+		if err := r.discardDocumentPending(scope); err != nil {
+			return DocumentApproval{}, err
+		}
+		pendingOK = false
+	}
+	if pendingOK && pending.AdministratorID != approval.AdministratorID {
+		if canAbandon == nil {
+			return DocumentApproval{}, ErrDocumentApprovalConflict
+		}
+		if err := authorize(); err != nil {
+			return DocumentApproval{}, err
+		}
+		abandon, err := canAbandon(pending)
+		if err != nil {
+			return DocumentApproval{}, err
+		}
+		if !abandon {
+			return DocumentApproval{}, ErrDocumentApprovalConflict
+		}
+		if err := phase(ApprovalPhaseAbandoned, pending); err != nil {
+			return DocumentApproval{}, err
+		}
+		if err := r.discardDocumentPending(scope); err != nil {
+			return DocumentApproval{}, err
+		}
+		pendingOK = false
+	}
+	if pendingOK && !sameDocumentApproval(pending, approval) {
+		if err := r.discardDocumentPending(scope); err != nil {
+			return DocumentApproval{}, err
+		}
+		pendingOK = false
+	}
+	if !pendingOK && publishedOK && sameDocumentApproval(published, approval) {
+		if !currentOK || current != approval.EvidenceRevision {
+			return DocumentApproval{}, ErrEvidenceNotCurrent
+		}
+		if err := authorize(); err != nil {
+			return DocumentApproval{}, err
+		}
+		if err := persistDir(r.scopePath(scope)); err != nil {
+			return DocumentApproval{}, err
+		}
+		if err := r.recordDocumentApprovalOutcome(scope, published, phase); err != nil {
+			return DocumentApproval{}, err
+		}
+		return published, nil
+	}
+	if publishedOK && !sameDocumentApproval(published, approval) && documentApprovalStillLive(published, approval, current, currentOK) {
+		return DocumentApproval{}, ErrDocumentApprovalConflict
+	}
+	if !currentOK || current != approval.EvidenceRevision {
+		return DocumentApproval{}, ErrEvidenceNotCurrent
+	}
+	if err := authorize(); err != nil {
+		return DocumentApproval{}, err
+	}
+	staged := approval
+	if pendingOK {
+		staged = pending
+		if err := persistDir(r.scopePath(scope)); err != nil {
+			return DocumentApproval{}, err
+		}
+	} else if err := r.writeDocumentPending(scope, staged); err != nil {
+		return DocumentApproval{}, err
+	}
+	if err := phase(ApprovalPhaseIntent, staged); err != nil {
+		return DocumentApproval{}, err
+	}
+	if err := beforeDocumentApprovalPublish(); err != nil {
+		return DocumentApproval{}, err
+	}
+	if err := authorize(); err != nil {
+		return DocumentApproval{}, err
+	}
+	current, currentOK, err = r.currentRevision(scope.Owner, staged.EvidenceReference)
+	if err != nil {
+		return DocumentApproval{}, err
+	}
+	if !currentOK || current != staged.EvidenceRevision {
+		return DocumentApproval{}, ErrEvidenceNotCurrent
+	}
+	publishedNow, publishedNowOK, err := r.readDocumentApproval(scope, staged.ArchiveDigest, fileDocumentApproval)
+	if err != nil {
+		return DocumentApproval{}, err
+	}
+	if publishedNowOK && !sameDocumentApproval(publishedNow, staged) {
+		if documentApprovalStillLive(publishedNow, staged, current, currentOK) {
+			return DocumentApproval{}, ErrDocumentApprovalConflict
+		}
+		if err := phase(ApprovalPhaseOutcome, publishedNow); err != nil {
+			return DocumentApproval{}, err
+		}
+	}
+	if err := r.publishDocumentPending(scope, staged); err != nil {
+		return DocumentApproval{}, err
+	}
+	if err := r.recordDocumentApprovalOutcome(scope, staged, phase); err != nil {
+		return DocumentApproval{}, err
+	}
+	return staged, nil
+}
+
+func (r *Repository) writeDocumentPending(scope Scope, approval DocumentApproval) error {
+	raw, err := json.Marshal(approval)
+	if err != nil {
+		return ErrCorrupt
+	}
+	sealed, err := sealWith(r.key, documentApprovalAAD(scope, approval.ArchiveDigest), raw)
+	if err != nil {
+		return err
+	}
+	return replaceSealed(r.scopePath(scope), r.root, fileDocumentApprovalPending, sealed)
+}
+
+func (r *Repository) discardDocumentPending(scope Scope) error {
+	dir := r.scopePath(scope)
+	if err := removeIfExists(filepath.Join(dir, fileDocumentApprovalPending)); err != nil {
+		return err
+	}
+	if err := removeIfExists(filepath.Join(dir, fileDocumentApprovalPending+stampPartialExt)); err != nil {
+		return err
+	}
+	return persistDir(dir)
+}
+
+func (r *Repository) publishDocumentPending(scope Scope, approval DocumentApproval) error {
+	dir := r.scopePath(scope)
+	pending, ok, err := r.readDocumentApproval(scope, approval.ArchiveDigest, fileDocumentApprovalPending)
+	if err != nil {
+		return err
+	}
+	if !ok || !sameDocumentApproval(pending, approval) || pending.OperationID != approval.OperationID {
+		return ErrDocumentApprovalConflict
+	}
+	if err := removeIfExists(filepath.Join(dir, fileDocumentApprovalAudited)); err != nil {
+		return err
+	}
+	if err := persistDir(dir); err != nil {
+		return err
+	}
+	if err := os.Rename(filepath.Join(dir, fileDocumentApprovalPending), filepath.Join(dir, fileDocumentApproval)); err != nil {
+		return err
+	}
+	return persistDir(dir)
+}
+
+func (r *Repository) readDocumentApproval(scope Scope, digest, name string) (DocumentApproval, bool, error) {
+	raw, ok, err := readSealed(r.key, documentApprovalAAD(scope, digest), filepath.Join(r.scopePath(scope), name))
+	if err != nil || !ok {
+		if err != nil {
+			return DocumentApproval{}, false, ErrCorrupt
+		}
+		return DocumentApproval{}, false, nil
+	}
+	var approval DocumentApproval
+	if json.Unmarshal(raw, &approval) != nil || !validDocumentApproval(scope, approval) || approval.ArchiveDigest != digest {
+		return DocumentApproval{}, false, ErrCorrupt
+	}
+	return approval, true, nil
+}
+
+func (r *Repository) recordDocumentApprovalOutcome(scope Scope, approval DocumentApproval, phase func(string, DocumentApproval) error) error {
+	if err := phase(ApprovalPhaseOutcome, approval); err != nil {
+		return err
+	}
+	return writeStamp(r.scopePath(scope), fileDocumentApprovalAudited, "audited", r.clock())
+}
+
+func checkDocumentApprovalRemoval(dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, fileDocumentApproval)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	_, err := os.Stat(filepath.Join(dir, fileDocumentApprovalAudited))
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrDocumentApprovalAuditPending
+	}
+	return err
+}
+
+func (r *Repository) removeDocumentApprovals(dir string) error {
+	for _, name := range []string{
+		fileDocumentApproval,
+		fileDocumentApprovalPending,
+		fileDocumentApproval + stampPartialExt,
+		fileDocumentApprovalPending + stampPartialExt,
+		fileDocumentApprovalAudited,
+		fileDocumentApprovalAudited + stampPartialExt,
+	} {
+		if err := removeIfExists(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// documentApprovalStillLive reports that the stored seal is still the approval
+// for the current evidence. A different original or destination stays in place
+// until that evidence revision changes.
+func documentApprovalStillLive(published, next DocumentApproval, current string, currentOK bool) bool {
+	return currentOK && published.EvidenceRevision == current && next.EvidenceRevision == current
+}
+
+func documentApprovalAAD(scope Scope, digest string) []byte {
+	return boundAAD("document-approval", scope.Owner, scope.Job, digest)
+}
+
+func validDocumentApproval(scope Scope, approval DocumentApproval) bool {
+	if approval.FirmID != scope.Owner || approval.JobID != scope.Job {
+		return false
+	}
+	if !validLabel(approval.Revision) || len(approval.Revision) != digestHexLen() || !validLabel(approval.ArchiveDigest) || len(approval.ArchiveDigest) != digestHexLen() {
+		return false
+	}
+	if !validLabel(approval.ProfileID) || !validLabel(approval.Namespace) || !validLabel(approval.SourceSystem) || !validLabel(approval.DatasetID) {
+		return false
+	}
+	if !validLabel(approval.EvidenceReference) || !validLabel(approval.EvidenceRevision) || !validLabel(approval.AdministratorID) {
+		return false
+	}
+	if !validLabel(approval.OperationID) || !validLabel(approval.IntentAuditID) || !validLabel(approval.OutcomeAuditID) {
+		return false
+	}
+	if !validSourceToken(approval.SourceFileID) || !validSourceToken(approval.SourceVersionID) {
+		return false
+	}
+	if !validLabel(approval.OriginalSHA256) || len(approval.OriginalSHA256) != digestHexLen() || !validMediaLabel(approval.MediaType) {
+		return false
+	}
+	if !validLabel(approval.MatterID) || !validDisplayName(approval.DisplayName) {
+		return false
+	}
+	if approval.FolderID != "" && !validLabel(approval.FolderID) {
+		return false
+	}
+	return true
+}
+
+func validSourceToken(value string) bool {
+	if value == "" || len(value) > 1<<10 || value != strings.TrimSpace(value) || strings.ContainsAny(value, "/\\\x00") {
+		return false
+	}
+	return utf8.ValidString(value)
+}
+
+func validMediaLabel(value string) bool {
+	if !validLabel(value) {
+		return false
+	}
+	parsed, _, err := mime.ParseMediaType(value)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(parsed, "/")
+	return len(parts) == 2 && parts[0] != "" && parts[1] != ""
+}
+
+func validDisplayName(name string) bool {
+	if name == "" || len(name) > 1<<8-1 || strings.TrimSpace(name) != name {
+		return false
+	}
+	return utf8.ValidString(name) && !strings.ContainsAny(name, "/\\\x00")
+}
+
+func sameDocumentApproval(a, b DocumentApproval) bool {
+	a.OperationID, a.IntentAuditID, a.OutcomeAuditID = "", "", ""
+	b.OperationID, b.IntentAuditID, b.OutcomeAuditID = "", "", ""
+	left, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(b)
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(left, right)
+}
