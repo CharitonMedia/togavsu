@@ -277,7 +277,7 @@ func TestDurableContextCancelDoesNotPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() && entry.Name() != scopeLockDir {
 			t.Fatal("cancelled stage created a scope directory")
 		}
 	}
@@ -529,6 +529,225 @@ func TestDurableRejectsCommittedPreview(t *testing.T) {
 	}
 	_, err = repo.Resume(context.Background(), scope)
 	assertClosedError(t, err, ErrCorrupt)
+}
+
+func TestDurableCleanupOverlapKeepsScopeExclusion(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	preview, raw := stageMarker(t, repo, scope)
+	before, err := os.Stat(repo.scopeLockPath(scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := make(chan struct{})
+	release := make(chan struct{})
+	previousLocked := afterScopeLocked
+	previousWaiting := beforeScopeExclusion
+	t.Cleanup(func() {
+		afterScopeLocked = previousLocked
+		beforeScopeExclusion = previousWaiting
+	})
+	var once sync.Once
+	afterScopeLocked = func() error {
+		once.Do(func() { close(held) })
+		<-release
+		return nil
+	}
+	type resumeResult struct {
+		preview Preview
+		err     error
+	}
+	resumed := make(chan resumeResult, 1)
+	go func() {
+		got, err := repo.Resume(context.Background(), scope)
+		resumed <- resumeResult{got, err}
+	}()
+	<-held
+	arrived := make(chan struct{})
+	beforeScopeExclusion = func() { close(arrived) }
+	type cleanupResult struct {
+		result CleanupResult
+		err    error
+	}
+	cleaned := make(chan cleanupResult, 1)
+	go func() {
+		result, err := repo.Cleanup(context.Background(), time.Now().Add(time.Hour))
+		cleaned <- cleanupResult{result, err}
+	}()
+	<-arrived
+	if _, err := os.Stat(publishedPath(repo, scope)); err != nil {
+		t.Fatalf("cleanup removed the scope while its lock was held: %v", err)
+	}
+	close(release)
+	got := <-resumed
+	if got.err != nil || previewJSON(t, got.preview) != previewJSON(t, preview) {
+		t.Fatalf("resume during overlap: %v", got.err)
+	}
+	finished := <-cleaned
+	if finished.err != nil || finished.result.RemovedJobs != 1 {
+		t.Fatalf("cleanup %+v %v", finished.result, finished.err)
+	}
+	if _, err := repo.Resume(context.Background(), scope); !errors.Is(err, ErrNotPublished) {
+		t.Fatal(err)
+	}
+	if _, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(repo.scopeLockPath(scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Fatal("scope lock file changed across cleanup and recreation")
+	}
+	assertNoPlaintext(t, repo.root, raw)
+}
+
+func TestDurableDirectorySyncOrderAndFailure(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	raw := markerArchive(t)
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	var order []string
+	persistDir = func(dir string) error {
+		order = append(order, dir)
+		return previous(dir)
+	}
+	if _, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	if !syncBefore(order, repo.root, repo.scopePath(scope)) {
+		t.Fatalf("parent sync did not precede the scope directory: %v", order)
+	}
+	order = nil
+	cancelScope := Scope{Owner: "owner-1", Job: "sync-cancel"}
+	if err := repo.Cancel(context.Background(), cancelScope); err != nil {
+		t.Fatal(err)
+	}
+	if !syncBefore(order, repo.root, repo.scopePath(cancelScope)) {
+		t.Fatalf("cancel parent sync did not precede the scope directory: %v", order)
+	}
+
+	persistDir = func(dir string) error {
+		if dir == repo.root {
+			return errors.New("injected directory sync failure")
+		}
+		return previous(dir)
+	}
+	failedScope := Scope{Owner: "owner-1", Job: "sync-fail"}
+	_, err := repo.Stage(context.Background(), failedScope, bytes.NewReader(raw), int64(len(raw)))
+	if err == nil || strings.Contains(err.Error(), diskMarker) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(publishedPath(repo, failedScope)); !os.IsNotExist(err) {
+		t.Fatal("stage acknowledged publication without a durable parent entry")
+	}
+	cancelFail := Scope{Owner: "owner-1", Job: "cancel-sync-fail"}
+	if err := repo.Cancel(context.Background(), cancelFail); err == nil || strings.Contains(err.Error(), diskMarker) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo.scopePath(cancelFail), fileCancelled)); !os.IsNotExist(err) {
+		t.Fatal("cancel acknowledged a marker without a durable parent entry")
+	}
+	scopeSync := Scope{Owner: "owner-1", Job: "scope-sync-fail"}
+	persistDir = func(dir string) error {
+		if dir == repo.scopePath(scopeSync) {
+			return errors.New("injected directory sync failure")
+		}
+		return previous(dir)
+	}
+	_, err = repo.Stage(context.Background(), scopeSync, bytes.NewReader(raw), int64(len(raw)))
+	if err == nil || strings.Contains(err.Error(), diskMarker) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(publishedPath(repo, scopeSync)); !os.IsNotExist(err) {
+		t.Fatal("stage acknowledged publication without a durable scope directory")
+	}
+	cancelScopeSync := Scope{Owner: "owner-1", Job: "cancel-scope-sync"}
+	persistDir = func(dir string) error {
+		if dir == repo.scopePath(cancelScopeSync) {
+			return errors.New("injected directory sync failure")
+		}
+		return previous(dir)
+	}
+	if err := repo.Cancel(context.Background(), cancelScopeSync); err == nil || strings.Contains(err.Error(), diskMarker) {
+		t.Fatal("cancel acknowledged a failed scope directory sync")
+	}
+}
+
+func TestDurableRepositoryRootParentIsSynced(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "staging-root")
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	var sawParent bool
+	persistDir = func(dir string) error {
+		if dir == parent {
+			sawParent = true
+		}
+		return previous(dir)
+	}
+	if _, err := OpenRepository(root, stagingKey(7)); err != nil {
+		t.Fatal(err)
+	}
+	if !sawParent {
+		t.Fatal("new repository root was not persisted in its parent")
+	}
+	persistDir = func(dir string) error {
+		if dir == parent {
+			return errors.New("injected directory sync failure")
+		}
+		return previous(dir)
+	}
+	other := filepath.Join(parent, "staging-other")
+	if _, err := OpenRepository(other, stagingKey(7)); err == nil {
+		t.Fatal("repository opened without a durable root entry")
+	}
+}
+
+func TestDurableRejectsEmbeddedNUL(t *testing.T) {
+	repo := newStagingRepo(t)
+	raw := markerArchive(t)
+	pairs := []Scope{
+		{Owner: "alpha\x00beta", Job: "gamma"},
+		{Owner: "alpha", Job: "beta\x00gamma"},
+	}
+	if repo.scopePath(pairs[0]) == repo.scopePath(pairs[1]) || bytes.Equal(scopeAAD(pairs[0]), scopeAAD(pairs[1])) {
+		t.Fatal("owner and job encodings alias")
+	}
+	for _, scope := range pairs {
+		_, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+		assertClosedError(t, err, ErrScope)
+		if strings.Contains(err.Error(), "alpha") || strings.Contains(err.Error(), "gamma") {
+			t.Fatalf("error leaked scope text: %v", err)
+		}
+		_, err = repo.Resume(context.Background(), scope)
+		assertClosedError(t, err, ErrScope)
+		if err := repo.Cancel(context.Background(), scope); !errors.Is(err, ErrScope) {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(repo.scopePath(scope)); !os.IsNotExist(err) {
+			t.Fatal("invalid scope created a directory")
+		}
+	}
+	if _, err := repo.Stage(context.Background(), testScope(), bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func syncBefore(order []string, parent, child string) bool {
+	parentAt := -1
+	childAt := -1
+	for i, dir := range order {
+		if dir == parent && parentAt < 0 {
+			parentAt = i
+		}
+		if dir == child && childAt < 0 {
+			childAt = i
+		}
+	}
+	return parentAt >= 0 && childAt >= 0 && parentAt < childAt
 }
 
 func TestDurableResumeMissing(t *testing.T) {

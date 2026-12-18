@@ -8,6 +8,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 const (
 	stagingMagic    = "TGVIMP1\n"
 	fileLock        = "lock"
+	scopeLockDir    = "locks"
 	filePending     = "pending"
 	filePublished   = "published"
 	fileMeta        = "meta.json"
@@ -58,6 +60,19 @@ var beforeDurablePublish = func(ctx context.Context) error { return ctx.Err() }
 // durableWrite stores ciphertext. Tests replace it to inject a failed write.
 var durableWrite = writeNewFile
 
+// afterScopeLocked runs with the scope lock held and the lifecycle lock
+// released. Tests block here so cleanup overlaps a waiter.
+var afterScopeLocked = func() error { return nil }
+
+// beforeScopeExclusion runs while cleanup holds the lifecycle lock, immediately
+// before it flocks a scope. Tests use it to see that the waiter still excludes
+// cleanup.
+var beforeScopeExclusion = func() {}
+
+// persistDir syncs a directory. A new directory entry is durable only after
+// its parent has been synced. Tests record the order and inject failures.
+var persistDir = syncDir
+
 // Scope is the authorized owner and job the sealed bytes are bound to.
 // It is not a manifest source system or dataset.
 type Scope struct {
@@ -77,6 +92,9 @@ type CleanupResult struct {
 // per scope. Bytes on disk are AES-256-GCM under the core field key, bound to
 // the scope. Manifest source fields stay inside that ciphertext as unverified
 // claims. There is no approval route, signature, or domain write.
+// Scope locks live outside the scope directory, so cleanup can remove a
+// scope without unlinking a lock a waiter still holds. Owner and job are
+// rejected when they contain a NUL, before any path or key binding is computed.
 //
 // The settings registry has no retention lifetime for this staging. Cleanup
 // removes records strictly older than a caller-supplied cutoff. No core sweep
@@ -121,7 +139,12 @@ func OpenRepository(dir string, key []byte) (*Repository, error) {
 	if dir == "" {
 		return nil, errors.New("portable import staging directory is required")
 	}
-	if err := os.MkdirAll(dir, fsModeDir); err != nil {
+	// The root's directory entry lives in its parent. Sync that parent, then
+	// the locks directory entry, before the repository can report success.
+	if err := mkdirDurable(dir); err != nil {
+		return nil, err
+	}
+	if err := mkdirDurable(filepath.Join(dir, scopeLockDir)); err != nil {
 		return nil, err
 	}
 	return &Repository{root: dir, key: append([]byte(nil), key...), now: time.Now}, nil
@@ -209,7 +232,7 @@ func (r *Repository) Stage(ctx context.Context, scope Scope, archive io.ReaderAt
 	if err := durableWrite(filepath.Join(dir, filePending), sealed); err != nil {
 		return Preview{}, err
 	}
-	if err := syncDir(dir); err != nil {
+	if err := persistDir(dir); err != nil {
 		return Preview{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -280,12 +303,15 @@ func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
 			return err
 		}
 	}
-	return syncDir(dir)
+	return persistDir(dir)
 }
 
 // Cleanup removes published previews, cancellation markers, and unpublished
 // partials whose time is strictly before cutoff. The caller supplies the
 // cutoff because the settings registry has no staging lifetime.
+//
+// Lock order is the lifecycle lock for the whole walk, then each scope lock.
+// Scope locks are not inside the directories this removes.
 func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResult, error) {
 	var result CleanupResult
 	if err := r.available(); err != nil {
@@ -311,7 +337,11 @@ func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResu
 			continue
 		}
 		dir := filepath.Join(r.root, entry.Name())
-		release, err := lockDir(dir)
+		// Scope exclusion uses locks/<hash>, which this removal does not
+		// unlink. Hold the lifecycle lock, then that scope lock, so a waiter
+		// and a later recreation flock the same inode.
+		beforeScopeExclusion()
+		release, err := lockFile(filepath.Join(r.root, scopeLockDir, entry.Name()))
 		if err != nil {
 			return result, err
 		}
@@ -322,7 +352,6 @@ func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResu
 		}
 		if job {
 			result.RemovedJobs++
-			_ = syncDir(r.root)
 		}
 		if partial {
 			result.RemovedPartials++
@@ -367,7 +396,9 @@ func (r *Repository) available() error {
 }
 
 func checkScope(scope Scope) error {
-	if scope.Owner == "" || scope.Job == "" {
+	// NUL would alias distinct pairs in a separator encoding. Reject it before
+	// any path, digest, or additional-data computation.
+	if scope.Owner == "" || scope.Job == "" || strings.Contains(scope.Owner, "\x00") || strings.Contains(scope.Job, "\x00") {
 		return ErrScope
 	}
 	return nil
@@ -381,26 +412,75 @@ func (r *Repository) clock() time.Time {
 }
 
 func (r *Repository) scopePath(scope Scope) string {
-	mac := sha256.New()
-	_, _ = mac.Write([]byte(scope.Owner))
-	_, _ = mac.Write([]byte("\x00"))
-	_, _ = mac.Write([]byte(scope.Job))
-	return filepath.Join(r.root, hex.EncodeToString(mac.Sum(nil)))
+	return filepath.Join(r.root, scopeDigest(scope))
+}
+
+func (r *Repository) scopeLockPath(scope Scope) string {
+	return filepath.Join(r.root, scopeLockDir, scopeDigest(scope))
 }
 
 func (r *Repository) lockScope(scope Scope, create bool) (func(), error) {
+	// Lifecycle lock, then the stable scope lock. Drop the lifecycle lock
+	// once the scope lock is held so cleanup can walk other scopes. The scope
+	// lock file stays under locks/ when the scope directory is removed.
+	releaseRoot, err := lockDir(r.root)
+	if err != nil {
+		return nil, err
+	}
+	rootHeld := true
+	defer func() {
+		if rootHeld {
+			releaseRoot()
+		}
+	}()
+	locks := filepath.Join(r.root, scopeLockDir)
+	if err := os.MkdirAll(locks, fsModeDir); err != nil {
+		return nil, err
+	}
+	releaseScope, err := lockFile(r.scopeLockPath(scope))
+	if err != nil {
+		return nil, err
+	}
+	if err := persistDir(locks); err != nil {
+		releaseScope()
+		return nil, err
+	}
 	dir := r.scopePath(scope)
 	if create {
-		if err := os.MkdirAll(dir, fsModeDir); err != nil {
+		if err := ensureScopeDir(dir); err != nil {
+			releaseScope()
 			return nil, err
 		}
 	} else if _, err := os.Stat(dir); err != nil {
+		releaseScope()
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, ErrNotPublished
 		}
 		return nil, err
 	}
-	return lockDir(dir)
+	rootHeld = false
+	releaseRoot()
+	if err := afterScopeLocked(); err != nil {
+		releaseScope()
+		return nil, err
+	}
+	return releaseScope, nil
+}
+
+// ensureScopeDir creates dir when it is missing, then syncs its parent. Stage
+// and Cancel call this before they can report success, including when the
+// directory already exists, so a failed parent sync is not skipped on retry.
+// The parent of a scope directory is the repository root.
+func ensureScopeDir(dir string) error {
+	_, err := os.Stat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.Mkdir(dir, fsModeDir); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	return persistDir(filepath.Dir(dir))
 }
 
 func (r *Repository) cancelled(scope Scope) bool {
@@ -459,7 +539,7 @@ func (r *Repository) commitPending(scope Scope) error {
 	// The sealed preview is already the published record. A stamp failure
 	// leaves retention to the published file's own time.
 	_ = writeStamp(dir, fileMeta, statePublished, r.clock())
-	return syncDir(dir)
+	return persistDir(dir)
 }
 
 func previewJob(in parsedArchive, lim limits) (Preview, *stagingJob, error) {
@@ -619,8 +699,23 @@ func scopeCheck(key []byte, scope Scope) []byte {
 	return mac.Sum(nil)
 }
 
+func scopeDigest(scope Scope) string {
+	mac := sha256.New()
+	_, _ = mac.Write(prefixed(scope.Owner))
+	_, _ = mac.Write(prefixed(scope.Job))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func prefixed(s string) []byte {
+	out := binary.BigEndian.AppendUint64(nil, uint64(len(s)))
+	return append(out, s...)
+}
+
 func scopeAAD(scope Scope) []byte {
-	return []byte(strings.Join([]string{"togavsu/portable-import/staging/v1", scope.Owner, scope.Job}, "\x00"))
+	out := append([]byte(nil), "togavsu/portable-import/staging/v1"...)
+	out = append(out, prefixed(scope.Owner)...)
+	out = append(out, prefixed(scope.Job)...)
+	return out
 }
 
 func scopeDirName(name string) bool {
@@ -634,7 +729,7 @@ func scopeDirName(name string) bool {
 func cleanupDir(dir string, cutoff time.Time) (bool, bool, error) {
 	if at, ok := markerTime(dir); ok {
 		if at.Before(cutoff) {
-			if err := os.RemoveAll(dir); err != nil {
+			if err := removeScopeDir(dir); err != nil {
 				return false, false, err
 			}
 			return true, false, nil
@@ -644,7 +739,7 @@ func cleanupDir(dir string, cutoff time.Time) (bool, bool, error) {
 	}
 	if at, ok := publishedTime(dir); ok {
 		if at.Before(cutoff) {
-			if err := os.RemoveAll(dir); err != nil {
+			if err := removeScopeDir(dir); err != nil {
 				return false, false, err
 			}
 			return true, false, nil
@@ -664,11 +759,18 @@ func cleanupDir(dir string, cutoff time.Time) (bool, bool, error) {
 		return false, true, err
 	}
 	if empty {
-		if err := os.RemoveAll(dir); err != nil {
+		if err := removeScopeDir(dir); err != nil {
 			return false, true, err
 		}
 	}
 	return false, true, nil
+}
+
+func removeScopeDir(dir string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return persistDir(filepath.Dir(dir))
 }
 
 func markerTime(dir string) (time.Time, bool) {
@@ -760,7 +862,7 @@ func writeStamp(dir, name, state string, at time.Time) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	return syncDir(dir)
+	return persistDir(dir)
 }
 
 func writeNewFile(path string, data []byte) error {
@@ -787,7 +889,11 @@ func writeNewFile(path string, data []byte) error {
 }
 
 func lockDir(dir string) (func(), error) {
-	f, err := os.OpenFile(filepath.Join(dir, fileLock), os.O_CREATE|os.O_RDWR, fsModeFile)
+	return lockFile(filepath.Join(dir, fileLock))
+}
+
+func lockFile(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, fsModeFile)
 	if err != nil {
 		return nil, err
 	}
@@ -799,6 +905,45 @@ func lockDir(dir string) (func(), error) {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}, nil
+}
+
+// mkdirDurable creates path and every missing parent. Each new directory
+// entry is synced into its parent before this returns, including the
+// repository root's entry in its parent.
+func mkdirDurable(path string) error {
+	path = filepath.Clean(path)
+	var missing []string
+	cur := path
+	for {
+		_, err := os.Stat(cur)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		missing = append(missing, cur)
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	for len(missing) > 0 {
+		n := len(missing) - 1
+		dir := missing[n]
+		missing = missing[:n]
+		if err := os.Mkdir(dir, fsModeDir); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if err := persistDir(filepath.Dir(dir)); err != nil {
+			return err
+		}
+		if err := persistDir(dir); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func syncDir(dir string) error {
