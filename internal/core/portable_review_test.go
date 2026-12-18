@@ -1,0 +1,507 @@
+package core
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableexport"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/settings"
+	"github.com/CharitonMedia/togavsu/web/static"
+	"github.com/CharitonMedia/togavsu/web/templates/admin"
+	dashtpl "github.com/CharitonMedia/togavsu/web/templates/dashboard"
+	"github.com/CharitonMedia/togavsu/web/templates/shell"
+)
+
+const (
+	reviewCSRF      = "csrf-token-ok"
+	reviewOwnerA    = "user-admin-a"
+	reviewOwnerB    = "user-admin-b"
+	reviewSecretID  = "src-secret-quay-8841"
+	reviewSecretWho = "Quay Secret Person"
+	reviewSecretAlt = "OTHER-SECRET-DISPLAY-8841"
+	reviewExportID  = "exp-secret-export-8841"
+	reviewDataset   = "dataset-secret-77"
+	reviewSystem    = "secret-system-marker"
+	reviewGarbage   = "NOT-A-ZIP-SECRET-PAYLOAD-8841"
+)
+
+func TestPublicReviewOmitsProtectedAggregates(t *testing.T) {
+	preview := portableimport.Preview{
+		ClaimedSourceSystem: reviewSystem, ClaimedSourceDatasetID: reviewDataset, ExportID: reviewExportID,
+		SourceBinding: "unverified", Completeness: "partial", DeclarationCheck: "passed",
+		RecordShapeCheck: "findings", SchemaKeywords: "not_applied", Authorization: "not_evaluated",
+		ContentDigest: "abc123secret-digest", ReviewBlocked: true,
+		Records: []portableimport.StagedRecord{{
+			Identity: portableimport.Identity{Entity: "contacts", SourceID: reviewSecretID},
+		}},
+		Findings: []portableimport.Finding{{
+			Code: "malformed_record", Entity: "contacts", SourceID: reviewSecretID,
+			Message: "record does not match the staged shape",
+		}, {
+			Code: "leaked", SourceID: reviewSecretWho, Message: reviewSecretWho,
+		}},
+		Coverage: []portableimport.EntityCoverage{{Entity: "contacts", Declared: 4, Ready: 3, Held: 1}},
+	}
+	page := publicReview("abc", preview)
+	raw, err := json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{reviewSecretID, reviewSecretWho, reviewExportID, reviewDataset, reviewSystem, "abc123secret-digest", "contacts"} {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("review JSON disclosed %q: %s", secret, raw)
+		}
+	}
+	if !page.ProtectedWithheld || page.CommitAllowed || page.DomainWrites != 0 || page.Authorization != "not_evaluated" {
+		t.Fatalf("status %+v", page)
+	}
+	if len(page.Exceptions) != 2 || page.Exceptions[0].Message != "record does not match the staged shape" || page.Exceptions[1].Message != "record was not staged" {
+		t.Fatalf("exceptions %+v", page.Exceptions)
+	}
+	if page.Exceptions[0].Code == "" || strings.Contains(page.Exceptions[1].Code, reviewSecretWho) {
+		t.Fatal(page.Exceptions)
+	}
+}
+
+func TestPortableReviewScreen(t *testing.T) {
+	rh := newReviewHarness(t)
+	logs := bytes.Buffer{}
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	before := multipartTemps()
+
+	if rec := rh.do(http.MethodGet, dashboard.PortableReviewPath, "", "", nil, ""); rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "/login") {
+		t.Fatalf("signed-out GET: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := rh.do(http.MethodGet, dashboard.PortableReviewPath, reviewOwnerA, string(domain.RoleAttorney), nil, ""); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "have access to this page") {
+		t.Fatalf("attorney GET: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := rh.do(http.MethodGet, dashboard.PortableReviewPath, "user-client", string(domain.RoleClient), nil, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("client GET: %d", rec.Code)
+	}
+
+	blank := rh.do(http.MethodGet, dashboard.PortableReviewPath, reviewOwnerA, string(domain.RoleAdmin), nil, "")
+	blankBody := blank.Body.String()
+	if blank.Code != http.StatusOK || !strings.Contains(blankBody, "Stage for review") || !strings.Contains(blankBody, "Evidence confirmation, approval, and firm-record writes are not on this screen") {
+		t.Fatalf("upload screen: %d %s", blank.Code, blankBody)
+	}
+	if strings.Contains(blankBody, "Confirm evidence") || strings.Contains(blankBody, ">Approve<") {
+		t.Fatal("upload screen offers a closed action")
+	}
+
+	archive := contradict(t, syntheticArchive(t))
+	staged := rh.upload(reviewOwnerA, archive)
+	if staged.Code != http.StatusSeeOther {
+		t.Fatalf("stage: %d %s", staged.Code, staged.Body.String())
+	}
+	loc := staged.Header().Get("Location")
+	job := strings.Trim(strings.TrimPrefix(strings.Split(loc, "?")[0], dashboard.PortableReviewPath), "/")
+	if !validReviewJob(job) {
+		t.Fatalf("job %q from %s", job, loc)
+	}
+	page := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "")
+	body := page.Body.String()
+	if page.Code != http.StatusOK {
+		t.Fatal(body)
+	}
+	for _, want := range []string{"Review status", "not_evaluated", "Protected record counts and source identifiers stay hidden", "record does not match the staged shape", "Commit is not available", "Cancel review", "Reload", reviewCSRF} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q\n%s", want, body)
+		}
+	}
+	for _, secret := range reviewSecrets(archive) {
+		if strings.Contains(body, secret) {
+			t.Fatalf("page disclosed %q", secret)
+		}
+	}
+	if strings.Contains(body, "Approve") || strings.Contains(body, "Confirm evidence") {
+		t.Fatal("approval or evidence action is offered")
+	}
+	preview, err := rh.repo.Resume(context.Background(), portableimport.Scope{Owner: reviewOwnerA, Job: job})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.ContentDigest == "" || strings.Contains(body, preview.ContentDigest) || strings.Contains(body, preview.ExportID) {
+		t.Fatal("protected preview fields were rendered")
+	}
+	if preview.CommitAllowed || preview.DomainWrites != 0 {
+		t.Fatal("staging opened a commit")
+	}
+
+	reloaded := rh.postForm(reviewOwnerA, dashboard.PortableReviewPath+"/"+job+"/reload", url.Values{"csrf": {reviewCSRF}})
+	if reloaded.Code != http.StatusSeeOther || !strings.Contains(reloaded.Header().Get("Location"), "notice=") {
+		t.Fatalf("reload: %d %s", reloaded.Code, reloaded.Header().Get("Location"))
+	}
+	again := rh.do(http.MethodGet, reloaded.Header().Get("Location"), reviewOwnerA, string(domain.RoleAdmin), nil, "")
+	if !strings.Contains(again.Body.String(), "Review reloaded.") || strings.Contains(again.Body.String(), reviewSecretID) {
+		t.Fatalf("reloaded page: %s", again.Body.String())
+	}
+
+	unknownJob := strings.Repeat("ab", sha256.Size)
+	missing := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+unknownJob, reviewOwnerA, string(domain.RoleAdmin), nil, "")
+	other := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerB, string(domain.RoleAdmin), nil, "")
+	if missing.Code != http.StatusOK || other.Code != http.StatusOK || reviewCard(missing.Body.String()) == "" || reviewCard(missing.Body.String()) != reviewCard(other.Body.String()) {
+		t.Fatalf("cross-owner review differs\nmissing %d %s\nother %d %s", missing.Code, reviewCard(missing.Body.String()), other.Code, reviewCard(other.Body.String()))
+	}
+	if !strings.Contains(other.Body.String(), dashboard.PortableReviewUnavailable) || strings.Contains(other.Body.String(), reviewSecretID) || strings.Contains(other.Body.String(), "record does not match") {
+		t.Fatal("cross-owner response was not the generic unavailable page")
+	}
+	denied := rh.postForm(reviewOwnerB, dashboard.PortableReviewPath+"/"+job+"/cancel", url.Values{"csrf": {reviewCSRF}})
+	if denied.Code != http.StatusSeeOther || !strings.Contains(denied.Header().Get("Location"), url.QueryEscape(dashboard.PortableReviewUnavailable)) {
+		t.Fatalf("cross-owner cancel: %d %s", denied.Code, denied.Header().Get("Location"))
+	}
+	if _, err := rh.repo.Resume(context.Background(), portableimport.Scope{Owner: reviewOwnerA, Job: job}); err != nil {
+		t.Fatal("cross-owner cancel changed the owner's review")
+	}
+
+	noCSRF := rh.uploadRaw(reviewOwnerA, archive, "")
+	if noCSRF.Code != http.StatusForbidden {
+		t.Fatalf("missing csrf: %d %s", noCSRF.Code, noCSRF.Body.String())
+	}
+	badForm := rh.postForm(reviewOwnerA, dashboard.PortableReviewPath+"/"+job+"/reload", url.Values{"csrf": {"nope"}})
+	if badForm.Code != http.StatusForbidden {
+		t.Fatalf("bad csrf: %d", badForm.Code)
+	}
+
+	garbage := rh.upload(reviewOwnerA, []byte(reviewGarbage))
+	if garbage.Code != http.StatusSeeOther || !strings.Contains(garbage.Header().Get("Location"), url.QueryEscape(dashboard.PortableReviewRejected)) || strings.Contains(garbage.Header().Get("Location"), reviewGarbage) {
+		t.Fatalf("garbage: %s", garbage.Header().Get("Location"))
+	}
+	tooBig := bytes.Repeat([]byte(reviewGarbage), 8)
+	tooBig = append(tooBig, bytes.Repeat([]byte{'x'}, int(portableArchiveMax)+1-len(tooBig))...)
+	over := rh.upload(reviewOwnerA, tooBig)
+	if over.Code != http.StatusSeeOther || !strings.Contains(over.Header().Get("Location"), url.QueryEscape(dashboard.PortableReviewTooLarge)) || strings.Contains(over.Header().Get("Location"), reviewGarbage) {
+		t.Fatalf("oversize: %s", over.Header().Get("Location"))
+	}
+
+	cancelled := rh.postForm(reviewOwnerA, dashboard.PortableReviewPath+"/"+job+"/cancel", url.Values{"csrf": {reviewCSRF}})
+	if cancelled.Code != http.StatusSeeOther || !strings.Contains(cancelled.Header().Get("Location"), "notice=") {
+		t.Fatalf("cancel: %d %s", cancelled.Code, cancelled.Header().Get("Location"))
+	}
+	after := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "")
+	if !strings.Contains(after.Body.String(), dashboard.PortableReviewCancelled) || strings.Contains(after.Body.String(), reviewSecretWho) {
+		t.Fatalf("cancelled page: %s", after.Body.String())
+	}
+	failedReload := rh.postForm(reviewOwnerA, dashboard.PortableReviewPath+"/"+job+"/reload", url.Values{"csrf": {reviewCSRF}})
+	if !strings.Contains(failedReload.Header().Get("Location"), url.QueryEscape(dashboard.PortableReviewCancelled)) {
+		t.Fatalf("reload after cancel: %s", failedReload.Header().Get("Location"))
+	}
+
+	if treeHas(t, filepath.Join(rh.dir, portableImportDir), reviewSecretWho) || treeHas(t, filepath.Join(rh.dir, portableImportDir), reviewGarbage) {
+		t.Fatal("staging directory holds plaintext archive text")
+	}
+	for name := range multipartTemps() {
+		if _, ok := before[name]; !ok {
+			t.Fatalf("multipart spilled to %s", name)
+		}
+	}
+	if strings.Contains(logs.String(), reviewSecretWho) || strings.Contains(logs.String(), reviewGarbage) || strings.Contains(logs.String(), reviewSecretID) {
+		t.Fatalf("log disclosed archive text: %s", logs.String())
+	}
+}
+
+func TestPortableUploadCSRFReplaysWithoutSpool(t *testing.T) {
+	raw := []byte("SYNTHETIC-CSRF-ARCHIVE-8841")
+	req := multipartRequest(t, dashboard.PortableReviewPath, reviewCSRF, raw)
+	before := multipartTemps()
+	if got := receiptFormCSRF(req); got != reviewCSRF {
+		t.Fatalf("csrf %q", got)
+	}
+	got, err := readBoundedArchive(req, portableArchiveMax)
+	if err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("replayed archive %q %v", got, err)
+	}
+	if req.MultipartForm != nil {
+		t.Fatal("multipart form kept a parsed file")
+	}
+	for name := range multipartTemps() {
+		if _, ok := before[name]; !ok {
+			t.Fatalf("csrf probe spilled %s", name)
+		}
+	}
+}
+
+type nopAuditor struct{}
+
+func (nopAuditor) SettingChanged(context.Context, settings.Change) error { return nil }
+
+type reviewHarness struct {
+	t    *testing.T
+	dir  string
+	repo *portableimport.Repository
+	h    http.Handler
+}
+
+func newReviewHarness(t *testing.T) *reviewHarness {
+	t.Helper()
+	dir := t.TempDir()
+	repo, err := openPortableStaging(dir, bytes.Repeat([]byte{9}, sha256.Size))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := settings.New(settings.NewMemory(), nopAuditor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := dashboard.New(dashboard.Deps{Store: dashboard.NewMemory(), Settings: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rh := &reviewHarness{t: t, dir: dir, repo: repo}
+	handler, err := dashboard.NewHandler(svc, nil, rh.principal, func(*http.Request) string { return reviewCSRF }, static.FS, shell.FS, dashtpl.FS, admin.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.Portable = &portableReviewAdmin{app: &App{portableStaging: repo}}
+	rh.h = handler.Routes()
+	return rh
+}
+
+func (rh *reviewHarness) principal(r *http.Request) (domain.Principal, error) {
+	if _, err := r.Cookie("session"); err != nil {
+		return domain.Principal{}, domain.Unauthenticated("sign in is required")
+	}
+	role := domain.Role(r.Header.Get("X-Test-Role"))
+	if role == "" {
+		role = domain.RoleAdmin
+	}
+	id := domain.ID(r.Header.Get("X-Test-User"))
+	if id == "" {
+		id = reviewOwnerA
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+		token := r.Header.Get("X-CSRF-Token")
+		ct := r.Header.Get("Content-Type")
+		if token == "" && r.URL.Path == dashboard.PortableReviewPath && strings.HasPrefix(ct, "multipart/form-data") {
+			token = receiptFormCSRF(r)
+		}
+		if token == "" && strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
+			if err := r.ParseForm(); err != nil {
+				return domain.Principal{}, domain.Invalid("body", "invalid or oversized form body")
+			}
+			token = r.Form.Get("csrf")
+		}
+		if token != reviewCSRF {
+			return domain.Principal{}, domain.Forbidden("CSRF token is required")
+		}
+	}
+	return domain.Principal{UserID: id, Roles: []domain.Role{role}, Source: domain.SourceUI}, nil
+}
+
+func (rh *reviewHarness) do(method, path, user, role string, body io.Reader, contentType string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, body)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if user != "" {
+		req.AddCookie(&http.Cookie{Name: "session", Value: "ok"})
+		req.Header.Set("X-Test-User", user)
+		req.Header.Set("X-Test-Role", role)
+	}
+	rec := httptest.NewRecorder()
+	rh.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func (rh *reviewHarness) upload(user string, raw []byte) *httptest.ResponseRecorder {
+	return rh.uploadRaw(user, raw, reviewCSRF)
+}
+
+func (rh *reviewHarness) uploadRaw(user string, raw []byte, csrf string) *httptest.ResponseRecorder {
+	req := multipartRequest(rh.t, dashboard.PortableReviewPath, csrf, raw)
+	req.AddCookie(&http.Cookie{Name: "session", Value: "ok"})
+	req.Header.Set("X-Test-User", user)
+	req.Header.Set("X-Test-Role", string(domain.RoleAdmin))
+	rec := httptest.NewRecorder()
+	rh.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func (rh *reviewHarness) postForm(user, path string, form url.Values) *httptest.ResponseRecorder {
+	return rh.do(http.MethodPost, path, user, string(domain.RoleAdmin), strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
+}
+
+func multipartRequest(t *testing.T, path, csrf string, raw []byte) *http.Request {
+	t.Helper()
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if csrf != "" {
+		if err := writer.WriteField("csrf", csrf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	part, err := writer.CreateFormFile("archive", "synthetic.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, path, &buf)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	return req
+}
+
+func syntheticArchive(t *testing.T) []byte {
+	t.Helper()
+	when := time.Date(2026, 12, 18, 4, 15, 0, 0, time.UTC)
+	var buf bytes.Buffer
+	err := portableexport.WriteContacts(context.Background(), &buf, portableexport.ContactsRequest{
+		ExportID: reviewExportID, ApplicationVersion: "0.0.0-synthetic-review",
+		CreatedAt: when,
+		Source:    portableexport.SourceIdentity{System: reviewSystem, DatasetID: reviewDataset},
+		Contacts: []portableexport.Contact{{
+			ID: reviewSecretID, Kind: "person", FullName: reviewSecretWho,
+			CreatedAt: when, UpdatedAt: when, CreatedBy: "usr-synthetic",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func contradict(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := map[string][]byte{}
+	for _, member := range reader.File {
+		body, err := readZip(member)
+		if err != nil {
+			t.Fatal(err)
+		}
+		members[member.Name] = body
+	}
+	line := members["data/contacts.jsonl"]
+	needle := []byte(`"full_name":"` + reviewSecretWho + `"`)
+	if !bytes.Contains(line, needle) {
+		t.Fatalf("jsonl missing name: %s", line)
+	}
+	members["data/contacts.jsonl"] = bytes.Replace(line, needle, []byte(`"display_name":"`+reviewSecretAlt+`",`+string(needle)), 1)
+	delete(members, "checksums.sha256")
+	names := make([]string, 0, len(members))
+	for name := range members {
+		names = append(names, name)
+	}
+	sortStrings(names)
+	var sums strings.Builder
+	for _, name := range names {
+		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(members[name]), name)
+	}
+	members["checksums.sha256"] = []byte(sums.String())
+	var out bytes.Buffer
+	archive := zip.NewWriter(&out)
+	for _, name := range append(names, "checksums.sha256") {
+		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		header.SetMode(0o644)
+		writer, err := archive.CreateHeader(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write(members[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func readZip(member *zip.File) ([]byte, error) {
+	body, err := member.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	return io.ReadAll(body)
+}
+
+func sortStrings(values []string) {
+	for i := 0; i < len(values); i++ {
+		for j := i + 1; j < len(values); j++ {
+			if values[j] < values[i] {
+				values[i], values[j] = values[j], values[i]
+			}
+		}
+	}
+}
+
+func reviewCard(body string) string {
+	const start = `<h2 id="review-missing">`
+	i := strings.Index(body, start)
+	if i < 0 {
+		return ""
+	}
+	rest := body[i:]
+	j := strings.Index(rest, "</section>")
+	if j < 0 {
+		return rest
+	}
+	return rest[:j]
+}
+
+func reviewSecrets(archive []byte) []string {
+	return []string{reviewSecretID, reviewSecretWho, reviewSecretAlt, reviewExportID, reviewDataset, reviewSystem, reviewGarbage}
+}
+
+func multipartTemps() map[string]struct{} {
+	out := map[string]struct{}{}
+	entries, err := os.ReadDir(os.TempDir())
+	if err != nil {
+		return out
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "multipart-") {
+			out[entry.Name()] = struct{}{}
+		}
+	}
+	return out
+}
+
+func treeHas(t *testing.T, root, marker string) bool {
+	t.Helper()
+	found := false
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(body, []byte(marker)) {
+			found = true
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return found
+}

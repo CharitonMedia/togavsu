@@ -161,6 +161,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	u.Accounts = dh.Accounts
 	dh.Migration = &migrationAdmin{app: app}
 	dh.Backups = &backupsAdmin{app: app}
+	dh.Portable = &portableReviewAdmin{app: app}
 	dh.PaymentProcessors = func(ctx context.Context) ([]dashboard.PaymentProcessorChoice, error) {
 		out := []dashboard.PaymentProcessorChoice{{ID: billing.BuiltinLawPay, Label: "LawPay (built in)"}}
 		if app.Modules == nil {
@@ -322,10 +323,17 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 	}
 	if in.Write && in.SessionToken != "" {
 		in.CSRF = r.Header.Get("X-CSRF-Token")
+		// The portable review upload is multipart, and ParseMultipartForm can spill
+		// the file part to a temporary file. Read only the leading csrf field and
+		// replay every byte so the handler can keep the archive in memory.
+		if in.CSRF == "" && r.URL.Path == dashboard.PortableReviewPath && strings.HasPrefix(ct, "multipart/form-data") {
+			in.CSRF = receiptFormCSRF(r)
+		}
 		// The multipart forms (the profile picture and the Modules and Migration tabs'
 		// uploads) are read here only on their own routes, whose handlers capped the
 		// body with http.MaxBytesReader first, at tens of megabytes. Other multipart
-		// writes are not parsed before sign-in.
+		// writes are not parsed before sign-in. The portable review path is not one
+		// of them.
 		multipart := strings.HasPrefix(ct, "multipart/form-data") &&
 			(r.URL.Path == dashboard.PicturePath || strings.HasPrefix(r.URL.Path, dashboard.ModulesActionPrefix) ||
 				strings.HasPrefix(r.URL.Path, dashboard.MigrationActionPrefix))

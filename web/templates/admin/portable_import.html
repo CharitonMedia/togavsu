@@ -1,0 +1,50 @@
+{{define "portable_import.html"}}{{template "shell-top" .}}{{with .Page}}
+<p class="hint"><a href="/admin?tab=migration">Migration import</a></p>
+<p class="muted">Stage one portable archive and review its status. Evidence confirmation, approval, and firm-record writes are not on this screen.</p>
+
+{{if .Unavailable}}
+<section class="card" aria-labelledby="review-missing"><h2 id="review-missing">Review</h2>
+<p role="status">This review is unavailable.</p>
+</section>
+{{else if .Cancelled}}
+<section class="card" aria-labelledby="review-cancelled"><h2 id="review-cancelled">Review</h2>
+<p role="status">This review was cancelled. Nothing from it can be reloaded.</p>
+<form method="post" action="/admin/portable-import/{{.Job}}/reload" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Reload</button></form>
+</section>
+{{else if .Staged}}
+<section class="card" aria-labelledby="review-status"><h2 id="review-status">Review status</h2>
+<table>
+<tbody>
+<tr><th scope="row">Job</th><td><code>{{.Job}}</code></td></tr>
+<tr><th scope="row">Source binding</th><td>{{.SourceBinding}}</td></tr>
+<tr><th scope="row">Completeness</th><td>{{.Completeness}}</td></tr>
+<tr><th scope="row">Declaration check</th><td>{{.DeclarationCheck}}</td></tr>
+<tr><th scope="row">Record shape</th><td>{{.RecordShapeCheck}}</td></tr>
+<tr><th scope="row">Schema keywords</th><td>{{.SchemaKeywords}}</td></tr>
+<tr><th scope="row">Authorization</th><td>{{.Authorization}}</td></tr>
+<tr><th scope="row">Review blocked</th><td>{{if .ReviewBlocked}}Yes{{else}}No{{end}}</td></tr>
+<tr><th scope="row">Excluded module members</th><td>{{.ExcludedModuleMembers}}</td></tr>
+<tr><th scope="row">Ignored tabular views</th><td>{{.IgnoredTabularViews}}</td></tr>
+</tbody>
+</table>
+{{if .ProtectedWithheld}}<p>Protected record counts and source identifiers stay hidden because authorization has not been evaluated.</p>{{end}}
+<p>Commit is not available. This screen does not write firm records.</p>
+<h3>Exceptions</h3>
+{{if .Exceptions}}<table><thead><tr><th>Exception</th><th>Count</th></tr></thead><tbody>
+{{range .Exceptions}}<tr><td>{{.Message}}</td><td>{{.Count}}</td></tr>{{end}}
+</tbody></table>{{else}}<p>No exceptions.</p>{{end}}
+<form method="post" action="/admin/portable-import/{{.Job}}/reload" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Reload</button></form>
+<form method="post" action="/admin/portable-import/{{.Job}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Cancel review</button></form>
+</section>
+{{end}}
+
+<section class="card" aria-labelledby="stage-archive"><h2 id="stage-archive">Stage an archive</h2>
+<form method="post" action="/admin/portable-import" enctype="multipart/form-data" class="form-grid" id="stage-archive-form">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="archive">Portable archive</label>
+<input id="archive" type="file" name="archive" accept=".zip,application/zip" required>
+<div><button type="submit" class="primary">Stage for review</button></div>
+</form>
+<p class="hint">The upload stays in memory and is stored only as encrypted staging. Evidence confirmation and approval stay closed.</p>
+</section>
+{{end}}{{template "shell-bottom" .}}{{end}}
