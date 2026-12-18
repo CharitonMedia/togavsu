@@ -210,9 +210,7 @@ func applyOffer(page dashboard.PortableReviewPage, offer portableapproval.Offer)
 	page.ApprovalState = dashboard.PortableApprovalStateOpen
 	page.ApprovalRevision = offer.Revision
 	page.ApprovalAll = sameIDs(offer.SourceIDs, offer.Eligible)
-	if page.ApprovalAll {
-		page.ApprovalOfferRevision = offer.Revision
-	}
+	page.ApprovalOfferRevision = offer.EligibleRevision
 	page.ApprovalContacts = make([]dashboard.PortableApprovalContact, len(offer.Shown))
 	for i, contact := range offer.Shown {
 		_, ok := selected[contact.SourceID]
@@ -249,7 +247,7 @@ func (a *portableReviewAdmin) subsetIDs(r *http.Request, p domain.Principal, bas
 	}
 	var chosen []string
 	if mask != "" {
-		if r.PostFormValue("offer_revision") != offer.Revision {
+		if r.PostFormValue("offer_revision") != offer.EligibleRevision {
 			return nil, approvalStale()
 		}
 		chosen, err = maskIDs(offer.Eligible, mask)

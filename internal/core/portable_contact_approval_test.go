@@ -364,7 +364,13 @@ func TestPortableContactApprovalLargeSubset(t *testing.T) {
 	if preview.Code != http.StatusOK {
 		t.Fatalf("subset preview: status %d, notice %q", preview.Code, approvalMessage(preview))
 	}
-	revision := approvalRevision(t, preview.Body.String())
+	previewBody := preview.Body.String()
+	revision := approvalRevision(t, previewBody)
+	_, rest, found := strings.Cut(previewBody, `name="offer_revision" value="`)
+	offerRevision, _, closed := strings.Cut(rest, `"`)
+	if !found || !closed || offerRevision != allRevision {
+		t.Fatal("subset preview omitted or changed the rendered full-offer revision")
+	}
 	if revision == allRevision {
 		t.Fatal("subset preview retained the full-selection revision")
 	}
@@ -378,6 +384,7 @@ func TestPortableContactApprovalLargeSubset(t *testing.T) {
 	}
 	form.Set("intent", "approve")
 	form.Set("revision", revision)
+	form.Set("offer_revision", offerRevision)
 	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), form), dashboard.PortableApprovalStoredNotice)
 	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), form), dashboard.PortableApprovalStoredNotice)
 	stored, ok, err := rh.repo.ContactApproval(context.Background(), approvalScope(t, rh, job))

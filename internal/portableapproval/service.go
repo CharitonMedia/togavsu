@@ -87,21 +87,23 @@ type ShownContact struct {
 }
 
 // Offer is the authorized view of eligible new contacts. Revision is the
-// preview revision for SourceIDs exactly. Eligible and Shown list every new
+// preview revision for SourceIDs exactly. EligibleRevision covers the full
+// eligible order, including on subset offers. Eligible and Shown list every new
 // contact the caller may select. An empty Selection.SourceIDs means that
 // whole list. StoredState is the seal on disk. CommitAllowed is false and
 // DomainWrites is zero. Shown does not include identifier values.
 type Offer struct {
-	Revision        string
-	SourceIDs       []string
-	Eligible        []string
-	Shown           []ShownContact
-	Current         bool
-	StoredState     string
-	StoredRevision  string
-	StoredSourceIDs []string
-	CommitAllowed   bool
-	DomainWrites    int
+	Revision         string
+	EligibleRevision string
+	SourceIDs        []string
+	Eligible         []string
+	Shown            []ShownContact
+	Current          bool
+	StoredState      string
+	StoredRevision   string
+	StoredSourceIDs  []string
+	CommitAllowed    bool
+	DomainWrites     int
 }
 
 // Selection is the contacts an administrator asks to approve. Revision is
@@ -240,6 +242,15 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	}
 	offer.Current = true
 	offer.Revision = derived.revision
+	offer.EligibleRevision = derived.revision
+	if !slices.Equal(selected, eligible) {
+		sel.SourceIDs = eligible
+		fullOffer, err := s.deriveFrom(ctx, sel, bound)
+		if err != nil {
+			return Offer{}, err
+		}
+		offer.EligibleRevision = fullOffer.revision
+	}
 	offer.SourceIDs = append([]string(nil), selected...)
 	return offer, nil
 }
