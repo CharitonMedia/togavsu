@@ -199,6 +199,51 @@ func TestDriftBlocksRevalidation(t *testing.T) {
 	}
 }
 
+func TestOfferListsOnlyEligibleNewContacts(t *testing.T) {
+	ctx := context.Background()
+	raw := archive(t, "export-1",
+		contactLine("c-held", "", "held"),
+		`{"id":"c-map","kind":"person","full_name":"Mapped","archived":false,"created_by":"user-1"}`,
+		contactLine("c-ready", secretName, ""),
+		contactLine("c-next", secretName, ""),
+	)
+	fx := newFixture(t, raw)
+	offer, err := fx.approval.Offer(ctx, fx.admin, fx.selection())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !offer.Current || offer.CommitAllowed || offer.DomainWrites != 0 || offer.StoredState != portableimport.ContactApprovalNone {
+		t.Fatalf("offer %+v", offer)
+	}
+	if len(offer.Eligible) != 2 || offer.Eligible[0] != "c-next" || offer.Eligible[1] != "c-ready" {
+		t.Fatalf("eligible %+v", offer.Eligible)
+	}
+	one, err := fx.approval.Revision(ctx, fx.admin, fx.selection("c-ready", "c-next"))
+	if err != nil || offer.Revision != one || len(offer.SourceIDs) != 2 {
+		t.Fatalf("revision %s offer %s err %v", one, offer.Revision, err)
+	}
+	if _, err := fx.approval.Offer(ctx, fx.admin, fx.selection("c-held")); !errors.Is(err, ErrDenied) {
+		t.Fatalf("held %v", err)
+	}
+	if _, err := fx.approval.Offer(ctx, fx.admin, fx.selection("c-map")); !errors.Is(err, ErrDenied) {
+		t.Fatalf("unmapped %v", err)
+	}
+	subset, err := fx.approval.Offer(ctx, fx.admin, fx.selection("c-ready"))
+	if err != nil || !subset.Current || subset.Revision == offer.Revision || len(subset.SourceIDs) != 1 || subset.SourceIDs[0] != "c-ready" {
+		t.Fatalf("subset %+v %v", subset, err)
+	}
+	ready := fx.selection("c-ready")
+	ready.Revision = subset.Revision
+	if _, err := fx.approval.Approve(ctx, fx.admin, ready); err != nil {
+		t.Fatal(err)
+	}
+	fx.reopen(t)
+	stored, err := fx.approval.Offer(ctx, fx.admin, fx.selection())
+	if err != nil || stored.StoredState != portableimport.ContactApprovalPublished || stored.StoredRevision != subset.Revision || len(stored.StoredSourceIDs) != 1 || stored.StoredSourceIDs[0] != "c-ready" || stored.CommitAllowed || stored.DomainWrites != 0 {
+		t.Fatalf("reopened %+v %v", stored, err)
+	}
+}
+
 func TestDenyHeldRejectedAndUnmapped(t *testing.T) {
 	ctx := context.Background()
 	raw := archive(t, "export-1",
