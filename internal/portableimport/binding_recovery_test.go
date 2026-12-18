@@ -179,16 +179,21 @@ func TestStalePendingAllowsTheCurrentRevision(t *testing.T) {
 	}
 }
 
-func TestTruncatedEvidenceAndProfileRetry(t *testing.T) {
+func TestTruncatedUnpublishedEvidenceAndProfileRetry(t *testing.T) {
 	repo := newStagingRepo(t)
 	scope := testScope()
 	evidence := Evidence{
 		FirmID: scope.Owner, Reference: "evidence-1", Revision: "rev-1",
 		Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "verified-dataset",
 	}
-	if err := repo.SaveEvidence(context.Background(), evidence); err != nil {
-		t.Fatal(err)
+	interrupted := errors.New("evidence installation interrupted before publication")
+	previous := beforeEvidenceCurrent
+	t.Cleanup(func() { beforeEvidenceCurrent = previous })
+	beforeEvidenceCurrent = func() error { return interrupted }
+	if err := repo.SaveEvidence(context.Background(), evidence); !errors.Is(err, interrupted) {
+		t.Fatalf("interrupted installation returned %v", err)
 	}
+	beforeEvidenceCurrent = previous
 	revision := filepath.Join(repo.evidenceDir(evidence.FirmID, evidence.Reference), idHash(evidence.Revision))
 	if err := os.WriteFile(revision, []byte("torn-evidence-revision"), 0o600); err != nil {
 		t.Fatal(err)
@@ -231,6 +236,43 @@ func TestTruncatedEvidenceAndProfileRetry(t *testing.T) {
 	other.Namespace = "other.namespace"
 	if err := reopened.SaveProfile(context.Background(), other); !errors.Is(err, ErrAssociationConflict) {
 		t.Fatal(err)
+	}
+}
+
+func TestRegistrationCannotReplaceCorruptCurrentEvidence(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	scope := testScope()
+	assoc := stagedAssociation(t, repo, scope)
+	evidence, ok, err := repo.Evidence(ctx, scope.Owner, assoc.EvidenceReference, assoc.EvidenceRevision)
+	if err != nil || !ok {
+		t.Fatalf("read evidence: %v, found %v", err, ok)
+	}
+	path := filepath.Join(repo.evidenceDir(evidence.FirmID, evidence.Reference), idHash(evidence.Revision))
+	broken := []byte("torn current revision")
+	if err := os.WriteFile(path, broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenRepository(repo.root, stagingKey(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence.DatasetID = "different-dataset"
+	if err := reopened.SaveEvidence(ctx, evidence); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("replacement returned %v, want corruption error", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, broken) {
+		t.Fatalf("registration changed the current revision: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.SaveEvidence(ctx, evidence); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("recreating current evidence returned %v, want corruption error", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("registration recreated the missing current revision: %v", err)
 	}
 }
 

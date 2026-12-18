@@ -239,7 +239,19 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte) error {
 		return err
 	}
 	if hasCurrent && current == evidence.Revision {
-		if err := r.ensureRevision(evidence, raw); err != nil {
+		// The current pointer acknowledges an immutable revision. Installation
+		// recovery must never recreate it from another submission.
+		have, ok, err := readSealed(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision), filepath.Join(dir, idHash(evidence.Revision)))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrCorrupt
+		}
+		if !bytes.Equal(have, raw) {
+			return ErrAssociationConflict
+		}
+		if err := persistDir(dir); err != nil {
 			return err
 		}
 		if hasMarker && marker.Revision == evidence.Revision {
