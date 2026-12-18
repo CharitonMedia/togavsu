@@ -151,8 +151,8 @@ func (s *Service) auditRegistration(ctx context.Context, principal domain.Princi
 	entityHash := sha256.Sum256([]byte(strings.Join([]string{entity, firm, reference}, "\x00")))
 	entityID := domain.ID(hex.EncodeToString(entityHash[:]))
 	rowHash := sha256.Sum256([]byte(strings.Join([]string{string(entityID), field, previous, value, fingerprint}, "\x00")))
-	id, err := domain.ComposeV7(binary.BigEndian.Uint64(rowHash[:8])>>16,
-		binary.BigEndian.Uint16(rowHash[6:8])&0xfff, binary.BigEndian.Uint64(rowHash[8:16])&((1<<62)-1))
+	id, err := domain.ComposeV7(binary.BigEndian.Uint64(rowHash[:sha256.Size>>2])>>(sha256.Size>>1),
+		binary.BigEndian.Uint16(rowHash[(sha256.Size>>2)-(1<<1):sha256.Size>>2])&0xfff, binary.BigEndian.Uint64(rowHash[sha256.Size>>2:sha256.Size>>1])&((1<<62)-1))
 	if err != nil {
 		return err
 	}

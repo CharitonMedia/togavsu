@@ -574,6 +574,61 @@ func TestCleanupReclaimsAbandonedPartialFiles(t *testing.T) {
 	}
 }
 
+func TestAcknowledgedRevisionStaysImmutableAfterSupersession(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	first := Evidence{
+		FirmID: "firm", Reference: "evidence-1", Revision: "rev-a",
+		Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "dataset-a",
+	}
+	if err := repo.SaveEvidence(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	second := first
+	second.Revision = "rev-b"
+	second.DatasetID = "dataset-b"
+	if err := repo.SaveEvidence(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenRepository(repo.root, stagingKey(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(reopened.evidenceDir(first.FirmID, first.Reference), idHash(first.Revision))
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	replaced := first
+	replaced.DatasetID = "dataset-replaced"
+	if err := reopened.SaveEvidence(ctx, replaced); err == nil {
+		t.Fatal("missing acknowledged revision was replaced")
+	}
+	current, ok, err := reopened.CurrentEvidenceRevision(ctx, first.FirmID, first.Reference)
+	if err != nil || !ok || current != second.Revision {
+		t.Fatalf("current %s ok %v err %v", current, ok, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("registration recreated the acknowledged revision", err)
+	}
+	if err := reopened.SaveEvidence(ctx, first); err == nil {
+		t.Fatal("original acknowledged bytes were recreated")
+	}
+	current, ok, err = reopened.CurrentEvidenceRevision(ctx, first.FirmID, first.Reference)
+	if err != nil || !ok || current != second.Revision {
+		t.Fatalf("current after second refusal %s ok %v err %v", current, ok, err)
+	}
+	if err := os.WriteFile(ackPath(reopened.evidenceDir(first.FirmID, first.Reference), first.Revision), []byte("torn-acknowledgment"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.SaveEvidence(ctx, first); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("corrupt acknowledgment returned %v", err)
+	}
+	current, ok, err = reopened.CurrentEvidenceRevision(ctx, first.FirmID, first.Reference)
+	if err != nil || !ok || current != second.Revision {
+		t.Fatalf("current after corrupt history %s ok %v err %v", current, ok, err)
+	}
+}
+
 func stagedAssociation(t *testing.T, repo *Repository, scope Scope) Association {
 	t.Helper()
 	preview, raw := stageMarker(t, repo, scope)

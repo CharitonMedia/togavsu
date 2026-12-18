@@ -3,6 +3,8 @@ package portableimport
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -18,6 +20,7 @@ const (
 	dirProfiles        = "profiles"
 	fileCurrent        = "current"
 	fileInstalling     = "installing"
+	fileAckPrefix      = "ack-"
 	evidenceLockPrefix = "ev-"
 
 	// AssociationPhaseIntent is recorded before publication. It is not a completed binding.
@@ -262,12 +265,46 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(pub
 		return err
 	}
 	current := pointer.Revision
-	if slices.Contains(pointer.Superseded, evidence.Revision) {
-		return ErrEvidenceNotCurrent
+	ackDigest, acked, err := r.readAcknowledgment(evidence.FirmID, evidence.Reference, evidence.Revision)
+	if err != nil {
+		return err
 	}
 	marker, hasMarker, err := r.readInstalling(evidence.FirmID, evidence.Reference)
 	if err != nil {
 		return err
+	}
+	installingThis := hasMarker && marker.Revision == evidence.Revision
+	if slices.Contains(pointer.Superseded, evidence.Revision) || (acked && hasCurrent && current != evidence.Revision && !installingThis) {
+		return ErrEvidenceNotCurrent
+	}
+	if acked && ackDigest != evidenceDigest(raw) {
+		return ErrCorrupt
+	}
+	if acked && (!hasCurrent || current != evidence.Revision) {
+		// The acknowledgment is durable and the pointer has not caught up.
+		// Finish that pointer only when the stored bytes are the acknowledged ones.
+		have, ok, err := readSealed(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision), filepath.Join(dir, idHash(evidence.Revision)))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrCorrupt
+		}
+		if !bytes.Equal(have, raw) {
+			return ErrAssociationConflict
+		}
+		if err := r.advanceCurrent(evidence, pointer); err != nil {
+			return err
+		}
+		if record != nil {
+			if err := record(true, pointer.Revision); err != nil {
+				return err
+			}
+		}
+		if hasMarker && marker.Revision == evidence.Revision {
+			return r.clearInstalling(evidence.FirmID, evidence.Reference)
+		}
+		return nil
 	}
 	if hasCurrent && current == evidence.Revision {
 		// The current pointer acknowledges an immutable revision. Installation
@@ -282,13 +319,13 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(pub
 		if !bytes.Equal(have, raw) {
 			return ErrAssociationConflict
 		}
-		if err := persistDir(dir); err != nil {
+		if err := r.acknowledge(evidence, raw); err != nil {
 			return err
 		}
 		if record != nil {
 			previous := ""
-			if n := len(pointer.Superseded); n > 0 {
-				previous = pointer.Superseded[n-1]
+			if len(pointer.Superseded) > 0 {
+				previous = pointer.Superseded[len(pointer.Superseded)-1]
 			}
 			if err := record(true, previous); err != nil {
 				return err
@@ -332,6 +369,9 @@ func (r *Repository) publishEvidence(evidence Evidence, raw []byte, pointer evid
 		}
 	}
 	if err := r.ensureRevision(evidence, raw); err != nil {
+		return err
+	}
+	if err := r.acknowledge(evidence, raw); err != nil {
 		return err
 	}
 	if err := beforeEvidenceCurrent(); err != nil {
@@ -632,6 +672,79 @@ func (r *Repository) readCurrent(firmID, reference string) (evidencePointer, boo
 		return evidencePointer{}, false, ErrCorrupt
 	}
 	return pointer, true, nil
+}
+
+type acknowledgment struct {
+	Revision string `json:"revision"`
+	Digest   string `json:"digest"`
+}
+
+func evidenceDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func ackPath(dir, revision string) string {
+	return filepath.Join(dir, fileAckPrefix+idHash(revision))
+}
+
+func acknowledgmentAAD(firmID, reference, revision string) []byte {
+	return boundAAD("evidence-ack", firmID, reference, revision)
+}
+
+// readAcknowledgment reports the digest recorded when this revision became
+// immutable. A damaged record fails closed. A missing record is not an
+// acknowledgment.
+func (r *Repository) readAcknowledgment(firmID, reference, revision string) (string, bool, error) {
+	raw, ok, err := readSealed(r.key, acknowledgmentAAD(firmID, reference, revision), ackPath(r.evidenceDir(firmID, reference), revision))
+	if err != nil || !ok {
+		return "", false, err
+	}
+	var record acknowledgment
+	if json.Unmarshal(raw, &record) != nil || record.Revision != revision || record.Digest == "" {
+		return "", false, ErrCorrupt
+	}
+	return record.Digest, true, nil
+}
+
+// acknowledge writes one create-only record for this revision and syncs it
+// before the current pointer may move. A later registration cannot replace it.
+func (r *Repository) acknowledge(evidence Evidence, raw []byte) error {
+	dir := r.evidenceDir(evidence.FirmID, evidence.Reference)
+	digest := evidenceDigest(raw)
+	have, ok, err := r.readAcknowledgment(evidence.FirmID, evidence.Reference, evidence.Revision)
+	if err != nil {
+		return err
+	}
+	if ok {
+		if have != digest {
+			return ErrCorrupt
+		}
+		return persistDir(dir)
+	}
+	body, err := json.Marshal(acknowledgment{Revision: evidence.Revision, Digest: digest})
+	if err != nil {
+		return ErrCorrupt
+	}
+	sealed, err := sealWith(r.key, acknowledgmentAAD(evidence.FirmID, evidence.Reference, evidence.Revision), body)
+	if err != nil {
+		return err
+	}
+	path := ackPath(dir, evidence.Revision)
+	if err := writeNewFile(path, sealed); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		have, ok, err = r.readAcknowledgment(evidence.FirmID, evidence.Reference, evidence.Revision)
+		if err != nil {
+			return err
+		}
+		if !ok || have != digest {
+			return ErrCorrupt
+		}
+		return persistDir(dir)
+	}
+	return persistDir(dir)
 }
 
 func (r *Repository) ensureRevision(evidence Evidence, raw []byte) error {
