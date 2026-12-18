@@ -272,31 +272,67 @@ func TestRegistrationRetriesSyncExistingAncestorEntries(t *testing.T) {
 		Namespace: profile.Namespace, SourceSystem: "verified-system", DatasetID: "verified-dataset",
 	}
 	for _, tc := range []struct {
-		name string
-		save func(*Repository) error
+		name   string
+		save   func(*Repository) error
+		read   func(*Repository) error
+		target func(*Repository) string
 	}{
-		{"profile", func(repo *Repository) error { return repo.SaveProfile(ctx, profile) }},
-		{"evidence", func(repo *Repository) error { return repo.SaveEvidence(ctx, evidence) }},
+		{
+			name: "shallow-profile",
+			save: func(repo *Repository) error { return repo.SaveProfile(ctx, profile) },
+			read: func(repo *Repository) error {
+				got, ok, err := repo.Profile(ctx, profile.FirmID, profile.ID)
+				if err != nil || !ok || got != profile {
+					return errors.New("profile was not readable after the ancestor sync")
+				}
+				return nil
+			},
+			target: func(repo *Repository) string {
+				return filepath.Join(repo.root, dirProfiles)
+			},
+		},
+		{
+			name: "nested-evidence",
+			save: func(repo *Repository) error { return repo.SaveEvidence(ctx, evidence) },
+			read: func(repo *Repository) error {
+				got, ok, err := repo.Evidence(ctx, evidence.FirmID, evidence.Reference, evidence.Revision)
+				if err != nil || !ok || got.Revision != evidence.Revision {
+					return errors.New("evidence was not readable after the ancestor sync")
+				}
+				return nil
+			},
+			target: func(repo *Repository) string {
+				return filepath.Join(repo.root, dirEvidence, idHash(evidence.FirmID))
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := newStagingRepo(t)
-			syncFailure := errors.New("repository root sync failed")
+			syncFailure := errors.New("ancestor sync failed")
 			previous := persistDir
 			t.Cleanup(func() { persistDir = previous })
 			persistDir = func(dir string) error {
-				if dir == repo.root {
+				if dir == tc.target(repo) {
 					return syncFailure
 				}
 				return previous(dir)
 			}
-			for attempt := 1; attempt <= 2; attempt++ {
-				if err := tc.save(repo); !errors.Is(err, syncFailure) {
-					t.Fatalf("attempt %d returned %v, want root sync failure", attempt, err)
-				}
+			if err := tc.save(repo); !errors.Is(err, syncFailure) {
+				t.Fatalf("first install returned %v, want ancestor sync failure", err)
+			}
+			reopened, err := OpenRepository(repo.root, stagingKey(7))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.save(reopened); !errors.Is(err, syncFailure) {
+				t.Fatalf("reopened install returned %v, want ancestor sync failure", err)
 			}
 			persistDir = previous
-			if err := tc.save(repo); err != nil {
-				t.Fatalf("registration did not recover: %v", err)
+			if err := tc.save(reopened); err != nil {
+				t.Fatalf("registration did not recover after the ancestor sync: %v", err)
+			}
+			if err := tc.read(reopened); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

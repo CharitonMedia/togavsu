@@ -168,7 +168,7 @@ func (r *Repository) SaveProfile(ctx context.Context, profile Profile) error {
 	}
 	// A truncated profile file is not a completed record. Replace it from a
 	// synced temporary file. A readable different profile stays a conflict.
-	return replaceSealed(filepath.Dir(path), filepath.Base(path), sealed)
+	return replaceSealed(filepath.Dir(path), r.root, filepath.Base(path), sealed)
 }
 
 // Profile reads one profile. A missing profile reports ok false.
@@ -494,7 +494,7 @@ func (r *Repository) writePending(scope Scope, assoc Association) error {
 	}
 	// Install through a temporary name so a crash cannot leave a partial
 	// binding.pending at the path recovery will read.
-	return replaceSealed(r.scopePath(scope), fileBindingPending, sealed)
+	return replaceSealed(r.scopePath(scope), r.root, fileBindingPending, sealed)
 }
 
 func (r *Repository) discardPending(scope Scope) error {
@@ -569,7 +569,7 @@ func (r *Repository) ensureRevision(evidence Evidence, raw []byte) error {
 	// Missing and truncated revision files are installed by rename. A readable
 	// revision with different bytes remains a conflict. A later retry syncs the
 	// directory again before treating a readable file as installed.
-	return replaceSealed(dir, idHash(evidence.Revision), sealed)
+	return replaceSealed(dir, r.root, idHash(evidence.Revision), sealed)
 }
 
 func (r *Repository) readInstalling(firmID, reference string) (installMarker, bool, error) {
@@ -593,7 +593,7 @@ func (r *Repository) writeInstalling(firmID, reference, revision, replaces strin
 	if err != nil {
 		return err
 	}
-	return replaceSealed(r.evidenceDir(firmID, reference), fileInstalling, sealed)
+	return replaceSealed(r.evidenceDir(firmID, reference), r.root, fileInstalling, sealed)
 }
 
 func (r *Repository) clearInstalling(firmID, reference string) error {
@@ -615,7 +615,7 @@ func (r *Repository) writeCurrent(firmID, reference, revision string) error {
 	if err != nil {
 		return err
 	}
-	return replaceSealed(r.evidenceDir(firmID, reference), fileCurrent, sealed)
+	return replaceSealed(r.evidenceDir(firmID, reference), r.root, fileCurrent, sealed)
 }
 
 func (r *Repository) profilePath(firmID, profileID string) string {
@@ -674,11 +674,16 @@ func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func()
 			releaseEvidence()
 		}
 	}()
-	if err := os.MkdirAll(filepath.Join(r.root, scopeLockDir), fsModeDir); err != nil {
+	locks := filepath.Join(r.root, scopeLockDir)
+	if err := mkdirDurable(locks, r.root); err != nil {
 		return nil, err
 	}
 	releaseScope, err := lockFile(r.scopeLockPath(scope))
 	if err != nil {
+		return nil, err
+	}
+	if err := persistDir(locks); err != nil {
+		releaseScope()
 		return nil, err
 	}
 	if _, err := os.Stat(r.scopePath(scope)); err != nil {
@@ -699,13 +704,18 @@ func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func()
 
 func (r *Repository) lockEvidenceFile(firmID, reference string) (func(), error) {
 	locks := filepath.Join(r.root, scopeLockDir)
-	if err := os.MkdirAll(locks, fsModeDir); err != nil {
+	if err := mkdirDurable(locks, r.root); err != nil {
+		return nil, err
+	}
+	release, err := lockFile(r.evidenceLockPath(firmID, reference))
+	if err != nil {
 		return nil, err
 	}
 	if err := persistDir(locks); err != nil {
+		release()
 		return nil, err
 	}
-	return lockFile(r.evidenceLockPath(firmID, reference))
+	return release, nil
 }
 
 func (r *Repository) evidenceLockPath(firmID, reference string) string {
@@ -791,28 +801,19 @@ func readSealed(key, aad []byte, path string) ([]byte, bool, error) {
 	return plain, true, nil
 }
 
-// prepareBindingDirectory makes every entry below the repository root
-// durable, including directories left visible by a failed earlier sync.
+// prepareBindingDirectory syncs dir and every existing ancestor through the
+// repository root before a profile or evidence install can be acknowledged.
+// The walk stops at the repository root.
 func (r *Repository) prepareBindingDirectory(dir string) error {
-	if err := mkdirDurable(dir); err != nil {
-		return err
-	}
-	for parent := filepath.Dir(dir); ; parent = filepath.Dir(parent) {
-		if err := persistDir(parent); err != nil {
-			return err
-		}
-		if parent == filepath.Clean(r.root) {
-			return nil
-		}
-	}
+	return mkdirDurable(dir, r.root)
 }
 
 // replaceSealed installs sealed bytes by writing a synced temporary file and
 // renaming it into place. A readable different immutable record is rejected by
 // the caller before this runs. Temporary files end in .partial and Cleanup
 // removes those older than the caller's cutoff.
-func replaceSealed(dir, name string, sealed []byte) error {
-	if err := mkdirDurable(dir); err != nil {
+func replaceSealed(dir, bound, name string, sealed []byte) error {
+	if err := mkdirDurable(dir, bound); err != nil {
 		return err
 	}
 	path := filepath.Join(dir, name)

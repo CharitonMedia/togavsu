@@ -750,6 +750,39 @@ func TestDurableRepositoryRootParentIsSynced(t *testing.T) {
 	if _, err := OpenRepository(other, stagingKey(7)); err == nil {
 		t.Fatal("repository opened without a durable root entry")
 	}
+	if _, err := OpenRepository(other, stagingKey(7)); err == nil {
+		t.Fatal("retry acknowledged the repository while the parent sync failed")
+	}
+	persistDir = previous
+	if _, err := OpenRepository(other, stagingKey(7)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenRetriesVisibleLockAncestor(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "staging-locks")
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	syncFailure := errors.New("root sync failed")
+	persistDir = func(dir string) error {
+		if dir == root {
+			if _, err := os.Stat(filepath.Join(root, scopeLockDir)); err == nil {
+				return syncFailure
+			}
+		}
+		return previous(dir)
+	}
+	if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, syncFailure) {
+		t.Fatalf("open returned %v, want root sync failure after locks exists", err)
+	}
+	if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, syncFailure) {
+		t.Fatalf("retry returned %v, want the same root sync failure", err)
+	}
+	persistDir = previous
+	if _, err := OpenRepository(root, stagingKey(7)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestDurableRejectsEmbeddedNUL(t *testing.T) {
