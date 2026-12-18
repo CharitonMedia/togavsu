@@ -282,47 +282,47 @@ func (c *checker) ensure(entity string) error {
 }
 
 func (c *checker) requiredRef(raw json.RawMessage, entity, owner, id string) (string, bool) {
-	return c.lookupRef(raw, entity, owner, id, true)
+	rel, ok := c.lookupRef(raw, entity, owner, id, true)
+	if !ok {
+		return "", false
+	}
+	return rel.id, true
 }
 
-func (c *checker) optionalRef(raw json.RawMessage, entity, owner, id string) (string, bool) {
-	return c.lookupRef(raw, entity, owner, id, false)
-}
-
-func (c *checker) lookupRef(raw json.RawMessage, entity, owner, id string, required bool) (string, bool) {
+func (c *checker) lookupRef(raw json.RawMessage, entity, owner, id string, required bool) (relation, bool) {
 	if len(raw) == 0 || string(raw) == "null" {
 		if required {
 			c.add(codeContradictory, owner, id)
-			return "", false
+			return relation{}, false
 		}
-		return "", true
+		return relation{}, true
 	}
 	ref, ok := parseRef(raw)
 	if !ok {
 		c.add(codeUnresolved, owner, id)
-		return "", false
+		return relation{}, false
 	}
 	if ref.withheld != "" {
 		if required {
 			c.add(codeContradictory, owner, id)
-			return "", false
+			return relation{}, false
 		}
-		return "", true
+		return relation{withheld: ref.withheld}, true
 	}
 	if ref.entity != entity || !safeToken(ref.id) {
 		c.add(codeContradictory, owner, id)
-		return "", false
+		return relation{}, false
 	}
 	present, err := c.hasID(ref.entity, ref.id)
 	if err != nil {
 		c.err = err
-		return "", false
+		return relation{}, false
 	}
 	if !present {
 		c.add(codeUnresolved, owner, id)
-		return "", false
+		return relation{}, false
 	}
-	return ref.id, true
+	return relation{id: ref.id}, true
 }
 
 func (c *checker) bindExclusions(items []rawExclusion, versions map[string]versionRec, renditions map[string]renditionRec) (bool, map[string]string, map[string]string) {
@@ -330,6 +330,7 @@ func (c *checker) bindExclusions(items []rawExclusion, versions map[string]versi
 	withheldRenditions := map[string]string{}
 	seen := map[string]struct{}{}
 	var scope bool
+	var scopeReason string
 	var valid bool
 	for _, item := range items {
 		key := item.entity + "\x00" + item.id
@@ -349,6 +350,7 @@ func (c *checker) bindExclusions(items []rawExclusion, versions map[string]versi
 				continue
 			}
 			scope = true
+			scopeReason = item.reason
 			valid = true
 			c.exclusions = append(c.exclusions, Exclusion{Entity: entityDocuments, Reason: item.reason})
 		case entityVersions:
@@ -374,6 +376,9 @@ func (c *checker) bindExclusions(items []rawExclusion, versions map[string]versi
 	if valid && c.completeness != "partial" {
 		c.add(codeContradictory, "manifest", "")
 	}
+	c.documentScope = scope
+	c.scopeReason = scopeReason
+	c.withheldVersions = withheldVersions
 	return scope, withheldVersions, withheldRenditions
 }
 

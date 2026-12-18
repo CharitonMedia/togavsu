@@ -22,16 +22,20 @@ import (
 )
 
 const (
-	stagingMagic    = "TGVIMP1\n"
-	fileLock        = "lock"
-	scopeLockDir    = "locks"
-	filePending     = "pending"
-	filePublished   = "published"
-	fileMeta        = "meta.json"
-	fileCancelled   = "cancelled"
-	stampPartialExt = ".partial"
-	statePublished  = "published"
-	stateCancelled  = "cancelled"
+	stagingMagic  = "TGVIMP1\n"
+	fileLock      = "lock"
+	scopeLockDir  = "locks"
+	filePending   = "pending"
+	filePublished = "published"
+	fileMeta      = "meta.json"
+	fileCancelled = "cancelled"
+	fileInstallID = "install-id"
+	// fileProvisionList records data directories created below an existing
+	// anchor. It lives in that anchor, which this code does not create.
+	fileProvisionList = ".togavsu-provisioned"
+	stampPartialExt   = ".partial"
+	statePublished    = "published"
+	stateCancelled    = "cancelled"
 )
 
 // ErrKeyUnavailable means the core field key is missing, the wrong length, or
@@ -91,20 +95,21 @@ type CleanupResult struct {
 // Repository stores one verified archive snapshot and its published preview
 // per scope. Bytes on disk are AES-256-GCM under the core field key, bound to
 // the scope. Manifest source fields stay inside that ciphertext as unverified
-// claims. There is no approval route, signature, or domain write.
+// claims. A later association file in that scope binds the snapshot digest to
+// independent evidence; writing it does not authorize the caller or allow
+// commit. There is no approval route, signature, or domain write.
 // Scope locks live outside the scope directory, so cleanup can remove a
 // scope without unlinking a lock a waiter still holds. Owner and job are
 // rejected when they contain a NUL, before any path or key binding is computed.
 //
-// The settings registry has no retention lifetime for this staging. Cleanup
-// removes records strictly older than a caller-supplied cutoff. No core sweep
-// calls it; a registry key and that sweep are the remaining lifecycle wiring.
+// Cleanup removes records strictly older than the cutoff supplied by Core.
 // This store is not a schema migration. MigrationRanges has no portable-import
 // block, and the integration lead owns any future number.
 type Repository struct {
-	root string
-	key  []byte
-	now  func() time.Time
+	root      string
+	key       []byte
+	now       func() time.Time
+	installID string
 }
 
 type durableBody struct {
@@ -129,9 +134,9 @@ type diskStamp struct {
 	At    string `json:"at"`
 }
 
-// OpenRepository prepares dir and keeps a copy of key. key is the 32-byte
-// core field key. A missing or wrong-length key fails before the directory
-// is created.
+// OpenRepository prepares dir under an existing parent provided by the caller
+// and keeps a copy of the 32-byte core field key. The caller owns the
+// durability of that parent. An invalid key fails before creating dir.
 func OpenRepository(dir string, key []byte) (*Repository, error) {
 	if len(key) != sha256.Size {
 		return nil, ErrKeyUnavailable
@@ -140,14 +145,101 @@ func OpenRepository(dir string, key []byte) (*Repository, error) {
 		return nil, errors.New("portable import staging directory is required")
 	}
 	// The root's directory entry lives in its parent. Sync that parent, then
-	// the locks directory entry, before the repository can report success.
-	if err := mkdirDurable(dir); err != nil {
+	// the locks directory entry in the root, before the repository can report
+	// success. A retry syncs those entries again when they are already visible.
+	dir = filepath.Clean(dir)
+	if err := mkdirDurable(dir, filepath.Dir(dir)); err != nil {
 		return nil, err
 	}
-	if err := mkdirDurable(filepath.Join(dir, scopeLockDir)); err != nil {
+	if err := mkdirDurable(filepath.Join(dir, scopeLockDir), dir); err != nil {
 		return nil, err
 	}
-	return &Repository{root: dir, key: append([]byte(nil), key...), now: time.Now}, nil
+	repo := &Repository{root: dir, key: append([]byte(nil), key...), now: time.Now}
+	id, err := loadInstallID(dir)
+	if err != nil {
+		return nil, err
+	}
+	repo.installID = id
+	return repo, nil
+}
+
+// InstallationID is the stable destination identity for this repository.
+// It is created once under the repository directory and does not change when
+// a firm display name changes. Two repositories receive different ids.
+func (r *Repository) InstallationID() string {
+	if r == nil {
+		return ""
+	}
+	return r.installID
+}
+
+func loadInstallID(root string) (string, error) {
+	unlock, err := lockDir(root)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	path := filepath.Join(root, fileInstallID)
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		id, parseErr := parseInstallID(raw)
+		if parseErr != nil {
+			return "", parseErr
+		}
+		if err := persistDir(root); err != nil {
+			return "", err
+		}
+		return id, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	id, err := newInstallID()
+	if err != nil {
+		return "", err
+	}
+	tmp := path + stampPartialExt
+	if err := removeIfExists(tmp); err != nil {
+		return "", err
+	}
+	if err := writeNewFile(tmp, []byte(id+"\n")); err != nil {
+		return "", err
+	}
+	err = os.Link(tmp, path)
+	_ = os.Remove(tmp)
+	if errors.Is(err, os.ErrExist) {
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return "", readErr
+		}
+		return parseInstallID(raw)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := persistDir(root); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func newInstallID() (string, error) {
+	buf := make([]byte, sha256.Size>>1)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func parseInstallID(raw []byte) (string, error) {
+	id := strings.TrimSuffix(string(raw), "\n")
+	if len(id) != hex.EncodedLen(sha256.Size>>1) || strings.TrimSpace(id) != id {
+		return "", errors.New("portable import installation identity is invalid")
+	}
+	if _, err := hex.DecodeString(id); err != nil {
+		return "", errors.New("portable import installation identity is invalid")
+	}
+	return id, nil
 }
 
 // Stage copies archive once, checks that snapshot, and publishes one preview
@@ -283,6 +375,16 @@ func (r *Repository) Projection(ctx context.Context, scope Scope, entity, source
 // A repeated call succeeds. Later Stage and Resume fail closed until Cleanup
 // removes the marker.
 func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
+	return r.cancel(ctx, scope, true)
+}
+
+// CancelIfPresent removes a failed upload's staged data without creating a
+// cancellation marker for an upload that never reached the repository.
+func (r *Repository) CancelIfPresent(ctx context.Context, scope Scope) error {
+	return r.cancel(ctx, scope, false)
+}
+
+func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error {
 	if err := r.available(); err != nil {
 		return err
 	}
@@ -292,7 +394,10 @@ func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
 	if err := checkScope(scope); err != nil {
 		return err
 	}
-	unlock, err := r.lockScope(scope, true)
+	unlock, err := r.lockScope(scope, create)
+	if !create && errors.Is(err, ErrNotPublished) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -304,7 +409,7 @@ func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
 	if err := writeStamp(dir, fileCancelled, stateCancelled, r.clock()); err != nil {
 		return err
 	}
-	for _, name := range []string{filePublished, filePending, fileMeta} {
+	for _, name := range []string{filePublished, filePending, fileMeta, fileBinding, fileBindingPending} {
 		if err := removeIfExists(filepath.Join(dir, name)); err != nil {
 			return err
 		}
@@ -313,11 +418,13 @@ func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
 }
 
 // Cleanup removes published previews, cancellation markers, and unpublished
-// partials whose time is strictly before cutoff. The caller supplies the
-// cutoff because the settings registry has no staging lifetime.
+// partials whose time is strictly before the caller's cutoff.
 //
-// Lock order is the lifecycle lock for the whole walk, then each scope lock.
-// Scope locks are not inside the directories this removes.
+// Lock order is the lifecycle lock for the whole walk, then each scope lock,
+// and later each evidence-reference lock before that reference's temporary
+// files are removed. Scope and evidence locks are not inside the directories
+// this removes. Registration drops the lifecycle lock after it holds the
+// evidence lock, so the lifecycle lock alone does not exclude that writer.
 func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResult, error) {
 	var result CleanupResult
 	if err := r.available(); err != nil {
@@ -363,7 +470,98 @@ func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResu
 			result.RemovedPartials++
 		}
 	}
+	// Profile installs hold the lifecycle lock for the whole write, so this walk
+	// already excludes them. Evidence installs drop that lock and keep the
+	// evidence-reference lock, so those temps are reclaimed under that lock.
+	removed, err := r.reclaimAbandonedTemps(cutoff)
+	if err != nil {
+		return result, err
+	}
+	result.RemovedPartials += removed
 	return result, nil
+}
+
+func (r *Repository) reclaimAbandonedTemps(cutoff time.Time) (int, error) {
+	removed, err := r.reclaimEvidenceTemps(cutoff)
+	if err != nil {
+		return removed, err
+	}
+	n, err := reclaimPartials(filepath.Join(r.root, dirProfiles), cutoff)
+	return removed + n, err
+}
+
+func (r *Repository) reclaimEvidenceTemps(cutoff time.Time) (int, error) {
+	root := filepath.Join(r.root, dirEvidence)
+	firms, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var removed int
+	for _, firm := range firms {
+		if !firm.IsDir() || !scopeDirName(firm.Name()) {
+			continue
+		}
+		refs, err := os.ReadDir(filepath.Join(root, firm.Name()))
+		if err != nil {
+			return removed, err
+		}
+		for _, ref := range refs {
+			if !ref.IsDir() || !scopeDirName(ref.Name()) {
+				continue
+			}
+			release, err := lockFile(r.evidenceLockFromHashes(firm.Name(), ref.Name()))
+			if err != nil {
+				return removed, err
+			}
+			n, cleanErr := reclaimPartials(filepath.Join(root, firm.Name(), ref.Name()), cutoff)
+			release()
+			removed += n
+			if cleanErr != nil {
+				return removed, cleanErr
+			}
+		}
+	}
+	return removed, nil
+}
+
+func reclaimPartials(dir string, cutoff time.Time) (int, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var removed int
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if entry.IsDir() {
+			n, err := reclaimPartials(path, cutoff)
+			removed += n
+			if err != nil {
+				return removed, err
+			}
+			continue
+		}
+		if !strings.HasSuffix(entry.Name(), stampPartialExt) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return removed, err
+		}
+		if !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
 }
 
 func (r *Repository) load(ctx context.Context, scope Scope) (durableBody, error) {
@@ -440,7 +638,7 @@ func (r *Repository) lockScope(scope Scope, create bool) (func(), error) {
 		}
 	}()
 	locks := filepath.Join(r.root, scopeLockDir)
-	if err := os.MkdirAll(locks, fsModeDir); err != nil {
+	if err := mkdirDurable(locks, r.root); err != nil {
 		return nil, err
 	}
 	releaseScope, err := lockFile(r.scopeLockPath(scope))
@@ -476,7 +674,8 @@ func (r *Repository) lockScope(scope Scope, create bool) (func(), error) {
 // ensureScopeDir creates dir when it is missing, then syncs its parent. Stage
 // and Cancel call this before they can report success, including when the
 // directory already exists, so a failed parent sync is not skipped on retry.
-// The parent of a scope directory is the repository root.
+// The parent of a scope directory is the repository root. The scope directory
+// itself is synced again after its files are installed.
 func ensureScopeDir(dir string) error {
 	_, err := os.Stat(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -640,6 +839,22 @@ func closedPreview(preview Preview) bool {
 }
 
 func seal(key []byte, scope Scope, plain []byte) ([]byte, error) {
+	return sealWith(key, scopeAAD(scope), plain)
+}
+
+func decodeSealed(key []byte, scope Scope, blob []byte) (durableBody, error) {
+	plain, err := openWith(key, scopeAAD(scope), blob)
+	if err != nil {
+		return durableBody{}, err
+	}
+	var body durableBody
+	if json.Unmarshal(plain, &body) != nil {
+		return durableBody{}, ErrCorrupt
+	}
+	return body, nil
+}
+
+func sealWith(key, aad, plain []byte) ([]byte, error) {
 	if len(key) != sha256.Size {
 		return nil, ErrKeyUnavailable
 	}
@@ -655,53 +870,49 @@ func seal(key []byte, scope Scope, plain []byte) ([]byte, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	sealed := aead.Seal(nil, nonce, plain, scopeAAD(scope))
+	sealed := aead.Seal(nil, nonce, plain, aad)
 	var out []byte
 	out = append(out, stagingMagic...)
 	out = append(out, keyCheck(key)...)
-	out = append(out, scopeCheck(key, scope)...)
+	out = append(out, scopeCheck(key, aad)...)
 	out = append(out, nonce...)
 	out = append(out, sealed...)
 	return out, nil
 }
 
-func decodeSealed(key []byte, scope Scope, blob []byte) (durableBody, error) {
+func openWith(key, aad, blob []byte) ([]byte, error) {
 	if len(key) != sha256.Size {
-		return durableBody{}, ErrKeyUnavailable
+		return nil, ErrKeyUnavailable
 	}
 	header := len(stagingMagic)
 	scopeAt := header + sha256.Size
 	nonceAt := scopeAt + sha256.Size
 	if len(blob) < nonceAt || string(blob[:header]) != stagingMagic {
-		return durableBody{}, ErrCorrupt
+		return nil, ErrCorrupt
 	}
 	if !hmac.Equal(blob[header:scopeAt], keyCheck(key)) {
-		return durableBody{}, ErrKeyUnavailable
+		return nil, ErrKeyUnavailable
 	}
-	if !hmac.Equal(blob[scopeAt:nonceAt], scopeCheck(key, scope)) {
-		return durableBody{}, ErrScope
+	if !hmac.Equal(blob[scopeAt:nonceAt], scopeCheck(key, aad)) {
+		return nil, ErrScope
 	}
 	block, err := aes.NewCipher(deriveKey(key))
 	if err != nil {
-		return durableBody{}, ErrKeyUnavailable
+		return nil, ErrKeyUnavailable
 	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
-		return durableBody{}, ErrKeyUnavailable
+		return nil, ErrKeyUnavailable
 	}
 	rest := blob[nonceAt:]
 	if len(rest) < aead.NonceSize()+aead.Overhead() {
-		return durableBody{}, ErrCorrupt
+		return nil, ErrCorrupt
 	}
-	plain, err := aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], scopeAAD(scope))
+	plain, err := aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], aad)
 	if err != nil {
-		return durableBody{}, ErrCorrupt
+		return nil, ErrCorrupt
 	}
-	var body durableBody
-	if json.Unmarshal(plain, &body) != nil {
-		return durableBody{}, ErrCorrupt
-	}
-	return body, nil
+	return plain, nil
 }
 
 func deriveKey(key []byte) []byte {
@@ -716,10 +927,10 @@ func keyCheck(key []byte) []byte {
 	return mac.Sum(nil)
 }
 
-func scopeCheck(key []byte, scope Scope) []byte {
+func scopeCheck(key, aad []byte) []byte {
 	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte("togavsu/portable-import/staging/scope"))
-	_, _ = mac.Write(scopeAAD(scope))
+	_, _ = mac.Write(aad)
 	return mac.Sum(nil)
 }
 
@@ -931,43 +1142,262 @@ func lockFile(path string) (func(), error) {
 	}, nil
 }
 
-// mkdirDurable creates path and every missing parent. Each new directory
-// entry is synced into its parent before this returns, including the
-// repository root's entry in its parent.
-func mkdirDurable(path string) error {
-	path = filepath.Clean(path)
-	var missing []string
-	cur := path
-	for {
-		_, err := os.Stat(cur)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, os.ErrNotExist) {
+// ProvisionDirectory creates path beneath the deepest existing directory and
+// syncs that anchor and every directory down through path. The anchor is
+// recorded before any child is created. A later call, including one reached
+// through a symlink or a directory beneath the recorded path, uses that
+// record. A visible child is not treated as proof that its parent entry was
+// synced. The walk does not continue above the anchor.
+func ProvisionDirectory(path string) error {
+	path, err := canonicalProvisionPath(path)
+	if err != nil {
+		return err
+	}
+	anchor, err := findProvisionAnchor(path)
+	if err != nil {
+		return err
+	}
+	if anchor != path {
+		if err := recordProvisioned(anchor, path); err != nil {
 			return err
 		}
-		missing = append(missing, cur)
+	}
+	return mkdirDurable(path, anchor)
+}
+
+func canonicalProvisionPath(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	path = filepath.Clean(path)
+	existing, err := deepestExisting(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		return "", err
+	}
+	resolved = filepath.Clean(resolved)
+	if existing == path {
+		return resolved, nil
+	}
+	rel, err := filepath.Rel(existing, path)
+	if err != nil {
+		return "", err
+	}
+	if !withinOwned(existing, path) {
+		return "", errors.New("portable import provision path escaped its anchor")
+	}
+	return filepath.Clean(filepath.Join(resolved, rel)), nil
+}
+
+func findProvisionAnchor(path string) (string, error) {
+	existing, err := deepestExisting(path)
+	if err != nil {
+		return "", err
+	}
+	anchor := existing
+	cur := existing
+	for {
+		claims, err := provisionRecord(cur)
+		if err != nil {
+			return "", err
+		}
+		branch := provisionBranch(cur, path)
+		for _, claim := range claims {
+			if branch != "" && branch == provisionBranch(cur, claim) {
+				anchor = cur
+				break
+			}
+		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			break
+			return anchor, nil
 		}
 		cur = parent
 	}
-	for len(missing) > 0 {
-		n := len(missing) - 1
-		dir := missing[n]
-		missing = missing[:n]
-		if err := os.Mkdir(dir, fsModeDir); err != nil && !errors.Is(err, os.ErrExist) {
+}
+
+// Siblings below the same first child also depend on its entry in the anchor.
+func provisionBranch(anchor, path string) string {
+	if path == anchor || !withinOwned(anchor, path) {
+		return ""
+	}
+	rel, err := filepath.Rel(anchor, path)
+	if err != nil {
+		return ""
+	}
+	first, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return first
+}
+
+func deepestExisting(path string) (string, error) {
+	cur := path
+	for {
+		info, err := os.Stat(cur)
+		if err == nil {
+			if !info.IsDir() {
+				return "", fmt.Errorf("portable import data path %q is not a directory", cur)
+			}
+			return cur, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", errors.New("portable import data directory has no parent")
+		}
+		cur = parent
+	}
+}
+
+func provisionRecord(dir string) ([]string, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, fileProvisionList))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, errors.New("portable import provision anchor is invalid")
+	}
+	var claims []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line == "" {
+			continue
+		}
+		if !filepath.IsAbs(line) || line != filepath.Clean(line) {
+			return nil, errors.New("portable import provision anchor is invalid")
+		}
+		resolved, err := canonicalProvisionPath(line)
+		if err != nil {
+			return nil, err
+		}
+		claims = append(claims, resolved)
+	}
+	if len(claims) == 0 {
+		return nil, errors.New("portable import provision anchor is invalid")
+	}
+	return claims, nil
+}
+
+func recordProvisioned(anchor, path string) error {
+	if !filepath.IsAbs(path) || strings.Contains(path, "\n") {
+		return errors.New("portable import provision anchor is invalid")
+	}
+	unlock, err := lockFile(filepath.Join(anchor, fileProvisionList+".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	claims, err := provisionRecord(anchor)
+	if err != nil {
+		return err
+	}
+	for _, claim := range claims {
+		if claim == path {
+			return persistDir(anchor)
+		}
+	}
+	marker := filepath.Join(anchor, fileProvisionList)
+	raw, err := os.ReadFile(marker)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(raw) >= 1 && !strings.HasSuffix(string(raw), "\n") {
+		raw = append(raw, '\n')
+	}
+	raw = append(raw, path...)
+	raw = append(raw, '\n')
+	tmp := marker + stampPartialExt
+	if err := removeIfExists(tmp); err != nil {
+		return err
+	}
+	if err := writeNewFile(tmp, raw); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, marker); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return persistDir(anchor)
+}
+
+// mkdirDurable creates path and every missing directory below bound. bound is
+// the highest owned directory this call may sync: the repository root for
+// records inside it, or the repository root's parent when creating the root.
+// Entries that already exist are synced again, parent before child, so a
+// retry finishes a parent sync that failed after the directory was created.
+// The walk stops at bound.
+func mkdirDurable(path, bound string) error {
+	path = filepath.Clean(path)
+	bound = filepath.Clean(bound)
+	if path != bound && !withinOwned(bound, path) {
+		return fmt.Errorf("durable directory is outside its owned root")
+	}
+	info, err := os.Stat(bound)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("durable directory root %q is not a directory", bound)
+	}
+	if path != bound {
+		rel, err := filepath.Rel(bound, path)
+		if err != nil {
 			return err
 		}
-		if err := persistDir(filepath.Dir(dir)); err != nil {
-			return err
+		cur := bound
+		for _, part := range strings.Split(rel, string(filepath.Separator)) {
+			if part == "" || part == "." {
+				continue
+			}
+			cur = filepath.Join(cur, part)
+			if _, err := os.Stat(cur); errors.Is(err, os.ErrNotExist) {
+				if err := os.Mkdir(cur, fsModeDir); err != nil && !errors.Is(err, os.ErrExist) {
+					return err
+				}
+			} else if err != nil {
+				return err
+			}
 		}
-		if err := persistDir(dir); err != nil {
+	}
+	return syncOwned(path, bound)
+}
+
+// syncOwned syncs bound and every directory from bound down through path.
+// Parent directories are synced before their children. path must be bound or
+// a directory inside it.
+func syncOwned(path, bound string) error {
+	var chain []string
+	for cur := path; ; cur = filepath.Dir(cur) {
+		chain = append(chain, cur)
+		if cur == bound {
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return errors.New("durable directory walk left the owned root")
+		}
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		if err := persistDir(chain[i]); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func withinOwned(bound, path string) bool {
+	rel, err := filepath.Rel(bound, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func syncDir(dir string) error {

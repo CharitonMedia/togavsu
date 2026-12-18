@@ -19,6 +19,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
+	"github.com/CharitonMedia/togavsu/internal/modules/portability"
 )
 
 //go:embed limits.json
@@ -59,12 +60,19 @@ var limits = sync.OnceValue(func() limitFacts {
 	return l
 })
 
+// PortabilityFile is the optional signed declaration (module.portability.v1).
+// It is absent from packages that do not opt in.
+const PortabilityFile = "portability.json"
+
 // Package is a module package: the manifest, its migrations and the rest of its files,
 // by path. Digest is the marketplace digest of the package bytes ("sha256:" and hex).
+// Portability is set only when the signed member parsed and named this manifest.
+// A nil Portability is a module that did not opt in. It adds no permission.
 type Package struct {
-	Files    map[string][]byte
-	Manifest Manifest
-	Digest   string
+	Files       map[string][]byte
+	Manifest    Manifest
+	Digest      string
+	Portability *portability.PortabilityDeclaration
 }
 
 // Signer is the key a verified package was signed with.
@@ -90,9 +98,11 @@ func refuse(code, msg string) error {
 	return &domain.APIError{Code: code, Message: msg}
 }
 
-// ReadPackage unpacks a gzip tar module package and parses its manifest. It reads and
-// bounds the files; it does not verify the signature, so the runtime passes it only
-// bytes the marketplace component has verified (or bytes it stored after that check).
+// ReadPackage unpacks a gzip tar module package and parses its manifest and, when
+// present, portability.json. It reads and bounds the files; it does not verify the
+// signature, so the runtime passes it only bytes the marketplace component has
+// verified (or bytes it stored after that check). A malformed declaration, or one
+// that does not name this manifest's module id and version, is refused.
 func ReadPackage(raw []byte) (*Package, error) {
 	files, err := unpack(raw)
 	if err != nil {
@@ -106,7 +116,54 @@ func ReadPackage(raw []byte) (*Package, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Package{Files: files, Manifest: m, Digest: marketplace.Digest(raw)}, nil
+	doc, err := readPortability(files, m.ID, m.Version)
+	if err != nil {
+		return nil, err
+	}
+	return &Package{Files: files, Manifest: m, Digest: marketplace.Digest(raw), Portability: doc}, nil
+}
+
+// readPortability reads PortabilityFile with the modulekit parser.
+// A missing member, and a member that parses as no declaration, are a module that
+// did not opt in. A malformed member or one whose module id or version differs
+// from the signed manifest is refused. The error text does not include the member.
+func readPortability(files map[string][]byte, moduleID, version string) (*portability.PortabilityDeclaration, error) {
+	raw, ok := files[PortabilityFile]
+	if !ok {
+		return nil, nil
+	}
+	doc, err := portability.ParsePortability(raw)
+	if err != nil || (doc != nil && (doc.ModuleID != moduleID || doc.ModuleVersion != version)) {
+		if err != nil {
+			return nil, invalid("portability", "the portability declaration is not valid")
+		}
+		return nil, invalid("portability", "the portability declaration does not match the signed module")
+	}
+	return doc, nil
+}
+
+// PortabilityFromVerifiedArchive reads the declaration from package bytes whose
+// digest is digest. moduleID and version are the signed manifest's id and version.
+// A digest that does not match, a manifest that does not match, or a bad member
+// returns an error and no declaration. A package with no declaration returns nil.
+// The result is not a permission and it does not call module code.
+func PortabilityFromVerifiedArchive(archive []byte, digest, moduleID, version string) (*portability.PortabilityDeclaration, error) {
+	if digest == "" || digest != marketplace.Digest(archive) {
+		return nil, invalid("portability", "the portability declaration is not from a verified package")
+	}
+	files, err := unpack(archive)
+	if err != nil {
+		return nil, invalid("portability", "the portability declaration is not from a verified package")
+	}
+	src, ok := files[ManifestFile]
+	if !ok {
+		return nil, invalid("portability", "the portability declaration is not from a verified package")
+	}
+	m, err := ParseManifest(src)
+	if err != nil || m.ID != moduleID || m.Version != version {
+		return nil, invalid("portability", "the portability declaration does not match the signed module")
+	}
+	return readPortability(files, moduleID, version)
 }
 
 // Unpack reads the files of a gzip tar package with the package format's bounds and
@@ -164,10 +221,11 @@ func unpack(raw []byte) (map[string][]byte, error) {
 	return files, nil
 }
 
-// PackageFile reports whether the core reads name from a package: the manifest, or a
-// file under migrations/ (where only migrations/NNNN_name.sql is accepted).
+// PackageFile reports whether the core reads name from a package: the manifest, the
+// optional portability declaration, or a file under migrations/ (where only
+// migrations/NNNN_name.sql is accepted).
 func PackageFile(name string) bool {
-	return name == ManifestFile || strings.HasPrefix(name, "migrations/")
+	return name == ManifestFile || name == PortabilityFile || strings.HasPrefix(name, "migrations/")
 }
 
 // unknownFiles lists, sorted, the package files the core doesn't read.
@@ -183,7 +241,7 @@ func unknownFiles(files map[string][]byte) []string {
 }
 
 func unknownFileError(name string) error {
-	return invalid("package", "the core doesn't read "+name+"; a package holds only "+ManifestFile+" and migrations/NNNN_name.sql")
+	return invalid("package", "the core doesn't read "+name+"; a package holds only "+ManifestFile+", optional "+PortabilityFile+" and migrations/NNNN_name.sql")
 }
 
 // CheckFiles refuses a file the core doesn't read, so nothing ships in a package

@@ -4,8 +4,8 @@
 // the core runs at install; nothing is reimplemented, so a package that passes Check and
 // Verify here passes the same checks on a running core.
 //
-// A module package is a gzip tar holding togavsu-module.yaml at its root and numbered
-// SQL migrations under migrations/. Its author signs the exact package bytes with an
+// A module package is a gzip tar holding togavsu-module.yaml at its root, an optional
+// portability.json, and numbered SQL migrations under migrations/. Its author signs the exact package bytes with an
 // Ed25519 key and ships the signed package file (SignFile), which the firm's admin
 // installs after adding the author's public key (PublicKeyPEM) as a trusted key.
 //
@@ -34,6 +34,9 @@ import (
 
 // ManifestFile is the manifest's path inside a package.
 const ManifestFile = modules.ManifestFile
+
+// PortabilityFile is the optional signed portability declaration inside a package.
+const PortabilityFile = modules.PortabilityFile
 
 // Manifest is togavsu-module.yaml as the module runtime reads it.
 type Manifest = modules.Manifest
@@ -96,8 +99,10 @@ const (
 const (
 	RefusePackage = modules.RefusePackage
 	// RefuseUnknownFile: a package file the core doesn't read; a package holds only the
-	// manifest and migrations/NNNN_name.sql.
-	RefuseUnknownFile   = modules.RefuseUnknownFile
+	// manifest, optional portability.json, and migrations/NNNN_name.sql.
+	RefuseUnknownFile = modules.RefuseUnknownFile
+	// RefusePortability: portability.json is malformed or does not match the signed module.
+	RefusePortability   = modules.RefusePortability
 	RefuseYAML          = modules.RefuseYAML
 	RefuseUnknownField  = modules.RefuseUnknownField
 	RefuseManifest      = modules.RefuseManifest
@@ -384,12 +389,12 @@ func ReadSignedFile(file []byte) (SignedPackage, []byte, error) {
 // --- Package build ---
 
 // Files reads a package directory into package files by slash path. It reads only the
-// package's own files: ManifestFile, PendingFile and the files under migrations/. Any
-// other file there (a files.go that embeds the directory, a README) is left out, never
-// shipped; the core refuses a package holding one (RefuseUnknownFile), so Check and
-// Build do too. As go:embed does for a directory, names starting with "." or "_" are
-// left out, so a module that embeds its package directory and one built from disk ship
-// the same bytes.
+// package's own files: ManifestFile, PortabilityFile, PendingFile and the files under
+// migrations/. Any other file there (a files.go that embeds the directory, a README) is
+// left out, never shipped; the core refuses a package holding one (RefuseUnknownFile),
+// so Check and Build do too. As go:embed does for a directory, names starting with "."
+// or "_" are left out, so a module that embeds its package directory and one built from
+// disk ship the same bytes.
 func Files(fsys fs.FS) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
