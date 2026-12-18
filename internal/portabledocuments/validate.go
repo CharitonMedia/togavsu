@@ -18,6 +18,8 @@ const (
 	codeUnresolved       = "unresolved"
 	codeDuplicate        = "duplicate"
 	codeUndeclaredMember = "undeclared_member"
+	codeUnsupported      = "unsupported"
+	codeWithheld         = "withheld_required_reference"
 	entityFiles          = "files"
 	entityVersions       = "file_versions"
 	entityRenditions     = "file_renditions"
@@ -430,9 +432,14 @@ func (c *checker) links() error {
 		from, fromOK := c.requiredRef(fields["from_file"], entityFiles, entityLinks, id)
 		to, toOK := c.requiredRef(fields["to_file"], entityFiles, entityLinks, id)
 		kind, kindOK := parseString(fields["kind"])
-		if !kindOK || !validLinkKind(kind) {
+		if !kindOK || !safeToken(kind) {
 			c.add(codeContradictory, entityLinks, id)
 			return nil
+		}
+		// A token the archive schema does not define is reported and kept so
+		// destination planning can withhold it. It is not a link intent.
+		if !validLinkKind(kind) {
+			c.add(codeUnsupported, entityLinks, id)
 		}
 		if !fromOK || !toOK || from == "" || to == "" {
 			return nil
