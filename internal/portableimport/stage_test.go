@@ -728,6 +728,70 @@ func allocationWork(t *testing.T, pairs int) int {
 	return checks
 }
 
+func TestStageConcurrentHeldAllocations(t *testing.T) {
+	const count = 32
+	lines := make([]string, count)
+	for i := 0; i < count; i++ {
+		lines[i] = fmt.Sprintf(`{"id":"alloc-%d","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"1","currency":"USD"}}`, i)
+	}
+	raw := buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":             jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"invoices":            jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"EUR"}`),
+		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"100","currency":"USD"}}`),
+		"payment_allocations": jsonl(lines...),
+	}})
+	shared := NewStore()
+	var group sync.WaitGroup
+	errc := make(chan error, 16)
+	for i := 0; i < 8; i++ {
+		group.Add(2)
+		go func() {
+			defer group.Done()
+			errc <- checkHeldAllocationStage(NewStore(), raw)
+		}()
+		go func() {
+			defer group.Done()
+			errc <- checkHeldAllocationStage(shared, raw)
+		}()
+	}
+	group.Wait()
+	close(errc)
+	for err := range errc {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if jobProjection(shared, "payments", "payment-1") != nil || jobCount(shared) != 3 {
+		t.Fatalf("stored payment %t records %d", jobProjection(shared, "payments", "payment-1") != nil, jobCount(shared))
+	}
+}
+
+func checkHeldAllocationStage(store *Store, raw []byte) error {
+	preview, err := store.Stage(context.Background(), bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return err
+	}
+	if preview.CommitAllowed || !preview.ReviewBlocked || preview.DomainWrites != 0 {
+		return fmt.Errorf("commit %v blocked %v writes %d", preview.CommitAllowed, preview.ReviewBlocked, preview.DomainWrites)
+	}
+	for _, record := range preview.Records {
+		if record.Identity.Entity != "payments" && record.Identity.Entity != "payment_allocations" {
+			continue
+		}
+		if record.Disposition != "held" || record.Reconciliation == "matched" {
+			return fmt.Errorf("%s %s %+v", record.Identity.Entity, record.Identity.SourceID, record)
+		}
+	}
+	if !hasFinding(preview, "reconciliation_mismatch", "payments", "payment-1") || !hasFinding(preview, "reconciliation_mismatch", "payment_allocations", "alloc-0") {
+		return fmt.Errorf("findings %#v", preview.Findings)
+	}
+	if jobProjection(store, "payments", "payment-1") != nil {
+		return fmt.Errorf("cross-currency payment was stored")
+	}
+	return nil
+}
+
 func TestHeldAllocationRemovalStaysLinear(t *testing.T) {
 	small := heldAllocationBytes(t, 128)
 	large := heldAllocationBytes(t, 256)
