@@ -28,7 +28,8 @@ func openPortableSource(repo *portableimport.Repository, aud *audit.Service, use
 	return portablesource.New(repo, gate, aud)
 }
 
-// PortableSource returns the association service. It has no HTTP route.
+// PortableSource returns the association service. The administrator review
+// screen is its caller. Commit stays closed, and this method adds no route.
 func (a *App) PortableSource() *portablesource.Service {
 	if a == nil {
 		return nil

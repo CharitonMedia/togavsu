@@ -445,6 +445,111 @@ func (r *Repository) CurrentEvidenceRevision(ctx context.Context, firmID, refere
 	return r.currentRevision(firmID, reference)
 }
 
+// SourceMarker identifies encrypted, upload-scoped source review state.
+type SourceMarker string
+
+const (
+	SourceIntakeMarker SourceMarker = "source-intake"
+	SourceReviewMarker SourceMarker = "source-reviewed"
+)
+
+func (marker SourceMarker) valid() bool {
+	return marker == SourceIntakeMarker || marker == SourceReviewMarker
+}
+
+// ReadSourceMarker reads a marker from a live staged upload.
+func (r *Repository) ReadSourceMarker(ctx context.Context, scope Scope, marker SourceMarker) ([]byte, bool, error) {
+	if err := r.available(); err != nil {
+		return nil, false, err
+	}
+	if !marker.valid() || checkScope(scope) != nil {
+		return nil, false, ErrScope
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	release, err := r.lockScope(scope, false)
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
+	if r.cancelled(scope) {
+		return nil, false, ErrCancelled
+	}
+	dir := r.scopePath(scope)
+	if _, err := os.Stat(filepath.Join(dir, filePublished)); errors.Is(err, os.ErrNotExist) {
+		return nil, false, ErrNotPublished
+	} else if err != nil {
+		return nil, false, err
+	}
+	return readSealed(r.key, boundAAD(string(marker), scope.Owner, scope.Job), filepath.Join(dir, string(marker)))
+}
+
+// WriteSourceMarker publishes private review state while the upload is unbound.
+func (r *Repository) WriteSourceMarker(ctx context.Context, scope Scope, marker SourceMarker, value []byte, record func() error) error {
+	if !marker.valid() || record == nil {
+		return ErrScope
+	}
+	return r.MutateUnbound(ctx, scope, func() error {
+		sealed, err := sealWith(r.key, boundAAD(string(marker), scope.Owner, scope.Job), value)
+		if err != nil {
+			return err
+		}
+		if err := record(); err != nil {
+			return err
+		}
+		return replaceSealed(r.scopePath(scope), r.root, string(marker), sealed)
+	})
+}
+
+// MutateUnbound runs record while this scope lock is held and no association
+// is published or pending. ConfirmBinding takes that same scope lock, so a
+// confirmation cannot land between the check and record. record must not
+// acquire this scope lock again.
+func (r *Repository) MutateUnbound(ctx context.Context, scope Scope, record func() error) error {
+	if err := r.available(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if record == nil {
+		return ErrScope
+	}
+	release, err := r.lockScope(scope, false)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if r.cancelled(scope) {
+		return ErrCancelled
+	}
+	body, ok, err := r.publishedBody(scope)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotPublished
+	}
+	for _, name := range []string{fileBinding, fileBindingPending} {
+		assoc, bound, err := r.readAssociation(scope, body.SnapshotDigest, name)
+		if err != nil {
+			return err
+		}
+		if !bound {
+			continue
+		}
+		if !associationMatches(scope, body.SnapshotDigest, assoc) {
+			return ErrCorrupt
+		}
+		return ErrAssociationConflict
+	}
+	return record()
+}
+
 // Association reads the published binding. ok is false when this scope has
 // no binding. A cancelled scope fails closed.
 func (r *Repository) Association(ctx context.Context, scope Scope) (Association, bool, error) {
