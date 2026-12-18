@@ -332,6 +332,74 @@ func TestSensitiveContactStaysOutOfAudit(t *testing.T) {
 	}
 }
 
+func TestLiveApprovalRejectsADifferentSelection(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-a", "Ada", ""), contactLine("c-b", "Bea", "")))
+	first := fx.approveReady(t, "c-a")
+	other := fx.selection("c-b")
+	revision, err := fx.approval.Revision(ctx, fx.admin, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Revision = revision
+	if _, err := fx.approval.Approve(ctx, fx.admin, other); !errors.Is(err, ErrConflict) {
+		t.Fatalf("second contact: %v", err)
+	}
+	rival := testPrincipal(t, 12)
+	fx.user(rival, domain.RoleAdmin, true)
+	if _, err := fx.approval.Approve(ctx, rival, first); !errors.Is(err, ErrConflict) {
+		t.Fatalf("other administrator: %v", err)
+	}
+	stored, ok, err := fx.repo.ContactApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	if err != nil || !ok || stored.Revision != first.Revision || stored.AdministratorID != string(fx.admin.UserID) {
+		t.Fatalf("stored approval changed ok=%v revision=%s admin=%s err=%v", ok, stored.Revision, stored.AdministratorID, err)
+	}
+	checked, err := fx.approval.Revalidate(ctx, fx.admin, first)
+	if err != nil || checked.Revision != first.Revision || checked.CommitAllowed || checked.DomainWrites != 0 {
+		t.Fatalf("original grant %+v %v", checked, err)
+	}
+}
+
+func TestRevalidateRecoversMissingOutcome(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	sel := fx.selection("c-ready")
+	revision, err := fx.approval.Revision(ctx, fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Revision = revision
+	blocked := &blockOutcome{base: fx.audit, block: true}
+	svc, err := New(fx.repo, fx.users, fx.contracts, blocked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Approve(ctx, fx.admin, sel); err == nil || strings.Contains(err.Error(), secretName) {
+		t.Fatalf("blocked outcome: %v", err)
+	}
+	stored, ok, err := fx.repo.ContactApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	if err != nil || !ok || stored.Revision != revision {
+		t.Fatalf("seal after failed outcome ok=%v err=%v", ok, err)
+	}
+	if countField(t, fx, "approval_published") != 0 {
+		t.Fatal("outcome row was stored")
+	}
+	if _, err := svc.Revalidate(ctx, fx.admin, sel); err == nil {
+		t.Fatal("revalidate returned a grant without the outcome")
+	}
+	blocked.block = false
+	granted, err := svc.Revalidate(ctx, fx.admin, sel)
+	if err != nil || granted.Revision != revision || granted.CommitAllowed || granted.DomainWrites != 0 {
+		t.Fatalf("recovered grant %+v %v", granted, err)
+	}
+	if _, err := svc.Revalidate(ctx, fx.admin, sel); err != nil {
+		t.Fatal(err)
+	}
+	if countField(t, fx, "approval_published") != 1 {
+		t.Fatalf("published rows %d", countField(t, fx, "approval_published"))
+	}
+}
+
 func TestApprovalSourcesDoNotImportWriters(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -506,6 +574,33 @@ func (fx *fixture) rows(t *testing.T) []domain.AuditEntry {
 		t.Fatal(err)
 	}
 	return rows
+}
+
+type blockOutcome struct {
+	base  Recorder
+	block bool
+}
+
+func (b *blockOutcome) Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error) {
+	return b.base.Get(ctx, id)
+}
+
+func (b *blockOutcome) Record(ctx context.Context, principal domain.Principal, change audit.Change) (domain.AuditEntry, error) {
+	if b.block && change.Field == "approval_published" {
+		return domain.AuditEntry{}, errors.New("outcome stopped")
+	}
+	return b.base.Record(ctx, principal, change)
+}
+
+func countField(t *testing.T, fx *fixture, field string) int {
+	t.Helper()
+	n := 0
+	for _, row := range fx.rows(t) {
+		if row.Entity == auditEntity && row.Field == field {
+			n++
+		}
+	}
+	return n
 }
 
 type directory struct {

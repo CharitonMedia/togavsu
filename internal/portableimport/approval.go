@@ -104,10 +104,13 @@ func (r *Repository) ContactApproval(ctx context.Context, scope Scope) (ContactA
 // PublishContactApproval stores approval after checking that its evidence
 // revision is still current. Lock order matches association publication:
 // repository root, then the evidence reference, then the scope. phase runs
-// without the root lock. A published approval for a different live revision
-// is left in place. A pending seal for a revision that is no longer current
-// is abandoned and removed. authorize runs before the pending seal is written
-// and again after beforeContactApprovalPublish.
+// without the root lock. A published approval is live while its evidence
+// revision is still current and its destination contract matches the request.
+// A different live approval is left in place. A changed destination contract,
+// or evidence that is no longer current, can replace the seal. A pending seal
+// for a revision that is no longer current is abandoned and removed. authorize
+// runs before the pending seal is written and again after
+// beforeContactApprovalPublish.
 func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, approval ContactApproval, phase func(string, ContactApproval) error, authorize func() error) (ContactApproval, error) {
 	if err := r.available(); err != nil {
 		return ContactApproval{}, err
@@ -188,6 +191,9 @@ func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, ap
 			return ContactApproval{}, err
 		}
 		return published, nil
+	}
+	if publishedOK && !sameContactApproval(published, approval) && approvalStillLive(published, approval, current, currentOK) {
+		return ContactApproval{}, ErrApprovalConflict
 	}
 	if !currentOK || current != approval.EvidenceRevision {
 		return ContactApproval{}, ErrEvidenceNotCurrent
@@ -294,6 +300,13 @@ func (r *Repository) removeContactApprovals(dir string) error {
 		}
 	}
 	return nil
+}
+
+func approvalStillLive(published, next ContactApproval, current string, currentOK bool) bool {
+	if !currentOK || published.EvidenceRevision != current || next.EvidenceRevision != current {
+		return false
+	}
+	return published.FormatVersion == next.FormatVersion && published.SchemaSHA256 == next.SchemaSHA256 && published.TableVersion == next.TableVersion
 }
 
 func contactApprovalAAD(scope Scope, digest string) []byte {

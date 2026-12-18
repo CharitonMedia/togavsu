@@ -193,7 +193,10 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, sel S
 
 // Revalidate checks the stored approval against a freshly derived revision
 // and the current authority of both the caller and the original approver.
-// It does not write an approval and it does not write a contact.
+// A missing publication audit row is appended from the stored outcome id
+// before the grant is returned. If that append fails, the call returns an
+// error and no grant. It does not write an approval seal and it does not
+// write a contact.
 func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, sel Selection) (Grant, error) {
 	if err := s.authorizeActor(ctx, principal); err != nil {
 		return Grant{}, err
@@ -228,6 +231,9 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 		if err := s.guardSensitive(ctx, domain.ID(stored.AdministratorID), true); err != nil {
 			return Grant{}, ErrStale
 		}
+	}
+	if err := s.auditPhase(ctx, principal, portableimport.ApprovalPhaseOutcome, stored); err != nil {
+		return Grant{}, err
 	}
 	return grantFrom(derived), nil
 }
