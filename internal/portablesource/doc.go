@@ -8,6 +8,8 @@
 // record. Registration alone does not establish review. An administrator
 // explicitly records a review of the sealed revision's identity and payload
 // digest for one profile and staged archive before confirmation can use it.
+// Publication also checks that at least one reviewer still administers the
+// installation. A replacement review appends a separate audit entry.
 // A conflicting or superseded revision
 // does not replace a stored association. The association is sealed with the core field key. Its audit
 // row names the digest, firm, profile, evidence reference, and administrator,

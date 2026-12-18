@@ -620,6 +620,10 @@ func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := granted.TakeOverConfirmation(ctx, replacement, request); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("takeover accepted a review from the revoked administrator: %v", err)
+	}
+	reviewStagedEvidence(t, granted, replacement, installID, jobOne, evidence(revCurrent))
 	got, err := granted.TakeOverConfirmation(ctx, replacement, Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent})
 	if err != nil || got.CommitAllowed || got.AdministratorID != string(initiator.UserID) || got.FirmID != installID {
 		t.Fatalf("recovered %+v err %v", got, err)
@@ -1038,6 +1042,10 @@ func (o *outcomeGate) Get(ctx context.Context, id domain.ID) (domain.AuditEntry,
 	return o.inner.Get(ctx, id)
 }
 
+func (o *outcomeGate) Rows(ctx context.Context, query audit.RowQuery) ([]domain.AuditEntry, error) {
+	return o.inner.Rows(ctx, query)
+}
+
 func (o *outcomeGate) Record(ctx context.Context, who domain.Principal, change audit.Change) (domain.AuditEntry, error) {
 	field := o.field
 	if field == "" {
@@ -1257,7 +1265,7 @@ func (s *touchStore) SaveEvidenceWithAudit(context.Context, portableimport.Evide
 func (s *touchStore) Association(context.Context, portableimport.Scope) (portableimport.Association, bool, error) {
 	return portableimport.Association{}, false, s.bump()
 }
-func (s *touchStore) ConfirmBinding(context.Context, portableimport.Scope, string, string, portableimport.Association, func(string, portableimport.Association) error, func(portableimport.Association) error) (portableimport.Association, error) {
+func (s *touchStore) ConfirmBinding(context.Context, portableimport.Scope, string, string, portableimport.Association, func(string, portableimport.Association) error, func(portableimport.Association) error, func() error) (portableimport.Association, error) {
 	return portableimport.Association{}, s.bump()
 }
 
@@ -1279,6 +1287,10 @@ func (failRecorder) Record(context.Context, domain.Principal, audit.Change) (dom
 
 func (failRecorder) Get(context.Context, domain.ID) (domain.AuditEntry, error) {
 	return domain.AuditEntry{}, repository.ErrNotFound
+}
+
+func (failRecorder) Rows(context.Context, audit.RowQuery) ([]domain.AuditEntry, error) {
+	return nil, errors.New("audit store closed")
 }
 
 type userSpy struct {

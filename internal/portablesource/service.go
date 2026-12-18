@@ -49,7 +49,7 @@ type Store interface {
 	Evidence(ctx context.Context, firmID, reference, revision string) (portableimport.Evidence, bool, error)
 	SaveEvidenceWithAudit(ctx context.Context, evidence portableimport.Evidence, record func(bool, string) error) error
 	Association(ctx context.Context, scope portableimport.Scope) (portableimport.Association, bool, error)
-	ConfirmBinding(ctx context.Context, scope portableimport.Scope, reference, revision string, assoc portableimport.Association, phase func(string, portableimport.Association) error, takeover func(portableimport.Association) error) (portableimport.Association, error)
+	ConfirmBinding(ctx context.Context, scope portableimport.Scope, reference, revision string, assoc portableimport.Association, phase func(string, portableimport.Association) error, takeover func(portableimport.Association) error, authorizePublication func() error) (portableimport.Association, error)
 }
 
 // Recorder appends and reads audit rows. *audit.Service implements it.
@@ -57,6 +57,7 @@ type Store interface {
 type Recorder interface {
 	Record(ctx context.Context, who domain.Principal, change audit.Change) (domain.AuditEntry, error)
 	Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error)
+	Rows(ctx context.Context, query audit.RowQuery) ([]domain.AuditEntry, error)
 }
 
 // Confirmation names the destination firm, import profile, staged job, and
@@ -236,23 +237,24 @@ func (s *Service) RecordEvidenceReview(ctx context.Context, principal domain.Pri
 	if review.ArchiveSHA256 != archiveDigest {
 		return ErrMismatch
 	}
-	change, err := evidenceReviewChange(evidence, profile.ID, review.JobID, archiveDigest)
+	change := evidenceReviewChange(evidence, profile.ID, review.JobID, archiveDigest)
+	id, err := sourceAuditID(string(change.EntityID), string(principal.UserID))
 	if err != nil {
 		return err
 	}
+	change.ID = id
 	return s.recordSourceAudit(ctx, principal, change)
 }
 
-func evidenceReviewChange(evidence portableimport.Evidence, profileID, jobID, archiveDigest string) (audit.Change, error) {
+func evidenceReviewChange(evidence portableimport.Evidence, profileID, jobID, archiveDigest string) audit.Change {
 	entity := "portable_import_evidence_review"
-	entityHash := sha256.Sum256([]byte(strings.Join([]string{entity, evidence.FirmID, profileID, jobID, archiveDigest, evidence.Reference}, "\x00")))
-	entityID := domain.ID(hex.EncodeToString(entityHash[:]))
 	digest := sha256.Sum256(evidence.Payload)
-	id, err := sourceAuditID(string(entityID), evidence.Revision, evidence.Namespace, evidence.SourceSystem, evidence.DatasetID, hex.EncodeToString(digest[:]))
+	entityHash := sha256.Sum256([]byte(strings.Join([]string{entity, evidence.FirmID, profileID, jobID, archiveDigest,
+		evidence.Reference, evidence.Revision, evidence.Namespace, evidence.SourceSystem, evidence.DatasetID, hex.EncodeToString(digest[:])}, "\x00")))
 	return audit.Change{
-		ID: id, Entity: entity, EntityID: entityID, Field: "independent_source_review", New: evidence.Revision,
+		Entity: entity, EntityID: domain.ID(hex.EncodeToString(entityHash[:])), Field: "independent_source_review", New: evidence.Revision,
 		Reason: "administrator attested to independent source evidence review",
-	}, err
+	}
 }
 
 func profileMatchesEvidence(profile portableimport.Profile, evidence portableimport.Evidence) bool {
@@ -305,28 +307,36 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 	if err != nil {
 		return Binding{}, lookupErr(err)
 	}
-	review, err := evidenceReviewChange(evidence, req.ProfileID, req.JobID, digest)
-	if err != nil {
-		return Binding{}, err
-	}
-	row, err := s.recorder.Get(ctx, review.ID)
-	if err != nil && !errors.Is(err, repository.ErrNotFound) {
-		return Binding{}, fmt.Errorf("portable source review lookup failed: %w", err)
-	}
-	if err != nil || row.ActorID.IsZero() || row.Entity != review.Entity || row.EntityID != review.EntityID || row.Field != review.Field || row.NewValue != review.New {
-		return Binding{}, ErrUnavailable
-	}
+	review := evidenceReviewChange(evidence, req.ProfileID, req.JobID, digest)
 	assoc, err := newOperation(associationFrom(req, profile, evidence, digest, principal))
 	if err != nil {
 		return Binding{}, err
 	}
 	stored, err := s.store.ConfirmBinding(ctx, scope, req.EvidenceReference, req.EvidenceRevision, assoc, func(phase string, got portableimport.Association) error {
 		return s.auditPhase(ctx, principal, phase, got)
-	}, takeover)
+	}, takeover, func() error {
+		return s.authorizeReviewedSource(ctx, req.FirmID, review)
+	})
 	if err != nil {
 		return Binding{}, confirmErr(err)
 	}
 	return bindingFrom(stored), nil
+}
+
+func (s *Service) authorizeReviewedSource(ctx context.Context, firmID string, review audit.Change) error {
+	rows, err := s.recorder.Rows(ctx, audit.RowQuery{Entity: review.Entity, EntityID: review.EntityID, Field: review.Field})
+	if err != nil {
+		return fmt.Errorf("portable source review lookup failed: %w", err)
+	}
+	for _, row := range rows {
+		if row.ActorID.IsZero() || row.NewValue != review.New {
+			continue
+		}
+		if err := s.gate.Allows(ctx, domain.Principal{UserID: row.ActorID}, firmID); err == nil {
+			return nil
+		}
+	}
+	return ErrUnavailable
 }
 
 // Recall returns the stored association after the same firm check.

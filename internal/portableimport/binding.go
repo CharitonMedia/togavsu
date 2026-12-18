@@ -481,7 +481,7 @@ func (r *Repository) Association(ctx context.Context, scope Scope) (Association,
 // binding is not replaced when a later revision becomes current; only its
 // outcome phase runs. Pending bytes are left in place when publication does
 // not finish.
-func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference, revision string, assoc Association, phase func(string, Association) error, takeover func(Association) error) (Association, error) {
+func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference, revision string, assoc Association, phase func(string, Association) error, takeover func(Association) error, authorizePublication func() error) (Association, error) {
 	if err := r.available(); err != nil {
 		return Association{}, err
 	}
@@ -574,6 +574,11 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 	if !currentOK || current != revision {
 		return Association{}, ErrEvidenceNotCurrent
 	}
+	if authorizePublication != nil {
+		if err := authorizePublication(); err != nil {
+			return Association{}, err
+		}
+	}
 	staged := assoc
 	if pendingOK {
 		// A different administrator resumes this pending operation only after
@@ -609,6 +614,11 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 	}
 	if err := beforeAssociationPublish(); err != nil {
 		return Association{}, err
+	}
+	if authorizePublication != nil {
+		if err := authorizePublication(); err != nil {
+			return Association{}, err
+		}
 	}
 	if err := r.publishPending(scope, staged); err != nil {
 		return Association{}, err
