@@ -533,8 +533,18 @@ func TestStaffEnrollmentClientSessionAndTokens(t *testing.T) {
 	if _, err = b.svc.Authenticate(ctx, Presented{Bearer: limited.Secret}); err != nil {
 		t.Fatal(err)
 	}
+	rechecked, err := b.svc.Recheck(ctx, Presented{Bearer: limited.Secret})
+	if err != nil || rechecked.Principal.TokenID != limited.Token.ID || rechecked.RequireScopes("profile:read") != nil {
+		t.Fatalf("bearer credential recheck: %v", err)
+	}
 	if _, err = b.svc.Authenticate(ctx, Presented{Bearer: limited.Secret}); codeOf(err) != domain.CodeRateLimited {
 		t.Fatal(err)
+	}
+	if err := b.svc.RevokeToken(ctx, admin, limited.Token.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.svc.Recheck(ctx, Presented{Bearer: limited.Secret}); codeOf(err) != domain.CodeUnauthenticated {
+		t.Fatalf("revoked bearer credential recheck: %v", err)
 	}
 	b.clk.t = b.clk.t.Add(13 * time.Hour)
 	if _, err := b.svc.Authenticate(ctx, Presented{SessionToken: staffSession.SessionToken}); codeOf(err) != domain.CodeUnauthenticated {

@@ -12,7 +12,7 @@ import (
 )
 
 func canDownloadContactsArchive(p domain.Principal) bool {
-	return !p.UserID.IsZero() && p.ModuleID == "" && p.HasRole(domain.RoleAdmin) &&
+	return !p.UserID.IsZero() && p.ModuleID == "" && !p.MustChangePassword && p.HasRole(domain.RoleAdmin) &&
 		(p.Source == domain.SourceUI || p.Source == domain.SourceAPIToken)
 }
 

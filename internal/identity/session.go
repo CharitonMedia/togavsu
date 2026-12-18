@@ -15,6 +15,17 @@ import (
 // It never returns a system principal. A cookie write without CSRF is refused.
 // Sending both credentials is ambiguous. An empty bearer scope list is denied.
 func (s *Service) Authenticate(ctx context.Context, in Presented) (Caller, error) {
+	return s.authenticate(ctx, in, true)
+}
+
+// Recheck revalidates credentials for a request that has already authenticated.
+// It does not consume another bearer request or extend the session idle time.
+func (s *Service) Recheck(ctx context.Context, in Presented) (Caller, error) {
+	in.Passive = true
+	return s.authenticate(ctx, in, false)
+}
+
+func (s *Service) authenticate(ctx context.Context, in Presented, chargeBearer bool) (Caller, error) {
 	if err := ctx.Err(); err != nil {
 		return Caller{}, err
 	}
@@ -25,7 +36,7 @@ func (s *Service) Authenticate(ctx context.Context, in Presented) (Caller, error
 		return s.authSession(ctx, in)
 	}
 	if in.Bearer != "" {
-		return s.authBearer(ctx, in.Bearer)
+		return s.authBearer(ctx, in.Bearer, chargeBearer)
 	}
 	return Caller{}, domain.Unauthenticated("sign in is required")
 }
@@ -89,13 +100,15 @@ func liveSession(row domain.Session, now time.Time) bool {
 	return row.ExpiresAt.After(now) && row.IdleExpiresAt.After(now)
 }
 
-func (s *Service) authBearer(ctx context.Context, raw string) (Caller, error) {
+func (s *Service) authBearer(ctx context.Context, raw string, chargeBearer bool) (Caller, error) {
 	row, err := s.tokenByHash(ctx, digest(raw))
 	if err != nil || row.RevokedAt != nil {
 		return Caller{}, domain.Unauthenticated("sign in is required")
 	}
-	if err := s.rate(ctx, string(row.ID)); err != nil {
-		return Caller{}, err
+	if chargeBearer {
+		if err := s.rate(ctx, string(row.ID)); err != nil {
+			return Caller{}, err
+		}
 	}
 	scopes, err := decodeScopes(row.Scopes)
 	if err != nil || len(scopes) == 0 {
