@@ -40,6 +40,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/trust"
@@ -168,10 +169,13 @@ type App struct {
 	stopMail        context.CancelFunc
 
 	// CORE-30: per-operation service-call rate counters (modules.service_call_limit.*).
-	svcHitMu          sync.Mutex
-	svcHits           map[string][]time.Time
-	mailDone          chan struct{}
-	docs              *documents
+	svcHitMu sync.Mutex
+	svcHits  map[string][]time.Time
+	mailDone chan struct{}
+	docs     *documents
+	// portableStaging is the encrypted portable-import preview repository on the
+	// core data volume. It has no HTTP route.
+	portableStaging   *portableimport.Repository
 	stopAuditRecovery context.CancelFunc
 	auditRecoveryDone chan struct{}
 	stopDocs          context.CancelFunc
@@ -466,6 +470,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if dataDir == "" {
 		dataDir = DataDir
 	}
+	// The field key seals portable-import previews on the data volume. This does
+	// not add an approval route or a schema migration.
+	staging, err := openPortableStaging(dataDir, cfg.Key)
+	if err != nil {
+		return fail(err)
+	}
+	app.portableStaging = staging
 	docs, err := openFiles(ctx, pool, aud, reg, store, app.Practice.Policy.Walls, cfg.Key, dataDir, now, sysMail)
 	if err != nil {
 		return fail(err)

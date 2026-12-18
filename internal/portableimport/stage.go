@@ -38,10 +38,9 @@ var beforePublish = func(ctx context.Context) error { return ctx.Err() }
 // Store holds accepted portable records in process memory.
 //
 // ponytail: ceiling: the job and its projections live only in this process, so a
-// restart drops them and they are not encrypted at rest. Upgrade path: persist
-// the verified snapshot digest and projections in core-owned encrypted storage
-// after a verified source binding exists. trigger: the commit slice has to
-// resume a preview after the process exits.
+// restart drops them and they are not encrypted at rest. Upgrade path: Repository
+// persists the verified snapshot and preview with the core field key. trigger: a
+// caller still uses Store and must resume that preview after the process exits.
 type Store struct {
 	mu sync.Mutex
 

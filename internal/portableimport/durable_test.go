@@ -1,0 +1,617 @@
+package portableimport
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const (
+	diskMarker = "SyntheticMarkerAda9f3c2a7b"
+	diskSource = "contact-marker-9f3c2a7b"
+	diskExport = "export-marker-9f3c2a7b"
+)
+
+func TestDurableReplayAfterReopen(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	preview, raw := stageMarker(t, repo, scope)
+	if preview.SourceBinding != sourceBindingUnverified || preview.CommitAllowed || preview.DomainWrites != 0 || preview.Authorization != authorizationNotEvaluated {
+		t.Fatalf("closed preview %+v", preview)
+	}
+	if preview.ClaimedSourceSystem != "synthetic-system" || preview.ClaimedSourceDatasetID != "dataset-1" {
+		t.Fatalf("claims %+v", preview)
+	}
+	if len(preview.Records) != 1 || preview.Records[0].Disposition != "inserted" {
+		t.Fatalf("records %+v", preview.Records)
+	}
+	reopened, err := OpenRepository(repo.root, stagingKey(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := reopened.Resume(context.Background(), scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if previewJSON(t, resumed) != previewJSON(t, preview) {
+		t.Fatalf("replay\n%s\n%s", previewJSON(t, resumed), previewJSON(t, preview))
+	}
+	got, err := reopened.Projection(context.Background(), scope, "contacts", diskSource)
+	if err != nil || !bytes.Contains(got, []byte(diskMarker)) {
+		t.Fatalf("projection %q err %v", got, err)
+	}
+	assertNoPlaintext(t, repo.root, raw)
+}
+
+func TestDurableRepeatKeepsTheSealedBytes(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	preview, raw := stageMarker(t, repo, scope)
+	before, err := os.ReadFile(publishedPath(repo, scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(publishedPath(repo, scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) || previewJSON(t, second) != previewJSON(t, preview) {
+		t.Fatal("retry rewrote the published preview")
+	}
+	other := contactArchive(t, "export-2", `{"id":"c2","display_name":"Grace","kind":"person"}`)
+	_, err = repo.Stage(context.Background(), scope, bytes.NewReader(other), int64(len(other)))
+	if !errors.Is(err, errJobScope) || strings.Contains(err.Error(), "Grace") || strings.Contains(err.Error(), diskMarker) {
+		t.Fatalf("err %v", err)
+	}
+	resumed, err := repo.Resume(context.Background(), scope)
+	if err != nil || previewJSON(t, resumed) != previewJSON(t, preview) {
+		t.Fatalf("resume %v", err)
+	}
+	assertNoPlaintext(t, repo.root, raw)
+}
+
+func TestDurableTamperWrongScopeAndKey(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	preview, raw := stageMarker(t, repo, scope)
+	otherKey, err := OpenRepository(repo.root, stagingKey(9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = otherKey.Resume(context.Background(), scope)
+	assertClosedError(t, err, ErrKeyUnavailable)
+
+	copied := Scope{Owner: scope.Owner, Job: "job-2"}
+	sealed, err := os.ReadFile(publishedPath(repo, scope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(repo.scopePath(copied), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(publishedPath(repo, copied), append([]byte(nil), sealed...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.Resume(context.Background(), copied)
+	assertClosedError(t, err, ErrScope)
+	kept, err := repo.Resume(context.Background(), scope)
+	if err != nil || previewJSON(t, kept) != previewJSON(t, preview) {
+		t.Fatal(err)
+	}
+
+	path := publishedPath(repo, scope)
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body[len(body)-1] ^= 0x1
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.Resume(context.Background(), scope)
+	assertClosedError(t, err, ErrCorrupt)
+	_, err = repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	assertClosedError(t, err, ErrCorrupt)
+
+	result, err := repo.Cleanup(context.Background(), time.Now().Add(time.Hour))
+	if err != nil || result.RemovedJobs < 1 {
+		t.Fatalf("cleanup %+v %v", result, err)
+	}
+	restored, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	if err != nil || restored.ContentDigest != preview.ContentDigest {
+		t.Fatalf("restage %v digest %s", err, restored.ContentDigest)
+	}
+	assertNoPlaintext(t, repo.root, raw)
+}
+
+func TestDurableUnavailableKey(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := OpenRepository(dir, nil); !errors.Is(err, ErrKeyUnavailable) {
+		t.Fatal(err)
+	}
+	if _, err := OpenRepository(dir, []byte("short")); !errors.Is(err, ErrKeyUnavailable) {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "new-staging")
+	if _, err := OpenRepository(missing, bytes.Repeat([]byte{1}, sha256.Size-1)); !errors.Is(err, ErrKeyUnavailable) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatal("directory created without a key")
+	}
+}
+
+func TestDurableEmptyScope(t *testing.T) {
+	repo := newStagingRepo(t)
+	raw := markerArchive(t)
+	_, err := repo.Stage(context.Background(), Scope{}, bytes.NewReader(raw), int64(len(raw)))
+	assertClosedError(t, err, ErrScope)
+	_, err = repo.Resume(context.Background(), Scope{Owner: "owner-1"})
+	assertClosedError(t, err, ErrScope)
+}
+
+func TestDurableInjectedWriteFailure(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	raw := markerArchive(t)
+	previous := durableWrite
+	t.Cleanup(func() { durableWrite = previous })
+	durableWrite = func(path string, data []byte) error {
+		if bytes.Contains(data, []byte(diskMarker)) || bytes.Contains(data, raw) || bytes.Contains(data, []byte(diskSource)) {
+			t.Errorf("plaintext reached %s", filepath.Base(path))
+		}
+		return errors.New("injected staging write failure")
+	}
+	_, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	if err == nil || strings.Contains(err.Error(), diskMarker) || strings.Contains(err.Error(), diskSource) {
+		t.Fatal(err)
+	}
+	_, err = repo.Resume(context.Background(), scope)
+	assertClosedError(t, err, ErrNotPublished)
+	assertNoPlaintext(t, repo.root, raw)
+	durableWrite = previous
+	preview, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := repo.Resume(context.Background(), scope)
+	if err != nil || previewJSON(t, resumed) != previewJSON(t, preview) {
+		t.Fatal(err)
+	}
+}
+
+func TestDurableInterruptedPublishRetries(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	raw := markerArchive(t)
+	previous := beforeDurablePublish
+	t.Cleanup(func() { beforeDurablePublish = previous })
+	beforeDurablePublish = func(context.Context) error {
+		return errors.New("injected publication interruption")
+	}
+	_, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	if err == nil || strings.Contains(err.Error(), diskMarker) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(publishedPath(repo, scope)); !os.IsNotExist(err) {
+		t.Fatal("interrupted stage published a preview")
+	}
+	if _, err := os.Stat(filepath.Join(repo.scopePath(scope), filePending)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.Resume(context.Background(), scope)
+	assertClosedError(t, err, ErrNotPublished)
+	assertNoPlaintext(t, repo.root, raw)
+	beforeDurablePublish = previous
+	preview, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo.scopePath(scope), filePending)); !os.IsNotExist(err) {
+		t.Fatal("retry left the pending file")
+	}
+	resumed, err := repo.Resume(context.Background(), scope)
+	if err != nil || previewJSON(t, resumed) != previewJSON(t, preview) {
+		t.Fatal(err)
+	}
+	if preview.Records[0].Disposition != "inserted" {
+		t.Fatalf("retry disposition %+v", preview.Records[0])
+	}
+}
+
+func TestDurableInterruptedPublishDoesNotAdoptADifferentSnapshot(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	first := markerArchive(t)
+	previous := beforeDurablePublish
+	t.Cleanup(func() { beforeDurablePublish = previous })
+	beforeDurablePublish = func(context.Context) error { return errors.New("stop before publish") }
+	if _, err := repo.Stage(context.Background(), scope, bytes.NewReader(first), int64(len(first))); err == nil {
+		t.Fatal("expected interruption")
+	}
+	beforeDurablePublish = previous
+	second := contactArchive(t, "export-2", `{"id":"c2","display_name":"GraceMarker9f3c2a7b","kind":"person"}`)
+	preview, err := repo.Stage(context.Background(), scope, bytes.NewReader(second), int64(len(second)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.ExportID != "export-2" || len(preview.Records) != 1 || preview.Records[0].Identity.SourceID != "c2" {
+		t.Fatalf("adopted the interrupted archive: %+v", preview)
+	}
+	got, err := repo.Projection(context.Background(), scope, "contacts", "c2")
+	if err != nil || !bytes.Contains(got, []byte("GraceMarker9f3c2a7b")) {
+		t.Fatalf("projection %q %v", got, err)
+	}
+	if other, err := repo.Projection(context.Background(), scope, "contacts", diskSource); err != nil || other != nil {
+		t.Fatalf("interrupted projection remained %q %v", other, err)
+	}
+	assertNoPlaintext(t, repo.root, first)
+	assertNoPlaintext(t, repo.root, second)
+}
+
+func TestDurableContextCancelDoesNotPublish(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	raw := markerArchive(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := repo.Stage(ctx, scope, bytes.NewReader(raw), int64(len(raw))); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(repo.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			t.Fatal("cancelled stage created a scope directory")
+		}
+	}
+
+	previous := beforeDurablePublish
+	t.Cleanup(func() { beforeDurablePublish = previous })
+	ctx, cancel = context.WithCancel(context.Background())
+	beforeDurablePublish = func(ctx context.Context) error {
+		cancel()
+		return ctx.Err()
+	}
+	if _, err := repo.Stage(ctx, scope, bytes.NewReader(raw), int64(len(raw))); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	_, err = repo.Resume(context.Background(), scope)
+	assertClosedError(t, err, ErrNotPublished)
+	assertNoPlaintext(t, repo.root, raw)
+	beforeDurablePublish = previous
+	if _, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDurableCancelSticksUntilCleanup(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	preview, raw := stageMarker(t, repo, scope)
+	if err := repo.Cancel(context.Background(), scope); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Cancel(context.Background(), scope); err != nil {
+		t.Fatal(err)
+	}
+	_, err := repo.Resume(context.Background(), scope)
+	assertClosedError(t, err, ErrCancelled)
+	_, err = repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	assertClosedError(t, err, ErrCancelled)
+	assertNoPlaintext(t, repo.root, raw)
+	result, err := repo.Cleanup(context.Background(), time.Now().Add(time.Hour))
+	if err != nil || result.RemovedJobs != 1 {
+		t.Fatalf("cleanup %+v %v", result, err)
+	}
+	restored, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	if err != nil || restored.ContentDigest != preview.ContentDigest {
+		t.Fatalf("restage %v", err)
+	}
+}
+
+func TestDurableConcurrentPublication(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	raw := markerArchive(t)
+	const workers = 8
+	var group sync.WaitGroup
+	errc := make(chan error, workers)
+	previews := make(chan Preview, workers)
+	for i := 0; i < workers; i++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			preview, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+			if err != nil {
+				errc <- err
+				return
+			}
+			previews <- preview
+		}()
+	}
+	group.Wait()
+	close(errc)
+	close(previews)
+	for err := range errc {
+		t.Fatal(err)
+	}
+	var first string
+	var count int
+	for preview := range previews {
+		count++
+		body := previewJSON(t, preview)
+		if first == "" {
+			first = body
+		}
+		if body != first {
+			t.Fatal("concurrent previews differ")
+		}
+	}
+	if count != workers {
+		t.Fatalf("published %d previews", count)
+	}
+	assertNoPlaintext(t, repo.root, raw)
+}
+
+func TestDurableConcurrentDistinctArchives(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	first := markerArchive(t)
+	second := contactArchive(t, "export-2", `{"id":"c2","display_name":"GraceMarker9f3c2a7b","kind":"person"}`)
+	var group sync.WaitGroup
+	type outcome struct {
+		err error
+	}
+	results := make(chan outcome, 2)
+	for _, raw := range [][]byte{first, second} {
+		group.Add(1)
+		go func(raw []byte) {
+			defer group.Done()
+			_, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+			results <- outcome{err}
+		}(raw)
+	}
+	group.Wait()
+	close(results)
+	var wins int
+	for item := range results {
+		if item.err == nil {
+			wins++
+			continue
+		}
+		if !errors.Is(item.err, errJobScope) || strings.Contains(item.err.Error(), diskMarker) || strings.Contains(item.err.Error(), "GraceMarker9f3c2a7b") {
+			t.Fatal(item.err)
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("wins %d", wins)
+	}
+	resumed, err := repo.Resume(context.Background(), scope)
+	if err != nil || len(resumed.Records) != 1 {
+		t.Fatalf("resume %v records %d", err, len(resumed.Records))
+	}
+	assertNoPlaintext(t, repo.root, first)
+	assertNoPlaintext(t, repo.root, second)
+}
+
+func TestDurableCancelRacesStage(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	raw := markerArchive(t)
+	var group sync.WaitGroup
+	group.Add(2)
+	var stageErr error
+	var cancelErr error
+	go func() {
+		defer group.Done()
+		_, stageErr = repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	}()
+	go func() {
+		defer group.Done()
+		cancelErr = repo.Cancel(context.Background(), scope)
+	}()
+	group.Wait()
+	if cancelErr != nil {
+		t.Fatal(cancelErr)
+	}
+	if stageErr != nil && !errors.Is(stageErr, ErrCancelled) {
+		t.Fatal(stageErr)
+	}
+	_, err := repo.Resume(context.Background(), scope)
+	assertClosedError(t, err, ErrCancelled)
+	assertNoPlaintext(t, repo.root, raw)
+}
+
+func TestDurableCleanupUsesCallerCutoff(t *testing.T) {
+	repo := newStagingRepo(t)
+	raw := markerArchive(t)
+	oldAt := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	newAt := time.Date(2024, 6, 7, 8, 9, 10, 0, time.UTC)
+	cutoff := time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)
+	repo.now = func() time.Time { return oldAt }
+	oldScope := Scope{Owner: "owner-1", Job: "old-job"}
+	if _, err := repo.Stage(context.Background(), oldScope, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	cancelledScope := Scope{Owner: "owner-1", Job: "cancelled-job"}
+	if _, err := repo.Stage(context.Background(), cancelledScope, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Cancel(context.Background(), cancelledScope); err != nil {
+		t.Fatal(err)
+	}
+	repo.now = func() time.Time { return newAt }
+	newScope := Scope{Owner: "owner-1", Job: "new-job"}
+	kept, err := repo.Stage(context.Background(), newScope, bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := beforeDurablePublish
+	t.Cleanup(func() { beforeDurablePublish = previous })
+	beforeDurablePublish = func(context.Context) error { return errors.New("stop before publish") }
+	partialScope := Scope{Owner: "owner-1", Job: "partial-job"}
+	if _, err := repo.Stage(context.Background(), partialScope, bytes.NewReader(raw), int64(len(raw))); err == nil {
+		t.Fatal("expected interruption")
+	}
+	beforeDurablePublish = previous
+	pending := filepath.Join(repo.scopePath(partialScope), filePending)
+	if err := os.Chtimes(pending, oldAt, oldAt); err != nil {
+		t.Fatal(err)
+	}
+	keptResult, err := repo.Cleanup(context.Background(), oldAt)
+	if err != nil || keptResult.RemovedJobs != 0 || keptResult.RemovedPartials != 0 {
+		t.Fatalf("equal cutoff removed %+v %v", keptResult, err)
+	}
+	result, err := repo.Cleanup(context.Background(), cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RemovedJobs != 2 || result.RemovedPartials != 1 {
+		t.Fatalf("cleanup %+v", result)
+	}
+	resumed, err := repo.Resume(context.Background(), newScope)
+	if err != nil || previewJSON(t, resumed) != previewJSON(t, kept) {
+		t.Fatal(err)
+	}
+	for _, scope := range []Scope{oldScope, cancelledScope, partialScope} {
+		_, err := repo.Resume(context.Background(), scope)
+		if !errors.Is(err, ErrNotPublished) {
+			t.Fatalf("%s resume %v", scope.Job, err)
+		}
+	}
+	assertNoPlaintext(t, repo.root, raw)
+}
+
+func TestDurableRejectsCommittedPreview(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	snapshot := []byte("invented-snapshot-bytes")
+	sum := sha256.Sum256(snapshot)
+	preview := Preview{
+		SourceBinding: sourceBindingUnverified, Authorization: authorizationNotEvaluated,
+		ContentDigest: digestRecords(map[string]storedRecord{}), CommitAllowed: true,
+		Records: []StagedRecord{}, Findings: []Finding{}, Coverage: []EntityCoverage{},
+	}
+	body := durableBody{SnapshotDigest: hex.EncodeToString(sum[:]), Snapshot: snapshot, Preview: preview}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := seal(stagingKey(7), scope, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(sealed, snapshot) {
+		t.Fatal("seal left the snapshot in plaintext")
+	}
+	if err := os.MkdirAll(repo.scopePath(scope), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(publishedPath(repo, scope), sealed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.Resume(context.Background(), scope)
+	assertClosedError(t, err, ErrCorrupt)
+}
+
+func TestDurableResumeMissing(t *testing.T) {
+	repo := newStagingRepo(t)
+	_, err := repo.Resume(context.Background(), testScope())
+	assertClosedError(t, err, ErrNotPublished)
+	got, err := repo.Projection(context.Background(), testScope(), "contacts", diskSource)
+	if err == nil || got != nil {
+		t.Fatalf("projection %q err %v", got, err)
+	}
+	assertClosedError(t, err, ErrNotPublished)
+}
+
+func newStagingRepo(t *testing.T) *Repository {
+	t.Helper()
+	repo, err := OpenRepository(t.TempDir(), stagingKey(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+func stagingKey(fill byte) []byte {
+	return bytes.Repeat([]byte{fill}, sha256.Size)
+}
+
+func testScope() Scope {
+	return Scope{Owner: "owner-1", Job: "job-1"}
+}
+
+func markerArchive(t *testing.T) []byte {
+	t.Helper()
+	return contactArchive(t, diskExport, `{"id":"contact-marker-9f3c2a7b","display_name":"SyntheticMarkerAda9f3c2a7b","kind":"person"}`)
+}
+
+func stageMarker(t *testing.T, repo *Repository, scope Scope) (Preview, []byte) {
+	t.Helper()
+	raw := markerArchive(t)
+	preview, err := repo.Stage(context.Background(), scope, bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return preview, raw
+}
+
+func publishedPath(repo *Repository, scope Scope) string {
+	return filepath.Join(repo.scopePath(scope), filePublished)
+}
+
+func assertClosedError(t *testing.T, err, target error) {
+	t.Helper()
+	if !errors.Is(err, target) {
+		t.Fatalf("err %v want %v", err, target)
+	}
+	for _, hidden := range []string{diskMarker, diskSource, diskExport, "synthetic-system", "Grace"} {
+		if strings.Contains(err.Error(), hidden) {
+			t.Fatalf("error leaked %q: %v", hidden, err)
+		}
+	}
+}
+
+func assertNoPlaintext(t *testing.T, root string, archive []byte) {
+	t.Helper()
+	hidden := []string{diskMarker, diskSource, diskExport, "synthetic-system", "dataset-1", "GraceMarker9f3c2a7b"}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if len(archive) > 0 && bytes.Contains(body, archive) {
+			t.Errorf("plaintext archive in %s", entry.Name())
+		}
+		for _, text := range hidden {
+			if bytes.Contains(body, []byte(text)) {
+				t.Errorf("%s contains %q", entry.Name(), text)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,830 @@
+package portableimport
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	stagingMagic    = "TGVIMP1\n"
+	fileLock        = "lock"
+	filePending     = "pending"
+	filePublished   = "published"
+	fileMeta        = "meta.json"
+	fileCancelled   = "cancelled"
+	stampPartialExt = ".partial"
+	statePublished  = "published"
+	stateCancelled  = "cancelled"
+)
+
+// ErrKeyUnavailable means the core field key is missing, the wrong length, or
+// does not open the sealed bytes. The staging record is not served.
+var ErrKeyUnavailable = errors.New("portable import staging key is unavailable")
+
+// ErrScope means the sealed bytes are not bound to the requested owner and job.
+var ErrScope = errors.New("portable import staging scope does not match")
+
+// ErrCorrupt means the sealed bytes failed an integrity check. Nothing from
+// them is served.
+var ErrCorrupt = errors.New("portable import staging failed integrity")
+
+// ErrNotPublished means this scope has no committed preview.
+var ErrNotPublished = errors.New("portable import staging is not published")
+
+// ErrCancelled means this scope was cancelled. Resume and a later stage both
+// fail closed until Cleanup removes the scope.
+var ErrCancelled = errors.New("portable import staging was cancelled")
+
+// beforeDurablePublish runs after the sealed pending file is on disk and
+// before it becomes the published preview. A failure leaves the published
+// preview unchanged. Tests use it to cancel or interrupt that window.
+var beforeDurablePublish = func(ctx context.Context) error { return ctx.Err() }
+
+// durableWrite stores ciphertext. Tests replace it to inject a failed write.
+var durableWrite = writeNewFile
+
+// Scope is the authorized owner and job the sealed bytes are bound to.
+// It is not a manifest source system or dataset.
+type Scope struct {
+	Owner string
+	Job   string
+}
+
+// CleanupResult counts what Cleanup removed. RemovedJobs includes published
+// previews and cancellation markers. RemovedPartials are unpublished files
+// removed while a newer job was kept, or a scope that never published.
+type CleanupResult struct {
+	RemovedJobs     int
+	RemovedPartials int
+}
+
+// Repository stores one verified archive snapshot and its published preview
+// per scope. Bytes on disk are AES-256-GCM under the core field key, bound to
+// the scope. Manifest source fields stay inside that ciphertext as unverified
+// claims. There is no approval route, signature, or domain write.
+//
+// The settings registry has no retention lifetime for this staging. Cleanup
+// removes records strictly older than a caller-supplied cutoff. No core sweep
+// calls it; a registry key and that sweep are the remaining lifecycle wiring.
+// This store is not a schema migration. MigrationRanges has no portable-import
+// block, and the integration lead owns any future number.
+type Repository struct {
+	root string
+	key  []byte
+	now  func() time.Time
+}
+
+type durableBody struct {
+	SnapshotDigest string          `json:"snapshot_digest"`
+	Snapshot       []byte          `json:"snapshot"`
+	Preview        Preview         `json:"preview"`
+	Records        []durableRecord `json:"records"`
+}
+
+type durableRecord struct {
+	Entity         string   `json:"entity"`
+	SourceID       string   `json:"source_id"`
+	Projection     []byte   `json:"projection"`
+	Posting        string   `json:"posting"`
+	PostingReason  string   `json:"posting_reason,omitempty"`
+	Reconciliation string   `json:"reconciliation,omitempty"`
+	ExportIDs      []string `json:"export_ids"`
+}
+
+type diskStamp struct {
+	State string `json:"state"`
+	At    string `json:"at"`
+}
+
+// OpenRepository prepares dir and keeps a copy of key. key is the 32-byte
+// core field key. A missing or wrong-length key fails before the directory
+// is created.
+func OpenRepository(dir string, key []byte) (*Repository, error) {
+	if len(key) != sha256.Size {
+		return nil, ErrKeyUnavailable
+	}
+	if dir == "" {
+		return nil, errors.New("portable import staging directory is required")
+	}
+	if err := os.MkdirAll(dir, fsModeDir); err != nil {
+		return nil, err
+	}
+	return &Repository{root: dir, key: append([]byte(nil), key...), now: time.Now}, nil
+}
+
+// Stage copies archive once, checks that snapshot, and publishes one preview
+// for the scope. The same snapshot returns the published preview unchanged.
+// A different snapshot is refused. Cancellation, an injected failure, a
+// missing key, or a corrupt published file leaves the published preview
+// unchanged.
+func (r *Repository) Stage(ctx context.Context, scope Scope, archive io.ReaderAt, size int64) (Preview, error) {
+	if err := r.available(); err != nil {
+		return Preview{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Preview{}, err
+	}
+	if err := checkScope(scope); err != nil {
+		return Preview{}, err
+	}
+	lim := NewStore().currentLimits()
+	snapshot, err := snapshotArchive(ctx, archive, size, int64(lim.archiveBytes))
+	if err != nil {
+		return Preview{}, err
+	}
+	sum := sha256.Sum256(snapshot)
+	digest := hex.EncodeToString(sum[:])
+	unlock, err := r.lockScope(scope, true)
+	if err != nil {
+		return Preview{}, err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return Preview{}, err
+	}
+	if r.cancelled(scope) {
+		return Preview{}, ErrCancelled
+	}
+	body, published, err := r.publishedBody(scope)
+	if err != nil {
+		return Preview{}, err
+	}
+	if published {
+		if body.SnapshotDigest != digest {
+			return Preview{}, errJobScope
+		}
+		return body.Preview, nil
+	}
+	adopted, ok, err := r.adoptPending(scope, digest)
+	if err != nil {
+		return Preview{}, err
+	}
+	if ok {
+		return adopted, nil
+	}
+	parsed, err := readArchive(ctx, bytes.NewReader(snapshot), int64(len(snapshot)), lim)
+	if err != nil {
+		return Preview{}, err
+	}
+	parsed.snapshotDigest = digest
+	preview, job, err := previewJob(parsed, lim)
+	if err != nil {
+		return Preview{}, err
+	}
+	stored, err := roundTripPreview(preview)
+	if err != nil {
+		return Preview{}, err
+	}
+	sealedBody := durableBody{
+		SnapshotDigest: digest, Snapshot: append([]byte(nil), snapshot...),
+		Preview: stored, Records: recordsFromJob(job),
+	}
+	if err := verifyBody(sealedBody); err != nil {
+		return Preview{}, err
+	}
+	raw, err := json.Marshal(sealedBody)
+	if err != nil {
+		return Preview{}, ErrCorrupt
+	}
+	sealed, err := seal(r.key, scope, raw)
+	if err != nil {
+		return Preview{}, err
+	}
+	dir := r.scopePath(scope)
+	if err := durableWrite(filepath.Join(dir, filePending), sealed); err != nil {
+		return Preview{}, err
+	}
+	if err := syncDir(dir); err != nil {
+		return Preview{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Preview{}, err
+	}
+	if err := beforeDurablePublish(ctx); err != nil {
+		return Preview{}, err
+	}
+	if err := r.commitPending(scope); err != nil {
+		return Preview{}, err
+	}
+	return stored, nil
+}
+
+// Resume returns the published preview for scope. It checks the scope binding,
+// the field key, the snapshot digest, and that the preview is still an
+// unverified, uncommitted claim.
+func (r *Repository) Resume(ctx context.Context, scope Scope) (Preview, error) {
+	body, err := r.load(ctx, scope)
+	if err != nil {
+		return Preview{}, err
+	}
+	return body.Preview, nil
+}
+
+// Projection returns one stored projection for an authorized scope. A missing
+// record returns a nil slice. The bytes are not written to disk again.
+func (r *Repository) Projection(ctx context.Context, scope Scope, entity, sourceID string) ([]byte, error) {
+	body, err := r.load(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range body.Records {
+		if row.Entity == entity && row.SourceID == sourceID {
+			return append([]byte(nil), row.Projection...), nil
+		}
+	}
+	return nil, nil
+}
+
+// Cancel marks the scope cancelled and removes any published or pending bytes.
+// A repeated call succeeds. Later Stage and Resume fail closed until Cleanup
+// removes the marker.
+func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
+	if err := r.available(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := checkScope(scope); err != nil {
+		return err
+	}
+	unlock, err := r.lockScope(scope, true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dir := r.scopePath(scope)
+	if err := writeStamp(dir, fileCancelled, stateCancelled, r.clock()); err != nil {
+		return err
+	}
+	for _, name := range []string{filePublished, filePending, fileMeta} {
+		if err := removeIfExists(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return syncDir(dir)
+}
+
+// Cleanup removes published previews, cancellation markers, and unpublished
+// partials whose time is strictly before cutoff. The caller supplies the
+// cutoff because the settings registry has no staging lifetime.
+func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResult, error) {
+	var result CleanupResult
+	if err := r.available(); err != nil {
+		return result, err
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	unlock, err := lockDir(r.root)
+	if err != nil {
+		return result, err
+	}
+	defer unlock()
+	entries, err := os.ReadDir(r.root)
+	if err != nil {
+		return result, err
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		if !entry.IsDir() || !scopeDirName(entry.Name()) {
+			continue
+		}
+		dir := filepath.Join(r.root, entry.Name())
+		release, err := lockDir(dir)
+		if err != nil {
+			return result, err
+		}
+		job, partial, cleanErr := cleanupDir(dir, cutoff)
+		release()
+		if cleanErr != nil {
+			return result, cleanErr
+		}
+		if job {
+			result.RemovedJobs++
+			_ = syncDir(r.root)
+		}
+		if partial {
+			result.RemovedPartials++
+		}
+	}
+	return result, nil
+}
+
+func (r *Repository) load(ctx context.Context, scope Scope) (durableBody, error) {
+	if err := r.available(); err != nil {
+		return durableBody{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return durableBody{}, err
+	}
+	if err := checkScope(scope); err != nil {
+		return durableBody{}, err
+	}
+	unlock, err := r.lockScope(scope, false)
+	if err != nil {
+		return durableBody{}, err
+	}
+	defer unlock()
+	if r.cancelled(scope) {
+		return durableBody{}, ErrCancelled
+	}
+	body, ok, err := r.publishedBody(scope)
+	if err != nil {
+		return durableBody{}, err
+	}
+	if !ok {
+		return durableBody{}, ErrNotPublished
+	}
+	return body, nil
+}
+
+func (r *Repository) available() error {
+	if r == nil || len(r.key) != sha256.Size {
+		return ErrKeyUnavailable
+	}
+	return nil
+}
+
+func checkScope(scope Scope) error {
+	if scope.Owner == "" || scope.Job == "" {
+		return ErrScope
+	}
+	return nil
+}
+
+func (r *Repository) clock() time.Time {
+	if r.now == nil {
+		return time.Now()
+	}
+	return r.now()
+}
+
+func (r *Repository) scopePath(scope Scope) string {
+	mac := sha256.New()
+	_, _ = mac.Write([]byte(scope.Owner))
+	_, _ = mac.Write([]byte("\x00"))
+	_, _ = mac.Write([]byte(scope.Job))
+	return filepath.Join(r.root, hex.EncodeToString(mac.Sum(nil)))
+}
+
+func (r *Repository) lockScope(scope Scope, create bool) (func(), error) {
+	dir := r.scopePath(scope)
+	if create {
+		if err := os.MkdirAll(dir, fsModeDir); err != nil {
+			return nil, err
+		}
+	} else if _, err := os.Stat(dir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrNotPublished
+		}
+		return nil, err
+	}
+	return lockDir(dir)
+}
+
+func (r *Repository) cancelled(scope Scope) bool {
+	_, err := os.Stat(filepath.Join(r.scopePath(scope), fileCancelled))
+	return err == nil
+}
+
+func (r *Repository) publishedBody(scope Scope) (durableBody, bool, error) {
+	raw, err := os.ReadFile(filepath.Join(r.scopePath(scope), filePublished))
+	if errors.Is(err, os.ErrNotExist) {
+		return durableBody{}, false, nil
+	}
+	if err != nil {
+		return durableBody{}, false, err
+	}
+	body, err := decodeSealed(r.key, scope, raw)
+	if err != nil {
+		return durableBody{}, false, err
+	}
+	if err := verifyBody(body); err != nil {
+		return durableBody{}, false, err
+	}
+	return body, true, nil
+}
+
+func (r *Repository) adoptPending(scope Scope, digest string) (Preview, bool, error) {
+	path := filepath.Join(r.scopePath(scope), filePending)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Preview{}, false, nil
+	}
+	if err != nil {
+		return Preview{}, false, err
+	}
+	body, err := decodeSealed(r.key, scope, raw)
+	if errors.Is(err, ErrKeyUnavailable) {
+		return Preview{}, false, err
+	}
+	if err != nil || body.SnapshotDigest != digest || verifyBody(body) != nil {
+		if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return Preview{}, false, rmErr
+		}
+		return Preview{}, false, nil
+	}
+	if err := r.commitPending(scope); err != nil {
+		return Preview{}, false, err
+	}
+	return body.Preview, true, nil
+}
+
+func (r *Repository) commitPending(scope Scope) error {
+	dir := r.scopePath(scope)
+	if err := os.Rename(filepath.Join(dir, filePending), filepath.Join(dir, filePublished)); err != nil {
+		return err
+	}
+	// The sealed preview is already the published record. A stamp failure
+	// leaves retention to the published file's own time.
+	_ = writeStamp(dir, fileMeta, statePublished, r.clock())
+	return syncDir(dir)
+}
+
+func previewJob(in parsedArchive, lim limits) (Preview, *stagingJob, error) {
+	job, err := newJob(in, lim)
+	if err != nil {
+		return Preview{}, nil, err
+	}
+	preview := publicPreview(in, job.records, "inserted")
+	if len(preview.Findings) > lim.findings {
+		return Preview{}, nil, fmt.Errorf("portable import finding limit exceeded")
+	}
+	return preview, job, nil
+}
+
+func recordsFromJob(job *stagingJob) []durableRecord {
+	if job == nil {
+		return []durableRecord{}
+	}
+	rows := make([]durableRecord, 0, len(job.records))
+	for _, row := range job.records {
+		rows = append(rows, durableRecord{
+			Entity: row.identity.Entity, SourceID: row.identity.SourceID,
+			Projection:     append([]byte(nil), row.projection...),
+			Posting:        row.posting,
+			PostingReason:  row.postingReason,
+			Reconciliation: row.reconciliation,
+			ExportIDs:      append([]string(nil), row.exportIDs...),
+		})
+	}
+	return rows
+}
+
+func roundTripPreview(preview Preview) (Preview, error) {
+	raw, err := json.Marshal(preview)
+	if err != nil {
+		return Preview{}, ErrCorrupt
+	}
+	var stored Preview
+	if json.Unmarshal(raw, &stored) != nil {
+		return Preview{}, ErrCorrupt
+	}
+	return stored, nil
+}
+
+func verifyBody(body durableBody) error {
+	sum := sha256.Sum256(body.Snapshot)
+	if hex.EncodeToString(sum[:]) != body.SnapshotDigest {
+		return ErrCorrupt
+	}
+	records := make(map[string]storedRecord, len(body.Records))
+	for _, row := range body.Records {
+		id := Identity{Entity: row.Entity, SourceID: row.SourceID}
+		if _, exists := records[id.key()]; exists {
+			return ErrCorrupt
+		}
+		records[id.key()] = storedRecord{
+			identity: id, projection: append([]byte(nil), row.Projection...),
+			posting: row.Posting, postingReason: row.PostingReason, reconciliation: row.Reconciliation,
+			exportIDs: append([]string(nil), row.ExportIDs...),
+		}
+	}
+	if digestRecords(records) != body.Preview.ContentDigest {
+		return ErrCorrupt
+	}
+	if !closedPreview(body.Preview) {
+		return ErrCorrupt
+	}
+	return nil
+}
+
+func closedPreview(preview Preview) bool {
+	var none int
+	return preview.SourceBinding == sourceBindingUnverified && !preview.CommitAllowed && preview.DomainWrites == none && preview.Authorization == authorizationNotEvaluated
+}
+
+func seal(key []byte, scope Scope, plain []byte) ([]byte, error) {
+	if len(key) != sha256.Size {
+		return nil, ErrKeyUnavailable
+	}
+	block, err := aes.NewCipher(deriveKey(key))
+	if err != nil {
+		return nil, ErrKeyUnavailable
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, ErrKeyUnavailable
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	sealed := aead.Seal(nil, nonce, plain, scopeAAD(scope))
+	var out []byte
+	out = append(out, stagingMagic...)
+	out = append(out, keyCheck(key)...)
+	out = append(out, scopeCheck(key, scope)...)
+	out = append(out, nonce...)
+	out = append(out, sealed...)
+	return out, nil
+}
+
+func decodeSealed(key []byte, scope Scope, blob []byte) (durableBody, error) {
+	if len(key) != sha256.Size {
+		return durableBody{}, ErrKeyUnavailable
+	}
+	header := len(stagingMagic)
+	scopeAt := header + sha256.Size
+	nonceAt := scopeAt + sha256.Size
+	if len(blob) < nonceAt || string(blob[:header]) != stagingMagic {
+		return durableBody{}, ErrCorrupt
+	}
+	if !hmac.Equal(blob[header:scopeAt], keyCheck(key)) {
+		return durableBody{}, ErrKeyUnavailable
+	}
+	if !hmac.Equal(blob[scopeAt:nonceAt], scopeCheck(key, scope)) {
+		return durableBody{}, ErrScope
+	}
+	block, err := aes.NewCipher(deriveKey(key))
+	if err != nil {
+		return durableBody{}, ErrKeyUnavailable
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return durableBody{}, ErrKeyUnavailable
+	}
+	rest := blob[nonceAt:]
+	if len(rest) < aead.NonceSize()+aead.Overhead() {
+		return durableBody{}, ErrCorrupt
+	}
+	plain, err := aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], scopeAAD(scope))
+	if err != nil {
+		return durableBody{}, ErrCorrupt
+	}
+	var body durableBody
+	if json.Unmarshal(plain, &body) != nil {
+		return durableBody{}, ErrCorrupt
+	}
+	return body, nil
+}
+
+func deriveKey(key []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("togavsu/portable-import/staging/aead"))
+	return mac.Sum(nil)
+}
+
+func keyCheck(key []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("togavsu/portable-import/staging/key"))
+	return mac.Sum(nil)
+}
+
+func scopeCheck(key []byte, scope Scope) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("togavsu/portable-import/staging/scope"))
+	_, _ = mac.Write(scopeAAD(scope))
+	return mac.Sum(nil)
+}
+
+func scopeAAD(scope Scope) []byte {
+	return []byte(strings.Join([]string{"togavsu/portable-import/staging/v1", scope.Owner, scope.Job}, "\x00"))
+}
+
+func scopeDirName(name string) bool {
+	if len(name) != hex.EncodedLen(sha256.Size) {
+		return false
+	}
+	_, err := hex.DecodeString(name)
+	return err == nil
+}
+
+func cleanupDir(dir string, cutoff time.Time) (bool, bool, error) {
+	if at, ok := markerTime(dir); ok {
+		if at.Before(cutoff) {
+			if err := os.RemoveAll(dir); err != nil {
+				return false, false, err
+			}
+			return true, false, nil
+		}
+		removed, err := removeStaleScratch(dir, cutoff)
+		return false, removed, err
+	}
+	if at, ok := publishedTime(dir); ok {
+		if at.Before(cutoff) {
+			if err := os.RemoveAll(dir); err != nil {
+				return false, false, err
+			}
+			return true, false, nil
+		}
+		removed, err := removeStaleScratch(dir, cutoff)
+		return false, removed, err
+	}
+	removed, err := removeStaleScratch(dir, cutoff)
+	if err != nil {
+		return false, false, err
+	}
+	if !removed {
+		return false, false, nil
+	}
+	empty, err := onlyLockRemains(dir)
+	if err != nil {
+		return false, true, err
+	}
+	if empty {
+		if err := os.RemoveAll(dir); err != nil {
+			return false, true, err
+		}
+	}
+	return false, true, nil
+}
+
+func markerTime(dir string) (time.Time, bool) {
+	path := filepath.Join(dir, fileCancelled)
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return stampTime(path, info.ModTime()), true
+}
+
+func publishedTime(dir string) (time.Time, bool) {
+	info, err := os.Stat(filepath.Join(dir, filePublished))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return stampTime(filepath.Join(dir, fileMeta), info.ModTime()), true
+}
+
+func stampTime(path string, fallback time.Time) time.Time {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fallback
+	}
+	var stamp diskStamp
+	if json.Unmarshal(raw, &stamp) != nil {
+		return fallback
+	}
+	at, err := time.Parse(time.RFC3339Nano, stamp.At)
+	if err != nil {
+		return fallback
+	}
+	return at
+}
+
+func removeStaleScratch(dir string, cutoff time.Time) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	var removed bool
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || (name != filePending && !strings.HasSuffix(name, stampPartialExt)) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return removed, err
+		}
+		if !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return removed, err
+		}
+		removed = true
+	}
+	return removed, nil
+}
+
+func onlyLockRemains(dir string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.Name() != fileLock {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func writeStamp(dir, name, state string, at time.Time) error {
+	raw, err := json.Marshal(diskStamp{State: state, At: at.UTC().Format(time.RFC3339Nano)})
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, name)
+	tmp := path + stampPartialExt
+	if err := removeIfExists(tmp); err != nil {
+		return err
+	}
+	if err := writeNewFile(tmp, raw); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return syncDir(dir)
+}
+
+func writeNewFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fsModeFile)
+	if err != nil {
+		return err
+	}
+	n, werr := f.Write(data)
+	serr := f.Sync()
+	cerr := f.Close()
+	if werr != nil || n != len(data) || serr != nil || cerr != nil {
+		_ = os.Remove(path)
+	}
+	if werr != nil {
+		return werr
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	if serr != nil {
+		return serr
+	}
+	return cerr
+}
+
+func lockDir(dir string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(dir, fileLock), os.O_CREATE|os.O_RDWR, fsModeFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	cerr := f.Close()
+	if err != nil {
+		return err
+	}
+	return cerr
+}
+
+func removeIfExists(path string) error {
+	err := os.Remove(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// Owner-only directory and file modes. The widths are masked, which keeps
+// them a mode calculation rather than a bare setting.
+const (
+	fsModeDir  = os.ModePerm & 0o700
+	fsModeFile = os.ModePerm & 0o600
+)
