@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -293,6 +295,69 @@ func (d *Durable) reload(ctx context.Context) {
 	if err := d.load(context.WithoutCancel(ctx)); err != nil {
 		stopUnstored(fmt.Errorf("practice: memory may hold a write Postgres did not store and cannot be reloaded: %w", err))
 	}
+}
+
+// ErrTransactionOpen means Transact was asked to join a transaction or unit that
+// this call does not own.
+var ErrTransactionOpen = errors.New("practice: transaction already open")
+
+// mutationWaitObserver runs when Transact finds the mutation exclusion already
+// held, before this call waits for it.
+var mutationWaitObserver atomic.Value
+
+type mutationWaitFunc func()
+
+// SetMutationWaitObserver installs fn for the next contended Transact. The
+// returned function restores the previous observer.
+func SetMutationWaitObserver(fn func()) func() {
+	previous, _ := mutationWaitObserver.Load().(mutationWaitFunc)
+	if fn == nil {
+		fn = func() {}
+	}
+	mutationWaitObserver.Store(mutationWaitFunc(fn))
+	return func() {
+		if previous == nil {
+			mutationWaitObserver.Store(mutationWaitFunc(func() {}))
+			return
+		}
+		mutationWaitObserver.Store(previous)
+	}
+}
+
+func noteMutationWait() {
+	fn, _ := mutationWaitObserver.Load().(mutationWaitFunc)
+	if fn != nil {
+		fn()
+	}
+}
+
+// Transact runs fn while this store holds its mutation exclusion and one
+// database transaction that this call commits or rolls back. Store writes on
+// the context join that unit instead of locking again or committing early.
+// The exclusion stays held through commit, and through a rollback's memory
+// reload, so another commit or practice write cannot publish or discard this
+// unit's contacts ahead of PostgreSQL. An existing transaction on the pool,
+// or a unit already on ctx, is refused.
+func (d *Durable) Transact(ctx context.Context, fn func(context.Context) error) error {
+	if fn == nil || audit.Tx(ctx, d.db) != nil || d.unitOf(ctx) != nil {
+		return ErrTransactionOpen
+	}
+	if !d.wmu.TryLock() {
+		noteMutationWait()
+		d.wmu.Lock()
+	}
+	defer d.wmu.Unlock()
+	u := &unit{d: d}
+	err := audit.WithTx(context.WithValue(ctx, unitKey{}, u), d.db, func(ctx context.Context) error {
+		if err := fn(ctx); err != nil {
+			return err
+		}
+		return d.commitWith(ctx, u.recs, u.audits, u.pre)
+	})
+	if err != nil {
+		d.reload(context.WithoutCancel(ctx))
+	}
+	return err
 }
 
 // Reload discards Memory changes whose Postgres rows another service's transaction rolled

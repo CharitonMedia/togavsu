@@ -100,12 +100,18 @@ func New(repo *portableimport.Repository, approval *portableapproval.Service, co
 //     of Commit takes those locks again.
 //  3. Recheck authority, the evidence pointer, the approval, and the
 //     projection bytes without writing.
-//  4. Write the contact, provenance, and commit audit in one PostgreSQL
-//     transaction. The filesystem exclusion stays held until that transaction
-//     finishes, so cancellation and evidence supersession wait.
+//  4. Open and finish the contact transaction while the practice store's
+//     mutation exclusion is held. Commit returns only after that transaction
+//     commits or rolls back, and only then releases the filesystem exclusion.
 func (s *Service) Commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
+	}
+	// This call owns the contact transaction. Joining a transaction the caller
+	// opened would release the source exclusion and the practice store before
+	// that transaction commits.
+	if audit.Tx(ctx, s.durable.Pool()) != nil {
+		return Result{}, ErrUnavailable
 	}
 	if sel.FirmID == "" || sel.FirmID != s.repo.InstallationID() || sel.Revision == "" {
 		return Result{}, ErrUnavailable
@@ -129,7 +135,7 @@ func (s *Service) Commit(ctx context.Context, principal domain.Principal, sel po
 		return Result{}, err
 	}
 	var result Result
-	err = audit.WithTx(ctx, s.durable.Pool(), func(ctx context.Context) error {
+	err = s.durable.Transact(ctx, func(ctx context.Context) error {
 		if audit.Tx(ctx, s.durable.Pool()) == nil {
 			return ErrUnavailable
 		}
@@ -137,8 +143,10 @@ func (s *Service) Commit(ctx context.Context, principal domain.Principal, sel po
 		result, err = s.commit(ctx, principal, sel, grant)
 		return err
 	})
+	if errors.Is(err, practice.ErrTransactionOpen) {
+		return Result{}, ErrUnavailable
+	}
 	if err != nil {
-		s.durable.Reload(ctx)
 		return Result{}, err
 	}
 	return result, nil

@@ -366,6 +366,123 @@ func TestCommitRollbackKeepsRecoveredAudit(t *testing.T) {
 	}
 }
 
+func TestCommitRejectsEnclosingTransaction(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, richLine(sourceID, secretName, ""))
+	sel := w.approve(t, sourceID)
+	err := audit.WithTx(ctx, w.pool, func(ctx context.Context) error {
+		_, err := w.commit.Commit(ctx, w.admin, sel)
+		if !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("enclosing transaction: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count(t, w.pool, `SELECT count(*) FROM contacts`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_contact_provenance`) != 0 {
+		t.Fatal("enclosing transaction wrote a contact")
+	}
+}
+
+func TestCommitSerializesDistinctEvidence(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, richLine("c-left", "Left Person", ""))
+	left := w.approve(t, "c-left")
+	w.stageEvidence(t, "job-2", "evidence-2", richLine("c-right", "Right Person", ""))
+	right := w.approveReferenced(t, "job-2", "evidence-2", "c-right")
+	entered := make(chan struct{})
+	var once sync.Once
+	restore := practice.SetMutationWaitObserver(func() { once.Do(func() { close(entered) }) })
+	t.Cleanup(restore)
+	var rightResult Result
+	var rightErr error
+	finished := make(chan struct{})
+	failLeft := true
+	setCommitFault(func() error {
+		if !failLeft {
+			return nil
+		}
+		failLeft = false
+		go func() {
+			defer close(finished)
+			rightResult, rightErr = w.commit.Commit(context.Background(), w.admin, right)
+		}()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Error("the other job did not wait for the practice store")
+		}
+		return errors.New("left commit failed")
+	})
+	t.Cleanup(func() { setCommitFault(nil) })
+	if _, err := w.commit.Commit(ctx, w.admin, left); err == nil {
+		t.Fatal("left commit succeeded")
+	}
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("right commit did not finish")
+	}
+	if rightErr != nil || rightResult.Repeated || len(rightResult.Contacts) != 1 || rightResult.Contacts[0].SourceID != "c-right" {
+		t.Fatalf("right commit %+v %v", rightResult, rightErr)
+	}
+	got, err := w.contacts.GetContact(ctx, w.admin, rightResult.Contacts[0].ContactID)
+	if err != nil || got.FullName != "Right Person" {
+		t.Fatalf("readable contact %+v %v", got, err)
+	}
+	again, err := w.commit.Commit(ctx, w.admin, right)
+	if err != nil || !again.Repeated || again.Contacts[0].ContactID != rightResult.Contacts[0].ContactID {
+		t.Fatalf("replay %+v %v", again, err)
+	}
+	if count(t, w.pool, `SELECT count(*) FROM contacts`) != 1 || count(t, w.pool, `SELECT count(*) FROM contacts WHERE full_name = 'Left Person'`) != 0 {
+		t.Fatal("failed commit remained visible or the committed contact was lost")
+	}
+}
+
+func (w *world) stageEvidence(t *testing.T, job, reference, line string) {
+	t.Helper()
+	ctx := context.Background()
+	raw := archive(t, job, line)
+	if _, err := w.repo.Stage(ctx, portableimport.Scope{Owner: w.install, Job: job}, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.source.RegisterEvidence(ctx, w.admin, portableimport.Evidence{
+		FirmID: w.install, Reference: reference, Revision: revCurrent, Namespace: namespaceOK,
+		SourceSystem: verifiedSys, DatasetID: verifiedSet, Payload: []byte(secretRaw),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	payload := sha256.Sum256([]byte(secretRaw))
+	if err := w.source.RecordEvidenceReview(ctx, w.admin, portablesource.EvidenceReview{
+		FirmID: w.install, ProfileID: profileID, JobID: job, ArchiveSHA256: hex.EncodeToString(sum[:]),
+		Reference: reference, Revision: revCurrent, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet,
+		PayloadSHA256: hex.EncodeToString(payload[:]),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.source.Confirm(ctx, w.admin, portablesource.Confirmation{
+		FirmID: w.install, ProfileID: profileID, JobID: job, EvidenceReference: reference, EvidenceRevision: revCurrent,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (w *world) approveReferenced(t *testing.T, job, reference string, ids ...string) portableapproval.Selection {
+	t.Helper()
+	sel := portableapproval.Selection{FirmID: w.install, JobID: job, ProfileID: profileID, EvidenceReference: reference, EvidenceRevision: revCurrent, SourceIDs: ids}
+	revision, err := w.approval.Revision(context.Background(), w.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Revision = revision
+	if _, err := w.approval.Approve(context.Background(), w.admin, sel); err != nil {
+		t.Fatal(err)
+	}
+	return sel
+}
+
 func removeName(t *testing.T, root, name string) bool {
 	t.Helper()
 	removed := false
