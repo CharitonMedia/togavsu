@@ -1,0 +1,421 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
+)
+
+const (
+	roundTripExportID = "exp-contact-round-trip"
+	roundTripSSN      = "900-70-0001"
+	roundTripPerson   = "Marigold Quill Keene"
+	roundTripOrg      = "Quill Harbor Cooperative"
+	roundTripFrom     = "2020-01-15"
+)
+
+// TestPortableContactRoundTrip creates contacts on a synthetic source install
+// through the practice service, exports them with the canonical writer, and
+// sends those bytes through destination staging, source confirmation, approval,
+// and an explicit administrator commit on a clean PostgreSQL install.
+func TestPortableContactRoundTrip(t *testing.T) {
+	// newFin names its database from the test name. Each install gets its own
+	// database so the destination setup does not drop the source.
+	sourceURL := testkit.AppRole(t, testkit.NewDatabase(t, "cs", "round-trip/source/"+t.Name()))
+	destURL := testkit.AppRole(t, testkit.NewDatabase(t, "cd", "round-trip/dest/"+t.Name()))
+	source := newFin(t, func(c *Config) {
+		c.NoBackground = true
+		c.DatabaseURL = sourceURL
+	})
+	dest := newFin(t, func(c *Config) {
+		c.NoBackground = true
+		c.DatabaseURL = destURL
+	})
+	ctx := context.Background()
+	sourceAdmin := roundTripAdmin(source.adminID)
+	created := createRoundTripContacts(t, ctx, source.app.Practice, sourceAdmin)
+
+	var refused bytes.Buffer
+	staffID := str(t, source.staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
+	staff := domain.Principal{UserID: domain.ID(staffID), Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceUI}
+	err := source.app.Practice.WritePortableContacts(ctx, staff, roundTripExport(), &refused)
+	var denied *domain.APIError
+	if err == nil || refused.Len() != 0 || !errors.As(err, &denied) || denied.Code != domain.CodeForbidden {
+		t.Fatalf("staff export err=%v bytes=%d", err, refused.Len())
+	}
+
+	var archive bytes.Buffer
+	if err := source.app.Practice.WritePortableContacts(ctx, sourceAdmin, roundTripExport(), &archive); err != nil {
+		t.Fatal(err)
+	}
+	if archive.Len() == 0 || !bytes.Contains(archive.Bytes(), []byte(reviewSystem)) || !bytes.Contains(archive.Bytes(), []byte(reviewDataset)) {
+		t.Fatalf("export was %d bytes and did not carry the source dataset", archive.Len())
+	}
+	if source.count(`SELECT count(*) FROM audit_log WHERE entity = 'contact_export' AND field = 'portable_contacts' AND new_value = '2'`) != 1 {
+		t.Fatal("source export was not audited")
+	}
+	if source.count(`SELECT count(*) FROM contacts`) != 2 {
+		t.Fatal("export changed the source contacts")
+	}
+
+	contacts := func() int { return dest.count(`SELECT count(*) FROM contacts`) }
+	provenance := func() int { return dest.count(`SELECT count(*) FROM portable_contact_provenance`) }
+	matters := func() int { return dest.count(`SELECT count(*) FROM matters`) }
+	users := func() int { return dest.count(`SELECT count(*) FROM users`) }
+	audits := func() int {
+		return dest.count(`SELECT count(*) FROM audit_log WHERE entity = 'portable_contact_commit'`)
+	}
+	if contacts() != 0 || provenance() != 0 || audits() != 0 {
+		t.Fatalf("destination was not clean: contacts=%d provenance=%d audits=%d", contacts(), provenance(), audits())
+	}
+	beforeMatters, beforeUsers := matters(), users()
+	unchanged := func() {
+		t.Helper()
+		if contacts() != 0 || provenance() != 0 || audits() != 0 || matters() != beforeMatters || users() != beforeUsers {
+			t.Fatalf("writes changed contacts=%d provenance=%d audits=%d matters=%d users=%d", contacts(), provenance(), audits(), matters(), users())
+		}
+	}
+
+	damaged := append([]byte(nil), archive.Bytes()...)
+	damaged[len(damaged)/2] ^= 0xff
+	rejected := postArchive(t, dest.admin, damaged)
+	if rejected.code != http.StatusSeeOther || !strings.Contains(rejected.loc, url.QueryEscape(dashboard.PortableReviewRejected)) {
+		t.Fatalf("tampered archive: %d %s", rejected.code, rejected.loc)
+	}
+	if strings.Contains(rejected.loc, roundTripSSN) || strings.Contains(rejected.body, roundTripSSN) {
+		t.Fatal("tampered archive response included the identifier")
+	}
+	unchanged()
+
+	job := stageRoundTrip(t, dest.admin, archive.Bytes())
+	unchanged()
+	confirmCommitEvidence(t, dest.admin, job)
+	unchanged()
+	page := dest.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+job, nil)
+	if strings.Contains(page.body, roundTripSSN) {
+		t.Fatal("review page included the identifier")
+	}
+	if strings.Contains(page.body, `id="commit-approved-contacts"`) {
+		t.Fatal("commit was offered before approval")
+	}
+	revision := approveAllContacts(t, dest.admin, job, page.body)
+	unchanged()
+
+	commitPath := dashboard.PortableReviewPath + "/" + job + "/contacts/commit"
+	stale := dest.admin.do("POST", commitPath, commitFields(dest.admin.csrf, strings.Repeat("ab", 32)), "X-CSRF-Token", "")
+	if stale.code != http.StatusSeeOther || !strings.Contains(stale.loc, url.QueryEscape("The stored contact approval is no longer current.")) {
+		t.Fatalf("stale commit: %d %s", stale.code, stale.loc)
+	}
+	unchanged()
+
+	first := dest.admin.do("POST", commitPath, commitFields(dest.admin.csrf, revision), "X-CSRF-Token", "")
+	if first.code != http.StatusSeeOther || !strings.Contains(first.loc, url.QueryEscape("Approved new contacts were committed.")) {
+		t.Fatalf("commit: %d %s", first.code, first.loc)
+	}
+	if strings.Contains(first.loc, roundTripSSN) || strings.Contains(first.loc, roundTripPerson) || strings.Contains(first.body, roundTripSSN) {
+		t.Fatal("commit response included contact data")
+	}
+	if contacts() != 2 || provenance() != 2 || audits() != 1 || matters() != beforeMatters || users() != beforeUsers {
+		t.Fatalf("after commit contacts=%d provenance=%d audits=%d matters=%d users=%d", contacts(), provenance(), audits(), matters(), users())
+	}
+
+	destAdmin := roundTripAdmin(dest.adminID)
+	for _, want := range created {
+		got := destinationContact(t, ctx, dest.app.Practice, destAdmin, want.row.FullName)
+		if got.row.ID == "" || got.row.ID == want.row.ID {
+			t.Fatalf("destination id %s for %s", got.row.ID, want.row.FullName)
+		}
+		assertRoundTripContact(t, want, got, domain.ID(dest.adminID))
+		assertRoundTripProvenance(t, dest, want.row, got.row.ID)
+	}
+
+	again := dest.admin.do("POST", commitPath, commitFields(dest.admin.csrf, revision), "X-CSRF-Token", "")
+	if again.code != http.StatusSeeOther || !strings.Contains(again.loc, url.QueryEscape("Those approved contacts were already committed.")) {
+		t.Fatalf("replay: %d %s", again.code, again.loc)
+	}
+	if contacts() != 2 || provenance() != 2 || audits() != 1 || matters() != beforeMatters || users() != beforeUsers {
+		t.Fatalf("replay wrote contacts=%d provenance=%d audits=%d", contacts(), provenance(), audits())
+	}
+}
+
+type roundTripSaved struct {
+	row       domain.Contact
+	emails    []domain.ContactEmail
+	phones    []domain.ContactPhone
+	addresses []domain.ContactAddress
+	tags      []domain.ContactTag
+}
+
+func createRoundTripContacts(t *testing.T, ctx context.Context, svc *practice.Service, admin domain.Principal) []roundTripSaved {
+	t.Helper()
+	person, err := svc.CreateContact(ctx, admin, practice.ContactInput{
+		Kind: practice.KindPerson, Prefix: "Ms", GivenName: "Marigold", MiddleName: "Quill", FamilyName: "Keene",
+		Suffix: "III", FullName: roundTripPerson, PreferredName: "Mari", AlsoKnownAs: "M. Keene",
+		DateOfBirth: "1984-04-12", SSNEIN: roundTripSSN, Source: "synthetic-intake",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddEmail(ctx, admin, person.ID, "work", "marigold.keene@example.test", roundTripFrom, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddPhone(ctx, admin, person.ID, "mobile", "+16605550194", roundTripFrom, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddAddress(ctx, admin, domain.ContactAddress{
+		ContactID: person.ID, Label: "work", Primary: true, Line1: "18 Quill Lane", Line2: "Suite 2",
+		City: "Kirksville", Region: "MO", PostalCode: "63501", Country: "US", EffectiveFrom: roundTripFrom,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddContactTag(ctx, admin, person.ID, "synthetic-intake"); err != nil {
+		t.Fatal(err)
+	}
+	org, err := svc.CreateContact(ctx, admin, practice.ContactInput{
+		Kind: practice.KindOrganization, FullName: roundTripOrg, EntityType: "cooperative",
+		FormationState: "MO", FormationDate: "2014-06-01", Archived: true, Source: "synthetic-intake",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddEmail(ctx, admin, org.ID, "main", "desk@quill-harbor.test", roundTripFrom, true); err != nil {
+		t.Fatal(err)
+	}
+	return []roundTripSaved{readRoundTrip(t, ctx, svc, admin, person.ID), readRoundTrip(t, ctx, svc, admin, org.ID)}
+}
+
+func readRoundTrip(t *testing.T, ctx context.Context, svc *practice.Service, admin domain.Principal, id domain.ID) roundTripSaved {
+	t.Helper()
+	row, err := svc.GetContact(ctx, admin, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emails, err := svc.CurrentEmails(ctx, admin, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phones, err := svc.CurrentPhones(ctx, admin, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addresses, err := svc.CurrentAddresses(ctx, admin, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags, err := svc.ListTags(ctx, admin, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return roundTripSaved{row: row, emails: emails, phones: phones, addresses: addresses, tags: tags}
+}
+
+func destinationContact(t *testing.T, ctx context.Context, svc *practice.Service, admin domain.Principal, name string) roundTripSaved {
+	t.Helper()
+	rows, err := svc.ListContacts(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id domain.ID
+	for _, row := range rows {
+		if row.FullName == name {
+			if id != "" {
+				t.Fatalf("duplicate destination contact %s", name)
+			}
+			id = row.ID
+		}
+	}
+	if id == "" {
+		t.Fatalf("destination missing %s", name)
+	}
+	return readRoundTrip(t, ctx, svc, admin, id)
+}
+
+func assertRoundTripContact(t *testing.T, want, got roundTripSaved, createdBy domain.ID) {
+	t.Helper()
+	if got.row.CreatedBy != createdBy || got.row.CreatedModuleID != "" || got.row.CreatedWorkflowID != "" {
+		t.Fatalf("%s destination actor module=%q workflow=%q by=%s", want.row.FullName, got.row.CreatedModuleID, got.row.CreatedWorkflowID, got.row.CreatedBy)
+	}
+	if got.row.Kind != want.row.Kind || got.row.FullName != want.row.FullName || got.row.GivenName != want.row.GivenName || got.row.MiddleName != want.row.MiddleName || got.row.FamilyName != want.row.FamilyName {
+		t.Fatalf("%s name kind=%s full=%s given=%s middle=%s family=%s", want.row.FullName, got.row.Kind, got.row.FullName, got.row.GivenName, got.row.MiddleName, got.row.FamilyName)
+	}
+	if got.row.PreferredName != want.row.PreferredName || got.row.Prefix != want.row.Prefix || got.row.Suffix != want.row.Suffix || got.row.AlsoKnownAs != want.row.AlsoKnownAs {
+		t.Fatalf("%s extra names preferred=%s prefix=%s suffix=%s aka=%s", want.row.FullName, got.row.PreferredName, got.row.Prefix, got.row.Suffix, got.row.AlsoKnownAs)
+	}
+	if got.row.DateOfBirth != want.row.DateOfBirth || got.row.DateOfDeath != want.row.DateOfDeath || got.row.EntityType != want.row.EntityType {
+		t.Fatalf("%s dates or entity dob=%s dod=%s type=%s", want.row.FullName, got.row.DateOfBirth, got.row.DateOfDeath, got.row.EntityType)
+	}
+	if got.row.FormationState != want.row.FormationState || got.row.FormationDate != want.row.FormationDate || got.row.Archived != want.row.Archived || got.row.Source != want.row.Source {
+		t.Fatalf("%s formation or source state=%s date=%s archived=%v source=%s", want.row.FullName, got.row.FormationState, got.row.FormationDate, got.row.Archived, got.row.Source)
+	}
+	if got.row.SSNEINCiphertext != want.row.SSNEINCiphertext {
+		t.Fatalf("%s identifier did not round-trip", want.row.FullName)
+	}
+	if !sameRoundTripEmails(want.emails, got.emails) || !sameRoundTripPhones(want.phones, got.phones) || !sameRoundTripAddresses(want.addresses, got.addresses) || !sameRoundTripTags(want.tags, got.tags) {
+		t.Fatalf("%s channels emails=%d/%d phones=%d/%d addresses=%d/%d tags=%d/%d", want.row.FullName, len(got.emails), len(want.emails), len(got.phones), len(want.phones), len(got.addresses), len(want.addresses), len(got.tags), len(want.tags))
+	}
+}
+
+func assertRoundTripProvenance(t *testing.T, dest *fin, source domain.Contact, destID domain.ID) {
+	t.Helper()
+	var contactID, system, dataset, createdAt, updatedAt, createdBy string
+	err := dest.app.Pool.QueryRow(`SELECT contact_id, source_system, dataset_id, source_created_at, source_updated_at, created_by
+		FROM portable_contact_provenance WHERE source_id = $1`, string(source.ID)).Scan(&contactID, &system, &dataset, &createdAt, &updatedAt, &createdBy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contactID != string(destID) || system != reviewSystem || dataset != reviewDataset || createdBy != dest.adminID {
+		t.Fatalf("provenance contact=%s system=%s dataset=%s by=%s", contactID, system, dataset, createdBy)
+	}
+	if createdAt != source.CreatedAt.UTC().Format(time.RFC3339Nano) || updatedAt != source.UpdatedAt.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("provenance times created=%s updated=%s", createdAt, updatedAt)
+	}
+}
+
+func sameRoundTripEmails(want, got []domain.ContactEmail) bool {
+	if len(want) != len(got) {
+		return false
+	}
+	used := make([]bool, len(got))
+	for _, row := range want {
+		found := false
+		for i, other := range got {
+			if used[i] || other.Email != row.Email || other.Label != row.Label || other.Primary != row.Primary || other.EffectiveFrom != row.EffectiveFrom || other.EffectiveTo != row.EffectiveTo {
+				continue
+			}
+			used[i] = true
+			found = true
+			break
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func sameRoundTripPhones(want, got []domain.ContactPhone) bool {
+	if len(want) != len(got) {
+		return false
+	}
+	used := make([]bool, len(got))
+	for _, row := range want {
+		found := false
+		for i, other := range got {
+			if used[i] || other.PhoneE164 != row.PhoneE164 || other.Label != row.Label || other.Primary != row.Primary || other.EffectiveFrom != row.EffectiveFrom || other.EffectiveTo != row.EffectiveTo {
+				continue
+			}
+			used[i] = true
+			found = true
+			break
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func sameRoundTripAddresses(want, got []domain.ContactAddress) bool {
+	if len(want) != len(got) {
+		return false
+	}
+	used := make([]bool, len(got))
+	for _, row := range want {
+		found := false
+		for i, other := range got {
+			if used[i] || other.Label != row.Label || other.Primary != row.Primary || other.Line1 != row.Line1 || other.Line2 != row.Line2 || other.City != row.City || other.Region != row.Region || other.PostalCode != row.PostalCode || other.Country != row.Country || other.EffectiveFrom != row.EffectiveFrom || other.EffectiveTo != row.EffectiveTo {
+				continue
+			}
+			used[i] = true
+			found = true
+			break
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func sameRoundTripTags(want, got []domain.ContactTag) bool {
+	if len(want) != len(got) {
+		return false
+	}
+	used := make([]bool, len(got))
+	for _, row := range want {
+		found := false
+		for i, other := range got {
+			if used[i] || other.Tag != row.Tag {
+				continue
+			}
+			used[i] = true
+			found = true
+			break
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func roundTripAdmin(id string) domain.Principal {
+	return domain.Principal{UserID: domain.ID(id), Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+}
+
+func roundTripExport() practice.PortableContacts {
+	return practice.PortableContacts{
+		ExportID: roundTripExportID, ApplicationVersion: "dev",
+		SourceSystem: reviewSystem, DatasetID: reviewDataset,
+	}
+}
+
+func stageRoundTrip(t *testing.T, admin *client, archive []byte) string {
+	t.Helper()
+	rec := postArchive(t, admin, archive)
+	if rec.code != http.StatusSeeOther {
+		t.Fatalf("stage %d %s", rec.code, rec.loc)
+	}
+	job := strings.Trim(strings.TrimPrefix(strings.Split(rec.loc, "?")[0], dashboard.PortableReviewPath), "/")
+	if !validReviewJob(job) {
+		t.Fatalf("job %q", job)
+	}
+	return job
+}
+
+func postArchive(t *testing.T, admin *client, archive []byte) resp {
+	t.Helper()
+	body, contentType := archiveMultipart(t, admin.csrf, archive)
+	return admin.raw("POST", dashboard.PortableReviewPath, body, "Content-Type", contentType, "X-CSRF-Token", "")
+}
+
+func archiveMultipart(t *testing.T, csrf string, archive []byte) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if err := writer.WriteField("csrf", csrf); err != nil {
+		t.Fatal(err)
+	}
+	part, err := writer.CreateFormFile("archive", "contacts.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(archive); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes(), writer.FormDataContentType()
+}
