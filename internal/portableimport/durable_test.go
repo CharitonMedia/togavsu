@@ -759,55 +759,22 @@ func TestDurableRepositoryRootParentIsSynced(t *testing.T) {
 	}
 }
 
-func TestOpenRetriesCreatedParentSync(t *testing.T) {
-	existing := t.TempDir()
-	parent := filepath.Join(existing, "new-parent")
+func TestOpenRequiresExistingRepositoryParent(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "missing-parent")
 	root := filepath.Join(parent, "staging")
-	previous := persistDir
-	t.Cleanup(func() { persistDir = previous })
-	syncFailure := errors.New("existing ancestor sync failed")
-	persistDir = func(dir string) error {
-		if dir == existing {
-			return syncFailure
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("attempt %d: got %v, want missing parent", attempt, err)
 		}
-		return previous(dir)
+		if _, err := os.Stat(parent); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("attempt %d created the parent: %v", attempt, err)
+		}
 	}
-	if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, syncFailure) {
-		t.Fatalf("open returned %v, want the created parent sync to fail", err)
+	if err := os.Mkdir(parent, fsModeDir); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(parent); err != nil {
-		t.Fatalf("created parent was not visible after the failed sync: %v", err)
-	}
-	if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, syncFailure) {
-		t.Fatalf("retry acknowledged the repository while %s was not durable: %v", existing, err)
-	}
-	persistDir = previous
 	if _, err := OpenRepository(root, stagingKey(7)); err != nil {
-		t.Fatal(err)
-	}
-
-	nested := t.TempDir()
-	outer := filepath.Join(nested, "outer")
-	inner := filepath.Join(outer, "inner")
-	nestedRoot := filepath.Join(inner, "staging")
-	persistDir = func(dir string) error {
-		if dir == nested {
-			return syncFailure
-		}
-		return previous(dir)
-	}
-	if _, err := OpenRepository(nestedRoot, stagingKey(7)); !errors.Is(err, syncFailure) {
-		t.Fatalf("nested open returned %v", err)
-	}
-	if _, err := os.Stat(outer); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := OpenRepository(nestedRoot, stagingKey(7)); !errors.Is(err, syncFailure) {
-		t.Fatalf("nested retry acknowledged the repository: %v", err)
-	}
-	persistDir = previous
-	if _, err := OpenRepository(nestedRoot, stagingKey(7)); err != nil {
-		t.Fatal(err)
+		t.Fatalf("opening under a caller-provided parent: %v", err)
 	}
 }
 

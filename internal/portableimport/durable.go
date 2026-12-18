@@ -131,9 +131,9 @@ type diskStamp struct {
 	At    string `json:"at"`
 }
 
-// OpenRepository prepares dir and keeps a copy of key. key is the 32-byte
-// core field key. A missing or wrong-length key fails before the directory
-// is created.
+// OpenRepository prepares dir under an existing parent provided by the caller
+// and keeps a copy of the 32-byte core field key. The caller owns the
+// durability of that parent. An invalid key fails before creating dir.
 func OpenRepository(dir string, key []byte) (*Repository, error) {
 	if len(key) != sha256.Size {
 		return nil, ErrKeyUnavailable
@@ -1047,16 +1047,19 @@ func lockFile(path string) (func(), error) {
 // records inside it, or the repository root's parent when creating the root.
 // Entries that already exist are synced again, parent before child, so a
 // retry finishes a parent sync that failed after the directory was created.
-// Ancestors created above bound retry their own parent sync once and stop.
-// The record walk stops at bound.
+// The walk stops at bound.
 func mkdirDurable(path, bound string) error {
 	path = filepath.Clean(path)
 	bound = filepath.Clean(bound)
 	if path != bound && !withinOwned(bound, path) {
 		return fmt.Errorf("durable directory is outside its owned root")
 	}
-	if err := ensureExisting(bound); err != nil {
+	info, err := os.Stat(bound)
+	if err != nil {
 		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("durable directory root %q is not a directory", bound)
 	}
 	if path != bound {
 		rel, err := filepath.Rel(bound, path)
@@ -1079,33 +1082,6 @@ func mkdirDurable(path, bound string) error {
 		}
 	}
 	return syncOwned(path, bound)
-}
-
-// ensureExisting creates bound and any missing parent down to the first
-// directory that already exists. A directory that is already visible still
-// syncs its parent once: this call may have created that directory on an
-// earlier attempt and then failed while syncing the parent. The walk does
-// not continue above that parent.
-func ensureExisting(bound string) error {
-	bound = filepath.Clean(bound)
-	parent := filepath.Dir(bound)
-	if parent == bound {
-		if _, err := os.Stat(bound); err != nil {
-			return err
-		}
-		return nil
-	}
-	if _, err := os.Stat(bound); errors.Is(err, os.ErrNotExist) {
-		if err := ensureExisting(parent); err != nil {
-			return err
-		}
-		if err := os.Mkdir(bound, fsModeDir); err != nil && !errors.Is(err, os.ErrExist) {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	return persistDir(parent)
 }
 
 // syncOwned syncs bound and every directory from bound down through path.
