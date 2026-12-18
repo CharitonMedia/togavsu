@@ -647,21 +647,6 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 	}
 }
 
-func decodeContact(line []byte) (*decoded, error) {
-	var row struct {
-		ID          string `json:"id"`
-		DisplayName string `json:"display_name"`
-		Kind        string `json:"kind"`
-	}
-	if field, err := decodeStrict(line, &row); err != nil {
-		return heldDecode("contacts", line, field, err)
-	}
-	if !validID(row.ID) || strings.TrimSpace(row.DisplayName) == "" || !validText(row.DisplayName, false) || (row.Kind != "person" && row.Kind != "organization") {
-		return heldRow("contacts", row.ID, "malformed_record", "contact fields are invalid"), nil
-	}
-	return accepted("contacts", row.ID, contactBody{ID: row.ID, DisplayName: row.DisplayName, Kind: row.Kind}, nil, false)
-}
-
 func decodeMatter(line []byte) (*decoded, error) {
 	var row struct {
 		ID     string `json:"id"`
@@ -1137,12 +1122,6 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		body.holdMessage = "file version size does not match the archive member"
 	}
 	return body, nil
-}
-
-type contactBody struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"display_name"`
-	Kind        string `json:"kind"`
 }
 
 type matterBody struct {

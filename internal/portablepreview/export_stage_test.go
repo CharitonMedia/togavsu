@@ -1,12 +1,8 @@
 // Package portablepreview composes the contacts ZIP writer with the bounded
-// stage preview. The tests stay outside both packages so this lane does not
-// change either contract.
+// stage preview.
 //
-// WriteContacts publishes full_name and the rest of the contacts projection.
-// Store.Stage accepts a contact as ready only when the object is id,
-// display_name, and kind. These archives are therefore held, not imported.
-// A passing run reproduces that mismatch. It is not clean-install acceptance
-// and it is not commit acceptance.
+// A passing run shows that a genuine contacts archive reaches a ready preview.
+// Commit stays closed, and this package does not accept a clean install.
 package portablepreview
 
 import (
@@ -42,17 +38,17 @@ const (
 	probeName    = "Reed Osprey"
 )
 
-func TestContactsExportPreviewShapeBlocksReadyStaging(t *testing.T) {
+func TestContactsExportPreviewRoundTrip(t *testing.T) {
 	archive := writeArchive(t, contactsRequest())
 	assertWriterArchive(t, archive)
 
 	store := portableimport.NewStore()
 	first := mustStage(t, store, archive)
-	assertBlockedPreview(t, first)
+	assertReadyPreview(t, first, "inserted")
 	assertPreviewHidesFixture(t, first)
 
 	again := mustStage(t, store, archive)
-	assertBlockedPreview(t, again)
+	assertReadyPreview(t, again, "unchanged")
 	if again.ContentDigest != first.ContentDigest || len(again.ContentDigest) != 64 {
 		t.Fatalf("retry digest %q then %q", first.ContentDigest, again.ContentDigest)
 	}
@@ -81,7 +77,7 @@ func TestContactsExportPreviewShapeBlocksReadyStaging(t *testing.T) {
 	}
 
 	kept := mustStage(t, store, archive)
-	assertBlockedPreview(t, kept)
+	assertReadyPreview(t, kept, "unchanged")
 	if kept.ContentDigest != first.ContentDigest {
 		t.Fatal("corrupted archive replaced the current job")
 	}
@@ -244,7 +240,7 @@ func assertWriterArchive(t *testing.T, archive []byte) {
 	}
 }
 
-func assertBlockedPreview(t *testing.T, preview portableimport.Preview) {
+func assertReadyPreview(t *testing.T, preview portableimport.Preview, disposition string) {
 	t.Helper()
 	if preview.DomainWrites != 0 || preview.CommitAllowed {
 		t.Fatalf("domain writes %d commit %v", preview.DomainWrites, preview.CommitAllowed)
@@ -255,8 +251,8 @@ func assertBlockedPreview(t *testing.T, preview portableimport.Preview) {
 	if preview.ExportID != exportID || preview.ClaimedSourceSystem != sourceSystem || preview.ClaimedSourceDatasetID != datasetID {
 		t.Fatalf("identity export %s system %s dataset %s", preview.ExportID, preview.ClaimedSourceSystem, preview.ClaimedSourceDatasetID)
 	}
-	if preview.Completeness != "partial" || preview.DeclarationCheck != "passed" || preview.RecordShapeCheck != "findings" || preview.SchemaKeywords != "not_applied" || !preview.ReviewBlocked {
-		t.Fatalf("flags completeness %s declaration %s shape %s keywords %s blocked %v", preview.Completeness, preview.DeclarationCheck, preview.RecordShapeCheck, preview.SchemaKeywords, preview.ReviewBlocked)
+	if preview.Completeness != "partial" || preview.DeclarationCheck != "passed" || preview.RecordShapeCheck != "passed" || preview.SchemaKeywords != "not_applied" || preview.ReviewBlocked || len(preview.Findings) != 0 {
+		t.Fatalf("flags completeness %s declaration %s shape %s keywords %s blocked %v findings %#v", preview.Completeness, preview.DeclarationCheck, preview.RecordShapeCheck, preview.SchemaKeywords, preview.ReviewBlocked, preview.Findings)
 	}
 	if preview.IgnoredTabularViews != 1 || preview.ExcludedModuleMembers != 0 {
 		t.Fatalf("views %d modules %d", preview.IgnoredTabularViews, preview.ExcludedModuleMembers)
@@ -265,26 +261,19 @@ func assertBlockedPreview(t *testing.T, preview portableimport.Preview) {
 		t.Fatalf("coverage %+v", preview.Coverage)
 	}
 	coverage := preview.Coverage[0]
-	if coverage.Entity != "contacts" || coverage.Declared != 2 || coverage.Ready != 0 || coverage.Held != 2 || coverage.Status != "held" {
+	if coverage.Entity != "contacts" || coverage.Declared != 2 || coverage.Ready != 2 || coverage.Held != 0 || coverage.Status != "ready" {
 		t.Fatalf("coverage %+v", coverage)
 	}
-	if len(preview.Records) != 2 || len(preview.Findings) != 2 {
-		t.Fatalf("records %d findings %d", len(preview.Records), len(preview.Findings))
+	if len(preview.Records) != 2 {
+		t.Fatalf("records %d", len(preview.Records))
 	}
 	for i, id := range []string{personID, orgID} {
 		record := preview.Records[i]
-		if record.Disposition == "inserted" || record.Disposition == "unchanged" {
-			t.Fatal("archive staged a ready contact; replace this reproducer with acceptance assertions instead of treating that as clean-install or commit acceptance")
-		}
-		if record.Identity.Entity != "contacts" || record.Identity.SourceID != id || record.Disposition != "held" || record.Posting != "not_applicable" || record.PostingReason != "" || record.Reconciliation != "" {
+		if record.Identity.Entity != "contacts" || record.Identity.SourceID != id || record.Disposition != disposition || record.Posting != "not_applicable" || record.PostingReason != "" || record.Reconciliation != "" {
 			t.Fatalf("record %+v", record)
 		}
 		if len(record.ExportIDs) != 1 || record.ExportIDs[0] != exportID {
 			t.Fatalf("export ids %+v", record.ExportIDs)
-		}
-		finding := preview.Findings[i]
-		if finding.Code != "unsupported_field" || finding.Entity != "contacts" || finding.SourceID != id || finding.Message != "record has a field that is not staged" {
-			t.Fatalf("finding %+v", finding)
 		}
 	}
 }
