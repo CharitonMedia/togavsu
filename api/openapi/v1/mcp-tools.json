@@ -2008,8 +2008,10 @@
           "encoding": "per_media_type",
           "media_types": {
             "application/json": "json",
-            "text/csv": "text"
-          }
+            "text/csv": "text",
+            "application/zip": "base64"
+          },
+          "max_bytes": 16777216
         },
         "arguments": [
           "path",

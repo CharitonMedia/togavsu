@@ -40,6 +40,11 @@ func customQuery(r *http.Request) map[string]string {
 func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	q := r.URL.Query()
 	exportCSV := q.Get("format") == "csv"
+	exportZIP := q.Get("format") == "zip"
+	if exportZIP && !canDownloadContactsArchive(p) {
+		writeErr(w, domain.Forbidden("contact archive export requires an administrator"))
+		return
+	}
 	custom := customQuery(r)
 	kind := q.Get("kind")
 	tag := q.Get("tag")
@@ -69,9 +74,9 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 		return
 	}
 	var out []map[string]any
-	var csvContacts []domain.Contact
+	var exportContacts []domain.Contact
 	var keepArchived func(bool) bool
-	if exportCSV && q.Has("archived") {
+	if (exportCSV || exportZIP) && q.Has("archived") {
 		keepArchived, err = archivedFilter(r)
 		if err != nil {
 			writeErr(w, err)
@@ -126,8 +131,8 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 				continue
 			}
 		}
-		if exportCSV {
-			csvContacts = append(csvContacts, row)
+		if exportCSV || exportZIP {
+			exportContacts = append(exportContacts, row)
 			continue
 		}
 		doc, err := h.contactDocument(r.Context(), p, row)
@@ -137,11 +142,14 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 		}
 		out = append(out, doc)
 	}
-	if exportCSV {
-		h.contactsCSV(w, r, p, csvContacts, rows)
-		return
+	switch {
+	case exportCSV:
+		h.contactsCSV(w, r, p, exportContacts, rows)
+	case exportZIP:
+		h.contactsArchive(w, r, p, exportContacts)
+	default:
+		writeJSON(w, http.StatusOK, listEnvelope(out, len(out), ""))
 	}
-	writeJSON(w, http.StatusOK, listEnvelope(out, len(out), ""))
 }
 
 func (h *Handler) contactJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

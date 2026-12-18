@@ -239,6 +239,10 @@ func (a *App) caller(r *http.Request) (identity.Caller, error) {
 }
 
 func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
+	return a.authenticateRequest(r, false)
+}
+
+func (a *App) authenticateRequest(r *http.Request, recheck bool) (identity.Caller, error) {
 	in := identity.Presented{Write: !safeMethod(r.Method), Passive: passiveRead(r)}
 	if strings.HasPrefix(r.URL.Path, "/m/") {
 		in.FrameModule, _, _ = strings.Cut(strings.TrimPrefix(r.URL.Path, "/m/"), "/")
@@ -300,7 +304,11 @@ func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
 			Scopes:    scopes,
 		}, nil
 	}
-	c, err := a.Identity.Authenticate(r.Context(), in)
+	auth := a.Identity.Authenticate
+	if recheck {
+		auth = a.Identity.Recheck
+	}
+	c, err := auth(r.Context(), in)
 	if err != nil {
 		return identity.Caller{}, shared(err)
 	}

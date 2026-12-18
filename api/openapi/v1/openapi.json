@@ -6958,10 +6958,11 @@
               "type": "string",
               "enum": [
                 "json",
-                "csv"
+                "csv",
+                "zip"
               ]
             },
-            "description": "json is the default. csv returns text/csv."
+            "description": "json is the default. csv returns text/csv. zip returns a partial Contacts archive and requires an administrator."
           }
         ],
         "responses": {
@@ -6997,6 +6998,12 @@
               "text/csv": {
                 "schema": {
                   "type": "string"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -7076,8 +7083,10 @@
               "encoding": "per_media_type",
               "media_types": {
                 "application/json": "json",
-                "text/csv": "text"
-              }
+                "text/csv": "text",
+                "application/zip": "base64"
+              },
+              "max_bytes": 16777216
             },
             "arguments": [
               "path",
