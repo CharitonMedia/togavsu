@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -250,6 +251,29 @@ func TestPreviewOmitsUnmappedNameAndRefusesInventedMetadata(t *testing.T) {
 	}
 	assertManifestSource(t, built, "", "")
 	assertArchiveHides(t, built, `"source_system"`)
+}
+
+func TestBuildPreviewRejectsCanonicalIDByteLimit(t *testing.T) {
+	const canonicalLen = 1 << 10
+	sourceLen := canonicalLen - len(areaContacts) - len(":")
+	count := (16 << 20) / canonicalLen
+	rows := make([]Contact, count+1)
+	given := "A"
+	for i := range rows {
+		rows[i] = Contact{SourceID: fixedWidthID(i, sourceLen), GivenName: &given, Row: i + 1}
+	}
+	archive, report, err := BuildPreview(context.Background(), Result{Completeness: completenessPartial, Contacts: rows}, previewMeta())
+	if err == nil || archive != nil || len(report.Records) != 0 {
+		t.Fatalf("oversized preview returned %d bytes and %d records", len(archive), len(report.Records))
+	}
+	if !strings.Contains(err.Error(), "record stream exceeds ID limits") {
+		t.Fatal(err)
+	}
+}
+
+func fixedWidthID(n, length int) string {
+	suffix := strconv.Itoa(n)
+	return strings.Repeat("a", length-len(suffix)) + suffix
 }
 
 func TestBuildPreviewDropsDuplicateCanonicalIDs(t *testing.T) {

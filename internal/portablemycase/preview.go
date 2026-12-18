@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/portabledata"
 )
 
 const (
@@ -106,7 +108,9 @@ func PreviewBackup(ctx context.Context, input io.ReaderAt, size int64, meta Prev
 }
 
 // BuildPreview writes the canonical contacts archive for an already-read MyCase
-// result. The archive is partial. It is not a domain write.
+// result. The archive is partial. It is returned only after the canonical
+// schema check accepts it, including the stream's aggregate ID limits. It is
+// not a domain write.
 func BuildPreview(ctx context.Context, result Result, meta PreviewMeta) ([]byte, Report, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, Report{}, err
@@ -134,6 +138,9 @@ func BuildPreview(ctx context.Context, result Result, meta PreviewMeta) ([]byte,
 	}
 	archive, err := writePreviewArchive(meta, body.Bytes(), previewWarnings(report))
 	if err != nil {
+		return nil, Report{}, err
+	}
+	if _, err := portabledata.VerifyCoreSchemas(ctx, bytes.NewReader(archive), int64(len(archive))); err != nil {
 		return nil, Report{}, err
 	}
 	return archive, report, nil
