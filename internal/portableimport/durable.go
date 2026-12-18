@@ -91,7 +91,9 @@ type CleanupResult struct {
 // Repository stores one verified archive snapshot and its published preview
 // per scope. Bytes on disk are AES-256-GCM under the core field key, bound to
 // the scope. Manifest source fields stay inside that ciphertext as unverified
-// claims. There is no approval route, signature, or domain write.
+// claims. A later association file in that scope binds the snapshot digest to
+// independent evidence; writing it does not authorize the caller or allow
+// commit. There is no approval route, signature, or domain write.
 // Scope locks live outside the scope directory, so cleanup can remove a
 // scope without unlinking a lock a waiter still holds. Owner and job are
 // rejected when they contain a NUL, before any path or key binding is computed.
@@ -304,7 +306,7 @@ func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
 	if err := writeStamp(dir, fileCancelled, stateCancelled, r.clock()); err != nil {
 		return err
 	}
-	for _, name := range []string{filePublished, filePending, fileMeta} {
+	for _, name := range []string{filePublished, filePending, fileMeta, fileBinding, fileBindingPending} {
 		if err := removeIfExists(filepath.Join(dir, name)); err != nil {
 			return err
 		}
@@ -640,6 +642,22 @@ func closedPreview(preview Preview) bool {
 }
 
 func seal(key []byte, scope Scope, plain []byte) ([]byte, error) {
+	return sealWith(key, scopeAAD(scope), plain)
+}
+
+func decodeSealed(key []byte, scope Scope, blob []byte) (durableBody, error) {
+	plain, err := openWith(key, scopeAAD(scope), blob)
+	if err != nil {
+		return durableBody{}, err
+	}
+	var body durableBody
+	if json.Unmarshal(plain, &body) != nil {
+		return durableBody{}, ErrCorrupt
+	}
+	return body, nil
+}
+
+func sealWith(key, aad, plain []byte) ([]byte, error) {
 	if len(key) != sha256.Size {
 		return nil, ErrKeyUnavailable
 	}
@@ -655,53 +673,49 @@ func seal(key []byte, scope Scope, plain []byte) ([]byte, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	sealed := aead.Seal(nil, nonce, plain, scopeAAD(scope))
+	sealed := aead.Seal(nil, nonce, plain, aad)
 	var out []byte
 	out = append(out, stagingMagic...)
 	out = append(out, keyCheck(key)...)
-	out = append(out, scopeCheck(key, scope)...)
+	out = append(out, scopeCheck(key, aad)...)
 	out = append(out, nonce...)
 	out = append(out, sealed...)
 	return out, nil
 }
 
-func decodeSealed(key []byte, scope Scope, blob []byte) (durableBody, error) {
+func openWith(key, aad, blob []byte) ([]byte, error) {
 	if len(key) != sha256.Size {
-		return durableBody{}, ErrKeyUnavailable
+		return nil, ErrKeyUnavailable
 	}
 	header := len(stagingMagic)
 	scopeAt := header + sha256.Size
 	nonceAt := scopeAt + sha256.Size
 	if len(blob) < nonceAt || string(blob[:header]) != stagingMagic {
-		return durableBody{}, ErrCorrupt
+		return nil, ErrCorrupt
 	}
 	if !hmac.Equal(blob[header:scopeAt], keyCheck(key)) {
-		return durableBody{}, ErrKeyUnavailable
+		return nil, ErrKeyUnavailable
 	}
-	if !hmac.Equal(blob[scopeAt:nonceAt], scopeCheck(key, scope)) {
-		return durableBody{}, ErrScope
+	if !hmac.Equal(blob[scopeAt:nonceAt], scopeCheck(key, aad)) {
+		return nil, ErrScope
 	}
 	block, err := aes.NewCipher(deriveKey(key))
 	if err != nil {
-		return durableBody{}, ErrKeyUnavailable
+		return nil, ErrKeyUnavailable
 	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
-		return durableBody{}, ErrKeyUnavailable
+		return nil, ErrKeyUnavailable
 	}
 	rest := blob[nonceAt:]
 	if len(rest) < aead.NonceSize()+aead.Overhead() {
-		return durableBody{}, ErrCorrupt
+		return nil, ErrCorrupt
 	}
-	plain, err := aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], scopeAAD(scope))
+	plain, err := aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], aad)
 	if err != nil {
-		return durableBody{}, ErrCorrupt
+		return nil, ErrCorrupt
 	}
-	var body durableBody
-	if json.Unmarshal(plain, &body) != nil {
-		return durableBody{}, ErrCorrupt
-	}
-	return body, nil
+	return plain, nil
 }
 
 func deriveKey(key []byte) []byte {
@@ -716,10 +730,10 @@ func keyCheck(key []byte) []byte {
 	return mac.Sum(nil)
 }
 
-func scopeCheck(key []byte, scope Scope) []byte {
+func scopeCheck(key, aad []byte) []byte {
 	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte("togavsu/portable-import/staging/scope"))
-	_, _ = mac.Write(scopeAAD(scope))
+	_, _ = mac.Write(aad)
 	return mac.Sum(nil)
 }
 

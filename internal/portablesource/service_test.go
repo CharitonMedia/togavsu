@@ -1,0 +1,629 @@
+package portablesource
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/settings"
+)
+
+const (
+	firmName    = "Synthetic Firm"
+	otherFirm   = "Other Firm"
+	profileID   = "profile-1"
+	namespaceOK = "synthetic.namespace"
+	namespaceNo = "other.namespace"
+	evidenceRef = "evidence-1"
+	revCurrent  = "rev-2"
+	revOld      = "rev-1"
+	revNext     = "rev-3"
+	jobOne      = "job-1"
+	jobTwo      = "job-2"
+	rawEvidence = "raw-evidence-secret-9f3c2a7b"
+	claimedSys  = "claimed-system"
+	claimedSet  = "claimed-dataset"
+	verifiedSys = "verified-system-9f3c2a7b"
+	verifiedSet = "verified-dataset-9f3c2a7b"
+)
+
+func TestConfirmBindsDigestFromEvidence(t *testing.T) {
+	ctx := context.Background()
+	repo, _, dir := newRepo(t)
+	rec := newAudit(t)
+	svc, _ := newService(t, repo, firmName, rec.svc)
+	admin := testAdmin(t)
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revCurrent)); err != nil {
+		t.Fatal(err)
+	}
+	raw := syntheticArchive(t, "export-1", claimedSys, claimedSet)
+	stageJob(t, repo, firmName, jobOne, raw)
+	got, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	wantDigest := fmt.Sprintf("%x", sum)
+	if got.ArchiveDigest != wantDigest || got.SourceSystem != verifiedSys || got.DatasetID != verifiedSet || got.AdministratorID != string(admin.UserID) {
+		t.Fatalf("binding %+v", got)
+	}
+	if got.FirmID != firmName || got.ProfileID != profileID || got.Namespace != namespaceOK || got.EvidenceReference != evidenceRef || got.EvidenceRevision != revCurrent {
+		t.Fatalf("binding %+v", got)
+	}
+	if got.SourceBinding != sourceBindingAssociated || got.Authorization != authorizationNotEvaluated || got.CommitAllowed || got.DomainWrites != 0 {
+		t.Fatalf("closed flags %+v", got)
+	}
+	preview, err := repo.Resume(ctx, portableimport.Scope{Owner: firmName, Job: jobOne})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.SourceBinding != "unverified" || preview.CommitAllowed || preview.ClaimedSourceSystem != claimedSys || preview.ClaimedSourceDatasetID != claimedSet {
+		t.Fatalf("preview stayed a claim: %+v", preview)
+	}
+	rows, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Field != auditField || strings.Contains(rows[0].NewValue, rawEvidence) || strings.Contains(rows[0].NewValue, claimedSys) || !strings.Contains(rows[0].NewValue, verifiedSys) || !strings.Contains(rows[0].NewValue, wantDigest) {
+		t.Fatalf("audit %+v", rows)
+	}
+	if plaintext(t, dir, rawEvidence) || plaintext(t, dir, verifiedSys) || plaintext(t, dir, claimedSys) {
+		t.Fatal("sealed directory contained evidence or source text")
+	}
+	other := syntheticArchive(t, "export-2", claimedSys, claimedSet)
+	stageJob(t, repo, firmName, jobTwo, other)
+	token := admin
+	token.Source = domain.SourceAPIToken
+	second, err := svc.Confirm(ctx, token, confirm(jobTwo, revCurrent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ArchiveDigest == got.ArchiveDigest || second.JobID != jobTwo || second.CommitAllowed {
+		t.Fatalf("second upload %+v", second)
+	}
+}
+
+func TestEvidenceNamespaceMismatchDoesNotReadTheArchive(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _ := newRepo(t)
+	counter := &digestCounter{Store: repo}
+	svc, _ := newService(t, counter, firmName, newAudit(t).svc)
+	admin := testAdmin(t)
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+		t.Fatal(err)
+	}
+	mismatched := evidence(revCurrent)
+	mismatched.Namespace = namespaceNo
+	if err := svc.RegisterEvidence(ctx, admin, mismatched); err != nil {
+		t.Fatal(err)
+	}
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	_, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
+	if !errors.Is(err, ErrMismatch) || counter.n != 0 {
+		t.Fatalf("err %v digest reads %d", err, counter.n)
+	}
+	if _, ok, readErr := repo.Association(ctx, portableimport.Scope{Owner: firmName, Job: jobOne}); readErr != nil || ok {
+		t.Fatalf("association stored on mismatch ok %v err %v", ok, readErr)
+	}
+	if strings.Contains(err.Error(), namespaceNo) || strings.Contains(err.Error(), rawEvidence) {
+		t.Fatal(err)
+	}
+}
+
+func TestCrossScopeAndNonAdminRevealNothing(t *testing.T) {
+	ctx := context.Background()
+	admin := testAdmin(t)
+	store := &touchStore{}
+	gate := &allowFirm{firm: firmName}
+	svc, err := New(store, gate, newAudit(t).svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staff := admin
+	staff.Roles = []domain.Role{domain.RoleStaff}
+	module := admin
+	module.Source = domain.SourceModule
+	module.ModuleID = "synthetic-module"
+	password := admin
+	password.MustChangePassword = true
+	for _, principal := range []domain.Principal{staff, module, password, {}} {
+		_, err := svc.Confirm(ctx, principal, confirm(jobOne, revCurrent))
+		if !errors.Is(err, ErrUnavailable) || store.n != 0 || gate.n != 0 {
+			t.Fatalf("principal %+v err %v store %d gate %d", principal.Roles, err, store.n, gate.n)
+		}
+	}
+	_, err = svc.Confirm(ctx, admin, Confirmation{FirmID: otherFirm, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent})
+	if !errors.Is(err, ErrUnavailable) || store.n != 0 || gate.n != 1 {
+		t.Fatalf("cross firm err %v store %d gate %d", err, store.n, gate.n)
+	}
+	if strings.Contains(err.Error(), otherFirm) || strings.Contains(err.Error(), rawEvidence) || strings.Contains(err.Error(), verifiedSet) {
+		t.Fatal(err)
+	}
+
+	repo, _, _ := newRepo(t)
+	live, _ := newService(t, repo, firmName, newAudit(t).svc)
+	if err := live.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.RegisterEvidence(ctx, admin, evidence(revCurrent)); err != nil {
+		t.Fatal(err)
+	}
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	_, missing := live.Confirm(ctx, admin, confirm("missing-job", revCurrent))
+	_, foreign := live.Confirm(ctx, admin, Confirmation{FirmID: otherFirm, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent})
+	if !errors.Is(missing, ErrUnavailable) || !errors.Is(foreign, ErrUnavailable) || missing.Error() != foreign.Error() {
+		t.Fatalf("missing %v foreign %v", missing, foreign)
+	}
+	if strings.Contains(missing.Error(), claimedSys) || strings.Contains(foreign.Error(), verifiedSys) {
+		t.Fatal("denial included source text")
+	}
+}
+
+func TestReplayAndReopenKeepTheAssociation(t *testing.T) {
+	ctx := context.Background()
+	repo, key, dir := newRepo(t)
+	rec := newAudit(t)
+	svc, _ := newService(t, repo, firmName, rec.svc)
+	admin := testAdmin(t)
+	prepare(t, svc, admin)
+	raw := syntheticArchive(t, "export-1", claimedSys, claimedSet)
+	stageJob(t, repo, firmName, jobOne, raw)
+	first, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second != first {
+		t.Fatalf("replay %+v want %+v", second, first)
+	}
+	rows, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows %d err %v", len(rows), err)
+	}
+	reopened, err := portableimport.OpenRepository(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := newService(t, reopened, firmName, newAudit(t).svc)
+	recalled, err := again.Recall(ctx, admin, firmName, jobOne)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recalled != first || recalled.CommitAllowed || recalled.DomainWrites != 0 {
+		t.Fatalf("reopen %+v", recalled)
+	}
+}
+
+func TestSupersededEvidenceAndConflictDoNotRelink(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _ := newRepo(t)
+	svc, _ := newService(t, repo, firmName, newAudit(t).svc)
+	admin := testAdmin(t)
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revOld)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revCurrent)); err != nil {
+		t.Fatal(err)
+	}
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revOld)); !errors.Is(err, ErrSuperseded) {
+		t.Fatal(err)
+	}
+	if _, ok, err := repo.Association(ctx, portableimport.Scope{Owner: firmName, Job: jobOne}); err != nil || ok {
+		t.Fatalf("superseded wrote ok %v err %v", ok, err)
+	}
+	got, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := testAdmin(t)
+	otherID, err := domain.ComposeV7(1_767_225_600_000, 9, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.UserID = otherID
+	if _, err := svc.Confirm(ctx, other, confirm(jobOne, revCurrent)); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	next := evidence(revNext)
+	if err := svc.RegisterEvidence(ctx, admin, next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revNext)); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	recalled, err := svc.Recall(ctx, admin, firmName, jobOne)
+	if err != nil || recalled != got || recalled.EvidenceRevision != revCurrent {
+		t.Fatalf("relinked %+v err %v", recalled, err)
+	}
+}
+
+func TestAuditFailureLeavesNoAssociation(t *testing.T) {
+	ctx := context.Background()
+	repo, _, dir := newRepo(t)
+	svc, _ := newService(t, repo, firmName, failRecorder{})
+	admin := testAdmin(t)
+	prepare(t, svc, admin)
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	_, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
+	if err == nil || !strings.Contains(err.Error(), "audit failed") {
+		t.Fatal(err)
+	}
+	if _, ok, readErr := repo.Association(ctx, portableimport.Scope{Owner: firmName, Job: jobOne}); readErr != nil || ok {
+		t.Fatalf("stored ok %v err %v", ok, readErr)
+	}
+	if _, err := svc.Recall(ctx, admin, firmName, jobOne); !errors.Is(err, ErrUnavailable) {
+		t.Fatal(err)
+	}
+	if namedFile(t, dir, fileBindingName) || namedFile(t, dir, filePendingName) {
+		t.Fatal("audit failure left a binding file")
+	}
+}
+
+func TestPersistFailureLeavesNoAssociation(t *testing.T) {
+	ctx := context.Background()
+	repo, _, dir := newRepo(t)
+	rec := newAudit(t)
+	admin := testAdmin(t)
+	stageOnly := &failStage{Store: repo}
+	svc, _ := newService(t, stageOnly, firmName, rec.svc)
+	prepare(t, svc, admin)
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	_, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
+	if err == nil || !strings.Contains(err.Error(), "not stored") {
+		t.Fatal(err)
+	}
+	rows, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("audit rows %d err %v", len(rows), err)
+	}
+
+	rec = newAudit(t)
+	publish := &failPublish{Store: repo}
+	svc, _ = newService(t, publish, firmName, rec.svc)
+	_, err = svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
+	if err == nil || !strings.Contains(err.Error(), "not stored") {
+		t.Fatal(err)
+	}
+	if _, ok, readErr := repo.Association(ctx, portableimport.Scope{Owner: firmName, Job: jobOne}); readErr != nil || ok {
+		t.Fatalf("published ok %v err %v", ok, readErr)
+	}
+	if namedFile(t, dir, fileBindingName) || namedFile(t, dir, filePendingName) {
+		t.Fatal("publish failure left a binding file")
+	}
+}
+
+func TestInstallGateMatchesFirmBeforeUserLookup(t *testing.T) {
+	ctx := context.Background()
+	admin := testAdmin(t)
+	mem := settings.NewMemory()
+	if err := mem.Put(ctx, "firm.name", firmName, time.Unix(1_700_000_000, 0).UTC(), admin.UserID); err != nil {
+		t.Fatal(err)
+	}
+	rec := newAudit(t)
+	reg, err := settings.New(mem, rec.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spy := &userSpy{user: domain.User{Meta: domain.Meta{ID: admin.UserID}, Roles: roles, Active: true}}
+	gate, err := NewInstallGate(reg, spy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewInstallGate(nil, spy); err == nil {
+		t.Fatal("missing firm name source was accepted")
+	}
+	if err := gate.Allows(ctx, admin, otherFirm); !errors.Is(err, ErrUnavailable) || spy.calls != 0 {
+		t.Fatalf("err %v calls %d", err, spy.calls)
+	}
+	if err := gate.Allows(ctx, admin, firmName); err != nil || spy.calls != 1 {
+		t.Fatalf("err %v calls %d", err, spy.calls)
+	}
+	spy.user.Active = false
+	if err := gate.Allows(ctx, admin, firmName); !errors.Is(err, ErrUnavailable) {
+		t.Fatal(err)
+	}
+}
+
+func TestConfirmationCarriesNoProvenanceInputs(t *testing.T) {
+	if _, err := New(nil, nil, nil); err == nil {
+		t.Fatal("missing audit and firm access were accepted")
+	}
+	fields := map[string]bool{}
+	typ := reflect.TypeOf(Confirmation{})
+	for i := 0; i < typ.NumField(); i++ {
+		fields[typ.Field(i).Name] = true
+	}
+	for _, name := range []string{"FirmID", "ProfileID", "JobID", "EvidenceReference", "EvidenceRevision"} {
+		if !fields[name] {
+			t.Fatalf("missing %s", name)
+		}
+		delete(fields, name)
+	}
+	if len(fields) != 0 {
+		t.Fatalf("confirmation accepts %v", fields)
+	}
+}
+
+func prepare(t *testing.T, svc *Service, admin domain.Principal) {
+	t.Helper()
+	ctx := context.Background()
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revCurrent)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func evidence(revision string) portableimport.Evidence {
+	return portableimport.Evidence{
+		FirmID: firmName, Reference: evidenceRef, Revision: revision, Namespace: namespaceOK,
+		SourceSystem: verifiedSys, DatasetID: verifiedSet, Payload: []byte(rawEvidence),
+	}
+}
+
+func confirm(job, revision string) Confirmation {
+	return Confirmation{FirmID: firmName, ProfileID: profileID, JobID: job, EvidenceReference: evidenceRef, EvidenceRevision: revision}
+}
+
+func newRepo(t *testing.T) (*portableimport.Repository, []byte, string) {
+	t.Helper()
+	key := bytes.Repeat([]byte{7}, 32)
+	dir := t.TempDir()
+	repo, err := portableimport.OpenRepository(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo, key, dir
+}
+
+func newService(t *testing.T, store Store, firm string, rec Recorder) (*Service, *allowFirm) {
+	t.Helper()
+	gate := &allowFirm{firm: firm}
+	svc, err := New(store, gate, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, gate
+}
+
+type recordedAudit struct {
+	mem *audit.Memory
+	svc *audit.Service
+}
+
+func newAudit(t *testing.T) recordedAudit {
+	t.Helper()
+	mem := audit.NewMemory()
+	svc, err := audit.New(mem, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recordedAudit{mem: mem, svc: svc}
+}
+
+func testAdmin(t *testing.T) domain.Principal {
+	t.Helper()
+	id, err := domain.ComposeV7(1_767_225_600_000, 4, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+}
+
+func stageJob(t *testing.T, repo *portableimport.Repository, firm, job string, raw []byte) {
+	t.Helper()
+	if _, err := repo.Stage(context.Background(), portableimport.Scope{Owner: firm, Job: job}, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type allowFirm struct {
+	firm string
+	n    int
+}
+
+func (g *allowFirm) Allows(_ context.Context, _ domain.Principal, firmID string) error {
+	g.n++
+	if firmID != g.firm {
+		return ErrUnavailable
+	}
+	return nil
+}
+
+type touchStore struct{ n int }
+
+func (s *touchStore) bump() error {
+	s.n++
+	return errors.New("protected record was read")
+}
+
+func (s *touchStore) PublishedDigest(context.Context, portableimport.Scope) (string, error) {
+	return "", s.bump()
+}
+func (s *touchStore) Profile(context.Context, string, string) (portableimport.Profile, bool, error) {
+	return portableimport.Profile{}, false, s.bump()
+}
+func (s *touchStore) SaveProfile(context.Context, portableimport.Profile) error { return s.bump() }
+func (s *touchStore) Evidence(context.Context, string, string, string) (portableimport.Evidence, bool, error) {
+	return portableimport.Evidence{}, false, s.bump()
+}
+func (s *touchStore) CurrentEvidenceRevision(context.Context, string, string) (string, bool, error) {
+	return "", false, s.bump()
+}
+func (s *touchStore) SaveEvidence(context.Context, portableimport.Evidence) error { return s.bump() }
+func (s *touchStore) Association(context.Context, portableimport.Scope) (portableimport.Association, bool, error) {
+	return portableimport.Association{}, false, s.bump()
+}
+func (s *touchStore) StageAssociation(context.Context, portableimport.Scope, portableimport.Association) error {
+	return s.bump()
+}
+func (s *touchStore) PublishAssociation(context.Context, portableimport.Scope, portableimport.Association) error {
+	return s.bump()
+}
+func (s *touchStore) DropStagedAssociation(context.Context, portableimport.Scope, portableimport.Association) error {
+	return s.bump()
+}
+
+type digestCounter struct {
+	Store
+	n int
+}
+
+func (d *digestCounter) PublishedDigest(ctx context.Context, scope portableimport.Scope) (string, error) {
+	d.n++
+	return d.Store.PublishedDigest(ctx, scope)
+}
+
+type failStage struct{ Store }
+
+func (f failStage) StageAssociation(context.Context, portableimport.Scope, portableimport.Association) error {
+	return errors.New("disk full")
+}
+
+type failPublish struct{ Store }
+
+func (f failPublish) PublishAssociation(context.Context, portableimport.Scope, portableimport.Association) error {
+	return errors.New("disk full")
+}
+
+type failRecorder struct{}
+
+func (failRecorder) Record(context.Context, domain.Principal, audit.Change) (domain.AuditEntry, error) {
+	return domain.AuditEntry{}, errors.New("audit store closed")
+}
+
+type userSpy struct {
+	user  domain.User
+	calls int
+}
+
+func (u *userSpy) Get(_ context.Context, id domain.ID) (domain.User, error) {
+	u.calls++
+	if id != u.user.ID {
+		return domain.User{}, domain.NotFound("user")
+	}
+	return u.user, nil
+}
+
+const (
+	fileBindingName = "binding"
+	filePendingName = "binding.pending"
+)
+
+func plaintext(t *testing.T, root, secret string) bool {
+	t.Helper()
+	if root == "" {
+		t.Fatal("missing repository directory")
+	}
+	found := false
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(raw, []byte(secret)) {
+			found = true
+		}
+		return nil
+	})
+	return found
+}
+
+func namedFile(t *testing.T, root, name string) bool {
+	t.Helper()
+	found := false
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && entry.Name() == name {
+			found = true
+		}
+		return nil
+	})
+	return found
+}
+
+func syntheticArchive(t *testing.T, exportID, system, dataset string) []byte {
+	t.Helper()
+	const schema = `{
+  "type": "object",
+  "required": ["id", "kind", "full_name", "archived"],
+  "properties": {
+    "id": {"type": "string"},
+    "kind": {"type": "string"},
+    "full_name": {"type": "string"},
+    "archived": {"type": "boolean"}
+  }
+}`
+	record := "{\"id\":\"c1\",\"kind\":\"person\",\"full_name\":\"Synthetic\",\"archived\":false}\n"
+	manifest, err := json.Marshal(map[string]any{
+		"format": "togavsu-portable-data", "format_version": 1, "export_id": exportID,
+		"application_version": "dev", "created_at": "2026-12-16T15:30:00Z", "completeness": "partial",
+		"source_system": system, "source_dataset_id": dataset,
+		"entities": []map[string]any{{"name": "contacts", "count": 1, "schema": "schemas/contacts.schema.json"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := []struct{ name, body string }{
+		{"manifest.json", string(manifest)},
+		{"README.txt", "Synthetic portable archive\n"},
+		{"schemas/contacts.schema.json", schema},
+		{"data/contacts.jsonl", record},
+	}
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	var checksums strings.Builder
+	for _, member := range members {
+		writer, err := archive.Create(member.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash := sha256.New()
+		if _, err := io.WriteString(io.MultiWriter(writer, hash), member.body); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&checksums, "%x  %s\n", hash.Sum(nil), member.name)
+	}
+	writer, err := archive.Create("checksums.sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(writer, checksums.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}

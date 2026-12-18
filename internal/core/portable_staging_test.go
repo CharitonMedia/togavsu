@@ -44,3 +44,13 @@ func TestOpenPortableStagingUsesTheDataVolume(t *testing.T) {
 		t.Fatal("accessor did not return the repository opened for the core")
 	}
 }
+
+func TestOpenPortableSourceRefusesMissingDependencies(t *testing.T) {
+	_, err := openPortableSource(nil, nil, nil, nil)
+	if err == nil {
+		t.Fatal("missing firm, audit, and staging dependencies were accepted")
+	}
+	if (*App)(nil).PortableSource() != nil {
+		t.Fatal("nil app returned a source service")
+	}
+}

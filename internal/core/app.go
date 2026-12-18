@@ -41,6 +41,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/trust"
@@ -175,7 +176,10 @@ type App struct {
 	docs     *documents
 	// portableStaging is the encrypted portable-import preview repository on the
 	// core data volume. It has no HTTP route.
-	portableStaging   *portableimport.Repository
+	portableStaging *portableimport.Repository
+	// portableSource associates a staged digest with independent evidence.
+	// It has no HTTP route, and commit stays closed.
+	portableSource    *portablesource.Service
 	stopAuditRecovery context.CancelFunc
 	auditRecoveryDone chan struct{}
 	stopDocs          context.CancelFunc
@@ -477,6 +481,11 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableStaging = staging
+	source, err := openPortableSource(staging, aud, reg, users)
+	if err != nil {
+		return fail(err)
+	}
+	app.portableSource = source
 	docs, err := openFiles(ctx, pool, aud, reg, store, app.Practice.Policy.Walls, cfg.Key, dataDir, now, sysMail)
 	if err != nil {
 		return fail(err)
