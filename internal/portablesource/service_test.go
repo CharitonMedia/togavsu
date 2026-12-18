@@ -48,13 +48,13 @@ func TestConfirmBindsDigestFromEvidence(t *testing.T) {
 	rec := newAudit(t)
 	svc, _ := newService(t, repo, firmName, rec.svc)
 	admin := testAdmin(t)
-	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RegisterEvidence(ctx, admin, evidence(revCurrent)); err != nil {
 		t.Fatal(err)
 	}
-	raw := syntheticArchive(t, "export-1", claimedSys, claimedSet)
+	raw := syntheticArchive(t, "export-1", verifiedSys, verifiedSet)
 	stageJob(t, repo, firmName, jobOne, raw)
 	got, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
 	if err != nil {
@@ -75,7 +75,7 @@ func TestConfirmBindsDigestFromEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if preview.SourceBinding != "unverified" || preview.CommitAllowed || preview.ClaimedSourceSystem != claimedSys || preview.ClaimedSourceDatasetID != claimedSet {
+	if preview.SourceBinding != "unverified" || preview.CommitAllowed || preview.ClaimedSourceSystem != verifiedSys || preview.ClaimedSourceDatasetID != verifiedSet {
 		t.Fatalf("preview stayed a claim: %+v", preview)
 	}
 	rows, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
@@ -88,7 +88,7 @@ func TestConfirmBindsDigestFromEvidence(t *testing.T) {
 	if plaintext(t, dir, rawEvidence) || plaintext(t, dir, verifiedSys) || plaintext(t, dir, claimedSys) {
 		t.Fatal("sealed directory contained evidence or source text")
 	}
-	other := syntheticArchive(t, "export-2", claimedSys, claimedSet)
+	other := syntheticArchive(t, "export-2", verifiedSys, verifiedSet)
 	stageJob(t, repo, firmName, jobTwo, other)
 	token := admin
 	token.Source = domain.SourceAPIToken
@@ -101,13 +101,41 @@ func TestConfirmBindsDigestFromEvidence(t *testing.T) {
 	}
 }
 
+func TestConfirmRejectsConflictingArchiveOrProfileSource(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _ := newRepo(t)
+	rec := newAudit(t)
+	svc, _ := newService(t, repo, firmName, rec.svc)
+	admin := testAdmin(t)
+	prepare(t, svc, admin)
+	incompatible := evidence(revNext)
+	incompatible.Reference = "other-reference"
+	incompatible.DatasetID = claimedSet
+	if err := svc.RegisterEvidence(ctx, admin, incompatible); err != nil {
+		t.Fatal(err)
+	}
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobTwo, syntheticArchive(t, "export-2", verifiedSys, claimedSet))
+	second := confirm(jobTwo, revNext)
+	second.EvidenceReference = incompatible.Reference
+	for _, req := range []Confirmation{confirm(jobOne, revCurrent), second} {
+		if _, err := svc.Confirm(ctx, admin, req); !errors.Is(err, ErrMismatch) {
+			t.Fatalf("%s confirmation returned %v, want source mismatch", req.JobID, err)
+		}
+	}
+	rows, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity})
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("mismatches produced association audit rows: %+v, %v", rows, err)
+	}
+}
+
 func TestEvidenceNamespaceMismatchDoesNotReadTheArchive(t *testing.T) {
 	ctx := context.Background()
 	repo, _, _ := newRepo(t)
 	counter := &digestCounter{Store: repo}
 	svc, _ := newService(t, counter, firmName, newAudit(t).svc)
 	admin := testAdmin(t)
-	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
 	mismatched := evidence(revCurrent)
@@ -115,7 +143,7 @@ func TestEvidenceNamespaceMismatchDoesNotReadTheArchive(t *testing.T) {
 	if err := svc.RegisterEvidence(ctx, admin, mismatched); err != nil {
 		t.Fatal(err)
 	}
-	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	_, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
 	if !errors.Is(err, ErrMismatch) || counter.n != 0 {
 		t.Fatalf("err %v digest reads %d", err, counter.n)
@@ -160,13 +188,13 @@ func TestCrossScopeAndNonAdminRevealNothing(t *testing.T) {
 
 	repo, _, _ := newRepo(t)
 	live, _ := newService(t, repo, firmName, newAudit(t).svc)
-	if err := live.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+	if err := live.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
 	if err := live.RegisterEvidence(ctx, admin, evidence(revCurrent)); err != nil {
 		t.Fatal(err)
 	}
-	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	_, missing := live.Confirm(ctx, admin, confirm("missing-job", revCurrent))
 	_, foreign := live.Confirm(ctx, admin, Confirmation{FirmID: otherFirm, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent})
 	if !errors.Is(missing, ErrUnavailable) || !errors.Is(foreign, ErrUnavailable) || missing.Error() != foreign.Error() {
@@ -184,7 +212,7 @@ func TestReplayAndReopenKeepTheAssociation(t *testing.T) {
 	svc, _ := newService(t, repo, firmName, rec.svc)
 	admin := testAdmin(t)
 	prepare(t, svc, admin)
-	raw := syntheticArchive(t, "export-1", claimedSys, claimedSet)
+	raw := syntheticArchive(t, "export-1", verifiedSys, verifiedSet)
 	stageJob(t, repo, firmName, jobOne, raw)
 	first, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
 	if err != nil {
@@ -220,7 +248,7 @@ func TestSupersededEvidenceAndConflictDoNotRelink(t *testing.T) {
 	repo, _, _ := newRepo(t)
 	svc, _ := newService(t, repo, firmName, newAudit(t).svc)
 	admin := testAdmin(t)
-	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RegisterEvidence(ctx, admin, evidence(revOld)); err != nil {
@@ -229,7 +257,7 @@ func TestSupersededEvidenceAndConflictDoNotRelink(t *testing.T) {
 	if err := svc.RegisterEvidence(ctx, admin, evidence(revCurrent)); err != nil {
 		t.Fatal(err)
 	}
-	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revOld)); !errors.Is(err, ErrSuperseded) {
 		t.Fatal(err)
 	}
@@ -266,7 +294,7 @@ func TestRegistrationAuditsBeforePublicationAndDeduplicatesRetry(t *testing.T) {
 	ctx := context.Background()
 	repo, _, _ := newRepo(t)
 	admin := testAdmin(t)
-	profile := portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}
+	profile := portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}
 	broken, _ := newService(t, repo, firmName, failRecorder{})
 	if err := broken.RegisterProfile(ctx, admin, profile); err == nil {
 		t.Fatal("profile registration succeeded without audit")
@@ -317,10 +345,10 @@ func TestEvidenceOutcomeMustRecoverBeforeConfirmationOrSupersession(t *testing.T
 	recorder := &outcomeGate{inner: rec.svc, field: "registration_published"}
 	svc, _ := newService(t, repo, firmName, recorder)
 	admin := testAdmin(t)
-	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
-	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	recorder.fail = true
 	if err := svc.RegisterEvidence(ctx, admin, evidence(revCurrent)); err == nil {
 		t.Fatal("registration acknowledged the failed outcome")
@@ -350,7 +378,7 @@ func TestAuditFailureLeavesNoAssociation(t *testing.T) {
 	admin := testAdmin(t)
 	setup, _ := newService(t, repo, firmName, newAudit(t).svc)
 	prepare(t, setup, admin)
-	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	_, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent))
 	if err == nil || !strings.Contains(err.Error(), "audit failed") {
 		t.Fatal(err)
@@ -373,7 +401,7 @@ func TestPublicationFailureRecoversAcrossRestart(t *testing.T) {
 	admin := testAdmin(t)
 	svc, _ := newService(t, repo, firmName, rec.svc)
 	prepare(t, svc, admin)
-	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	t.Cleanup(func() { portableimport.SetRecoveryBarriers(nil, nil) })
 	portableimport.SetRecoveryBarriers(func() error { return errors.New("publish stopped") }, nil)
 	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err == nil || !strings.Contains(err.Error(), "publish stopped") {
@@ -470,7 +498,7 @@ func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.RegisterProfile(ctx, initiator, portableimport.Profile{FirmID: installID, ID: profileID, Namespace: namespaceOK}); err != nil {
+	if err := svc.RegisterProfile(ctx, initiator, portableimport.Profile{FirmID: installID, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RegisterEvidence(ctx, initiator, portableimport.Evidence{
@@ -479,7 +507,7 @@ func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stageJob(t, repo, installID, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, installID, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	request := Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}
 	if _, err := svc.TakeOverConfirmation(ctx, replacement, request); !errors.Is(err, ErrConflict) {
 		t.Fatalf("takeover without a pending confirmation: %v", err)
@@ -638,13 +666,13 @@ func TestConcurrentRegistrationWaitsForTheEvidenceLock(t *testing.T) {
 	rec := newAudit(t)
 	admin := testAdmin(t)
 	svc, _ := newService(t, repo, firmName, rec.svc)
-	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RegisterEvidence(ctx, admin, evidence(revOld)); err != nil {
 		t.Fatal(err)
 	}
-	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	reopened, err := portableimport.OpenRepository(dir, key)
 	if err != nil {
 		t.Fatal(err)
@@ -700,13 +728,13 @@ func TestConfirmRejectsRevisionAdvancedBeforePublication(t *testing.T) {
 	repo, _, _ := newRepo(t)
 	admin := testAdmin(t)
 	svc, _ := newService(t, repo, firmName, newAudit(t).svc)
-	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RegisterEvidence(ctx, admin, evidence(revOld)); err != nil {
 		t.Fatal(err)
 	}
-	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	held := make(chan struct{})
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -751,7 +779,7 @@ func TestInterruptedRegistrationRetriesAcrossRestart(t *testing.T) {
 	repo, key, dir := newRepo(t)
 	admin := testAdmin(t)
 	svc, _ := newService(t, repo, firmName, newAudit(t).svc)
-	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RegisterEvidence(ctx, admin, evidence(revOld)); err != nil {
@@ -795,7 +823,7 @@ func TestStalePendingIntentIsNotRewritten(t *testing.T) {
 	admin := testAdmin(t)
 	svc, _ := newService(t, repo, firmName, rec.svc)
 	prepare(t, svc, admin)
-	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	t.Cleanup(func() { portableimport.SetRecoveryBarriers(nil, nil) })
 	portableimport.SetRecoveryBarriers(func() error { return errors.New("publish stopped") }, nil)
 	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err == nil || !strings.Contains(err.Error(), "publish stopped") {
@@ -857,7 +885,7 @@ func TestRecallDoesNotRecordOutcomeBeforeScopeSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	prepare(t, svc, admin)
-	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err == nil || !strings.Contains(err.Error(), "audit failed") {
 		t.Fatal(err)
 	}
@@ -907,7 +935,7 @@ func TestOutcomeFailureIsNotAcknowledged(t *testing.T) {
 		t.Fatal(err)
 	}
 	prepare(t, svc, admin)
-	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
 	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err == nil || !strings.Contains(err.Error(), "audit failed") {
 		t.Fatal(err)
 	}
@@ -980,7 +1008,7 @@ func (o *outcomeGate) Record(ctx context.Context, who domain.Principal, change a
 func prepare(t *testing.T, svc *Service, admin domain.Principal) {
 	t.Helper()
 	ctx := context.Background()
-	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK}); err != nil {
+	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RegisterEvidence(ctx, admin, evidence(revCurrent)); err != nil {

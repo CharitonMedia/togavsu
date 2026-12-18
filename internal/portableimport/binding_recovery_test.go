@@ -216,7 +216,7 @@ func TestTruncatedUnpublishedEvidenceRecoversAndCorruptProfileFailsClosed(t *tes
 	if gotRevision, err := os.ReadFile(revision); err != nil || !bytes.Equal(gotRevision, brokenRevision) {
 		t.Fatal("damaged evidence revision was replaced", err)
 	}
-	profile := Profile{FirmID: scope.Owner, ID: "profile-1", Namespace: "synthetic.namespace"}
+	profile := Profile{FirmID: scope.Owner, ID: "profile-1", Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "verified-dataset"}
 	profilePath := repo.profilePath(profile.FirmID, profile.ID)
 	previousRename := beforeSealRename
 	t.Cleanup(func() { beforeSealRename = previousRename })
@@ -361,7 +361,7 @@ func TestPendingBindingCannotBeSupersededByAnotherEvidenceReference(t *testing.T
 
 func TestRegistrationRetriesSyncExistingAncestorEntries(t *testing.T) {
 	ctx := context.Background()
-	profile := Profile{FirmID: "firm", ID: "profile", Namespace: "synthetic.namespace"}
+	profile := Profile{FirmID: "firm", ID: "profile", Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "verified-dataset"}
 	evidence := Evidence{
 		FirmID: profile.FirmID, Reference: "evidence", Revision: "rev-1",
 		Namespace: profile.Namespace, SourceSystem: "verified-system", DatasetID: "verified-dataset",
@@ -679,8 +679,8 @@ func stagedAssociation(t *testing.T, repo *Repository, scope Scope) Association 
 	sum := sha256.Sum256(raw)
 	assoc := Association{
 		ArchiveDigest: hex.EncodeToString(sum[:]), FirmID: scope.Owner, JobID: scope.Job,
-		ProfileID: "profile-1", Namespace: "synthetic.namespace", SourceSystem: "verified-system",
-		DatasetID: "verified-dataset", EvidenceReference: "evidence-1", EvidenceRevision: "rev-1",
+		ProfileID: "profile-1", Namespace: "synthetic.namespace", SourceSystem: preview.ClaimedSourceSystem,
+		DatasetID: preview.ClaimedSourceDatasetID, EvidenceReference: "evidence-1", EvidenceRevision: "rev-1",
 		AdministratorID: "admin-1", OperationID: "operation-1", IntentAuditID: "intent-1", OutcomeAuditID: "outcome-1",
 	}
 	if preview.ContentDigest == "" {

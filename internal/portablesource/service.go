@@ -29,9 +29,9 @@ const (
 // administer, and a missing profile, evidence revision, or staged archive.
 var ErrUnavailable = errors.New("portable source association is unavailable")
 
-// ErrMismatch means the evidence namespace is not the import profile's namespace.
-// The staged archive is not read and no association is written.
-var ErrMismatch = errors.New("portable source evidence does not match the import profile namespace")
+// ErrMismatch means the import profile, evidence, or archive disagree on
+// source identity. No association is written.
+var ErrMismatch = errors.New("portable source identities do not match")
 
 // ErrSuperseded means this evidence revision is no longer current.
 // A stored association is not changed.
@@ -110,11 +110,11 @@ func (s *Service) RegisterProfile(ctx context.Context, principal domain.Principa
 	if err := s.authorize(ctx, principal, profile.FirmID); err != nil {
 		return err
 	}
-	if !acceptable(profile.ID) || !acceptable(profile.Namespace) {
+	if !acceptable(profile.ID) || !acceptable(profile.Namespace) || !acceptable(profile.SourceSystem) || !acceptable(profile.DatasetID) {
 		return ErrUnavailable
 	}
 	err := s.store.SaveProfileWithAudit(ctx, profile, func(published bool) error {
-		return s.auditRegistration(ctx, principal, published, "portable_import_profile", profile.FirmID, profile.ID, "", profile.Namespace, "")
+		return s.auditRegistration(ctx, principal, published, "portable_import_profile", profile.FirmID, profile.ID, "", profile.Namespace, profile.SourceSystem+"\x00"+profile.DatasetID)
 	})
 	if err != nil {
 		return writeErr(err)
@@ -209,7 +209,7 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 	if !ok || evidence.FirmID != req.FirmID || evidence.Reference != req.EvidenceReference || evidence.Revision != req.EvidenceRevision {
 		return Binding{}, ErrUnavailable
 	}
-	if profile.Namespace != evidence.Namespace {
+	if profile.Namespace != evidence.Namespace || profile.SourceSystem != evidence.SourceSystem || profile.DatasetID != evidence.DatasetID {
 		return Binding{}, ErrMismatch
 	}
 	scope := portableimport.Scope{Owner: req.FirmID, Job: req.JobID}
@@ -410,6 +410,8 @@ func confirmErr(err error) error {
 		return ErrSuperseded
 	case errors.Is(err, portableimport.ErrAssociationConflict):
 		return ErrConflict
+	case errors.Is(err, portableimport.ErrSourceIdentityMismatch):
+		return ErrMismatch
 	case errors.Is(err, portableimport.ErrNotPublished), errors.Is(err, portableimport.ErrCancelled), errors.Is(err, portableimport.ErrScope), errors.Is(err, portableimport.ErrCorrupt):
 		return ErrUnavailable
 	case errors.Is(err, portableimport.ErrKeyUnavailable):

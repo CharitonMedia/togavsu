@@ -79,12 +79,17 @@ var ErrAssociationConflict = errors.New("portable import association conflicts")
 // The current pointer is left unchanged.
 var ErrEvidenceNotCurrent = errors.New("portable import evidence is not current")
 
-// Profile is one destination import profile. It names the firm and the
-// evidence namespace it can accept. It is not a source-system claim.
+// ErrSourceIdentityMismatch means the staged archive and independent
+// evidence name different source identities.
+var ErrSourceIdentityMismatch = errors.New("portable import source identity mismatch")
+
+// Profile identifies the only source dataset a destination profile accepts.
 type Profile struct {
-	FirmID    string `json:"firm_id"`
-	ID        string `json:"id"`
-	Namespace string `json:"namespace"`
+	FirmID       string `json:"firm_id"`
+	ID           string `json:"id"`
+	Namespace    string `json:"namespace"`
+	SourceSystem string `json:"source_system"`
+	DatasetID    string `json:"dataset_id"`
 }
 
 // Evidence is one independent evidence revision. Payload stays inside the
@@ -146,7 +151,8 @@ func (r *Repository) SaveProfileWithAudit(ctx context.Context, profile Profile, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !validLabel(profile.FirmID) || !validLabel(profile.ID) || !validLabel(profile.Namespace) {
+	if !validLabel(profile.FirmID) || !validLabel(profile.ID) || !validLabel(profile.Namespace) ||
+		!validLabel(profile.SourceSystem) || !validLabel(profile.DatasetID) {
 		return ErrScope
 	}
 	raw, err := json.Marshal(profile)
@@ -511,6 +517,9 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 	}
 	if body.SnapshotDigest != assoc.ArchiveDigest {
 		return Association{}, ErrAssociationConflict
+	}
+	if body.Preview.ClaimedSourceSystem != assoc.SourceSystem || body.Preview.ClaimedSourceDatasetID != assoc.DatasetID {
+		return Association{}, ErrSourceIdentityMismatch
 	}
 	published, publishedOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBinding)
 	if err != nil {
