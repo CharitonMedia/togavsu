@@ -1,0 +1,93 @@
+package portablecommit
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableapproval"
+)
+
+const entityContacts = "contacts"
+
+type reservation struct {
+	ContactID        string
+	ProjectionSHA256 string
+	CreatedBy        string
+}
+
+func (s *Service) reserve(ctx context.Context, principal domain.Principal, grant portableapproval.Grant, binding string, item decoded) (reservation, bool, error) {
+	if err := roleNone(ctx, s.durable.Pool()); err != nil {
+		return reservation{}, false, ErrUnavailable
+	}
+	conn := audit.Conn(ctx, s.durable.Pool())
+	var marker int
+	err := conn.QueryRowContext(ctx, `INSERT INTO portable_contact_provenance (
+		installation_id, source_system, dataset_id, entity, source_id, contact_id, projection_sha256, revision,
+		job_id, profile_id, namespace, evidence_reference, evidence_revision, archive_digest, binding_audit_id,
+		format_version, schema_sha256, table_version, source_created_at, source_updated_at, created_at, created_by
+	) VALUES ($1,$2,$3,$4,$5,'',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+	ON CONFLICT (installation_id, source_system, dataset_id, entity, source_id) DO NOTHING
+	RETURNING 1`,
+		grant.FirmID, grant.SourceSystem, grant.DatasetID, entityContacts, item.sourceID, item.hash, grant.Revision,
+		grant.JobID, grant.ProfileID, grant.Namespace, grant.EvidenceReference, grant.EvidenceRevision, grant.ArchiveDigest, binding,
+		grant.FormatVersion, grant.SchemaSHA256, grant.TableVersion, item.body.CreatedAt, item.body.UpdatedAt,
+		domain.UnixMicroUTC(s.now()), string(principal.UserID),
+	).Scan(&marker)
+	if errors.Is(err, sql.ErrNoRows) {
+		row, err := s.loadReservation(ctx, grant, item.sourceID)
+		return row, false, err
+	}
+	if err != nil {
+		return reservation{}, false, ErrUnavailable
+	}
+	return reservation{ProjectionSHA256: item.hash, CreatedBy: string(principal.UserID)}, true, nil
+}
+
+func (s *Service) loadReservation(ctx context.Context, grant portableapproval.Grant, sourceID string) (reservation, error) {
+	if err := roleNone(ctx, s.durable.Pool()); err != nil {
+		return reservation{}, ErrUnavailable
+	}
+	var row reservation
+	err := audit.Conn(ctx, s.durable.Pool()).QueryRowContext(ctx, `SELECT contact_id, projection_sha256, created_by
+		FROM portable_contact_provenance
+		WHERE installation_id = $1 AND source_system = $2 AND dataset_id = $3 AND entity = $4 AND source_id = $5`,
+		grant.FirmID, grant.SourceSystem, grant.DatasetID, entityContacts, sourceID,
+	).Scan(&row.ContactID, &row.ProjectionSHA256, &row.CreatedBy)
+	if err != nil {
+		return reservation{}, ErrUnavailable
+	}
+	if row.ContactID == "" || row.ProjectionSHA256 == "" || row.CreatedBy == "" {
+		return reservation{}, ErrConflict
+	}
+	return row, nil
+}
+
+func (s *Service) assignContact(ctx context.Context, grant portableapproval.Grant, sourceID, hash string, contact domain.ID) error {
+	if err := roleNone(ctx, s.durable.Pool()); err != nil {
+		return ErrUnavailable
+	}
+	result, err := audit.Conn(ctx, s.durable.Pool()).ExecContext(ctx, `UPDATE portable_contact_provenance
+		SET contact_id = $1
+		WHERE installation_id = $2 AND source_system = $3 AND dataset_id = $4 AND entity = $5 AND source_id = $6
+		  AND contact_id = '' AND projection_sha256 = $7`,
+		string(contact), grant.FirmID, grant.SourceSystem, grant.DatasetID, entityContacts, sourceID, hash)
+	if err != nil {
+		return ErrConflict
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n != int64(one) {
+		return ErrConflict
+	}
+	return nil
+}
+
+func roleNone(ctx context.Context, pool *sql.DB) error {
+	if audit.Tx(ctx, pool) == nil {
+		return ErrUnavailable
+	}
+	_, err := audit.Conn(ctx, pool).ExecContext(ctx, "SET LOCAL ROLE NONE")
+	return err
+}

@@ -563,6 +563,17 @@ func syntheticArchive(t *testing.T) []byte {
 
 func contradict(t *testing.T, raw []byte) []byte {
 	t.Helper()
+	return rewriteContactLine(t, raw, func(line []byte) []byte {
+		needle := []byte(`"full_name":"` + reviewSecretWho + `"`)
+		if !bytes.Contains(line, needle) {
+			t.Fatalf("jsonl missing name: %s", line)
+		}
+		return bytes.Replace(line, needle, []byte(`"display_name":"`+reviewSecretAlt+`",`+string(needle)), 1)
+	})
+}
+
+func rewriteContactLine(t *testing.T, raw []byte, edit func([]byte) []byte) []byte {
+	t.Helper()
 	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		t.Fatal(err)
@@ -575,12 +586,7 @@ func contradict(t *testing.T, raw []byte) []byte {
 		}
 		members[member.Name] = body
 	}
-	line := members["data/contacts.jsonl"]
-	needle := []byte(`"full_name":"` + reviewSecretWho + `"`)
-	if !bytes.Contains(line, needle) {
-		t.Fatalf("jsonl missing name: %s", line)
-	}
-	members["data/contacts.jsonl"] = bytes.Replace(line, needle, []byte(`"display_name":"`+reviewSecretAlt+`",`+string(needle)), 1)
+	members["data/contacts.jsonl"] = edit(members["data/contacts.jsonl"])
 	delete(members, "checksums.sha256")
 	names := make([]string, 0, len(members))
 	for name := range members {

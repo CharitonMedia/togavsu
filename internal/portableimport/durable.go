@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -631,6 +632,26 @@ func (r *Repository) scopeLockPath(scope Scope) string {
 	return filepath.Join(r.root, scopeLockDir, scopeDigest(scope))
 }
 
+// ExclusionBusy reports whether the scope exclusion is already held. A busy
+// result does not take the lock. Callers use it to see that a commit still
+// holds the exclusion.
+func (r *Repository) ExclusionBusy(scope Scope) (bool, error) {
+	f, err := os.OpenFile(r.scopeLockPath(scope), os.O_RDWR, fsModeFile)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if flockBusy(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return false, nil
+}
+
 // uploadLockBusy runs when LockUpload finds the upload exclusion already held,
 // before this call waits. Tests use it to see that a contender reached the lock.
 var uploadLockBusy = func() {}
@@ -1209,12 +1230,48 @@ func lockDir(dir string) (func(), error) {
 	return lockFile(filepath.Join(dir, fileLock))
 }
 
+// lockWaitObserver runs when a lock is already held, before this call waits.
+// Tests use it to see that a contender has reached the exclusion.
+var lockWaitObserver atomic.Value
+
+type lockWaitFunc func()
+
+// SetLockWaitObserver installs fn for the next contended repository lock.
+// The returned function restores the previous observer. An uncontended lock
+// does not call fn.
+func SetLockWaitObserver(fn func()) func() {
+	previous, _ := lockWaitObserver.Load().(lockWaitFunc)
+	if fn == nil {
+		fn = func() {}
+	}
+	lockWaitObserver.Store(lockWaitFunc(fn))
+	return func() {
+		if previous == nil {
+			lockWaitObserver.Store(lockWaitFunc(func() {}))
+			return
+		}
+		lockWaitObserver.Store(previous)
+	}
+}
+
+func noteLockWait() {
+	fn, _ := lockWaitObserver.Load().(lockWaitFunc)
+	if fn != nil {
+		fn()
+	}
+}
+
 func lockFile(path string) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, fsModeFile)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if flockBusy(err) {
+		noteLockWait()
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+	}
+	if err != nil {
 		_ = f.Close()
 		return nil, err
 	}

@@ -8,9 +8,9 @@ import (
 )
 
 // portableImportDir is the encrypted preview folder on the core data volume,
-// beside upload staging. internal/db MigrationRanges has no portable-import
-// block (the last allocated block is court-calendaring). This slice does not
-// take a schema number; the integration lead owns any future one.
+// beside upload staging. MigrationRanges has no portable-import block. The
+// contacts commit reservation uses portable-contacts-commit (2420-2429); this
+// folder still does not take a schema number.
 const portableImportDir = "portable-import"
 
 func openPortableStaging(dataDir string, key []byte) (*portableimport.Repository, error) {
