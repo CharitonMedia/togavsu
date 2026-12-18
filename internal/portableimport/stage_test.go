@@ -650,6 +650,82 @@ func TestStagePaymentsUseOnlyTheirAllocations(t *testing.T) {
 	}
 }
 
+func TestStageHeldAllocationBlocksItsPayment(t *testing.T) {
+	store := NewStore()
+	preview := mustStage(t, store, buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":  jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"invoices": jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"USD"}`),
+		"payments": jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"1000","currency":"USD"}}`),
+		"payment_allocations": jsonl(
+			`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"600","currency":"USD"}}`,
+			`{"id":"alloc-2","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-missing"},"amount":{"minor_units":"400","currency":"USD"}}`,
+		),
+	}}))
+	payment := findRecord(t, preview, "payments", "payment-1")
+	heldAlloc := findRecord(t, preview, "payment_allocations", "alloc-2")
+	if preview.CommitAllowed || payment.Disposition != "held" || payment.Reconciliation == "matched" || heldAlloc.Disposition != "held" {
+		t.Fatalf("payment %+v allocation %+v", payment, heldAlloc)
+	}
+	if !hasFinding(preview, "missing_dependency", "payment_allocations", "alloc-2") || jobProjection(store, "payments", "payment-1") != nil {
+		t.Fatal("held allocation was accepted into the payment")
+	}
+}
+
+func TestStageCancelDoesNotPublish(t *testing.T) {
+	raw := contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`)
+	store := NewStore()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	preview, err := store.Stage(ctx, bytes.NewReader(raw), int64(len(raw)))
+	if !errors.Is(err, context.Canceled) || store.job != nil || len(preview.Records) != 0 || preview.ContentDigest != "" {
+		t.Fatalf("err %v published %v records %d", err, store.job != nil, len(preview.Records))
+	}
+}
+
+func TestAllocationWorkStaysLinear(t *testing.T) {
+	small := allocationWork(t, 32)
+	large := allocationWork(t, 64)
+	if large > small*2+small/2 {
+		t.Fatalf("doubling pairs examined %d then %d allocations", small, large)
+	}
+	if large < small {
+		t.Fatalf("larger set examined fewer allocations: %d then %d", small, large)
+	}
+}
+
+func allocationWork(t *testing.T, pairs int) int {
+	t.Helper()
+	open := map[string]*decoded{}
+	open[recordKey("matters", "matter-1")] = &decoded{entity: "matters", sourceID: "matter-1"}
+	for i := 0; i < pairs; i++ {
+		paymentID := fmt.Sprintf("payment-%d", i)
+		invoiceID := fmt.Sprintf("invoice-%d", i)
+		allocID := fmt.Sprintf("alloc-%d", i)
+		open[recordKey("invoices", invoiceID)] = &decoded{
+			entity: "invoices", sourceID: invoiceID, currency: "USD", matterID: "matter-1",
+			deps: []depRef{{entity: "matters", id: "matter-1"}},
+		}
+		open[recordKey("payments", paymentID)] = &decoded{
+			entity: "payments", sourceID: paymentID, currency: "USD", amount: "100", matterID: "matter-1",
+			deps: []depRef{{entity: "matters", id: "matter-1"}},
+		}
+		open[recordKey("payment_allocations", allocID)] = &decoded{
+			entity: "payment_allocations", sourceID: allocID, paymentID: paymentID, invoiceID: invoiceID,
+			currency: "USD", amount: "100",
+			deps: []depRef{{entity: "payments", id: paymentID}, {entity: "invoices", id: invoiceID}},
+		}
+	}
+	allocationChecks = 0
+	if err := settle(context.Background(), open, map[string]*decoded{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(open) == 0 {
+		t.Fatal("independent payments were held")
+	}
+	return allocationChecks
+}
+
 func TestSettleHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

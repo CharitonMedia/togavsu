@@ -407,6 +407,28 @@ func settle(ctx context.Context, open, held map[string]*decoded) error {
 	return errors.New("dependency resolution did not settle")
 }
 
+func (a *paymentAllocations) move(row *decoded) {
+	if a.open == nil || row.entity != "payment_allocations" {
+		return
+	}
+	list := a.open[row.paymentID]
+	kept := make([]*decoded, 0, len(list))
+	for _, item := range list {
+		if item != row {
+			kept = append(kept, item)
+		}
+	}
+	if len(kept) == 0 {
+		delete(a.open, row.paymentID)
+	} else {
+		a.open[row.paymentID] = kept
+	}
+	if a.held == nil {
+		a.held = map[string][]*decoded{}
+	}
+	a.held[row.paymentID] = append(a.held[row.paymentID], row)
+}
+
 func indexPaymentAllocations(rows map[string]*decoded) map[string][]*decoded {
 	out := map[string][]*decoded{}
 	for _, row := range rows {
@@ -431,6 +453,7 @@ func holdSorted(ctx context.Context, open, held map[string]*decoded, allocs paym
 		row.holdCode = code
 		held[recordKey(row.entity, row.sourceID)] = row
 		delete(open, recordKey(row.entity, row.sourceID))
+		allocs.move(row)
 		moved = true
 	}
 	return moved, nil
@@ -477,9 +500,19 @@ func financialReason(row *decoded, open, held map[string]*decoded, allocs paymen
 	return ""
 }
 
+// allocationChecks counts allocations examined while reconciling payments.
+// Tests use it to show the work grows with the related rows, not with every row.
+var allocationChecks int
+
+func noteAllocations(rows []*decoded) {
+	allocationChecks += len(rows)
+}
+
 func paymentReason(row *decoded, open, held map[string]*decoded, allocs paymentAllocations) (string, string) {
 	openAllocs := allocs.open[row.sourceID]
 	heldAllocs := allocs.held[row.sourceID]
+	noteAllocations(openAllocs)
+	noteAllocations(heldAllocs)
 	if spansMatters(row, open, held, openAllocs, heldAllocs) {
 		return "unsupported_posting", "payment allocations span more than one matter"
 	}
