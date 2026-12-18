@@ -439,7 +439,9 @@ func classifyProjection(raw []byte) (sensitive, unmapped bool, err error) {
 		sensitive = true
 	}
 	for _, key := range unmappedProjectionKeys {
-		if _, ok := body[key]; ok {
+		// Exports include optional provenance fields as empty strings. Only
+		// a claimed source identifier needs a destination mapping.
+		if value, ok := body[key]; ok && string(value) != `""` {
 			return sensitive, true, nil
 		}
 	}

@@ -215,6 +215,10 @@ func TestPortableAdminSourceConfirmationFeedsContactApproval(t *testing.T) {
 	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), csrf), "Source evidence confirmed.")
 	sel.Revision, err = approvals.Revision(ctx, admin, sel)
 	if err != nil || sel.Revision == "" {
+		var denial portableapproval.Denial
+		if errors.As(err, &denial) {
+			t.Fatalf("confirmed upload didn't yield a revision: %s", denial.Reason)
+		}
 		t.Fatalf("confirmed upload didn't yield a revision: %v", err)
 	}
 	grant, err := approvals.Approve(ctx, admin, sel)
