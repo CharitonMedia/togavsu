@@ -28,6 +28,46 @@ func TestContactShapeCompatibility(t *testing.T) {
 			want: []string{`"full_name":""`},
 		},
 		{
+			name: "canonical tab and whitespace", line: `{"id":"c1","kind":"person","full_name":"Ada\tLovelace","given_name":"  Ada  ","middle_name":" \t ","source":"   "}`, disposition: "inserted",
+			want: []string{`"full_name":"Ada\tLovelace"`, `"given_name":"  Ada  "`, `"middle_name":" \t "`, `"source":"   "`},
+		},
+		{
+			name: "channel tab", line: `{"id":"c1","kind":"person","full_name":"Ada","emails":[{"id":"eml\t1","label":"work\tdesk","email":"ada.tab@example.test"}],"addresses":[{"id":"adr\t1","line1":"18\tQuay"}],"tags":[{"id":"tag\t1","tag":"synthetic\tintake"}]}`, disposition: "inserted",
+			want: []string{`"id":"eml\t1"`, `"label":"work\tdesk"`, `"line1":"18\tQuay"`, `"tag":"synthetic\tintake"`},
+		},
+		{
+			name: "custom field tab", line: `{"id":"c1","kind":"person","full_name":"Ada","custom_fields":[{"definition_id":"fld\t1","key":"intake\tnote","label":"Intake\tnote","type":"long_text","value":" tab\tline "}]}`, disposition: "inserted",
+			want: []string{`"key":"intake\tnote"`, `"value":" tab\tline "`},
+		},
+		{
+			name: "tabbed display name", line: `{"id":"c1","display_name":"Ada\tLovelace","kind":"person"}`,
+			disposition: "held", code: "malformed_record", absent: []string{"Lovelace"},
+		},
+		{
+			name: "whitespace display name", line: `{"id":"c1","display_name":"   ","kind":"person"}`,
+			disposition: "held", code: "malformed_record",
+		},
+		{
+			name: "carriage return name", line: `{"id":"c1","kind":"person","full_name":"Ada\rGrace"}`,
+			disposition: "held", code: "malformed_record", absent: []string{"Grace"},
+		},
+		{
+			name: "nul name", line: `{"id":"c1","kind":"person","full_name":"Ada\u0000Grace"}`,
+			disposition: "held", code: "malformed_record", absent: []string{"Grace"},
+		},
+		{
+			name: "sealed name", line: `{"id":"c1","kind":"person","full_name":"enc:v1:hidden"}`,
+			disposition: "held", code: "malformed_record", absent: []string{"enc:v1:hidden"},
+		},
+		{
+			name: "tabbed email", line: `{"id":"c1","kind":"person","full_name":"Ada","emails":[{"id":"e1","email":"ada\t@example.test"}]}`,
+			disposition: "held", code: "malformed_record", absent: []string{"ada\t@example.test"},
+		},
+		{
+			name: "padded custom key", line: `{"id":"c1","kind":"person","full_name":"Ada","custom_fields":[{"definition_id":"fld-1","key":" note","label":"Note","type":"text","value":"kept"}]}`,
+			disposition: "held", code: "malformed_record", absent: []string{"kept"},
+		},
+		{
 			name: "matching names", line: `{"id":"c1","display_name":"Ada","full_name":"Ada","kind":"person"}`, disposition: "inserted",
 			want: []string{`"full_name":"Ada"`}, absent: []string{`"display_name"`},
 		},
@@ -136,6 +176,57 @@ func TestContactsWriterProjectionKeepsMultiline(t *testing.T) {
 		}
 	}
 	if strings.Contains(previewJSON(t, preview), "North line") || strings.Contains(previewJSON(t, preview), "shape.person@example.test") {
+		t.Fatal("preview published contact text")
+	}
+}
+
+func TestContactsWriterPreservesTabsAndWhitespace(t *testing.T) {
+	when := time.Date(2026, 8, 2, 9, 30, 0, 0, time.UTC)
+	var buf bytes.Buffer
+	err := portableexport.WriteContacts(context.Background(), &buf, portableexport.ContactsRequest{
+		ExportID: "exp-contact-tabs", ApplicationVersion: "0.0.0-synthetic-tabs",
+		Source:    portableexport.SourceIdentity{System: "tab-synthetic", DatasetID: "dataset-tab-1"},
+		CreatedAt: when,
+		Contacts: []portableexport.Contact{{
+			ID: "cnt\tshape", Kind: "person", FullName: "Ada\tLovelace", GivenName: "  Ada  ", MiddleName: " \t ",
+			AlsoKnownAs: "   ", Source: "   ", CreatedModuleID: "mod\tshape", CreatedWorkflowID: "   ",
+			CreatedAt: when, UpdatedAt: when, CreatedBy: "usr\tshape",
+			Emails: []portableexport.Email{{
+				ID: "eml\tshape", Label: "work\tdesk", Primary: true, Email: "ada.tab@example.test",
+			}},
+			Phones: []portableexport.Phone{{
+				ID: "phn\tshape", Label: "mobile\tdesk", Primary: true, PhoneE164: "+15555501770",
+			}},
+			Addresses: []portableexport.Address{{
+				ID: "adr\tshape", Label: "office\tdesk", Primary: true, Line1: "18\tQuay", City: "North\tQuill",
+			}},
+			Tags: []portableexport.Tag{{ID: "tag\tshape", Tag: "synthetic\tintake"}},
+			CustomFields: []portableexport.CustomField{{
+				DefinitionID: "fld\tshape", Key: "intake\tnote", Label: "Intake\tnote", Type: "long_text", Value: " tab\tline ",
+			}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore()
+	preview := mustStage(t, store, buf.Bytes())
+	record := findRecord(t, preview, "contacts", "cnt\tshape")
+	if record.Disposition != "inserted" || preview.DomainWrites != 0 || preview.CommitAllowed || preview.RecordShapeCheck != recordShapePassed || len(preview.Findings) != 0 {
+		t.Fatalf("record %+v findings %#v writes %d", record, preview.Findings, preview.DomainWrites)
+	}
+	projection := string(jobProjection(store, "contacts", "cnt\tshape"))
+	for _, want := range []string{
+		`"full_name":"Ada\tLovelace"`, `"given_name":"  Ada  "`, `"middle_name":" \t "`, `"also_known_as":"   "`,
+		`"source":"   "`, `"created_module_id":"mod\tshape"`, `"created_workflow_id":"   "`, `"created_by":"usr\tshape"`,
+		`"id":"eml\tshape"`, `"label":"work\tdesk"`, `"label":"mobile\tdesk"`, `"line1":"18\tQuay"`,
+		`"city":"North\tQuill"`, `"tag":"synthetic\tintake"`, `"key":"intake\tnote"`, `"value":" tab\tline "`,
+	} {
+		if !strings.Contains(projection, want) {
+			t.Fatalf("projection dropped %s from %s", want, projection)
+		}
+	}
+	if strings.Contains(previewJSON(t, preview), "Lovelace") || strings.Contains(previewJSON(t, preview), "ada.tab@example.test") {
 		t.Fatal("preview published contact text")
 	}
 }

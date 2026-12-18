@@ -160,7 +160,7 @@ func decodeContact(line []byte) (*decoded, error) {
 }
 
 func normalizeContact(row contactInput) (map[string]any, string) {
-	if row.ID == nil || !validID(*row.ID) || row.Kind == nil || (*row.Kind != "person" && *row.Kind != "organization") {
+	if row.ID == nil || !writerID(*row.ID) || row.Kind == nil || (*row.Kind != "person" && *row.Kind != "organization") {
 		return nil, "contact fields are invalid"
 	}
 	fullName, nameProblem := contactName(row.DisplayName, row.FullName)
@@ -173,7 +173,7 @@ func normalizeContact(row contactInput) (map[string]any, string) {
 	if !datePtr(row.DateOfBirth) || !datePtr(row.DateOfDeath) || !datePtr(row.FormationDate) || !timestampPtr(row.CreatedAt) || !timestampPtr(row.UpdatedAt) {
 		return nil, "contact fields are invalid"
 	}
-	if !presentID(row.CreatedBy) || !optionalToken(row.CreatedModuleID) || !optionalToken(row.CreatedWorkflowID) {
+	if !presentWriterID(row.CreatedBy) || !textPtr(row.CreatedModuleID) || !textPtr(row.CreatedWorkflowID) {
 		return nil, "contact fields are invalid"
 	}
 	channels := row.Emails != nil || row.Phones != nil || row.Addresses != nil || row.Tags != nil
@@ -254,7 +254,7 @@ func contactName(display, full *string) (string, string) {
 	case display != nil && full != nil && *display != *full:
 		return "", "contact name fields contradict"
 	case full != nil:
-		if !validText(*full, false) {
+		if !writerText(*full) {
 			return "", "contact fields are invalid"
 		}
 		return *full, ""
@@ -273,7 +273,7 @@ func stageEmails(rows *[]contactEmail) ([]stagedEmail, bool) {
 	out := make([]stagedEmail, 0, len(*rows))
 	seen := map[string]struct{}{}
 	for _, row := range *rows {
-		if row.ID == nil || !validID(*row.ID) || row.Email == nil || !contactEmailText(*row.Email) || !textPtr(row.Label) || !datePtr(row.EffectiveFrom) || !datePtr(row.EffectiveTo) || duplicate(seen, *row.ID) {
+		if row.ID == nil || !writerID(*row.ID) || row.Email == nil || !contactEmailText(*row.Email) || !textPtr(row.Label) || !datePtr(row.EffectiveFrom) || !datePtr(row.EffectiveTo) || duplicate(seen, *row.ID) {
 			return nil, false
 		}
 		out = append(out, stagedEmail{ID: *row.ID, Label: row.Label, Primary: row.Primary, Email: *row.Email, EffectiveFrom: row.EffectiveFrom, EffectiveTo: row.EffectiveTo})
@@ -288,7 +288,7 @@ func stagePhones(rows *[]contactPhoneRecord) ([]stagedPhone, bool) {
 	out := make([]stagedPhone, 0, len(*rows))
 	seen := map[string]struct{}{}
 	for _, row := range *rows {
-		if row.ID == nil || !validID(*row.ID) || row.PhoneE164 == nil || !contactPhone.MatchString(*row.PhoneE164) || !textPtr(row.Label) || !datePtr(row.EffectiveFrom) || !datePtr(row.EffectiveTo) || duplicate(seen, *row.ID) {
+		if row.ID == nil || !writerID(*row.ID) || row.PhoneE164 == nil || !contactPhone.MatchString(*row.PhoneE164) || !textPtr(row.Label) || !datePtr(row.EffectiveFrom) || !datePtr(row.EffectiveTo) || duplicate(seen, *row.ID) {
 			return nil, false
 		}
 		out = append(out, stagedPhone{ID: *row.ID, Label: row.Label, Primary: row.Primary, PhoneE164: *row.PhoneE164, EffectiveFrom: row.EffectiveFrom, EffectiveTo: row.EffectiveTo})
@@ -303,7 +303,7 @@ func stageAddresses(rows *[]contactAddress) ([]stagedAddress, bool) {
 	out := make([]stagedAddress, 0, len(*rows))
 	seen := map[string]struct{}{}
 	for _, row := range *rows {
-		if row.ID == nil || !validID(*row.ID) || !textPtr(row.Label) || !textPtr(row.Line1) || !textPtr(row.Line2) || !textPtr(row.City) || !textPtr(row.Region) || !textPtr(row.PostalCode) || !textPtr(row.Country) || !datePtr(row.EffectiveFrom) || !datePtr(row.EffectiveTo) || duplicate(seen, *row.ID) {
+		if row.ID == nil || !writerID(*row.ID) || !textPtr(row.Label) || !textPtr(row.Line1) || !textPtr(row.Line2) || !textPtr(row.City) || !textPtr(row.Region) || !textPtr(row.PostalCode) || !textPtr(row.Country) || !datePtr(row.EffectiveFrom) || !datePtr(row.EffectiveTo) || duplicate(seen, *row.ID) {
 			return nil, false
 		}
 		out = append(out, stagedAddress{
@@ -322,7 +322,7 @@ func stageTags(rows *[]contactTag) ([]stagedTag, bool) {
 	out := make([]stagedTag, 0, len(*rows))
 	seen := map[string]struct{}{}
 	for _, row := range *rows {
-		if row.ID == nil || !validID(*row.ID) || row.Tag == nil || *row.Tag == "" || !validText(*row.Tag, false) || duplicate(seen, *row.ID) {
+		if row.ID == nil || !writerID(*row.ID) || row.Tag == nil || *row.Tag == "" || !writerText(*row.Tag) || duplicate(seen, *row.ID) {
 			return nil, false
 		}
 		out = append(out, stagedTag{ID: *row.ID, Tag: *row.Tag})
@@ -337,7 +337,7 @@ func stageFields(rows *[]contactCustomField) ([]stagedField, string) {
 	out := make([]stagedField, 0, len(*rows))
 	seen := map[string]struct{}{}
 	for _, row := range *rows {
-		if row.DefinitionID == nil || !validID(*row.DefinitionID) || !requiredToken(row.Key) || !requiredToken(row.Label) || !requiredToken(row.Type) || duplicate(seen, *row.DefinitionID) {
+		if row.DefinitionID == nil || !writerID(*row.DefinitionID) || !writerToken(row.Key) || !writerToken(row.Label) || !writerToken(row.Type) || duplicate(seen, *row.DefinitionID) {
 			return nil, "contact fields are invalid"
 		}
 		switch {
@@ -360,29 +360,33 @@ func stageFields(rows *[]contactCustomField) ([]stagedField, string) {
 	return out, ""
 }
 
+// writerText matches portableexport plainText: CR, LF, NUL, and a sealed
+// value are refused. Tabs and whitespace are kept.
+func writerText(value string) bool {
+	return !strings.ContainsAny(value, "\r\n\x00") && !strings.Contains(value, "enc:v1:")
+}
+
+func writerID(value string) bool {
+	if value == "" || len(value) > 1<<10 || value != strings.TrimSpace(value) {
+		return false
+	}
+	return writerText(value)
+}
+
 func contactEmailText(value string) bool {
-	return value != "" && !strings.ContainsAny(value, " \t") && strings.Contains(value, "@") && validText(value, false)
+	return value != "" && !strings.ContainsAny(value, " \t") && strings.Contains(value, "@") && writerText(value)
 }
 
 func contactValue(value string) bool {
-	for _, r := range value {
-		switch r {
-		case '\n', '\r', '\t':
-			continue
-		}
-		if r < ' ' || r == '\u007f' {
-			return false
-		}
-	}
-	return true
+	return !strings.Contains(value, "\x00") && !strings.Contains(value, "enc:v1:")
 }
 
 func withheldReason(value string) bool {
-	return strings.TrimSpace(value) != "" && validText(value, false)
+	return strings.TrimSpace(value) != "" && writerText(value)
 }
 
 func textPtr(value *string) bool {
-	return value == nil || validText(*value, false)
+	return value == nil || writerText(*value)
 }
 
 func datePtr(value *string) bool {
@@ -399,16 +403,12 @@ func timestampPtr(value *string) bool {
 	return true
 }
 
-func presentID(value *string) bool {
-	return value == nil || validID(*value)
+func presentWriterID(value *string) bool {
+	return value == nil || writerID(*value)
 }
 
-func optionalToken(value *string) bool {
-	return value == nil || *value == "" || validID(*value)
-}
-
-func requiredToken(value *string) bool {
-	return value != nil && *value != "" && validText(*value, false)
+func writerToken(value *string) bool {
+	return value != nil && *value != "" && *value == strings.TrimSpace(*value) && writerText(*value)
 }
 
 func duplicate(seen map[string]struct{}, id string) bool {
