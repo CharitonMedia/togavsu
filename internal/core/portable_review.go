@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
@@ -85,6 +86,9 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 		return "", reviewRejected()
 	}
 	scope := portableimport.Scope{Owner: reviewOwner(p), Job: job}
+	if err := a.recordTransition(r.Context(), p, job, "stage_requested"); err != nil {
+		return "", err
+	}
 	preview, err := repo.Stage(r.Context(), scope, bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
 		cancelFailedPortableUpload(r.Context(), repo, scope)
@@ -93,6 +97,10 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	if !reviewStillClosed(preview) {
 		cancelFailedPortableUpload(r.Context(), repo, scope)
 		return "", reviewRejected()
+	}
+	if err := a.recordTransition(r.Context(), p, job, "staged"); err != nil {
+		cancelFailedPortableUpload(r.Context(), repo, scope)
+		return "", err
 	}
 	return job, nil
 }
@@ -148,7 +156,25 @@ func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job st
 	if err != nil && !errors.Is(err, portableimport.ErrCancelled) {
 		return reviewFailure(err)
 	}
+	if err := a.recordTransition(r.Context(), p, job, "cancel_requested"); err != nil {
+		return err
+	}
 	if err := repo.Cancel(r.Context(), scope); err != nil {
+		return reviewUnavailable()
+	}
+	return a.recordTransition(r.Context(), p, job, "cancelled")
+}
+
+// Record the intent before touching the encrypted store and the outcome before
+// acknowledging the operation. Only the opaque job ID and fixed states enter the log.
+func (a *portableReviewAdmin) recordTransition(ctx context.Context, p domain.Principal, job, state string) error {
+	if a.app.Audit == nil {
+		return reviewUnavailable()
+	}
+	_, err := a.app.Audit.Record(ctx, p, audit.Change{
+		Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "state", New: state,
+	})
+	if err != nil {
 		return reviewUnavailable()
 	}
 	return nil

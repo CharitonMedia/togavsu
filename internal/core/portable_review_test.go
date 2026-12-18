@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableexport"
@@ -296,6 +297,21 @@ func TestPortableReviewScreen(t *testing.T) {
 		t.Fatalf("reload after cancel: %s", failedReload.Header().Get("Location"))
 	}
 
+	rows, err := rh.audit.Rows(context.Background(), audit.RowQuery{Entity: "portable_import_stage", EntityID: domain.ID(job)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStates := map[string]bool{"stage_requested": true, "staged": true, "cancel_requested": true, "cancelled": true}
+	for _, row := range rows {
+		if !wantStates[row.NewValue] || row.ActorID != reviewOwnerA || row.Role != string(domain.RoleAdmin) || row.Source != string(domain.SourceUI) || row.Field != "state" || row.CreatedAt.IsZero() {
+			t.Fatalf("unexpected stage audit entry: %+v", row)
+		}
+		delete(wantStates, row.NewValue)
+	}
+	if len(wantStates) != 0 {
+		t.Fatalf("missing stage audit entries: %v", wantStates)
+	}
+
 	if treeHas(t, filepath.Join(rh.dir, portableImportDir), reviewSecretWho) || treeHas(t, filepath.Join(rh.dir, portableImportDir), reviewGarbage) {
 		t.Fatal("staging directory holds plaintext archive text")
 	}
@@ -335,10 +351,11 @@ type nopAuditor struct{}
 func (nopAuditor) SettingChanged(context.Context, settings.Change) error { return nil }
 
 type reviewHarness struct {
-	t    *testing.T
-	dir  string
-	repo *portableimport.Repository
-	h    http.Handler
+	t     *testing.T
+	dir   string
+	repo  *portableimport.Repository
+	audit *audit.Service
+	h     http.Handler
 }
 
 func newReviewHarness(t *testing.T) *reviewHarness {
@@ -356,12 +373,16 @@ func newReviewHarness(t *testing.T) *reviewHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rh := &reviewHarness{t: t, dir: dir, repo: repo}
+	aud, err := audit.New(audit.NewMemory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rh := &reviewHarness{t: t, dir: dir, repo: repo, audit: aud}
 	handler, err := dashboard.NewHandler(svc, nil, rh.principal, func(*http.Request) string { return reviewCSRF }, static.FS, shell.FS, dashtpl.FS, admin.FS)
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler.Portable = &portableReviewAdmin{app: &App{portableStaging: repo}}
+	handler.Portable = &portableReviewAdmin{app: &App{portableStaging: repo, Audit: aud}}
 	rh.h = handler.Routes()
 	return rh
 }
