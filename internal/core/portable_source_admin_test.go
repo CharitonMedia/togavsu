@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -371,94 +372,129 @@ func TestConfirmedUploadKeepsOriginalRevision(t *testing.T) {
 
 func TestIntakePublicationSerializesWithConfirmation(t *testing.T) {
 	rh := newReviewHarness(t)
-	job := rh.stageJob(reviewOwnerA, syntheticArchive(t))
-	entered := make(chan struct{})
+	ctx := context.Background()
+	job := confirmReady(t, rh, syntheticArchive(t))
+	install := rh.repo.InstallationID()
+	who := reviewPrincipal(reviewOwnerA)
+	key := bytes.Repeat([]byte{9}, sha256.Size)
+	repoA, err := openPortableStaging(rh.dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoB, err := openPortableStaging(rh.dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcA, err := openPortableSource(repoA, rh.audit, rh.users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcB, err := openPortableSource(repoB, rh.audit, rh.users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contender := &portableReviewAdmin{app: &App{portableStaging: repoA, Audit: rh.audit, portableSource: svcA}}
+	confirmer := &portableReviewAdmin{app: &App{portableStaging: repoB, Audit: rh.audit, portableSource: svcB}}
+
+	held := make(chan struct{})
 	release := make(chan struct{})
-	waiting := make(chan struct{})
-	var once sync.Once
-	sourceMarkerGate = func() {
-		close(entered)
+	sourceConfirmGate = func() {
+		close(held)
 		<-release
 	}
-	sourceJobWait = func() {
-		once.Do(func() { close(waiting) })
-	}
+	busy := make(chan struct{})
+	restoreBusy := portableimport.SetUploadLockObserver(func() { close(busy) })
 	t.Cleanup(func() {
-		sourceMarkerGate = func() {}
-		sourceJobWait = func() {}
+		sourceConfirmGate = func() {}
+		restoreBusy()
 	})
 
-	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	confirmDone := make(chan error, 1)
 	go func() {
-		firstDone <- rh.postForm(reviewOwnerA, sourcePath(job), sourceIntakeForm())
+		req := httptest.NewRequest(http.MethodPost, confirmPath(job), nil)
+		req.SetPathValue("job", job)
+		confirmDone <- confirmer.ConfirmSourceEvidence(req, who, job)
 	}()
-	<-entered
-	secondDone := make(chan *httptest.ResponseRecorder, 1)
+	<-held
+	saveDone := make(chan error, 1)
 	go func() {
 		form := sourceIntakeForm()
 		form.Set("profile_id", "profile-racer")
 		form.Set("evidence_reference", "evidence-racer")
 		form.Set("evidence_revision", "rev-racer")
 		form.Set("evidence_payload", "racer-evidence-secret")
-		secondDone <- rh.postForm(reviewOwnerA, sourcePath(job), form)
+		req := httptest.NewRequest(http.MethodPost, sourcePath(job), strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetPathValue("job", job)
+		saveDone <- contender.SaveSourceEvidence(req, who, job)
 	}()
-	<-waiting
-	reviewDone := make(chan *httptest.ResponseRecorder, 1)
-	confirmDone := make(chan *httptest.ResponseRecorder, 1)
-	go func() {
-		reviewDone <- rh.postForm(reviewOwnerA, reviewPath(job), url.Values{"csrf": {reviewCSRF}})
-	}()
-	go func() {
-		confirmDone <- rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
-	}()
+	select {
+	case <-busy:
+	case err := <-saveDone:
+		t.Fatalf("contender did not reach the upload exclusion: %v", err)
+	case err := <-confirmDone:
+		t.Fatalf("confirmation finished without the contender waiting: %v", err)
+	}
+	select {
+	case err := <-confirmDone:
+		t.Fatalf("confirmation finished while the reviewed upload still held the exclusion: %v", err)
+	default:
+	}
 	close(release)
+	if err := <-confirmDone; err != nil {
+		t.Fatalf("reviewed confirmation: %v", err)
+	}
+	if err := <-saveDone; !conflictMessage(err) {
+		t.Fatalf("delayed intake: %v", err)
+	}
 
-	first := <-firstDone
-	second := <-secondDone
-	reviewed := <-reviewDone
-	early := <-confirmDone
-	assertSafeRedirect(t, first, "Independent evidence saved.")
-	assertSafeRedirect(t, second, dashboard.PortableSourceConflict)
-	assertSafeRedirect(t, reviewed, "Evidence review recorded.")
-	if strings.Contains(second.Header().Get("Location"), "racer-evidence-secret") || strings.Contains(second.Header().Get("Location"), "rev-racer") {
-		t.Fatalf("racer redirect: %s", second.Header().Get("Location"))
-	}
-	if !strings.Contains(early.Header().Get("Location"), url.QueryEscape("Source evidence confirmed.")) {
-		assertSafeRedirect(t, early, dashboard.PortableSourceUnavailable)
-	}
-	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
-	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
-
-	ctx := context.Background()
-	install := rh.repo.InstallationID()
-	admin := reviewPrincipal(reviewOwnerA)
-	binding, err := rh.source.Recall(ctx, admin, install, job)
-	if err != nil || binding.EvidenceRevision != reviewRevision || binding.CommitAllowed || binding.DomainWrites != 0 {
-		t.Fatalf("binding %+v %v", binding, err)
-	}
 	rows, err := rh.audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "source_intake"})
+	if err != nil || len(rows) == 0 || !strings.HasSuffix(rows[len(rows)-1].NewValue, "\n"+reviewRevision) {
+		t.Fatalf("marker changed before the stale attempt: %+v %v", rows, err)
+	}
+	if err := rh.source.RegisterEvidence(ctx, who, portableimport.Evidence{
+		FirmID: install, Reference: reviewEvidenceRef, Revision: reviewRevisionNext,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset,
+		Payload: []byte(reviewNewerEvidence),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newer := url.Values{"csrf": {reviewCSRF}, "evidence_revision": {"rev-3"}, "evidence_payload": {"third-evidence-secret-9f3c"}}
+	req := httptest.NewRequest(http.MethodPost, sourcePath(job), strings.NewReader(newer.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetPathValue("job", job)
+	if err := contender.SaveSourceEvidence(req, who, job); !conflictMessage(err) {
+		t.Fatalf("newer revision after confirmation: %v", err)
+	}
+	rows, err = rh.audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "source_intake"})
 	if err != nil || len(rows) == 0 || !strings.HasSuffix(rows[len(rows)-1].NewValue, "\n"+reviewRevision) {
 		t.Fatalf("marker %+v %v", rows, err)
 	}
-	if _, stored, err := rh.repo.Evidence(ctx, install, "evidence-racer", "rev-racer"); err != nil || stored {
-		t.Fatalf("racer intake stored: ok=%v err=%v", stored, err)
-	}
-	reopened, err := openPortableSource(rh.repo, rh.audit, rh.users)
+	reopenedRepo, err := openPortableStaging(rh.dir, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recalled, err := reopened.Recall(ctx, admin, install, job)
-	if err != nil || recalled.EvidenceRevision != binding.EvidenceRevision || recalled.EvidenceReference != binding.EvidenceReference || recalled.CommitAllowed || recalled.DomainWrites != 0 {
-		t.Fatalf("reopened binding %+v %v", recalled, err)
+	reopened, err := openPortableSource(reopenedRepo, rh.audit, rh.users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := reopened.Recall(ctx, who, install, job)
+	if err != nil || binding.EvidenceRevision != reviewRevision || binding.EvidenceReference != reviewEvidenceRef || binding.CommitAllowed || binding.DomainWrites != 0 {
+		t.Fatalf("reopened binding %+v %v", binding, err)
 	}
 	reloaded := rh.postForm(reviewOwnerA, dashboard.PortableReviewPath+"/"+job+"/reload", url.Values{"csrf": {reviewCSRF}})
 	if reloaded.Code != http.StatusSeeOther || !strings.Contains(reloaded.Header().Get("Location"), "notice=") {
 		t.Fatalf("reload: %s", reloaded.Header().Get("Location"))
 	}
 	body := rh.follow(reviewOwnerA, reloaded).Body.String()
-	if !strings.Contains(body, "is confirmed") || strings.Contains(body, "Save newer evidence revision") || strings.Contains(body, ">Approve<") || strings.Contains(body, "racer-evidence-secret") {
-		t.Fatal("confirmed page changed after the racing intake")
+	if !strings.Contains(body, "is confirmed") || !strings.Contains(body, reviewEvidenceSecret) || strings.Contains(body, "racer-evidence-secret") || strings.Contains(body, "Save newer evidence revision") || strings.Contains(body, ">Approve<") {
+		t.Fatal("confirmed page changed after the delayed intake")
 	}
+}
+
+func conflictMessage(err error) bool {
+	var api *domain.APIError
+	return errors.As(err, &api) && api.Message == dashboard.PortableSourceConflict
 }
 
 func confirmReady(t *testing.T, rh *reviewHarness, archive []byte) string {

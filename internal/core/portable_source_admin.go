@@ -23,9 +23,14 @@ const (
 	sourcePayloadMax  = 1 << 20
 )
 
-// sourceMarkerGate runs after intake bytes are stored and before the marker is
-// published, while the upload lock is held. Tests use it to pause that gap.
+// sourceMarkerGate runs after the upload exclusion is held and before a new
+// intake marker is published. Tests use it to pause that gap. It must not
+// acquire the upload or scope locks.
 var sourceMarkerGate = func() {}
+
+// sourceConfirmGate runs after confirmation holds the upload exclusion and
+// before the association is published. Tests use it to pause that gap.
+var sourceConfirmGate = func() {}
 
 type sourceIntake struct {
 	profile   string
@@ -44,8 +49,11 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 	if err := r.ParseForm(); err != nil {
 		return sourceReadError(err)
 	}
-	unlock := a.lockJob(job)
-	defer unlock()
+	release, err := a.lockUpload(r.Context(), scope)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := a.refuseBoundIntake(r.Context(), p, install, job); err != nil {
 		return err
 	}
@@ -87,8 +95,11 @@ func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Pri
 	if err != nil {
 		return err
 	}
-	unlock := a.lockJob(job)
-	defer unlock()
+	release, err := a.lockUpload(r.Context(), scope)
+	if err != nil {
+		return err
+	}
+	defer release()
 	marker, evidence, profile, digest, err := a.currentEvidence(r.Context(), scope, install, job)
 	if err != nil {
 		return err
@@ -112,12 +123,16 @@ func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Pri
 // ConfirmSourceEvidence binds the reviewed evidence to this exact upload.
 // A successful return is checked again before the notice is shown.
 func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Principal, job string) error {
-	_, install, err := a.readySource(r, p, job)
+	scope, install, err := a.readySource(r, p, job)
 	if err != nil {
 		return err
 	}
-	unlock := a.lockJob(job)
-	defer unlock()
+	release, err := a.lockUpload(r.Context(), scope)
+	if err != nil {
+		return err
+	}
+	defer release()
+	sourceConfirmGate()
 	marker, hasMarker, err := a.readIntake(r.Context(), job)
 	if err != nil {
 		return sourceAuditError()
@@ -274,8 +289,9 @@ func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Princi
 }
 
 // publishUnbound writes the intake marker only while the scope lock shows that
-// this upload is still unbound. The caller already holds lockJob and must not
-// take it again.
+// this upload is still unbound. The caller already holds the upload exclusion
+// and must not take it again. The scope lock is acquired only inside
+// MutateUnbound and released before this function returns.
 func (a *portableReviewAdmin) publishUnbound(ctx context.Context, scope portableimport.Scope, p domain.Principal, job, value string) error {
 	err := a.repo().MutateUnbound(ctx, scope, func() error {
 		return a.writeMarker(ctx, p, job, sourceIntakeField, value)

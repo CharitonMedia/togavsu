@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -32,39 +31,23 @@ const portableArchiveMax = 32 << 20
 // staging repository. Source evidence review and confirmation use the
 // association service. Approval and domain writes stay closed.
 type portableReviewAdmin struct {
-	app   *App
-	jobMu sync.Mutex
-	jobs  map[string]*sync.Mutex
+	app *App
 }
 
-// sourceJobWait runs when an upload operation finds the per-upload mutex busy.
-// Tests use it to see that a competing call is waiting. It must not take the mutex.
-var sourceJobWait = func() {}
-
-// lockJob excludes intake publication, evidence review, and confirmation for
-// one upload. Acquire it before any repository lock and release it before
-// returning. Do not call lockJob again while holding it: the mutex is not
-// reentrant. Repository methods then take their own root, evidence, and scope
-// flocks and release them before they return. MutateUnbound and ConfirmBinding
-// share the scope flock, which is the cross-process exclusion for publishing
-// an intake marker and a source association. Those flocks are never held when
-// lockJob is called.
-func (a *portableReviewAdmin) lockJob(job string) func() {
-	a.jobMu.Lock()
-	if a.jobs == nil {
-		a.jobs = map[string]*sync.Mutex{}
+// lockUpload is the shared per-upload exclusion on the staging volume.
+// Acquire it before repository root, evidence, or scope locks. Release it
+// before returning. Do not call it while already holding it or any of those
+// repository locks.
+func (a *portableReviewAdmin) lockUpload(ctx context.Context, scope portableimport.Scope) (func(), error) {
+	repo := a.repo()
+	if repo == nil {
+		return nil, reviewUnavailable()
 	}
-	lock := a.jobs[job]
-	if lock == nil {
-		lock = &sync.Mutex{}
-		a.jobs[job] = lock
+	release, err := repo.LockUpload(ctx, scope)
+	if err != nil {
+		return nil, sourceUnavailable()
 	}
-	a.jobMu.Unlock()
-	if !lock.TryLock() {
-		sourceJobWait()
-		lock.Lock()
-	}
-	return lock.Unlock
+	return release, nil
 }
 
 func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job string) (dashboard.PortableReviewPage, error) {

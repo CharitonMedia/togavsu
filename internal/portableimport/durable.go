@@ -623,6 +623,75 @@ func (r *Repository) scopeLockPath(scope Scope) string {
 	return filepath.Join(r.root, scopeLockDir, scopeDigest(scope))
 }
 
+// uploadLockBusy runs when LockUpload finds the upload exclusion already held,
+// before this call waits. Tests use it to see that a contender reached the lock.
+var uploadLockBusy = func() {}
+
+// SetUploadLockObserver installs fn for the next contended LockUpload calls.
+// The returned function restores the previous observer.
+func SetUploadLockObserver(fn func()) func() {
+	previous := uploadLockBusy
+	if fn == nil {
+		fn = func() {}
+	}
+	uploadLockBusy = fn
+	return func() { uploadLockBusy = previous }
+}
+
+// LockUpload excludes intake publication and confirmation for one staged upload
+// across processes that share this repository directory. The lock file is
+// distinct from the scope flock. Callers acquire it before any root, evidence,
+// or scope lock and release it before returning. Do not call LockUpload again
+// while holding it, and do not acquire it from a function that already holds a
+// repository lock: those locks are taken only inside repository methods after
+// this one.
+func (r *Repository) LockUpload(ctx context.Context, scope Scope) (func(), error) {
+	if err := r.available(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := checkScope(scope); err != nil {
+		return nil, err
+	}
+	locks := filepath.Join(r.root, scopeLockDir)
+	if err := mkdirDurable(locks, r.root); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(locks, "upload-"+scopeDigest(scope))
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, fsModeFile)
+	if err != nil {
+		return nil, err
+	}
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if flockBusy(err) {
+		uploadLockBusy()
+		if err = ctx.Err(); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
+func flockBusy(err error) bool {
+	return errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN)
+}
+
 func (r *Repository) lockScope(scope Scope, create bool) (func(), error) {
 	// Lifecycle lock, then the stable scope lock. Drop the lifecycle lock
 	// once the scope lock is held so cleanup can walk other scopes. The scope
