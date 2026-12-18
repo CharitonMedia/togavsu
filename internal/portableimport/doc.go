@@ -11,6 +11,9 @@
 // persists the verified snapshot and that preview as AES-256-GCM bytes bound
 // to an authorized owner and job, using the core field key, so a later process
 // can replay the preview. Manifest source fields stay unverified claims.
+// The same seal stores an import profile, an independent evidence revision,
+// and one association from the staged digest to that evidence. This package
+// does not decide that the association is authorized.
 // CommitAllowed is always false. This package does not write domain rows,
 // ledgers, file bytes, audit history, or module schemas, and it has no
 // approval route.

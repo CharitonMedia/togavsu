@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/sha256"
 	"path/filepath"
 
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
@@ -13,8 +14,17 @@ import (
 const portableImportDir = "portable-import"
 
 func openPortableStaging(dataDir string, key []byte) (*portableimport.Repository, error) {
-	if dataDir == "" {
-		dataDir = DataDir
+	if len(key) != sha256.Size {
+		return nil, portableimport.ErrKeyUnavailable
+	}
+	if dataDir == "" || filepath.Clean(dataDir) == DataDir {
+		// The standard data volume is provisioned by the installation.
+		return portableimport.OpenRepository(filepath.Join(DataDir, portableImportDir), key)
+	}
+	// Record the existing parent, then create and sync only the directories
+	// below it. A retry uses that record when the children are already visible.
+	if err := portableimport.ProvisionDirectory(dataDir); err != nil {
+		return nil, err
 	}
 	return portableimport.OpenRepository(filepath.Join(dataDir, portableImportDir), key)
 }
