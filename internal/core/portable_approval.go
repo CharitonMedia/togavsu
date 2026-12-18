@@ -195,10 +195,13 @@ func applyOffer(page dashboard.PortableReviewPage, offer portableapproval.Offer)
 	}
 	page.ApprovalState = dashboard.PortableApprovalStateOpen
 	page.ApprovalRevision = offer.Revision
-	page.ApprovalContacts = make([]dashboard.PortableApprovalContact, len(offer.Eligible))
-	for i, id := range offer.Eligible {
-		_, ok := selected[id]
-		page.ApprovalContacts[i] = dashboard.PortableApprovalContact{SourceID: id, Selected: ok}
+	page.ApprovalContacts = make([]dashboard.PortableApprovalContact, len(offer.ContactDetails))
+	for i, contact := range offer.ContactDetails {
+		_, ok := selected[contact.SourceID]
+		page.ApprovalContacts[i] = dashboard.PortableApprovalContact{
+			SourceID: contact.SourceID, FullName: contact.FullName, Kind: contact.Kind,
+			Archived: contact.Archived, Selected: ok,
+		}
 	}
 	return page
 }

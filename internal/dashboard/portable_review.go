@@ -9,6 +9,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 // PortableReviewPath is the administrator review screen for one staged portable archive.
@@ -77,9 +78,10 @@ const (
 // cancel still apply. The text carries no job, owner, or evidence fields.
 const PortableSourceEarlier = "Stage this archive again to record independent evidence. Reload and cancel still work for this upload."
 
-// PortableApprovalFormBytes caps the contact-approval form. It carries a
-// revision and source ids, not an archive or an evidence payload.
-const PortableApprovalFormBytes = 64 << 10
+// PortableApprovalFormBytes allows every staged source ID in one form. URL
+// encoding can triple the ID bytes. Each normalized record has more non-ID
+// bytes than a source_id field adds, leaving the extra space for CSRF and revision.
+const PortableApprovalFormBytes = 3*portableimport.MaxProjectionBytes + (64 << 10)
 
 // PortableApprovalStale means the posted revision is not the revision derived now.
 const PortableApprovalStale = "The contact approval revision is no longer current."
@@ -117,10 +119,13 @@ const (
 	PortableApprovalStateOpen = "open"
 )
 
-// PortableApprovalContact is one eligible new contact. SourceID is the only
-// field shown. Selected marks the contacts covered by ApprovalRevision.
+// PortableApprovalContact is the review summary for one eligible contact.
+// Selected marks the contacts covered by ApprovalRevision.
 type PortableApprovalContact struct {
 	SourceID string
+	FullName string
+	Kind     string
+	Archived bool
 	Selected bool
 }
 

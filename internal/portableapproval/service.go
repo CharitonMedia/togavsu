@@ -77,17 +77,26 @@ func (d Denial) Is(target error) bool { return target == ErrDenied }
 // preview revision for SourceIDs exactly. Eligible lists every new contact
 // the caller may select. An empty Selection.SourceIDs means that whole list.
 // StoredState is the seal on disk. CommitAllowed is false and DomainWrites
-// is zero. This value does not include contact names or projections.
+// is zero. ContactDetails contains only the summary fields shown for review.
 type Offer struct {
 	Revision        string
 	SourceIDs       []string
 	Eligible        []string
+	ContactDetails  []ContactSummary
 	Current         bool
 	StoredState     string
 	StoredRevision  string
 	StoredSourceIDs []string
 	CommitAllowed   bool
 	DomainWrites    int
+}
+
+// ContactSummary identifies an eligible contact without exposing sensitive fields.
+type ContactSummary struct {
+	SourceID string
+	FullName string `json:"full_name"`
+	Kind     string `json:"kind"`
+	Archived bool   `json:"archived"`
 }
 
 // Selection is the contacts an administrator asks to approve. Revision is
@@ -181,12 +190,16 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	if err != nil {
 		return Offer{}, err
 	}
-	eligible, err := s.eligibleNew(ctx, principal, sel)
+	details, err := s.eligibleNew(ctx, principal, sel)
 	if err != nil {
 		if len(sel.SourceIDs) == 0 && (errors.Is(err, ErrStale) || errors.Is(err, ErrDenied)) {
 			return offer, nil
 		}
 		return Offer{}, err
+	}
+	eligible := make([]string, 0, len(details))
+	for _, contact := range details {
+		eligible = append(eligible, contact.SourceID)
 	}
 	selected := eligible
 	if len(sel.SourceIDs) > 0 {
@@ -198,7 +211,8 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 			return Offer{}, Denial{Reason: ReasonRejected}
 		}
 	}
-	offer.Eligible = append([]string(nil), eligible...)
+	offer.Eligible = eligible
+	offer.ContactDetails = details
 	if len(selected) == 0 {
 		offer.Current = true
 		return offer, nil
@@ -488,7 +502,7 @@ func (s *Service) boundPreview(ctx context.Context, sel Selection) (portableimpo
 
 // eligibleNew lists staged contacts that are new, ready, and free of unmapped
 // fields. A sensitive contact is omitted when the caller cannot write it.
-func (s *Service) eligibleNew(ctx context.Context, principal domain.Principal, sel Selection) ([]string, error) {
+func (s *Service) eligibleNew(ctx context.Context, principal domain.Principal, sel Selection) ([]ContactSummary, error) {
 	scope, _, preview, _, err := s.boundPreview(ctx, sel)
 	if err != nil {
 		return nil, err
@@ -499,7 +513,7 @@ func (s *Service) eligibleNew(ctx context.Context, principal domain.Principal, s
 			findings[finding.SourceID] = struct{}{}
 		}
 	}
-	var ids []string
+	var contacts []ContactSummary
 	for _, record := range preview.Records {
 		if record.Identity.Entity != entityContacts || record.Disposition != dispositionReady {
 			continue
@@ -527,10 +541,15 @@ func (s *Service) eligibleNew(ctx context.Context, principal domain.Principal, s
 				continue
 			}
 		}
-		ids = append(ids, id)
+		var contact ContactSummary
+		if err := json.Unmarshal(projection, &contact); err != nil {
+			return nil, ErrUnavailable
+		}
+		contact.SourceID = id
+		contacts = append(contacts, contact)
 	}
-	slices.Sort(ids)
-	return slices.Compact(ids), nil
+	slices.SortFunc(contacts, func(a, b ContactSummary) int { return strings.Compare(a.SourceID, b.SourceID) })
+	return slices.CompactFunc(contacts, func(a, b ContactSummary) bool { return a.SourceID == b.SourceID }), nil
 }
 
 func subsetIDs(ids, eligible []string) bool {

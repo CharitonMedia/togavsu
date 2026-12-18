@@ -45,12 +45,12 @@ func TestPortableContactApproval(t *testing.T) {
 	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
 	page := rh.follow(reviewOwnerA, confirmed)
 	body := page.Body.String()
-	for _, hidden := range []string{approvalReadyName, approvalNextName, approvalSSN, approvalMappedBy, approvalHeldID, approvalMappedID, reviewSystem, reviewDataset} {
+	for _, hidden := range []string{approvalSSN, approvalMappedBy, approvalHeldID, approvalMappedID, reviewSystem, reviewDataset} {
 		if strings.Contains(body, hidden) {
 			t.Fatalf("page disclosed %q", hidden)
 		}
 	}
-	for _, want := range []string{approvalReadyID, approvalNextID, dashboard.PortableApprovalNone, "Commit is not available", "does not write firm records"} {
+	for _, want := range []string{approvalReadyID, approvalNextID, approvalReadyName, approvalNextName, dashboard.PortableApprovalNone, "Commit is not available", "does not write firm records"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q", want)
 		}
@@ -97,7 +97,7 @@ func TestPortableContactApproval(t *testing.T) {
 		t.Fatalf("owner mismatch %s unknown %s", other.Header().Get("Location"), unknown.Header().Get("Location"))
 	}
 	otherPage := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerB, string(domain.RoleAdmin), nil, "")
-	if !strings.Contains(otherPage.Body.String(), dashboard.PortableReviewUnavailable) || strings.Contains(otherPage.Body.String(), approvalReadyID) || strings.Contains(otherPage.Body.String(), revision) {
+	if !strings.Contains(otherPage.Body.String(), dashboard.PortableReviewUnavailable) || strings.Contains(otherPage.Body.String(), approvalReadyID) || strings.Contains(otherPage.Body.String(), approvalReadyName) || strings.Contains(otherPage.Body.String(), revision) {
 		t.Fatal("another administrator saw the contact approval")
 	}
 
@@ -112,8 +112,8 @@ func TestPortableContactApproval(t *testing.T) {
 	if previewRevision == revision || !strings.Contains(previewBody, `value="`+approvalNextID+`" checked`) || strings.Contains(previewBody, `value="`+approvalReadyID+`" checked`) {
 		t.Fatalf("preview revision %s body checked wrong", previewRevision)
 	}
-	if strings.Contains(previewBody, approvalNextName) || strings.Contains(previewBody, approvalSSN) {
-		t.Fatal("preview disclosed contact text")
+	if !strings.Contains(previewBody, approvalNextName) || strings.Contains(previewBody, approvalSSN) {
+		t.Fatal("preview did not show the authorized contact summary or exposed a protected identifier")
 	}
 	approved := rh.postForm(reviewOwnerA, approvalPath(job), url.Values{
 		"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {previewRevision}, "source_id": {approvalNextID},
@@ -125,7 +125,7 @@ func TestPortableContactApproval(t *testing.T) {
 			t.Fatalf("stored page missing %q", want)
 		}
 	}
-	if strings.Contains(storedPage, approvalNextName) || strings.Contains(storedPage, approvalSSN) || strings.Contains(storedPage, ">Approve<") {
+	if strings.Contains(storedPage, approvalSSN) || strings.Contains(storedPage, ">Approve<") {
 		t.Fatal("stored page disclosed contact text or an unbound approve button")
 	}
 	stored, ok, err := rh.repo.ContactApproval(ctx, approvalScope(t, rh, job))
@@ -187,8 +187,33 @@ func TestPortableContactApproval(t *testing.T) {
 			t.Fatalf("restart missing %q", want)
 		}
 	}
-	if strings.Contains(restartedBody, approvalNextName) || strings.Contains(restartedBody, approvalSSN) {
-		t.Fatal("restart disclosed contact text")
+	if !strings.Contains(restartedBody, approvalNextName) || strings.Contains(restartedBody, approvalSSN) {
+		t.Fatal("restart did not preserve authorized summary or hid the identifier incorrectly")
+	}
+}
+
+func TestPortableContactApprovalAcceptsLargeSelection(t *testing.T) {
+	rh := newReviewHarness(t)
+	bindContactApproval(t, rh)
+	var ids, lines []string
+	for i := range 72 {
+		id := fmt.Sprintf("contact-%02d-%s", i, strings.Repeat("x", 960))
+		ids = append(ids, id)
+		lines = append(lines, fmt.Sprintf(`{"id":%q,"kind":"person","full_name":"Synthetic Contact","archived":false}`, id))
+	}
+	job := confirmReady(t, rh, contactApprovalArchive(t, lines))
+	csrf := url.Values{"csrf": {reviewCSRF}}
+	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), csrf)
+	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
+	revision := approvalRevision(t, rh.follow(reviewOwnerA, confirmed).Body.String())
+	form := url.Values{"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {revision}, "source_id": ids}
+	if len(form.Encode()) <= 64<<10 {
+		t.Fatal("fixture did not exceed the old form limit")
+	}
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), form), dashboard.PortableApprovalStoredNotice)
+	stored, ok, err := rh.repo.ContactApproval(context.Background(), approvalScope(t, rh, job))
+	if err != nil || !ok || len(stored.Contacts) != len(ids) {
+		t.Fatalf("large approval: stored=%v contacts=%d err=%v", ok, len(stored.Contacts), err)
 	}
 }
 
@@ -218,7 +243,7 @@ func TestPortableContactApprovalPendingAndRace(t *testing.T) {
 	rh.repo = reopened
 	bindContactApproval(t, rh)
 	pending := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "").Body.String()
-	if !strings.Contains(pending, dashboard.PortableApprovalPending) || strings.Contains(pending, dashboard.PortableApprovalPublished) || strings.Contains(pending, approvalReadyName) {
+	if !strings.Contains(pending, dashboard.PortableApprovalPending) || strings.Contains(pending, dashboard.PortableApprovalPublished) || !strings.Contains(pending, approvalReadyName) || strings.Contains(pending, approvalSSN) {
 		t.Fatalf("pending status: %s", pending)
 	}
 	finished := rh.postForm(reviewOwnerA, approvalPath(job), form)
@@ -358,6 +383,11 @@ func approvalArchive(t *testing.T) []byte {
 		`{"id":"` + approvalHeldID + `","display_name":"Ada","full_name":"Grace","kind":"person"}`,
 		`{"id":"` + approvalMappedID + `","kind":"person","full_name":"Mapped Secret","archived":false,"created_by":"` + approvalMappedBy + `"}`,
 	}
+	return contactApprovalArchive(t, lines)
+}
+
+func contactApprovalArchive(t *testing.T, lines []string) []byte {
+	t.Helper()
 	const schema = `{
   "type": "object",
   "required": ["id", "kind", "full_name", "archived"],

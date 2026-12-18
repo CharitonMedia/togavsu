@@ -102,7 +102,7 @@
 <form method="post" action="/admin/portable-import/{{.Job}}/contacts">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="revision" value="{{.ApprovalRevision}}">
-{{range .ApprovalContacts}}<label><input type="checkbox" name="source_id" value="{{.SourceID}}"{{if .Selected}} checked{{end}}> <code>{{.SourceID}}</code></label>{{end}}
+{{range .ApprovalContacts}}<label><input type="checkbox" name="source_id" value="{{.SourceID}}"{{if .Selected}} checked{{end}}> {{.FullName}} · {{.Kind}}{{if .Archived}} · Archived{{end}} (<code>{{.SourceID}}</code>)</label>{{end}}
 <div><button type="submit" name="intent" value="preview">Show revision for this selection</button></div>
 <div><button type="submit" name="intent" value="approve">Approve this selection</button></div>
 </form>
