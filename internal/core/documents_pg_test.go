@@ -1900,6 +1900,7 @@ func TestDocumentsScreens(t *testing.T) {
 		{"16-walled-deadline-staff", "staff", "/calendar/deadlines/" + hidden, 0},
 		{"17-signed-out-calendar", "anonymous", "/calendar", 0},
 		{"18-contacts-csv", "staff", "/practice/contacts", 0},
+		{"19-contacts-zip", "admin", "/practice/contacts", 0},
 	}
 	plan := map[string]any{"base": d.srv.URL, "pages": steps,
 		"roles": map[string]any{"staff": cookies(d.staff), "attorney": cookies(d.atty), "admin": cookies(d.admin), "anonymous": []any{}}}
@@ -1942,6 +1943,10 @@ func TestDocumentsScreens(t *testing.T) {
 			}
 		case "18-contacts-csv":
 			if p.Download != "contacts.csv" {
+				t.Errorf("%s: downloaded %q", p.Name, p.Download)
+			}
+		case "19-contacts-zip":
+			if p.Download != "contacts.zip" {
 				t.Errorf("%s: downloaded %q", p.Name, p.Download)
 			}
 		}
