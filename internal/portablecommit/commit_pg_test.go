@@ -157,10 +157,19 @@ func TestCommitRollsBack(t *testing.T) {
 	w := newWorld(t, richLine(sourceID, secretName, secretSSN))
 	sel := w.approve(t, sourceID)
 	published := count(t, w.pool, `SELECT count(*) FROM audit_log WHERE field = 'approval_published'`)
-	setCommitFault(func() error { return errors.New("rollback fault") })
+	var listDuring []domain.Contact
+	var readErr error
+	fault := errors.New("rollback fault")
+	setCommitFault(func() error {
+		listDuring, readErr = w.contacts.ListContacts(ctx, w.admin)
+		return fault
+	})
 	t.Cleanup(func() { setCommitFault(nil) })
-	if _, err := w.commit.Commit(ctx, w.admin, sel); err == nil {
-		t.Fatal("faulted commit succeeded")
+	if _, err := w.commit.Commit(ctx, w.admin, sel); !errors.Is(err, fault) {
+		t.Fatalf("commit did not reach the rollback barrier: %v", err)
+	}
+	if readErr != nil || len(listDuring) != 0 {
+		t.Fatalf("ordinary practice read exposed an uncommitted contact: count=%d err=%v", len(listDuring), readErr)
 	}
 	if count(t, w.pool, `SELECT count(*) FROM contacts`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_contact_provenance`) != 0 || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = $1`, auditEntity) != 0 {
 		t.Fatal("faulted commit left a contact, provenance row, or commit audit")

@@ -135,12 +135,14 @@ func (s *Service) Commit(ctx context.Context, principal domain.Principal, sel po
 		return Result{}, err
 	}
 	var result Result
-	err = s.durable.Transact(ctx, func(ctx context.Context) error {
+	err = s.durable.Transact(ctx, s.contacts, func(ctx context.Context, contacts *practice.Service) error {
 		if audit.Tx(ctx, s.durable.Pool()) == nil {
 			return ErrUnavailable
 		}
+		writer := *s
+		writer.contacts = contacts
 		var err error
-		result, err = s.commit(ctx, principal, sel, grant)
+		result, err = writer.commit(ctx, principal, sel, grant)
 		return err
 	})
 	if errors.Is(err, practice.ErrTransactionOpen) {
