@@ -26,6 +26,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
+	"github.com/CharitonMedia/togavsu/internal/portableexport"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -45,6 +46,127 @@ const (
 	secretRaw   = "raw-evidence-secret-9f3c2a7b"
 	sourceID    = "c-ready"
 )
+
+func TestCommitCanonicalExport(t *testing.T) {
+	when := time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)
+	contact := portableexport.Contact{
+		ID: sourceID, Kind: "person", FullName: secretName, GivenName: "Synthetic", FamilyName: "Person",
+		CreatedAt: when, UpdatedAt: when,
+		Emails: []portableexport.Email{{
+			ID: "e1", Label: "work", Primary: true, Email: "synthetic@example.test", EffectiveFrom: "2026-01-02",
+		}},
+	}
+	t.Run("empty metadata", func(t *testing.T) {
+		raw := canonicalArchive(t, contact)
+		line := archiveContactLine(t, raw)
+		for _, want := range []string{`"created_by":""`, `"created_module_id":""`, `"created_workflow_id":""`, `"custom_fields":[]`} {
+			if !strings.Contains(line, want) {
+				t.Fatalf("canonical export dropped %s from %s", want, line)
+			}
+		}
+		w := openWorld(t)
+		w.addArchive(t, "job-1", raw)
+		staged, err := w.repo.Projection(context.Background(), portableimport.Scope{Owner: w.install, Job: "job-1"}, "contacts", sourceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{`"created_by":""`, `"created_module_id":""`, `"created_workflow_id":""`, `"custom_fields":[]`} {
+			if !strings.Contains(string(staged), want) {
+				t.Fatalf("staged projection dropped %s from %s", want, staged)
+			}
+		}
+		sel := w.approve(t, sourceID)
+		first, err := w.commit.Commit(context.Background(), w.admin, sel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first.Repeated || len(first.Contacts) != 1 || first.Contacts[0].SourceID != sourceID {
+			t.Fatalf("commit %+v", first)
+		}
+		var module, workflow, full, createdBy string
+		if err := w.pool.QueryRowContext(context.Background(), `SELECT created_module_id, created_workflow_id, full_name, created_by FROM contacts WHERE id = $1`, string(first.Contacts[0].ContactID)).Scan(&module, &workflow, &full, &createdBy); err != nil {
+			t.Fatal(err)
+		}
+		if module != "" || workflow != "" || full != secretName || createdBy != string(w.admin.UserID) {
+			t.Fatalf("destination module=%q workflow=%q name=%q by=%q", module, workflow, full, createdBy)
+		}
+		emails, err := w.contacts.ListEmails(context.Background(), w.admin, first.Contacts[0].ContactID)
+		if err != nil || len(emails) != 1 || emails[0].Email != "synthetic@example.test" {
+			t.Fatalf("emails %+v %v", emails, err)
+		}
+	})
+	t.Run("populated created_by", func(t *testing.T) {
+		mapped := contact
+		mapped.ID = "c-mapped"
+		mapped.CreatedBy = "user-1"
+		w := openWorld(t)
+		w.addArchive(t, "job-1", canonicalArchive(t, mapped))
+		_, err := w.approval.Revision(context.Background(), w.admin, portableapproval.Selection{
+			FirmID: w.install, JobID: "job-1", ProfileID: profileID, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent, SourceIDs: []string{"c-mapped"},
+		})
+		denial, ok := err.(portableapproval.Denial)
+		if !ok || denial.Reason != portableapproval.ReasonUnmapped {
+			t.Fatalf("populated created_by: %v", err)
+		}
+	})
+	t.Run("populated custom field", func(t *testing.T) {
+		fielded := contact
+		fielded.ID = "c-field"
+		fielded.CustomFields = []portableexport.CustomField{{DefinitionID: "field-1", Key: "note", Label: "Note", Type: "text", Value: "x"}}
+		w := openWorld(t)
+		w.addArchive(t, "job-1", canonicalArchive(t, fielded))
+		_, err := w.approval.Revision(context.Background(), w.admin, portableapproval.Selection{
+			FirmID: w.install, JobID: "job-1", ProfileID: profileID, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent, SourceIDs: []string{"c-field"},
+		})
+		denial, ok := err.(portableapproval.Denial)
+		if !ok || denial.Reason != portableapproval.ReasonUnmapped {
+			t.Fatalf("populated custom field: %v", err)
+		}
+	})
+}
+
+func canonicalArchive(t *testing.T, contact portableexport.Contact) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	err := portableexport.WriteContacts(context.Background(), &buf, portableexport.ContactsRequest{
+		ExportID: "job-1", ApplicationVersion: "dev",
+		CreatedAt: time.Date(2026, 12, 16, 15, 30, 0, 0, time.UTC),
+		Source:    portableexport.SourceIdentity{System: verifiedSys, DatasetID: verifiedSet},
+		Contacts:  []portableexport.Contact{contact},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func archiveContactLine(t *testing.T, raw []byte) string {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file *zip.File
+	for _, member := range reader.File {
+		if member.Name == "data/contacts.jsonl" {
+			file = member
+			break
+		}
+	}
+	if file == nil {
+		t.Fatal("canonical archive has no contacts stream")
+	}
+	body, err := file.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	line, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(line)
+}
 
 func TestCommitApprovedContact(t *testing.T) {
 	ctx := context.Background()
@@ -635,7 +757,7 @@ type world struct {
 	source    *portablesource.Service
 }
 
-func newWorld(t *testing.T, line string) *world {
+func openWorld(t *testing.T) *world {
 	t.Helper()
 	ctx := context.Background()
 	pool := commitDB(t)
@@ -687,14 +809,24 @@ func newWorld(t *testing.T, line string) *world {
 	if err := source.RegisterEvidence(ctx, admin, evidenceAt(w.install, revCurrent)); err != nil {
 		t.Fatal(err)
 	}
+	return w
+}
+
+func newWorld(t *testing.T, line string) *world {
+	t.Helper()
+	w := openWorld(t)
 	w.addJob(t, "job-1", line)
 	return w
 }
 
 func (w *world) addJob(t *testing.T, job, line string) {
 	t.Helper()
+	w.addArchive(t, job, archive(t, job, line))
+}
+
+func (w *world) addArchive(t *testing.T, job string, raw []byte) {
+	t.Helper()
 	ctx := context.Background()
-	raw := archive(t, job, line)
 	if _, err := w.repo.Stage(ctx, portableimport.Scope{Owner: w.install, Job: job}, bytes.NewReader(raw), int64(len(raw))); err != nil {
 		t.Fatal(err)
 	}

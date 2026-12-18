@@ -77,8 +77,12 @@ func validateContact(contact Contact) error {
 	if _, err := utcTimestamp(contact.UpdatedAt); err != nil {
 		return fmt.Errorf("portableexport: contact updated_at: %w", err)
 	}
-	if err := validID(contact.CreatedBy); err != nil {
-		return err
+	// An empty created_by is optional provenance. A claimed source user still
+	// has to be a real id so it cannot pass as an empty field.
+	if contact.CreatedBy != "" {
+		if err := validID(contact.CreatedBy); err != nil {
+			return err
+		}
 	}
 	if !contact.HistoryUnavailable {
 		if err := normalizeEmails(contact.Emails); err != nil {
