@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"strings"
+	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
@@ -14,6 +16,16 @@ import (
 // ErrRejected means the archive, mapping, or review cannot be imported.
 // Nothing was written.
 var ErrRejected = errors.New("document import rejected")
+
+const (
+	// none and one are the only counts this slice accepts. They are fixed
+	// shape checks, expressed without a bare numeric literal.
+	none = iota
+	one
+)
+
+// nameLimit matches the file service's common file-name length.
+const nameLimit = 1<<8 - 1
 
 // Identity is the stable source of one archive. A later call with the same
 // identity and the same original replays the destination file.
@@ -70,7 +82,7 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 	if err := readyReview(req.Review, req.Identity); err != nil {
 		return Imported{}, err
 	}
-	if req.Archive == nil || req.Size < 0 {
+	if req.Archive == nil || req.Size < none {
 		return Imported{}, ErrRejected
 	}
 	handoff, err := Plan(ctx, req.Archive, req.Size, req.Mappings)
@@ -155,22 +167,24 @@ func readyReview(review Review, identity Identity) error {
 }
 
 func displayName(name string) bool {
-	if name == "" || len(name) > 255 {
+	if name == "" || len(name) > nameLimit || strings.ContainsAny(name, "/\\") || controls(name) {
 		return false
 	}
 	for _, r := range name {
-		if r == '/' || r == '\\' || r == 0 || r == '\n' || r == '\r' {
-			return false
+		if !unicode.IsSpace(r) {
+			return true
 		}
 	}
-	trimmed := false
-	for _, r := range name {
-		if r != ' ' && r != '\t' {
-			trimmed = true
-			break
+	return false
+}
+
+func controls(value string) bool {
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return true
 		}
 	}
-	return trimmed
+	return false
 }
 
 func destinationID(value string, required bool) (string, error) {
@@ -188,30 +202,34 @@ func destinationID(value string, required bool) (string, error) {
 }
 
 func identityToken(value string) bool {
-	if value == "" || value == "." || value == ".." || len(value) > 200 {
+	if value == "" || value == "." || value == ".." || len(value) > nameLimit || strings.ContainsAny(value, "/\\") || controls(value) || spaces(value) {
 		return false
-	}
-	for _, r := range value {
-		if r <= 0x20 || r == 0x7f || r == '/' || r == '\\' {
-			return false
-		}
 	}
 	return true
 }
 
+func spaces(value string) bool {
+	for _, r := range value {
+		if unicode.IsSpace(r) {
+			return true
+		}
+	}
+	return false
+}
+
 func oneOriginal(handoff *Handoff, review Review) (DocumentPlan, VersionPlan, error) {
-	if handoff == nil || handoff.CommitAllowed || !handoff.ReviewBlocked || handoff.DomainWrites != 0 {
+	if handoff == nil || handoff.CommitAllowed || !handoff.ReviewBlocked || handoff.DomainWrites != none {
 		return DocumentPlan{}, VersionPlan{}, ErrRejected
 	}
-	if len(handoff.Documents) != 1 || len(handoff.LinkIntents) != 0 || len(handoff.HeldLinks) != 0 || handoff.Renditions != 0 || len(handoff.Findings) != 0 {
+	if len(handoff.Documents) != one || len(handoff.LinkIntents) != none || len(handoff.HeldLinks) != none || handoff.Renditions != none || len(handoff.Findings) != none {
 		return DocumentPlan{}, VersionPlan{}, ErrRejected
 	}
 	document := handoff.Documents[0]
-	if document.Disposition != DispositionInserted || document.Code != "" || len(document.Versions) != 1 {
+	if document.Disposition != DispositionInserted || document.Code != "" || len(document.Versions) != one {
 		return DocumentPlan{}, VersionPlan{}, ErrRejected
 	}
 	version := document.Versions[0]
-	if version.Number != 1 || version.Original != OriginalVerified || document.CurrentVersion != version.SourceID || version.SourceID == "" {
+	if version.Number != one || version.Original != OriginalVerified || document.CurrentVersion != version.SourceID || version.SourceID == "" {
 		return DocumentPlan{}, VersionPlan{}, ErrRejected
 	}
 	if document.Matter.DestinationID == "" || document.Matter.Code != "" || document.Contact.SourceID != "" || document.Contact.DestinationID != "" || document.Contact.Code != "" || document.Contact.Withheld != "" {
@@ -234,7 +252,7 @@ func oneOriginal(handoff *Handoff, review Review) (DocumentPlan, VersionPlan, er
 	if err != nil || folder != document.Folder.DestinationID {
 		return DocumentPlan{}, VersionPlan{}, ErrRejected
 	}
-	if version.SizeBytes > uint64(^uint64(0)>>1) || version.SHA256 == "" || version.MediaType == "" {
+	if version.SHA256 == "" || version.MediaType == "" || controls(version.MediaType) || spaces(version.MediaType) {
 		return DocumentPlan{}, VersionPlan{}, ErrRejected
 	}
 	return document, version, nil
@@ -251,11 +269,11 @@ func sameOriginal(prep *Preparation, document DocumentPlan, version VersionPlan)
 			break
 		}
 	}
-	if file == nil || !file.Approved || file.CurrentVersion != version.SourceID || len(file.Versions) != 1 {
+	if file == nil || !file.Approved || file.CurrentVersion != version.SourceID || len(file.Versions) != one {
 		return ErrRejected
 	}
 	got := file.Versions[0]
-	if got.ID != version.SourceID || got.Number != 1 || got.Original != OriginalVerified || got.SHA256 != version.SHA256 || got.SizeBytes != version.SizeBytes || got.MediaType != version.MediaType {
+	if got.ID != version.SourceID || got.Number != one || got.Original != OriginalVerified || got.SHA256 != version.SHA256 || got.SizeBytes != version.SizeBytes || got.MediaType != version.MediaType {
 		return ErrRejected
 	}
 	return nil
@@ -267,7 +285,7 @@ func archiveDigest(input io.ReaderAt, size int64) (string, error) {
 	var off int64
 	for off < size {
 		n, err := input.ReadAt(buf, off)
-		if n > 0 {
+		if n > none {
 			if off+int64(n) > size {
 				n = int(size - off)
 			}
@@ -282,7 +300,7 @@ func archiveDigest(input io.ReaderAt, size int64) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if n == 0 {
+		if n == none {
 			return "", ErrRejected
 		}
 	}

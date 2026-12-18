@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"strings"
+	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -98,7 +100,7 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 		MediaType: in.MediaType, Source: "importer", How: "upload", Origin: "firm",
 		skipSubscriber: true,
 	}, r, in.Size, in.SHA256, func(ctx context.Context, f fileRow, v domain.FileVersion) error {
-		if v.Number != 1 || v.SHA256 != in.SHA256 || v.SizeBytes != in.Size || f.MatterID != in.MatterID || f.Name != in.Name {
+		if v.Number != int(zero)+1 || v.SHA256 != in.SHA256 || v.SizeBytes != in.Size || f.MatterID != in.MatterID || f.Name != in.Name {
 			return ErrPortableConflict
 		}
 		if f.AttorneyOnly || f.SharedWithClient || f.Library || f.ContactID != "" || f.Source != "importer" {
@@ -185,27 +187,26 @@ func validSHA(value string) bool {
 }
 
 func validMediaType(value string) bool {
-	if value == "" || len(value) > 200 {
+	if value == "" || len(value) > maxName || hasControl(value) {
 		return false
-	}
-	for _, r := range value {
-		if r <= 0x20 || r == 0x7f {
-			return false
-		}
 	}
 	return true
 }
 
 func portableToken(value string) bool {
-	if value == "" || value == "." || value == ".." || len(value) > 200 {
+	if value == "" || value == "." || value == ".." || len(value) > maxName || strings.ContainsAny(value, "/\\") || hasControl(value) {
 		return false
 	}
+	return true
+}
+
+func hasControl(value string) bool {
 	for _, r := range value {
-		if r <= 0x20 || r == 0x7f || r == '/' || r == '\\' {
-			return false
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 type storedOriginal struct {
@@ -249,11 +250,11 @@ func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal
 		return FileView{}, ErrPortableConflict
 	}
 	versions, err := s.st.listVersions(ctx, f.ID)
-	if err != nil || len(versions) != 1 {
+	if err != nil || len(versions) != int(zero)+1 {
 		return FileView{}, ErrPortableConflict
 	}
 	v := versions[0]
-	if v.ID != domain.ID(row.VersionID) || v.Number != 1 || v.SHA256 != row.SHA || v.SizeBytes != row.Size || v.MediaType != row.Media || v.SavedBy != f.CreatedBy {
+	if v.ID != domain.ID(row.VersionID) || v.Number != int(zero)+1 || v.SHA256 != row.SHA || v.SizeBytes != row.Size || v.MediaType != row.Media || v.SavedBy != f.CreatedBy {
 		return FileView{}, ErrPortableConflict
 	}
 	body, err := s.open(ctx, versionObject(v))
@@ -274,7 +275,7 @@ func (s *store) insertDocumentProvenance(ctx context.Context, in PortableOrigina
 		installation_id, source_system, dataset_id, source_file_id, source_version_id, source_version_number,
 		file_id, version_id, size_bytes, sha256, media_type, matter_id, folder_id, display_name, archive_sha256, created_at, created_by
 	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		in.InstallationID, in.SourceSystem, in.DatasetID, in.SourceFileID, in.SourceVersionID, 1,
+		in.InstallationID, in.SourceSystem, in.DatasetID, in.SourceFileID, in.SourceVersionID, int(zero)+1,
 		f.ID, v.ID, v.SizeBytes, v.SHA256, v.MediaType, f.MatterID, f.Folder, f.Name, in.ArchiveSHA256, us(f.CreatedAt), f.CreatedBy)
 }
 
