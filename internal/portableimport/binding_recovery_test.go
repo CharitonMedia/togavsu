@@ -134,12 +134,34 @@ func TestInterruptedPendingRetriesAfterReopen(t *testing.T) {
 }
 
 func TestCleanupWaitsForTheEvidenceInstallLock(t *testing.T) {
-	repo := newStagingRepo(t)
+	dir := t.TempDir()
+	key := stagingKey(7)
+	writer, err := OpenRepository(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleaner, err := OpenRepository(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	scope := testScope()
-	evidence := Evidence{
+	first := Evidence{
 		FirmID: scope.Owner, Reference: "evidence-1", Revision: "rev-1",
 		Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "verified-dataset",
 	}
+	if err := writer.SaveEvidence(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	abandoned := filepath.Join(writer.evidenceDir(first.FirmID, first.Reference), "abandoned"+stampPartialExt)
+	if err := os.WriteFile(abandoned, []byte("abandoned-sealed-temp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(abandoned, old, old); err != nil {
+		t.Fatal(err)
+	}
+	next := first
+	next.Revision = "rev-2"
 	held := make(chan struct{})
 	release := make(chan struct{})
 	var holdOnce sync.Once
@@ -159,16 +181,20 @@ func TestCleanupWaitsForTheEvidenceInstallLock(t *testing.T) {
 	}
 	saved := make(chan error, 1)
 	go func() {
-		saved <- repo.SaveEvidence(context.Background(), evidence)
+		saved <- writer.SaveEvidence(context.Background(), next)
 	}()
 	<-held
-	cleaned := make(chan error, 1)
+	cleaned := make(chan CleanupResult, 1)
+	cleanErr := make(chan error, 1)
 	go func() {
-		_, err := repo.Cleanup(context.Background(), time.Now())
-		cleaned <- err
+		// The cutoff is newer than the in-progress temporary file. Cleanup may
+		// remove it only after the install releases the evidence-reference lock.
+		result, err := cleaner.Cleanup(context.Background(), time.Now())
+		cleaned <- result
+		cleanErr <- err
 	}()
 	select {
-	case err := <-cleaned:
+	case err := <-cleanErr:
 		t.Fatalf("cleanup removed an install temp without the evidence lock: %v", err)
 	case <-time.After(300 * time.Millisecond):
 	}
@@ -176,12 +202,23 @@ func TestCleanupWaitsForTheEvidenceInstallLock(t *testing.T) {
 	if err := <-saved; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-cleaned; err != nil {
+	result := <-cleaned
+	if err := <-cleanErr; err != nil {
 		t.Fatal(err)
 	}
-	current, ok, err := repo.CurrentEvidenceRevision(context.Background(), scope.Owner, evidence.Reference)
-	if err != nil || !ok || current != evidence.Revision {
+	if result.RemovedPartials < 1 {
+		t.Fatalf("abandoned temp was not collected: %+v", result)
+	}
+	if _, err := os.Stat(abandoned); !os.IsNotExist(err) {
+		t.Fatal("abandoned temp remained", err)
+	}
+	current, ok, err := cleaner.CurrentEvidenceRevision(context.Background(), scope.Owner, first.Reference)
+	if err != nil || !ok || current != next.Revision {
 		t.Fatalf("current %s ok %v err %v", current, ok, err)
+	}
+	revision := filepath.Join(writer.evidenceDir(first.FirmID, first.Reference), idHash(next.Revision))
+	if _, err := os.Stat(revision); err != nil {
+		t.Fatal(err)
 	}
 }
 
