@@ -421,6 +421,83 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	}
 }
 
+func TestStaleRefreshRecoversPriorOutcome(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	version, sum := portabledata.ContactsImportContract()
+	fx.contracts.contract = Contract{FormatVersion: version, SchemaSHA256: sum, TableVersion: "2150"}
+	blocked := &blockOutcome{base: fx.audit, block: true}
+	svc, err := New(fx.repo, fx.users, fx.contracts, blocked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel := fx.selection("c-ready")
+	revision, err := svc.Revision(ctx, fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Revision = revision
+	if _, err := svc.Approve(ctx, fx.admin, sel); err == nil || strings.Contains(err.Error(), secretName) {
+		t.Fatalf("blocked outcome: %v", err)
+	}
+	stored, ok, err := fx.repo.ContactApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	if err != nil || !ok || stored.OutcomeAuditID == "" || stored.Revision != revision {
+		t.Fatalf("first seal ok=%v %+v err=%v", ok, stored, err)
+	}
+	priorOutcome := stored.OutcomeAuditID
+	fx.contracts.contract.TableVersion = "2151"
+	fresh, err := svc.Revision(ctx, fx.admin, fx.selection("c-ready"))
+	if err != nil || fresh == revision {
+		t.Fatalf("fresh revision %s err %v", fresh, err)
+	}
+	replacement := fx.selection("c-ready")
+	replacement.Revision = fresh
+	if _, err := svc.Approve(ctx, fx.admin, replacement); err == nil {
+		t.Fatal("refresh replaced the seal before the prior outcome was stored")
+	}
+	reopened, err := portableimport.OpenRepository(fx.dir, fx.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.repo = reopened
+	svc, err = New(fx.repo, fx.users, fx.contracts, blocked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, ok, err := fx.repo.ContactApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	if err != nil || !ok || kept.Revision != revision || kept.OutcomeAuditID != priorOutcome {
+		t.Fatalf("seal after refused refresh ok=%v revision=%s outcome=%s err=%v", ok, kept.Revision, kept.OutcomeAuditID, err)
+	}
+	if countField(t, fx, "approval_published") != 0 {
+		t.Fatal("prior outcome was stored while the recorder was blocked")
+	}
+	blocked.block = false
+	granted, err := svc.Approve(ctx, fx.admin, replacement)
+	if err != nil || granted.Revision != fresh || granted.TableVersion != "2151" || granted.CommitAllowed || granted.DomainWrites != 0 {
+		t.Fatalf("refresh %+v %v", granted, err)
+	}
+	foundPrior := false
+	for _, row := range fx.rows(t) {
+		if row.Field == "approval_published" && string(row.ID) == priorOutcome {
+			foundPrior = true
+		}
+	}
+	if !foundPrior {
+		t.Fatal("prior publication outcome was not recovered")
+	}
+	now, ok, err := fx.repo.ContactApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	if err != nil || !ok || now.Revision != fresh || now.OutcomeAuditID == priorOutcome {
+		t.Fatalf("refreshed seal ok=%v revision=%s outcome=%s err=%v", ok, now.Revision, now.OutcomeAuditID, err)
+	}
+	if _, err := svc.Revalidate(ctx, fx.admin, sel); !errors.Is(err, ErrStale) {
+		t.Fatalf("old revision: %v", err)
+	}
+	checked, err := svc.Revalidate(ctx, fx.admin, replacement)
+	if err != nil || checked.Revision != fresh || checked.DomainWrites != 0 {
+		t.Fatalf("new grant %+v %v", checked, err)
+	}
+}
+
 func TestApprovalSourcesDoNotImportWriters(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {

@@ -107,7 +107,9 @@ func (r *Repository) ContactApproval(ctx context.Context, scope Scope) (ContactA
 // without the root lock. A published approval is live while its evidence
 // revision is still current and its destination contract matches the request.
 // A different live approval is left in place. A changed destination contract,
-// or evidence that is no longer current, can replace the seal. A pending seal
+// or evidence that is no longer current, can replace the seal only after that
+// seal's publication outcome has been appended. A failed append leaves the
+// seal in place. A pending seal
 // for a revision that is no longer current is abandoned and removed. authorize
 // runs before the pending seal is written and again after
 // beforeContactApprovalPublish.
@@ -230,8 +232,15 @@ func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, ap
 	if err != nil {
 		return ContactApproval{}, err
 	}
-	if publishedNowOK && !sameContactApproval(publishedNow, staged) && approvalStillLive(publishedNow, staged, current, currentOK) {
-		return ContactApproval{}, ErrApprovalConflict
+	if publishedNowOK && !sameContactApproval(publishedNow, staged) {
+		if approvalStillLive(publishedNow, staged, current, currentOK) {
+			return ContactApproval{}, ErrApprovalConflict
+		}
+		// The rename below removes the only copy of this seal. Its publication
+		// outcome has to be durable first, or the outcome id is lost.
+		if err := phase(ApprovalPhaseOutcome, publishedNow); err != nil {
+			return ContactApproval{}, err
+		}
 	}
 	if err := r.publishContactPending(scope, staged); err != nil {
 		return ContactApproval{}, err
