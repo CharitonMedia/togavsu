@@ -1188,23 +1188,39 @@ func findProvisionAnchor(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	anchor := existing
 	cur := existing
 	for {
 		claims, err := provisionRecord(cur)
 		if err != nil {
 			return "", err
 		}
+		branch := provisionBranch(cur, path)
 		for _, claim := range claims {
-			if withinOwned(claim, path) || withinOwned(path, claim) {
-				return cur, nil
+			if branch != "" && branch == provisionBranch(cur, claim) {
+				anchor = cur
+				break
 			}
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return existing, nil
+			return anchor, nil
 		}
 		cur = parent
 	}
+}
+
+// Siblings below the same first child also depend on its entry in the anchor.
+func provisionBranch(anchor, path string) string {
+	if path == anchor || !withinOwned(anchor, path) {
+		return ""
+	}
+	rel, err := filepath.Rel(anchor, path)
+	if err != nil {
+		return ""
+	}
+	first, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return first
 }
 
 func deepestExisting(path string) (string, error) {

@@ -915,6 +915,9 @@ func TestProvisionDirectoryKeepsAnchorAcrossAliasAndChild(t *testing.T) {
 	if err := ProvisionDirectory(filepath.Join(data, "child")); !errors.Is(err, stopped) {
 		t.Fatalf("child retry returned %v", err)
 	}
+	if err := ProvisionDirectory(filepath.Join(nested, "sibling")); !errors.Is(err, stopped) {
+		t.Fatalf("sibling retry returned %v", err)
+	}
 	other := filepath.Join(t.TempDir(), "elsewhere")
 	if err := ProvisionDirectory(other); err != nil {
 		t.Fatalf("unrelated directory returned %v", err)
