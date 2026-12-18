@@ -750,6 +750,223 @@ func TestDurableRepositoryRootParentIsSynced(t *testing.T) {
 	if _, err := OpenRepository(other, stagingKey(7)); err == nil {
 		t.Fatal("repository opened without a durable root entry")
 	}
+	if _, err := OpenRepository(other, stagingKey(7)); err == nil {
+		t.Fatal("retry acknowledged the repository while the parent sync failed")
+	}
+	persistDir = previous
+	if _, err := OpenRepository(other, stagingKey(7)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenRequiresExistingRepositoryParent(t *testing.T) {
+	existing := t.TempDir()
+	parent := filepath.Join(existing, "missing-parent")
+	root := filepath.Join(parent, "staging")
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("attempt %d: got %v, want missing parent", attempt, err)
+		}
+		if _, err := os.Stat(parent); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("attempt %d created the parent: %v", attempt, err)
+		}
+	}
+	if err := os.Mkdir(parent, fsModeDir); err != nil {
+		t.Fatal(err)
+	}
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	syncFailure := errors.New("parent sync failed")
+	persistDir = func(dir string) error {
+		if dir == parent {
+			return syncFailure
+		}
+		return previous(dir)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, syncFailure) {
+			t.Fatalf("attempt %d returned %v, want the parent sync to keep failing", attempt, err)
+		}
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatalf("repository directory was not visible after the failed parent sync: %v", err)
+	}
+	persistDir = previous
+	if _, err := OpenRepository(root, stagingKey(7)); err != nil {
+		t.Fatalf("opening under a caller-provided parent: %v", err)
+	}
+}
+
+func TestInstallationIDSurvivesReopenAndIsolatesDirectories(t *testing.T) {
+	parent := t.TempDir()
+	first, err := OpenRepository(filepath.Join(parent, "staging-a"), stagingKey(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := first.InstallationID()
+	if id == "" {
+		t.Fatal("missing installation id")
+	}
+	reopened, err := OpenRepository(first.root, stagingKey(7))
+	if err != nil || reopened.InstallationID() != id {
+		t.Fatalf("reopen %q err %v", reopened.InstallationID(), err)
+	}
+	second, err := OpenRepository(filepath.Join(parent, "staging-b"), stagingKey(7))
+	if err != nil || second.InstallationID() == "" || second.InstallationID() == id {
+		t.Fatalf("other install %q err %v", second.InstallationID(), err)
+	}
+	if err := os.WriteFile(filepath.Join(first.root, fileInstallID), []byte("not-an-install-id\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenRepository(first.root, stagingKey(7)); err == nil || !strings.Contains(err.Error(), "installation identity") {
+		t.Fatalf("corrupt identity opened: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(first.root, fileInstallID))
+	if err != nil || string(raw) != "not-an-install-id\n" {
+		t.Fatalf("invalid identity was replaced: %q err %v", raw, err)
+	}
+}
+
+func TestProvisionDirectoryRetriesNestedAncestors(t *testing.T) {
+	existing, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(existing, "new-install")
+	data := filepath.Join(nested, "data")
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	stopped := errors.New("ancestor sync stopped")
+	persistDir = func(dir string) error {
+		if dir == existing {
+			if _, statErr := os.Stat(nested); statErr == nil {
+				return stopped
+			}
+		}
+		return previous(dir)
+	}
+	for range 2 {
+		if err := ProvisionDirectory(data); !errors.Is(err, stopped) {
+			t.Fatalf("visible anchor sync returned %v", err)
+		}
+	}
+	if _, err := os.Stat(data); err != nil {
+		t.Fatal("created data directory was not visible after the failed sync", err)
+	}
+	persistDir = func(dir string) error {
+		if dir == nested {
+			return stopped
+		}
+		return previous(dir)
+	}
+	for range 2 {
+		if err := ProvisionDirectory(data); !errors.Is(err, stopped) {
+			t.Fatalf("visible nested sync returned %v", err)
+		}
+	}
+	synced := map[string]bool{}
+	persistDir = func(dir string) error {
+		synced[dir] = true
+		if dir == filepath.Dir(existing) {
+			t.Errorf("provision synced outside the anchor: %s", dir)
+		}
+		return previous(dir)
+	}
+	if err := ProvisionDirectory(data); err != nil {
+		t.Fatal(err)
+	}
+	if !synced[existing] || !synced[nested] || !synced[data] {
+		t.Fatalf("synced directories = %#v", synced)
+	}
+	above := filepath.Dir(existing)
+	if synced[above] {
+		t.Fatalf("synced the anchor parent %s", above)
+	}
+}
+
+func TestProvisionDirectoryKeepsAnchorAcrossAliasAndChild(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(base, "new-install")
+	data := filepath.Join(nested, "data")
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	stopped := errors.New("ancestor sync stopped")
+	persistDir = func(dir string) error {
+		if dir == base {
+			if _, statErr := os.Stat(nested); statErr == nil {
+				return stopped
+			}
+		}
+		return previous(dir)
+	}
+	if err := ProvisionDirectory(data); !errors.Is(err, stopped) {
+		t.Fatalf("first provision returned %v", err)
+	}
+	alias := filepath.Join(t.TempDir(), "base-alias")
+	if err := os.Symlink(base, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := ProvisionDirectory(filepath.Join(alias, "new-install", "data")); !errors.Is(err, stopped) {
+		t.Fatalf("symlink retry returned %v", err)
+	}
+	if err := ProvisionDirectory(filepath.Join(data, "child")); !errors.Is(err, stopped) {
+		t.Fatalf("child retry returned %v", err)
+	}
+	if err := ProvisionDirectory(filepath.Join(nested, "sibling")); !errors.Is(err, stopped) {
+		t.Fatalf("sibling retry returned %v", err)
+	}
+	other := filepath.Join(t.TempDir(), "elsewhere")
+	if err := ProvisionDirectory(other); err != nil {
+		t.Fatalf("unrelated directory returned %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, fileProvisionList)); err != nil {
+		t.Fatal(err)
+	}
+	synced := map[string]bool{}
+	persistDir = func(dir string) error {
+		synced[dir] = true
+		return previous(dir)
+	}
+	if err := ProvisionDirectory(filepath.Join(alias, "new-install", "data", "child")); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{base, nested, data, filepath.Join(data, "child")} {
+		if !synced[dir] {
+			t.Fatalf("synced %#v, missing %s", synced, dir)
+		}
+	}
+	if synced[filepath.Dir(base)] || synced[filepath.Dir(alias)] {
+		t.Fatalf("synced outside the recorded anchor: %#v", synced)
+	}
+}
+
+func TestOpenRetriesVisibleLockAncestor(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "staging-locks")
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	syncFailure := errors.New("root sync failed")
+	persistDir = func(dir string) error {
+		if dir == root {
+			if _, err := os.Stat(filepath.Join(root, scopeLockDir)); err == nil {
+				return syncFailure
+			}
+		}
+		return previous(dir)
+	}
+	if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, syncFailure) {
+		t.Fatalf("open returned %v, want root sync failure after locks exists", err)
+	}
+	if _, err := OpenRepository(root, stagingKey(7)); !errors.Is(err, syncFailure) {
+		t.Fatalf("retry returned %v, want the same root sync failure", err)
+	}
+	persistDir = previous
+	if _, err := OpenRepository(root, stagingKey(7)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestDurableRejectsEmbeddedNUL(t *testing.T) {
