@@ -34,6 +34,10 @@ var beforeAssociationPublish = func() error { return nil }
 // the revision file and install marker are durable and before current moves.
 var beforeEvidenceCurrent = func() error { return nil }
 
+// beforeSealRename runs after a sealed temporary file is synced and before it
+// is renamed into place. SaveEvidence still holds the evidence-reference lock.
+var beforeSealRename = func(string) error { return nil }
+
 // SetRecoveryBarriers installs those test seams. A nil function is a no-op.
 // Production callers leave both unset.
 func SetRecoveryBarriers(publish, current func() error) {
@@ -678,7 +682,11 @@ func (r *Repository) lockEvidenceFile(firmID, reference string) (func(), error) 
 }
 
 func (r *Repository) evidenceLockPath(firmID, reference string) string {
-	return filepath.Join(r.root, scopeLockDir, evidenceLockPrefix+idHash(firmID, reference))
+	return r.evidenceLockFromHashes(idHash(firmID), idHash(reference))
+}
+
+func (r *Repository) evidenceLockFromHashes(firmHash, referenceHash string) string {
+	return filepath.Join(r.root, scopeLockDir, evidenceLockPrefix+firmHash+"-"+referenceHash)
 }
 
 func associationMatches(scope Scope, digest string, assoc Association) bool {
@@ -781,6 +789,9 @@ func replaceSealed(dir, name string, sealed []byte) error {
 		return err
 	}
 	if err := durableWrite(tmp, sealed); err != nil {
+		return err
+	}
+	if err := beforeSealRename(path); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {

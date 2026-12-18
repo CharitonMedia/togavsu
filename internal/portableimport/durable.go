@@ -318,8 +318,11 @@ func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
 // partials whose time is strictly before cutoff. The caller supplies the
 // cutoff because the settings registry has no staging lifetime.
 //
-// Lock order is the lifecycle lock for the whole walk, then each scope lock.
-// Scope locks are not inside the directories this removes.
+// Lock order is the lifecycle lock for the whole walk, then each scope lock,
+// and later each evidence-reference lock before that reference's temporary
+// files are removed. Scope and evidence locks are not inside the directories
+// this removes. Registration drops the lifecycle lock after it holds the
+// evidence lock, so the lifecycle lock alone does not exclude that writer.
 func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResult, error) {
 	var result CleanupResult
 	if err := r.available(); err != nil {
@@ -365,9 +368,10 @@ func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResu
 			result.RemovedPartials++
 		}
 	}
-	// Abandoned .partial files from evidence and profile installs live outside
-	// scope directories. The sealed records stay. Only temps older than cutoff go.
-	removed, err := reclaimAbandonedTemps(r.root, cutoff)
+	// Profile installs hold the lifecycle lock for the whole write, so this walk
+	// already excludes them. Evidence installs drop that lock and keep the
+	// evidence-reference lock, so those temps are reclaimed under that lock.
+	removed, err := r.reclaimAbandonedTemps(cutoff)
 	if err != nil {
 		return result, err
 	}
@@ -375,13 +379,47 @@ func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResu
 	return result, nil
 }
 
-func reclaimAbandonedTemps(root string, cutoff time.Time) (int, error) {
+func (r *Repository) reclaimAbandonedTemps(cutoff time.Time) (int, error) {
+	removed, err := r.reclaimEvidenceTemps(cutoff)
+	if err != nil {
+		return removed, err
+	}
+	n, err := reclaimPartials(filepath.Join(r.root, dirProfiles), cutoff)
+	return removed + n, err
+}
+
+func (r *Repository) reclaimEvidenceTemps(cutoff time.Time) (int, error) {
+	root := filepath.Join(r.root, dirEvidence)
+	firms, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
 	var removed int
-	for _, name := range []string{dirEvidence, dirProfiles} {
-		n, err := reclaimPartials(filepath.Join(root, name), cutoff)
-		removed += n
+	for _, firm := range firms {
+		if !firm.IsDir() || !scopeDirName(firm.Name()) {
+			continue
+		}
+		refs, err := os.ReadDir(filepath.Join(root, firm.Name()))
 		if err != nil {
 			return removed, err
+		}
+		for _, ref := range refs {
+			if !ref.IsDir() || !scopeDirName(ref.Name()) {
+				continue
+			}
+			release, err := lockFile(r.evidenceLockFromHashes(firm.Name(), ref.Name()))
+			if err != nil {
+				return removed, err
+			}
+			n, cleanErr := reclaimPartials(filepath.Join(root, firm.Name(), ref.Name()), cutoff)
+			release()
+			removed += n
+			if cleanErr != nil {
+				return removed, cleanErr
+			}
 		}
 	}
 	return removed, nil

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -129,6 +130,58 @@ func TestInterruptedPendingRetriesAfterReopen(t *testing.T) {
 	got, ok, err := reopened.Association(context.Background(), scope)
 	if err != nil || !ok || got.OperationID != assoc.OperationID {
 		t.Fatalf("association %+v ok %v err %v", got, ok, err)
+	}
+}
+
+func TestCleanupWaitsForTheEvidenceInstallLock(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	evidence := Evidence{
+		FirmID: scope.Owner, Reference: "evidence-1", Revision: "rev-1",
+		Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "verified-dataset",
+	}
+	held := make(chan struct{})
+	release := make(chan struct{})
+	var holdOnce sync.Once
+	var releaseOnce sync.Once
+	previous := beforeSealRename
+	t.Cleanup(func() {
+		beforeSealRename = previous
+		releaseOnce.Do(func() { close(release) })
+	})
+	beforeSealRename = func(path string) error {
+		if filepath.Base(path) != fileCurrent {
+			return nil
+		}
+		holdOnce.Do(func() { close(held) })
+		<-release
+		return nil
+	}
+	saved := make(chan error, 1)
+	go func() {
+		saved <- repo.SaveEvidence(context.Background(), evidence)
+	}()
+	<-held
+	cleaned := make(chan error, 1)
+	go func() {
+		_, err := repo.Cleanup(context.Background(), time.Now())
+		cleaned <- err
+	}()
+	select {
+	case err := <-cleaned:
+		t.Fatalf("cleanup removed an install temp without the evidence lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	releaseOnce.Do(func() { close(release) })
+	if err := <-saved; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-cleaned; err != nil {
+		t.Fatal(err)
+	}
+	current, ok, err := repo.CurrentEvidenceRevision(context.Background(), scope.Owner, evidence.Reference)
+	if err != nil || !ok || current != evidence.Revision {
+		t.Fatalf("current %s ok %v err %v", current, ok, err)
 	}
 }
 
