@@ -1,0 +1,123 @@
+package portableimport
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRecoveredPublicationSyncsBeforeOutcome(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	assoc := stagedAssociation(t, repo, scope)
+	var phases []string
+	phase := func(name string, _ Association) error {
+		phases = append(phases, name)
+		return nil
+	}
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, phase); err != nil {
+		t.Fatal(err)
+	}
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	scopeDir := repo.scopePath(scope)
+	persistDir = func(dir string) error {
+		if dir == scopeDir {
+			return errors.New("sync stopped")
+		}
+		return previous(dir)
+	}
+	phases = nil
+	_, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, phase)
+	if err == nil || !strings.Contains(err.Error(), "sync stopped") || len(phases) != 0 {
+		t.Fatalf("err %v phases %v", err, phases)
+	}
+	if _, ok, err := repo.Association(context.Background(), scope); err == nil || ok || !strings.Contains(err.Error(), "sync stopped") {
+		t.Fatalf("association ok %v err %v", ok, err)
+	}
+	persistDir = previous
+	phases = nil
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, phase); err != nil {
+		t.Fatal(err)
+	}
+	if len(phases) != 1 || phases[0] != AssociationPhaseOutcome {
+		t.Fatalf("phases %v", phases)
+	}
+	if _, ok, err := repo.Association(context.Background(), scope); err != nil || !ok {
+		t.Fatalf("association ok %v err %v", ok, err)
+	}
+}
+
+func TestTornPendingOperationIsReplaced(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	assoc := stagedAssociation(t, repo, scope)
+	pending := filepath.Join(repo.scopePath(scope), fileBindingPending)
+	if err := os.WriteFile(pending, []byte("torn-pending-operation"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previous := durableWrite
+	t.Cleanup(func() { durableWrite = previous })
+	durableWrite = func(path string, data []byte) error {
+		if strings.Contains(filepath.Base(path), fileBindingPending) {
+			return errors.New("disk full")
+		}
+		return previous(path, data)
+	}
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error {
+		t.Fatal("audit ran before a durable pending file")
+		return nil
+	}); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Fatal("partial pending file remained", err)
+	}
+	if _, err := os.Stat(pending + stampPartialExt); !os.IsNotExist(err) {
+		t.Fatal("partial temp file remained", err)
+	}
+	durableWrite = previous
+	if err := os.WriteFile(pending, []byte("torn-pending-operation"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := repo.Association(context.Background(), scope)
+	if err != nil || !ok || got.OperationID != assoc.OperationID || got.EvidenceRevision != assoc.EvidenceRevision {
+		t.Fatalf("association %+v ok %v err %v", got, ok, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(repo.scopePath(scope), fileBinding))
+	if err != nil || bytes.Contains(raw, []byte("torn-pending-operation")) {
+		t.Fatal("published file kept the torn bytes")
+	}
+}
+
+func stagedAssociation(t *testing.T, repo *Repository, scope Scope) Association {
+	t.Helper()
+	preview, raw := stageMarker(t, repo, scope)
+	sum := sha256.Sum256(raw)
+	assoc := Association{
+		ArchiveDigest: hex.EncodeToString(sum[:]), FirmID: scope.Owner, JobID: scope.Job,
+		ProfileID: "profile-1", Namespace: "synthetic.namespace", SourceSystem: "verified-system",
+		DatasetID: "verified-dataset", EvidenceReference: "evidence-1", EvidenceRevision: "rev-1",
+		AdministratorID: "admin-1", OperationID: "operation-1", IntentAuditID: "intent-1", OutcomeAuditID: "outcome-1",
+	}
+	if preview.ContentDigest == "" {
+		t.Fatal("missing preview")
+	}
+	evidence := Evidence{
+		FirmID: scope.Owner, Reference: assoc.EvidenceReference, Revision: assoc.EvidenceRevision,
+		Namespace: assoc.Namespace, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID,
+	}
+	if err := repo.SaveEvidence(context.Background(), evidence); err != nil {
+		t.Fatal(err)
+	}
+	return assoc
+}

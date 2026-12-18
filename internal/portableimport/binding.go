@@ -328,6 +328,11 @@ func (r *Repository) Association(ctx context.Context, scope Scope) (Association,
 	if !associationMatches(scope, body.SnapshotDigest, assoc) {
 		return Association{}, false, ErrCorrupt
 	}
+	// The rename can be visible before its directory entry is durable. Sync
+	// again before a caller records or returns this publication.
+	if err := persistDir(r.scopePath(scope)); err != nil {
+		return Association{}, false, err
+	}
 	return assoc, true, nil
 }
 
@@ -385,6 +390,9 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 		if !sameBinding(published, assoc) || !validLabel(published.OperationID) || !validLabel(published.IntentAuditID) || !validLabel(published.OutcomeAuditID) {
 			return Association{}, ErrAssociationConflict
 		}
+		if err := persistDir(r.scopePath(scope)); err != nil {
+			return Association{}, err
+		}
 		if err := phase(AssociationPhaseOutcome, published); err != nil {
 			return Association{}, err
 		}
@@ -398,8 +406,14 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 		return Association{}, ErrEvidenceNotCurrent
 	}
 	pending, pendingOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBindingPending)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrCorrupt) {
 		return Association{}, err
+	}
+	if errors.Is(err, ErrCorrupt) {
+		if err := r.discardPending(scope); err != nil {
+			return Association{}, err
+		}
+		pendingOK = false
 	}
 	staged := assoc
 	if pendingOK {
@@ -407,6 +421,9 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 			return Association{}, ErrAssociationConflict
 		}
 		staged = pending
+		if err := persistDir(r.scopePath(scope)); err != nil {
+			return Association{}, err
+		}
 	} else if err := r.writePending(scope, staged); err != nil {
 		return Association{}, err
 	}
@@ -434,7 +451,20 @@ func (r *Repository) writePending(scope Scope, assoc Association) error {
 	if err != nil {
 		return err
 	}
-	return createSealed(r.scopePath(scope), fileBindingPending, sealed)
+	// Install through a temporary name so a crash cannot leave a partial
+	// binding.pending at the path recovery will read.
+	return replaceSealed(r.scopePath(scope), fileBindingPending, sealed)
+}
+
+func (r *Repository) discardPending(scope Scope) error {
+	dir := r.scopePath(scope)
+	if err := removeIfExists(filepath.Join(dir, fileBindingPending)); err != nil {
+		return err
+	}
+	if err := removeIfExists(filepath.Join(dir, fileBindingPending+stampPartialExt)); err != nil {
+		return err
+	}
+	return persistDir(dir)
 }
 
 func (r *Repository) publishPending(scope Scope, assoc Association) error {
