@@ -16,10 +16,10 @@ import (
 const MaxProjectionBytes = 32 << 20
 
 const (
-	defaultMaxRecords         = 256 << 10
-	defaultMaxFindings        = 1<<13 + 1<<10 + 1<<9 + 1<<8 + 1<<4
-	defaultMaxMembers         = 256 << 10
-	defaultMaxArchiveBytes    = 32 << 20
+	defaultMaxRecords      = 256 << 10
+	defaultMaxFindings     = 1<<13 + 1<<10 + 1<<9 + 1<<8 + 1<<4
+	defaultMaxMembers      = 256 << 10
+	defaultMaxArchiveBytes = 32 << 20
 
 	authorizationNotEvaluated = "not_evaluated"
 	sourceBindingUnverified   = "unverified"
