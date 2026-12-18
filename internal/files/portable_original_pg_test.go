@@ -1,0 +1,424 @@
+package files_test
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/portabledocuments"
+)
+
+const portableBody = "synthetic-portable-original"
+const portableChanged = "synthetic-portable-original-changed"
+const portableSavedAt = "2026-12-16T15:30:00Z"
+
+func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
+	e := files.OpenTestEnv(t)
+	ctx := context.Background()
+	users := countRows(t, e, `SELECT count(*) FROM users`)
+	kept := e.Create(e.Staff(), "kept.pdf", e.OpenMatter(), "kept-bytes")
+	notified := e.Notified()
+	if notified < 1 {
+		t.Fatal("create did not notify")
+	}
+	folder, err := e.Service().CreateFolder(ctx, e.Staff(), e.OpenMatter(), "Imported", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-1"}
+	body := singleArchive(t, "file-1", "ver-1", "matter-1", "folder-1", portableBody)
+	rejected := importRequest(body, string(e.OpenMatter()), string(folder.ID), id, "Letter.pdf")
+	rejected.Mappings.Matters = append(rejected.Mappings.Matters, portabledocuments.Mapping{SourceID: "matter-1", DestinationID: string(e.WalledMatter())})
+	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), rejected); !errors.Is(err, portabledocuments.ErrRejected) {
+		t.Fatalf("contradictory mapping: %v", err)
+	}
+	missing := importRequest(body, string(e.OpenMatter()), string(folder.ID), id, "Letter.pdf")
+	missing.Mappings = portabledocuments.Mappings{}
+	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), missing); !errors.Is(err, portabledocuments.ErrRejected) {
+		t.Fatalf("missing mapping: %v", err)
+	}
+	if countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 || countRows(t, e, `SELECT count(*) FROM files`) != 1 {
+		t.Fatal("invalid mapping wrote a file")
+	}
+
+	req := importRequest(body, string(e.OpenMatter()), string(folder.ID), id, "Letter.pdf")
+	got, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Repeated || got.SourceFileID != "file-1" || got.SourceVersionID != "ver-1" || got.SHA256 != shaHex([]byte(portableBody)) || got.SizeBytes != int64(len(portableBody)) {
+		t.Fatalf("imported %+v", got)
+	}
+	if e.Notified() != notified {
+		t.Fatalf("import queued a subscriber: %d to %d", notified, e.Notified())
+	}
+	if countRows(t, e, `SELECT count(*) FROM users`) != users {
+		t.Fatal("import synthesized a user")
+	}
+	if countRows(t, e, `SELECT count(*) FROM file_links`) != 0 || countRows(t, e, `SELECT count(*) FROM file_renditions`) != 0 || countRows(t, e, `SELECT count(*) FROM file_uploads`) != 0 {
+		t.Fatal("import wrote a link, rendition, or upload")
+	}
+	assertOriginal(t, e, got, e.Staff(), folder.ID, portableBody)
+	keptBody := readVersion(t, e, e.Staff(), kept.ID, *kept.CurrentVersionID)
+	if keptBody != "kept-bytes" {
+		t.Fatalf("existing file changed: %q", keptBody)
+	}
+
+	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.Repeated || again.FileID != got.FileID || again.VersionID != got.VersionID {
+		t.Fatalf("replay %+v", again)
+	}
+	if countRows(t, e, `SELECT count(*) FROM files`) != 2 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 1 || countRows(t, e, `SELECT count(*) FROM file_versions WHERE file_id = $1`, string(got.FileID)) != 1 {
+		t.Fatal("replay wrote another file or version")
+	}
+	if readVersion(t, e, e.Staff(), got.FileID, got.VersionID) != portableBody || readVersion(t, e, e.Staff(), kept.ID, *kept.CurrentVersionID) != "kept-bytes" {
+		t.Fatal("replay changed bytes")
+	}
+
+	renamed := req
+	renamed.Review.DisplayName = "Other.pdf"
+	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), renamed); !errors.Is(err, files.ErrPortableConflict) {
+		t.Fatalf("changed name: %v", err)
+	}
+	var name string
+	if err := e.Pool().QueryRowContext(ctx, `SELECT name FROM files WHERE id = $1`, string(got.FileID)).Scan(&name); err != nil || name != "Letter.pdf" {
+		t.Fatalf("name changed to %q (%v)", name, err)
+	}
+
+	changed := singleArchive(t, "file-1", "ver-1", "matter-1", "folder-1", portableChanged)
+	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), importRequest(changed, string(e.OpenMatter()), string(folder.ID), id, "Letter.pdf")); !errors.Is(err, files.ErrPortableConflict) {
+		t.Fatalf("changed source: %v", err)
+	}
+	if readVersion(t, e, e.Staff(), got.FileID, got.VersionID) != portableBody || countRows(t, e, `SELECT count(*) FROM files`) != 2 {
+		t.Fatal("changed source replaced the file")
+	}
+
+	token := e.Staff()
+	token.Source = domain.SourceAPIToken
+	apiBody := singleArchive(t, "file-api", "ver-api", "matter-1", "folder-1", "synthetic-api-original")
+	api, err := portabledocuments.Import(ctx, e.Service(), token, importRequest(apiBody, string(e.OpenMatter()), string(folder.ID), portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-api"}, "Api.pdf"))
+	if err != nil || api.Repeated || api.FileID == got.FileID {
+		t.Fatalf("api token import %+v %v", api, err)
+	}
+	var actor, source string
+	if err := e.Pool().QueryRowContext(ctx, `SELECT actor_id, source FROM audit_log WHERE entity = 'file' AND entity_id = $1 AND field = 'version'`, string(api.FileID)).Scan(&actor, &source); err != nil {
+		t.Fatal(err)
+	}
+	if actor != string(e.Staff().UserID) || source != string(domain.SourceAPIToken) {
+		t.Fatalf("audit actor %s %s", actor, source)
+	}
+}
+
+func TestPortableOriginalAccess(t *testing.T) {
+	e := files.OpenTestEnv(t)
+	ctx := context.Background()
+	folder, err := e.Service().CreateFolder(ctx, e.Staff(), e.OpenMatter(), "Imported", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := e.Service().CreateFolder(ctx, e.Staff(), e.WalledMatter(), "Elsewhere", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := singleArchive(t, "file-1", "ver-1", "matter-1", "folder-1", portableBody)
+	id := portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-1"}
+	beforeFiles := countRows(t, e, `SELECT count(*) FROM files`)
+	cases := []struct {
+		name   string
+		caller domain.Principal
+		matter domain.ID
+		folder domain.ID
+		code   string
+	}{
+		{name: "outsider", caller: e.Outsider(), matter: e.WalledMatter(), folder: other.ID, code: "not_found"},
+		{name: "client", caller: e.Client(), matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
+		{name: "accountant", caller: e.Accountant(), matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
+		{name: "module", caller: domain.Principal{UserID: e.Staff().UserID, Roles: e.Staff().Roles, Source: domain.SourceModule, ModuleID: "synthetic-module"}, matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
+		{name: "public", caller: domain.Principal{UserID: e.Staff().UserID, Roles: e.Staff().Roles, Source: domain.SourceUI, PublicWorkflowID: "public-step"}, matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
+		{name: "system", caller: domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceSystem}, matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
+		{name: "wrong folder", caller: e.Staff(), matter: e.WalledMatter(), folder: folder.ID, code: "validation"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := portabledocuments.Import(ctx, e.Service(), tc.caller, importRequest(body, string(tc.matter), string(tc.folder), id, "Letter.pdf"))
+			if !isCode(err, tc.code) {
+				t.Fatalf("err %v", err)
+			}
+		})
+	}
+	if countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 || countRows(t, e, `SELECT count(*) FROM files`) != beforeFiles {
+		t.Fatal("rejected access wrote a file")
+	}
+}
+
+func TestPortableOriginalInterruptedWrite(t *testing.T) {
+	e := files.OpenTestEnv(t)
+	ctx := context.Background()
+	before := diskObjects(t, filepath.Join(e.Root(), "local"))
+	body := singleArchive(t, "file-1", "ver-1", "matter-1", "", portableBody)
+	req := importRequest(body, string(e.OpenMatter()), "", portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-1"}, "Letter.pdf")
+	interrupted := errors.New("interrupted write")
+	files.SetPortableImportFault(func() error {
+		list, _, err := e.Service().List(context.Background(), e.Staff(), files.ListQuery{MatterID: e.OpenMatter()})
+		if err != nil || len(list) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
+			t.Errorf("uncommitted import was visible: %d %v", len(list), err)
+		}
+		return interrupted
+	})
+	t.Cleanup(func() { files.SetPortableImportFault(nil) })
+	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req); !errors.Is(err, interrupted) {
+		t.Fatalf("interrupt: %v", err)
+	}
+	if !slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), before) {
+		t.Fatalf("failed write left bytes: %v", diskObjects(t, filepath.Join(e.Root(), "local")))
+	}
+	if countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
+		t.Fatal("failed write left a row")
+	}
+	files.SetPortableImportFault(nil)
+	got, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
+	if err != nil || got.Repeated {
+		t.Fatalf("retry %+v %v", got, err)
+	}
+	if readVersion(t, e, e.Staff(), got.FileID, got.VersionID) != portableBody || countRows(t, e, `SELECT count(*) FROM files`) != 1 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+		t.Fatal("retry did not leave exactly one original")
+	}
+}
+
+func TestPortableOriginalStorageBoundary(t *testing.T) {
+	e := files.OpenTestEnv(t)
+	ctx := context.Background()
+	before := diskObjects(t, filepath.Join(e.Root(), "local"))
+	payload := []byte("synthetic-boundary")
+	sum := sha256.Sum256(payload)
+	base := files.PortableOriginal{
+		Name: "Boundary.pdf", MatterID: e.OpenMatter(), MediaType: "application/pdf",
+		InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-1",
+		SourceFileID: "file-1", SourceVersionID: "ver-1", ArchiveSHA256: hex.EncodeToString(sum[:]),
+	}
+	t.Run("digest", func(t *testing.T) {
+		in := base
+		in.Size = int64(len(payload))
+		in.SHA256 = strings.Repeat("ab", 32)
+		_, err := e.Service().ImportPortableOriginal(ctx, e.Staff(), in, bytes.NewReader(payload))
+		if !isCode(err, "conflict") {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("size", func(t *testing.T) {
+		in := base
+		in.Size = int64(len(payload) + 1)
+		in.SHA256 = hex.EncodeToString(sum[:])
+		_, err := e.Service().ImportPortableOriginal(ctx, e.Staff(), in, bytes.NewReader(payload))
+		if err == nil {
+			t.Fatal("short original was stored")
+		}
+	})
+	if !slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), before) || countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
+		t.Fatal("rejected bytes left a file or object")
+	}
+}
+
+func assertOriginal(t *testing.T, e *files.TestEnv, got portabledocuments.Imported, actor domain.Principal, folder domain.ID, body string) {
+	t.Helper()
+	ctx := context.Background()
+	var name, source, origin, createdBy, folderID, matterID string
+	var contact sqlNull
+	var attorney, shared int
+	var library bool
+	err := e.Pool().QueryRowContext(ctx, `SELECT name, source, origin, attorney_only, shared_with_client, library, contact_id, created_by, folder, matter_id FROM files WHERE id = $1`, string(got.FileID)).
+		Scan(&name, &source, &origin, &attorney, &shared, &library, &contact, &createdBy, &folderID, &matterID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "Letter.pdf" || source != "importer" || origin != "firm" || attorney != 0 || shared != 0 || library || contact.valid || createdBy != string(actor.UserID) || folderID != string(folder) || matterID != string(e.OpenMatter()) {
+		t.Fatalf("file name=%s source=%s origin=%s flags=%d %d %t contact=%v by=%s folder=%s matter=%s", name, source, origin, attorney, shared, library, contact.valid, createdBy, folderID, matterID)
+	}
+	var number int
+	var digest, savedBy, how, media string
+	var size int64
+	if err := e.Pool().QueryRowContext(ctx, `SELECT number, sha256, size_bytes, saved_by, how, media_type FROM file_versions WHERE id = $1`, string(got.VersionID)).Scan(&number, &digest, &size, &savedBy, &how, &media); err != nil {
+		t.Fatal(err)
+	}
+	if number != 1 || digest != got.SHA256 || size != int64(len(body)) || savedBy != string(actor.UserID) || how != "upload" || media != "application/pdf" {
+		t.Fatalf("version %d %s %d %s %s %s", number, digest, size, savedBy, how, media)
+	}
+	var sourceFile, sourceVersion, provSHA, provBy, provMatter, provFolder, provName string
+	var provNumber, provSize int64
+	if err := e.Pool().QueryRowContext(ctx, `SELECT source_file_id, source_version_id, source_version_number, sha256, size_bytes, created_by, matter_id, folder_id, display_name FROM portable_document_provenance WHERE file_id = $1`, string(got.FileID)).
+		Scan(&sourceFile, &sourceVersion, &provNumber, &provSHA, &provSize, &provBy, &provMatter, &provFolder, &provName); err != nil {
+		t.Fatal(err)
+	}
+	if sourceFile != "file-1" || sourceVersion != "ver-1" || provNumber != 1 || provSHA != got.SHA256 || provSize != int64(len(body)) || provBy != string(actor.UserID) || provMatter != string(e.OpenMatter()) || provFolder != string(folder) || provName != "Letter.pdf" {
+		t.Fatalf("provenance %s %s %d %s %d %s", sourceFile, sourceVersion, provNumber, provSHA, provSize, provName)
+	}
+	var auditActor, auditSource string
+	if err := e.Pool().QueryRowContext(ctx, `SELECT actor_id, source FROM audit_log WHERE entity = 'file' AND entity_id = $1 AND field = 'version'`, string(got.FileID)).Scan(&auditActor, &auditSource); err != nil {
+		t.Fatal(err)
+	}
+	if auditActor != string(actor.UserID) || auditSource != string(actor.Source) {
+		t.Fatalf("audit %s %s", auditActor, auditSource)
+	}
+	if readVersion(t, e, actor, got.FileID, got.VersionID) != body {
+		t.Fatal("stored bytes differ")
+	}
+}
+
+type sqlNull struct {
+	valid bool
+}
+
+func (n *sqlNull) Scan(value any) error {
+	n.valid = value != nil
+	return nil
+}
+
+func readVersion(t *testing.T, e *files.TestEnv, p domain.Principal, fileID, versionID domain.ID) string {
+	t.Helper()
+	d, err := e.Service().OpenVersion(context.Background(), p, fileID, versionID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	body, err := io.ReadAll(d.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func countRows(t *testing.T, e *files.TestEnv, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := e.Pool().QueryRowContext(context.Background(), query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func diskObjects(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			out = append(out, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func importRequest(body []byte, matter, folder string, id portabledocuments.Identity, name string) portabledocuments.ImportRequest {
+	mappings := portabledocuments.Mappings{Matters: []portabledocuments.Mapping{{SourceID: "matter-1", DestinationID: matter}}}
+	review := portabledocuments.Review{Confirmed: true, DisplayName: name, MatterID: matter, FolderID: folder}
+	if folder != "" {
+		mappings.Folders = []portabledocuments.Mapping{{SourceID: "folder-1", DestinationID: folder}}
+	}
+	return portabledocuments.ImportRequest{Archive: bytes.NewReader(body), Size: int64(len(body)), Mappings: mappings, Identity: id, Review: review}
+}
+
+func singleArchive(t *testing.T, fileID, versionID, matterID, folderID, body string) []byte {
+	t.Helper()
+	folder := "null"
+	streams := map[string]string{
+		"matters": `{"id":"` + matterID + `"}`,
+		"files":   `{"id":"` + fileID + `","current_version":{"entity":"file_versions","id":"` + versionID + `"},"matter":{"entity":"matters","id":"` + matterID + `"},"contact":null,"folder":null}`,
+		"file_versions": fmt.Sprintf(`{"id":%q,"file":{"entity":"files","id":%q},"number":1,"media_type":"application/pdf","size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`,
+			versionID, fileID, len(body), shaHex([]byte(body)), portableSavedAt),
+	}
+	if folderID != "" {
+		folder = `{"entity":"folders","id":"` + folderID + `"}`
+		streams["folders"] = `{"id":"` + folderID + `"}`
+		streams["files"] = `{"id":"` + fileID + `","current_version":{"entity":"file_versions","id":"` + versionID + `"},"matter":{"entity":"matters","id":"` + matterID + `"},"contact":null,"folder":` + folder + `}`
+	}
+	blobs := map[string]string{"documents/" + fileID + "/" + versionID + "/original": body}
+	return zipArchive(t, streams, blobs)
+}
+
+func zipArchive(t *testing.T, streams, blobs map[string]string) []byte {
+	t.Helper()
+	members := map[string]string{
+		"manifest.json": portableManifest(streams),
+		"README.txt":    "Synthetic archive",
+	}
+	for name, body := range streams {
+		members["data/"+name+".jsonl"] = body
+		members["schemas/"+name+".schema.json"] = `{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`
+	}
+	for name, body := range blobs {
+		members[name] = body
+	}
+	var buffer bytes.Buffer
+	var checksums strings.Builder
+	archive := zip.NewWriter(&buffer)
+	for name, body := range members {
+		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		header.SetMode(0o600)
+		writer, err := archive.CreateHeader(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(writer, body); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&checksums, "%s  %s\n", shaHex([]byte(body)), name)
+	}
+	header := &zip.FileHeader{Name: "checksums.sha256", Method: zip.Deflate}
+	header.SetMode(0o600)
+	writer, err := archive.CreateHeader(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(writer, checksums.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func portableManifest(streams map[string]string) string {
+	names := make([]string, 0, len(streams))
+	for name := range streams {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	entities := make([]string, 0, len(names))
+	for _, name := range names {
+		entities = append(entities, fmt.Sprintf(`{"name":%q,"count":1,"schema":"schemas/%s.schema.json"}`, name, name))
+	}
+	return fmt.Sprintf(`{"format":"togavsu-portable-data","format_version":1,"export_id":"synthetic","application_version":"dev","created_at":%q,"completeness":"complete","entities":[%s]}`, portableSavedAt, strings.Join(entities, ","))
+}
+
+func shaHex(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+func isCode(err error, code string) bool {
+	var api *domain.APIError
+	return errors.As(err, &api) && api.Code == code
+}

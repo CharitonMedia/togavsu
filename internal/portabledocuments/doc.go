@@ -42,14 +42,13 @@
 // result keeps digests, sizes, and record IDs. It does not keep payloads,
 // display names, incoming names, or member paths.
 //
-// The authorized file service cannot take this preparation yet. Create and
-// SaveVersion assign new version numbers and do not accept a declared digest
-// or a pinned archive. Create also requires a display name, which this package
-// does not carry. Link accepts conversion_of, grouped_photo_source, and
-// attachment, while the archive stores conversion_of, photos_of, and
-// email_attachment. Portable import staging marks file versions not applicable
-// and does not read their bytes. Prepare does not call either package, write
-// domain rows, or copy bytes to disk.
+// Create and SaveVersion assign new version numbers and do not accept a
+// declared digest or a pinned archive. Create also requires a display name,
+// which Prepare does not carry. Link accepts conversion_of,
+// grouped_photo_source, and attachment, while the archive stores
+// conversion_of, photos_of, and email_attachment. Portable import staging
+// marks file versions not applicable and does not read their bytes. Prepare
+// and Plan do not write domain rows or copy bytes to disk.
 //
 // Plan turns that preparation into a destination handoff. The caller supplies
 // the only matter, contact, and folder destinations. A referenced id with no
@@ -58,4 +57,13 @@
 // an archive kind whose file-service relationship is verified, and only when
 // both files are ready to insert and share one destination matter. Plan does
 // not write a file, a database row, a route, a permission, or a retention change.
+//
+// Import is the one write in this package. It accepts a handoff with exactly
+// one new matter document whose only original is verified source version 1
+// and whose current version is that original. The caller supplies the
+// reviewed destination display name, matter, and folder. Held documents,
+// other version shapes, links, renditions, and contradictory or missing
+// destinations are refused. Import rechecks the original through the file
+// service and does not add a route, commit on its own, or write a link or a
+// rendition.
 package portabledocuments

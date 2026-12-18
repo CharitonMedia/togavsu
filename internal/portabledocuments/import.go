@@ -1,0 +1,318 @@
+package portabledocuments
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
+)
+
+// ErrRejected means the archive, mapping, or review cannot be imported.
+// Nothing was written.
+var ErrRejected = errors.New("document import rejected")
+
+// Identity is the stable source of one archive. A later call with the same
+// identity and the same original replays the destination file.
+type Identity struct {
+	InstallationID string
+	SourceSystem   string
+	DatasetID      string
+}
+
+// Review is the destination a person has already checked. Import does not
+// treat a plan as permission to write.
+type Review struct {
+	Confirmed   bool
+	DisplayName string
+	MatterID    string
+	FolderID    string
+}
+
+// ImportRequest is one immutable archive and the reviewed destination for its
+// single original.
+type ImportRequest struct {
+	Archive  io.ReaderAt
+	Size     int64
+	Mappings Mappings
+	Identity Identity
+	Review   Review
+}
+
+// Imported is the new matter file, or the same file when the call is a replay.
+type Imported struct {
+	FileID          domain.ID
+	VersionID       domain.ID
+	SourceFileID    string
+	SourceVersionID string
+	SHA256          string
+	SizeBytes       int64
+	Repeated        bool
+}
+
+// Import writes one reviewed original through the file service.
+//
+// The archive must stay unchanged for the call. Plan selects the original.
+// Prepare opens that same archive again, and the file service hashes the
+// bytes once more as it stores them. A held document, any other version
+// shape, a link, a rendition, a missing name, or a destination that does not
+// match the review is refused. An existing file is not modified.
+func Import(ctx context.Context, svc *files.Service, p domain.Principal, req ImportRequest) (Imported, error) {
+	if err := ctx.Err(); err != nil {
+		return Imported{}, err
+	}
+	if err := actingUser(p); err != nil {
+		return Imported{}, err
+	}
+	if err := readyReview(req.Review, req.Identity); err != nil {
+		return Imported{}, err
+	}
+	if req.Archive == nil || req.Size < 0 {
+		return Imported{}, ErrRejected
+	}
+	handoff, err := Plan(ctx, req.Archive, req.Size, req.Mappings)
+	if err != nil {
+		return Imported{}, err
+	}
+	document, version, err := oneOriginal(handoff, req.Review)
+	if err != nil {
+		return Imported{}, err
+	}
+	prep, err := Prepare(ctx, req.Archive, req.Size)
+	if err != nil {
+		return Imported{}, err
+	}
+	if err := sameOriginal(prep, document, version); err != nil {
+		return Imported{}, err
+	}
+	if svc == nil {
+		return Imported{}, ErrRejected
+	}
+	sum, err := archiveDigest(req.Archive, req.Size)
+	if err != nil {
+		return Imported{}, err
+	}
+	size := int64(version.SizeBytes)
+	stored, err := svc.ImportPortableOriginal(ctx, p, files.PortableOriginal{
+		Name: req.Review.DisplayName, MatterID: domain.ID(document.Matter.DestinationID), FolderID: domain.ID(document.Folder.DestinationID),
+		MediaType: version.MediaType, Size: size, SHA256: version.SHA256,
+		InstallationID: req.Identity.InstallationID, SourceSystem: req.Identity.SourceSystem, DatasetID: req.Identity.DatasetID,
+		SourceFileID: document.SourceID, SourceVersionID: version.SourceID, ArchiveSHA256: sum,
+	}, &originalStream{open: func() (io.ReadCloser, error) {
+		return prep.OpenOriginal(ctx, version.SourceID)
+	}})
+	if err != nil {
+		return Imported{}, err
+	}
+	if stored.File.ID == "" || stored.File.CurrentVersionID == nil {
+		return Imported{}, ErrRejected
+	}
+	return Imported{
+		FileID: stored.File.ID, VersionID: *stored.File.CurrentVersionID,
+		SourceFileID: document.SourceID, SourceVersionID: version.SourceID,
+		SHA256: version.SHA256, SizeBytes: size, Repeated: stored.Repeated,
+	}, nil
+}
+
+func actingUser(p domain.Principal) error {
+	if p.UserID.IsZero() || p.UserID == domain.SystemUserID || p.ModuleID != "" || p.PublicWorkflowID != "" {
+		return domain.Forbidden("a portable import keeps the acting user and grants no client, module, or public access")
+	}
+	switch p.Source {
+	case domain.SourceUI, domain.SourceAPIToken:
+	default:
+		return domain.Forbidden("a portable import keeps the acting user and grants no client, module, or public access")
+	}
+	if p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) {
+		return domain.Forbidden("a portable import keeps the acting user and grants no client, module, or public access")
+	}
+	if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) {
+		return domain.Forbidden("a portable import keeps the acting user and grants no client, module, or public access")
+	}
+	return nil
+}
+
+func readyReview(review Review, identity Identity) error {
+	if !review.Confirmed || !displayName(review.DisplayName) {
+		return ErrRejected
+	}
+	matter, err := destinationID(review.MatterID, true)
+	if err != nil || matter == "" {
+		return ErrRejected
+	}
+	if _, err := destinationID(review.FolderID, false); err != nil {
+		return ErrRejected
+	}
+	for _, part := range []string{identity.InstallationID, identity.SourceSystem, identity.DatasetID} {
+		if !identityToken(part) {
+			return ErrRejected
+		}
+	}
+	return nil
+}
+
+func displayName(name string) bool {
+	if name == "" || len(name) > 255 {
+		return false
+	}
+	for _, r := range name {
+		if r == '/' || r == '\\' || r == 0 || r == '\n' || r == '\r' {
+			return false
+		}
+	}
+	trimmed := false
+	for _, r := range name {
+		if r != ' ' && r != '\t' {
+			trimmed = true
+			break
+		}
+	}
+	return trimmed
+}
+
+func destinationID(value string, required bool) (string, error) {
+	if value == "" {
+		if required {
+			return "", ErrRejected
+		}
+		return "", nil
+	}
+	id, err := domain.ParseID(value)
+	if err != nil {
+		return "", ErrRejected
+	}
+	return string(id), nil
+}
+
+func identityToken(value string) bool {
+	if value == "" || value == "." || value == ".." || len(value) > 200 {
+		return false
+	}
+	for _, r := range value {
+		if r <= 0x20 || r == 0x7f || r == '/' || r == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+func oneOriginal(handoff *Handoff, review Review) (DocumentPlan, VersionPlan, error) {
+	if handoff == nil || handoff.CommitAllowed || !handoff.ReviewBlocked || handoff.DomainWrites != 0 {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	if len(handoff.Documents) != 1 || len(handoff.LinkIntents) != 0 || len(handoff.HeldLinks) != 0 || handoff.Renditions != 0 || len(handoff.Findings) != 0 {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	document := handoff.Documents[0]
+	if document.Disposition != DispositionInserted || document.Code != "" || len(document.Versions) != 1 {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	version := document.Versions[0]
+	if version.Number != 1 || version.Original != OriginalVerified || document.CurrentVersion != version.SourceID || version.SourceID == "" {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	if document.Matter.DestinationID == "" || document.Matter.Code != "" || document.Contact.SourceID != "" || document.Contact.DestinationID != "" || document.Contact.Code != "" || document.Contact.Withheld != "" {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	if document.Folder.Code != "" || document.Folder.Withheld != "" {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	if document.Folder.SourceID == "" && document.Folder.DestinationID != "" {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	if document.Folder.SourceID != "" && document.Folder.DestinationID == "" {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	matter, err := destinationID(review.MatterID, true)
+	if err != nil || matter != document.Matter.DestinationID {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	folder, err := destinationID(review.FolderID, false)
+	if err != nil || folder != document.Folder.DestinationID {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	if version.SizeBytes > uint64(^uint64(0)>>1) || version.SHA256 == "" || version.MediaType == "" {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	return document, version, nil
+}
+
+func sameOriginal(prep *Preparation, document DocumentPlan, version VersionPlan) error {
+	if prep == nil {
+		return ErrRejected
+	}
+	var file *File
+	for i := range prep.Files {
+		if prep.Files[i].ID == document.SourceID {
+			file = &prep.Files[i]
+			break
+		}
+	}
+	if file == nil || !file.Approved || file.CurrentVersion != version.SourceID || len(file.Versions) != 1 {
+		return ErrRejected
+	}
+	got := file.Versions[0]
+	if got.ID != version.SourceID || got.Number != 1 || got.Original != OriginalVerified || got.SHA256 != version.SHA256 || got.SizeBytes != version.SizeBytes || got.MediaType != version.MediaType {
+		return ErrRejected
+	}
+	return nil
+}
+
+func archiveDigest(input io.ReaderAt, size int64) (string, error) {
+	h := sha256.New()
+	buf := make([]byte, 32<<10)
+	var off int64
+	for off < size {
+		n, err := input.ReadAt(buf, off)
+		if n > 0 {
+			if off+int64(n) > size {
+				n = int(size - off)
+			}
+			if _, werr := h.Write(buf[:n]); werr != nil {
+				return "", werr
+			}
+			off += int64(n)
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if n == 0 {
+			return "", ErrRejected
+		}
+	}
+	if off != size {
+		return "", ErrRejected
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+type originalStream struct {
+	open func() (io.ReadCloser, error)
+	rc   io.ReadCloser
+}
+
+func (s *originalStream) Read(p []byte) (int, error) {
+	if s.rc == nil {
+		rc, err := s.open()
+		if err != nil {
+			return 0, err
+		}
+		s.rc = rc
+	}
+	return s.rc.Read(p)
+}
+
+func (s *originalStream) Close() error {
+	if s.rc == nil {
+		return nil
+	}
+	err := s.rc.Close()
+	s.rc = nil
+	return err
+}
