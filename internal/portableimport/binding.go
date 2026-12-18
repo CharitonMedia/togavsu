@@ -23,6 +23,9 @@ const (
 	AssociationPhaseIntent = "intent"
 	// AssociationPhaseOutcome is recorded only after the association file is durable.
 	AssociationPhaseOutcome = "outcome"
+	// AssociationPhaseAbandoned is a terminal row for a pending operation whose
+	// evidence revision is no longer current. It is not a publication.
+	AssociationPhaseAbandoned = "abandoned"
 )
 
 // beforeAssociationPublish runs while the evidence-reference lock and the scope
@@ -421,9 +424,6 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 	if err != nil {
 		return Association{}, err
 	}
-	if !currentOK || current != revision {
-		return Association{}, ErrEvidenceNotCurrent
-	}
 	pending, pendingOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBindingPending)
 	if err != nil && !errors.Is(err, ErrCorrupt) {
 		return Association{}, err
@@ -434,10 +434,21 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 		}
 		pendingOK = false
 	}
-	// The current pointer only applies to the evidence reference we locked.
-	// Atomically replace its superseded pending operation and keep its intent.
-	if pendingOK && pending.EvidenceReference == reference && pending.EvidenceRevision != revision {
+	// This reference's pending operation is for a revision that is no longer
+	// current. Record a terminal outcome, then drop the file. The intent row
+	// is not rewritten. A pending operation for another reference stays put
+	// and conflicts. A published binding was already returned above.
+	if pendingOK && currentOK && pending.EvidenceReference == reference && pending.EvidenceRevision != current {
+		if err := phase(AssociationPhaseAbandoned, pending); err != nil {
+			return Association{}, err
+		}
+		if err := r.discardPending(scope); err != nil {
+			return Association{}, err
+		}
 		pendingOK = false
+	}
+	if !currentOK || current != revision {
+		return Association{}, ErrEvidenceNotCurrent
 	}
 	staged := assoc
 	if pendingOK {
@@ -543,14 +554,15 @@ func (r *Repository) ensureRevision(evidence Evidence, raw []byte) error {
 		if !bytes.Equal(have, raw) {
 			return ErrAssociationConflict
 		}
-		return nil
+		return persistDir(dir)
 	}
 	sealed, err := sealWith(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision), raw)
 	if err != nil {
 		return err
 	}
 	// Missing and truncated revision files are installed by rename. A readable
-	// revision with different bytes remains a conflict.
+	// revision with different bytes remains a conflict. A later retry syncs the
+	// directory again before treating a readable file as installed.
 	return replaceSealed(dir, idHash(evidence.Revision), sealed)
 }
 

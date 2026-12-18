@@ -552,7 +552,7 @@ func TestInterruptedRegistrationRetriesAcrossRestart(t *testing.T) {
 
 func TestStalePendingIntentIsNotRewritten(t *testing.T) {
 	ctx := context.Background()
-	repo, _, _ := newRepo(t)
+	repo, key, dir := newRepo(t)
 	rec := newAudit(t)
 	admin := testAdmin(t)
 	svc, _ := newService(t, repo, firmName, rec.svc)
@@ -568,13 +568,25 @@ func TestStalePendingIntentIsNotRewritten(t *testing.T) {
 		t.Fatal(intent)
 	}
 	portableimport.SetRecoveryBarriers(nil, nil)
-	if err := svc.RegisterEvidence(ctx, admin, evidence(revNext)); err != nil {
+	reopened, err := portableimport.OpenRepository(dir, key)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); !errors.Is(err, ErrSuperseded) {
+	again, _ := newService(t, reopened, firmName, rec.svc)
+	if err := again.RegisterEvidence(ctx, admin, evidence(revNext)); err != nil {
 		t.Fatal(err)
 	}
-	got, err := svc.Confirm(ctx, admin, confirm(jobOne, revNext))
+	if _, err := again.Confirm(ctx, admin, confirm(jobOne, revCurrent)); !errors.Is(err, ErrSuperseded) {
+		t.Fatal(err)
+	}
+	abandoned := auditFieldValues(t, rec.mem, auditFieldAbandoned)
+	if !strings.Contains(abandoned, "outcome=abandoned") || !strings.Contains(abandoned, "revision="+revCurrent) || strings.Contains(abandoned, rawEvidence) {
+		t.Fatal(abandoned)
+	}
+	if auditFieldValues(t, rec.mem, auditFieldIntent) != intent {
+		t.Fatal("intent row was rewritten before the current revision was confirmed")
+	}
+	got, err := again.Confirm(ctx, admin, confirm(jobOne, revNext))
 	if err != nil || got.EvidenceRevision != revNext || got.CommitAllowed {
 		t.Fatalf("binding %+v err %v", got, err)
 	}

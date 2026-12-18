@@ -20,6 +20,7 @@ const (
 	auditEntity               = "portable_import_binding"
 	auditFieldIntent          = "source_association_intent"
 	auditFieldPublished       = "source_association_published"
+	auditFieldAbandoned       = "source_association_abandoned"
 )
 
 // ErrUnavailable means the caller cannot see this association. The same error
@@ -263,10 +264,15 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 	id := domain.ID(assoc.IntentAuditID)
 	field := auditFieldIntent
 	label := "intent"
-	if phase == portableimport.AssociationPhaseOutcome {
+	switch phase {
+	case portableimport.AssociationPhaseOutcome:
 		id = domain.ID(assoc.OutcomeAuditID)
 		field = auditFieldPublished
 		label = "published"
+	case portableimport.AssociationPhaseAbandoned:
+		id = domain.ID(assoc.OutcomeAuditID)
+		field = auditFieldAbandoned
+		label = "abandoned"
 	}
 	if id.IsZero() || !acceptable(assoc.OperationID) {
 		return fmt.Errorf("portable source association audit failed: operation identity is missing")
