@@ -550,6 +550,52 @@ func TestInterruptedRegistrationRetriesAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestStalePendingIntentIsNotRewritten(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _ := newRepo(t)
+	rec := newAudit(t)
+	admin := testAdmin(t)
+	svc, _ := newService(t, repo, firmName, rec.svc)
+	prepare(t, svc, admin)
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", claimedSys, claimedSet))
+	t.Cleanup(func() { portableimport.SetRecoveryBarriers(nil, nil) })
+	portableimport.SetRecoveryBarriers(func() error { return errors.New("publish stopped") }, nil)
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err == nil || !strings.Contains(err.Error(), "publish stopped") {
+		t.Fatal(err)
+	}
+	intent := auditFieldValues(t, rec.mem, auditFieldIntent)
+	if !strings.Contains(intent, "revision="+revCurrent) || !strings.Contains(intent, "outcome=intent") {
+		t.Fatal(intent)
+	}
+	portableimport.SetRecoveryBarriers(nil, nil)
+	if err := svc.RegisterEvidence(ctx, admin, evidence(revNext)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); !errors.Is(err, ErrSuperseded) {
+		t.Fatal(err)
+	}
+	got, err := svc.Confirm(ctx, admin, confirm(jobOne, revNext))
+	if err != nil || got.EvidenceRevision != revNext || got.CommitAllowed {
+		t.Fatalf("binding %+v err %v", got, err)
+	}
+	rows, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity, Field: auditFieldIntent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept bool
+	for _, row := range rows {
+		if row.NewValue == intent {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Fatalf("original intent row changed: %+v", rows)
+	}
+	if auditCount(t, rec.mem, auditFieldPublished) != 1 || !strings.Contains(auditFieldValues(t, rec.mem, auditFieldPublished), "revision="+revNext) {
+		t.Fatal("published outcome was not limited to the current revision")
+	}
+}
+
 func TestRecallDoesNotRecordOutcomeBeforeScopeSync(t *testing.T) {
 	ctx := context.Background()
 	repo, _, _ := newRepo(t)

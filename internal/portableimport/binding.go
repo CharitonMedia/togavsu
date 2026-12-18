@@ -151,7 +151,7 @@ func (r *Repository) SaveProfile(ctx context.Context, profile Profile) error {
 	defer unlock()
 	path := r.profilePath(profile.FirmID, profile.ID)
 	have, ok, err := readSealed(r.key, profileAAD(profile.FirmID, profile.ID), path)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrCorrupt) {
 		return err
 	}
 	if ok {
@@ -160,7 +160,9 @@ func (r *Repository) SaveProfile(ctx context.Context, profile Profile) error {
 		}
 		return nil
 	}
-	return createSealed(filepath.Dir(path), filepath.Base(path), sealed)
+	// A truncated profile file is not a completed record. Replace it from a
+	// synced temporary file. A readable different profile stays a conflict.
+	return replaceSealed(filepath.Dir(path), filepath.Base(path), sealed)
 }
 
 // Profile reads one profile. A missing profile reports ok false.
@@ -419,9 +421,6 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 	if err != nil {
 		return Association{}, err
 	}
-	if !currentOK || current != revision {
-		return Association{}, ErrEvidenceNotCurrent
-	}
 	pending, pendingOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBindingPending)
 	if err != nil && !errors.Is(err, ErrCorrupt) {
 		return Association{}, err
@@ -431,6 +430,17 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 			return Association{}, err
 		}
 		pendingOK = false
+	}
+	// A pending operation whose revision is no longer current can never be
+	// published. Drop the file and leave its intent audit row unchanged.
+	if pendingOK && currentOK && current != pending.EvidenceRevision {
+		if err := r.discardPending(scope); err != nil {
+			return Association{}, err
+		}
+		pendingOK = false
+	}
+	if !currentOK || current != revision {
+		return Association{}, ErrEvidenceNotCurrent
 	}
 	staged := assoc
 	if pendingOK {
@@ -529,7 +539,7 @@ func (r *Repository) ensureRevision(evidence Evidence, raw []byte) error {
 	dir := r.evidenceDir(evidence.FirmID, evidence.Reference)
 	path := filepath.Join(dir, idHash(evidence.Revision))
 	have, ok, err := readSealed(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision), path)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrCorrupt) {
 		return err
 	}
 	if ok {
@@ -542,7 +552,9 @@ func (r *Repository) ensureRevision(evidence Evidence, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	return createSealed(dir, idHash(evidence.Revision), sealed)
+	// Missing and truncated revision files are installed by rename. A readable
+	// revision with different bytes remains a conflict.
+	return replaceSealed(dir, idHash(evidence.Revision), sealed)
 }
 
 func (r *Repository) readInstalling(firmID, reference string) (installMarker, bool, error) {
@@ -764,21 +776,10 @@ func readSealed(key, aad []byte, path string) ([]byte, bool, error) {
 	return plain, true, nil
 }
 
-// createSealed creates one new sealed file and does not replace an existing
-// name. Import profiles and immutable evidence revisions use it. Pending
-// association bytes, the evidence current pointer, and the install marker use
-// replaceSealed. Their temporary files end in .partial. Cleanup removes those
-// temps once they are older than the caller's cutoff.
-func createSealed(dir, name string, sealed []byte) error {
-	if err := mkdirDurable(dir); err != nil {
-		return err
-	}
-	if err := durableWrite(filepath.Join(dir, name), sealed); err != nil {
-		return err
-	}
-	return persistDir(dir)
-}
-
+// replaceSealed installs sealed bytes by writing a synced temporary file and
+// renaming it into place. A readable different immutable record is rejected by
+// the caller before this runs. Temporary files end in .partial and Cleanup
+// removes those older than the caller's cutoff.
 func replaceSealed(dir, name string, sealed []byte) error {
 	if err := mkdirDurable(dir); err != nil {
 		return err

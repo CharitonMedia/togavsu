@@ -133,6 +133,87 @@ func TestInterruptedPendingRetriesAfterReopen(t *testing.T) {
 	}
 }
 
+func TestStalePendingAllowsTheCurrentRevision(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	assoc := stagedAssociation(t, repo, scope)
+	previous := beforeAssociationPublish
+	t.Cleanup(func() { beforeAssociationPublish = previous })
+	beforeAssociationPublish = func() error { return errors.New("publish stopped") }
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error { return nil }); err == nil || !strings.Contains(err.Error(), "publish stopped") {
+		t.Fatal(err)
+	}
+	beforeAssociationPublish = previous
+	next := Evidence{
+		FirmID: scope.Owner, Reference: assoc.EvidenceReference, Revision: "rev-2",
+		Namespace: assoc.Namespace, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID,
+	}
+	if err := repo.SaveEvidence(context.Background(), next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, assoc.EvidenceRevision, assoc, func(string, Association) error { return nil }); !errors.Is(err, ErrEvidenceNotCurrent) {
+		t.Fatal(err)
+	}
+	assoc.EvidenceRevision = next.Revision
+	assoc.OperationID = "operation-2"
+	assoc.IntentAuditID = "intent-2"
+	assoc.OutcomeAuditID = "outcome-2"
+	if _, err := repo.ConfirmBinding(context.Background(), scope, assoc.EvidenceReference, next.Revision, assoc, func(string, Association) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := repo.Association(context.Background(), scope)
+	if err != nil || !ok || got.EvidenceRevision != next.Revision || got.OperationID != "operation-2" {
+		t.Fatalf("association %+v ok %v err %v", got, ok, err)
+	}
+}
+
+func TestTruncatedEvidenceAndProfileRetry(t *testing.T) {
+	repo := newStagingRepo(t)
+	scope := testScope()
+	evidence := Evidence{
+		FirmID: scope.Owner, Reference: "evidence-1", Revision: "rev-1",
+		Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "verified-dataset",
+	}
+	if err := repo.SaveEvidence(context.Background(), evidence); err != nil {
+		t.Fatal(err)
+	}
+	revision := filepath.Join(repo.evidenceDir(evidence.FirmID, evidence.Reference), idHash(evidence.Revision))
+	if err := os.WriteFile(revision, []byte("torn-evidence-revision"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveEvidence(context.Background(), evidence); err != nil {
+		t.Fatal(err)
+	}
+	current, ok, err := repo.CurrentEvidenceRevision(context.Background(), evidence.FirmID, evidence.Reference)
+	if err != nil || !ok || current != evidence.Revision {
+		t.Fatalf("current %s ok %v err %v", current, ok, err)
+	}
+	raw, err := os.ReadFile(revision)
+	if err != nil || bytes.Contains(raw, []byte("torn-evidence-revision")) {
+		t.Fatal("truncated evidence revision remained")
+	}
+	profile := Profile{FirmID: scope.Owner, ID: "profile-1", Namespace: "synthetic.namespace"}
+	if err := repo.SaveProfile(context.Background(), profile); err != nil {
+		t.Fatal(err)
+	}
+	profilePath := repo.profilePath(profile.FirmID, profile.ID)
+	if err := os.WriteFile(profilePath, []byte("torn-profile"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveProfile(context.Background(), profile); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := repo.Profile(context.Background(), profile.FirmID, profile.ID)
+	if err != nil || !ok || got != profile {
+		t.Fatalf("profile %+v ok %v err %v", got, ok, err)
+	}
+	other := profile
+	other.Namespace = "other.namespace"
+	if err := repo.SaveProfile(context.Background(), other); !errors.Is(err, ErrAssociationConflict) {
+		t.Fatal(err)
+	}
+}
+
 func TestCleanupWaitsForTheEvidenceInstallLock(t *testing.T) {
 	dir := t.TempDir()
 	key := stagingKey(7)
