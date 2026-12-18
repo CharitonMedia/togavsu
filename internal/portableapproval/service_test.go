@@ -748,6 +748,59 @@ func TestOutcomeTraceSurvivesCleanup(t *testing.T) {
 	}
 }
 
+func TestLegacyIntentRejectsTrailingData(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	derived, err := fx.approval.derive(ctx, fx.selection("c-ready"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval := derived.approval
+	approval.Revision = derived.revision
+	raw, err := json.Marshal(legacyApprovalAuditBinding{
+		PreviewRevision: approval.Revision, ArchiveDigest: approval.ArchiveDigest, ProfileID: approval.ProfileID,
+		SourceSystem: approval.SourceSystem, DatasetID: approval.DatasetID, EvidenceReference: approval.EvidenceReference,
+		EvidenceRevision: approval.EvidenceRevision,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !matchesApprovalIntent(string(raw)+" \n\t", "trace", approval) {
+		t.Fatal("whitespace after a legacy intent was rejected")
+	}
+	for _, extra := range []string{`{"preview_revision":"other"}`, " trailing", "\nnot-json"} {
+		if matchesApprovalIntent(string(raw)+extra, "trace", approval) {
+			t.Fatal("legacy intent accepted trailing data")
+		}
+	}
+	sel := fx.selection("c-ready")
+	sealed, err := newOperation(approval, fx.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = fx.repo.PublishContactApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job}, sealed, func(phase string, got portableimport.ContactApproval) error {
+		if phase != portableimport.ApprovalPhaseIntent {
+			return errors.New("outcome stopped")
+		}
+		_, recordErr := fx.audit.Record(ctx, fx.admin, audit.Change{
+			ID: domain.ID(got.IntentAuditID), Entity: auditEntity, EntityID: approvalEntityID(got.FirmID, got.JobID),
+			Field: "approval_intent", New: string(raw) + `{"extra":true}`, Reason: "contact import approval",
+		})
+		return recordErr
+	}, func() error { return nil }, nil)
+	if err == nil {
+		t.Fatal("trailing intent published an outcome")
+	}
+	fx.reopen(t)
+	sel.Revision = approval.Revision
+	if _, err := fx.approval.Revalidate(ctx, fx.admin, sel); err == nil || strings.Contains(err.Error(), secretName) || strings.Contains(err.Error(), verifiedSet) {
+		t.Fatalf("revalidate accepted a malformed intent: %v", err)
+	}
+	if countField(t, fx, "approval_published") != 0 {
+		t.Fatal("malformed intent produced a publication")
+	}
+}
+
 func TestLegacyJSONIntentRecoversAcrossReopen(t *testing.T) {
 	raw := archive(t, "export-1", contactLine("c-ready", secretName, ""))
 	t.Run("completed", func(t *testing.T) {
