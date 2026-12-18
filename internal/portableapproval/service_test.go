@@ -290,6 +290,47 @@ func TestRetryAndReopenFinishOneApproval(t *testing.T) {
 	}
 }
 
+func TestNewApproverCanReplaceDeactivatedAdministratorsPendingApproval(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	sel := fx.selection("c-ready")
+	var err error
+	sel.Revision, err = fx.approval.Revision(ctx, fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { portableimport.SetContactApprovalBarrier(nil) })
+	portableimport.SetContactApprovalBarrier(func() error { return errors.New("stopped") })
+	if _, err := fx.approval.Approve(ctx, fx.admin, sel); err == nil {
+		t.Fatal("first approval unexpectedly completed")
+	}
+	portableimport.SetContactApprovalBarrier(nil)
+	fx.user(fx.admin, domain.RoleAdmin, false)
+	other := testPrincipal(t, 11)
+	fx.user(other, domain.RoleAdmin, true)
+
+	fx.repo, err = portableimport.OpenRepository(fx.dir, fx.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.approval = fx.serviceWithContract(t)
+	if grant, err := fx.approval.Approve(ctx, other, sel); err != nil || grant.Revision != sel.Revision {
+		t.Fatalf("replacement approval: %+v %v", grant, err)
+	}
+	if countField(t, fx, "approval_intent") != 2 || countField(t, fx, "approval_abandoned") != 1 || countField(t, fx, "approval_published") != 1 {
+		t.Fatal("expected original intent, abandonment, and a separate publication")
+	}
+	for _, row := range fx.rows(t) {
+		if row.Entity != auditEntity {
+			continue
+		}
+		if row.Field == "approval_abandoned" && row.ActorID != fx.admin.UserID ||
+			row.Field == "approval_published" && row.ActorID != other.UserID {
+			t.Fatalf("incorrect approval attribution: %+v", row)
+		}
+	}
+}
+
 func TestConcurrentApproveAgrees(t *testing.T) {
 	ctx := context.Background()
 	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
@@ -970,7 +1011,7 @@ func (fx *fixture) publishLegacy(t *testing.T, sel Selection, blockOutcome bool)
 			Field: field, New: string(raw), Reason: "contact import approval",
 		})
 		return recordErr
-	}, func() error { return nil })
+	}, func() error { return nil }, nil)
 	if blockOutcome {
 		if err == nil {
 			t.Fatal("legacy outcome was stored")

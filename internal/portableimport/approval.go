@@ -136,8 +136,10 @@ func (r *Repository) contactApproval(ctx context.Context, scope Scope, phase fun
 // seal in place. A pending seal
 // for a revision that is no longer current is abandoned and removed. authorize
 // runs before the pending seal is written and again after
-// beforeContactApprovalPublish.
-func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, approval ContactApproval, phase func(string, ContactApproval) error, authorize func() error) (ContactApproval, error) {
+// beforeContactApprovalPublish. A different administrator may abandon an
+// unpublished approval only when canAbandon confirms the original actor lost
+// authority. The replacement gets its own operation and audit identity.
+func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, approval ContactApproval, phase func(string, ContactApproval) error, authorize func() error, canAbandon func(ContactApproval) (bool, error)) (ContactApproval, error) {
 	if err := r.available(); err != nil {
 		return ContactApproval{}, err
 	}
@@ -193,7 +195,26 @@ func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, ap
 		pendingOK = false
 	}
 	if pendingOK && pending.AdministratorID != approval.AdministratorID {
-		return ContactApproval{}, ErrApprovalConflict
+		if canAbandon == nil {
+			return ContactApproval{}, ErrApprovalConflict
+		}
+		if err := authorize(); err != nil {
+			return ContactApproval{}, err
+		}
+		abandon, err := canAbandon(pending)
+		if err != nil {
+			return ContactApproval{}, err
+		}
+		if !abandon {
+			return ContactApproval{}, ErrApprovalConflict
+		}
+		if err := phase(ApprovalPhaseAbandoned, pending); err != nil {
+			return ContactApproval{}, err
+		}
+		if err := r.discardContactPending(scope); err != nil {
+			return ContactApproval{}, err
+		}
+		pendingOK = false
 	}
 	// A pending seal for a different approval by the same administrator is an
 	// unfinished attempt. The intent row already recorded stays.

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -260,12 +261,39 @@ func (s *Service) publish(ctx context.Context, principal domain.Principal, deriv
 	}
 	stored, err := s.repo.PublishContactApproval(ctx, portableimport.Scope{Owner: approval.FirmID, Job: approval.JobID}, approval, func(phase string, got portableimport.ContactApproval) error {
 		return s.auditPhase(ctx, principal, phase, got)
-	}, authorize)
+	}, authorize, func(pending portableimport.ContactApproval) (bool, error) {
+		return s.canAbandonPending(ctx, pending)
+	})
 	if err != nil {
 		return Grant{}, storeErr(err)
 	}
 	derived.approval = stored
 	return grantFrom(derived), nil
+}
+
+// canAbandonPending distinguishes a revoked approver from an identity-store
+// failure. It runs under the staging lock before the old intent is abandoned.
+func (s *Service) canAbandonPending(ctx context.Context, pending portableimport.ContactApproval) (bool, error) {
+	id := domain.ID(pending.AdministratorID)
+	user, err := s.users.Get(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if user.ID != id {
+		return false, ErrUnavailable
+	}
+	if !user.Active || user.MustChangePassword {
+		return true, nil
+	}
+	roles, err := domain.ParseRoles(user.Roles)
+	if err != nil {
+		return false, err
+	}
+	principal := domain.Principal{UserID: id, Roles: roles}
+	return !principal.HasRole(domain.RoleAdmin) || (pending.Sensitive && !sensitiveAllowed(principal)), nil
 }
 
 func (s *Service) derive(ctx context.Context, sel Selection) (material, error) {
@@ -583,6 +611,11 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 	reason := "contact import approval"
 	if phase != portableimport.ApprovalPhaseIntent {
 		intent, err := s.recorder.Get(ctx, domain.ID(approval.IntentAuditID))
+		if phase == portableimport.ApprovalPhaseAbandoned && errors.Is(err, repository.ErrNotFound) {
+			// The process can stop after sealing the pending request but before
+			// its intent is recorded. There is no audit entry to close in that case.
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("portable contact approval audit intent unavailable: %w", err)
 		}
@@ -611,7 +644,7 @@ func matchesApprovalIntent(value, trace string, approval portableimport.ContactA
 	var binding legacyApprovalAuditBinding
 	dec := json.NewDecoder(strings.NewReader(value))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&binding); err != nil {
+	if err := dec.Decode(&binding); err != nil || dec.Decode(new(any)) != io.EOF {
 		return false
 	}
 	return binding == legacyApprovalAuditBinding{
@@ -651,7 +684,7 @@ func principalFromAudit(row domain.AuditEntry) domain.Principal {
 
 // approvalTrace is the plaintext approval audit value. It names the revision,
 // profile id, and evidence reference, and points at the published source-binding
-// audit row. Source system, dataset, and evidence payload stay on that row.
+// audit row, which records the source system and dataset without the payload.
 // The binding row is appended from the stored association when publication of
 // the source outcome was interrupted.
 func (s *Service) approvalTrace(ctx context.Context, approval portableimport.ContactApproval) (string, error) {
@@ -703,7 +736,18 @@ func (s *Service) ensureBindingPublished(ctx context.Context, assoc portableimpo
 		intent.EntityID != intentChange.EntityID || intent.Field != intentChange.Field || intent.NewValue != intentChange.New {
 		return errors.New("portable contact approval audit failed: source binding intent does not match the seal")
 	}
-	return s.record(ctx, principalFromAudit(intent), published)
+	published.Reason = intent.Reason
+	if err := s.record(ctx, principalFromAudit(intent), published); err != nil {
+		return err
+	}
+	row, err = s.recorder.Get(ctx, published.ID)
+	if err != nil {
+		return fmt.Errorf("portable contact approval audit failed: %w", err)
+	}
+	if !portablesource.MatchesPublishedAssociationAudit(row, assoc) {
+		return errors.New("portable contact approval audit failed: verified binding audit does not match the seal")
+	}
+	return nil
 }
 
 func (s *Service) record(ctx context.Context, principal domain.Principal, change audit.Change) error {
