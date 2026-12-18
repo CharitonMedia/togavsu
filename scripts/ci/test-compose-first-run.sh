@@ -7,6 +7,21 @@
 # write its own secrets, core migrate fails without the superuser URL, and the core
 # refuses to serve until core migrate has sealed the ledgers. Synthetic data only. The project and its volumes are removed at the end.
 set -eu
+# The only argument is --hosted-test-ports, passed by GitHub-hosted Product CI.
+# No arguments keep compose.yaml's 80/443 and https://localhost, including when an
+# old TOGAVSU_CI_HOSTED_PORTS value is inherited. Desktop install and LawLab use
+# that no-argument form. Release acceptance refuses the test-only flag.
+hosted_test_ports=0
+if [ "$#" -eq 1 ] && [ "$1" = "--hosted-test-ports" ]; then
+  hosted_test_ports=1
+elif [ "$#" -ne 0 ]; then
+  echo "unknown arguments: $* (the only flag is --hosted-test-ports)" >&2
+  exit 2
+fi
+if [ "$hosted_test_ports" = 1 ] && [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
+  echo "release acceptance refuses --hosted-test-ports" >&2
+  exit 1
+fi
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 docker=${DOCKER:-docker}
 project=${TOGAVSU_CI_PROJECT:-togavsu-firstrun}
@@ -38,6 +53,28 @@ EOF
 if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RECEIPT:-}" ]; then
   . "$root/scripts/ci/tagged-core-compose.sh"
   tagged_core_compose_services "$docker" >> "$work/marketplace-ci.yaml"
+fi
+# GitHub-hosted Ubuntu already listens on TCP 443, and compose.yaml publishes Caddy on
+# 0.0.0.0:80 and 0.0.0.0:443. --hosted-test-ports overrides only those host bindings,
+# on loopback, below Linux's ephemeral range (32768-60999) and clear of the backup
+# (28080/28443) and module (29080/29443) ports. Probes use the matching HTTPS base.
+if [ "$hosted_test_ports" = 1 ]; then
+  http_port=27080
+  https_port=27443
+  cat >> "$work/marketplace-ci.yaml" <<EOF
+  caddy:
+    ports: !override
+      - "127.0.0.1:${http_port}:80"
+      - "127.0.0.1:${https_port}:443"
+EOF
+  if [ -z "${TOGAVSU_CI_BASE:-}" ]; then
+    base=https://localhost:$https_port
+  fi
+  echo "hosted first-run publishes Caddy on 127.0.0.1:$http_port and 127.0.0.1:$https_port; probes use $base"
+fi
+if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && grep -q 'ports: !override' "$work/marketplace-ci.yaml"; then
+  echo "release acceptance refused a Caddy host-port override" >&2
+  exit 1
 fi
 compose() { "$docker" compose -p "$project" -f "$root/compose.yaml" -f "$work/marketplace-ci.yaml" "$@"; }
 cleanup() {
