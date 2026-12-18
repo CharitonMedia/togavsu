@@ -263,6 +263,16 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 	}
 }
 
+// Pool is the database this store commits on. Callers that join the store's
+// transaction through audit.WithTx must pass this pool so the transaction
+// identity matches.
+func (d *Durable) Pool() *sql.DB {
+	if d == nil {
+		return nil
+	}
+	return d.db
+}
+
 // InTx runs fn in the transaction that stores the current unit, before its rows, so a
 // write outside practice_records (a merge relinking module rows) commits or rolls back
 // with the unit. fn finds the transaction with audit.Tx(ctx, pool). Outside a unit fn runs
