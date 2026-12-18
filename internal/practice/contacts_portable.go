@@ -23,10 +23,13 @@ type PortableContacts struct {
 
 // WritePortableContacts lists the contacts this administrator can read and
 // writes one canonical contacts archive with portableexport.WriteContacts.
-// The caller discards dst when this returns an error. A stored custom field
-// is included, so approval still refuses that contact. A source user id is
-// not a destination mapping, so created_by stays empty and the commit service
-// records the committing administrator.
+// The caller discards dst when this returns an error. Email, phone, and
+// address history includes ended and future-dated rows. Retired custom-field
+// definitions keep their stored values. A value this commit cannot store,
+// including a retired field or an ended email or phone, stays in the archive
+// so approval refuses that contact instead of committing a partial row. A
+// source user id is not a destination mapping, so created_by stays empty and
+// the commit service records the committing administrator.
 func (s *Service) WritePortableContacts(ctx context.Context, p domain.Principal, in PortableContacts, dst io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -92,15 +95,15 @@ func (s *Service) portableContact(ctx context.Context, p domain.Principal, row d
 	if err != nil {
 		return portableexport.Contact{}, missing(err, "contact")
 	}
-	emails, err := s.CurrentEmails(ctx, p, row.ID)
+	emails, err := s.ListEmails(ctx, p, row.ID)
 	if err != nil {
 		return portableexport.Contact{}, err
 	}
-	phones, err := s.CurrentPhones(ctx, p, row.ID)
+	phones, err := s.ListPhones(ctx, p, row.ID)
 	if err != nil {
 		return portableexport.Contact{}, err
 	}
-	addresses, err := s.CurrentAddresses(ctx, p, row.ID)
+	addresses, err := s.ListAddresses(ctx, p, row.ID)
 	if err != nil {
 		return portableexport.Contact{}, err
 	}
@@ -133,22 +136,33 @@ func (s *Service) portableContact(ctx context.Context, p domain.Principal, row d
 }
 
 func (s *Service) portableCustomFields(ctx context.Context, p domain.Principal, id domain.ID, visible map[domain.ID]bool) ([]portableexport.CustomField, error) {
-	shown, err := s.CustomFields(ctx, p, RecordContact, id, "")
+	defs, err := s.ListFields(ctx, p, RecordContact, "")
 	if err != nil {
 		return nil, err
 	}
+	stored := map[domain.ID]string{}
+	for _, value := range s.db.Values(id) {
+		if value.RecordType != "" && value.RecordType != RecordContact {
+			continue
+		}
+		stored[value.DefinitionID] = value.Value
+	}
 	var out []portableexport.CustomField
-	for _, field := range shown {
-		if field.Value == "" {
+	for _, def := range defs {
+		if def.RecordType != RecordContact {
+			continue
+		}
+		value, ok := stored[def.ID]
+		if !ok || value == "" {
 			continue
 		}
 		projected := portableexport.CustomField{
-			DefinitionID: string(field.DefinitionID), Key: field.Key, Label: field.Label, Type: field.FieldType,
+			DefinitionID: string(def.ID), Key: def.Key, Label: def.Label, Type: def.FieldType,
 		}
-		if field.FieldType == FieldContact && !visible[domain.ID(field.Value)] {
+		if def.FieldType == FieldContact && !visible[domain.ID(value)] {
 			projected.Withheld = true
 		} else {
-			projected.Value = field.Value
+			projected.Value = value
 		}
 		out = append(out, projected)
 	}

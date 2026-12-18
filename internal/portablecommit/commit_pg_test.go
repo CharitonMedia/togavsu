@@ -464,12 +464,28 @@ func TestCommitFailsClosed(t *testing.T) {
 	})
 	t.Run("history", func(t *testing.T) {
 		w := newWorld(t, `{"id":"c-hist","kind":"person","full_name":"Hist","history":{"reason":"unavailable_source"}}`)
-		sel := w.approve(t, "c-hist")
-		if _, err := w.commit.Commit(ctx, w.admin, sel); !errors.Is(err, ErrUnsupported) {
-			t.Fatalf("history: %v", err)
+		_, err := w.approval.Revision(ctx, w.admin, portableapproval.Selection{
+			FirmID: w.install, JobID: "job-1", ProfileID: profileID, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent, SourceIDs: []string{"c-hist"},
+		})
+		denial, ok := err.(portableapproval.Denial)
+		if !ok || denial.Reason != portableapproval.ReasonUnmapped {
+			t.Fatalf("history approval: %v", err)
 		}
 		if count(t, w.pool, `SELECT count(*) FROM contacts`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_contact_provenance`) != 0 || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = $1`, auditEntity) != 0 {
-			t.Fatal("unsupported projection wrote")
+			t.Fatal("withheld history wrote")
+		}
+	})
+	t.Run("ended email", func(t *testing.T) {
+		w := newWorld(t, `{"id":"c-ended","kind":"person","full_name":"Ended","emails":[{"id":"e-old","email":"old@example.test","effective_from":"2010-01-01","effective_to":"2019-12-31"}]}`)
+		_, err := w.approval.Revision(ctx, w.admin, portableapproval.Selection{
+			FirmID: w.install, JobID: "job-1", ProfileID: profileID, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent, SourceIDs: []string{"c-ended"},
+		})
+		denial, ok := err.(portableapproval.Denial)
+		if !ok || denial.Reason != portableapproval.ReasonUnmapped {
+			t.Fatalf("ended email approval: %v", err)
+		}
+		if count(t, w.pool, `SELECT count(*) FROM contacts`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_contact_provenance`) != 0 {
+			t.Fatal("ended email wrote")
 		}
 	})
 }

@@ -18,11 +18,19 @@ import (
 )
 
 const (
-	roundTripExportID = "exp-contact-round-trip"
-	roundTripSSN      = "900-70-0001"
-	roundTripPerson   = "Marigold Quill Keene"
-	roundTripOrg      = "Quill Harbor Cooperative"
-	roundTripFrom     = "2020-01-15"
+	roundTripExportID     = "exp-contact-round-trip"
+	roundTripSSN          = "900-70-0001"
+	roundTripPerson       = "Marigold Quill Keene"
+	roundTripOrg          = "Quill Harbor Cooperative"
+	roundTripFuture       = "Future Dated Person"
+	roundTripEnded        = "Ended History Person"
+	roundTripRetired      = "Retired Field Person"
+	roundTripFrom         = "2020-01-15"
+	roundTripFutureFrom   = "2099-06-01"
+	roundTripFutureEmail  = "future.person@example.test"
+	roundTripEndedEmail   = "old.history@example.test"
+	roundTripRetiredValue = "kept-after-retire"
+	roundTripOldStreet    = "1 Old Road"
 )
 
 // TestPortableContactRoundTrip creates contacts on a synthetic source install
@@ -62,10 +70,16 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if archive.Len() == 0 || !bytes.Contains(archive.Bytes(), []byte(reviewSystem)) || !bytes.Contains(archive.Bytes(), []byte(reviewDataset)) {
 		t.Fatalf("export was %d bytes and did not carry the source dataset", archive.Len())
 	}
-	if source.count(`SELECT count(*) FROM audit_log WHERE entity = 'contact_export' AND field = 'portable_contacts' AND new_value = '2'`) != 1 {
+	raw := archive.Bytes()
+	for _, kept := range []string{roundTripFutureEmail, roundTripEndedEmail, roundTripOldStreet, roundTripRetiredValue} {
+		if !bytes.Contains(raw, []byte(kept)) {
+			t.Fatalf("export omitted retained detail %s", kept)
+		}
+	}
+	if source.count(`SELECT count(*) FROM audit_log WHERE entity = 'contact_export' AND field = 'portable_contacts' AND new_value = '5'`) != 1 {
 		t.Fatal("source export was not audited")
 	}
-	if source.count(`SELECT count(*) FROM contacts`) != 2 {
+	if source.count(`SELECT count(*) FROM contacts`) != 5 {
 		t.Fatal("export changed the source contacts")
 	}
 
@@ -103,8 +117,14 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	confirmCommitEvidence(t, dest.admin, job)
 	unchanged()
 	page := dest.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+job, nil)
-	if strings.Contains(page.body, roundTripSSN) {
-		t.Fatal("review page included the identifier")
+	if strings.Contains(page.body, roundTripSSN) || strings.Contains(page.body, roundTripRetiredValue) || strings.Contains(page.body, roundTripEndedEmail) {
+		t.Fatal("review page included a retained secret or channel")
+	}
+	if !strings.Contains(page.body, roundTripPerson) || !strings.Contains(page.body, roundTripFuture) {
+		t.Fatal("review page omitted an eligible contact")
+	}
+	if strings.Contains(page.body, roundTripEnded) || strings.Contains(page.body, roundTripRetired) {
+		t.Fatal("review page offered a contact whose retained detail cannot be committed")
 	}
 	if strings.Contains(page.body, `id="commit-approved-contacts"`) {
 		t.Fatal("commit was offered before approval")
@@ -126,8 +146,13 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if strings.Contains(first.loc, roundTripSSN) || strings.Contains(first.loc, roundTripPerson) || strings.Contains(first.body, roundTripSSN) {
 		t.Fatal("commit response included contact data")
 	}
-	if contacts() != 2 || provenance() != 2 || audits() != 1 || matters() != beforeMatters || users() != beforeUsers {
+	if contacts() != 3 || provenance() != 3 || audits() != 1 || matters() != beforeMatters || users() != beforeUsers {
 		t.Fatalf("after commit contacts=%d provenance=%d audits=%d matters=%d users=%d", contacts(), provenance(), audits(), matters(), users())
+	}
+	for _, name := range []string{roundTripEnded, roundTripRetired} {
+		if dest.count(`SELECT count(*) FROM contacts WHERE full_name = $1`, name) != 0 {
+			t.Fatalf("refused contact %s was written", name)
+		}
 	}
 
 	destAdmin := roundTripAdmin(dest.adminID)
@@ -144,7 +169,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if again.code != http.StatusSeeOther || !strings.Contains(again.loc, url.QueryEscape("Those approved contacts were already committed.")) {
 		t.Fatalf("replay: %d %s", again.code, again.loc)
 	}
-	if contacts() != 2 || provenance() != 2 || audits() != 1 || matters() != beforeMatters || users() != beforeUsers {
+	if contacts() != 3 || provenance() != 3 || audits() != 1 || matters() != beforeMatters || users() != beforeUsers {
 		t.Fatalf("replay wrote contacts=%d provenance=%d audits=%d", contacts(), provenance(), audits())
 	}
 }
@@ -192,7 +217,68 @@ func createRoundTripContacts(t *testing.T, ctx context.Context, svc *practice.Se
 	if _, err := svc.AddEmail(ctx, admin, org.ID, "main", "desk@quill-harbor.test", roundTripFrom, true); err != nil {
 		t.Fatal(err)
 	}
-	return []roundTripSaved{readRoundTrip(t, ctx, svc, admin, person.ID), readRoundTrip(t, ctx, svc, admin, org.ID)}
+	future, err := svc.CreateContact(ctx, admin, practice.ContactInput{
+		Kind: practice.KindPerson, FullName: roundTripFuture, Source: "synthetic-intake",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddEmail(ctx, admin, future.ID, "work", roundTripFutureEmail, roundTripFutureFrom, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddPhone(ctx, admin, future.ID, "mobile", "+16605550195", roundTripFutureFrom, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddAddress(ctx, admin, domain.ContactAddress{
+		ContactID: future.ID, Label: "former", Line1: roundTripOldStreet, City: "Kirksville", Region: "MO",
+		PostalCode: "63501", Country: "US", EffectiveFrom: "2010-01-01", EffectiveTo: "2019-12-31",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddAddress(ctx, admin, domain.ContactAddress{
+		ContactID: future.ID, Label: "future", Primary: true, Line1: "9 Future Lane", City: "Kirksville", Region: "MO",
+		PostalCode: "63501", Country: "US", EffectiveFrom: roundTripFutureFrom,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := svc.CreateContact(ctx, admin, practice.ContactInput{
+		Kind: practice.KindPerson, FullName: roundTripEnded, Source: "synthetic-intake",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endedEmail, err := svc.AddEmail(ctx, admin, ended.ID, "old", roundTripEndedEmail, "2010-01-01", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.EditEmail(ctx, admin, endedEmail.ID, "now.history@example.test", "work", true); err != nil {
+		t.Fatal(err)
+	}
+	retired, err := svc.CreateContact(ctx, admin, practice.ContactInput{
+		Kind: practice.KindPerson, FullName: roundTripRetired, Source: "synthetic-intake",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	field, err := svc.CreateField(ctx, admin, practice.FieldDef{
+		RecordType: practice.RecordContact, Label: "Intake note", FieldType: practice.FieldText,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetCustomFields(ctx, admin, practice.RecordContact, retired.ID, "", []practice.CustomInput{{
+		DefinitionID: field.ID, Value: roundTripRetiredValue,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RetireField(ctx, admin, field.ID); err != nil {
+		t.Fatal(err)
+	}
+	return []roundTripSaved{
+		readRoundTrip(t, ctx, svc, admin, person.ID),
+		readRoundTrip(t, ctx, svc, admin, org.ID),
+		readRoundTrip(t, ctx, svc, admin, future.ID),
+	}
 }
 
 func readRoundTrip(t *testing.T, ctx context.Context, svc *practice.Service, admin domain.Principal, id domain.ID) roundTripSaved {
@@ -201,15 +287,15 @@ func readRoundTrip(t *testing.T, ctx context.Context, svc *practice.Service, adm
 	if err != nil {
 		t.Fatal(err)
 	}
-	emails, err := svc.CurrentEmails(ctx, admin, id)
+	emails, err := svc.ListEmails(ctx, admin, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	phones, err := svc.CurrentPhones(ctx, admin, id)
+	phones, err := svc.ListPhones(ctx, admin, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	addresses, err := svc.CurrentAddresses(ctx, admin, id)
+	addresses, err := svc.ListAddresses(ctx, admin, id)
 	if err != nil {
 		t.Fatal(err)
 	}

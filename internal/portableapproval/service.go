@@ -713,6 +713,10 @@ func classifyProjection(raw []byte) (sensitive, unmapped bool, err error) {
 			return sensitive, true, nil
 		}
 	}
+	if _, ok := body["history"]; ok {
+		// Withheld history means the channel lists are not the retained rows.
+		return sensitive, true, nil
+	}
 	if value, ok := body["custom_fields"]; ok {
 		var fields []json.RawMessage
 		if err := json.Unmarshal(value, &fields); err != nil {
@@ -720,7 +724,29 @@ func classifyProjection(raw []byte) (sensitive, unmapped bool, err error) {
 		}
 		unmapped = len(fields) != 0
 	}
+	if unmapped || endedChannel(body["emails"]) || endedChannel(body["phones"]) {
+		// An ended email or phone cannot be stored by the contact commit.
+		return sensitive, true, nil
+	}
 	return sensitive, unmapped, nil
+}
+
+func endedChannel(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var rows []struct {
+		EffectiveTo *string `json:"effective_to"`
+	}
+	if json.Unmarshal(raw, &rows) != nil {
+		return true
+	}
+	for _, row := range rows {
+		if row.EffectiveTo != nil && *row.EffectiveTo != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func selectedIDs(ids []string) ([]string, error) {
