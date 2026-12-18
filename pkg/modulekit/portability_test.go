@@ -3,12 +3,14 @@ package modulekit_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
@@ -458,6 +460,179 @@ func exporterJSON(entity string) string {
 
 func exporterCapability(entity string) string {
 	return `{"role":"exporter","capability_version":1,"enabled":true,"scopes":["firm"],"schemas":[{"entity":"` + entity + `","schema_version":1}]}`
+}
+
+func declarationJSON(id, version, entity string) []byte {
+	return []byte(`{"module_id":"` + id + `","module_version":"` + version + `","capabilities":[{"role":"exporter","capability_version":1,"enabled":true,"scopes":["firm","matter"],"schemas":[{"entity":"` + entity + `","schema_version":1}]}]}`)
+}
+
+func clonePackageFiles(in map[string][]byte) map[string][]byte {
+	out := make(map[string][]byte, len(in))
+	for name, body := range in {
+		out[name] = append([]byte(nil), body...)
+	}
+	return out
+}
+
+func TestSignedPackageReadsAPortabilityMember(t *testing.T) {
+	base, err := modulekit.ReadDir("../../examples/matter-clock/package")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := clonePackageFiles(base)
+	oldRaw, err := modulekit.Archive(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPkg, _, err := modulekit.CheckPackage(oldRaw)
+	if err != nil || oldPkg.Portability != nil || len(oldPkg.Manifest.Permissions) != 3 {
+		t.Fatalf("old package: %+v %v", oldPkg, err)
+	}
+	if doc, err := modules.PortabilityFromVerifiedArchive(oldRaw, oldPkg.Digest, "matter-clock", "1.0.0"); err != nil || doc != nil {
+		t.Fatalf("old package discovery: %+v %v", doc, err)
+	}
+	if doc, err := modules.PortabilityFromVerifiedArchive(oldRaw, "sha256:"+strings.Repeat("ab", 32), "matter-clock", "1.0.0"); err == nil || doc != nil {
+		t.Fatal("an unverified old package was treated as undeclared")
+	}
+
+	files := clonePackageFiles(base)
+	files[modulekit.PortabilityFile] = declarationJSON("matter-clock", "1.0.0", "matter-clock.targets")
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusted := []modulekit.TrustedKey{modulekit.Trust(pub)}
+	signed, err := modulekit.Build(priv, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, _, err := modulekit.VerifyFile(signed, trusted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := modulekit.ReadPackage(verified.Package)
+	if err != nil || got.Portability == nil || got.Portability.ModuleID != "matter-clock" || got.Portability.ModuleVersion != "1.0.0" {
+		t.Fatalf("verified member: %+v %v", got, err)
+	}
+	if len(got.Manifest.Permissions) != 3 {
+		t.Fatalf("declaration changed permissions: %+v", got.Manifest.Permissions)
+	}
+	doc, err := modules.PortabilityFromVerifiedArchive(verified.Package, verified.Digest, verified.ModuleID, verified.Version)
+	if err != nil || doc == nil || doc.ModuleID != verified.ModuleID || doc.ModuleVersion != verified.Version {
+		t.Fatalf("discovery: %+v %v", doc, err)
+	}
+	out := modulekit.ValidatePortability(context.Background(), doc, firmRequest(), nil)
+	assertClosed(t, out)
+	if out.Code != modulekit.PortabilityReady {
+		t.Fatalf("discovered declaration: %+v", out)
+	}
+	if bad, err := modules.PortabilityFromVerifiedArchive(verified.Package, "sha256:"+strings.Repeat("cd", 32), verified.ModuleID, verified.Version); err == nil || bad != nil {
+		t.Fatal("a digest mismatch was trusted")
+	}
+
+	var wrapped map[string]any
+	if err := json.Unmarshal(signed, &wrapped); err != nil {
+		t.Fatal(err)
+	}
+	wrapped["portability"] = json.RawMessage(declarationJSON("other-clock", "9.9.9", "other-clock.targets"))
+	rawWrapped, err := json.Marshal(wrapped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := modulekit.VerifyFile(rawWrapped, trusted); err != nil {
+		t.Fatal(err)
+	}
+	_, pkgBytes, err := modulekit.ReadSignedFile(rawWrapped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := modulekit.ReadPackage(pkgBytes)
+	if err != nil || kept.Portability == nil || kept.Portability.ModuleID != "matter-clock" || kept.Portability.ModuleVersion != "1.0.0" {
+		t.Fatalf("wrapper replaced the signed member: %+v %v", kept, err)
+	}
+
+	plain := clonePackageFiles(base)
+	plainSigned, err := modulekit.Build(priv, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plainWrapped map[string]any
+	if err := json.Unmarshal(plainSigned, &plainWrapped); err != nil {
+		t.Fatal(err)
+	}
+	plainWrapped["portability"] = json.RawMessage(declarationJSON("matter-clock", "1.0.0", "matter-clock.targets"))
+	plainRaw, err := json.Marshal(plainWrapped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainVerified, _, err := modulekit.VerifyFile(plainRaw, trusted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainPkg, err := modulekit.ReadPackage(plainVerified.Package)
+	if err != nil || plainPkg.Portability != nil {
+		t.Fatalf("unsigned wrapper declaration was ingested: %+v %v", plainPkg, err)
+	}
+
+	sp, _, err := modulekit.ReadSignedFile(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tamperedFiles := clonePackageFiles(files)
+	tamperedFiles[modulekit.PortabilityFile] = declarationJSON("matter-clock", "1.0.1", "matter-clock.targets")
+	tampered, err := modulekit.Archive(tamperedFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := modulekit.Verify(tampered, modulekit.Digest(tampered), sp.Signature, sp.KeyID, trusted); err == nil {
+		t.Fatal("tampered declaration verified under the old signature")
+	}
+	resigned, err := modulekit.SignFile(priv, tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := modulekit.VerifyFile(resigned, trusted); err == nil || !strings.Contains(err.Error(), "does not match the signed module") {
+		t.Fatalf("version mismatch: %v", err)
+	}
+	otherFiles := clonePackageFiles(files)
+	otherFiles[modulekit.PortabilityFile] = declarationJSON("other-clock", "1.0.0", "other-clock.targets")
+	otherRaw, err := modulekit.Archive(otherFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSigned, err := modulekit.SignFile(priv, otherRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := modulekit.VerifyFile(otherSigned, trusted); err == nil || !strings.Contains(err.Error(), "does not match the signed module") {
+		t.Fatalf("identity mismatch: %v", err)
+	}
+
+	bad := clonePackageFiles(base)
+	bad[modulekit.PortabilityFile] = []byte(`{"module_id":"matter-clock","module_version":"1.0.0","capabilities":true}`)
+	refs := modulekit.CheckAll(bad)
+	found := false
+	for _, ref := range refs {
+		if ref.Code == modulekit.RefusePortability && ref.File == modulekit.PortabilityFile {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("malformed member: %+v", refs)
+	}
+	badRaw, err := modulekit.Archive(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := modulekit.CheckPackage(badRaw); err == nil || !strings.Contains(err.Error(), "not valid") {
+		t.Fatalf("malformed package: %v", err)
+	}
+	empty := clonePackageFiles(base)
+	empty[modulekit.PortabilityFile] = []byte("{}")
+	emptyPkg, _, err := modulekit.Check(empty)
+	if err != nil || emptyPkg.Portability != nil {
+		t.Fatalf("empty member: %+v %v", emptyPkg, err)
+	}
 }
 
 func assertClosed(t *testing.T, out modulekit.PortabilityOutcome) {

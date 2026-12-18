@@ -35,8 +35,11 @@ const (
 	// RefusePackage: the archive can't be read, or has no manifest.
 	RefusePackage = "package_unreadable"
 	// RefuseUnknownFile: a package file the core doesn't read (anything but the
-	// manifest and migrations/).
+	// manifest, optional portability.json, and migrations/).
 	RefuseUnknownFile = "unknown_file"
+	// RefusePortability: portability.json is malformed or does not match the signed
+	// module id and version. A package that omits the member is not this refusal.
+	RefusePortability = "portability_invalid"
 	// RefuseYAML: the manifest is not in the supported YAML subset.
 	RefuseYAML = "manifest_yaml"
 	// RefuseUnknownField: a manifest key, at any depth, that this core doesn't read.
@@ -178,6 +181,12 @@ func CheckAll(raw []byte) (*Package, []db.Migration, Refusals) {
 	}
 	refs = append(refs, scopeRefusals(m)...)
 	pkg := &Package{Files: files, Manifest: m, Digest: marketplace.Digest(raw)}
+	if doc, err := readPortability(files, m.ID, m.Version); err != nil {
+		refs = append(refs, Refusal{Kind: KindPackage, Code: RefusePortability, File: PortabilityFile,
+			Message: apiMessage(err), APICode: errCode(err), Err: err})
+	} else {
+		pkg.Portability = doc
+	}
 	if !domain.ValidModuleID(m.ID) {
 		return pkg, nil, refs
 	}

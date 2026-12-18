@@ -11,12 +11,26 @@ evaluate walls, grant scopes, read module storage, or write an archive.
 
 ## Opt-in
 
-A module that does not supply a declaration is unchanged. `ParsePortability` accepts empty
-input, whitespace, `null`, and `{}` as "no declaration" and returns no error. The current
-manifest parser still refuses a `portability` key in `togavsu-module.yaml`, so this slice
-does not put the declaration in the signed package. Old packages keep installing.
+A module that does not put `portability.json` in its signed package is unchanged.
+`ParsePortability` accepts empty input, whitespace, `null`, and `{}` as "no declaration"
+and returns no error. A missing member, and a member that parses as no declaration,
+install as an old package.
 
-A module that opts in passes this JSON document to `ParsePortability`:
+The declaration is that member, not a manifest field. The manifest parser still refuses
+a `portability` key in `togavsu-module.yaml`, so a YAML value cannot take a second path
+around these JSON rules. The member sits in the gzip tar the signature covers. The core
+reads it only from package bytes whose signature and digest have been checked, using
+`ParsePortability` and no other parser. `module_id` and `module_version` must equal the
+module id and version in that signed manifest. A malformed member, a member that names
+another module or version, or bytes whose digest is not the verified package's digest
+is refused and is not treated as "no declaration". A declaration carried only on the
+signed-file wrapper, outside the signed bytes, is not read.
+
+Installed-module reads (`Installed` and `Get`) carry the parsed declaration for the
+package that is installed. The public Module document does not. The declaration adds no
+permission, starts no module code, and moves no records.
+
+A module that opts in puts this JSON document in `portability.json`:
 
 ```json
 {
@@ -142,9 +156,9 @@ archive.
 
 ## Owed by the core
 
-These are proposals for the integration lead. This slice does not wire them.
+The registry line is what this slice wires. The rest are still proposals for the integration lead.
 
-- **Registry.** Accept an optional `portability` declaration without refusing packages that omit it. Keep unknown-field refusal for every other new key. Do not treat the declaration as a permission or as proof of rows.
+- **Registry.** The optional declaration is the signed member `portability.json`. Packages that omit it still install. A `portability` key in the manifest stays an unknown field. The core parses the member with `ParsePortability` and requires `module_id` and `module_version` to match the signed manifest. A malformed member, a mismatch, or a digest that is not the verified package is refused. `Installed` and `Get` expose the parsed declaration. It is not a permission, not a public Module field, and not proof of rows. Dispatch below is still open.
 - **Dispatch.** Call `ValidatePortability` before any module HTTP call. Pass `enabled`, `disabled`, or `retained` from core's own installation and schema inventory, including data kept by Uninstall → Keep data. Do not pass an empty installation for an opted-in module, and do not call the module unless the outcome is `ready`. Do not call it for `unsupported`, `disabled`, `version_incompatible`, `invalid_declaration`, or `invalid_request`.
 - **Service authorization.** Keep the module service principal outside matter walls. Apply the requester's current role, walls, contact, and field rules to every row, nested value, and file reference. A ready outcome adds no scope.
 - **Storage and provenance.** Keep reading retained schemas through the existing offline plain-read boundary or a core-owned verified projection. Bind provenance in core-owned storage. A module-supplied declaration or value is not provenance. Do not inspect arbitrary volume contents.
