@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -73,30 +74,34 @@ func (d Denial) Error() string { return ErrDenied.Error() }
 
 func (d Denial) Is(target error) bool { return target == ErrDenied }
 
+// ShownContact is one eligible new contact the caller may see. Name and Kind
+// come from the staged projection. SensitiveOnFile reports that an identifier
+// is present only when this caller may know that; the identifier value is not
+// included. Disposition is the staged disposition.
+type ShownContact struct {
+	SourceID        string
+	Name            string
+	Kind            string
+	Disposition     string
+	SensitiveOnFile bool
+}
+
 // Offer is the authorized view of eligible new contacts. Revision is the
-// preview revision for SourceIDs exactly. Eligible lists every new contact
-// the caller may select. An empty Selection.SourceIDs means that whole list.
-// StoredState is the seal on disk. CommitAllowed is false and DomainWrites
-// is zero. ContactDetails contains only the summary fields shown for review.
+// preview revision for SourceIDs exactly. Eligible and Shown list every new
+// contact the caller may select. An empty Selection.SourceIDs means that
+// whole list. StoredState is the seal on disk. CommitAllowed is false and
+// DomainWrites is zero. Shown does not include identifier values.
 type Offer struct {
 	Revision        string
 	SourceIDs       []string
 	Eligible        []string
-	ContactDetails  []ContactSummary
+	Shown           []ShownContact
 	Current         bool
 	StoredState     string
 	StoredRevision  string
 	StoredSourceIDs []string
 	CommitAllowed   bool
 	DomainWrites    int
-}
-
-// ContactSummary identifies an eligible contact without exposing sensitive fields.
-type ContactSummary struct {
-	SourceID string
-	FullName string `json:"full_name"`
-	Kind     string `json:"kind"`
-	Archived bool   `json:"archived"`
 }
 
 // Selection is the contacts an administrator asks to approve. Revision is
@@ -190,16 +195,20 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	if err != nil {
 		return Offer{}, err
 	}
-	details, err := s.eligibleNew(ctx, principal, sel)
+	bound, err := s.boundPreview(ctx, sel)
 	if err != nil {
 		if len(sel.SourceIDs) == 0 && (errors.Is(err, ErrStale) || errors.Is(err, ErrDenied)) {
 			return offer, nil
 		}
 		return Offer{}, err
 	}
-	eligible := make([]string, 0, len(details))
-	for _, contact := range details {
-		eligible = append(eligible, contact.SourceID)
+	shown, err := s.eligibleShown(ctx, principal, bound)
+	if err != nil {
+		return Offer{}, err
+	}
+	eligible := make([]string, len(shown))
+	for i, contact := range shown {
+		eligible[i] = contact.SourceID
 	}
 	selected := eligible
 	if len(sel.SourceIDs) > 0 {
@@ -212,18 +221,21 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 		}
 	}
 	offer.Eligible = eligible
-	offer.ContactDetails = details
+	offer.Shown = shown
 	if len(selected) == 0 {
 		offer.Current = true
 		return offer, nil
 	}
 	sel.SourceIDs = selected
-	revision, err := s.Revision(ctx, principal, sel)
+	derived, err := s.deriveFrom(ctx, sel, bound)
 	if err != nil {
 		return Offer{}, err
 	}
+	if err := s.guardSensitive(ctx, principal.UserID, derived.approval.Sensitive); err != nil {
+		return Offer{}, err
+	}
 	offer.Current = true
-	offer.Revision = revision
+	offer.Revision = derived.revision
 	offer.SourceIDs = append([]string(nil), selected...)
 	return offer, nil
 }
@@ -426,10 +438,23 @@ func (s *Service) derive(ctx context.Context, sel Selection) (material, error) {
 	if err != nil {
 		return material{}, err
 	}
-	scope, assoc, preview, digest, err := s.boundPreview(ctx, sel)
+	bound, err := s.boundPreview(ctx, sel)
 	if err != nil {
 		return material{}, err
 	}
+	sel.SourceIDs = ids
+	return s.deriveFrom(ctx, sel, bound)
+}
+
+type boundPreviewResult struct {
+	scope       portableimport.Scope
+	assoc       portableimport.Association
+	preview     portableimport.Preview
+	digest      string
+	projections map[string][]byte
+}
+
+func (s *Service) deriveFrom(ctx context.Context, sel Selection, bound boundPreviewResult) (material, error) {
 	contract, err := s.contracts.ContactsContract(ctx)
 	if err != nil {
 		return material{}, ErrUnavailable
@@ -437,14 +462,14 @@ func (s *Service) derive(ctx context.Context, sel Selection) (material, error) {
 	if contract.FormatVersion == "" || len(contract.SchemaSHA256) != hex.EncodedLen(sha256.Size) || contract.TableVersion == "" {
 		return material{}, ErrUnavailable
 	}
-	contacts, sensitive, err := s.readyContacts(ctx, scope, preview, ids)
+	contacts, sensitive, err := readyContacts(bound.preview, bound.projections, sel.SourceIDs)
 	if err != nil {
 		return material{}, err
 	}
 	approval := portableimport.ContactApproval{
-		ArchiveDigest: digest, FirmID: sel.FirmID, JobID: sel.JobID, ProfileID: assoc.ProfileID,
-		Namespace: assoc.Namespace, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID,
-		EvidenceReference: assoc.EvidenceReference, EvidenceRevision: assoc.EvidenceRevision,
+		ArchiveDigest: bound.digest, FirmID: sel.FirmID, JobID: sel.JobID, ProfileID: bound.assoc.ProfileID,
+		Namespace: bound.assoc.Namespace, SourceSystem: bound.assoc.SourceSystem, DatasetID: bound.assoc.DatasetID,
+		EvidenceReference: bound.assoc.EvidenceReference, EvidenceRevision: bound.assoc.EvidenceRevision,
 		FormatVersion: contract.FormatVersion, SchemaSHA256: contract.SchemaSHA256, TableVersion: contract.TableVersion,
 		Sensitive: sensitive, Contacts: contacts,
 	}
@@ -456,65 +481,67 @@ func (s *Service) derive(ctx context.Context, sel Selection) (material, error) {
 	return material{revision: revision, approval: approval}, nil
 }
 
-func (s *Service) boundPreview(ctx context.Context, sel Selection) (portableimport.Scope, portableimport.Association, portableimport.Preview, string, error) {
+func (s *Service) boundPreview(ctx context.Context, sel Selection) (boundPreviewResult, error) {
 	scope := portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}
 	assoc, ok, err := s.repo.Association(ctx, scope)
 	if err != nil {
-		return scope, portableimport.Association{}, portableimport.Preview{}, "", lookupErr(err)
+		return boundPreviewResult{}, lookupErr(err)
 	}
 	if !ok || !bindingMatches(assoc, sel) {
-		return scope, portableimport.Association{}, portableimport.Preview{}, "", Denial{Reason: ReasonUnverified}
+		return boundPreviewResult{}, Denial{Reason: ReasonUnverified}
 	}
 	current, currentOK, err := s.repo.CurrentEvidenceRevision(ctx, sel.FirmID, sel.EvidenceReference)
 	if err != nil {
-		return scope, portableimport.Association{}, portableimport.Preview{}, "", lookupErr(err)
+		return boundPreviewResult{}, lookupErr(err)
 	}
 	if !currentOK || current != assoc.EvidenceRevision {
-		return scope, portableimport.Association{}, portableimport.Preview{}, "", ErrStale
+		return boundPreviewResult{}, ErrStale
 	}
 	digest, err := s.repo.PublishedDigest(ctx, scope)
 	if err != nil {
-		return scope, portableimport.Association{}, portableimport.Preview{}, "", lookupErr(err)
+		return boundPreviewResult{}, lookupErr(err)
 	}
 	if digest != assoc.ArchiveDigest {
-		return scope, portableimport.Association{}, portableimport.Preview{}, "", Denial{Reason: ReasonUnverified}
+		return boundPreviewResult{}, Denial{Reason: ReasonUnverified}
 	}
 	evidence, evidenceOK, err := s.repo.Evidence(ctx, sel.FirmID, sel.EvidenceReference, sel.EvidenceRevision)
 	if err != nil {
-		return scope, portableimport.Association{}, portableimport.Preview{}, "", lookupErr(err)
+		return boundPreviewResult{}, lookupErr(err)
 	}
 	if !evidenceOK || evidence.SourceSystem != assoc.SourceSystem || evidence.DatasetID != assoc.DatasetID || evidence.Namespace != assoc.Namespace || evidence.Revision != assoc.EvidenceRevision {
-		return scope, portableimport.Association{}, portableimport.Preview{}, "", Denial{Reason: ReasonUnverified}
+		return boundPreviewResult{}, Denial{Reason: ReasonUnverified}
 	}
 	profile, profileOK, err := s.repo.Profile(ctx, sel.FirmID, sel.ProfileID)
 	if err != nil {
-		return scope, portableimport.Association{}, portableimport.Preview{}, "", lookupErr(err)
+		return boundPreviewResult{}, lookupErr(err)
 	}
 	if !profileOK || profile.ID != assoc.ProfileID || profile.SourceSystem != assoc.SourceSystem || profile.DatasetID != assoc.DatasetID || profile.Namespace != assoc.Namespace {
-		return scope, portableimport.Association{}, portableimport.Preview{}, "", Denial{Reason: ReasonUnverified}
+		return boundPreviewResult{}, Denial{Reason: ReasonUnverified}
 	}
-	preview, err := s.repo.Resume(ctx, scope)
+	preview, projections, err := s.repo.ContactSnapshot(ctx, scope)
 	if err != nil {
-		return scope, portableimport.Association{}, portableimport.Preview{}, "", lookupErr(err)
+		return boundPreviewResult{}, lookupErr(err)
 	}
-	return scope, assoc, preview, digest, nil
+	return boundPreviewResult{scope: scope, assoc: assoc, preview: preview, digest: digest, projections: projections}, nil
 }
 
-// eligibleNew lists staged contacts that are new, ready, and free of unmapped
+// eligibleShown lists staged contacts that are new, ready, and free of unmapped
 // fields. A sensitive contact is omitted when the caller cannot write it.
-func (s *Service) eligibleNew(ctx context.Context, principal domain.Principal, sel Selection) ([]ContactSummary, error) {
-	scope, _, preview, _, err := s.boundPreview(ctx, sel)
+// The projection value of an identifier is not copied out.
+func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal, bound boundPreviewResult) ([]ShownContact, error) {
+	stored, err := s.storedPrincipal(ctx, principal.UserID)
 	if err != nil {
-		return nil, err
+		return nil, ErrUnavailable
 	}
+	mention := sensitiveReadable(stored)
 	findings := map[string]struct{}{}
-	for _, finding := range preview.Findings {
+	for _, finding := range bound.preview.Findings {
 		if finding.Entity == entityContacts && finding.SourceID != "" {
 			findings[finding.SourceID] = struct{}{}
 		}
 	}
-	var contacts []ContactSummary
-	for _, record := range preview.Records {
+	var shown []ShownContact
+	for _, record := range bound.preview.Records {
 		if record.Identity.Entity != entityContacts || record.Disposition != dispositionReady {
 			continue
 		}
@@ -522,10 +549,7 @@ func (s *Service) eligibleNew(ctx context.Context, principal domain.Principal, s
 		if _, found := findings[id]; found || record.Posting != postingReady || len(record.ExportIDs) == 0 {
 			continue
 		}
-		projection, err := s.repo.Projection(ctx, scope, entityContacts, id)
-		if err != nil {
-			return nil, lookupErr(err)
-		}
+		projection := bound.projections[id]
 		if len(projection) == 0 {
 			continue
 		}
@@ -541,15 +565,48 @@ func (s *Service) eligibleNew(ctx context.Context, principal domain.Principal, s
 				continue
 			}
 		}
-		var contact ContactSummary
-		if err := json.Unmarshal(projection, &contact); err != nil {
-			return nil, ErrUnavailable
-		}
-		contact.SourceID = id
-		contacts = append(contacts, contact)
+		contact := shownContact(id, record.Disposition, projection, sensitive && mention)
+		shown = append(shown, contact)
 	}
-	slices.SortFunc(contacts, func(a, b ContactSummary) int { return strings.Compare(a.SourceID, b.SourceID) })
-	return slices.CompactFunc(contacts, func(a, b ContactSummary) bool { return a.SourceID == b.SourceID }), nil
+	slices.SortFunc(shown, func(a, b ShownContact) int { return strings.Compare(a.SourceID, b.SourceID) })
+	out := shown[:0]
+	var previous string
+	for _, contact := range shown {
+		if contact.SourceID == previous {
+			continue
+		}
+		previous = contact.SourceID
+		out = append(out, contact)
+	}
+	return out, nil
+}
+
+func shownContact(id, disposition string, projection []byte, mention bool) ShownContact {
+	var body struct {
+		Kind     string `json:"kind"`
+		FullName string `json:"full_name"`
+	}
+	_ = json.Unmarshal(projection, &body)
+	contact := ShownContact{SourceID: id, Disposition: disposition, SensitiveOnFile: mention}
+	if body.Kind == "person" || body.Kind == "organization" {
+		contact.Kind = body.Kind
+	}
+	if displayableName(body.FullName) {
+		contact.Name = body.FullName
+	}
+	return contact
+}
+
+func displayableName(name string) bool {
+	if name == "" || strings.Contains(name, "\x00") || strings.TrimSpace(name) == "" {
+		return false
+	}
+	return utf8.ValidString(name)
+}
+
+func sensitiveReadable(principal domain.Principal) bool {
+	decision := domain.Decide(principal, domain.AccessInput{Resource: domain.ResSensitiveContact, Action: domain.ActionRead})
+	return decision.Allow && !decision.Redact
 }
 
 func subsetIDs(ids, eligible []string) bool {
@@ -565,7 +622,7 @@ func subsetIDs(ids, eligible []string) bool {
 	return true
 }
 
-func (s *Service) readyContacts(ctx context.Context, scope portableimport.Scope, preview portableimport.Preview, ids []string) ([]portableimport.ApprovedContact, bool, error) {
+func readyContacts(preview portableimport.Preview, projections map[string][]byte, ids []string) ([]portableimport.ApprovedContact, bool, error) {
 	staged := map[string]portableimport.StagedRecord{}
 	for _, record := range preview.Records {
 		if record.Identity.Entity == entityContacts {
@@ -595,10 +652,7 @@ func (s *Service) readyContacts(ctx context.Context, scope portableimport.Scope,
 		if _, found := findings[id]; found || record.Posting != postingReady || record.Identity.Entity != entityContacts {
 			return nil, false, Denial{Reason: ReasonRejected, SourceID: id}
 		}
-		projection, err := s.repo.Projection(ctx, scope, entityContacts, id)
-		if err != nil {
-			return nil, false, lookupErr(err)
-		}
+		projection := projections[id]
 		if len(projection) == 0 {
 			return nil, false, Denial{Reason: ReasonRejected, SourceID: id}
 		}

@@ -199,6 +199,23 @@ func TestDriftBlocksRevalidation(t *testing.T) {
 	}
 }
 
+func TestShownContactKeepsIdentifierValueOut(t *testing.T) {
+	raw := []byte(`{"kind":"person","full_name":"Ada <b>Lovelace</b>","ssn_ein":"ssn-secret-value"}`)
+	admin := domain.Principal{UserID: "admin", Roles: []domain.Role{domain.RoleAdmin}}
+	shown := shownContact("c-1", "inserted", raw, sensitiveReadable(admin))
+	if shown.Name != "Ada <b>Lovelace</b>" || shown.Kind != "person" || shown.Disposition != "inserted" || !shown.SensitiveOnFile {
+		t.Fatalf("admin preview %+v", shown)
+	}
+	if strings.Contains(shown.Name, "ssn-secret-value") {
+		t.Fatal("name carried the identifier")
+	}
+	staff := domain.Principal{UserID: "staff", Roles: []domain.Role{domain.RoleStaff}}
+	hidden := shownContact("c-1", "inserted", raw, sensitiveReadable(staff))
+	if hidden.SensitiveOnFile || strings.Contains(hidden.Name, "ssn-secret-value") {
+		t.Fatalf("staff preview %+v", hidden)
+	}
+}
+
 func TestOfferListsOnlyEligibleNewContacts(t *testing.T) {
 	ctx := context.Background()
 	raw := archive(t, "export-1",

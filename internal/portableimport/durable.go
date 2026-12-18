@@ -357,6 +357,24 @@ func (r *Repository) Resume(ctx context.Context, scope Scope) (Preview, error) {
 	return body.Preview, nil
 }
 
+// ContactSnapshot returns the published preview and every contact projection
+// from one read of the staged job. Callers reuse the map instead of reading
+// the job again for each contact. A missing record is absent from the map.
+func (r *Repository) ContactSnapshot(ctx context.Context, scope Scope) (Preview, map[string][]byte, error) {
+	body, err := r.load(ctx, scope)
+	if err != nil {
+		return Preview{}, nil, err
+	}
+	projections := make(map[string][]byte, len(body.Records))
+	for _, row := range body.Records {
+		if row.Entity != "contacts" {
+			continue
+		}
+		projections[row.SourceID] = append([]byte(nil), row.Projection...)
+	}
+	return body.Preview, projections, nil
+}
+
 // Projection returns one stored projection for an authorized scope. A missing
 // record returns a nil slice. The bytes are not written to disk again.
 func (r *Repository) Projection(ctx context.Context, scope Scope, entity, sourceID string) ([]byte, error) {

@@ -98,11 +98,27 @@
 <p role="status">No eligible new contacts can be approved from this upload.</p>
 {{else if eq .ApprovalState "open"}}
 <p>Preview revision <code>{{.ApprovalRevision}}</code></p>
-<p>The revision matches the checked contacts. A different set is refused until you show that revision.</p>
-<form method="post" action="/admin/portable-import/{{.Job}}/contacts">
+{{if .ApprovalAll}}
+<p>This revision covers every eligible new contact listed here.</p>
+<form id="approve-all-contacts" method="post" action="/admin/portable-import/{{.Job}}/contacts">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="revision" value="{{.ApprovalRevision}}">
-{{range .ApprovalContacts}}<label><input type="checkbox" name="source_id" value="{{.SourceID}}"{{if .Selected}} checked{{end}}> {{.FullName}} · {{.Kind}}{{if .Archived}} · Archived{{end}} (<code>{{.SourceID}}</code>)</label>{{end}}
+<input type="hidden" name="selection" value="all">
+<div><button type="submit" name="intent" value="approve">Approve every eligible contact</button></div>
+</form>
+{{else}}
+<p>This revision matches the checked contacts. A different set is refused until you show that revision.</p>
+{{end}}
+<table>
+<thead><tr><th scope="col">Contact</th><th scope="col">Kind</th><th scope="col">Staged</th><th scope="col">Source</th></tr></thead>
+<tbody>
+{{range .ApprovalContacts}}<tr><td>{{.Name}}{{if .SensitiveOnFile}} Sensitive identifier on file{{end}}</td><td>{{.Kind}}</td><td>{{.Disposition}}</td><td><code>{{.SourceID}}</code></td></tr>{{end}}
+</tbody>
+</table>
+<form id="approve-selected-contacts" method="post" action="/admin/portable-import/{{.Job}}/contacts">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="revision" value="{{.ApprovalRevision}}">
+{{range .ApprovalContacts}}<label><input type="checkbox" name="source_id" value="{{.SourceID}}"{{if .Selected}} checked{{end}}> <code>{{.SourceID}}</code> {{.Name}}</label>{{end}}
 <div><button type="submit" name="intent" value="preview">Show revision for this selection</button></div>
 <div><button type="submit" name="intent" value="approve">Approve this selection</button></div>
 </form>

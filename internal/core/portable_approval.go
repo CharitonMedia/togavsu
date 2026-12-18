@@ -100,12 +100,21 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 		release()
 		return dashboard.PortableReviewPage{}, nil, approvalFailure(err)
 	}
-	sel.SourceIDs = append([]string(nil), r.PostForm["source_id"]...)
-	if len(sel.SourceIDs) == 0 {
-		release()
-		return dashboard.PortableReviewPage{}, nil, &domain.APIError{Code: domain.CodeValidation, Message: dashboard.PortableApprovalDenied}
+	all := r.PostFormValue("selection") == "all"
+	if all {
+		sel.SourceIDs = nil
+	} else {
+		sel.SourceIDs = append([]string(nil), r.PostForm["source_id"]...)
+		if len(sel.SourceIDs) == 0 {
+			release()
+			return dashboard.PortableReviewPage{}, nil, &domain.APIError{Code: domain.CodeValidation, Message: dashboard.PortableApprovalDenied}
+		}
 	}
 	if intent == "preview" {
+		if all {
+			release()
+			return dashboard.PortableReviewPage{}, nil, approvalRejected()
+		}
 		offer, err := a.approval().Offer(r.Context(), p, sel)
 		if err != nil {
 			release()
@@ -123,6 +132,8 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 		release()
 		return dashboard.PortableReviewPage{}, nil, approvalStale()
 	}
+	sel.SourceIDs = append([]string(nil), offer.SourceIDs...)
+	sel.Revision = offer.Revision
 	grant, err := a.approval().Approve(r.Context(), p, sel)
 	if err != nil {
 		release()
@@ -195,15 +206,32 @@ func applyOffer(page dashboard.PortableReviewPage, offer portableapproval.Offer)
 	}
 	page.ApprovalState = dashboard.PortableApprovalStateOpen
 	page.ApprovalRevision = offer.Revision
-	page.ApprovalContacts = make([]dashboard.PortableApprovalContact, len(offer.ContactDetails))
-	for i, contact := range offer.ContactDetails {
+	page.ApprovalAll = sameIDs(offer.SourceIDs, offer.Eligible)
+	page.ApprovalContacts = make([]dashboard.PortableApprovalContact, len(offer.Shown))
+	for i, contact := range offer.Shown {
 		_, ok := selected[contact.SourceID]
+		disposition := ""
+		if contact.Disposition == "inserted" {
+			disposition = "new"
+		}
 		page.ApprovalContacts[i] = dashboard.PortableApprovalContact{
-			SourceID: contact.SourceID, FullName: contact.FullName, Kind: contact.Kind,
-			Archived: contact.Archived, Selected: ok,
+			SourceID: contact.SourceID, Name: contact.Name, Kind: contact.Kind,
+			Disposition: disposition, SensitiveOnFile: contact.SensitiveOnFile, Selected: ok && !page.ApprovalAll,
 		}
 	}
 	return page
+}
+
+func sameIDs(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func acceptedContactForm(r *http.Request, intent string) bool {
@@ -212,13 +240,20 @@ func acceptedContactForm(r *http.Request, intent string) bool {
 	}
 	for key := range r.Form {
 		switch key {
-		case "csrf", "revision", "source_id", "intent":
+		case "csrf", "revision", "source_id", "intent", "selection":
 		default:
 			return false
 		}
 	}
 	revision := r.PostFormValue("revision")
 	if strings.Contains(revision, "\x00") || len(revision) > 1<<8 {
+		return false
+	}
+	selection := r.PostFormValue("selection")
+	if selection != "" && selection != "all" {
+		return false
+	}
+	if selection == "all" && (intent != "approve" || len(r.PostForm["source_id"]) != 0) {
 		return false
 	}
 	if intent == "approve" && revision == "" {

@@ -27,7 +27,8 @@ import (
 )
 
 const (
-	approvalReadyName = "Ready Secret Name One"
+	approvalReadyName = "Ready <b>Name</b> One"
+	approvalReadyHTML = "Ready &lt;b&gt;Name&lt;/b&gt; One"
 	approvalNextName  = "Ready Secret Name Two"
 	approvalSSN       = "ssn-secret-approval-9f3c"
 	approvalMappedBy  = "usr-unmapped-secret"
@@ -45,15 +46,21 @@ func TestPortableContactApproval(t *testing.T) {
 	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
 	page := rh.follow(reviewOwnerA, confirmed)
 	body := page.Body.String()
-	for _, hidden := range []string{approvalSSN, approvalMappedBy, approvalHeldID, approvalMappedID, reviewSystem, reviewDataset} {
+	for _, hidden := range []string{"<b>Name</b>", approvalSSN, approvalMappedBy, approvalHeldID, approvalMappedID, reviewSystem, reviewDataset} {
 		if strings.Contains(body, hidden) {
 			t.Fatalf("page disclosed %q", hidden)
 		}
 	}
-	for _, want := range []string{approvalReadyID, approvalNextID, approvalReadyName, approvalNextName, dashboard.PortableApprovalNone, "Commit is not available", "does not write firm records"} {
+	for _, want := range []string{approvalReadyHTML, approvalNextName, approvalReadyID, approvalNextID, "<td>person</td>", "new</td>", "Sensitive identifier on file", "Approve every eligible contact", dashboard.PortableApprovalNone, "Commit is not available", "does not write firm records"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q", want)
 		}
+	}
+	if strings.Count(body, "Sensitive identifier on file") != 1 {
+		t.Fatal("sensitive identifier fact was not limited to the contact that has one")
+	}
+	if approveAllForm(t, body) == "" || strings.Contains(approveAllForm(t, body), "source_id") {
+		t.Fatal("approve-all form posted source ids")
 	}
 	revision := approvalRevision(t, body)
 	ctx := context.Background()
@@ -97,7 +104,7 @@ func TestPortableContactApproval(t *testing.T) {
 		t.Fatalf("owner mismatch %s unknown %s", other.Header().Get("Location"), unknown.Header().Get("Location"))
 	}
 	otherPage := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerB, string(domain.RoleAdmin), nil, "")
-	if !strings.Contains(otherPage.Body.String(), dashboard.PortableReviewUnavailable) || strings.Contains(otherPage.Body.String(), approvalReadyID) || strings.Contains(otherPage.Body.String(), approvalReadyName) || strings.Contains(otherPage.Body.String(), revision) {
+	if !strings.Contains(otherPage.Body.String(), dashboard.PortableReviewUnavailable) || strings.Contains(otherPage.Body.String(), approvalReadyID) || strings.Contains(otherPage.Body.String(), revision) {
 		t.Fatal("another administrator saw the contact approval")
 	}
 
@@ -112,8 +119,8 @@ func TestPortableContactApproval(t *testing.T) {
 	if previewRevision == revision || !strings.Contains(previewBody, `value="`+approvalNextID+`" checked`) || strings.Contains(previewBody, `value="`+approvalReadyID+`" checked`) {
 		t.Fatalf("preview revision %s body checked wrong", previewRevision)
 	}
-	if !strings.Contains(previewBody, approvalNextName) || strings.Contains(previewBody, approvalSSN) {
-		t.Fatal("preview did not show the authorized contact summary or exposed a protected identifier")
+	if !strings.Contains(previewBody, approvalNextName) || !strings.Contains(previewBody, approvalReadyHTML) || strings.Contains(previewBody, "<b>Name</b>") || strings.Contains(previewBody, approvalSSN) {
+		t.Fatal("preview hid the contact identity or disclosed the identifier")
 	}
 	approved := rh.postForm(reviewOwnerA, approvalPath(job), url.Values{
 		"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {previewRevision}, "source_id": {approvalNextID},
@@ -125,8 +132,8 @@ func TestPortableContactApproval(t *testing.T) {
 			t.Fatalf("stored page missing %q", want)
 		}
 	}
-	if strings.Contains(storedPage, approvalSSN) || strings.Contains(storedPage, ">Approve<") {
-		t.Fatal("stored page disclosed contact text or an unbound approve button")
+	if !strings.Contains(storedPage, approvalNextName) || !strings.Contains(storedPage, approvalReadyHTML) || strings.Contains(storedPage, "<b>Name</b>") || strings.Contains(storedPage, approvalSSN) || strings.Contains(storedPage, ">Approve<") {
+		t.Fatal("stored page hid the contact identity, disclosed the identifier, or offered an unbound approve button")
 	}
 	stored, ok, err := rh.repo.ContactApproval(ctx, approvalScope(t, rh, job))
 	if err != nil || !ok || stored.Revision != previewRevision || len(stored.Contacts) != 1 || stored.Contacts[0].SourceID != approvalNextID {
@@ -187,33 +194,8 @@ func TestPortableContactApproval(t *testing.T) {
 			t.Fatalf("restart missing %q", want)
 		}
 	}
-	if !strings.Contains(restartedBody, approvalNextName) || strings.Contains(restartedBody, approvalSSN) {
-		t.Fatal("restart did not preserve authorized summary or hid the identifier incorrectly")
-	}
-}
-
-func TestPortableContactApprovalAcceptsLargeSelection(t *testing.T) {
-	rh := newReviewHarness(t)
-	bindContactApproval(t, rh)
-	var ids, lines []string
-	for i := range 72 {
-		id := fmt.Sprintf("contact-%02d-%s", i, strings.Repeat("x", 960))
-		ids = append(ids, id)
-		lines = append(lines, fmt.Sprintf(`{"id":%q,"kind":"person","full_name":"Synthetic Contact","archived":false}`, id))
-	}
-	job := confirmReady(t, rh, contactApprovalArchive(t, lines))
-	csrf := url.Values{"csrf": {reviewCSRF}}
-	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), csrf)
-	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
-	revision := approvalRevision(t, rh.follow(reviewOwnerA, confirmed).Body.String())
-	form := url.Values{"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {revision}, "source_id": ids}
-	if len(form.Encode()) <= 64<<10 {
-		t.Fatal("fixture did not exceed the old form limit")
-	}
-	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), form), dashboard.PortableApprovalStoredNotice)
-	stored, ok, err := rh.repo.ContactApproval(context.Background(), approvalScope(t, rh, job))
-	if err != nil || !ok || len(stored.Contacts) != len(ids) {
-		t.Fatalf("large approval: stored=%v contacts=%d err=%v", ok, len(stored.Contacts), err)
+	if !strings.Contains(restartedBody, approvalNextName) || !strings.Contains(restartedBody, approvalReadyHTML) || strings.Contains(restartedBody, "<b>Name</b>") || strings.Contains(restartedBody, approvalSSN) {
+		t.Fatal("restart hid the contact identity or disclosed the identifier")
 	}
 }
 
@@ -232,7 +214,7 @@ func TestPortableContactApprovalPendingAndRace(t *testing.T) {
 	portableimport.SetContactApprovalBarrier(func() error { return errApprovalStopped })
 	stopped := rh.postForm(reviewOwnerA, approvalPath(job), form)
 	assertSafeRedirect(t, stopped, dashboard.PortableApprovalRejected)
-	if strings.Contains(stopped.Header().Get("Location"), approvalReadyName) || strings.Contains(stopped.Header().Get("Location"), approvalSSN) {
+	if strings.Contains(stopped.Header().Get("Location"), approvalReadyName) || strings.Contains(stopped.Header().Get("Location"), approvalReadyHTML) || strings.Contains(stopped.Header().Get("Location"), approvalSSN) {
 		t.Fatal("stopped approval disclosed contact text")
 	}
 	portableimport.SetContactApprovalBarrier(nil)
@@ -243,8 +225,8 @@ func TestPortableContactApprovalPendingAndRace(t *testing.T) {
 	rh.repo = reopened
 	bindContactApproval(t, rh)
 	pending := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "").Body.String()
-	if !strings.Contains(pending, dashboard.PortableApprovalPending) || strings.Contains(pending, dashboard.PortableApprovalPublished) || !strings.Contains(pending, approvalReadyName) || strings.Contains(pending, approvalSSN) {
-		t.Fatalf("pending status: %s", pending)
+	if !strings.Contains(pending, dashboard.PortableApprovalPending) || strings.Contains(pending, dashboard.PortableApprovalPublished) || !strings.Contains(pending, approvalReadyHTML) || strings.Contains(pending, approvalSSN) || strings.Contains(pending, "<b>Name</b>") {
+		t.Fatalf("pending status disclosed or hid the contact")
 	}
 	finished := rh.postForm(reviewOwnerA, approvalPath(job), form)
 	assertSafeRedirect(t, finished, dashboard.PortableApprovalStoredNotice)
@@ -300,6 +282,84 @@ var errApprovalStopped = errStoppedApproval{}
 type errStoppedApproval struct{}
 
 func (errStoppedApproval) Error() string { return "stopped" }
+
+func TestPortableContactApprovalLargeSelection(t *testing.T) {
+	const count = 1500
+	rh := newReviewHarness(t)
+	bindContactApproval(t, rh)
+	job := confirmReady(t, rh, approvalBulkArchive(t, count))
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}}), "Source evidence confirmed.")
+	body := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "").Body.String()
+	firstID := approvalBulkID(1)
+	lastID := approvalBulkID(count)
+	for _, want := range []string{firstID, lastID, "Listed Contact 1", "Listed Contact 1499", "Sensitive Preview Person", "Sensitive identifier on file", "Approve every eligible contact"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("large page missing %q", want)
+		}
+	}
+	if strings.Contains(body, approvalSSN) {
+		t.Fatal("large page disclosed the identifier")
+	}
+	allForm := approveAllForm(t, body)
+	if strings.Contains(allForm, "source_id") || len(allForm) > dashboard.PortableApprovalFormBytes {
+		t.Fatalf("approve-all form is not bounded: %d bytes", len(allForm))
+	}
+	revision := approvalRevision(t, allForm)
+	ctx := context.Background()
+	scope := approvalScope(t, rh, job)
+	stale := url.Values{"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {strings.Repeat("ab", 32)}, "selection": {"all"}}
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), stale), dashboard.PortableApprovalStale)
+	tampered := url.Values{"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {revision}, "selection": {"all"}, "source_id": {firstID}}
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), tampered), dashboard.PortableApprovalRejected)
+	if _, ok, err := rh.repo.ContactApproval(ctx, scope); err != nil || ok {
+		t.Fatalf("rejected input stored a seal ok=%v err=%v", ok, err)
+	}
+	approved := url.Values{"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {revision}, "selection": {"all"}}
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), approved), dashboard.PortableApprovalStoredNotice)
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), approved), dashboard.PortableApprovalStoredNotice)
+	stored, ok, err := rh.repo.ContactApproval(ctx, scope)
+	if err != nil || !ok || stored.Revision != revision || len(stored.Contacts) != count {
+		t.Fatalf("large seal ok=%v contacts %d revision match %v err=%v", ok, len(stored.Contacts), stored.Revision == revision, err)
+	}
+	resume, err := rh.repo.Resume(ctx, scope)
+	if err != nil || resume.CommitAllowed || resume.DomainWrites != 0 {
+		t.Fatalf("large preview writes %+v %v", resume, err)
+	}
+	subset := url.Values{"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {revision}, "source_id": {firstID}}
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), subset), dashboard.PortableApprovalStale)
+}
+
+func approveAllForm(t *testing.T, body string) string {
+	t.Helper()
+	const start = `<form id="approve-all-contacts"`
+	i := strings.Index(body, start)
+	if i < 0 {
+		t.Fatal("approve-all form missing")
+	}
+	rest := body[i:]
+	j := strings.Index(rest, "</form>")
+	if j < 0 {
+		t.Fatal("approve-all form was not closed")
+	}
+	return rest[:j]
+}
+
+func approvalBulkID(n int) string {
+	return fmt.Sprintf("cnt-%032d", n)
+}
+
+func approvalBulkArchive(t *testing.T, count int) []byte {
+	t.Helper()
+	lines := make([]string, count)
+	for n := 1; n <= count; n++ {
+		if n == count {
+			lines[n-1] = `{"id":"` + approvalBulkID(n) + `","kind":"person","full_name":"Sensitive Preview Person","archived":false,"ssn_ein":"` + approvalSSN + `"}`
+			continue
+		}
+		lines[n-1] = fmt.Sprintf(`{"id":"%s","kind":"person","full_name":"Listed Contact %d","archived":false}`, approvalBulkID(n), n)
+	}
+	return approvalZip(t, lines)
+}
 
 func bindContactApproval(t *testing.T, rh *reviewHarness) *portableapproval.Service {
 	t.Helper()
@@ -377,16 +437,15 @@ func approvalMessage(rec *httptest.ResponseRecorder) string {
 
 func approvalArchive(t *testing.T) []byte {
 	t.Helper()
-	lines := []string{
+	return approvalZip(t, []string{
 		`{"id":"` + approvalReadyID + `","kind":"person","full_name":"` + approvalReadyName + `","archived":false,"ssn_ein":"` + approvalSSN + `"}`,
 		`{"id":"` + approvalNextID + `","kind":"person","full_name":"` + approvalNextName + `","archived":false}`,
 		`{"id":"` + approvalHeldID + `","display_name":"Ada","full_name":"Grace","kind":"person"}`,
 		`{"id":"` + approvalMappedID + `","kind":"person","full_name":"Mapped Secret","archived":false,"created_by":"` + approvalMappedBy + `"}`,
-	}
-	return contactApprovalArchive(t, lines)
+	})
 }
 
-func contactApprovalArchive(t *testing.T, lines []string) []byte {
+func approvalZip(t *testing.T, lines []string) []byte {
 	t.Helper()
 	const schema = `{
   "type": "object",

@@ -9,7 +9,6 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
-	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 // PortableReviewPath is the administrator review screen for one staged portable archive.
@@ -78,10 +77,9 @@ const (
 // cancel still apply. The text carries no job, owner, or evidence fields.
 const PortableSourceEarlier = "Stage this archive again to record independent evidence. Reload and cancel still work for this upload."
 
-// PortableApprovalFormBytes allows every staged source ID in one form. URL
-// encoding can triple the ID bytes. Each normalized record has more non-ID
-// bytes than a source_id field adds, leaving the extra space for CSRF and revision.
-const PortableApprovalFormBytes = 3*portableimport.MaxProjectionBytes + (64 << 10)
+// PortableApprovalFormBytes caps the contact-approval form. It carries a
+// revision and source ids, not an archive or an evidence payload.
+const PortableApprovalFormBytes = 64 << 10
 
 // PortableApprovalStale means the posted revision is not the revision derived now.
 const PortableApprovalStale = "The contact approval revision is no longer current."
@@ -119,14 +117,17 @@ const (
 	PortableApprovalStateOpen = "open"
 )
 
-// PortableApprovalContact is the review summary for one eligible contact.
-// Selected marks the contacts covered by ApprovalRevision.
+// PortableApprovalContact is one eligible new contact. Name and Kind are the
+// permitted identity. Disposition is the staged fact. SensitiveOnFile means
+// an identifier is present and this caller may know that; the value is not
+// included. Selected marks a smaller set covered by ApprovalRevision.
 type PortableApprovalContact struct {
-	SourceID string
-	FullName string
-	Kind     string
-	Archived bool
-	Selected bool
+	SourceID        string
+	Name            string
+	Kind            string
+	Disposition     string
+	SensitiveOnFile bool
+	Selected        bool
 }
 
 // PortableReviewPage carries archive-level status. Record findings, counts,
@@ -153,6 +154,7 @@ type PortableReviewPage struct {
 	EvidencePayload        string
 	ApprovalState          string
 	ApprovalRevision       string
+	ApprovalAll            bool
 	ApprovalContacts       []PortableApprovalContact
 	ApprovalStored         string
 	ApprovalStoredRevision string
