@@ -404,7 +404,9 @@ func timestampPtr(value *string) bool {
 }
 
 func presentWriterID(value *string) bool {
-	return value == nil || writerID(*value)
+	// The contacts exporter writes created_by as "" when the source user is
+	// unknown. That is not an id and does not need a destination mapping.
+	return value == nil || *value == "" || writerID(*value)
 }
 
 func writerToken(value *string) bool {

@@ -57,6 +57,9 @@ func MigrationRanges() []MigrationRange {
 		{Task: "carry-over", Min: 2390, Max: 2399},
 		{Task: "module-isolation", Min: 2400, Max: 2409},
 		{Task: "court-calendaring", Min: 2410, Max: 2419},
+		// portable-contacts-commit is the next free block, proposed for the
+		// integration lead. It holds the new-contact commit reservation only.
+		{Task: "portable-contacts-commit", Min: 2420, Max: 2429},
 	}
 }
 

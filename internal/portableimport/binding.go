@@ -996,6 +996,83 @@ func (r *Repository) lockEvidence(firmID, reference string) (func(), error) {
 	return releaseEvidence, nil
 }
 
+// HoldEvidenceAndScope excludes evidence supersession and scope cancellation
+// for one staged job. Lock order is the repository root, then the evidence
+// reference, then the scope. Root is released before return so cleanup can
+// take it and wait. The returned function releases the scope lock, then the
+// evidence lock.
+//
+// Do not call this again, or Association, Projection, CurrentEvidenceRevision,
+// Evidence, Profile, Cancel, or SaveEvidence, while the returned function has
+// not run. Those methods take root or the same evidence and scope locks.
+// ReadHeld does not lock; it is the read for a caller that already holds this
+// exclusion.
+func (r *Repository) HoldEvidenceAndScope(scope Scope, reference string) (func(), error) {
+	if err := r.available(); err != nil {
+		return nil, err
+	}
+	if !validLabel(reference) {
+		return nil, ErrScope
+	}
+	return r.lockEvidenceAndScope(scope, reference)
+}
+
+// HeldSource is the evidence pointer and staged approval visible to a caller
+// that already holds HoldEvidenceAndScope. Projections are keyed by contact
+// source id.
+type HeldSource struct {
+	Cancelled       bool
+	CurrentRevision string
+	CurrentOK       bool
+	Association     Association
+	AssociationOK   bool
+	Approval        ContactApproval
+	ApprovalOK      bool
+	Projections     map[string][]byte
+}
+
+// ReadHeld reads that view without taking a lock.
+func (r *Repository) ReadHeld(scope Scope, evidenceReference string) (HeldSource, error) {
+	var out HeldSource
+	if r.cancelled(scope) {
+		out.Cancelled = true
+		return out, nil
+	}
+	revision, ok, err := r.currentRevision(scope.Owner, evidenceReference)
+	if err != nil {
+		return HeldSource{}, err
+	}
+	out.CurrentRevision, out.CurrentOK = revision, ok
+	body, published, err := r.publishedBody(scope)
+	if err != nil {
+		return HeldSource{}, err
+	}
+	if !published {
+		return out, nil
+	}
+	assoc, assocOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBinding)
+	if err != nil {
+		return HeldSource{}, err
+	}
+	if assocOK && !associationMatches(scope, body.SnapshotDigest, assoc) {
+		return HeldSource{}, ErrCorrupt
+	}
+	out.Association, out.AssociationOK = assoc, assocOK
+	approval, approvalOK, err := r.readContactApproval(scope, body.SnapshotDigest, fileContactApproval)
+	if err != nil {
+		return HeldSource{}, err
+	}
+	out.Approval, out.ApprovalOK = approval, approvalOK
+	out.Projections = map[string][]byte{}
+	for _, row := range body.Records {
+		if row.Entity != "contacts" {
+			continue
+		}
+		out.Projections[row.SourceID] = append([]byte(nil), row.Projection...)
+	}
+	return out, nil
+}
+
 func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func(), error) {
 	// Root, then the evidence reference, then the scope. Drop root once both
 	// later locks are held so cleanup can take root and wait on the scope.
