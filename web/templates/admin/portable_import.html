@@ -118,7 +118,7 @@
 <form id="approve-selected-contacts" method="post" action="/admin/portable-import/{{.Job}}/contacts">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="revision" value="{{.ApprovalRevision}}">
-{{range .ApprovalContacts}}<label><input type="checkbox" name="source_id" value="{{.SourceID}}"{{if .Selected}} checked{{end}}> <code>{{.SourceID}}</code> {{.Name}}</label>{{end}}
+{{range $i, $contact := .ApprovalContacts}}<label><input type="checkbox" name="pick" value="{{$i}}"{{if $contact.Selected}} checked{{end}}> <code>{{$contact.SourceID}}</code> {{$contact.Name}}</label>{{end}}
 <div><button type="submit" name="intent" value="preview">Show revision for this selection</button></div>
 <div><button type="submit" name="intent" value="approve">Approve this selection</button></div>
 </form>

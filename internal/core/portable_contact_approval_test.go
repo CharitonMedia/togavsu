@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -116,7 +117,7 @@ func TestPortableContactApproval(t *testing.T) {
 	}
 	previewBody := preview.Body.String()
 	previewRevision := approvalRevision(t, previewBody)
-	if previewRevision == revision || !strings.Contains(previewBody, `value="`+approvalNextID+`" checked`) || strings.Contains(previewBody, `value="`+approvalReadyID+`" checked`) {
+	if previewRevision == revision || !strings.Contains(previewBody, `value="1" checked`) || strings.Contains(previewBody, `value="0" checked`) {
 		t.Fatalf("preview revision %s body checked wrong", previewRevision)
 	}
 	if !strings.Contains(previewBody, approvalNextName) || !strings.Contains(previewBody, approvalReadyHTML) || strings.Contains(previewBody, "<b>Name</b>") || strings.Contains(previewBody, approvalSSN) {
@@ -338,13 +339,18 @@ func TestPortableContactApprovalLargeSubset(t *testing.T) {
 	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), csrf)
 	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
 	allRevision := approvalRevision(t, rh.follow(reviewOwnerA, confirmed).Body.String())
-	ids := make([]string, 0, count-1)
+	excluded := approvalBulkID(count)
+	wide := url.Values{}
 	for i := 1; i < count; i++ {
-		ids = append(ids, approvalBulkID(i))
+		wide.Add("source_id", approvalBulkID(i))
 	}
-	form := url.Values{"csrf": {reviewCSRF}, "intent": {"preview"}, "revision": {allRevision}, "source_id": ids}
-	if len(form.Encode()) <= 64<<10 {
-		t.Fatal("subset fixture did not exceed the old form limit")
+	if len(wide.Encode()) <= 64<<10 {
+		t.Fatal("uuid subset did not exceed 64 KiB")
+	}
+	mask := subsetMask(count - 1)
+	form := url.Values{"csrf": {reviewCSRF}, "intent": {"preview"}, "revision": {allRevision}, "mask": {mask}}
+	if len(form.Encode()) > 64<<10 {
+		t.Fatalf("compact subset is %d bytes", len(form.Encode()))
 	}
 	preview := rh.postForm(reviewOwnerA, approvalPath(job), form)
 	if preview.Code != http.StatusOK {
@@ -354,18 +360,36 @@ func TestPortableContactApprovalLargeSubset(t *testing.T) {
 	if revision == allRevision {
 		t.Fatal("subset preview retained the full-selection revision")
 	}
+	if strings.Contains(preview.Body.String(), `value="1499" checked`) || !strings.Contains(preview.Body.String(), excluded) {
+		t.Fatal("subset preview dropped the excluded contact or checked it")
+	}
 	form.Set("intent", "approve")
 	form.Set("revision", revision)
 	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), form), dashboard.PortableApprovalStoredNotice)
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), form), dashboard.PortableApprovalStoredNotice)
 	stored, ok, err := rh.repo.ContactApproval(context.Background(), approvalScope(t, rh, job))
-	if err != nil || !ok || stored.Revision != revision || len(stored.Contacts) != len(ids) {
+	if err != nil || !ok || stored.Revision != revision || len(stored.Contacts) != count-1 {
 		t.Fatalf("subset seal: stored=%v contacts=%d err=%v", ok, len(stored.Contacts), err)
 	}
-	for i, contact := range stored.Contacts {
-		if contact.SourceID != ids[i] {
-			t.Fatalf("subset seal differed from the selected IDs at index %d", i)
+	for _, contact := range stored.Contacts {
+		if contact.SourceID == excluded {
+			t.Fatal("excluded contact was approved")
 		}
 	}
+	tampered := url.Values{"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {revision}, "mask": {mask}, "source_id": {excluded}}
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), tampered), dashboard.PortableApprovalRejected)
+	kept, ok, err := rh.repo.ContactApproval(context.Background(), approvalScope(t, rh, job))
+	if err != nil || !ok || kept.Revision != revision || len(kept.Contacts) != count-1 {
+		t.Fatalf("tamper changed the seal: ok=%v contacts=%d err=%v", ok, len(kept.Contacts), err)
+	}
+}
+
+func subsetMask(count int) string {
+	raw := make([]byte, (count+7)>>3)
+	for i := 0; i < count; i++ {
+		raw[i>>3] |= 1 << (i & 7)
+	}
+	return hex.EncodeToString(raw)
 }
 
 func approveAllForm(t *testing.T, body string) string {

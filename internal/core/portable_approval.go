@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -104,11 +106,12 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 	if all {
 		sel.SourceIDs = nil
 	} else {
-		sel.SourceIDs = append([]string(nil), r.PostForm["source_id"]...)
-		if len(sel.SourceIDs) == 0 {
+		ids, err := a.subsetIDs(r, p, sel)
+		if err != nil {
 			release()
-			return dashboard.PortableReviewPage{}, nil, &domain.APIError{Code: domain.CodeValidation, Message: dashboard.PortableApprovalDenied}
+			return dashboard.PortableReviewPage{}, nil, err
 		}
+		sel.SourceIDs = ids
 	}
 	if intent == "preview" {
 		if all {
@@ -222,6 +225,118 @@ func applyOffer(page dashboard.PortableReviewPage, offer portableapproval.Offer)
 	return page
 }
 
+func (a *portableReviewAdmin) subsetIDs(r *http.Request, p domain.Principal, base portableapproval.Selection) ([]string, error) {
+	picks := r.PostForm["pick"]
+	mask := r.PostFormValue("mask")
+	rawIDs := r.PostForm["source_id"]
+	if len(rawIDs) != 0 {
+		return append([]string(nil), rawIDs...), nil
+	}
+	if len(picks) == 0 && mask == "" {
+		return nil, &domain.APIError{Code: domain.CodeValidation, Message: dashboard.PortableApprovalDenied}
+	}
+	listed := base
+	listed.SourceIDs = nil
+	offer, err := a.approval().Offer(r.Context(), p, listed)
+	if err != nil {
+		return nil, approvalFailure(err)
+	}
+	if !offer.Current || len(offer.Eligible) == 0 {
+		return nil, approvalStale()
+	}
+	var chosen []string
+	if mask != "" {
+		chosen, err = maskIDs(offer.Eligible, mask)
+	} else {
+		chosen, err = pickIDs(offer.Eligible, picks)
+	}
+	if err != nil {
+		return nil, approvalRejected()
+	}
+	return chosen, nil
+}
+
+func pickIDs(eligible, picks []string) ([]string, error) {
+	if len(picks) == 0 {
+		return nil, errSubset
+	}
+	seen := make(map[string]struct{}, len(picks))
+	out := make([]string, 0, len(picks))
+	for _, pick := range picks {
+		n, ok := decimalIndex(pick, len(eligible))
+		if !ok {
+			return nil, errSubset
+		}
+		if _, dup := seen[pick]; dup {
+			return nil, errSubset
+		}
+		seen[pick] = struct{}{}
+		out = append(out, eligible[n])
+	}
+	return out, nil
+}
+
+func maskIDs(eligible []string, mask string) ([]string, error) {
+	if len(mask) == 0 || nonzero(len(mask)&1) {
+		return nil, errSubset
+	}
+	raw, err := hex.DecodeString(mask)
+	if err != nil {
+		return nil, errSubset
+	}
+	width := (len(eligible) + 7) >> 3
+	if len(raw) != width {
+		return nil, errSubset
+	}
+	used := len(eligible) & 7
+	if nonzero(used) {
+		var keep byte
+		for i := 0; i < used; i++ {
+			keep = keep<<1 | 1
+		}
+		var clear byte
+		if raw[len(raw)-1]&^keep != clear {
+			return nil, errSubset
+		}
+	}
+	out := make([]string, 0, len(eligible))
+	var unset byte
+	for i, id := range eligible {
+		if raw[i>>3]&(1<<(i&7)) != unset {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errSubset
+	}
+	return out, nil
+}
+
+func nonzero(n int) bool {
+	var zero int
+	return n != zero
+}
+
+func decimalIndex(raw string, limit int) (int, bool) {
+	var none int
+	if raw == "" {
+		return none, false
+	}
+	n := none
+	for _, c := range raw {
+		if c < '0' || c > '9' {
+			return none, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	if strconv.Itoa(n) != raw || n >= limit {
+		return none, false
+	}
+	return n, true
+}
+
+var errSubset = errors.New("subset")
+
 func sameIDs(left, right []string) bool {
 	if len(left) != len(right) {
 		return false
@@ -240,7 +355,7 @@ func acceptedContactForm(r *http.Request, intent string) bool {
 	}
 	for key := range r.Form {
 		switch key {
-		case "csrf", "revision", "source_id", "intent", "selection":
+		case "csrf", "revision", "source_id", "pick", "mask", "intent", "selection":
 		default:
 			return false
 		}
@@ -253,7 +368,13 @@ func acceptedContactForm(r *http.Request, intent string) bool {
 	if selection != "" && selection != "all" {
 		return false
 	}
-	if selection == "all" && (intent != "approve" || len(r.PostForm["source_id"]) != 0) {
+	ids := len(r.PostForm["source_id"]) != 0
+	picks := len(r.PostForm["pick"]) != 0
+	mask := r.PostFormValue("mask") != ""
+	if ids && picks || ids && mask || picks && mask {
+		return false
+	}
+	if selection == "all" && (intent != "approve" || ids || picks || mask) {
 		return false
 	}
 	if intent == "approve" && revision == "" {
