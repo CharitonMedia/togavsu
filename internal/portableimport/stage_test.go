@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -716,14 +717,68 @@ func allocationWork(t *testing.T, pairs int) int {
 			deps: []depRef{{entity: "payments", id: paymentID}, {entity: "invoices", id: invoiceID}},
 		}
 	}
-	allocationChecks = 0
-	if err := settle(context.Background(), open, map[string]*decoded{}); err != nil {
+	var checks int
+	ctx := context.WithValue(context.Background(), allocationCountKey{}, &checks)
+	if err := settle(ctx, open, map[string]*decoded{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(open) == 0 {
 		t.Fatal("independent payments were held")
 	}
-	return allocationChecks
+	return checks
+}
+
+func TestHeldAllocationRemovalStaysLinear(t *testing.T) {
+	small := heldAllocationBytes(t, 128)
+	large := heldAllocationBytes(t, 256)
+	t.Logf("held allocation bytes 128=%d 256=%d", small, large)
+	if large > small*2+small/2 {
+		t.Fatalf("doubling held allocations allocated %d then %d bytes", small, large)
+	}
+	if large < small {
+		t.Fatalf("larger held set allocated fewer bytes: %d then %d", small, large)
+	}
+}
+
+func heldAllocationBytes(t *testing.T, count int) uint64 {
+	t.Helper()
+	open := heldAllocationRows(count)
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if err := settle(context.Background(), open, map[string]*decoded{}); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if _, stillOpen := open[recordKey("payments", "payment-1")]; stillOpen {
+		t.Fatal("cross-currency payment stayed open")
+	}
+	if held := len(open); held != 2 {
+		t.Fatalf("held settlement left %d open rows", held)
+	}
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+func heldAllocationRows(count int) map[string]*decoded {
+	open := map[string]*decoded{}
+	open[recordKey("matters", "matter-1")] = &decoded{entity: "matters", sourceID: "matter-1"}
+	open[recordKey("invoices", "invoice-1")] = &decoded{
+		entity: "invoices", sourceID: "invoice-1", currency: "EUR", matterID: "matter-1",
+		deps: []depRef{{entity: "matters", id: "matter-1"}},
+	}
+	open[recordKey("payments", "payment-1")] = &decoded{
+		entity: "payments", sourceID: "payment-1", currency: "USD", amount: "100", matterID: "matter-1",
+		deps: []depRef{{entity: "matters", id: "matter-1"}},
+	}
+	for i := 0; i < count; i++ {
+		id := fmt.Sprintf("alloc-%d", i)
+		open[recordKey("payment_allocations", id)] = &decoded{
+			entity: "payment_allocations", sourceID: id, paymentID: "payment-1", invoiceID: "invoice-1",
+			currency: "USD", amount: "1",
+			deps: []depRef{{entity: "payments", id: "payment-1"}, {entity: "invoices", id: "invoice-1"}},
+		}
+	}
+	return open
 }
 
 func TestSettleHonorsCancellation(t *testing.T) {
