@@ -287,6 +287,9 @@ func TestPortableOriginalRejectsDeclaredAccess(t *testing.T) {
 		{name: "attorney-only", files: `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"attorney_only":true}`},
 		{name: "client-share", files: `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"shared_with_client":true}`},
 		{name: "ambiguous", files: `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"attorney_only":"yes"}`},
+		{name: "null-attorney", files: `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"attorney_only":null}`},
+		{name: "null-share", files: `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"shared_with_client":null}`},
+		{name: "null-library", files: `{"id":"file-1","current_version":{"entity":"file_versions","id":"ver-1"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":null,"library":null}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

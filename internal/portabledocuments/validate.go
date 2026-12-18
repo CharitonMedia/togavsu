@@ -294,7 +294,7 @@ func unsupportedAccess(fields map[string]json.RawMessage) (bool, bool) {
 	restricted := false
 	for _, key := range []string{"attorney_only", "shared_with_client", "library"} {
 		raw, present := fields[key]
-		if !present || len(raw) == 0 || string(raw) == "null" {
+		if !present || len(raw) == 0 {
 			continue
 		}
 		switch string(raw) {
@@ -302,6 +302,7 @@ func unsupportedAccess(fields map[string]json.RawMessage) (bool, bool) {
 			restricted = true
 		case "false":
 		default:
+			// null and every other present value are ambiguous, not absent.
 			return false, false
 		}
 	}
