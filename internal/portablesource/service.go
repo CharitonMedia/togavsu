@@ -315,6 +315,9 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 	stored, err := s.store.ConfirmBinding(ctx, scope, req.EvidenceReference, req.EvidenceRevision, assoc, func(phase string, got portableimport.Association) error {
 		return s.auditPhase(ctx, principal, phase, got)
 	}, takeover, func() error {
+		if err := s.authorize(ctx, principal, req.FirmID); err != nil {
+			return err
+		}
 		return s.authorizeReviewedSource(ctx, req.FirmID, review)
 	})
 	if err != nil {

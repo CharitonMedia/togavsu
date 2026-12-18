@@ -510,6 +510,61 @@ func TestPublicationFailureRecoversAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestConfirmationRechecksAdministratorBeforePublication(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _ := newRepo(t)
+	installID := repo.InstallationID()
+	reviewer := testAdmin(t)
+	confirmer := reviewer
+	var err error
+	confirmer.UserID, err = domain.ComposeV7(1_767_225_600_000, 4, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := &userMap{users: map[domain.ID]domain.User{
+		reviewer.UserID:  {Meta: domain.Meta{ID: reviewer.UserID}, Roles: roles, Active: true},
+		confirmer.UserID: {Meta: domain.Meta{ID: confirmer.UserID}, Roles: roles, Active: true},
+	}}
+	gate, err := NewInstallGate(users, installID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(repo, gate, newAudit(t).svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterProfile(ctx, reviewer, portableimport.Profile{
+		FirmID: installID, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	registered := evidence(revCurrent)
+	registered.FirmID = installID
+	registerFixtureEvidence(t, svc, reviewer, registered)
+	stageJob(t, repo, installID, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
+	reviewStagedEvidence(t, svc, reviewer, installID, jobOne, registered)
+	t.Cleanup(func() { portableimport.SetRecoveryBarriers(nil, nil) })
+	paused := false
+	portableimport.SetRecoveryBarriers(func() error {
+		paused = true
+		user := users.users[confirmer.UserID]
+		user.Active = false
+		users.users[confirmer.UserID] = user
+		return nil
+	}, nil)
+	request := Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}
+	if _, err := svc.Confirm(ctx, confirmer, request); !errors.Is(err, ErrUnavailable) || !paused {
+		t.Fatalf("confirmation paused %v, returned %v", paused, err)
+	}
+	if _, ok, err := repo.Association(ctx, portableimport.Scope{Owner: installID, Job: jobOne}); err != nil || ok {
+		t.Fatalf("revoked administrator published a binding: found %v, err %v", ok, err)
+	}
+}
+
 func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 	ctx := context.Background()
 	repo, key, dir := newRepo(t)
