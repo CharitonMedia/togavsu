@@ -24,14 +24,19 @@ const (
 	gapMalformed         = "identity_malformed"
 	gapUnusable          = "identity_unusable"
 	gapUnsupported       = "unsupported_entity"
+	gapTitle             = "matter_title_unavailable"
+	gapClient            = "matter_client_unavailable"
+	gapParty             = "party_link_unestablished"
 	maxPreviewLine       = 1 << 20
 	maxPreviewID         = 1 << 10
 	previewFormatVersion = 1 << 0
 	// previewMode is rw-------, a regular file mode the archive verifier accepts.
-	previewMode     = 1<<8 | 1<<7
-	previewFormat   = "togavsu-portable-data"
-	previewSchema   = "schemas/contacts.schema.json"
-	previewContacts = "data/contacts.jsonl"
+	previewMode         = 1<<8 | 1<<7
+	previewFormat       = "togavsu-portable-data"
+	previewSchema       = "schemas/contacts.schema.json"
+	previewContacts     = "data/contacts.jsonl"
+	previewMatterSchema = "schemas/matters.schema.json"
+	previewMatters      = "data/matters.jsonl"
 )
 
 var errPreviewIDLimit = errors.New("mycase preview record stream exceeds ID limits")
@@ -83,14 +88,24 @@ type canonicalContact struct {
 	FamilyName *string `json:"family_name,omitempty"`
 }
 
+type canonicalMatter struct {
+	ID string `json:"id"`
+}
+
 type previewDraft struct {
 	record canonicalContact
 	ref    RecordRef
 	gaps   []Gap
 }
 
+type matterDraft struct {
+	id   string
+	ref  RecordRef
+	gaps []Gap
+}
+
 // PreviewContactsExport reads a MyCase contacts CSV and builds a partial
-// canonical contacts archive.
+// canonical archive.
 func PreviewContactsExport(ctx context.Context, input io.Reader, meta PreviewMeta) ([]byte, Report, error) {
 	result, err := ReadContactsExport(ctx, input)
 	if err != nil {
@@ -99,8 +114,19 @@ func PreviewContactsExport(ctx context.Context, input io.Reader, meta PreviewMet
 	return BuildPreview(ctx, result, meta)
 }
 
+// PreviewCasesExport reads a MyCase cases CSV and builds a partial canonical
+// archive. A case is staged by MyCase ID only. The confirmed cases export does
+// not establish a party link.
+func PreviewCasesExport(ctx context.Context, input io.Reader, meta PreviewMeta) ([]byte, Report, error) {
+	result, err := ReadCasesExport(ctx, input)
+	if err != nil {
+		return nil, Report{}, err
+	}
+	return BuildPreview(ctx, result, meta)
+}
+
 // PreviewBackup reads a MyCase backup ZIP and builds a partial canonical
-// contacts archive from the mapped contact and company rows.
+// archive from the mapped contact, company, and case rows.
 func PreviewBackup(ctx context.Context, input io.ReaderAt, size int64, meta PreviewMeta) ([]byte, Report, error) {
 	result, err := ReadBackup(ctx, input, size)
 	if err != nil {
@@ -109,10 +135,11 @@ func PreviewBackup(ctx context.Context, input io.ReaderAt, size int64, meta Prev
 	return BuildPreview(ctx, result, meta)
 }
 
-// BuildPreview writes the canonical contacts archive for an already-read MyCase
-// result. The archive is partial. It is returned only after the canonical
-// schema check accepts it, including the stream's aggregate ID limits. It is
-// not a domain write.
+// BuildPreview writes the canonical archive for an already-read MyCase result.
+// Contacts and companies share the contacts stream. Cases are a matters stream
+// of MyCase IDs. The archive is partial. It is returned only after the
+// canonical schema check accepts it, including each stream's aggregate ID
+// limits. It is not a domain write.
 func BuildPreview(ctx context.Context, result Result, meta PreviewMeta) ([]byte, Report, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, Report{}, err
@@ -122,26 +149,33 @@ func BuildPreview(ctx context.Context, result Result, meta PreviewMeta) ([]byte,
 	}
 	report := Report{
 		Records:    []RecordRef{},
-		Gaps:       previewGaps(result),
+		Gaps:       []Gap{},
 		Findings:   copyFindings(result.Findings),
 		Unresolved: copyUnresolved(result.Unresolved),
 	}
-	drafts := append(draftPeople(result.Contacts), draftCompanies(result.Companies)...)
-	lines, refs, gaps, err := selectDrafts(drafts)
+	contactLines, contactRefs, contactGaps, err := selectDrafts(append(draftPeople(result.Contacts), draftCompanies(result.Companies)...))
 	if err != nil {
 		return nil, Report{}, err
 	}
-	report.Records = refs
-	report.Gaps = append(report.Gaps, gaps...)
-	sortGaps(report.Gaps)
-	var body bytes.Buffer
-	for _, line := range lines {
-		if len(line) > maxPreviewLine {
-			return nil, Report{}, errors.New("mycase preview record exceeds size limit")
-		}
-		body.Write(line)
+	matterLines, matterRefs, matterGaps, err := selectMatters(draftMatters(result.Matters))
+	if err != nil {
+		return nil, Report{}, err
 	}
-	archive, err := writePreviewArchive(meta, body.Bytes(), previewWarnings(report))
+	report.Records = append(contactRefs, matterRefs...)
+	report.Gaps = append(contactGaps, matterGaps...)
+	sortGaps(report.Gaps)
+	contacts, err := joinLines(contactLines)
+	if err != nil {
+		return nil, Report{}, err
+	}
+	var matters []byte
+	if len(matterLines) > 0 {
+		matters, err = joinLines(matterLines)
+		if err != nil {
+			return nil, Report{}, err
+		}
+	}
+	archive, err := writePreviewArchive(meta, contacts, matters, previewWarnings(report))
 	if err != nil {
 		return nil, Report{}, err
 	}
@@ -151,19 +185,22 @@ func BuildPreview(ctx context.Context, result Result, meta PreviewMeta) ([]byte,
 	return archive, report, nil
 }
 
+func joinLines(lines [][]byte) ([]byte, error) {
+	var body bytes.Buffer
+	for _, line := range lines {
+		if len(line) > maxPreviewLine {
+			return nil, errors.New("mycase preview record exceeds size limit")
+		}
+		body.Write(line)
+	}
+	return body.Bytes(), nil
+}
+
 func (m PreviewMeta) validate() error {
 	if strings.TrimSpace(m.ExportID) == "" || strings.TrimSpace(m.ApplicationVersion) == "" || m.CreatedAt.IsZero() {
 		return errors.New("mycase preview metadata is incomplete")
 	}
 	return nil
-}
-
-func previewGaps(result Result) []Gap {
-	gaps := make([]Gap, 0, len(result.Matters))
-	for _, matter := range result.Matters {
-		gaps = append(gaps, Gap{Code: gapUnsupported, Area: areaMatters, Row: matter.Row, SourceID: matter.SourceID})
-	}
-	return gaps
 }
 
 func draftPeople(rows []Contact) []previewDraft {
@@ -178,6 +215,21 @@ func draftCompanies(rows []Company) []previewDraft {
 	drafts := make([]previewDraft, 0, len(rows))
 	for _, row := range rows {
 		drafts = append(drafts, draftCompany(row))
+	}
+	return drafts
+}
+
+func draftMatters(rows []Matter) []matterDraft {
+	drafts := make([]matterDraft, 0, len(rows))
+	for _, row := range rows {
+		id := canonicalID(areaMatters, row.SourceID)
+		draft := matterDraft{id: id, ref: RecordRef{
+			CanonicalID: id, Area: areaMatters, SourceID: row.SourceID, Kind: "matter", Row: row.Row,
+		}}
+		if !stageableSourceID(areaMatters, row.SourceID) {
+			draft.gaps = append(draft.gaps, Gap{Code: identityCode(row.SourceID), Area: areaMatters, Row: row.Row, SourceID: row.SourceID})
+		}
+		drafts = append(drafts, draft)
 	}
 	return drafts
 }
@@ -346,6 +398,67 @@ func selectDrafts(drafts []previewDraft) ([][]byte, []RecordRef, []Gap, error) {
 	return lines, refs, gaps, nil
 }
 
+func selectMatters(drafts []matterDraft) ([][]byte, []RecordRef, []Gap, error) {
+	counts := make(map[string]int, len(drafts))
+	for _, draft := range drafts {
+		if strings.TrimSpace(draft.ref.SourceID) == "" {
+			continue
+		}
+		counts[draft.id]++
+	}
+	var gaps []Gap
+	kept := make([]matterDraft, 0, len(drafts))
+	var accepted, idBytes int
+	for _, draft := range drafts {
+		if strings.TrimSpace(draft.ref.SourceID) == "" {
+			gaps = append(gaps, draft.gaps...)
+			if !hasGapCode(draft.gaps, gapUnusable) {
+				gaps = append(gaps, Gap{Code: gapUnusable, Area: draft.ref.Area, Row: draft.ref.Row, SourceID: draft.ref.SourceID})
+			}
+			continue
+		}
+		if counts[draft.id] > one {
+			gaps = append(gaps, Gap{Code: gapCollision, Area: draft.ref.Area, Row: draft.ref.Row, SourceID: draft.ref.SourceID})
+			continue
+		}
+		if !portabledata.StreamAcceptsID(accepted, idBytes, len(draft.id)) {
+			return nil, nil, nil, errPreviewIDLimit
+		}
+		accepted++
+		idBytes += len(draft.id)
+		gaps = append(gaps, draft.gaps...)
+		gaps = append(gaps, matterHoldGaps(draft.ref)...)
+		kept = append(kept, draft)
+	}
+	sort.Slice(kept, func(i, j int) bool { return kept[i].id < kept[j].id })
+	lines := make([][]byte, 0, len(kept))
+	refs := make([]RecordRef, 0, len(kept))
+	for _, draft := range kept {
+		line, err := encodeJSONLine(canonicalMatter{ID: draft.id})
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if len(line) > maxPreviewLine {
+			return nil, nil, nil, errors.New("mycase preview record exceeds size limit")
+		}
+		lines = append(lines, line)
+		refs = append(refs, draft.ref)
+	}
+	return lines, refs, gaps, nil
+}
+
+// matterHoldGaps reports the three reasons a kept case is not a ready matter.
+// The codes stay separate: a missing title, a missing client, and no party
+// link. Archive warnings repeat each code once, so the per-case rows do not
+// multiply source text into the manifest.
+func matterHoldGaps(ref RecordRef) []Gap {
+	return []Gap{
+		{Code: gapTitle, Area: ref.Area, Row: ref.Row, Field: "title", SourceID: ref.SourceID},
+		{Code: gapClient, Area: ref.Area, Row: ref.Row, Field: "client", SourceID: ref.SourceID},
+		{Code: gapParty, Area: ref.Area, Row: ref.Row, SourceID: ref.SourceID},
+	}
+}
+
 func hasGapCode(gaps []Gap, code string) bool {
 	for _, gap := range gaps {
 		if gap.Code == code {
@@ -356,6 +469,10 @@ func hasGapCode(gaps []Gap, code string) bool {
 }
 
 func encodeCanonical(record canonicalContact) ([]byte, error) {
+	return encodeJSONLine(record)
+}
+
+func encodeJSONLine(record any) ([]byte, error) {
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 	encoder.SetEscapeHTML(false)
@@ -392,17 +509,24 @@ type previewWarning struct {
 }
 
 func previewWarnings(report Report) []previewWarning {
-	seen := map[string]string{
-		"mycase_partial": "Only mapped MyCase contact and company fields are in the contacts stream.",
+	partial := "Only mapped MyCase contact and company fields are in the contacts stream."
+	if matterRecords(report) {
+		partial = "Mapped MyCase contact and company fields are in the contacts stream. Matters are staged by MyCase ID only."
 	}
+	seen := map[string]string{"mycase_partial": partial}
 	details := map[string]string{
 		gapPhone:           "MyCase phone text is not a verified E.164 value and has no source phone identity.",
 		gapArchived:        "MyCase archived text has no verified boolean encoding.",
 		gapName:            "No mapped name was available for the canonical full name.",
-		gapCollision:       "Rows that share a MyCase area and ID were left out of the contacts stream.",
-		gapMalformed:       "A MyCase ID was not a usable canonical contact identity.",
+		gapCollision:       "Rows that share a MyCase area and ID were left out of the canonical stream.",
+		gapMalformed:       "A MyCase ID was not a usable canonical identity.",
 		gapUnusable:        "A MyCase row had no usable ID.",
-		gapUnsupported:     "A MyCase area other than contacts or companies was not staged.",
+		gapUnsupported:     "A MyCase area other than contacts, companies, or matters was not staged.",
+		gapTitle:           "No confirmed MyCase case column provides the required matter title, so the title is not staged.",
+		gapClient:          "No confirmed MyCase case column provides the required client reference, so the client is not staged.",
+		gapParty:           "The confirmed MyCase cases export does not establish a party link, so no matter party is staged. Party role, opened date, practice area, destination status, access grant, and matter wall membership are not mapped.",
+		kindRelationship:   "A MyCase relationship column is not a verified contact link and was not staged.",
+		kindHeaderRepeated: "A repeated MyCase header is ambiguous and was not mapped.",
 		kindMemberUnknown:  "A backup member was not a recognized MyCase area.",
 		kindLedgerUnposted: "A MyCase ledger was not posted.",
 		kindBytesAbsent:    "Document bytes were not included.",
@@ -425,6 +549,15 @@ func previewWarnings(report Report) []previewWarning {
 	return warnings
 }
 
+func matterRecords(report Report) bool {
+	for _, ref := range report.Records {
+		if ref.Area == areaMatters {
+			return true
+		}
+	}
+	return false
+}
+
 func copyFindings(in []Finding) []Finding {
 	if len(in) == 0 {
 		return []Finding{}
@@ -439,8 +572,8 @@ func copyUnresolved(in []Unresolved) []Unresolved {
 	return append([]Unresolved(nil), in...)
 }
 
-func writePreviewArchive(meta PreviewMeta, contacts []byte, warnings []previewWarning) ([]byte, error) {
-	manifest, err := previewManifest(meta, contacts, warnings)
+func writePreviewArchive(meta PreviewMeta, contacts, matters []byte, warnings []previewWarning) ([]byte, error) {
+	manifest, err := previewManifest(meta, contacts, matters, warnings)
 	if err != nil {
 		return nil, err
 	}
@@ -449,6 +582,10 @@ func writePreviewArchive(meta PreviewMeta, contacts []byte, warnings []previewWa
 		"README.txt":    []byte(previewReadme),
 		previewSchema:   []byte(contactsPreviewSchema),
 		previewContacts: contacts,
+	}
+	if matters != nil {
+		members[previewMatterSchema] = []byte(mattersPreviewSchema)
+		members[previewMatters] = matters
 	}
 	names := make([]string, 0, len(members))
 	for name := range members {
@@ -473,7 +610,15 @@ func writePreviewArchive(meta PreviewMeta, contacts []byte, warnings []previewWa
 	return buffer.Bytes(), nil
 }
 
-func previewManifest(meta PreviewMeta, contacts []byte, warnings []previewWarning) ([]byte, error) {
+func previewManifest(meta PreviewMeta, contacts, matters []byte, warnings []previewWarning) ([]byte, error) {
+	entities := []map[string]any{{
+		"name": "contacts", "count": bytes.Count(contacts, []byte("\n")), "schema": previewSchema,
+	}}
+	if matters != nil {
+		entities = append(entities, map[string]any{
+			"name": "matters", "count": bytes.Count(matters, []byte("\n")), "schema": previewMatterSchema,
+		})
+	}
 	doc := struct {
 		Format             string           `json:"format"`
 		FormatVersion      int              `json:"format_version"`
@@ -492,10 +637,8 @@ func previewManifest(meta PreviewMeta, contacts []byte, warnings []previewWarnin
 		Completeness:       completenessPartial,
 		SourceSystem:       meta.System,
 		SourceDatasetID:    meta.DatasetID,
-		Entities: []map[string]any{{
-			"name": "contacts", "count": bytes.Count(contacts, []byte("\n")), "schema": previewSchema,
-		}},
-		Warnings: warnings,
+		Entities:           entities,
+		Warnings:           warnings,
 	}
 	encoded, err := json.Marshal(doc)
 	if err != nil {
@@ -515,13 +658,18 @@ func writePreviewMember(archive *zip.Writer, when time.Time, name string, body [
 	return err
 }
 
-const previewReadme = `Partial contacts preview from a MyCase export.
+const previewReadme = `Partial preview from a MyCase export.
 The archive format identifier is togavsu-portable-data. That identifier names the portable archive format. It is not a claim that the source system is Togavsu.
 Source system and dataset fields in manifest.json are caller-supplied claims and are not verified.
 A canonical contact id is the MyCase area, a colon, and the MyCase ID, so a person and a company can share a MyCase ID.
 A person's full name joins the nonempty mapped given, middle, and family parts with one space. It is omitted when no name column was mapped or the MyCase ID cannot be used as a contact identity.
-A company full name is the mapped company cell. Phone text and archived text are not copied. Records outside contacts and companies are not canonical records.
+A company full name is the mapped company cell. Phone text and archived text are not copied.
+A canonical matter id is matters, a colon, and the MyCase ID. The confirmed cases export maps that id only. Open date, practice area, and attorney headers stay unresolved, so this archive does not establish a party link and does not add a client role, date, destination status, access grant, or matter wall.
+A kept matter names a missing title, a missing client, and an unestablished party link as separate warnings. Each warning is one fixed reason and does not repeat a source cell.
+Records outside contacts, companies, and matters are not canonical records.
 Completeness is partial. This archive does not post or approve domain records.
 `
 
 const contactsPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string"},"full_name":{"type":"string"},"given_name":{"type":"string"},"middle_name":{"type":"string"},"family_name":{"type":"string"}},"additionalProperties":false}`
+
+const mattersPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1}},"additionalProperties":false}`

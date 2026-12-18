@@ -25,14 +25,22 @@
 // counted across every member.
 // Nothing here writes a domain record.
 //
-// BuildPreview projects the mapped contact and company rows into a partial
-// canonical contacts archive. The contacts-stream id is the MyCase area, a
-// colon, and the MyCase ID unchanged, so a person and a company may share a
-// MyCase ID. A person's full_name is the nonempty mapped name parts in given,
+// BuildPreview projects mapped contact and company rows into a partial
+// canonical contacts stream, and mapped case rows into a partial canonical
+// matters stream. The stream id is the MyCase area, a colon, and the MyCase ID
+// unchanged, so a person and a company may share a MyCase ID and a case keeps
+// its own id. A person's full_name is the nonempty mapped name parts in given,
 // middle, and family order, separated by one space. A company's full_name is
 // the mapped Company cell. Phone text and archived text stay out of that
 // archive: the export does not establish their encoding, and a phone row would
-// need a source identity the export does not provide. Other areas are reported
-// and are not canonical records. Caller-supplied source metadata is copied and
-// is not treated as verified. The archive does not post or approve domain rows.
+// need a source identity the export does not provide. A case contributes only
+// its MyCase ID. Open Date, Practice Area, and the attorney headers stay
+// unresolved, so the archive does not invent a title, opened date, practice
+// area, client role, destination status, access grant, or matter wall, and it
+// does not write a matter party. Each kept case reports the unavailable title,
+// the unavailable client, and the unestablished party link as separate gaps.
+// The archive repeats each of those reasons once, without source cell text.
+// Other areas are reported and are not
+// canonical records. Caller-supplied source metadata is copied and is not
+// treated as verified. The archive does not post or approve domain rows.
 package portablemycase
