@@ -363,6 +363,11 @@ func TestPortableContactApprovalLargeSubset(t *testing.T) {
 	if strings.Contains(preview.Body.String(), `value="1499" checked`) || !strings.Contains(preview.Body.String(), excluded) {
 		t.Fatal("subset preview dropped the excluded contact or checked it")
 	}
+	staleMask := url.Values{"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {strings.Repeat("cd", 32)}, "mask": {mask}}
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), staleMask), dashboard.PortableApprovalStale)
+	if _, ok, err := rh.repo.ContactApproval(context.Background(), approvalScope(t, rh, job)); err != nil || ok {
+		t.Fatalf("stale subset stored a seal ok=%v err=%v", ok, err)
+	}
 	form.Set("intent", "approve")
 	form.Set("revision", revision)
 	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), form), dashboard.PortableApprovalStoredNotice)
@@ -383,6 +388,42 @@ func TestPortableContactApprovalLargeSubset(t *testing.T) {
 		t.Fatalf("tamper changed the seal: ok=%v contacts=%d err=%v", ok, len(kept.Contacts), err)
 	}
 }
+
+func TestContactApprovalCSRFStopsBeforeTheSelection(t *testing.T) {
+	job := strings.Repeat("ab", sha256.Size)
+	path := dashboard.PortableReviewPath + "/" + job + "/contacts"
+	body := "csrf=" + reviewCSRF + "&intent=approve&mask=ff"
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if got := urlencodedCSRF(req); got != reviewCSRF {
+		t.Fatalf("csrf %q", got)
+	}
+	replayed, err := io.ReadAll(req.Body)
+	if err != nil || string(replayed) != body {
+		t.Fatalf("replay %q %v", replayed, err)
+	}
+	var read int
+	rest := strings.Repeat("x", 1<<20)
+	req = httptest.NewRequest(http.MethodPost, path, io.NopCloser(readerFunc(func(p []byte) (int, error) {
+		if read >= len(rest) {
+			return 0, io.EOF
+		}
+		n := copy(p, rest[read:])
+		read += n
+		return n, nil
+	})))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if got := urlencodedCSRF(req); got != "" {
+		t.Fatalf("missing csrf returned %q", got)
+	}
+	if read > contactApprovalCSRFBytes {
+		t.Fatalf("csrf probe read %d bytes", read)
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func subsetMask(count int) string {
 	raw := make([]byte, (count+7)>>3)

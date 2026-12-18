@@ -11,12 +11,15 @@ package core
 // call carrying a context token runs as the viewer.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"html/template"
+	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -40,6 +43,58 @@ import (
 	dashtpl "github.com/CharitonMedia/togavsu/web/templates/dashboard"
 	"github.com/CharitonMedia/togavsu/web/templates/shell"
 )
+
+// contactApprovalCSRFBytes is the prefix read for the contact-approval csrf
+// field. The field is first in the form. A larger body is not parsed here.
+const contactApprovalCSRFBytes = 1 << 8
+
+func portableContactForm(path string) bool {
+	rest, ok := strings.CutPrefix(path, dashboard.PortableReviewPath+"/")
+	if !ok || rest == "" || !strings.Contains(rest, "/") {
+		return false
+	}
+	_, suffix, ok := strings.Cut(rest, "/")
+	return ok && suffix == "contacts"
+}
+
+func urlencodedCSRF(r *http.Request) string {
+	if r.Body == nil {
+		return ""
+	}
+	var prefix bytes.Buffer
+	original := r.Body
+	read, _ := io.Copy(&prefix, io.LimitReader(original, contactApprovalCSRFBytes))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(prefix.Bytes()), original), original}
+	raw := prefix.String()
+	token, complete := csrfField(raw)
+	if token == "" || (!complete && read == contactApprovalCSRFBytes) {
+		return ""
+	}
+	return token
+}
+
+func csrfField(raw string) (string, bool) {
+	const key = "csrf="
+	var none int
+	i := strings.Index(raw, key)
+	if i < none {
+		return "", false
+	}
+	rest := raw[i+len(key):]
+	end := strings.IndexByte(rest, '&')
+	complete := end >= none
+	if !complete {
+		end = len(rest)
+	}
+	token, err := url.QueryUnescape(rest[:end])
+	if err != nil || token == "" || strings.Contains(token, "\x00") {
+		return "", false
+	}
+	return token, complete
+}
 
 // UIOptions configures MountUI.
 type UIOptions struct {
@@ -329,6 +384,12 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 		if in.CSRF == "" && r.URL.Path == dashboard.PortableReviewPath && strings.HasPrefix(ct, "multipart/form-data") {
 			in.CSRF = receiptFormCSRF(r)
 		}
+		// Contact approval posts a compact selection. Read only the leading csrf
+		// field and replay the body. ParseForm runs after this check, and only
+		// up to the handler's 64 KiB cap.
+		if in.CSRF == "" && portableContactForm(r.URL.Path) && strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
+			in.CSRF = urlencodedCSRF(r)
+		}
 		// The multipart forms (the profile picture and the Modules and Migration tabs'
 		// uploads) are read here only on their own routes, whose handlers capped the
 		// body with http.MaxBytesReader first, at tens of megabytes. Other multipart
@@ -337,7 +398,7 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 		multipart := strings.HasPrefix(ct, "multipart/form-data") &&
 			(r.URL.Path == dashboard.PicturePath || strings.HasPrefix(r.URL.Path, dashboard.ModulesActionPrefix) ||
 				strings.HasPrefix(r.URL.Path, dashboard.MigrationActionPrefix))
-		if in.CSRF == "" && (strings.HasPrefix(ct, "application/x-www-form-urlencoded") || multipart) {
+		if in.CSRF == "" && !portableContactForm(r.URL.Path) && (strings.HasPrefix(ct, "application/x-www-form-urlencoded") || multipart) {
 			in.CSRF = r.FormValue("csrf")
 		}
 	}
