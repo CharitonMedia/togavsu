@@ -719,8 +719,11 @@ func (r *Repository) readAcknowledgment(firmID, reference, revision string) (str
 	return record.Digest, true, nil
 }
 
-// acknowledge writes one create-only record for this revision and syncs it
-// before the current pointer may move. A later registration cannot replace it.
+// acknowledge writes one create-only record for this revision and syncs its
+// directory before the current pointer may move. The sealed bytes are linked
+// from a synced temporary file. A damaged or different final record is left
+// in place. SaveEvidence holds the evidence-reference lock around this call,
+// and Cleanup removes abandoned temporary files under that same lock.
 func (r *Repository) acknowledge(evidence Evidence, raw []byte) error {
 	dir := r.evidenceDir(evidence.FirmID, evidence.Reference)
 	digest := evidenceDigest(raw)

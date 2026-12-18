@@ -24,8 +24,8 @@ func TestOpenPortableStagingRejectsUnavailableKey(t *testing.T) {
 	if !errors.Is(err, portableimport.ErrKeyUnavailable) {
 		t.Fatal(err)
 	}
-	if _, statErr := os.Stat(filepath.Join(missing, portableImportDir)); !os.IsNotExist(statErr) {
-		t.Fatal("staging directory created without a key")
+	if _, statErr := os.Stat(missing); !os.IsNotExist(statErr) {
+		t.Fatal("data directory created without a key", statErr)
 	}
 }
 
@@ -42,29 +42,6 @@ func TestOpenPortableStagingUsesTheDataVolume(t *testing.T) {
 	app := &App{portableStaging: repo}
 	if app.PortableStaging() != repo || (*App)(nil).PortableStaging() != nil {
 		t.Fatal("accessor did not return the repository opened for the core")
-	}
-}
-
-func TestPortableDataProvisioningRetriesVisibleAncestorSync(t *testing.T) {
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(base, "new-parent", "data")
-	stopped := errors.New("ancestor sync stopped")
-	sync := func(dir string) error {
-		if dir == base {
-			return stopped
-		}
-		return nil
-	}
-	for attempt := 1; attempt <= 2; attempt++ {
-		if err := provisionPortableDataPath(path, sync); !errors.Is(err, stopped) {
-			t.Fatalf("attempt %d returned %v, want ancestor sync failure", attempt, err)
-		}
-	}
-	if err := provisionPortableDataPath(path, syncPortableDirectory); err != nil {
-		t.Fatal(err)
 	}
 }
 

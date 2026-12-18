@@ -827,6 +827,63 @@ func TestInstallationIDSurvivesReopenAndIsolatesDirectories(t *testing.T) {
 	}
 }
 
+func TestProvisionDirectoryRetriesNestedAncestors(t *testing.T) {
+	existing, err := filepath.Abs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(existing, "new-install")
+	data := filepath.Join(nested, "data")
+	previous := persistDir
+	t.Cleanup(func() { persistDir = previous })
+	stopped := errors.New("ancestor sync stopped")
+	persistDir = func(dir string) error {
+		if dir == existing {
+			if _, statErr := os.Stat(nested); statErr == nil {
+				return stopped
+			}
+		}
+		return previous(dir)
+	}
+	for range 2 {
+		if err := ProvisionDirectory(data); !errors.Is(err, stopped) {
+			t.Fatalf("visible anchor sync returned %v", err)
+		}
+	}
+	if _, err := os.Stat(data); err != nil {
+		t.Fatal("created data directory was not visible after the failed sync", err)
+	}
+	persistDir = func(dir string) error {
+		if dir == nested {
+			return stopped
+		}
+		return previous(dir)
+	}
+	for range 2 {
+		if err := ProvisionDirectory(data); !errors.Is(err, stopped) {
+			t.Fatalf("visible nested sync returned %v", err)
+		}
+	}
+	synced := map[string]bool{}
+	persistDir = func(dir string) error {
+		synced[dir] = true
+		if dir == filepath.Dir(existing) {
+			t.Errorf("provision synced outside the anchor: %s", dir)
+		}
+		return previous(dir)
+	}
+	if err := ProvisionDirectory(data); err != nil {
+		t.Fatal(err)
+	}
+	if !synced[existing] || !synced[nested] || !synced[data] {
+		t.Fatalf("synced directories = %#v", synced)
+	}
+	above := filepath.Dir(existing)
+	if synced[above] {
+		t.Fatalf("synced the anchor parent %s", above)
+	}
+}
+
 func TestOpenRetriesVisibleLockAncestor(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "staging-locks")

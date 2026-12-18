@@ -656,11 +656,16 @@ func TestAcknowledgedRevisionStaysImmutableAfterSupersession(t *testing.T) {
 	if err != nil || !ok || current != second.Revision {
 		t.Fatalf("current after second refusal %s ok %v err %v", current, ok, err)
 	}
-	if err := os.WriteFile(ackPath(reopened.evidenceDir(first.FirmID, first.Reference), first.Revision), []byte("torn-acknowledgment"), 0o600); err != nil {
+	ack := ackPath(reopened.evidenceDir(first.FirmID, first.Reference), first.Revision)
+	torn := []byte("torn-acknowledgment")
+	if err := os.WriteFile(ack, torn, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := reopened.SaveEvidence(ctx, first); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("corrupt acknowledgment returned %v", err)
+	}
+	if got, err := os.ReadFile(ack); err != nil || !bytes.Equal(got, torn) {
+		t.Fatal("torn acknowledgment was replaced", err)
 	}
 	current, ok, err = reopened.CurrentEvidenceRevision(ctx, first.FirmID, first.Reference)
 	if err != nil || !ok || current != second.Revision {

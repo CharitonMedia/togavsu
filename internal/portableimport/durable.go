@@ -22,17 +22,20 @@ import (
 )
 
 const (
-	stagingMagic    = "TGVIMP1\n"
-	fileLock        = "lock"
-	scopeLockDir    = "locks"
-	filePending     = "pending"
-	filePublished   = "published"
-	fileMeta        = "meta.json"
-	fileCancelled   = "cancelled"
-	fileInstallID   = "install-id"
-	stampPartialExt = ".partial"
-	statePublished  = "published"
-	stateCancelled  = "cancelled"
+	stagingMagic  = "TGVIMP1\n"
+	fileLock      = "lock"
+	scopeLockDir  = "locks"
+	filePending   = "pending"
+	filePublished = "published"
+	fileMeta      = "meta.json"
+	fileCancelled = "cancelled"
+	fileInstallID = "install-id"
+	// fileProvisionList records data directories created below an existing
+	// anchor. It lives in that anchor, which this code does not create.
+	fileProvisionList = ".togavsu-provisioned"
+	stampPartialExt   = ".partial"
+	statePublished    = "published"
+	stateCancelled    = "cancelled"
 )
 
 // ErrKeyUnavailable means the core field key is missing, the wrong length, or
@@ -1127,6 +1130,138 @@ func lockFile(path string) (func(), error) {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}, nil
+}
+
+// ProvisionDirectory creates path beneath the deepest existing directory and
+// syncs that anchor and every directory down through path. The anchor is
+// recorded before any child is created. A later call uses that record, so a
+// visible child is not treated as proof that its parent entry was synced.
+// The walk does not continue above the anchor.
+func ProvisionDirectory(path string) error {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	path = filepath.Clean(path)
+	anchor, err := findProvisionAnchor(path)
+	if err != nil {
+		return err
+	}
+	if anchor != path {
+		if err := recordProvisioned(anchor, path); err != nil {
+			return err
+		}
+	}
+	return mkdirDurable(path, anchor)
+}
+
+func findProvisionAnchor(path string) (string, error) {
+	existing, err := deepestExisting(path)
+	if err != nil {
+		return "", err
+	}
+	cur := existing
+	for {
+		claimed, err := provisionClaims(cur, path)
+		if err != nil {
+			return "", err
+		}
+		if claimed {
+			return cur, nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return existing, nil
+		}
+		cur = parent
+	}
+}
+
+func deepestExisting(path string) (string, error) {
+	cur := path
+	for {
+		info, err := os.Stat(cur)
+		if err == nil {
+			if !info.IsDir() {
+				return "", fmt.Errorf("portable import data path %q is not a directory", cur)
+			}
+			return cur, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", errors.New("portable import data directory has no parent")
+		}
+		cur = parent
+	}
+}
+
+func provisionClaims(dir, path string) (bool, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, fileProvisionList))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if len(raw) == 0 {
+		return false, errors.New("portable import provision anchor is invalid")
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line == "" {
+			continue
+		}
+		if !filepath.IsAbs(line) || line != filepath.Clean(line) || strings.Contains(line, "\n") {
+			return false, errors.New("portable import provision anchor is invalid")
+		}
+		if line == path {
+			found = true
+		}
+	}
+	return found, nil
+}
+
+func recordProvisioned(anchor, path string) error {
+	if !filepath.IsAbs(path) || strings.Contains(path, "\n") {
+		return errors.New("portable import provision anchor is invalid")
+	}
+	unlock, err := lockFile(filepath.Join(anchor, fileProvisionList+".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	claimed, err := provisionClaims(anchor, path)
+	if err != nil {
+		return err
+	}
+	if claimed {
+		return persistDir(anchor)
+	}
+	marker := filepath.Join(anchor, fileProvisionList)
+	raw, err := os.ReadFile(marker)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(raw) >= 1 && !strings.HasSuffix(string(raw), "\n") {
+		raw = append(raw, '\n')
+	}
+	raw = append(raw, path...)
+	raw = append(raw, '\n')
+	tmp := marker + stampPartialExt
+	if err := removeIfExists(tmp); err != nil {
+		return err
+	}
+	if err := writeNewFile(tmp, raw); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, marker); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return persistDir(anchor)
 }
 
 // mkdirDurable creates path and every missing directory below bound. bound is
