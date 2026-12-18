@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,8 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableexport"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
+	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/web/static"
 	"github.com/CharitonMedia/togavsu/web/templates/admin"
@@ -150,17 +153,16 @@ func TestPortableStagingCleanupRemovesFailedAndExpiredUploads(t *testing.T) {
 
 func TestPortableReviewCancellationRetriesCleanup(t *testing.T) {
 	rh := newReviewHarness(t)
-	job, err := newOpaqueJob()
-	if err != nil {
-		t.Fatal(err)
+	staged := rh.upload(reviewOwnerA, syntheticArchive(t))
+	if staged.Code != http.StatusSeeOther {
+		t.Fatalf("stage: %d %s", staged.Code, staged.Header().Get("Location"))
 	}
-	archive := syntheticArchive(t)
-	scope := portableimport.Scope{Owner: reviewOwnerA, Job: job}
-	if _, err := rh.repo.Stage(context.Background(), scope, bytes.NewReader(archive), int64(len(archive))); err != nil {
-		t.Fatal(err)
+	job := strings.Trim(strings.TrimPrefix(strings.Split(staged.Header().Get("Location"), "?")[0], dashboard.PortableReviewPath), "/")
+	if !validReviewJob(job) {
+		t.Fatalf("job %q", job)
 	}
 	var pending string
-	err = filepath.WalkDir(filepath.Join(rh.dir, portableImportDir), func(path string, entry os.DirEntry, err error) error {
+	err := filepath.WalkDir(filepath.Join(rh.dir, portableImportDir), func(path string, entry os.DirEntry, err error) error {
 		if err == nil && entry.Name() == "published" && !entry.IsDir() {
 			pending = filepath.Join(filepath.Dir(path), "pending")
 		}
@@ -213,10 +215,10 @@ func TestPortableReviewScreen(t *testing.T) {
 
 	blank := rh.do(http.MethodGet, dashboard.PortableReviewPath, reviewOwnerA, string(domain.RoleAdmin), nil, "")
 	blankBody := blank.Body.String()
-	if blank.Code != http.StatusOK || !strings.Contains(blankBody, "Stage for review") || !strings.Contains(blankBody, "Evidence confirmation, approval, and firm-record writes are not on this screen") {
+	if blank.Code != http.StatusOK || !strings.Contains(blankBody, "Stage for review") || !strings.Contains(blankBody, "Approval and firm-record writes are not on this screen") {
 		t.Fatalf("upload screen: %d %s", blank.Code, blankBody)
 	}
-	if strings.Contains(blankBody, "Confirm evidence") || strings.Contains(blankBody, ">Approve<") {
+	if strings.Contains(blankBody, "Save independent evidence") || strings.Contains(blankBody, "Confirm source evidence") || strings.Contains(blankBody, ">Approve<") {
 		t.Fatal("upload screen offers a closed action")
 	}
 
@@ -251,10 +253,13 @@ func TestPortableReviewScreen(t *testing.T) {
 			t.Fatalf("page disclosed %q", secret)
 		}
 	}
-	if strings.Contains(body, "Approve") || strings.Contains(body, "Confirm evidence") {
-		t.Fatal("approval or evidence action is offered")
+	if strings.Contains(body, ">Approve<") || strings.Contains(body, "Confirm source evidence") || strings.Contains(body, "Record evidence review") {
+		t.Fatal("approval or confirmation is offered before evidence is reviewed")
 	}
-	preview, err := rh.repo.Resume(context.Background(), portableimport.Scope{Owner: reviewOwnerA, Job: job})
+	if !strings.Contains(body, "Save independent evidence") || !strings.Contains(body, "Archive labels, archive metadata, and checkboxes are not verification.") {
+		t.Fatal("staged upload is missing independent evidence intake")
+	}
+	preview, err := rh.repo.Resume(context.Background(), portableimport.Scope{Owner: rh.repo.InstallationID(), Job: job})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +292,7 @@ func TestPortableReviewScreen(t *testing.T) {
 	if denied.Code != http.StatusSeeOther || !strings.Contains(denied.Header().Get("Location"), url.QueryEscape(dashboard.PortableReviewUnavailable)) {
 		t.Fatalf("cross-owner cancel: %d %s", denied.Code, denied.Header().Get("Location"))
 	}
-	if _, err := rh.repo.Resume(context.Background(), portableimport.Scope{Owner: reviewOwnerA, Job: job}); err != nil {
+	if _, err := rh.repo.Resume(context.Background(), portableimport.Scope{Owner: rh.repo.InstallationID(), Job: job}); err != nil {
 		t.Fatal("cross-owner cancel changed the owner's review")
 	}
 
@@ -378,14 +383,36 @@ type nopAuditor struct{}
 func (nopAuditor) SettingChanged(context.Context, settings.Change) error { return nil }
 
 type reviewHarness struct {
-	t     *testing.T
-	dir   string
-	repo  *portableimport.Repository
-	audit *audit.Service
-	h     http.Handler
+	t      *testing.T
+	dir    string
+	repo   *portableimport.Repository
+	audit  *audit.Service
+	users  *reviewDirectory
+	source *portablesource.Service
+	h      http.Handler
+}
+
+type reviewDirectory struct {
+	mu    sync.Mutex
+	users map[domain.ID]domain.User
+}
+
+func (d *reviewDirectory) Get(_ context.Context, id domain.ID) (domain.User, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	user, ok := d.users[id]
+	if !ok {
+		return domain.User{}, repository.ErrNotFound
+	}
+	return user, nil
 }
 
 func newReviewHarness(t *testing.T) *reviewHarness {
+	t.Helper()
+	return newReviewHarnessStore(t, audit.NewMemory())
+}
+
+func newReviewHarnessStore(t *testing.T, store audit.Store) *reviewHarness {
 	t.Helper()
 	dir := t.TempDir()
 	repo, err := openPortableStaging(dir, bytes.Repeat([]byte{9}, sha256.Size))
@@ -400,16 +427,28 @@ func newReviewHarness(t *testing.T) *reviewHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	aud, err := audit.New(audit.NewMemory(), nil)
+	aud, err := audit.New(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rh := &reviewHarness{t: t, dir: dir, repo: repo, audit: aud}
+	roles, err := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := &reviewDirectory{users: map[domain.ID]domain.User{
+		reviewOwnerA: {Meta: domain.Meta{ID: reviewOwnerA}, Active: true, Roles: roles},
+		reviewOwnerB: {Meta: domain.Meta{ID: reviewOwnerB}, Active: true, Roles: roles},
+	}}
+	source, err := openPortableSource(repo, aud, users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rh := &reviewHarness{t: t, dir: dir, repo: repo, audit: aud, users: users, source: source}
 	handler, err := dashboard.NewHandler(svc, nil, rh.principal, func(*http.Request) string { return reviewCSRF }, static.FS, shell.FS, dashtpl.FS, admin.FS)
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler.Portable = &portableReviewAdmin{app: &App{portableStaging: repo, Audit: aud}}
+	handler.Portable = &portableReviewAdmin{app: &App{portableStaging: repo, Audit: aud, portableSource: source}}
 	rh.h = handler.Routes()
 	return rh
 }

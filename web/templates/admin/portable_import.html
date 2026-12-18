@@ -1,6 +1,6 @@
 {{define "portable_import.html"}}{{template "shell-top" .}}{{with .Page}}
 <p class="hint"><a href="/admin?tab=migration">Migration import</a></p>
-<p class="muted">Stage one portable archive and review its status. Evidence confirmation, approval, and firm-record writes are not on this screen.</p>
+<p class="muted">Stage one portable archive and review its status. For a staged upload you can save independent source evidence, record your review, and confirm it. Approval and firm-record writes are not on this screen.</p>
 
 {{if .Unavailable}}
 <section class="card" aria-labelledby="review-missing"><h2 id="review-missing">Review</h2>
@@ -34,6 +34,53 @@
 <form method="post" action="/admin/portable-import/{{.Job}}/reload" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Reload</button></form>
 <form method="post" action="/admin/portable-import/{{.Job}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Cancel review</button></form>
 </section>
+{{if .EvidenceState}}
+<section class="card" aria-labelledby="source-evidence"><h2 id="source-evidence">Source evidence</h2>
+{{if eq .EvidenceState "confirmed"}}
+<p role="status">Independent source evidence is confirmed for this upload. Authorization is not evaluated. Commit is not available.</p>
+{{if .EvidencePayload}}<pre>{{.EvidencePayload}}</pre>{{end}}
+{{else if eq .EvidenceState "reviewed"}}
+<p role="status">Evidence review is recorded. Confirmation is a separate action. A matching label is not confirmation.</p>
+{{if .EvidencePayload}}<pre>{{.EvidencePayload}}</pre>{{end}}
+<form method="post" action="/admin/portable-import/{{.Job}}/source/confirm"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Confirm source evidence</button></form>
+{{else if eq .EvidenceState "stored"}}
+<p role="status">Independent evidence is stored for this upload. Review that evidence before confirmation.</p>
+{{if .EvidencePayload}}<pre>{{.EvidencePayload}}</pre>{{end}}
+<form method="post" action="/admin/portable-import/{{.Job}}/source/review"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Record evidence review</button></form>
+{{else if eq .EvidenceState "stale"}}
+<p role="status">The stored evidence revision is no longer current. This upload is not confirmed.</p>
+<form method="post" action="/admin/portable-import/{{.Job}}/source" class="form-grid">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="evidence-revision-next">Newer evidence revision</label>
+<input id="evidence-revision-next" name="evidence_revision" required maxlength="256">
+<label for="evidence-payload-next">Independent evidence</label>
+<textarea id="evidence-payload-next" name="evidence_payload" required maxlength="1048576"></textarea>
+<div><button type="submit">Save newer evidence revision</button></div>
+</form>
+{{else}}
+<p>Save independent evidence for this upload. You supply the original source identity and the evidence. Archive labels, archive metadata, and checkboxes are not verification.</p>
+<form method="post" action="/admin/portable-import/{{.Job}}/source" class="form-grid">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="profile-id">Profile id</label>
+<input id="profile-id" name="profile_id" required maxlength="256">
+<label for="source-namespace">Namespace</label>
+<input id="source-namespace" name="namespace" required maxlength="256">
+<label for="source-system">Source system</label>
+<input id="source-system" name="source_system" required maxlength="256">
+<label for="dataset-id">Dataset id</label>
+<input id="dataset-id" name="dataset_id" required maxlength="256">
+<label for="evidence-reference">Evidence reference</label>
+<input id="evidence-reference" name="evidence_reference" required maxlength="256">
+<label for="evidence-revision">Evidence revision</label>
+<input id="evidence-revision" name="evidence_revision" required maxlength="256">
+<label for="evidence-payload">Independent evidence</label>
+<textarea id="evidence-payload" name="evidence_payload" required maxlength="1048576"></textarea>
+<div><button type="submit" class="primary">Save independent evidence</button></div>
+</form>
+{{end}}
+<p>This screen does not approve a commit or write firm records.</p>
+</section>
+{{end}}
 {{end}}
 
 <section class="card" aria-labelledby="stage-archive"><h2 id="stage-archive">Stage an archive</h2>

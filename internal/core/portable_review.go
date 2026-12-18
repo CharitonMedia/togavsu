@@ -13,7 +13,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -28,8 +27,8 @@ import (
 const portableArchiveMax = 32 << 20
 
 // portableReviewAdmin serves the administrator review screen from the encrypted
-// staging repository. Evidence confirmation, approval, and domain writes stay
-// closed. #275 owns evidence confirmation.
+// staging repository. Source evidence review and confirmation use the
+// association service. Approval and domain writes stay closed.
 type portableReviewAdmin struct {
 	app *App
 }
@@ -42,7 +41,7 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 	if job == "" {
 		return page, nil
 	}
-	scope, ok := a.scope(p, job)
+	scope, ok := a.ownedScope(r.Context(), p, job)
 	if !ok {
 		page.Unavailable = true
 		return page, nil
@@ -66,7 +65,8 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 		page.Unavailable = true
 		return page, nil
 	}
-	return publicReview(job, preview), nil
+	page = publicReview(job, preview)
+	return a.decorateSource(r.Context(), p, scope, page), nil
 }
 
 func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string, error) {
@@ -85,7 +85,10 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	if err != nil {
 		return "", reviewRejected()
 	}
-	scope := portableimport.Scope{Owner: reviewOwner(p), Job: job}
+	scope, ok := a.installScope(job)
+	if !ok {
+		return "", reviewRejected()
+	}
 	if err := a.recordTransition(r.Context(), p, job, "stage_requested"); err != nil {
 		return "", err
 	}
@@ -125,7 +128,7 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 }
 
 func (a *portableReviewAdmin) Reload(r *http.Request, p domain.Principal, job string) error {
-	scope, ok := a.scope(p, job)
+	scope, ok := a.ownedScope(r.Context(), p, job)
 	if !ok {
 		return reviewUnavailable()
 	}
@@ -144,7 +147,7 @@ func (a *portableReviewAdmin) Reload(r *http.Request, p domain.Principal, job st
 }
 
 func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job string) error {
-	scope, ok := a.scope(p, job)
+	scope, ok := a.ownedScope(r.Context(), p, job)
 	if !ok {
 		return reviewUnavailable()
 	}
@@ -187,17 +190,64 @@ func (a *portableReviewAdmin) repo() *portableimport.Repository {
 	return a.app.PortableStaging()
 }
 
-// scope authorizes the administrator and builds the owner from that principal
-// before any staging lookup. An invalid job never reaches the repository.
-func (a *portableReviewAdmin) scope(p domain.Principal, job string) (portableimport.Scope, bool) {
-	if reviewAdmin(p) != nil || !validReviewJob(job) {
+// ownedScope authorizes the administrator, then the installation and the
+// staging actor, before any staging lookup. An invalid job, a missing upload,
+// and another administrator's upload all fail the same way.
+func (a *portableReviewAdmin) ownedScope(ctx context.Context, p domain.Principal, job string) (portableimport.Scope, bool) {
+	if reviewAdmin(p) != nil {
 		return portableimport.Scope{}, false
 	}
-	owner := reviewOwner(p)
-	if owner == "" || strings.Contains(owner, "\x00") {
+	scope, ok := a.installScope(job)
+	if !ok || a.app == nil || a.app.Audit == nil {
 		return portableimport.Scope{}, false
 	}
-	return portableimport.Scope{Owner: owner, Job: job}, true
+	actor, ok := a.stagedActor(ctx, job)
+	if !ok || actor != p.UserID {
+		return portableimport.Scope{}, false
+	}
+	return scope, true
+}
+
+// installScope is the destination installation and the opaque job. The
+// association service addresses the staged archive by that installation.
+func (a *portableReviewAdmin) installScope(job string) (portableimport.Scope, bool) {
+	repo := a.repo()
+	if repo == nil || !validReviewJob(job) {
+		return portableimport.Scope{}, false
+	}
+	install := repo.InstallationID()
+	if !validInstallID(install) {
+		return portableimport.Scope{}, false
+	}
+	return portableimport.Scope{Owner: install, Job: job}, true
+}
+
+func (a *portableReviewAdmin) stagedActor(ctx context.Context, job string) (domain.ID, bool) {
+	rows, err := a.app.Audit.Rows(ctx, audit.RowQuery{
+		Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "state",
+	})
+	if err != nil {
+		return "", false
+	}
+	var actor domain.ID
+	found := false
+	for _, row := range rows {
+		if row.NewValue != "staged" {
+			continue
+		}
+		if row.ActorID.IsZero() {
+			return "", false
+		}
+		if !found {
+			actor = row.ActorID
+			found = true
+			continue
+		}
+		if row.ActorID != actor {
+			return "", false
+		}
+	}
+	return actor, found
 }
 
 func reviewAdmin(p domain.Principal) error {
@@ -210,8 +260,9 @@ func reviewAdmin(p domain.Principal) error {
 	return nil
 }
 
-func reviewOwner(p domain.Principal) string {
-	return string(p.UserID)
+func validInstallID(id string) bool {
+	decoded, err := hex.DecodeString(id)
+	return err == nil && len(decoded) == sha256.Size>>1 && hex.EncodeToString(decoded) == id
 }
 
 func validReviewJob(id string) bool {

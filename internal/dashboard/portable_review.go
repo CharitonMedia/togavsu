@@ -29,8 +29,48 @@ const PortableReviewRejected = "The archive could not be staged."
 // PortableReviewTooLarge is the bounded-upload failure.
 const PortableReviewTooLarge = "The archive is larger than this review can accept."
 
+// PortableSourceIntakeBytes caps the evidence form: one evidence payload at the
+// encrypted-store ceiling, with room for percent-encoding and the other fields.
+const PortableSourceIntakeBytes = 3<<20 + 64<<10
+
+// PortableSourceUnavailable is the lookup failure for evidence, profile, and review.
+// A missing record and another administrator's job use the same text.
+const PortableSourceUnavailable = "This source evidence is unavailable."
+
+// PortableSourceRejected is a bounded intake failure that carries no submitted text.
+const PortableSourceRejected = "The source evidence could not be saved."
+
+// PortableSourceTooLarge is the evidence-payload ceiling.
+const PortableSourceTooLarge = "The source evidence is larger than this review can accept."
+
+// PortableSourceMismatch means the stored evidence, profile, and archive do not agree.
+const PortableSourceMismatch = "The source evidence does not match this upload."
+
+// PortableSourceStale means the stored revision is no longer the current one.
+const PortableSourceStale = "The stored evidence revision is no longer current."
+
+// PortableSourceConflict means a stored profile, revision, or association differs.
+const PortableSourceConflict = "This source evidence conflicts with the stored association."
+
+// PortableSourceAudit means publication or its audit row did not finish.
+const PortableSourceAudit = "The source evidence record could not be completed."
+
+const (
+	// PortableEvidenceMissing means this upload has no independent intake yet.
+	PortableEvidenceMissing = "missing"
+	// PortableEvidenceStored means intake is stored and has not been reviewed.
+	PortableEvidenceStored = "stored"
+	// PortableEvidenceReviewed means an administrator recorded a review of that intake.
+	PortableEvidenceReviewed = "reviewed"
+	// PortableEvidenceConfirmed means the reviewed intake is associated with this upload.
+	PortableEvidenceConfirmed = "confirmed"
+	// PortableEvidenceStale means the intake revision is no longer current.
+	PortableEvidenceStale = "stale"
+)
+
 // PortableReviewPage carries archive-level status. Record findings, counts,
-// and source identifiers stay in encrypted staging.
+// and source identifiers stay in encrypted staging. EvidencePayload is the
+// independent evidence text for the administrator who owns the upload.
 type PortableReviewPage struct {
 	Job                string
 	Unavailable        bool
@@ -46,6 +86,8 @@ type PortableReviewPage struct {
 	ProtectedWithheld  bool
 	ModuleDataExcluded bool
 	UnsupportedTypes   bool
+	EvidenceState      string
+	EvidencePayload    string
 }
 
 // PortableReviewAdmin is the core staging service behind the review screen.
@@ -60,6 +102,12 @@ type PortableReviewAdmin interface {
 	Reload(r *http.Request, p domain.Principal, job string) error
 	// Cancel authorizes the owner and job, then cancels a published review.
 	Cancel(r *http.Request, p domain.Principal, job string) error
+	// SaveSourceEvidence stores independent evidence and its profile for this upload.
+	SaveSourceEvidence(r *http.Request, p domain.Principal, job string) error
+	// ReviewSourceEvidence records an explicit review of that stored evidence.
+	ReviewSourceEvidence(r *http.Request, p domain.Principal, job string) error
+	// ConfirmSourceEvidence associates the reviewed evidence with this upload.
+	ConfirmSourceEvidence(r *http.Request, p domain.Principal, job string) error
 }
 
 func (h *Handler) portableReviewRoutes(m *http.ServeMux) {
@@ -91,6 +139,24 @@ func (h *Handler) portableReviewRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST "+PortableReviewPath+"/{job}/cancel", h.form(func(r *http.Request, p domain.Principal) (string, string, error) {
 		return h.portableReviewAct(r, p, "Review cancelled.", true)
 	}))
+	m.HandleFunc("POST "+PortableReviewPath+"/{job}/source", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, PortableSourceIntakeBytes)
+		h.form(func(r *http.Request, p domain.Principal) (string, string, error) {
+			return h.portableSourceAct(r, p, "Independent evidence saved.", func(r *http.Request, p domain.Principal, job string) error {
+				return h.Portable.SaveSourceEvidence(r, p, job)
+			})
+		})(w, r)
+	})
+	m.HandleFunc("POST "+PortableReviewPath+"/{job}/source/review", h.form(func(r *http.Request, p domain.Principal) (string, string, error) {
+		return h.portableSourceAct(r, p, "Evidence review recorded.", func(r *http.Request, p domain.Principal, job string) error {
+			return h.Portable.ReviewSourceEvidence(r, p, job)
+		})
+	}))
+	m.HandleFunc("POST "+PortableReviewPath+"/{job}/source/confirm", h.form(func(r *http.Request, p domain.Principal) (string, string, error) {
+		return h.portableSourceAct(r, p, "Source evidence confirmed.", func(r *http.Request, p domain.Principal, job string) error {
+			return h.Portable.ConfirmSourceEvidence(r, p, job)
+		})
+	}))
 }
 
 func (h *Handler) portableReviewPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
@@ -109,6 +175,21 @@ func (h *Handler) portableReviewPage(w http.ResponseWriter, r *http.Request, p d
 		return "", "", nil, err
 	}
 	return "portable_import.html", "Portable archive review", view, nil
+}
+
+func (h *Handler) portableSourceAct(r *http.Request, p domain.Principal, notice string, act func(*http.Request, domain.Principal, string) error) (string, string, error) {
+	job := r.PathValue("job")
+	back := portableJobPath(job)
+	if err := admin(p); err != nil {
+		return back, "", err
+	}
+	if h.Portable == nil {
+		return back, "", portableReviewError(domain.CodeNotFound, PortableReviewUnavailable)
+	}
+	if err := act(r, p, job); err != nil {
+		return back, "", err
+	}
+	return back, notice, nil
 }
 
 func (h *Handler) portableReviewAct(r *http.Request, p domain.Principal, notice string, cancel bool) (string, string, error) {

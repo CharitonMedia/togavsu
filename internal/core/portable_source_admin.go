@@ -1,0 +1,461 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
+)
+
+const (
+	sourceIntakeField = "source_intake"
+	sourceReviewField = "source_reviewed"
+	sourcePayloadMax  = 1 << 20
+)
+
+type sourceIntake struct {
+	profile   string
+	reference string
+	revision  string
+}
+
+// SaveSourceEvidence stores one independent profile and evidence revision for
+// the authenticated installation and this upload. Client flags, digests, and
+// archive metadata are not read.
+func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Principal, job string) error {
+	scope, install, err := a.readySource(r, p, job)
+	if err != nil {
+		return err
+	}
+	if err := r.ParseForm(); err != nil {
+		return sourceReadError(err)
+	}
+	marker, hasMarker, err := a.readIntake(r.Context(), job)
+	if err != nil {
+		return sourceAuditError()
+	}
+	if !hasMarker {
+		in, fields, err := readInitialIntake(r)
+		if err != nil {
+			return err
+		}
+		if err := a.registerIntake(r.Context(), p, install, fields); err != nil {
+			return err
+		}
+		return a.writeMarker(r.Context(), p, job, sourceIntakeField, in.profile+"\n"+in.reference+"\n"+in.revision)
+	}
+	if sourceFormHasIdentity(r) {
+		_, fields, err := readInitialIntake(r)
+		if err != nil {
+			return err
+		}
+		if fields.profile != marker.profile || fields.reference != marker.reference || fields.revision != marker.revision {
+			return sourceConflict()
+		}
+		return a.sameIntake(r.Context(), install, marker, fields)
+	}
+	return a.saveNewerRevision(r, p, scope, install, marker)
+}
+
+// ReviewSourceEvidence records the explicit human review of the stored evidence.
+// The archive digest and payload digest come from the encrypted store.
+func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Principal, job string) error {
+	scope, install, err := a.readySource(r, p, job)
+	if err != nil {
+		return err
+	}
+	marker, evidence, profile, digest, err := a.currentEvidence(r.Context(), scope, install, job)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(evidence.Payload)
+	review := portablesource.EvidenceReview{
+		FirmID: install, ProfileID: profile.ID, JobID: job, ArchiveSHA256: digest,
+		Reference: evidence.Reference, Revision: evidence.Revision,
+		Namespace: evidence.Namespace, SourceSystem: evidence.SourceSystem, DatasetID: evidence.DatasetID,
+		PayloadSHA256: hex.EncodeToString(sum[:]),
+	}
+	if err := a.source().RecordEvidenceReview(r.Context(), p, review); err != nil {
+		return sourceFailure(err)
+	}
+	if marker.revision != evidence.Revision {
+		return sourceAuditError()
+	}
+	return a.writeMarker(r.Context(), p, job, sourceReviewField, evidence.Revision)
+}
+
+// ConfirmSourceEvidence binds the reviewed evidence to this exact upload.
+// A successful return is checked again before the notice is shown.
+func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Principal, job string) error {
+	_, install, err := a.readySource(r, p, job)
+	if err != nil {
+		return err
+	}
+	marker, hasMarker, err := a.readIntake(r.Context(), job)
+	if err != nil {
+		return sourceAuditError()
+	}
+	if !hasMarker {
+		return sourceUnavailable()
+	}
+	binding, err := a.source().Confirm(r.Context(), p, portablesource.Confirmation{
+		FirmID: install, ProfileID: marker.profile, JobID: job,
+		EvidenceReference: marker.reference, EvidenceRevision: marker.revision,
+	})
+	if err != nil {
+		return sourceFailure(err)
+	}
+	if !confirmedBinding(binding, install, job, marker) {
+		return sourceAuditError()
+	}
+	return nil
+}
+
+func (a *portableReviewAdmin) readySource(r *http.Request, p domain.Principal, job string) (portableimport.Scope, string, error) {
+	if err := reviewAdmin(p); err != nil {
+		return portableimport.Scope{}, "", err
+	}
+	if a.source() == nil {
+		return portableimport.Scope{}, "", reviewUnavailable()
+	}
+	scope, ok := a.ownedScope(r.Context(), p, job)
+	if !ok {
+		return portableimport.Scope{}, "", reviewUnavailable()
+	}
+	return scope, scope.Owner, nil
+}
+
+func (a *portableReviewAdmin) source() *portablesource.Service {
+	if a == nil || a.app == nil {
+		return nil
+	}
+	return a.app.PortableSource()
+}
+
+func (a *portableReviewAdmin) decorateSource(ctx context.Context, p domain.Principal, scope portableimport.Scope, page dashboard.PortableReviewPage) dashboard.PortableReviewPage {
+	if a.source() == nil {
+		return page
+	}
+	marker, hasMarker, err := a.readIntake(ctx, page.Job)
+	if err != nil || !hasMarker {
+		if err != nil {
+			return page
+		}
+		page.EvidenceState = dashboard.PortableEvidenceMissing
+		return page
+	}
+	stale, staleErr := a.evidenceStale(ctx, scope.Owner, marker)
+	if staleErr != nil {
+		return page
+	}
+	if stale {
+		page.EvidenceState = dashboard.PortableEvidenceStale
+		return page
+	}
+	page.EvidenceState = dashboard.PortableEvidenceStored
+	if reviewed, ok := a.reviewRecorded(ctx, page.Job, marker.revision); ok && reviewed {
+		page.EvidenceState = dashboard.PortableEvidenceReviewed
+	}
+	binding, err := a.source().Recall(ctx, p, scope.Owner, page.Job)
+	if err != nil || !confirmedBinding(binding, scope.Owner, page.Job, marker) {
+		if err == nil && (binding.CommitAllowed || binding.DomainWrites != 0 || binding.Authorization != "not_evaluated") {
+			page.Unavailable = true
+			page.Staged = false
+			page.EvidenceState = ""
+			page.EvidencePayload = ""
+			return page
+		}
+		page.EvidencePayload = a.evidenceText(ctx, scope.Owner, marker)
+		return page
+	}
+	page.EvidenceState = dashboard.PortableEvidenceConfirmed
+	page.SourceBinding = "associated"
+	page.Authorization = "not_evaluated"
+	page.CommitAllowed = false
+	page.DomainWrites = 0
+	page.EvidencePayload = a.evidenceText(ctx, scope.Owner, marker)
+	return page
+}
+
+func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Principal, scope portableimport.Scope, install string, marker sourceIntake) error {
+	revision := r.PostFormValue("evidence_revision")
+	payload := []byte(r.PostFormValue("evidence_payload"))
+	if !sourceLabel(revision) || revision == marker.revision || len(payload) == 0 {
+		return sourceRejected()
+	}
+	if len(payload) > sourcePayloadMax {
+		return sourceTooLarge()
+	}
+	stale, err := a.evidenceStale(r.Context(), install, marker)
+	if err != nil {
+		return sourceAuditError()
+	}
+	if !stale {
+		return sourceConflict()
+	}
+	profile, ok, err := a.repo().Profile(r.Context(), install, marker.profile)
+	if err != nil || !ok {
+		return sourceUnavailable()
+	}
+	evidence := portableimport.Evidence{
+		FirmID: install, Reference: marker.reference, Revision: revision,
+		Namespace: profile.Namespace, SourceSystem: profile.SourceSystem, DatasetID: profile.DatasetID,
+		Payload: payload,
+	}
+	if err := a.source().RegisterEvidence(r.Context(), p, evidence); err != nil {
+		return sourceFailure(err)
+	}
+	if scope.Job != r.PathValue("job") {
+		return sourceAuditError()
+	}
+	return a.writeMarker(r.Context(), p, scope.Job, sourceIntakeField, marker.profile+"\n"+marker.reference+"\n"+revision)
+}
+
+func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Principal, install string, in intakeFields) error {
+	profile := portableimport.Profile{
+		FirmID: install, ID: in.profile, Namespace: in.namespace,
+		SourceSystem: in.system, DatasetID: in.dataset,
+	}
+	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
+		return sourceFailure(err)
+	}
+	evidence := portableimport.Evidence{
+		FirmID: install, Reference: in.reference, Revision: in.revision,
+		Namespace: in.namespace, SourceSystem: in.system, DatasetID: in.dataset,
+		Payload: in.payload,
+	}
+	if err := a.source().RegisterEvidence(ctx, p, evidence); err != nil {
+		return sourceFailure(err)
+	}
+	return nil
+}
+
+func (a *portableReviewAdmin) sameIntake(ctx context.Context, install string, marker sourceIntake, in intakeFields) error {
+	if in.namespace == "" || in.system == "" || in.dataset == "" {
+		return sourceConflict()
+	}
+	evidence, ok, err := a.repo().Evidence(ctx, install, marker.reference, marker.revision)
+	if err != nil || !ok {
+		return sourceUnavailable()
+	}
+	if evidence.Namespace != in.namespace || evidence.SourceSystem != in.system || evidence.DatasetID != in.dataset || !bytes.Equal(evidence.Payload, in.payload) {
+		return sourceConflict()
+	}
+	profile, ok, err := a.repo().Profile(ctx, install, marker.profile)
+	if err != nil || !ok {
+		return sourceUnavailable()
+	}
+	if profile.Namespace != in.namespace || profile.SourceSystem != in.system || profile.DatasetID != in.dataset {
+		return sourceConflict()
+	}
+	return nil
+}
+
+func (a *portableReviewAdmin) currentEvidence(ctx context.Context, scope portableimport.Scope, install, job string) (sourceIntake, portableimport.Evidence, portableimport.Profile, string, error) {
+	marker, hasMarker, err := a.readIntake(ctx, job)
+	if err != nil {
+		return sourceIntake{}, portableimport.Evidence{}, portableimport.Profile{}, "", sourceAuditError()
+	}
+	if !hasMarker {
+		return sourceIntake{}, portableimport.Evidence{}, portableimport.Profile{}, "", sourceUnavailable()
+	}
+	stale, err := a.evidenceStale(ctx, install, marker)
+	if err != nil {
+		return sourceIntake{}, portableimport.Evidence{}, portableimport.Profile{}, "", sourceAuditError()
+	}
+	if stale {
+		return sourceIntake{}, portableimport.Evidence{}, portableimport.Profile{}, "", sourceStale()
+	}
+	evidence, ok, err := a.repo().Evidence(ctx, install, marker.reference, marker.revision)
+	if err != nil || !ok || len(evidence.Payload) == 0 {
+		return sourceIntake{}, portableimport.Evidence{}, portableimport.Profile{}, "", sourceUnavailable()
+	}
+	profile, ok, err := a.repo().Profile(ctx, install, marker.profile)
+	if err != nil || !ok {
+		return sourceIntake{}, portableimport.Evidence{}, portableimport.Profile{}, "", sourceUnavailable()
+	}
+	digest, err := a.repo().PublishedDigest(ctx, scope)
+	if err != nil || digest == "" {
+		return sourceIntake{}, portableimport.Evidence{}, portableimport.Profile{}, "", sourceUnavailable()
+	}
+	return marker, evidence, profile, digest, nil
+}
+
+func (a *portableReviewAdmin) evidenceStale(ctx context.Context, install string, marker sourceIntake) (bool, error) {
+	current, ok, err := a.repo().CurrentEvidenceRevision(ctx, install, marker.reference)
+	if err != nil {
+		return false, err
+	}
+	return !ok || current != marker.revision, nil
+}
+
+func (a *portableReviewAdmin) evidenceText(ctx context.Context, install string, marker sourceIntake) string {
+	evidence, ok, err := a.repo().Evidence(ctx, install, marker.reference, marker.revision)
+	if err != nil || !ok || len(evidence.Payload) == 0 || len(evidence.Payload) > sourcePayloadMax {
+		return ""
+	}
+	if !utf8.Valid(evidence.Payload) || bytes.Contains(evidence.Payload, []byte{0}) {
+		return ""
+	}
+	return string(evidence.Payload)
+}
+
+func (a *portableReviewAdmin) readIntake(ctx context.Context, job string) (sourceIntake, bool, error) {
+	raw, ok, err := a.latestMarker(ctx, job, sourceIntakeField)
+	if err != nil || !ok {
+		return sourceIntake{}, false, err
+	}
+	parts := strings.Split(raw, "\n")
+	if len(parts) != 3 || !sourceLabel(parts[0]) || !sourceLabel(parts[1]) || !sourceLabel(parts[2]) {
+		return sourceIntake{}, false, nil
+	}
+	return sourceIntake{profile: parts[0], reference: parts[1], revision: parts[2]}, true, nil
+}
+
+func (a *portableReviewAdmin) reviewRecorded(ctx context.Context, job, revision string) (bool, bool) {
+	raw, ok, err := a.latestMarker(ctx, job, sourceReviewField)
+	if err != nil {
+		return false, false
+	}
+	return ok && raw == revision, true
+}
+
+func (a *portableReviewAdmin) latestMarker(ctx context.Context, job, field string) (string, bool, error) {
+	if a.app == nil || a.app.Audit == nil {
+		return "", false, errors.New("audit unavailable")
+	}
+	rows, err := a.app.Audit.Rows(ctx, audit.RowQuery{
+		Entity: "portable_import_stage", EntityID: domain.ID(job), Field: field,
+	})
+	if err != nil {
+		return "", false, err
+	}
+	if len(rows) == 0 || rows[len(rows)-1].NewValue == "" {
+		return "", false, nil
+	}
+	return rows[len(rows)-1].NewValue, true, nil
+}
+
+func (a *portableReviewAdmin) writeMarker(ctx context.Context, p domain.Principal, job, field, value string) error {
+	if a.app == nil || a.app.Audit == nil {
+		return sourceAuditError()
+	}
+	_, err := a.app.Audit.Record(ctx, p, audit.Change{
+		Entity: "portable_import_stage", EntityID: domain.ID(job), Field: field, New: value,
+		Reason: "administrator source intake",
+	})
+	if err != nil {
+		return sourceAuditError()
+	}
+	return nil
+}
+
+type intakeFields struct {
+	profile, namespace, system, dataset, reference, revision string
+	payload                                                  []byte
+}
+
+func readInitialIntake(r *http.Request) (sourceIntake, intakeFields, error) {
+	fields := intakeFields{
+		profile:   r.PostFormValue("profile_id"),
+		namespace: r.PostFormValue("namespace"),
+		system:    r.PostFormValue("source_system"),
+		dataset:   r.PostFormValue("dataset_id"),
+		reference: r.PostFormValue("evidence_reference"),
+		revision:  r.PostFormValue("evidence_revision"),
+		payload:   []byte(r.PostFormValue("evidence_payload")),
+	}
+	marker := sourceIntake{profile: fields.profile, reference: fields.reference, revision: fields.revision}
+	if !sourceLabel(fields.profile) || !sourceLabel(fields.namespace) || !sourceLabel(fields.system) || !sourceLabel(fields.dataset) || !sourceLabel(fields.reference) || !sourceLabel(fields.revision) {
+		return sourceIntake{}, intakeFields{}, sourceRejected()
+	}
+	if len(fields.payload) == 0 {
+		return sourceIntake{}, intakeFields{}, sourceRejected()
+	}
+	if len(fields.payload) > sourcePayloadMax {
+		return sourceIntake{}, intakeFields{}, sourceTooLarge()
+	}
+	return marker, fields, nil
+}
+
+func sourceFormHasIdentity(r *http.Request) bool {
+	for _, name := range []string{"profile_id", "namespace", "source_system", "dataset_id", "evidence_reference"} {
+		if r.PostFormValue(name) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func sourceLabel(value string) bool {
+	if value == "" || len(value) > 1<<8 || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\x00\r\n") {
+		return false
+	}
+	return true
+}
+
+func confirmedBinding(binding portablesource.Binding, install, job string, marker sourceIntake) bool {
+	return binding.FirmID == install && binding.JobID == job && binding.ProfileID == marker.profile &&
+		binding.EvidenceReference == marker.reference && binding.EvidenceRevision == marker.revision &&
+		binding.SourceBinding == "associated" && binding.Authorization == "not_evaluated" &&
+		!binding.CommitAllowed && binding.DomainWrites == 0
+}
+
+func sourceReadError(err error) error {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return sourceTooLarge()
+	}
+	return sourceRejected()
+}
+
+func sourceFailure(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, portablesource.ErrMismatch):
+		return &domain.APIError{Code: domain.CodeValidation, Message: dashboard.PortableSourceMismatch}
+	case errors.Is(err, portablesource.ErrSuperseded):
+		return sourceStale()
+	case errors.Is(err, portablesource.ErrConflict):
+		return sourceConflict()
+	case errors.Is(err, portablesource.ErrUnavailable):
+		return sourceUnavailable()
+	default:
+		return sourceAuditError()
+	}
+}
+
+func sourceUnavailable() error {
+	return &domain.APIError{Code: domain.CodeNotFound, Message: dashboard.PortableSourceUnavailable}
+}
+
+func sourceRejected() error {
+	return &domain.APIError{Code: domain.CodeValidation, Message: dashboard.PortableSourceRejected}
+}
+
+func sourceTooLarge() error {
+	return &domain.APIError{Code: "payload_too_large", Message: dashboard.PortableSourceTooLarge}
+}
+
+func sourceStale() error {
+	return &domain.APIError{Code: domain.CodeConflict, Message: dashboard.PortableSourceStale}
+}
+
+func sourceConflict() error {
+	return &domain.APIError{Code: domain.CodeConflict, Message: dashboard.PortableSourceConflict}
+}
+
+func sourceAuditError() error {
+	return &domain.APIError{Code: domain.CodeConflict, Message: dashboard.PortableSourceAudit}
+}
