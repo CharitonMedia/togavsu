@@ -63,8 +63,10 @@ type versionRec struct {
 	id         string
 	fileID     string
 	number     uint64
+	media      string
 	size       uint64
 	sha        string
+	savedAt    string
 	quarantine bool
 	member     string
 	hasMember  bool
@@ -87,9 +89,24 @@ type renditionKey struct {
 	number    uint64
 }
 
+type relation struct {
+	id       string
+	withheld string
+}
+
 type fileRec struct {
 	id      string
 	current string
+	matter  relation
+	contact relation
+	folder  relation
+}
+
+type linkRec struct {
+	id   string
+	from string
+	to   string
+	kind string
 }
 
 type planned struct {
@@ -108,25 +125,35 @@ type planned struct {
 // one revision. Declared members above the read ceiling are rejected from the
 // directory before their bodies are opened.
 func Validate(ctx context.Context, input io.ReaderAt, size int64) (Result, error) {
-	if err := ctx.Err(); err != nil {
+	check, err := evaluate(ctx, input, size)
+	if err != nil {
 		return Result{}, err
+	}
+	return check.outcome()
+}
+
+// evaluate is the shared read for Validate and Prepare. Both use one immutable
+// input for the schema check and the document read.
+func evaluate(ctx context.Context, input io.ReaderAt, size int64) (*checker, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	archive, err := openArchive(input, size)
 	if err != nil {
-		return Result{}, sanitize(err)
+		return nil, sanitize(err)
 	}
 	if err := archive.rejectOversized(); err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	header, err := portabledata.VerifyCoreSchemas(ctx, input, size)
 	if err != nil {
-		return Result{}, sanitize(err)
+		return nil, sanitize(err)
 	}
 	if err := ctx.Err(); err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	if err := archive.loadChecksums(ctx); err != nil {
-		return Result{}, sanitize(err)
+		return nil, sanitize(err)
 	}
 	return validatePinned(ctx, archive, header.Completeness)
 }
@@ -142,39 +169,46 @@ func FormatResult(result Result) string {
 	return text.String()
 }
 
-func validatePinned(ctx context.Context, archive *archiveFiles, completeness string) (Result, error) {
-	check := &checker{ctx: ctx, archive: archive, completeness: completeness}
+func validatePinned(ctx context.Context, archive *archiveFiles, completeness string) (*checker, error) {
+	check := &checker{
+		ctx: ctx, archive: archive, completeness: completeness,
+		verified: map[string]struct{}{}, withheldVersions: map[string]string{},
+	}
 	fields, err := check.manifest()
 	if err != nil {
-		return Result{}, sanitize(err)
+		return nil, sanitize(err)
 	}
 	rawExclusions, err := exclusionValues(fields["exclusions"])
 	if err != nil {
-		return Result{}, sanitize(err)
+		return nil, sanitize(err)
 	}
 	files, err := check.files()
 	if err != nil {
-		return Result{}, sanitize(err)
+		return nil, sanitize(err)
 	}
 	versions, err := check.versions()
 	if err != nil {
-		return Result{}, sanitize(err)
+		return nil, sanitize(err)
 	}
 	renditions, err := check.renditions(versions)
 	if err != nil {
-		return Result{}, sanitize(err)
+		return nil, sanitize(err)
 	}
 	if err := check.links(); err != nil {
-		return Result{}, sanitize(err)
+		return nil, sanitize(err)
 	}
 	check.relate(files, versions)
 	scope, withheldVersions, withheldRenditions := check.bindExclusions(rawExclusions, versions, renditions)
 	plans, known := check.plan(versions, renditions, scope, withheldVersions, withheldRenditions)
 	check.unknownDocuments(known)
 	if err := check.consume(plans); err != nil {
-		return Result{}, sanitize(err)
+		return nil, sanitize(err)
 	}
-	result := check.result()
+	return check, nil
+}
+
+func (c *checker) outcome() (Result, error) {
+	result := c.result()
 	if len(result.Findings) != 0 {
 		return result, result.failure()
 	}
@@ -182,15 +216,22 @@ func validatePinned(ctx context.Context, archive *archiveFiles, completeness str
 }
 
 type checker struct {
-	ctx            context.Context
-	archive        *archiveFiles
-	completeness   string
-	versionCount   int
-	renditionCount int
-	findings       []Finding
-	exclusions     []Exclusion
-	idCache        map[string]map[string]struct{}
-	err            error
+	ctx              context.Context
+	archive          *archiveFiles
+	completeness     string
+	versionCount     int
+	renditionCount   int
+	findings         []Finding
+	exclusions       []Exclusion
+	idCache          map[string]map[string]struct{}
+	err              error
+	fileRows         map[string]fileRec
+	versionRows      map[string]versionRec
+	linkRows         []linkRec
+	verified         map[string]struct{}
+	withheldVersions map[string]string
+	documentScope    bool
+	scopeReason      string
 }
 
 func (c *checker) add(code, entity, id string) {
@@ -216,18 +257,22 @@ func (c *checker) files() (map[string]fileRec, error) {
 		if !ok {
 			return nil
 		}
-		if _, ok := c.optionalRef(fields["matter"], "matters", entityFiles, id); !ok {
+		matter, ok := c.lookupRef(fields["matter"], "matters", entityFiles, id, false)
+		if !ok {
 			return nil
 		}
-		if _, ok := c.optionalRef(fields["contact"], "contacts", entityFiles, id); !ok {
+		contact, ok := c.lookupRef(fields["contact"], "contacts", entityFiles, id, false)
+		if !ok {
 			return nil
 		}
-		if _, ok := c.optionalRef(fields["folder"], "folders", entityFiles, id); !ok {
+		folder, ok := c.lookupRef(fields["folder"], "folders", entityFiles, id, false)
+		if !ok {
 			return nil
 		}
-		records[id] = fileRec{id: id, current: current}
+		records[id] = fileRec{id: id, current: current, matter: matter, contact: contact, folder: folder}
 		return nil
 	})
+	c.fileRows = records
 	c.remember(entityFiles, keysOf(records))
 	return records, err
 }
@@ -255,6 +300,7 @@ func (c *checker) versions() (map[string]versionRec, error) {
 		records[record.id] = record
 		return nil
 	})
+	c.versionRows = records
 	c.remember(entityVersions, versionIDs(records))
 	return records, err
 }
@@ -300,7 +346,7 @@ func (c *checker) version(fields map[string]json.RawMessage, numbers map[string]
 		c.add(codeContradictory, entityVersions, id)
 	}
 	return versionRec{
-		id: id, fileID: fileID, number: number, size: size, sha: sum,
+		id: id, fileID: fileID, number: number, media: media, size: size, sha: sum, savedAt: stamp,
 		quarantine: quarantine, member: member, hasMember: hasMember, usable: usable,
 	}
 }
@@ -391,6 +437,7 @@ func (c *checker) links() error {
 		if !fromOK || !toOK || from == "" || to == "" {
 			return nil
 		}
+		c.linkRows = append(c.linkRows, linkRec{id: id, from: from, to: to, kind: kind})
 		return nil
 	})
 }
@@ -527,6 +574,7 @@ func (c *checker) consume(plans []planned) error {
 			c.renditionCount++
 			continue
 		}
+		c.verified[item.id] = struct{}{}
 		c.versionCount++
 	}
 	return nil

@@ -34,4 +34,20 @@
 //
 // Quarantined or excluded bytes stay closed on this pass. A declared original
 // or rendition above the read ceiling fails without a second read.
+//
+// Prepare runs those same checks on the same input. A successful preparation
+// carries original version order, metadata, file links, and exclusions.
+// OpenOriginal reads one verified original from that pinned archive and checks
+// its digest again. Excluded originals and rendition bytes stay closed. The
+// result keeps digests, sizes, and record IDs. It does not keep payloads,
+// display names, incoming names, or member paths.
+//
+// The authorized file service cannot take this preparation yet. Create and
+// SaveVersion assign new version numbers and do not accept a declared digest
+// or a pinned archive. Create also requires a display name, which this package
+// does not carry. Link accepts conversion_of, grouped_photo_source, and
+// attachment, while the archive stores conversion_of, photos_of, and
+// email_attachment. Portable import staging marks file versions not applicable
+// and does not read their bytes. Prepare does not call either package, write
+// domain rows, or copy bytes to disk.
 package portabledocuments
