@@ -42,6 +42,8 @@ type Handler struct {
 	// by admin.html under .AICalls); the core's module runtime checks the admin role and
 	// matter walls, as GET /api/v1/ai/calls does. Nil shows the tab's settings only.
 	AICalls func(r *http.Request, p domain.Principal) (any, error)
+	// Portable backs the portable archive review screen. Nil leaves that screen closed.
+	Portable PortableReviewAdmin
 
 	// tpl is the parsed set. It never runs: each render runs a clone whose "when" is bound
 	// to the request's firm time zone (zoned).
@@ -124,6 +126,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	h.modulesRoutes(m)
 	h.migrationRoutes(m)
 	h.backupsRoutes(m)
+	h.portableReviewRoutes(m)
 	return m
 }
 

@@ -216,6 +216,12 @@ The token shows once, on the page right after you issue it. A token works inside
 
 Webhook deliveries get 8 tries over 24 hours by default. For llms.txt, choose whether to show the firm name and add a firm paragraph if you want one. Keep client and matter details out of it.
 
+## Portable archive review {#admin-portable-import}
+<!-- template: admin/portable_import.html | path: /admin/portable-import, /admin/portable-import/{job} | where: Administrative > Portable archive review | keywords: portable archive, review, cancel, reload -->
+Open **Administrative > Migration import** and choose **Portable archive review**, or go to `/admin/portable-import`.
+
+Choose one portable archive and click **Stage for review**. Togavsu keeps that upload in memory, gives it a new job id, and stores the preview in encrypted staging for you. The screen shows archive-level status. Record findings, counts, and source identifiers stay in encrypted staging. **Reload** reads the review status again. **Cancel review** drops the staged upload. If cancellation reports an error, use **Retry cleanup** on the cancelled review. Togavsu checks for expired staging at startup and hourly. **Portable archive staging retention** on the Migration import tab defaults to 24 hours. Evidence confirmation, approval, and writing firm records are not on this screen.
+
 ## Migration import {#admin-migration}
 <!-- tab: migration | path: /admin?tab=migration | where: Administrative > Migration import | keywords: opening invoices, balance forward, CSV import, external_ref -->
 Use this to bring open balances over from your old system. Enter one client's open balance as a sent invoice with a Balance forward line, or upload a CSV. The first upload shows every row in a preview and writes nothing. To write it, tick **Commit after preview** and upload the same file again. The whole file goes in at once or not at all.

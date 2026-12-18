@@ -480,6 +480,15 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery, sweepEve
 	if a.backups != nil {
 		spawn(&wg, func() { tick(ctx, sweepEvery, func() { a.backups.sweepHourly(ctx) }) })
 	}
+	if a.portableStaging != nil {
+		spawn(&wg, func() {
+			tick(ctx, sweepEvery, func() {
+				if err := a.sweepPortableStaging(ctx, time.Now()); err != nil && ctx.Err() == nil {
+					log.Printf("core: portable staging cleanup: %v", err)
+				}
+			})
+		})
+	}
 	wg.Wait()
 }
 

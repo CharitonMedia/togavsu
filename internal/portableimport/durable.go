@@ -102,9 +102,7 @@ type CleanupResult struct {
 // scope without unlinking a lock a waiter still holds. Owner and job are
 // rejected when they contain a NUL, before any path or key binding is computed.
 //
-// The settings registry has no retention lifetime for this staging. Cleanup
-// removes records strictly older than a caller-supplied cutoff. No core sweep
-// calls it; a registry key and that sweep are the remaining lifecycle wiring.
+// Cleanup removes records strictly older than the cutoff supplied by Core.
 // This store is not a schema migration. MigrationRanges has no portable-import
 // block, and the integration lead owns any future number.
 type Repository struct {
@@ -377,6 +375,16 @@ func (r *Repository) Projection(ctx context.Context, scope Scope, entity, source
 // A repeated call succeeds. Later Stage and Resume fail closed until Cleanup
 // removes the marker.
 func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
+	return r.cancel(ctx, scope, true)
+}
+
+// CancelIfPresent removes a failed upload's staged data without creating a
+// cancellation marker for an upload that never reached the repository.
+func (r *Repository) CancelIfPresent(ctx context.Context, scope Scope) error {
+	return r.cancel(ctx, scope, false)
+}
+
+func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error {
 	if err := r.available(); err != nil {
 		return err
 	}
@@ -386,7 +394,10 @@ func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
 	if err := checkScope(scope); err != nil {
 		return err
 	}
-	unlock, err := r.lockScope(scope, true)
+	unlock, err := r.lockScope(scope, create)
+	if !create && errors.Is(err, ErrNotPublished) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -407,8 +418,7 @@ func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
 }
 
 // Cleanup removes published previews, cancellation markers, and unpublished
-// partials whose time is strictly before cutoff. The caller supplies the
-// cutoff because the settings registry has no staging lifetime.
+// partials whose time is strictly before the caller's cutoff.
 //
 // Lock order is the lifecycle lock for the whole walk, then each scope lock,
 // and later each evidence-reference lock before that reference's temporary
