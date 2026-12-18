@@ -676,6 +676,91 @@ func TestDemotedReviewerDoesNotAuthorizeAnotherAdministrator(t *testing.T) {
 	}
 }
 
+func TestTakeoverRechecksExactJobGrantBeforePublication(t *testing.T) {
+	ctx := context.Background()
+	repo, _, dir := newRepo(t)
+	installID := repo.InstallationID()
+	rec := newAudit(t)
+	initiator := testAdmin(t)
+	replacement := initiator
+	var err error
+	replacement.UserID, err = domain.ComposeV7(1_767_225_600_000, 4, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminRoles, err := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := &userMap{users: map[domain.ID]domain.User{
+		initiator.UserID:   {Meta: domain.Meta{ID: initiator.UserID}, Roles: adminRoles, Active: true},
+		replacement.UserID: {Meta: domain.Meta{ID: replacement.UserID}, Roles: adminRoles, Active: true},
+	}}
+	gate, err := NewInstallGate(users, installID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(repo, gate, rec.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterProfile(ctx, initiator, portableimport.Profile{
+		FirmID: installID, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	registered := evidence(revCurrent)
+	registered.FirmID = installID
+	registerFixtureEvidence(t, svc, initiator, registered)
+	stageJob(t, repo, installID, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
+	reviewStagedEvidence(t, svc, initiator, installID, jobOne, registered)
+	attempt := 0
+	closed := false
+	t.Cleanup(func() { portableimport.SetRecoveryBarriers(nil, nil) })
+	portableimport.SetRecoveryBarriers(func() error {
+		attempt++
+		if attempt == 1 {
+			return errors.New("publish stopped")
+		}
+		closed = true
+		return nil
+	}, nil)
+	request := Confirmation{FirmID: installID, ProfileID: profileID, JobID: jobOne, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}
+	if _, err := svc.Confirm(ctx, initiator, request); err == nil || !strings.Contains(err.Error(), "publish stopped") {
+		t.Fatal(err)
+	}
+	intent := auditFieldValues(t, rec.mem, auditFieldIntent)
+	operationID := ""
+	for _, part := range strings.Fields(intent) {
+		if strings.HasPrefix(part, "operation=") {
+			operationID = strings.TrimPrefix(part, "operation=")
+		}
+	}
+	if operationID == "" {
+		t.Fatal(intent)
+	}
+	grant := operationGrant{
+		install: installID, owner: installID, job: jobOne, operation: operationID,
+		actor: replacement.UserID, users: users, closed: &closed,
+	}
+	granted, err := New(repo, grant, rec.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := granted.TakeOverConfirmation(ctx, replacement, request); !errors.Is(err, ErrUnavailable) || !closed {
+		t.Fatalf("takeover after the grant lapsed: closed %v err %v", closed, err)
+	}
+	if namedFile(t, dir, fileBindingName) || !namedFile(t, dir, filePendingName) {
+		t.Fatal("lapsed takeover published or dropped the pending operation")
+	}
+	if auditFieldValues(t, rec.mem, auditFieldIntent) != intent {
+		t.Fatal("intent row was rewritten")
+	}
+	if _, err := rec.mem.Rows(ctx, audit.RowQuery{Entity: auditEntity, Field: auditFieldPublished}); err != nil || auditCount(t, rec.mem, auditFieldPublished) != 0 {
+		t.Fatal(err)
+	}
+}
+
 func TestPendingTakeoverRequiresExplicitSameJobAuthority(t *testing.T) {
 	ctx := context.Background()
 	repo, key, dir := newRepo(t)
@@ -1378,6 +1463,9 @@ type operationGrant struct {
 	install, owner, job, operation string
 	actor                          domain.ID
 	users                          *userMap
+	// closed is set when a test revokes the exact-job grant after authorization
+	// has already succeeded. A nil pointer leaves the grant open.
+	closed *bool
 }
 
 func (g operationGrant) Allows(ctx context.Context, principal domain.Principal, firmID string) error {
@@ -1400,6 +1488,9 @@ func (g operationGrant) Allows(ctx context.Context, principal domain.Principal, 
 }
 
 func (g operationGrant) AllowsTakeover(ctx context.Context, principal domain.Principal, installID, owner, jobID, operationID string) error {
+	if g.closed != nil && *g.closed {
+		return ErrUnavailable
+	}
 	if principal.UserID != g.actor || installID != g.install || owner != g.owner || jobID != g.job || operationID != g.operation {
 		return ErrUnavailable
 	}

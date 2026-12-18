@@ -620,6 +620,13 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 			return Association{}, err
 		}
 	}
+	// The exact-job grant is checked again after any wait, using the pending
+	// operation that will be published. A grant that lapsed does not publish.
+	if takeover != nil && staged.AdministratorID != assoc.AdministratorID {
+		if err := takeover(staged); err != nil {
+			return Association{}, err
+		}
+	}
 	if err := r.publishPending(scope, staged); err != nil {
 		return Association{}, err
 	}
