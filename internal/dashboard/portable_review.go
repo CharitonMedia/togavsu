@@ -44,6 +44,7 @@ type PortableReviewPage struct {
 	DomainWrites      int
 	Authorization     string
 	ProtectedWithheld bool
+	ReviewBlocked     bool
 }
 
 // PortableReviewAdmin is the core staging service behind the review screen.

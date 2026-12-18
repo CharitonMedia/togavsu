@@ -24,6 +24,7 @@
 </tbody>
 </table>
 {{if .ProtectedWithheld}}<p>Record-level findings, counts, and source identifiers are hidden because authorization has not been evaluated.</p>{{end}}
+{{if .ReviewBlocked}}<p role="status">This archive needs attention. Check the source export and stage a corrected archive.</p>{{end}}
 <p>Commit is not available. This screen does not write firm records.</p>
 <form method="post" action="/admin/portable-import/{{.Job}}/reload" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Reload</button></form>
 <form method="post" action="/admin/portable-import/{{.Job}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Cancel review</button></form>

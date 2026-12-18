@@ -219,6 +219,7 @@ func noDomainWrites(n int) bool {
 func publicReview(job string, preview portableimport.Preview) dashboard.PortableReviewPage {
 	page := dashboard.PortableReviewPage{
 		Job: job, Staged: true, ProtectedWithheld: true,
+		ReviewBlocked:    preview.ReviewBlocked,
 		SourceBinding:    allow(preview.SourceBinding, "unverified"),
 		Completeness:     allow(preview.Completeness, "complete", "partial"),
 		DeclarationCheck: allow(preview.DeclarationCheck, "passed"),
