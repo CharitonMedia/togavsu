@@ -41,7 +41,7 @@ const (
 	dispositionReplay = "unchanged"
 )
 
-var unmappedProjectionKeys = []string{"custom_fields", "created_by", "created_module_id", "created_workflow_id"}
+var unmappedProjectionKeys = []string{"created_by", "created_module_id", "created_workflow_id"}
 
 // ErrUnavailable is the only result returned to a caller who is not a current
 // trusted administrator with contact write authority. It is also used when
@@ -439,9 +439,18 @@ func classifyProjection(raw []byte) (sensitive, unmapped bool, err error) {
 		sensitive = true
 	}
 	for _, key := range unmappedProjectionKeys {
-		if _, ok := body[key]; ok {
-			unmapped = true
+		// Exports include optional provenance fields as empty strings. Only
+		// a claimed source identifier needs a destination mapping.
+		if value, ok := body[key]; ok && string(value) != `""` {
+			return sensitive, true, nil
 		}
+	}
+	if value, ok := body["custom_fields"]; ok {
+		var fields []json.RawMessage
+		if err := json.Unmarshal(value, &fields); err != nil {
+			return false, false, errors.New("custom fields projection")
+		}
+		unmapped = len(fields) != 0
 	}
 	return sensitive, unmapped, nil
 }
