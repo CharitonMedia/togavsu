@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
 	"strings"
@@ -453,6 +454,96 @@ func TestPrepareRejectsDeclaredBytesAboveCeiling(t *testing.T) {
 	}
 }
 
+func TestPreparationScalesByFile(t *testing.T) {
+	const files = 1024
+	const perFile = 3
+	visits := &visitCtx{Context: context.Background()}
+	check, result := scalePlan(files, perFile, visits)
+	prep, err := check.preparation(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One check before grouping, one per version while grouping, one per file,
+	// one per version while reading that file's bucket, and one before the result
+	// is returned. A scan of every version for every file would be much larger.
+	versions := files * perFile
+	wantVisits := 2 + files + 2*versions
+	if visits.visits != wantVisits {
+		t.Fatalf("context checks %d, want %d", visits.visits, wantVisits)
+	}
+	if prep.Completeness != "partial" || prep.Renditions != 7 || len(prep.Files) != files {
+		t.Fatalf("prep files %d renditions %d completeness %s", len(prep.Files), prep.Renditions, prep.Completeness)
+	}
+	if len(prep.Links) != 2 || prep.Links[0].ID != "link-a" || prep.Links[1].ID != "link-b" || prep.Links[0].Kind != linkConversion || prep.Links[1].Kind != linkAttachment {
+		t.Fatalf("links %+v", prep.Links)
+	}
+	verified := 0
+	excluded := 0
+	for i, file := range prep.Files {
+		wantID := fmt.Sprintf("file-%04d", i)
+		if file.ID != wantID || file.CurrentVersion != fmt.Sprintf("ver-%04d-%d", i, 2) || file.Matter.ID != "matter-1" {
+			t.Fatalf("file %d %+v", i, file)
+		}
+		if len(file.Versions) != perFile {
+			t.Fatalf("file %s versions %d", file.ID, len(file.Versions))
+		}
+		for n, version := range file.Versions {
+			number := uint64(n + 1)
+			wantVersion := fmt.Sprintf("ver-%04d-%d", i, number)
+			if version.ID != wantVersion || version.Number != number || version.SHA256 != digest(wantVersion) || version.SizeBytes != number || version.MediaType != "application/pdf" || version.SavedAt != createdAt {
+				t.Fatalf("version %+v", version)
+			}
+			withheld := i%2 == 1 && number == 2
+			if withheld {
+				excluded++
+				if version.Original != OriginalExcluded || version.Reason != "unavailable" || file.Approved {
+					t.Fatalf("excluded version %+v approved %v", version, file.Approved)
+				}
+				if _, openable := prep.originals[version.ID]; openable {
+					t.Fatalf("excluded version %s is openable", version.ID)
+				}
+				continue
+			}
+			verified++
+			if version.Original != OriginalVerified || version.Reason != "" || !file.Approved && i%2 == 0 {
+				t.Fatalf("verified version %+v approved %v", version, file.Approved)
+			}
+			if prep.originals[version.ID].sha != version.SHA256 || prep.originals[version.ID].size != version.SizeBytes {
+				t.Fatalf("pinned original %+v", prep.originals[version.ID])
+			}
+		}
+		if i%2 == 0 && !file.Approved {
+			t.Fatalf("complete file %s was not approved", file.ID)
+		}
+	}
+	if verified != len(prep.originals) || excluded != len(prep.excluded) || excluded != len(prep.Exclusions) {
+		t.Fatalf("verified %d originals %d excluded %d exclusions %d", verified, len(prep.originals), excluded, len(prep.Exclusions))
+	}
+}
+
+func TestPreparationCancelsDuringWork(t *testing.T) {
+	const files = 64
+	const perFile = 3
+	versions := files * perFile
+	cases := []struct {
+		name   string
+		failAt int
+	}{
+		{name: "during grouping", failAt: 2},
+		{name: "after the first file", failAt: 1 + versions + 1 + perFile + 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			visits := &visitCtx{Context: context.Background(), failAt: tc.failAt}
+			check, result := scalePlan(files, perFile, visits)
+			prep, err := check.preparation(result)
+			if prep != nil || !errors.Is(err, context.Canceled) || visits.visits != tc.failAt {
+				t.Fatalf("prep %v err %v visits %d", prep, err, visits.visits)
+			}
+		})
+	}
+}
+
 func TestPreparationStopsWhenCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -478,6 +569,59 @@ func TestPrepareRejectsPlainBytes(t *testing.T) {
 	if prep != nil || err == nil {
 		t.Fatalf("prep %v err %v", prep, err)
 	}
+}
+
+// visitCtx counts context checks. failAt, when set, cancels on that check.
+type visitCtx struct {
+	context.Context
+	visits int
+	failAt int
+}
+
+func (v *visitCtx) Err() error {
+	if err := v.Context.Err(); err != nil {
+		return err
+	}
+	v.visits++
+	if v.failAt > 0 && v.visits == v.failAt {
+		return context.Canceled
+	}
+	return nil
+}
+
+func scalePlan(files, perFile int, ctx context.Context) (*checker, Result) {
+	fileRows := make(map[string]fileRec, files)
+	versionRows := make(map[string]versionRec, files*perFile)
+	verified := map[string]struct{}{}
+	withheld := map[string]string{}
+	exclusions := make([]Exclusion, 0, files/2)
+	for i := 0; i < files; i++ {
+		fileID := fmt.Sprintf("file-%04d", i)
+		current := fmt.Sprintf("ver-%04d-%d", i, 2)
+		fileRows[fileID] = fileRec{id: fileID, current: current, matter: relation{id: "matter-1"}}
+		for n := perFile; n >= 1; n-- {
+			number := uint64(n)
+			id := fmt.Sprintf("ver-%04d-%d", i, number)
+			versionRows[id] = versionRec{
+				id: id, fileID: fileID, number: number, media: "application/pdf",
+				size: number, sha: digest(id), savedAt: createdAt, usable: true,
+			}
+			if i%2 == 1 && number == 2 {
+				withheld[id] = "unavailable"
+				exclusions = append(exclusions, Exclusion{Entity: entityVersions, ID: id, Reason: "unavailable"})
+				continue
+			}
+			verified[id] = struct{}{}
+		}
+	}
+	check := &checker{
+		ctx: ctx, fileRows: fileRows, versionRows: versionRows, verified: verified, withheldVersions: withheld,
+		linkRows: []linkRec{
+			{id: "link-b", from: "file-0001", to: "file-0000", kind: linkAttachment},
+			{id: "link-a", from: "file-0000", to: "file-0001", kind: linkConversion},
+		},
+	}
+	return check, Result{Completeness: "partial", Exclusions: exclusions, Renditions: 7}
 }
 
 func expectVersion(t *testing.T, version Version, body string, quarantined bool) {
