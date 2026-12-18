@@ -88,14 +88,53 @@ func New(repo *portableimport.Repository, approval *portableapproval.Service, co
 
 // Commit writes sel or replays it. Approval grants stay non-committing; a
 // failed revalidation writes nothing.
+//
+// Order:
+//  1. Revalidate on a detached context. A missing approval audit commits in
+//     its own transaction before the repository writes the audited stamp, so
+//     a later contact rollback cannot remove that audit or leave the stamp
+//     behind it.
+//  2. HoldEvidenceAndScope. The repository takes its root lock, then the
+//     evidence reference, then the scope, and drops root before returning.
+//     Release is the scope lock, then the evidence lock. Nothing in the rest
+//     of Commit takes those locks again.
+//  3. Recheck authority, the evidence pointer, the approval, and the
+//     projection bytes without writing.
+//  4. Write the contact, provenance, and commit audit in one PostgreSQL
+//     transaction. The filesystem exclusion stays held until that transaction
+//     finishes, so cancellation and evidence supersession wait.
 func (s *Service) Commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if sel.FirmID == "" || sel.FirmID != s.repo.InstallationID() || sel.Revision == "" {
+		return Result{}, ErrUnavailable
+	}
+	grant, err := s.approval.Revalidate(audit.Detach(ctx), principal, sel)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := grantReady(grant, sel); err != nil {
+		return Result{}, err
+	}
+	unlock, err := s.repo.HoldEvidenceAndScope(portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}, sel.EvidenceReference)
+	if err != nil {
+		return Result{}, holdErr(err)
+	}
+	defer unlock()
+	if _, err := s.recheck(ctx, principal, sel, grant); err != nil {
+		return Result{}, err
+	}
+	if err := fireBeforeWrite(); err != nil {
+		return Result{}, err
+	}
 	var result Result
-	err := audit.WithTx(ctx, s.durable.Pool(), func(ctx context.Context) error {
+	err = audit.WithTx(ctx, s.durable.Pool(), func(ctx context.Context) error {
 		if audit.Tx(ctx, s.durable.Pool()) == nil {
 			return ErrUnavailable
 		}
 		var err error
-		result, err = s.commit(ctx, principal, sel)
+		result, err = s.commit(ctx, principal, sel, grant)
 		return err
 	})
 	if err != nil {
@@ -111,32 +150,16 @@ type decoded struct {
 	body     projection
 }
 
-func (s *Service) commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection) (Result, error) {
+func (s *Service) commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, grant portableapproval.Grant) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if sel.FirmID == "" || sel.FirmID != s.repo.InstallationID() || sel.Revision == "" {
-		return Result{}, ErrUnavailable
-	}
-	grant, err := s.approval.Revalidate(ctx, principal, sel)
+	checked, err := s.recheck(ctx, principal, sel, grant)
 	if err != nil {
 		return Result{}, err
 	}
-	if grant.CommitAllowed || grant.DomainWrites != none || grant.Revision != sel.Revision || grant.FirmID != sel.FirmID || grant.JobID != sel.JobID {
-		return Result{}, ErrConflict
-	}
-	version, sum := portabledata.ContactsImportContract()
-	if grant.FormatVersion != version || grant.SchemaSHA256 != sum || grant.TableVersion == "" || grant.SourceSystem == "" || grant.DatasetID == "" {
-		return Result{}, portableapproval.ErrStale
-	}
-	binding, err := s.binding(ctx, grant)
-	if err != nil {
-		return Result{}, err
-	}
-	items, err := s.approved(ctx, grant, sel)
-	if err != nil {
-		return Result{}, err
-	}
+	binding := checked.binding
+	items := checked.items
 	result := Result{Revision: grant.Revision, Contacts: make([]Committed, 0, len(items))}
 	wrote := none
 	for _, item := range items {
@@ -179,18 +202,58 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 	return result, nil
 }
 
-func (s *Service) binding(ctx context.Context, grant portableapproval.Grant) (string, error) {
-	assoc, ok, err := s.repo.Association(ctx, portableimport.Scope{Owner: grant.FirmID, Job: grant.JobID})
-	if err != nil || !ok || assoc.OutcomeAuditID == "" {
-		return "", ErrUnavailable
-	}
-	if assoc.SourceSystem != grant.SourceSystem || assoc.DatasetID != grant.DatasetID || assoc.ProfileID != grant.ProfileID || assoc.Namespace != grant.Namespace || assoc.EvidenceReference != grant.EvidenceReference || assoc.EvidenceRevision != grant.EvidenceRevision || assoc.ArchiveDigest != grant.ArchiveDigest {
-		return "", portableapproval.ErrStale
-	}
-	return assoc.OutcomeAuditID, nil
+type checkedSource struct {
+	binding string
+	items   []decoded
 }
 
-func (s *Service) approved(ctx context.Context, grant portableapproval.Grant, sel portableapproval.Selection) ([]decoded, error) {
+func grantReady(grant portableapproval.Grant, sel portableapproval.Selection) error {
+	if grant.CommitAllowed || grant.DomainWrites != none || grant.Revision != sel.Revision || grant.FirmID != sel.FirmID || grant.JobID != sel.JobID {
+		return ErrConflict
+	}
+	version, sum := portabledata.ContactsImportContract()
+	if grant.FormatVersion != version || grant.SchemaSHA256 != sum || grant.TableVersion == "" || grant.SourceSystem == "" || grant.DatasetID == "" {
+		return portableapproval.ErrStale
+	}
+	return nil
+}
+
+func holdErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return ErrUnavailable
+}
+
+func (s *Service) recheck(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, grant portableapproval.Grant) (checkedSource, error) {
+	if err := grantReady(grant, sel); err != nil {
+		return checkedSource{}, err
+	}
+	held, err := s.repo.ReadHeld(portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}, sel.EvidenceReference)
+	if err != nil || held.Cancelled || !held.ApprovalOK || !held.AssociationOK {
+		return checkedSource{}, ErrUnavailable
+	}
+	if !held.CurrentOK || held.CurrentRevision != grant.EvidenceRevision || held.Approval.Revision != grant.Revision || held.Approval.EvidenceRevision != grant.EvidenceRevision {
+		return checkedSource{}, portableapproval.ErrStale
+	}
+	if held.Approval.Sensitive != grant.SensitiveContact {
+		return checkedSource{}, ErrConflict
+	}
+	assoc := held.Association
+	if assoc.OutcomeAuditID == "" || assoc.SourceSystem != grant.SourceSystem || assoc.DatasetID != grant.DatasetID || assoc.ProfileID != grant.ProfileID || assoc.Namespace != grant.Namespace || assoc.EvidenceReference != grant.EvidenceReference || assoc.EvidenceRevision != grant.EvidenceRevision || assoc.ArchiveDigest != grant.ArchiveDigest {
+		return checkedSource{}, portableapproval.ErrStale
+	}
+	if err := s.approval.AuthorizeSelection(ctx, principal, domain.ID(held.Approval.AdministratorID), held.Approval.Sensitive); err != nil {
+		return checkedSource{}, err
+	}
+	items, err := decodeApproved(grant, sel, held.Projections, held.Approval)
+	if err != nil {
+		return checkedSource{}, err
+	}
+	return checkedSource{binding: assoc.OutcomeAuditID, items: items}, nil
+}
+
+func decodeApproved(grant portableapproval.Grant, sel portableapproval.Selection, projections map[string][]byte, approval portableimport.ContactApproval) ([]decoded, error) {
 	want := map[string]portableapproval.ContactFact{}
 	for _, contact := range grant.Contacts {
 		if _, ok := want[contact.SourceID]; ok || contact.SourceID == "" || contact.ProjectionSHA256 == "" {
@@ -198,8 +261,14 @@ func (s *Service) approved(ctx context.Context, grant portableapproval.Grant, se
 		}
 		want[contact.SourceID] = contact
 	}
-	if len(want) == 0 || len(want) != len(sel.SourceIDs) {
+	if len(want) == 0 || len(want) != len(sel.SourceIDs) || len(approval.Contacts) != len(want) {
 		return nil, ErrConflict
+	}
+	for _, contact := range approval.Contacts {
+		fact, ok := want[contact.SourceID]
+		if !ok || fact.ProjectionSHA256 != contact.ProjectionSHA256 {
+			return nil, ErrConflict
+		}
 	}
 	ids := append([]string(nil), sel.SourceIDs...)
 	slices.Sort(ids)
@@ -214,8 +283,8 @@ func (s *Service) approved(ctx context.Context, grant portableapproval.Grant, se
 		if !ok {
 			return nil, ErrConflict
 		}
-		raw, err := s.repo.Projection(ctx, portableimport.Scope{Owner: grant.FirmID, Job: grant.JobID}, entityContacts, id)
-		if err != nil || len(raw) == 0 {
+		raw := projections[id]
+		if len(raw) == 0 {
 			return nil, ErrUnavailable
 		}
 		sum := sha256.Sum256(raw)

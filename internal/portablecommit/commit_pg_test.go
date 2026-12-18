@@ -13,11 +13,13 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
@@ -244,6 +246,156 @@ func TestCommitFailsClosed(t *testing.T) {
 	})
 }
 
+func TestCommitRejectsStaleSourceBeforeWrite(t *testing.T) {
+	ctx := context.Background()
+	t.Run("cancelled", func(t *testing.T) {
+		w := newWorld(t, richLine(sourceID, secretName, ""))
+		sel := w.approve(t, sourceID)
+		if err := w.repo.Cancel(ctx, portableimport.Scope{Owner: w.install, Job: "job-1"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.commit.Commit(ctx, w.admin, sel); !errors.Is(err, portableapproval.ErrUnavailable) && !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("cancelled job: %v", err)
+		}
+		if count(t, w.pool, `SELECT count(*) FROM contacts`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_contact_provenance`) != 0 {
+			t.Fatal("cancelled job wrote a contact")
+		}
+	})
+	t.Run("superseded", func(t *testing.T) {
+		w := newWorld(t, richLine(sourceID, secretName, ""))
+		sel := w.approve(t, sourceID)
+		if err := w.source.RegisterEvidence(ctx, w.admin, evidenceAt(w.install, revNext)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.commit.Commit(ctx, w.admin, sel); !errors.Is(err, portableapproval.ErrStale) {
+			t.Fatalf("superseded evidence: %v", err)
+		}
+		if count(t, w.pool, `SELECT count(*) FROM contacts`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_contact_provenance`) != 0 {
+			t.Fatal("superseded evidence wrote a contact")
+		}
+	})
+}
+
+func TestCommitHoldsExclusionThroughWrite(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, richLine(sourceID, secretName, ""))
+	sel := w.approve(t, sourceID)
+	scope := portableimport.Scope{Owner: w.install, Job: "job-1"}
+	finished := make(chan error, 1)
+	entered := make(chan struct{})
+	restore := portableimport.SetLockWaitObserver(func() { close(entered) })
+	t.Cleanup(restore)
+	setBeforeWrite(func() error {
+		go func() {
+			finished <- w.repo.Cancel(context.Background(), scope)
+		}()
+		<-entered
+		busy, err := w.repo.ExclusionBusy(scope)
+		if err != nil || !busy {
+			t.Errorf("exclusion was not held when cancellation arrived: %v %v", busy, err)
+		}
+		return nil
+	})
+	t.Cleanup(func() { setBeforeWrite(nil) })
+	setCommitFault(func() error {
+		select {
+		case err := <-finished:
+			t.Errorf("cancellation finished during the write: %v", err)
+		default:
+		}
+		busy, err := w.repo.ExclusionBusy(scope)
+		if err != nil || !busy {
+			t.Errorf("exclusion dropped during the write: %v %v", busy, err)
+		}
+		return nil
+	})
+	t.Cleanup(func() { setCommitFault(nil) })
+	if _, err := w.commit.Commit(ctx, w.admin, sel); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancellation did not finish after the write released the exclusion")
+	}
+	if count(t, w.pool, `SELECT count(*) FROM contacts`) != 1 {
+		t.Fatal("the waited cancellation removed or blocked the contact")
+	}
+}
+
+func TestCommitRollbackKeepsRecoveredAudit(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t, richLine(sourceID, secretName, ""))
+	sel := w.approve(t, sourceID)
+	scope := portableimport.Scope{Owner: w.install, Job: "job-1"}
+	stored, ok, err := w.repo.ContactApproval(ctx, scope)
+	if err != nil || !ok || stored.OutcomeAuditID == "" {
+		t.Fatalf("approval %+v %v", stored, err)
+	}
+	if _, err := w.pool.ExecContext(ctx, `DELETE FROM audit_log WHERE id = $1`, stored.OutcomeAuditID); err != nil {
+		t.Fatal(err)
+	}
+	if !removeName(t, w.dir, "contact-approval.audited") {
+		t.Fatal("approval stamp was not stored")
+	}
+	setCommitFault(func() error { return errors.New("rollback fault") })
+	t.Cleanup(func() { setCommitFault(nil) })
+	if _, err := w.commit.Commit(ctx, w.admin, sel); err == nil {
+		t.Fatal("faulted commit succeeded")
+	}
+	if count(t, w.pool, `SELECT count(*) FROM contacts`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_contact_provenance`) != 0 {
+		t.Fatal("rolled-back commit left a contact")
+	}
+	if count(t, w.pool, `SELECT count(*) FROM audit_log WHERE id = $1`, stored.OutcomeAuditID) != 1 {
+		t.Fatal("recovered approval audit was rolled back with the contact")
+	}
+	if !nameExists(w.dir, "contact-approval.audited") {
+		t.Fatal("audited stamp was not written after the audit commit")
+	}
+	if err := w.repo.Cancel(ctx, scope); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, w.pool, `SELECT count(*) FROM audit_log WHERE id = $1`, stored.OutcomeAuditID) != 1 {
+		t.Fatal("cancellation or cleanup removed the recovered approval audit")
+	}
+}
+
+func removeName(t *testing.T, root, name string) bool {
+	t.Helper()
+	removed := false
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Name() != name {
+			return nil
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		removed = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return removed
+}
+
+func nameExists(root, name string) bool {
+	found := false
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && entry.Name() == name {
+			found = true
+		}
+		return nil
+	})
+	return found
+}
+
 type world struct {
 	t         *testing.T
 	pool      *sql.DB
@@ -256,6 +408,7 @@ type world struct {
 	users     *userDir
 	contracts *contractStub
 	install   string
+	dir       string
 	source    *portablesource.Service
 }
 
@@ -304,7 +457,7 @@ func newWorld(t *testing.T, line string) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, pool: pool, repo: repo, approval: approval, contacts: contacts, commit: writer, admin: admin, other: other, users: users, contracts: contracts, install: repo.InstallationID(), source: source}
+	w := &world{t: t, pool: pool, repo: repo, approval: approval, contacts: contacts, commit: writer, admin: admin, other: other, users: users, contracts: contracts, install: repo.InstallationID(), dir: dir, source: source}
 	if err := source.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: w.install, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}

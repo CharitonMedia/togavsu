@@ -238,6 +238,30 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 	return grantFrom(derived), nil
 }
 
+// AuthorizeSelection checks the caller and the recorded approver again. It
+// does not read or write the staged job, so a caller that already holds the
+// evidence and scope locks can use it without taking those locks a second time.
+func (s *Service) AuthorizeSelection(ctx context.Context, principal domain.Principal, approver domain.ID, sensitive bool) error {
+	if err := s.authorizeActor(ctx, principal); err != nil {
+		return err
+	}
+	if approver.IsZero() {
+		return ErrUnavailable
+	}
+	if err := s.authorizeStored(ctx, approver); err != nil {
+		return ErrStale
+	}
+	if err := s.guardSensitive(ctx, principal.UserID, sensitive); err != nil {
+		return err
+	}
+	if sensitive {
+		if err := s.guardSensitive(ctx, approver, true); err != nil {
+			return ErrStale
+		}
+	}
+	return nil
+}
+
 type material struct {
 	revision string
 	approval portableimport.ContactApproval

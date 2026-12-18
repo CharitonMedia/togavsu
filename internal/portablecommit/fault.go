@@ -21,3 +21,19 @@ func fireCommitFault() error {
 	}
 	return box.fn()
 }
+
+// beforeWrite runs after the evidence and scope exclusion is held and the
+// approval has been rechecked, and before the contact transaction starts.
+var beforeWrite atomic.Value
+
+func setBeforeWrite(fn func() error) {
+	beforeWrite.Store(faultBox{fn: fn})
+}
+
+func fireBeforeWrite() error {
+	box, _ := beforeWrite.Load().(faultBox)
+	if box.fn == nil {
+		return nil
+	}
+	return box.fn()
+}

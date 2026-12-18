@@ -1,9 +1,11 @@
 // Package portablecommit writes an explicitly approved new-contacts migration.
 //
-// Commit revalidates the approval inside one PostgreSQL transaction: the exact
-// selection and revision, the caller's current authority, the original
-// approver's current authority, the verified source and evidence binding, and
-// the destination contacts schema this process can read. It then reserves the
+// Commit recovers a missing approval audit before the contact transaction, then
+// holds the evidence and scope exclusion until that transaction finishes.
+// Under that exclusion it rechecks, without writing, the exact selection and
+// revision, the caller's current authority, the original approver's current
+// authority, the verified source and evidence binding, and the destination
+// contacts schema this process can read. The contact transaction then reserves the
 // verified installation, source system, dataset, entity, and source id, and in
 // that same transaction writes a new contact through the practice contact
 // service, the provenance row, and the commit audit.

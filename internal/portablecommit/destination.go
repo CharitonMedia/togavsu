@@ -58,7 +58,7 @@ func sameEmails(got []domain.ContactEmail, want []email) bool {
 	}
 	sortFacts := func(rows []emailFact) {
 		slices.SortFunc(rows, func(a, b emailFact) int {
-			return strings.Compare(a.email+"\x00"+a.label+"\x00"+a.from+"\x00"+a.to, b.email+"\x00"+b.label+"\x00"+b.from+"\x00"+b.to)
+			return strings.Compare(emailKey(a), emailKey(b))
 		})
 	}
 	sortFacts(left)
@@ -77,7 +77,7 @@ func samePhones(got []domain.ContactPhone, want []phone) bool {
 	}
 	sortFacts := func(rows []phoneFact) {
 		slices.SortFunc(rows, func(a, b phoneFact) int {
-			return strings.Compare(a.phone+"\x00"+a.label+"\x00"+a.from, b.phone+"\x00"+b.label+"\x00"+b.from)
+			return strings.Compare(phoneKey(a), phoneKey(b))
 		})
 	}
 	sortFacts(left)
@@ -96,12 +96,31 @@ func sameAddresses(got []domain.ContactAddress, want []addr) bool {
 	}
 	sortFacts := func(rows []addressFact) {
 		slices.SortFunc(rows, func(a, b addressFact) int {
-			return strings.Compare(a.line1+"\x00"+a.city+"\x00"+a.postal, b.line1+"\x00"+b.city+"\x00"+b.postal)
+			return strings.Compare(addressKey(a), addressKey(b))
 		})
 	}
 	sortFacts(left)
 	sortFacts(right)
 	return slices.Equal(left, right)
+}
+
+func emailKey(row emailFact) string {
+	return strings.Join([]string{row.email, row.label, row.from, row.to, yesNo(row.primary)}, "\x00")
+}
+
+func phoneKey(row phoneFact) string {
+	return strings.Join([]string{row.phone, row.label, row.from, row.to, yesNo(row.primary)}, "\x00")
+}
+
+func addressKey(row addressFact) string {
+	return strings.Join([]string{row.line1, row.line2, row.city, row.region, row.postal, row.country, row.label, row.from, row.to, yesNo(row.primary)}, "\x00")
+}
+
+func yesNo(value bool) string {
+	if value {
+		return "yes"
+	}
+	return "no"
 }
 
 func sameTags(got []domain.ContactTag, want []tag) bool {
