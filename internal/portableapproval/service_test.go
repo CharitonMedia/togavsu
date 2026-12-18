@@ -412,17 +412,20 @@ func TestApprovalRequiresPublishedSourceAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if grant, err := fx.approval.Approve(ctx, fx.admin, sel); err == nil || grant.Revision != "" {
-		t.Fatalf("approval with missing source outcome: %+v %v", grant, err)
+	grant, err := fx.approval.Approve(ctx, fx.admin, sel)
+	if err != nil || grant.Revision != sel.Revision || grant.CommitAllowed || grant.DomainWrites != 0 {
+		t.Fatalf("approval did not recover the source publication: %+v %v", grant, err)
 	}
-	if _, ok, err := fx.repo.ContactApproval(ctx, scope); err != nil || ok {
-		t.Fatalf("approval seal was unexpectedly published: %v %v", ok, err)
+	published, err := fx.audit.Get(ctx, domain.ID(assoc.OutcomeAuditID))
+	if err != nil || published.ActorID != fx.admin.UserID || !portablesource.MatchesPublishedAssociationAudit(published, assoc) {
+		t.Fatalf("recovered source publication %+v %v", published, err)
 	}
 	if _, err := fx.repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if countField(t, fx, "approval_published") != 0 {
-		t.Fatal("audit contained a publication with a dangling binding reference")
+	kept, err := fx.audit.Get(ctx, domain.ID(assoc.OutcomeAuditID))
+	if err != nil || kept.NewValue != published.NewValue {
+		t.Fatalf("source publication did not survive cleanup: %+v %v", kept, err)
 	}
 }
 
@@ -670,6 +673,144 @@ func TestOutcomeTraceSurvivesCleanup(t *testing.T) {
 	}
 }
 
+func TestLegacyJSONIntentRecoversAcrossReopen(t *testing.T) {
+	raw := archive(t, "export-1", contactLine("c-ready", secretName, ""))
+	t.Run("completed", func(t *testing.T) {
+		ctx := context.Background()
+		fx := newFixture(t, raw)
+		sel, sealed := fx.publishLegacy(t, fx.selection("c-ready"), false)
+		fx.reopen(t)
+		other := testPrincipal(t, 11)
+		fx.user(other, domain.RoleAdmin, true)
+		granted, err := fx.approval.Revalidate(ctx, other, sel)
+		if err != nil || granted.Revision != sel.Revision || granted.CommitAllowed || granted.DomainWrites != 0 {
+			t.Fatalf("grant %+v %v", granted, err)
+		}
+		if countField(t, fx, "approval_published") != 1 || countField(t, fx, "approval_intent") != 1 {
+			t.Fatalf("published %d intent %d", countField(t, fx, "approval_published"), countField(t, fx, "approval_intent"))
+		}
+		intent := rowByField(t, fx, "approval_intent")
+		if string(intent.ID) != sealed.IntentAuditID || !strings.HasPrefix(intent.NewValue, "{") {
+			t.Fatalf("intent was rewritten: %+v", intent)
+		}
+		if _, err := fx.approval.Revalidate(ctx, other, sel); err != nil {
+			t.Fatal(err)
+		}
+		if countField(t, fx, "approval_published") != 1 {
+			t.Fatal("completed outcome was appended again")
+		}
+	})
+	t.Run("pending", func(t *testing.T) {
+		ctx := context.Background()
+		fx := newFixture(t, raw)
+		sel, sealed := fx.publishLegacy(t, fx.selection("c-ready"), true)
+		fx.reopen(t)
+		other := testPrincipal(t, 12)
+		fx.user(other, domain.RoleAdmin, true)
+		if _, err := fx.approval.Revalidate(ctx, other, sel); err != nil {
+			t.Fatal(err)
+		}
+		outcome := rowByField(t, fx, "approval_published")
+		if string(outcome.ID) != sealed.OutcomeAuditID || outcome.ActorID != fx.admin.UserID {
+			t.Fatalf("outcome %+v stored %s", outcome, sealed.OutcomeAuditID)
+		}
+		if strings.Contains(outcome.NewValue, verifiedSet) || strings.Contains(outcome.NewValue, secretName) {
+			t.Fatalf("recovered outcome copied protected text: %s", outcome.NewValue)
+		}
+		intent := rowByField(t, fx, "approval_intent")
+		if !strings.HasPrefix(intent.NewValue, "{") || !strings.Contains(intent.NewValue, sealed.Revision) {
+			t.Fatalf("intent was rewritten: %s", intent.NewValue)
+		}
+		if _, err := fx.approval.Revalidate(ctx, other, sel); err != nil || countField(t, fx, "approval_published") != 1 {
+			t.Fatalf("second recovery err=%v count=%d", err, countField(t, fx, "approval_published"))
+		}
+	})
+	t.Run("stale refresh", func(t *testing.T) {
+		ctx := context.Background()
+		fx := newFixture(t, raw)
+		sel, sealed := fx.publishLegacy(t, fx.selection("c-ready"), true)
+		other := testPrincipal(t, 13)
+		fx.user(other, domain.RoleAdmin, true)
+		fx.contracts.contract.TableVersion = "2151"
+		fresh, err := fx.approval.Revision(ctx, other, fx.selection("c-ready"))
+		if err != nil || fresh == sel.Revision {
+			t.Fatalf("fresh %s err %v", fresh, err)
+		}
+		replacement := fx.selection("c-ready")
+		replacement.Revision = fresh
+		granted, err := fx.approval.Approve(ctx, other, replacement)
+		if err != nil || granted.Revision != fresh || granted.DomainWrites != 0 {
+			t.Fatalf("refresh %+v %v", granted, err)
+		}
+		var prior domain.AuditEntry
+		for _, row := range fx.rows(t) {
+			if row.Field == "approval_published" && string(row.ID) == sealed.OutcomeAuditID {
+				prior = row
+			}
+		}
+		if prior.ActorID != fx.admin.UserID {
+			t.Fatalf("prior outcome %+v", prior)
+		}
+		intent := rowByID(t, fx, sealed.IntentAuditID)
+		if !strings.HasPrefix(intent.NewValue, "{") {
+			t.Fatalf("prior intent was rewritten: %s", intent.NewValue)
+		}
+	})
+}
+
+func TestMissingBindingAuditRecoveredBeforeCleanup(t *testing.T) {
+	ctx := context.Background()
+	raw := archive(t, "export-1", contactLine("c-ready", secretName, ""))
+	fx := prepareFixture(t, raw, true)
+	assoc, ok, err := fx.repo.Association(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	if err != nil || !ok {
+		t.Fatalf("association ok=%v err=%v", ok, err)
+	}
+	if _, err := fx.audit.Get(ctx, domain.ID(assoc.OutcomeAuditID)); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("publication row already present: %v", err)
+	}
+	blocked := &blockField{base: fx.audit, field: "source_association_published"}
+	refused, err := New(fx.repo, fx.users, fx.contracts, blocked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel := fx.selection("c-ready")
+	revision, err := refused.Revision(ctx, fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Revision = revision
+	if _, err := refused.Approve(ctx, fx.admin, sel); err == nil || strings.Contains(err.Error(), secretName) {
+		t.Fatalf("approval acknowledged a missing binding audit: %v", err)
+	}
+	if countField(t, fx, "approval_published") != 0 || countAny(t, fx, "source_association_published") != 0 {
+		t.Fatal("a blocked binding recovery was stored")
+	}
+	grantedSel := fx.approveReady(t, "c-ready")
+	if _, err := fx.repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	outcome := rowByField(t, fx, "approval_published")
+	trace := parseTrace(t, outcome.NewValue)
+	if trace["binding"] != assoc.OutcomeAuditID || trace["profile"] != profileID || trace["evidence_revision"] != revCurrent || trace["revision"] != grantedSel.Revision {
+		t.Fatalf("trace %+v", trace)
+	}
+	binding, err := fx.audit.Get(ctx, domain.ID(trace["binding"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.ActorID != fx.admin.UserID || binding.Field != "source_association_published" {
+		t.Fatalf("binding row %+v", binding)
+	}
+	linked := parseTrace(t, binding.NewValue)
+	if linked["system"] != verifiedSys || linked["dataset"] != verifiedSet || linked["evidence"] != evidenceRef || linked["revision"] != revCurrent {
+		t.Fatalf("linked %+v", linked)
+	}
+	if strings.Contains(outcome.NewValue, verifiedSet) || strings.Contains(outcome.NewValue, secretRaw) || strings.Contains(outcome.NewValue, "c-ready") {
+		t.Fatalf("approval row copied protected text: %s", outcome.NewValue)
+	}
+}
+
 func TestApprovalSourcesDoNotImportWriters(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -716,6 +857,10 @@ type fixture struct {
 }
 
 func newFixture(t *testing.T, raw []byte) *fixture {
+	return prepareFixture(t, raw, false)
+}
+
+func prepareFixture(t *testing.T, raw []byte, blockSourcePublication bool) *fixture {
 	t.Helper()
 	key := bytes.Repeat([]byte{7}, 32)
 	dir := t.TempDir()
@@ -738,7 +883,11 @@ func newFixture(t *testing.T, raw []byte) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := portablesource.New(repo, gate, rec)
+	var sourceRecorder portablesource.Recorder = rec
+	if blockSourcePublication {
+		sourceRecorder = &blockField{base: rec, field: "source_association_published"}
+	}
+	source, err := portablesource.New(repo, gate, sourceRecorder)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -752,7 +901,12 @@ func newFixture(t *testing.T, raw []byte) *fixture {
 	}
 	fx.stage(t, fx.job, raw)
 	fx.review(t, fx.job, raw)
-	if _, err := source.Confirm(context.Background(), admin, portablesource.Confirmation{FirmID: fx.install, ProfileID: profileID, JobID: fx.job, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); err != nil {
+	_, err = source.Confirm(context.Background(), admin, portablesource.Confirmation{FirmID: fx.install, ProfileID: profileID, JobID: fx.job, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent})
+	if blockSourcePublication {
+		if err == nil {
+			t.Fatal("source publication was stored while the recorder was blocked")
+		}
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	return fx
@@ -769,6 +923,62 @@ func (fx *fixture) serviceWithContract(t *testing.T) *Service {
 
 func (fx *fixture) selection(ids ...string) Selection {
 	return Selection{FirmID: fx.install, JobID: fx.job, ProfileID: profileID, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent, SourceIDs: ids}
+}
+
+func (fx *fixture) reopen(t *testing.T) {
+	t.Helper()
+	repo, err := portableimport.OpenRepository(fx.dir, fx.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.repo = repo
+	fx.approval = fx.serviceWithContract(t)
+}
+
+func (fx *fixture) publishLegacy(t *testing.T, sel Selection, blockOutcome bool) (Selection, portableimport.ContactApproval) {
+	t.Helper()
+	ctx := context.Background()
+	derived, err := fx.approval.derive(ctx, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := newOperation(derived.approval, fx.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Revision = approval.Revision
+	_, err = fx.repo.PublishContactApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job}, approval, func(phase string, got portableimport.ContactApproval) error {
+		id := domain.ID(got.IntentAuditID)
+		field := "approval_intent"
+		if phase != portableimport.ApprovalPhaseIntent {
+			if blockOutcome {
+				return errors.New("outcome stopped")
+			}
+			id = domain.ID(got.OutcomeAuditID)
+			field = "approval_published"
+		}
+		raw, marshalErr := json.Marshal(legacyApprovalAuditBinding{
+			PreviewRevision: got.Revision, ArchiveDigest: got.ArchiveDigest, ProfileID: got.ProfileID,
+			SourceSystem: got.SourceSystem, DatasetID: got.DatasetID, EvidenceReference: got.EvidenceReference,
+			EvidenceRevision: got.EvidenceRevision,
+		})
+		if marshalErr != nil {
+			return marshalErr
+		}
+		_, recordErr := fx.audit.Record(ctx, fx.admin, audit.Change{
+			ID: id, Entity: auditEntity, EntityID: approvalEntityID(got.FirmID, got.JobID),
+			Field: field, New: string(raw), Reason: "contact import approval",
+		})
+		return recordErr
+	}, func() error { return nil })
+	if blockOutcome {
+		if err == nil {
+			t.Fatal("legacy outcome was stored")
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return sel, approval
 }
 
 func (fx *fixture) approveReady(t *testing.T, id string) Selection {
@@ -847,7 +1057,11 @@ func (fx *fixture) rows(t *testing.T) []domain.AuditEntry {
 }
 
 type blockOutcome struct {
-	base         Recorder
+	base interface {
+		Get(context.Context, domain.ID) (domain.AuditEntry, error)
+		Record(context.Context, domain.Principal, audit.Change) (domain.AuditEntry, error)
+		Rows(context.Context, audit.RowQuery) ([]domain.AuditEntry, error)
+	}
 	block        bool
 	blockField   string
 	legacyIntent string
@@ -855,6 +1069,10 @@ type blockOutcome struct {
 
 func (b *blockOutcome) Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error) {
 	return b.base.Get(ctx, id)
+}
+
+func (b *blockOutcome) Rows(ctx context.Context, query audit.RowQuery) ([]domain.AuditEntry, error) {
+	return b.base.Rows(ctx, query)
 }
 
 func (b *blockOutcome) Record(ctx context.Context, principal domain.Principal, change audit.Change) (domain.AuditEntry, error) {
@@ -871,6 +1089,50 @@ func (b *blockOutcome) Record(ctx context.Context, principal domain.Principal, c
 	return b.base.Record(ctx, principal, change)
 }
 
+type blockField struct {
+	base interface {
+		Get(context.Context, domain.ID) (domain.AuditEntry, error)
+		Record(context.Context, domain.Principal, audit.Change) (domain.AuditEntry, error)
+		Rows(context.Context, audit.RowQuery) ([]domain.AuditEntry, error)
+	}
+	field string
+}
+
+func (b *blockField) Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error) {
+	return b.base.Get(ctx, id)
+}
+
+func (b *blockField) Rows(ctx context.Context, query audit.RowQuery) ([]domain.AuditEntry, error) {
+	return b.base.Rows(ctx, query)
+}
+
+func (b *blockField) Record(ctx context.Context, principal domain.Principal, change audit.Change) (domain.AuditEntry, error) {
+	if change.Field == b.field {
+		return domain.AuditEntry{}, errors.New("audit stopped")
+	}
+	return b.base.Record(ctx, principal, change)
+}
+
+func rowByField(t *testing.T, fx *fixture, field string) domain.AuditEntry {
+	t.Helper()
+	for _, row := range fx.rows(t) {
+		if row.Field == field {
+			return row
+		}
+	}
+	t.Fatalf("missing %s", field)
+	return domain.AuditEntry{}
+}
+
+func rowByID(t *testing.T, fx *fixture, id string) domain.AuditEntry {
+	t.Helper()
+	row, err := fx.audit.Get(context.Background(), domain.ID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
 func parseTrace(t *testing.T, value string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -882,6 +1144,17 @@ func parseTrace(t *testing.T, value string) map[string]string {
 		out[key] = val
 	}
 	return out
+}
+
+func countAny(t *testing.T, fx *fixture, field string) int {
+	t.Helper()
+	n := 0
+	for _, row := range fx.rows(t) {
+		if row.Field == field {
+			n++
+		}
+	}
+	return n
 }
 
 func countField(t *testing.T, fx *fixture, field string) int {

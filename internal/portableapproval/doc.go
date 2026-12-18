@@ -18,9 +18,13 @@
 // audit value is `revision`, `profile`, `evidence`, `evidence_revision`, and
 // `binding`. `binding` is the published source-association audit id. That row
 // holds the verified source system, dataset, and evidence revision, and it
-// remains after the staging scope is cancelled or removed. The approval value
-// does not include evidence payload, contact names, source contact ids, or the
-// dataset id. CommitAllowed stays false. There is no
+// remains after the staging scope is cancelled or removed. If that publication
+// row is missing, it is appended from the stored association and the original
+// association actor before the approval outcome is acknowledged. The approval
+// value does not include evidence payload, contact names, source contact ids,
+// or the dataset id. An older intent whose value is the JSON binding, or only
+// the preview revision, is accepted when it matches the seal and is not
+// rewritten. CommitAllowed stays false. There is no
 // HTTP route and no domain write. Wider entities stay outside this boundary.
 // A later transactional writer is expected to call Revalidate and to insert
 // only the granted contacts through the normal contact service.

@@ -575,8 +575,7 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 		id = domain.ID(approval.OutcomeAuditID)
 		field = "approval_abandoned"
 	}
-	sum := sha256.Sum256([]byte(auditEntity + "\x00" + approval.FirmID + "\x00" + approval.JobID))
-	entityID := domain.ID(hex.EncodeToString(sum[:]))
+	entityID := approvalEntityID(approval.FirmID, approval.JobID)
 	trace, err := s.approvalTrace(ctx, approval)
 	if err != nil {
 		return err
@@ -587,15 +586,14 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 		if err != nil {
 			return fmt.Errorf("portable contact approval audit intent unavailable: %w", err)
 		}
+		// Older intents stored the preview revision, or the JSON binding written
+		// before the trace format. Both stay as first written.
 		if intent.ActorID != domain.ID(approval.AdministratorID) || intent.Entity != auditEntity ||
 			intent.EntityID != entityID || intent.Field != "approval_intent" ||
 			!matchesApprovalIntent(intent.NewValue, trace, approval) {
 			return errors.New("portable contact approval audit intent does not match the seal")
 		}
-		principal = domain.Principal{UserID: intent.ActorID, Source: domain.ActorSource(intent.Source)}
-		for _, role := range strings.Split(intent.Role, ",") {
-			principal.Roles = append(principal.Roles, domain.Role(role))
-		}
+		principal = principalFromAudit(intent)
 		reason = intent.Reason
 	}
 	return s.record(ctx, principal, audit.Change{
@@ -611,10 +609,12 @@ func matchesApprovalIntent(value, trace string, approval portableimport.ContactA
 		return true
 	}
 	var binding legacyApprovalAuditBinding
-	if err := json.Unmarshal([]byte(value), &binding); err != nil {
+	dec := json.NewDecoder(strings.NewReader(value))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&binding); err != nil {
 		return false
 	}
-	return binding == (legacyApprovalAuditBinding{
+	return binding == legacyApprovalAuditBinding{
 		PreviewRevision:   approval.Revision,
 		ArchiveDigest:     approval.ArchiveDigest,
 		ProfileID:         approval.ProfileID,
@@ -622,9 +622,10 @@ func matchesApprovalIntent(value, trace string, approval portableimport.ContactA
 		DatasetID:         approval.DatasetID,
 		EvidenceReference: approval.EvidenceReference,
 		EvidenceRevision:  approval.EvidenceRevision,
-	})
+	}
 }
 
+// legacyApprovalAuditBinding is the JSON audit value written before the trace format.
 type legacyApprovalAuditBinding struct {
 	PreviewRevision   string `json:"preview_revision"`
 	ArchiveDigest     string `json:"archive_digest"`
@@ -635,9 +636,24 @@ type legacyApprovalAuditBinding struct {
 	EvidenceRevision  string `json:"evidence_revision"`
 }
 
+func approvalEntityID(firmID, jobID string) domain.ID {
+	sum := sha256.Sum256([]byte(auditEntity + "\x00" + firmID + "\x00" + jobID))
+	return domain.ID(hex.EncodeToString(sum[:]))
+}
+
+func principalFromAudit(row domain.AuditEntry) domain.Principal {
+	principal := domain.Principal{UserID: row.ActorID, Source: domain.ActorSource(row.Source)}
+	for _, role := range strings.Split(row.Role, ",") {
+		principal.Roles = append(principal.Roles, domain.Role(role))
+	}
+	return principal
+}
+
 // approvalTrace is the plaintext approval audit value. It names the revision,
 // profile id, and evidence reference, and points at the published source-binding
-// audit row, which records the source system and dataset without the payload.
+// audit row. Source system, dataset, and evidence payload stay on that row.
+// The binding row is appended from the stored association when publication of
+// the source outcome was interrupted.
 func (s *Service) approvalTrace(ctx context.Context, approval portableimport.ContactApproval) (string, error) {
 	assoc, ok, err := s.repo.LockedAssociation(portableimport.Scope{Owner: approval.FirmID, Job: approval.JobID})
 	if err != nil || !ok || assoc.OutcomeAuditID == "" {
@@ -648,12 +664,8 @@ func (s *Service) approvalTrace(ctx context.Context, approval portableimport.Con
 		assoc.SourceSystem != approval.SourceSystem || assoc.DatasetID != approval.DatasetID {
 		return "", errors.New("portable contact approval audit failed: verified binding does not match the seal")
 	}
-	outcome, err := s.recorder.Get(ctx, domain.ID(assoc.OutcomeAuditID))
-	if err != nil {
-		return "", fmt.Errorf("portable contact approval audit failed: source binding outcome unavailable: %w", err)
-	}
-	if !portablesource.MatchesPublishedAssociationAudit(outcome, assoc) {
-		return "", errors.New("portable contact approval audit failed: source binding outcome does not match the seal")
+	if err := s.ensureBindingPublished(ctx, assoc); err != nil {
+		return "", err
 	}
 	return strings.Join([]string{
 		"revision=" + approval.Revision,
@@ -662,6 +674,36 @@ func (s *Service) approvalTrace(ctx context.Context, approval portableimport.Con
 		"evidence_revision=" + assoc.EvidenceRevision,
 		"binding=" + assoc.OutcomeAuditID,
 	}, " "), nil
+}
+
+func (s *Service) ensureBindingPublished(ctx context.Context, assoc portableimport.Association) error {
+	published, err := portablesource.AssociationAuditChange(portableimport.AssociationPhaseOutcome, assoc)
+	if err != nil {
+		return fmt.Errorf("portable contact approval audit failed: %w", err)
+	}
+	row, err := s.recorder.Get(ctx, published.ID)
+	if err == nil {
+		if !portablesource.MatchesPublishedAssociationAudit(row, assoc) {
+			return errors.New("portable contact approval audit failed: verified binding audit does not match the seal")
+		}
+		return nil
+	}
+	if !errors.Is(err, repository.ErrNotFound) {
+		return fmt.Errorf("portable contact approval audit failed: %w", err)
+	}
+	intentChange, err := portablesource.AssociationAuditChange(portableimport.AssociationPhaseIntent, assoc)
+	if err != nil {
+		return fmt.Errorf("portable contact approval audit failed: %w", err)
+	}
+	intent, err := s.recorder.Get(ctx, intentChange.ID)
+	if err != nil {
+		return fmt.Errorf("portable contact approval audit failed: source binding publication is not durable: %w", err)
+	}
+	if intent.ActorID != domain.ID(assoc.AdministratorID) || intent.Entity != intentChange.Entity ||
+		intent.EntityID != intentChange.EntityID || intent.Field != intentChange.Field || intent.NewValue != intentChange.New {
+		return errors.New("portable contact approval audit failed: source binding intent does not match the seal")
+	}
+	return s.record(ctx, principalFromAudit(intent), published)
 }
 
 func (s *Service) record(ctx context.Context, principal domain.Principal, change audit.Change) error {
