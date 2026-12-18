@@ -82,6 +82,23 @@ def check_proxy_and_errors(config, secure):
     assert "http://" not in page["body"] and "https://" not in page["body"], "maintenance page loads an outside asset"
 
 
+def check_local_root_routes(config, mode):
+    """Only internal mode serves the local root. Public mode answers 404 on both
+    listeners, even when an install switched from internal keeps the old root."""
+    servers = list(config["apps"]["http"]["servers"].values())
+    assert len(servers) == 2, [server["listen"] for server in servers]
+    for server in servers:
+        text = json.dumps(server)
+        assert "/togavsu-local-root.crt" in text, (mode, server["listen"])
+        files = list(handlers(server, "file_server"))
+        if mode == "internal":
+            assert len(files) == 1, (server["listen"], files)
+            assert "pki/authorities/local" in text, server["listen"]
+        else:
+            assert not files and "pki/authorities" not in text, (server["listen"], files)
+            assert any(str(answer.get("status_code")) == "404" for answer in handlers(server, "static_response")), server["listen"]
+
+
 def check():
     caddy = os.environ.get("CADDY", "caddy")
     cases = {
@@ -124,10 +141,11 @@ def check():
         assert filters["request>uri"] == {"filter": "regexp", "regexp": r"^/share/f/[^?]*|\?.*"}, filters["request>uri"]
         assert filters["request>headers>Referer"]["filter"] == "delete"
         check_proxy_and_errors(config, secure)
+        check_local_root_routes(config, expected)
     invalid = subprocess.run(["sh", "-eu", "-c", '. "$1"', "sh", str(ROOT / "deploy/caddy/tls-mode.sh")],
                              env=dict(os.environ, TOGAVSU_TLS="invalid"), capture_output=True)
     assert invalid.returncode == 2
-    print("PASS: Caddy internal/public selection, overrides, IP default_sni and setup-code log redaction, one managed upstream and the maintenance answers (23 adaptations).")
+    print("PASS: Caddy internal/public selection, overrides, IP default_sni and setup-code log redaction, one managed upstream, the maintenance answers and the local root only in internal mode (23 adaptations).")
     check_live(caddy)
 
 
@@ -153,6 +171,46 @@ def fetch(port, request):
         key, _, value = line.partition(":")
         headers[key.strip().lower()] = value.strip()
     return lines[0], headers, body
+
+
+def fetch_plain(port, request):
+    """Plain HTTP on the redirect listener, as a staff computer that trusts nothing yet."""
+    with socket.create_connection(("127.0.0.1", port)) as tcp:
+        tcp.sendall(request.encode())
+        response = b""
+        while part := tcp.recv(65536):
+            response += part
+    head, _, body = response.partition(b"\r\n\r\n")
+    lines = head.decode().split("\r\n")
+    headers = {}
+    for line in lines[1:]:
+        key, _, value = line.partition(":")
+        headers[key.strip().lower()] = value.strip()
+    return lines[0], headers, body
+
+
+def check_local_root(port, http_port, temp):
+    """Both listeners hand out the local root, and only the root: never its private key."""
+    authority = Path(temp) / "caddy" / "pki" / "authorities" / "local"
+    root = (authority / "root.crt").read_bytes()
+    assert root.startswith(b"-----BEGIN CERTIFICATE-----"), root[:40]
+    assert (authority / "root.key").exists(), "test setup: Caddy wrote no root key to guard"
+    request = "GET /togavsu-local-root.crt HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+    for name, answer in (("https", fetch(port, request)), ("http", fetch_plain(http_port, request))):
+        status, headers, body = answer
+        assert status.endswith("200 OK"), (name, status, body)
+        assert body == root, (name, body[:80])
+        assert headers.get("content-type") == "application/x-x509-ca-cert", (name, headers)
+        assert headers.get("content-disposition") == "attachment; filename=togavsu-local-root.crt", (name, headers)
+    for path in ("/root.key", "/root.crt", "/togavsu-local-root.crt/../root.key", "/togavsu-local-root.crt%2f..%2froot.key",
+                 "/togavsu-local-root.key", "/intermediate.key"):
+        req = f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+        for name, (status, _, body) in (("https", fetch(port, req)), ("http", fetch_plain(http_port, req))):
+            assert b"PRIVATE KEY" not in body, (name, path, status)
+            assert body != root, (name, path, status)
+    # Everything else on plain HTTP still redirects to HTTPS.
+    status, headers, _ = fetch_plain(http_port, "GET /home HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+    assert status.endswith("308 Permanent Redirect") and headers.get("location") == "https://127.0.0.1/home", (status, headers)
 
 
 def check_live(caddy):
@@ -202,6 +260,7 @@ def check_live(caddy):
                 assert headers.get("content-type") == "application/problem+json", (path, headers)
                 assert headers.get("retry-after") == "10" and headers.get("cache-control") == "no-store", (path, headers)
                 assert json.loads(body) == {"code": "unavailable", "message": API_TEXT}, (path, body)
+            check_local_root(port, http_port, temp)
             # /api with no slash is a page path, not an API one.
             status, headers, _ = fetch(port, "GET /apiary HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
             assert headers.get("content-type") == "text/html; charset=utf-8", headers
@@ -213,7 +272,8 @@ def check_live(caddy):
         assert "keep=yes" not in "".join(logs), "Setup query string appeared in proxy error log"
         assert '"uri":"/setup"' in "".join(logs), "Proxy error path did not log the setup path"
         print("PASS: IP TLS without SNI serves /ready; a down core gets the maintenance page (HTML) and problem JSON "
-              "(/api/, /mcp); proxy error logs omit query strings and Referer.")
+              "(/api/, /mcp); proxy error logs omit query strings and Referer; "
+              "both listeners serve the local root and never its key.")
 
 
 if __name__ == "__main__":

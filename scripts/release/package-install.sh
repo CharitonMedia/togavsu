@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Builds the install zip a firm downloads from the release page: the rendered release
-# compose.yaml plus every deploy file it bind-mounts and the two release public keys,
-# all read from the tag (never the working tree). Run from the repository being packaged.
+# compose.yaml plus every deploy file it bind-mounts, the two release public keys and
+# the scripts that trust a local certificate on staff computers (deploy/trust, when the
+# tag has them; older tags predate them), all read from the tag (never the working tree).
+# Run from the repository being packaged.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 if [[ $# != 3 ]]; then
@@ -34,16 +36,19 @@ if outside:
 if re.search(r'^\s*build:', text, re.M):
     refuse('compose.yaml still builds images; package the rendered release compose')
 paths = sorted({s[2:] for s in sources} | {'deploy/release/cosign.pub', 'deploy/release/module-key.pub'})
+optional = ['deploy/trust/trust-local-certificate.ps1', 'deploy/trust/trust-local-certificate.sh']
 
 def git(*args):
     return subprocess.run(['git', *args], check=True, capture_output=True).stdout
 
 files = []
-for path in paths:
+for path in paths + optional:
     try:
         listing = git('ls-tree', ref, '--', path).decode().split()
     except subprocess.CalledProcessError:
         refuse(path + ' is missing at ' + ref)
+    if path in optional and not listing:
+        continue
     if len(listing) < 4 or listing[1] != 'blob':
         refuse(path + ' is missing at ' + ref)
     mode = 0o755 if listing[0] == '100755' else 0o644
