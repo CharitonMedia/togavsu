@@ -79,6 +79,23 @@ func TestPublicReviewOmitsProtectedAggregates(t *testing.T) {
 	if changed := publicReview("abc", preview); changed != page {
 		t.Fatalf("review exposes record-level differences: %+v vs %+v", page, changed)
 	}
+	preview.Findings = append(preview.Findings,
+		portableimport.Finding{Code: "module_data_excluded", Message: reviewSecretWho},
+		portableimport.Finding{Code: "unsupported_entity", Entity: reviewSecretID, Message: reviewSecretAlt},
+	)
+	page = publicReview("abc", preview)
+	if !page.ModuleDataExcluded || !page.UnsupportedTypes {
+		t.Fatalf("review omits archive-level exceptions: %+v", page)
+	}
+	raw, err = json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{reviewSecretID, reviewSecretWho, reviewSecretAlt} {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("archive-level status disclosed %q: %s", secret, raw)
+		}
+	}
 }
 
 func TestPortableStagingCleanupRemovesFailedAndExpiredUploads(t *testing.T) {
@@ -211,12 +228,14 @@ func TestPortableReviewScreen(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatal(body)
 	}
-	for _, want := range []string{"Review status", "not_evaluated", "Record-level findings, counts, and source identifiers are hidden", "This archive needs attention", "Commit is not available", "Cancel review", "Reload", reviewCSRF} {
+	for _, want := range []string{"Review status", "not_evaluated", "Record-level findings, counts, and source identifiers are hidden", "This archive needs attention", "validate the export", "Commit is not available", "Cancel review", "Reload", reviewCSRF} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, "record does not match the staged shape") {
+	if strings.Contains(body, "record does not match the staged shape") ||
+		strings.Contains(body, "excludes module data") ||
+		strings.Contains(body, "manifest declares a data type") {
 		t.Fatal("page disclosed a protected exception")
 	}
 	for _, secret := range reviewSecrets(archive) {

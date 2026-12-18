@@ -24,7 +24,12 @@
 </tbody>
 </table>
 {{if .ProtectedWithheld}}<p>Record-level findings, counts, and source identifiers are hidden because authorization has not been evaluated.</p>{{end}}
-{{if .ReviewBlocked}}<p role="status">This archive needs attention. Check the source export and stage a corrected archive.</p>{{end}}
+{{if .ReviewBlocked}}<div role="status">
+<p>This archive needs attention.</p>
+{{if .ModuleDataExcluded}}<p>This review excludes module data. Generate a core-only portable export for this review and keep the module export for separate handling.</p>{{end}}
+{{if .UnsupportedTypes}}<p>The manifest declares a data type this review does not support. Check that the source exporter targets Togavsu’s core portable archive format.</p>{{end}}
+<p>Ask the source export administrator to validate the export, correct any errors in the source system, and generate a fresh archive. Stage the new archive here.</p>
+</div>{{end}}
 <p>Commit is not available. This screen does not write firm records.</p>
 <form method="post" action="/admin/portable-import/{{.Job}}/reload" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Reload</button></form>
 <form method="post" action="/admin/portable-import/{{.Job}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Cancel review</button></form>

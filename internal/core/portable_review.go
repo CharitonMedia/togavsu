@@ -252,6 +252,16 @@ func publicReview(job string, preview portableimport.Preview) dashboard.Portable
 		SchemaKeywords:   allow(preview.SchemaKeywords, "not_applied"),
 		Authorization:    allow(preview.Authorization, "not_evaluated"),
 	}
+	// Only show exceptions derived from archive members or the manifest.
+	// Record-derived findings can reveal protected data even without an ID.
+	for _, finding := range preview.Findings {
+		switch finding.Code {
+		case "module_data_excluded":
+			page.ModuleDataExcluded = true
+		case "unsupported_entity":
+			page.UnsupportedTypes = true
+		}
+	}
 	if page.Authorization == "" {
 		page.Authorization = "not_evaluated"
 	}

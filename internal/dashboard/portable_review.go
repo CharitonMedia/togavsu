@@ -32,19 +32,21 @@ const PortableReviewTooLarge = "The archive is larger than this review can accep
 // PortableReviewPage carries archive-level status. Record findings, counts,
 // and source identifiers stay in encrypted staging.
 type PortableReviewPage struct {
-	Job               string
-	Unavailable       bool
-	Cancelled         bool
-	Staged            bool
-	SourceBinding     string
-	Completeness      string
-	DeclarationCheck  string
-	SchemaKeywords    string
-	CommitAllowed     bool
-	DomainWrites      int
-	Authorization     string
-	ProtectedWithheld bool
-	ReviewBlocked     bool
+	Job                string
+	Unavailable        bool
+	Cancelled          bool
+	Staged             bool
+	SourceBinding      string
+	Completeness       string
+	DeclarationCheck   string
+	SchemaKeywords     string
+	CommitAllowed      bool
+	DomainWrites       int
+	Authorization      string
+	ProtectedWithheld  bool
+	ReviewBlocked      bool
+	ModuleDataExcluded bool
+	UnsupportedTypes   bool
 }
 
 // PortableReviewAdmin is the core staging service behind the review screen.
