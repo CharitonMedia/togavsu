@@ -23,6 +23,10 @@ const (
 	sourcePayloadMax  = 1 << 20
 )
 
+// sourceMarkerGate runs after intake bytes are stored and before the marker is
+// published, while the upload lock is held. Tests use it to pause that gap.
+var sourceMarkerGate = func() {}
+
 type sourceIntake struct {
 	profile   string
 	reference string
@@ -40,6 +44,8 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 	if err := r.ParseForm(); err != nil {
 		return sourceReadError(err)
 	}
+	unlock := a.lockJob(job)
+	defer unlock()
 	if err := a.refuseBoundIntake(r.Context(), p, install, job); err != nil {
 		return err
 	}
@@ -53,6 +59,10 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 			return err
 		}
 		if err := a.registerIntake(r.Context(), p, install, fields); err != nil {
+			return err
+		}
+		sourceMarkerGate()
+		if err := a.refuseBoundIntake(r.Context(), p, install, job); err != nil {
 			return err
 		}
 		return a.writeMarker(r.Context(), p, job, sourceIntakeField, in.profile+"\n"+in.reference+"\n"+in.revision)
@@ -104,6 +114,8 @@ func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Pr
 	if err != nil {
 		return err
 	}
+	unlock := a.lockJob(job)
+	defer unlock()
 	marker, hasMarker, err := a.readIntake(r.Context(), job)
 	if err != nil {
 		return sourceAuditError()

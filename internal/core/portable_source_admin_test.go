@@ -369,6 +369,71 @@ func TestConfirmedUploadKeepsOriginalRevision(t *testing.T) {
 	}
 }
 
+func TestIntakePublicationSerializesWithConfirmation(t *testing.T) {
+	rh := newReviewHarness(t)
+	job := rh.stageJob(reviewOwnerA, syntheticArchive(t))
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	sourceMarkerGate = func() {
+		close(entered)
+		<-release
+	}
+	t.Cleanup(func() { sourceMarkerGate = func() {} })
+
+	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		firstDone <- rh.postForm(reviewOwnerA, sourcePath(job), sourceIntakeForm())
+	}()
+	<-entered
+	secondDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		form := sourceIntakeForm()
+		form.Set("profile_id", "profile-racer")
+		form.Set("evidence_reference", "evidence-racer")
+		form.Set("evidence_revision", "rev-racer")
+		form.Set("evidence_payload", "racer-evidence-secret")
+		secondDone <- rh.postForm(reviewOwnerA, sourcePath(job), form)
+	}()
+	confirmDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		confirmDone <- rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+	}()
+	close(release)
+
+	first := <-firstDone
+	second := <-secondDone
+	early := <-confirmDone
+	assertSafeRedirect(t, first, "Independent evidence saved.")
+	assertSafeRedirect(t, second, dashboard.PortableSourceConflict)
+	assertSafeRedirect(t, early, dashboard.PortableSourceUnavailable)
+	if strings.Contains(second.Header().Get("Location"), "racer-evidence-secret") || strings.Contains(second.Header().Get("Location"), "rev-racer") {
+		t.Fatalf("racer redirect: %s", second.Header().Get("Location"))
+	}
+	reviewed := rh.postForm(reviewOwnerA, reviewPath(job), url.Values{"csrf": {reviewCSRF}})
+	assertSafeRedirect(t, reviewed, "Evidence review recorded.")
+	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
+
+	ctx := context.Background()
+	install := rh.repo.InstallationID()
+	admin := reviewPrincipal(reviewOwnerA)
+	binding, err := rh.source.Recall(ctx, admin, install, job)
+	if err != nil || binding.EvidenceRevision != reviewRevision || binding.CommitAllowed || binding.DomainWrites != 0 {
+		t.Fatalf("binding %+v %v", binding, err)
+	}
+	rows, err := rh.audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "source_intake"})
+	if err != nil || len(rows) == 0 || !strings.HasSuffix(rows[len(rows)-1].NewValue, "\n"+reviewRevision) {
+		t.Fatalf("marker %+v %v", rows, err)
+	}
+	if _, stored, err := rh.repo.Evidence(ctx, install, "evidence-racer", "rev-racer"); err != nil || stored {
+		t.Fatalf("racer intake stored: ok=%v err=%v", stored, err)
+	}
+	body := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "").Body.String()
+	if !strings.Contains(body, "is confirmed") || strings.Contains(body, "Save newer evidence revision") || strings.Contains(body, ">Approve<") || strings.Contains(body, "racer-evidence-secret") {
+		t.Fatal("confirmed page changed after the racing intake")
+	}
+}
+
 func confirmReady(t *testing.T, rh *reviewHarness, archive []byte) string {
 	t.Helper()
 	job := rh.stageJob(reviewOwnerA, archive)

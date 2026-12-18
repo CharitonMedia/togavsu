@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -31,7 +32,26 @@ const portableArchiveMax = 32 << 20
 // staging repository. Source evidence review and confirmation use the
 // association service. Approval and domain writes stay closed.
 type portableReviewAdmin struct {
-	app *App
+	app   *App
+	jobMu sync.Mutex
+	jobs  map[string]*sync.Mutex
+}
+
+// lockJob is the per-upload exclusion shared by intake publication and
+// confirmation. The caller releases it when the operation finishes.
+func (a *portableReviewAdmin) lockJob(job string) func() {
+	a.jobMu.Lock()
+	if a.jobs == nil {
+		a.jobs = map[string]*sync.Mutex{}
+	}
+	lock := a.jobs[job]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		a.jobs[job] = lock
+	}
+	a.jobMu.Unlock()
+	lock.Lock()
+	return lock.Unlock
 }
 
 func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job string) (dashboard.PortableReviewPage, error) {
