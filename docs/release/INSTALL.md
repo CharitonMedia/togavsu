@@ -31,7 +31,18 @@ A public domain gets a real certificate on its own once its DNS points at this c
    ```
 
    A source build takes about ten minutes the first time.
-6. Open the setup link. The setup code is already in it.
+6. Do this step on every install. On `localhost`, an IP address, a private name, or any address in internal mode (Certificates, below), trust the local certificate on this computer so the browser doesn't show Not secure. On a public certificate there is nothing to trust, and you go on to step 7.
+
+   On Linux, run `sh deploy/trust/trust-local-certificate.sh` the way you ran `docker compose up`: without `sudo` if you started Togavsu without it. The script asks the running Togavsu which certificate it uses; on a public certificate it says so and trusts nothing. It asks Docker as you, so it reaches the same Togavsu, and uses `sudo` only to add the certificate, which can ask for your password. It prints the certificate's SHA-256 fingerprint and SHA-1 thumbprint; keep both for staff computers.
+
+   On Windows, the script doesn't ask Togavsu itself. Follow Copying the certificate out, under Certificates below. If its first command prints `public`, go on to step 7. Otherwise keep the fingerprint and the thumbprint it has you read, then, in PowerShell opened as administrator, in the same folder, run this with the SHA-256 fingerprint in place of `AB:CD:...`:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1 -Address localhost -Fingerprint AB:CD:...
+   ```
+
+   Then close and reopen the browser. Certificates, below, covers staff computers.
+7. Open the setup link. The setup code is already in it.
 
 The first start writes the database passwords, the supervisor's token, and the field encryption key into Docker volumes. A one-time `migrate` step then sets up the database and locks the trust ledger and the audit log. From then on the app can add entries to either one but can't change or delete them. The core refuses to start on a database whose ledgers aren't locked. It never gets the database administrator's password; only the `migrate` step and the supervisor can read that (the `adminsecrets` volume).
 
@@ -68,7 +79,43 @@ Open Help & Training > Getting started > Admin next. It walks through every admi
 
 ## Certificates
 
-Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate. Browsers warn about a local certificate until you trust it (see Troubleshooting).
+Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate, and so does any address when `TOGAVSU_TLS=internal` is set, in `.env` (below) or in the shell that starts Togavsu. Browsers show Not secure on a local certificate until the computer trusts it.
+
+Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certificate.ps1` (Windows) or `deploy/trust/trust-local-certificate.sh` (Mac and Linux) to the staff computer and run it as administrator with the address staff type and the SHA-256 fingerprint from install step 6. On Windows, in PowerShell opened as administrator:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address togavsu.lan -Fingerprint <SHA-256 fingerprint>
+```
+
+On a Mac or Linux, in Terminal, run `sudo sh trust-local-certificate.sh togavsu.lan <SHA-256 fingerprint>`. On a Mac it adds the certificate to the System keychain, and macOS can ask for an administrator password in a window; allow it. The script downloads the certificate from `http://<address>/togavsu-local-root.crt`. That download isn't protected, so the script trusts the certificate for every user on that computer only when it is exactly one certificate and its fingerprint matches; otherwise it changes nothing. Then close and reopen the browser. Help & Training > Trust the local certificate (`/help/topics/trust-local-certificate`) has the same steps, but staff can read it only once their computer trusts the certificate, so give them these. The certificate lasts ten years; trust it again only after a reinstall with new data.
+
+Firefox on Windows and Mac uses the computer's list when Settings > Privacy & Security > Certificates > **Allow Firefox to automatically trust third-party root certificates you install** is ticked; tick it if Firefox still warns. Firefox on Linux, and sometimes Chrome on Linux, keep a list of their own; see By hand, below.
+
+### Copying the certificate out
+
+By hand, below, an older install, and a Windows computer that runs Togavsu (install step 6) need the certificate as a file. On the computer that runs Togavsu, in the Togavsu folder, copy it out in two steps. The first prints the mode Togavsu uses and, only when that is `internal`, sets the root aside inside the running Caddy:
+
+```sh
+docker compose exec -T caddy sh -c 'rm -f /tmp/togavsu-local-root.crt && . /etc/caddy/tls-mode.sh && echo $TOGAVSU_TLS && test $TOGAVSU_TLS = internal && cp /data/caddy/pki/authorities/local/root.crt /tmp/togavsu-local-root.crt'
+docker compose cp caddy:/tmp/togavsu-local-root.crt ./togavsu-local-root.crt
+```
+
+Delete any `togavsu-local-root.crt` left in the folder from before first. If the first command prints `public`, stop: Togavsu uses a public certificate, and the root left in Caddy's volume is from before, so don't hand it out. If either command fails, stop and don't use any file; the copy fails on purpose if Caddy was replaced in between. Read the file's two values there: on Windows, `certutil -dump togavsu-local-root.crt` shows the thumbprint as `Cert Hash(sha1)` and the fingerprint as `Cert Hash(sha256)`, and if it shows no `Cert Hash(sha256)` line, `certutil -decode togavsu-local-root.crt togavsu-local-root.der` followed by `certutil -hashfile togavsu-local-root.der SHA256` prints the fingerprint; on a Mac or Linux, `openssl x509 -in togavsu-local-root.crt -noout -fingerprint -sha1` prints the thumbprint, and the same with `-sha256` prints the fingerprint.
+
+### Older installs
+
+The nightly update replaces only the core, so an install set up before the trust scripts can show the help topic while its own files lack them. If the install folder has no `deploy/trust` folder, or `http://<address>/togavsu-local-root.crt` answers 404 on a local certificate, copy the new release's `deploy/caddy/Caddyfile` and `deploy/trust` folder from the install zip over the old ones, then run `docker compose restart caddy`. The full update under Module network limits on existing installs, below, covers these too. Until then, copy the certificate out as above and follow By hand on each staff computer.
+
+### By hand
+
+Only for a computer that can't run the script, an older install, or a browser with its own list. Use only a file copied out as above and carried over on a USB drive or a shared folder only you can write to. Never trust a file downloaded over the network this way: only the script checks a download safely. Check the file's value against the one read on the computer that runs Togavsu before you trust it.
+
+1. On Windows, double-click the file, open **Details**, and check that **Thumbprint** matches the SHA-1 thumbprint. If it doesn't, stop. Otherwise go back to **General** and click **Install Certificate**. Pick **Local Machine**, then **Place all certificates in the following store**, then **Browse**, and pick **Trusted Root Certification Authorities**. Click **Next**, then **Finish**.
+2. On a Mac, double-click the file and add it to the System keychain. In Keychain Access, double-click Caddy Local Authority and check that the SHA-256 fingerprint matches. If it doesn't, delete it. Otherwise open **Trust** and set **When using this certificate** to **Always Trust**.
+3. In Firefox on Linux, and in Chrome on Linux if it still warns, check the SHA-256 fingerprint, then import the file as an authority trusted for websites: in Firefox under Settings > Privacy & Security > Certificates > **View Certificates** > Authorities > **Import**, and in Chrome under Settings > Privacy and security > Security > **Manage certificates**.
+4. Close and reopen the browser.
+
+### Choosing the mode
 
 To force a mode, add the line `TOGAVSU_TLS=internal` or `TOGAVSU_TLS=public` to `.env`, then run `docker compose up -d --wait`. Remove the line, or set it to `auto`, to go back to picking by address. Public mode can't get a public certificate for a private name.
 
@@ -210,7 +257,7 @@ The backup carries the key to the firm's saved secrets (the mail server password
 
 ## Troubleshooting
 
-- **The browser warns about the certificate.** On a local certificate, copy Caddy's root certificate out with `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt` and trust it on each staff computer. For a public domain, check DNS, inbound ports 80 and 443, and `docker compose logs caddy`. Public mode gets and renews the certificate on its own.
+- **The browser warns about the certificate.** On a local certificate, that computer doesn't trust it yet; see Certificates, above. If it did before, Togavsu may have been reinstalled with new data, which makes a new certificate: run the trust script again. For a public domain, check DNS, inbound ports 80 and 443, and `docker compose logs caddy`. Public mode gets and renews the certificate on its own.
 - **`docker compose up` says port 80 or 443 is in use.** Stop the other web server on the computer, or give Togavsu a computer of its own.
 - **Startup fails with "domain file does not match TOGAVSU_DOMAIN".** It shows in `docker compose logs bootstrap`. You started with a different address than the first time. Put the original address back in `.env`.
 - **The core keeps restarting.** Run `docker compose logs core`. If it says "the append-only tables are not sealed", the `migrate` step didn't run or failed. Read `docker compose logs migrate`, fix what it reports, then run `docker compose up -d --wait` again.
