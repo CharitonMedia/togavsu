@@ -50,4 +50,12 @@
 // email_attachment. Portable import staging marks file versions not applicable
 // and does not read their bytes. Prepare does not call either package, write
 // domain rows, or copy bytes to disk.
+//
+// Plan turns that preparation into a destination handoff. The caller supplies
+// the only matter, contact, and folder destinations. A referenced id with no
+// single valid destination stays on the handoff and is held. A withheld
+// reference is not filled in from a mapping. Link intent is recorded only for
+// an archive kind whose file-service relationship is verified, and only when
+// both files are ready to insert and share one destination matter. Plan does
+// not write a file, a database row, a route, a permission, or a retention change.
 package portabledocuments
