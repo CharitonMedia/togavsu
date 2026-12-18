@@ -44,7 +44,10 @@ func TestProjectionRefusesUnsupportedFields(t *testing.T) {
 	}
 }
 
-func TestCommitPackageHasNoPublicRoute(t *testing.T) {
+// TestCommitWriterAllowsOnlyAdminCoreIntegration keeps the commit package off
+// HTTP, the dashboard, and Core. The only production callers are the admin
+// review wiring in Core.
+func TestCommitWriterAllowsOnlyAdminCoreIntegration(t *testing.T) {
 	set := token.NewFileSet()
 	err := filepath.WalkDir(".", func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
@@ -69,6 +72,12 @@ func TestCommitPackageHasNoPublicRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// These two files are the admin-only integration. Every other production
+	// file under the walked trees still cannot import the writer.
+	allowed := map[string]bool{
+		filepath.Join("..", "core", "app.go"):             false,
+		filepath.Join("..", "core", "portable_commit.go"): false,
+	}
 	for _, root := range []string{"../core", "../dashboard", "../portableapproval", "../portableimport"} {
 		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 			if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
@@ -83,14 +92,24 @@ func TestCommitPackageHasNoPublicRoute(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if pkg == "github.com/CharitonMedia/togavsu/internal/portablecommit" {
+				if pkg != "github.com/CharitonMedia/togavsu/internal/portablecommit" {
+					continue
+				}
+				clean := filepath.Clean(path)
+				if _, ok := allowed[clean]; !ok {
 					t.Fatalf("%s imports the commit writer", path)
 				}
+				allowed[clean] = true
 			}
 			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+	}
+	for path, seen := range allowed {
+		if !seen {
+			t.Fatalf("%s is an allowed admin integration but does not import the commit writer", path)
 		}
 	}
 }
