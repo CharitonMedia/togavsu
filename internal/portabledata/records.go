@@ -16,6 +16,17 @@ const (
 	maxStreamIDBytes = 16 << 20
 )
 
+// StreamAcceptsID reports whether a canonical JSONL stream can take another ID.
+// accepted is how many IDs are already in the stream, idBytes is their total
+// length, and nextLen is the next ID's length. Both the reader and the MyCase
+// preview use this so the aggregate ceilings stay in one place.
+func StreamAcceptsID(accepted, idBytes, nextLen int) bool {
+	if accepted >= maxStreamIDs || idBytes > maxStreamIDBytes {
+		return false
+	}
+	return nextLen <= maxStreamIDBytes-idBytes
+}
+
 // VerifyCoreRecordStreams checks the manifest header and the structure and ID
 // uniqueness of core JSONL streams. It checksums the same bytes it parses.
 func VerifyCoreRecordStreams(ctx context.Context, input io.ReaderAt, size int64) (ManifestHeader, error) {
@@ -47,10 +58,10 @@ func checkCoreMember(ctx context.Context, member *zip.File, output io.Writer) (i
 		if _, exists := seen[id]; exists {
 			return 0, fmt.Errorf("line %d: duplicate record ID", line+1)
 		}
-		idBytes += len(id)
-		if len(seen) >= maxStreamIDs || idBytes > maxStreamIDBytes {
+		if !StreamAcceptsID(len(seen), idBytes, len(id)) {
 			return 0, fmt.Errorf("line %d: record stream exceeds ID limits", line+1)
 		}
+		idBytes += len(id)
 		seen[id] = struct{}{}
 	}
 	return len(seen), lines.Err()

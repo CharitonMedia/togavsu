@@ -34,6 +34,8 @@ const (
 	previewContacts = "data/contacts.jsonl"
 )
 
+var errPreviewIDLimit = errors.New("mycase preview record stream exceeds ID limits")
+
 // PreviewMeta is archive metadata supplied by the caller. Empty source fields
 // are omitted. This package does not invent an export id, version, timestamp,
 // source system, or dataset, and it does not treat the supplied values as verified.
@@ -125,7 +127,10 @@ func BuildPreview(ctx context.Context, result Result, meta PreviewMeta) ([]byte,
 		Unresolved: copyUnresolved(result.Unresolved),
 	}
 	drafts := append(draftPeople(result.Contacts), draftCompanies(result.Companies)...)
-	lines, refs, gaps := selectDrafts(drafts)
+	lines, refs, gaps, err := selectDrafts(drafts)
+	if err != nil {
+		return nil, Report{}, err
+	}
 	report.Records = refs
 	report.Gaps = append(report.Gaps, gaps...)
 	sortGaps(report.Gaps)
@@ -293,7 +298,7 @@ func stageableSourceID(area, sourceID string) bool {
 	return len(canonicalID(area, sourceID)) <= maxPreviewID
 }
 
-func selectDrafts(drafts []previewDraft) ([][]byte, []RecordRef, []Gap) {
+func selectDrafts(drafts []previewDraft) ([][]byte, []RecordRef, []Gap, error) {
 	counts := make(map[string]int, len(drafts))
 	for _, draft := range drafts {
 		if strings.TrimSpace(draft.ref.SourceID) == "" {
@@ -301,14 +306,9 @@ func selectDrafts(drafts []previewDraft) ([][]byte, []RecordRef, []Gap) {
 		}
 		counts[draft.record.ID]++
 	}
-	lines := make([][]byte, 0, len(drafts))
-	refs := make([]RecordRef, 0, len(drafts))
 	var gaps []Gap
-	type selected struct {
-		line []byte
-		ref  RecordRef
-	}
-	chosen := make([]selected, 0, len(drafts))
+	kept := make([]previewDraft, 0, len(drafts))
+	var accepted, idBytes int
 	for _, draft := range drafts {
 		if strings.TrimSpace(draft.ref.SourceID) == "" {
 			gaps = append(gaps, draft.gaps...)
@@ -321,23 +321,29 @@ func selectDrafts(drafts []previewDraft) ([][]byte, []RecordRef, []Gap) {
 			gaps = append(gaps, Gap{Code: gapCollision, Area: draft.ref.Area, Row: draft.ref.Row, SourceID: draft.ref.SourceID})
 			continue
 		}
+		if !portabledata.StreamAcceptsID(accepted, idBytes, len(draft.record.ID)) {
+			return nil, nil, nil, errPreviewIDLimit
+		}
+		accepted++
+		idBytes += len(draft.record.ID)
 		gaps = append(gaps, draft.gaps...)
+		kept = append(kept, draft)
+	}
+	sort.Slice(kept, func(i, j int) bool { return kept[i].record.ID < kept[j].record.ID })
+	lines := make([][]byte, 0, len(kept))
+	refs := make([]RecordRef, 0, len(kept))
+	for _, draft := range kept {
 		line, err := encodeCanonical(draft.record)
 		if err != nil {
-			gaps = append(gaps, Gap{Code: gapMalformed, Area: draft.ref.Area, Row: draft.ref.Row, SourceID: draft.ref.SourceID})
-			continue
+			return nil, nil, nil, err
 		}
-		chosen = append(chosen, selected{line: line, ref: draft.ref})
+		if len(line) > maxPreviewLine {
+			return nil, nil, nil, errors.New("mycase preview record exceeds size limit")
+		}
+		lines = append(lines, line)
+		refs = append(refs, draft.ref)
 	}
-	sort.Slice(chosen, func(i, j int) bool { return chosen[i].ref.CanonicalID < chosen[j].ref.CanonicalID })
-	for _, item := range chosen {
-		lines = append(lines, item.line)
-		refs = append(refs, item.ref)
-	}
-	if lines == nil {
-		lines = [][]byte{}
-	}
-	return lines, refs, gaps
+	return lines, refs, gaps, nil
 }
 
 func hasGapCode(gaps []Gap, code string) bool {

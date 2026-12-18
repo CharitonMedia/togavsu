@@ -254,21 +254,40 @@ func TestPreviewOmitsUnmappedNameAndRefusesInventedMetadata(t *testing.T) {
 }
 
 func TestBuildPreviewRejectsCanonicalIDByteLimit(t *testing.T) {
-	const canonicalLen = 1 << 10
-	sourceLen := canonicalLen - len(areaContacts) - len(":")
-	count := (16 << 20) / canonicalLen
-	rows := make([]Contact, count+1)
+	sourceLen := maxPreviewID - len(canonicalID(areaContacts, ""))
 	given := "A"
-	for i := range rows {
-		rows[i] = Contact{SourceID: fixedWidthID(i, sourceLen), GivenName: &given, Row: i + 1}
+	var rows []Contact
+	var accepted, idBytes int
+	for {
+		id := fixedWidthID(len(rows), sourceLen)
+		next := len(canonicalID(areaContacts, id))
+		row := Contact{SourceID: id, GivenName: &given, Row: len(rows) + 1}
+		if !portabledata.StreamAcceptsID(accepted, idBytes, next) {
+			rows = append(rows, row)
+			break
+		}
+		rows = append(rows, row)
+		accepted++
+		idBytes += next
 	}
 	archive, report, err := BuildPreview(context.Background(), Result{Completeness: completenessPartial, Contacts: rows}, previewMeta())
-	if err == nil || archive != nil || len(report.Records) != 0 {
-		t.Fatalf("oversized preview returned %d bytes and %d records", len(archive), len(report.Records))
+	if err == nil || archive != nil || len(report.Records) != 0 || len(report.Gaps) != 0 || len(report.Findings) != 0 {
+		t.Fatalf("oversized preview returned %d bytes, %d records, %d gaps", len(archive), len(report.Records), len(report.Gaps))
 	}
-	if !strings.Contains(err.Error(), "record stream exceeds ID limits") {
+	if err.Error() != errPreviewIDLimit.Error() || strings.Contains(err.Error(), "aaaa") {
 		t.Fatal(err)
 	}
+
+	staged, stagedReport, err := PreviewContactsExport(context.Background(), strings.NewReader("MyCase ID,First Name,Last Name\nMC-1,Ada,Lovelace\n"), previewMeta())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stagedReport.Records) != 1 || stagedReport.Records[0].CanonicalID != "contacts:MC-1" {
+		t.Fatalf("reader report %+v", stagedReport.Records)
+	}
+	store := portableimport.NewStore()
+	preview := mustStagePreview(t, store, staged)
+	assertCleanPreview(t, preview, "inserted", "contacts:MC-1")
 }
 
 func fixedWidthID(n, length int) string {
