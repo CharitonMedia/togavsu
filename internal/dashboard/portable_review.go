@@ -154,6 +154,7 @@ type PortableReviewPage struct {
 	EvidencePayload        string
 	ApprovalState          string
 	ApprovalRevision       string
+	ApprovalOfferRevision  string
 	ApprovalAll            bool
 	ApprovalContacts       []PortableApprovalContact
 	ApprovalStored         string

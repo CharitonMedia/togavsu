@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -338,7 +338,8 @@ func TestPortableContactApprovalLargeSubset(t *testing.T) {
 	csrf := url.Values{"csrf": {reviewCSRF}}
 	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), csrf)
 	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
-	allRevision := approvalRevision(t, rh.follow(reviewOwnerA, confirmed).Body.String())
+	body := rh.follow(reviewOwnerA, confirmed).Body.String()
+	allRevision := approvalRevision(t, body)
 	excluded := approvalBulkID(count)
 	wide := url.Values{}
 	for i := 1; i < count; i++ {
@@ -347,11 +348,18 @@ func TestPortableContactApprovalLargeSubset(t *testing.T) {
 	if len(wide.Encode()) <= 64<<10 {
 		t.Fatal("uuid subset did not exceed 64 KiB")
 	}
+	if !strings.Contains(body, `src="/ui/static/portable-contact-selection.js"`) ||
+		!strings.Contains(body, `name="offer_revision" value="`+allRevision+`"`) {
+		t.Fatal("subset form is missing the mask script or offer revision")
+	}
 	mask := subsetMask(count - 1)
-	form := url.Values{"csrf": {reviewCSRF}, "intent": {"preview"}, "revision": {allRevision}, "mask": {mask}}
+	form := url.Values{"csrf": {reviewCSRF}, "intent": {"preview"}, "revision": {allRevision}, "offer_revision": {allRevision}, "mask": {mask}}
 	if len(form.Encode()) > 64<<10 {
 		t.Fatalf("compact subset is %d bytes", len(form.Encode()))
 	}
+	form.Set("offer_revision", strings.Repeat("cd", 32))
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), form), dashboard.PortableApprovalStale)
+	form.Set("offer_revision", allRevision)
 	preview := rh.postForm(reviewOwnerA, approvalPath(job), form)
 	if preview.Code != http.StatusOK {
 		t.Fatalf("subset preview: status %d, notice %q", preview.Code, approvalMessage(preview))
@@ -363,7 +371,7 @@ func TestPortableContactApprovalLargeSubset(t *testing.T) {
 	if strings.Contains(preview.Body.String(), `value="1499" checked`) || !strings.Contains(preview.Body.String(), excluded) {
 		t.Fatal("subset preview dropped the excluded contact or checked it")
 	}
-	staleMask := url.Values{"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {strings.Repeat("cd", 32)}, "mask": {mask}}
+	staleMask := url.Values{"csrf": {reviewCSRF}, "intent": {"approve"}, "revision": {strings.Repeat("cd", 32)}, "offer_revision": {allRevision}, "mask": {mask}}
 	assertSafeRedirect(t, rh.postForm(reviewOwnerA, approvalPath(job), staleMask), dashboard.PortableApprovalStale)
 	if _, ok, err := rh.repo.ContactApproval(context.Background(), approvalScope(t, rh, job)); err != nil || ok {
 		t.Fatalf("stale subset stored a seal ok=%v err=%v", ok, err)
@@ -430,7 +438,7 @@ func subsetMask(count int) string {
 	for i := 0; i < count; i++ {
 		raw[i>>3] |= 1 << (i & 7)
 	}
-	return hex.EncodeToString(raw)
+	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
 func approveAllForm(t *testing.T, body string) string {

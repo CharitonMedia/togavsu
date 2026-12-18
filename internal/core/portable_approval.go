@@ -2,7 +2,7 @@ package core
 
 import (
 	"context"
-	"encoding/hex"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"strconv"
@@ -210,6 +210,9 @@ func applyOffer(page dashboard.PortableReviewPage, offer portableapproval.Offer)
 	page.ApprovalState = dashboard.PortableApprovalStateOpen
 	page.ApprovalRevision = offer.Revision
 	page.ApprovalAll = sameIDs(offer.SourceIDs, offer.Eligible)
+	if page.ApprovalAll {
+		page.ApprovalOfferRevision = offer.Revision
+	}
 	page.ApprovalContacts = make([]dashboard.PortableApprovalContact, len(offer.Shown))
 	for i, contact := range offer.Shown {
 		_, ok := selected[contact.SourceID]
@@ -246,6 +249,9 @@ func (a *portableReviewAdmin) subsetIDs(r *http.Request, p domain.Principal, bas
 	}
 	var chosen []string
 	if mask != "" {
+		if r.PostFormValue("offer_revision") != offer.Revision {
+			return nil, approvalStale()
+		}
 		chosen, err = maskIDs(offer.Eligible, mask)
 	} else {
 		chosen, err = pickIDs(offer.Eligible, picks)
@@ -277,10 +283,7 @@ func pickIDs(eligible, picks []string) ([]string, error) {
 }
 
 func maskIDs(eligible []string, mask string) ([]string, error) {
-	if len(mask) == 0 || nonzero(len(mask)&1) {
-		return nil, errSubset
-	}
-	raw, err := hex.DecodeString(mask)
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(mask)
 	if err != nil {
 		return nil, errSubset
 	}
@@ -355,7 +358,7 @@ func acceptedContactForm(r *http.Request, intent string) bool {
 	}
 	for key := range r.Form {
 		switch key {
-		case "csrf", "revision", "source_id", "pick", "mask", "intent", "selection":
+		case "csrf", "revision", "offer_revision", "source_id", "pick", "mask", "intent", "selection":
 		default:
 			return false
 		}
