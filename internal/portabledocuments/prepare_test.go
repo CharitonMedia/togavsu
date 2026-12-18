@@ -453,6 +453,25 @@ func TestPrepareRejectsDeclaredBytesAboveCeiling(t *testing.T) {
 	}
 }
 
+func TestPreparationStopsWhenCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	check := &checker{
+		ctx: ctx,
+		fileRows: map[string]fileRec{
+			"file-1": {id: "file-1", current: "ver-1"},
+		},
+		versionRows: map[string]versionRec{
+			"ver-1": {id: "ver-1", fileID: "file-1", number: 1, usable: true},
+		},
+		verified: map[string]struct{}{"ver-1": {}},
+	}
+	prep, err := check.preparation(Result{Completeness: "complete"})
+	if prep != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("prep %v err %v", prep, err)
+	}
+}
+
 func TestPrepareRejectsPlainBytes(t *testing.T) {
 	body := []byte("not-a-zip")
 	prep, err := Prepare(context.Background(), bytes.NewReader(body), int64(len(body)))

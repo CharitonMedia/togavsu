@@ -275,6 +275,13 @@ func openErr(err error) error {
 }
 
 func (c *checker) preparation(result Result) (*Preparation, error) {
+	if err := c.ctx.Err(); err != nil {
+		return nil, err
+	}
+	grouped, err := c.versionsByFile()
+	if err != nil {
+		return nil, err
+	}
 	prep := &Preparation{
 		Completeness: result.Completeness,
 		Files:        []File{},
@@ -292,8 +299,11 @@ func (c *checker) preparation(result Result) (*Preparation, error) {
 	slices.Sort(ids)
 	attached := map[string]struct{}{}
 	for _, id := range ids {
+		if err := c.ctx.Err(); err != nil {
+			return nil, err
+		}
 		file := c.fileRows[id]
-		versions, err := c.preparedVersions(file, attached, prep)
+		versions, err := c.preparedVersions(grouped[file.id], attached, prep)
 		if err != nil {
 			return nil, err
 		}
@@ -307,6 +317,9 @@ func (c *checker) preparation(result Result) (*Preparation, error) {
 			Approved:       fileApproved(file, versions),
 		})
 	}
+	if err := c.ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(attached) != len(c.versionRows) {
 		return nil, errors.New("document validation failed")
 	}
@@ -314,11 +327,24 @@ func (c *checker) preparation(result Result) (*Preparation, error) {
 	return prep, nil
 }
 
-func (c *checker) preparedVersions(file fileRec, attached map[string]struct{}, prep *Preparation) ([]Version, error) {
-	var versions []Version
+// versionsByFile indexes each version once. Preparation then reads one file's
+// versions instead of scanning the whole set for every file.
+func (c *checker) versionsByFile() (map[string][]versionRec, error) {
+	grouped := make(map[string][]versionRec, len(c.fileRows))
 	for _, row := range c.versionRows {
-		if row.fileID != file.id {
-			continue
+		if err := c.ctx.Err(); err != nil {
+			return nil, err
+		}
+		grouped[row.fileID] = append(grouped[row.fileID], row)
+	}
+	return grouped, nil
+}
+
+func (c *checker) preparedVersions(rows []versionRec, attached map[string]struct{}, prep *Preparation) ([]Version, error) {
+	versions := make([]Version, 0, len(rows))
+	for _, row := range rows {
+		if err := c.ctx.Err(); err != nil {
+			return nil, err
 		}
 		version, err := c.preparedVersion(row, prep)
 		if err != nil {
