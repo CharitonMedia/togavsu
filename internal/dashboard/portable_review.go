@@ -3,10 +3,12 @@ package dashboard
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/url"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/help"
 )
 
 // PortableReviewPath is the administrator review screen for one staged portable archive.
@@ -75,26 +77,89 @@ const (
 // cancel still apply. The text carries no job, owner, or evidence fields.
 const PortableSourceEarlier = "Stage this archive again to record independent evidence. Reload and cancel still work for this upload."
 
+// PortableApprovalFormBytes caps the contact-approval form. Approve-all sends
+// no contact ids. A subset sends a mask of the ordered offer, not each id.
+const PortableApprovalFormBytes = 64 << 10
+
+// PortableApprovalStale means the posted revision is not the revision derived now.
+const PortableApprovalStale = "The contact approval revision is no longer current."
+
+// PortableApprovalDenied means the selection is not eligible new contacts.
+// The text does not name a contact.
+const PortableApprovalDenied = "This contact approval was denied."
+
+// PortableApprovalConflict means a different approval is already stored.
+const PortableApprovalConflict = "This contact approval conflicts with the stored approval."
+
+// PortableApprovalRejected means the form was refused before a seal was stored.
+const PortableApprovalRejected = "This contact approval could not be saved."
+
+// PortableApprovalStoredNotice is the redirect after a seal is published.
+const PortableApprovalStoredNotice = "Contact approval stored."
+
+// PortableApprovalNone means this upload has no contact-approval seal.
+const PortableApprovalNone = "No contact approval is stored for this upload."
+
+// PortableApprovalPending means a seal was started and has not been published.
+const PortableApprovalPending = "A contact approval is stored and has not finished publishing."
+
+// PortableApprovalPublished means the contact-approval seal is durable.
+const PortableApprovalPublished = "A contact approval is stored."
+
+const (
+	// PortableApprovalStateUnavailable hides every contact id and revision.
+	PortableApprovalStateUnavailable = "unavailable"
+	// PortableApprovalStateStale means evidence or the preview moved.
+	PortableApprovalStateStale = "stale"
+	// PortableApprovalStateEmpty means the caller is authorized and nothing is eligible.
+	PortableApprovalStateEmpty = "empty"
+	// PortableApprovalStateOpen means the revision and the checkboxes match.
+	PortableApprovalStateOpen = "open"
+)
+
+// PortableApprovalContact is one eligible new contact. Name and Kind are the
+// permitted identity. Disposition is the staged fact. SensitiveOnFile means
+// an identifier is present and this caller may know that; the value is not
+// included. Selected marks a smaller set covered by ApprovalRevision.
+type PortableApprovalContact struct {
+	SourceID        string
+	Name            string
+	Kind            string
+	Disposition     string
+	SensitiveOnFile bool
+	Selected        bool
+}
+
 // PortableReviewPage carries archive-level status. Record findings, counts,
-// and source identifiers stay in encrypted staging. EvidencePayload is the
-// independent evidence text for the administrator who owns the upload.
+// and source identifiers stay in encrypted staging until an authorized contact
+// approval lists eligible source ids. EvidencePayload is the independent
+// evidence text for the administrator who owns the upload. Approval fields
+// are empty unless that administrator can see a contact approval.
 type PortableReviewPage struct {
-	Job                string
-	Unavailable        bool
-	Cancelled          bool
-	Staged             bool
-	SourceBinding      string
-	Completeness       string
-	DeclarationCheck   string
-	SchemaKeywords     string
-	CommitAllowed      bool
-	DomainWrites       int
-	Authorization      string
-	ProtectedWithheld  bool
-	ModuleDataExcluded bool
-	UnsupportedTypes   bool
-	EvidenceState      string
-	EvidencePayload    string
+	Job                    string
+	Unavailable            bool
+	Cancelled              bool
+	Staged                 bool
+	SourceBinding          string
+	Completeness           string
+	DeclarationCheck       string
+	SchemaKeywords         string
+	CommitAllowed          bool
+	DomainWrites           int
+	Authorization          string
+	ProtectedWithheld      bool
+	ModuleDataExcluded     bool
+	UnsupportedTypes       bool
+	EvidenceState          string
+	EvidencePayload        string
+	ApprovalState          string
+	ApprovalRevision       string
+	ApprovalOfferRevision  string
+	ApprovalAll            bool
+	ApprovalContacts       []PortableApprovalContact
+	ApprovalStored         string
+	ApprovalStoredRevision string
+	ApprovalStoredIDs      []string
 }
 
 // PortableReviewAdmin is the core staging service behind the review screen.
@@ -115,6 +180,11 @@ type PortableReviewAdmin interface {
 	ReviewSourceEvidence(r *http.Request, p domain.Principal, job string) error
 	// ConfirmSourceEvidence associates the reviewed evidence with this upload.
 	ConfirmSourceEvidence(r *http.Request, p domain.Principal, job string) error
+	// PreviewContacts renders the revision for the posted eligible selection.
+	// It does not store an approval.
+	PreviewContacts(r *http.Request, p domain.Principal, job string) (PortableReviewPage, error)
+	// ApproveContacts stores the approval for the posted revision and selection.
+	ApproveContacts(r *http.Request, p domain.Principal, job string) error
 }
 
 func (h *Handler) portableReviewRoutes(m *http.ServeMux) {
@@ -164,6 +234,74 @@ func (h *Handler) portableReviewRoutes(m *http.ServeMux) {
 			return h.Portable.ConfirmSourceEvidence(r, p, job)
 		})
 	}))
+	m.HandleFunc("POST "+PortableReviewPath+"/{job}/contacts", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, PortableApprovalFormBytes)
+		h.portableContactsPost(w, r)
+	})
+}
+
+func (h *Handler) portableContactsPost(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Principal(r)
+	if err != nil {
+		if isCode(err, domain.CodeUnauthenticated) {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		help.WriteErr(w, err)
+		return
+	}
+	if err := staff(p); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	job := r.PathValue("job")
+	back := portableJobPath(job)
+	if err := admin(p); err != nil {
+		h.redirectContact(w, r, back, err)
+		return
+	}
+	if h.Portable == nil {
+		h.redirectContact(w, r, back, portableReviewError(domain.CodeNotFound, PortableReviewUnavailable))
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		h.redirectContact(w, r, back, portableReviewError(domain.CodeValidation, PortableApprovalRejected))
+		return
+	}
+	switch r.PostFormValue("intent") {
+	case "preview":
+		page, err := h.Portable.PreviewContacts(r, p, job)
+		if err != nil {
+			h.redirectContact(w, r, back, err)
+			return
+		}
+		c, err := h.ChromeFor(r, p, "Portable archive review")
+		if err != nil {
+			help.WriteErr(w, err)
+			return
+		}
+		h.render(w, r, http.StatusOK, "portable_import.html", view{Chrome: c, Page: page})
+	case "approve":
+		if err := h.Portable.ApproveContacts(r, p, job); err != nil {
+			h.redirectContact(w, r, back, err)
+			return
+		}
+		http.Redirect(w, r, withParam(back, "notice", PortableApprovalStoredNotice), http.StatusSeeOther)
+	default:
+		h.redirectContact(w, r, back, portableReviewError(domain.CodeValidation, PortableApprovalRejected))
+	}
+}
+
+func (h *Handler) redirectContact(w http.ResponseWriter, r *http.Request, back string, err error) {
+	msg := "Togavsu hit an unexpected error. Try again. If it keeps happening, tell an admin. On a wider screen you can also send a report with Report a problem near the bottom of the sidebar; if the sidebar is collapsed, click the menu button first."
+	var api *domain.APIError
+	if errors.As(err, &api) {
+		msg = api.Message
+	}
+	if back == "" {
+		back = PortableReviewPath
+	}
+	http.Redirect(w, r, withParam(back, "error", msg), http.StatusSeeOther)
 }
 
 func (h *Handler) portableReviewPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {

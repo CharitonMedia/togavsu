@@ -550,6 +550,40 @@ func (r *Repository) MutateUnbound(ctx context.Context, scope Scope, record func
 	return record()
 }
 
+// AssociationForDigest reads the published binding for a digest already taken
+// from the staged job. It does not decrypt that job again. A cancelled scope
+// fails closed.
+func (r *Repository) AssociationForDigest(ctx context.Context, scope Scope, digest string) (Association, bool, error) {
+	if err := r.available(); err != nil {
+		return Association{}, false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Association{}, false, err
+	}
+	if err := checkScope(scope); err != nil {
+		return Association{}, false, err
+	}
+	unlock, err := r.lockScope(scope, false)
+	if err != nil {
+		return Association{}, false, err
+	}
+	defer unlock()
+	if r.cancelled(scope) {
+		return Association{}, false, ErrCancelled
+	}
+	assoc, ok, err := r.readAssociation(scope, digest, fileBinding)
+	if err != nil || !ok {
+		return Association{}, false, err
+	}
+	if !associationMatches(scope, digest, assoc) {
+		return Association{}, false, ErrCorrupt
+	}
+	if err := persistDir(r.scopePath(scope)); err != nil {
+		return Association{}, false, err
+	}
+	return assoc, true, nil
+}
+
 // Association reads the published binding. ok is false when this scope has
 // no binding. A cancelled scope fails closed.
 func (r *Repository) Association(ctx context.Context, scope Scope) (Association, bool, error) {

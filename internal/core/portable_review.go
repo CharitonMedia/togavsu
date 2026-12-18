@@ -87,7 +87,8 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 		page.EvidenceState = dashboard.PortableEvidenceEarlier
 		return page, nil
 	}
-	return a.decorateSource(r.Context(), p, scope, page), nil
+	page = a.decorateSource(r.Context(), p, scope, page)
+	return a.decorateApproval(r.Context(), p, scope, page), nil
 }
 
 func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string, error) {

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -79,13 +80,13 @@ func TestPublicReviewOmitsProtectedAggregates(t *testing.T) {
 		t.Fatalf("status %+v", page)
 	}
 	preview.Findings = []portableimport.Finding{{Code: "reconciliation_mismatch", Entity: "invoices", SourceID: reviewSecretAlt}}
-	if changed := publicReview("abc", preview); changed != page {
+	if changed := publicReview("abc", preview); !reflect.DeepEqual(changed, page) {
 		t.Fatalf("review exposes record-level differences: %+v vs %+v", page, changed)
 	}
 	preview.Findings = nil
 	preview.ReviewBlocked = false
 	preview.RecordShapeCheck = "passed"
-	if clean := publicReview("abc", preview); clean != page {
+	if clean := publicReview("abc", preview); !reflect.DeepEqual(clean, page) {
 		t.Fatalf("review exposes whether protected findings exist: %+v vs %+v", clean, page)
 	}
 	preview.ReviewBlocked = true
@@ -215,7 +216,7 @@ func TestPortableReviewScreen(t *testing.T) {
 
 	blank := rh.do(http.MethodGet, dashboard.PortableReviewPath, reviewOwnerA, string(domain.RoleAdmin), nil, "")
 	blankBody := blank.Body.String()
-	if blank.Code != http.StatusOK || !strings.Contains(blankBody, "Stage for review") || !strings.Contains(blankBody, "Approval and firm-record writes are not on this screen") {
+	if blank.Code != http.StatusOK || !strings.Contains(blankBody, "Stage for review") || !strings.Contains(blankBody, "This screen does not write firm records.") {
 		t.Fatalf("upload screen: %d %s", blank.Code, blankBody)
 	}
 	if strings.Contains(blankBody, "Save independent evidence") || strings.Contains(blankBody, "Confirm source evidence") || strings.Contains(blankBody, ">Approve<") {

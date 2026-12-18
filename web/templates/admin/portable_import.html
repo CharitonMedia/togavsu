@@ -1,6 +1,6 @@
 {{define "portable_import.html"}}{{template "shell-top" .}}{{with .Page}}
 <p class="hint"><a href="/admin?tab=migration">Migration import</a></p>
-<p class="muted">Stage one portable archive and review its status. For a staged upload you can save independent source evidence, record your review, and confirm it. Approval and firm-record writes are not on this screen.</p>
+<p class="muted">Stage one portable archive and review its status. For a staged upload you can save independent source evidence, record your review, and confirm it. Eligible new contacts can be approved explicitly. This screen does not write firm records.</p>
 
 {{if .Unavailable}}
 <section class="card" aria-labelledby="review-missing"><h2 id="review-missing">Review</h2>
@@ -81,6 +81,51 @@
 </form>
 {{end}}
 <p>This screen does not approve a commit or write firm records.</p>
+</section>
+{{end}}
+{{if .ApprovalState}}
+<section class="card" aria-labelledby="contact-approval"><h2 id="contact-approval">Contact approval</h2>
+{{if eq .ApprovalState "unavailable"}}
+<p role="status">This review is unavailable.</p>
+{{else}}
+<p>Commit is not available. Approving contacts on this screen does not write firm records.</p>
+{{if .ApprovalStored}}<p role="status">{{.ApprovalStored}}</p>{{end}}
+{{if .ApprovalStoredRevision}}<p>Stored revision <code>{{.ApprovalStoredRevision}}</code></p>{{end}}
+{{if .ApprovalStoredIDs}}<ul>{{range .ApprovalStoredIDs}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
+{{if eq .ApprovalState "stale"}}
+<p role="status">The contact approval revision is no longer current.</p>
+{{else if eq .ApprovalState "empty"}}
+<p role="status">No eligible new contacts can be approved from this upload.</p>
+{{else if eq .ApprovalState "open"}}
+<p>Preview revision <code>{{.ApprovalRevision}}</code></p>
+{{if .ApprovalAll}}
+<p>This revision covers every eligible new contact listed here.</p>
+<form id="approve-all-contacts" method="post" action="/admin/portable-import/{{.Job}}/contacts">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="revision" value="{{.ApprovalRevision}}">
+<input type="hidden" name="selection" value="all">
+<div><button type="submit" name="intent" value="approve">Approve every eligible contact</button></div>
+</form>
+{{else}}
+<p>This revision matches the checked contacts. A different set is refused until you show that revision.</p>
+{{end}}
+<table>
+<thead><tr><th scope="col">Contact</th><th scope="col">Kind</th><th scope="col">Staged</th><th scope="col">Source</th></tr></thead>
+<tbody>
+{{range .ApprovalContacts}}<tr><td>{{.Name}}{{if .SensitiveOnFile}} Sensitive identifier on file{{end}}</td><td>{{.Kind}}</td><td>{{.Disposition}}</td><td><code>{{.SourceID}}</code></td></tr>{{end}}
+</tbody>
+</table>
+<form id="approve-selected-contacts" method="post" action="/admin/portable-import/{{.Job}}/contacts">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="revision" value="{{.ApprovalRevision}}">
+<input type="hidden" name="offer_revision" value="{{.ApprovalOfferRevision}}">
+{{range $i, $contact := .ApprovalContacts}}<label><input type="checkbox" name="pick" value="{{$i}}"{{if $contact.Selected}} checked{{end}}> <code>{{$contact.SourceID}}</code> {{$contact.Name}}</label>{{end}}
+<div><button type="submit" name="intent" value="preview">Show revision for this selection</button></div>
+<div><button type="submit" name="intent" value="approve">Approve this selection</button></div>
+</form>
+<script src="/ui/static/portable-contact-selection.js" defer></script>
+{{end}}
+{{end}}
 </section>
 {{end}}
 {{end}}

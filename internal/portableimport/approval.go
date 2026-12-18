@@ -79,11 +79,75 @@ func SetContactApprovalBarrier(publish func() error) {
 	beforeContactApprovalPublish = publish
 }
 
+const (
+	// ContactApprovalNone means this scope has no contact-approval seal.
+	ContactApprovalNone = "none"
+	// ContactApprovalPending means a seal was started and has not been published.
+	ContactApprovalPending = "pending"
+	// ContactApprovalPublished means the contact-approval seal is durable.
+	ContactApprovalPublished = "published"
+)
+
 // ContactApproval reads the published contact approval. ok is false when this
 // scope has none. A cancelled scope fails closed. The preview seal is not
 // rewritten, and CommitAllowed is not a field of this record.
 func (r *Repository) ContactApproval(ctx context.Context, scope Scope) (ContactApproval, bool, error) {
 	return r.contactApproval(ctx, scope, nil)
+}
+
+// ReadContactApprovalState reports the durable seal, or a pending seal when
+// publication has not finished. It does not write the seal or a contact.
+// A cancelled scope fails closed. None returns a zero approval.
+func (r *Repository) ReadContactApprovalState(ctx context.Context, scope Scope) (ContactApproval, string, error) {
+	body, err := r.load(ctx, scope)
+	if err != nil {
+		return ContactApproval{}, "", err
+	}
+	return r.ContactApprovalForDigest(ctx, scope, body.SnapshotDigest)
+}
+
+// ContactApprovalForDigest reports the seal for a digest already taken from
+// the staged job. It does not decrypt that job again. A cancelled scope fails
+// closed. None returns a zero approval.
+func (r *Repository) ContactApprovalForDigest(ctx context.Context, scope Scope, digest string) (ContactApproval, string, error) {
+	if err := r.available(); err != nil {
+		return ContactApproval{}, "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return ContactApproval{}, "", err
+	}
+	if err := checkScope(scope); err != nil {
+		return ContactApproval{}, "", err
+	}
+	unlock, err := r.lockScope(scope, false)
+	if err != nil {
+		return ContactApproval{}, "", err
+	}
+	defer unlock()
+	if r.cancelled(scope) {
+		return ContactApproval{}, "", ErrCancelled
+	}
+	published, ok, err := r.readContactApproval(scope, digest, fileContactApproval)
+	if err != nil {
+		return ContactApproval{}, "", err
+	}
+	if ok {
+		if published.ArchiveDigest != digest || published.FirmID != scope.Owner || published.JobID != scope.Job {
+			return ContactApproval{}, "", ErrCorrupt
+		}
+		return published, ContactApprovalPublished, nil
+	}
+	pending, ok, err := r.readContactApproval(scope, digest, fileContactApprovalPending)
+	if err != nil {
+		return ContactApproval{}, "", err
+	}
+	if ok {
+		if pending.ArchiveDigest != digest || pending.FirmID != scope.Owner || pending.JobID != scope.Job {
+			return ContactApproval{}, "", ErrCorrupt
+		}
+		return pending, ContactApprovalPending, nil
+	}
+	return ContactApproval{}, ContactApprovalNone, nil
 }
 
 // RecoverContactApprovalOutcome records publication under the staging scope lock.
