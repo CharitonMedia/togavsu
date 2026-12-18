@@ -1,0 +1,231 @@
+package core
+
+import (
+	"bytes"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+const commitContactName = "Synthetic Commit Person"
+const commitContactID = "cnt-commit-1"
+
+// TestPortableContactCommitProductionPost drives the review screen through the
+// running core: the session cookie, the form csrf field, and the production
+// POST routes. Approval stores a seal and writes no contact. Commit is a
+// separate action that uses that seal. A repeated commit writes nothing more.
+// A missing approval, a stale revision, and an unauthorized caller write nothing.
+func TestPortableContactCommitProductionPost(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	otherAdmin, _ := enrollUser(t, f.app, f.srv.URL, f.admin, "Other Admin", "other-admin@firm.example", domain.RoleAdmin)
+	contacts := func() int { return f.count(`SELECT count(*) FROM contacts`) }
+	provenance := func() int { return f.count(`SELECT count(*) FROM portable_contact_provenance`) }
+	matters := func() int { return f.count(`SELECT count(*) FROM matters`) }
+	users := func() int { return f.count(`SELECT count(*) FROM users`) }
+	beforeContacts, beforeProvenance, beforeMatters, beforeUsers := contacts(), provenance(), matters(), users()
+	unchanged := func() {
+		t.Helper()
+		if contacts() != beforeContacts || provenance() != beforeProvenance || matters() != beforeMatters || users() != beforeUsers {
+			t.Fatalf("writes changed contacts=%d provenance=%d matters=%d users=%d", contacts(), provenance(), matters(), users())
+		}
+	}
+
+	job := stageCommitArchive(t, f.admin)
+	confirmCommitEvidence(t, f.admin, job)
+	page := f.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+job, nil)
+	if strings.Contains(page.body, `id="commit-approved-contacts"`) {
+		t.Fatal("commit action was offered before a contact approval was stored")
+	}
+	revision := approveAllContacts(t, f.admin, job, page.body)
+	unchanged()
+
+	commitPath := dashboard.PortableReviewPath + "/" + job + "/contacts/commit"
+	stored := f.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+job, nil)
+	formRevision := commitFormRevision(t, stored.body)
+	if formRevision != revision {
+		t.Fatalf("commit form revision %s stored %s", formRevision, revision)
+	}
+	if strings.Contains(commitFormHTML(t, stored.body), "source_id") || strings.Contains(commitFormHTML(t, stored.body), "pick") {
+		t.Fatal("commit form carried a client selection")
+	}
+
+	stale := commitFields(f.admin.csrf, strings.Repeat("ab", 32))
+	refused := f.admin.do("POST", commitPath, stale, "X-CSRF-Token", "")
+	if refused.code != http.StatusSeeOther || !strings.Contains(refused.loc, url.QueryEscape("The stored contact approval is no longer current.")) {
+		t.Fatalf("stale commit: %d %s", refused.code, refused.loc)
+	}
+	if strings.Contains(refused.loc, "SQLSTATE") || strings.Contains(refused.loc, "pq:") {
+		t.Fatalf("stale commit exposed storage: %s", refused.loc)
+	}
+	unchanged()
+
+	otherJob := stageCommitArchive(t, f.admin)
+	confirmCommitEvidence(t, f.admin, otherJob)
+	missing := f.admin.do("POST", dashboard.PortableReviewPath+"/"+otherJob+"/contacts/commit", commitFields(f.admin.csrf, strings.Repeat("cd", 32)), "X-CSRF-Token", "")
+	if missing.code != http.StatusSeeOther || !strings.Contains(missing.loc, url.QueryEscape("No stored contact approval can be committed.")) {
+		t.Fatalf("missing approval: %d %s", missing.code, missing.loc)
+	}
+	unchanged()
+
+	staffPost := f.staff.do("POST", commitPath, commitFields(f.staff.csrf, revision), "X-CSRF-Token", "")
+	if staffPost.code != http.StatusSeeOther || !strings.Contains(staffPost.loc, url.QueryEscape(domain.ReasonRole)) {
+		t.Fatalf("staff commit: %d %s", staffPost.code, staffPost.loc)
+	}
+	unchanged()
+
+	otherPost := otherAdmin.do("POST", commitPath, commitFields(otherAdmin.csrf, revision), "X-CSRF-Token", "")
+	if otherPost.code != http.StatusSeeOther || !strings.Contains(otherPost.loc, url.QueryEscape(dashboard.PortableReviewUnavailable)) {
+		t.Fatalf("other administrator: %d %s", otherPost.code, otherPost.loc)
+	}
+	unchanged()
+
+	signedOut := newClient(t, f.srv.URL)
+	anonymous := signedOut.do("POST", commitPath, commitFields("not-a-session-token", revision), "X-CSRF-Token", "")
+	if anonymous.code != http.StatusSeeOther || !strings.Contains(anonymous.loc, "/login") {
+		t.Fatalf("signed out: %d %s", anonymous.code, anonymous.loc)
+	}
+	unchanged()
+
+	bad := f.admin.do("POST", commitPath, commitFields("wrong-token", revision), "X-CSRF-Token", "")
+	if bad.code != http.StatusForbidden || strings.Contains(bad.body, "SQLSTATE") || strings.Contains(bad.body, commitContactName) {
+		t.Fatalf("bad csrf: %d %s", bad.code, bad.body)
+	}
+	unchanged()
+
+	first := f.admin.do("POST", commitPath, commitFields(f.admin.csrf, revision), "X-CSRF-Token", "")
+	if first.code != http.StatusSeeOther || !strings.Contains(first.loc, url.QueryEscape("Approved new contacts were committed.")) {
+		t.Fatalf("commit: %d %s %s", first.code, first.loc, first.body)
+	}
+	if strings.Contains(first.loc, commitContactName) || strings.Contains(first.loc, "SQLSTATE") || strings.Contains(first.loc, "pq:") {
+		t.Fatalf("commit notice: %s", first.loc)
+	}
+	if contacts() != beforeContacts+1 || provenance() != beforeProvenance+1 || matters() != beforeMatters || users() != beforeUsers {
+		t.Fatalf("after commit contacts=%d provenance=%d matters=%d users=%d", contacts(), provenance(), matters(), users())
+	}
+	var storedName string
+	if err := f.app.Pool.QueryRow(`SELECT full_name FROM contacts`).Scan(&storedName); err != nil {
+		t.Fatal(err)
+	}
+	if storedName != commitContactName {
+		t.Fatalf("stored contact %q", storedName)
+	}
+
+	again := f.admin.do("POST", commitPath, commitFields(f.admin.csrf, revision), "X-CSRF-Token", "")
+	if again.code != http.StatusSeeOther || !strings.Contains(again.loc, url.QueryEscape("Those approved contacts were already committed.")) {
+		t.Fatalf("retry: %d %s", again.code, again.loc)
+	}
+	if contacts() != beforeContacts+1 || provenance() != beforeProvenance+1 || matters() != beforeMatters || users() != beforeUsers {
+		t.Fatalf("retry wrote contacts=%d provenance=%d matters=%d users=%d", contacts(), provenance(), matters(), users())
+	}
+}
+
+func stageCommitArchive(t *testing.T, admin *client) string {
+	t.Helper()
+	body, contentType := commitArchiveBody(t, admin.csrf)
+	rec := admin.raw("POST", dashboard.PortableReviewPath, body, "Content-Type", contentType, "X-CSRF-Token", "")
+	if rec.code != http.StatusSeeOther {
+		t.Fatalf("stage %d %s %s", rec.code, rec.loc, rec.body)
+	}
+	job := strings.Trim(strings.TrimPrefix(strings.Split(rec.loc, "?")[0], dashboard.PortableReviewPath), "/")
+	if !validReviewJob(job) {
+		t.Fatalf("job %q", job)
+	}
+	return job
+}
+
+func confirmCommitEvidence(t *testing.T, admin *client, job string) {
+	t.Helper()
+	intake := sourceIntakeForm()
+	intake.Set("csrf", admin.csrf)
+	steps := []struct {
+		path, notice string
+		form         url.Values
+	}{
+		{sourcePath(job), "Independent evidence saved.", intake},
+		{reviewPath(job), "Evidence review recorded.", url.Values{"csrf": {admin.csrf}}},
+		{confirmPath(job), "Source evidence confirmed.", url.Values{"csrf": {admin.csrf}}},
+	}
+	for _, step := range steps {
+		rec := admin.do("POST", step.path, step.form, "X-CSRF-Token", "")
+		if rec.code != http.StatusSeeOther || !strings.Contains(rec.loc, url.QueryEscape(step.notice)) {
+			t.Fatalf("%s: %d %s %s", step.path, rec.code, rec.loc, rec.body)
+		}
+	}
+}
+
+func approveAllContacts(t *testing.T, admin *client, job, body string) string {
+	t.Helper()
+	const marker = `<form id="approve-all-contacts"`
+	i := strings.Index(body, marker)
+	if i < 0 {
+		t.Fatal("approve-all form missing")
+	}
+	form := body[i:]
+	if j := strings.Index(form, "</form>"); j >= 0 {
+		form = form[:j]
+	}
+	revision := hiddenInput(t, form, "revision")
+	posted := url.Values{
+		"csrf": {admin.csrf}, "revision": {revision}, "selection": {"all"}, "intent": {"approve"},
+	}
+	rec := admin.do("POST", dashboard.PortableReviewPath+"/"+job+"/contacts", posted, "X-CSRF-Token", "")
+	if rec.code != http.StatusSeeOther || !strings.Contains(rec.loc, url.QueryEscape(dashboard.PortableApprovalStoredNotice)) {
+		t.Fatalf("approve %d %s %s", rec.code, rec.loc, rec.body)
+	}
+	return revision
+}
+
+func commitFormHTML(t *testing.T, body string) string {
+	t.Helper()
+	const marker = `<form id="commit-approved-contacts"`
+	i := strings.Index(body, marker)
+	if i < 0 {
+		t.Fatal("commit form missing")
+	}
+	form := body[i:]
+	if j := strings.Index(form, "</form>"); j >= 0 {
+		form = form[:j]
+	}
+	return form
+}
+
+func commitFormRevision(t *testing.T, body string) string {
+	t.Helper()
+	return hiddenInput(t, commitFormHTML(t, body), "revision")
+}
+
+func commitFields(csrf, revision string) url.Values {
+	return url.Values{"csrf": {csrf}, "intent": {"commit"}, "revision": {revision}}
+}
+
+func commitArchiveBody(t *testing.T, csrf string) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if err := writer.WriteField("csrf", csrf); err != nil {
+		t.Fatal(err)
+	}
+	part, err := writer.CreateFormFile("archive", "synthetic.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(commitArchive(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes(), writer.FormDataContentType()
+}
+
+func commitArchive(t *testing.T) []byte {
+	t.Helper()
+	return approvalZip(t, []string{
+		`{"id":"` + commitContactID + `","kind":"person","full_name":"` + commitContactName + `","archived":false,"created_by":"","created_module_id":"","created_workflow_id":"","custom_fields":[]}`,
+	})
+}

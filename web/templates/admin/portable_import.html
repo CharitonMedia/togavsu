@@ -1,6 +1,6 @@
 {{define "portable_import.html"}}{{template "shell-top" .}}{{with .Page}}
 <p class="hint"><a href="/admin?tab=migration">Migration import</a></p>
-<p class="muted">Stage one portable archive and review its status. For a staged upload you can save independent source evidence, record your review, and confirm it. Eligible new contacts can be approved explicitly. This screen does not write firm records.</p>
+<p class="muted">Stage one portable archive and review its status. For a staged upload you can save independent source evidence, record your review, and confirm it. Eligible new contacts can be approved explicitly. Approval does not write firm records. Commit is a separate action for a stored contact approval.</p>
 
 {{if .Unavailable}}
 <section class="card" aria-labelledby="review-missing"><h2 id="review-missing">Review</h2>
@@ -30,14 +30,14 @@
 {{if .UnsupportedTypes}}<p>The manifest declares a data type this review does not support. Check that the source exporter targets Togavsu’s core portable archive format.</p>{{end}}
 </div>{{end}}
 <p>If you need to correct an export, ask the source export administrator to validate the export, correct any errors in the source system, and generate a fresh archive to stage here.</p>
-<p>Commit is not available. This screen does not write firm records.</p>
+{{if .ContactCommit}}<p>Reload and cancel do not write firm records.</p>{{else}}<p>Commit is not available. This screen does not write firm records.</p>{{end}}
 <form method="post" action="/admin/portable-import/{{.Job}}/reload" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Reload</button></form>
 <form method="post" action="/admin/portable-import/{{.Job}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Cancel review</button></form>
 </section>
 {{if .EvidenceState}}
 <section class="card" aria-labelledby="source-evidence"><h2 id="source-evidence">Source evidence</h2>
 {{if eq .EvidenceState "confirmed"}}
-<p role="status">Independent source evidence is confirmed for this upload. Authorization is not evaluated. Commit is not available.</p>
+<p role="status">Independent source evidence is confirmed for this upload. Authorization is not evaluated.{{if not .ContactCommit}} Commit is not available.{{end}}</p>
 {{if .EvidencePayload}}<pre>{{.EvidencePayload}}</pre>{{end}}
 {{else if eq .EvidenceState "reviewed"}}
 <p role="status">Evidence review is recorded. Confirmation is a separate action. A matching label is not confirmation.</p>
@@ -80,7 +80,7 @@
 <div><button type="submit" class="primary">Save independent evidence</button></div>
 </form>
 {{end}}
-<p>This screen does not approve a commit or write firm records.</p>
+<p>Saving, reviewing, and confirming evidence does not write firm records.</p>
 </section>
 {{end}}
 {{if .ApprovalState}}
@@ -88,10 +88,20 @@
 {{if eq .ApprovalState "unavailable"}}
 <p role="status">This review is unavailable.</p>
 {{else}}
-<p>Commit is not available. Approving contacts on this screen does not write firm records.</p>
+<p>Approving contacts on this screen does not write firm records.</p>
+{{if not .ContactCommit}}<p>Commit is not available.</p>{{end}}
 {{if .ApprovalStored}}<p role="status">{{.ApprovalStored}}</p>{{end}}
 {{if .ApprovalStoredRevision}}<p>Stored revision <code>{{.ApprovalStoredRevision}}</code></p>{{end}}
 {{if .ApprovalStoredIDs}}<ul>{{range .ApprovalStoredIDs}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
+{{if .ContactCommit}}
+<form id="commit-approved-contacts" method="post" action="/admin/portable-import/{{.Job}}/contacts/commit">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="intent" value="commit">
+<input type="hidden" name="revision" value="{{.ApprovalStoredRevision}}">
+<div><button type="submit">Commit approved contacts</button></div>
+</form>
+<p>Commit writes only the stored approval. It does not approve a different selection.</p>
+{{end}}
 {{if eq .ApprovalState "stale"}}
 <p role="status">The contact approval revision is no longer current.</p>
 {{else if eq .ApprovalState "empty"}}

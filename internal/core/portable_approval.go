@@ -28,7 +28,7 @@ func openPortableApproval(repo *portableimport.Repository, aud *audit.Service, u
 }
 
 // PortableApproval returns the contacts approval service. The review screen
-// is its caller. Commit stays closed.
+// is its caller. Approval does not write firm records.
 func (a *App) PortableApproval() *portableapproval.Service {
 	if a == nil {
 		return nil
@@ -123,7 +123,7 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 			release()
 			return dashboard.PortableReviewPage{}, nil, approvalFailure(err)
 		}
-		return applyOffer(page, offer), release, nil
+		return a.withContactCommit(applyOffer(page, offer)), release, nil
 	}
 	sel.Revision = r.PostFormValue("revision")
 	offer, err := a.approval().Offer(r.Context(), p, sel)
@@ -163,7 +163,7 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable
 		return page
 	}
-	return applyOffer(page, offer)
+	return a.withContactCommit(applyOffer(page, offer))
 }
 
 func (a *portableReviewAdmin) approvalSelection(ctx context.Context, p domain.Principal, scope portableimport.Scope) (portableapproval.Selection, error) {
