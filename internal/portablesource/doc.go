@@ -7,7 +7,8 @@
 // inputs. The bound source system and dataset are copied from the evidence
 // record. Registration alone does not establish review. An administrator
 // explicitly records a review of the sealed revision's identity and payload
-// digest before confirmation can use it. A conflicting or superseded revision
+// digest for one profile and staged archive before confirmation can use it.
+// A conflicting or superseded revision
 // does not replace a stored association. The association is sealed with the core field key. Its audit
 // row names the digest, firm, profile, evidence reference, and administrator,
 // and it does not contain the evidence payload.

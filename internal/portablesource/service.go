@@ -73,6 +73,9 @@ type Confirmation struct {
 // material and checked its identity and payload before confirmation.
 type EvidenceReview struct {
 	FirmID        string
+	ProfileID     string
+	JobID         string
+	ArchiveSHA256 string
 	Reference     string
 	Revision      string
 	Namespace     string
@@ -194,11 +197,14 @@ func (s *Service) recordSourceAudit(ctx context.Context, principal domain.Princi
 	return nil
 }
 
-// RecordEvidenceReview records an explicit manual review of the exact sealed
-// revision. Registration and matching archive labels alone confer no review.
+// RecordEvidenceReview records an explicit manual review of the sealed
+// evidence for one profile and staged archive.
 func (s *Service) RecordEvidenceReview(ctx context.Context, principal domain.Principal, review EvidenceReview) error {
 	if err := s.authorize(ctx, principal, review.FirmID); err != nil {
 		return err
+	}
+	if !acceptable(review.ProfileID) || !acceptable(review.JobID) {
+		return ErrUnavailable
 	}
 	evidence, ok, err := s.store.Evidence(ctx, review.FirmID, review.Reference, review.Revision)
 	if err != nil {
@@ -213,16 +219,33 @@ func (s *Service) RecordEvidenceReview(ctx context.Context, principal domain.Pri
 	if review.PayloadSHA256 != hex.EncodeToString(digest[:]) {
 		return ErrMismatch
 	}
-	change, err := evidenceReviewChange(evidence)
+	profile, ok, err := s.store.Profile(ctx, review.FirmID, review.ProfileID)
+	if err != nil {
+		return lookupErr(err)
+	}
+	if !ok || profile.FirmID != review.FirmID || profile.ID != review.ProfileID {
+		return ErrUnavailable
+	}
+	if !profileMatchesEvidence(profile, evidence) {
+		return ErrMismatch
+	}
+	archiveDigest, err := s.store.PublishedDigest(ctx, portableimport.Scope{Owner: review.FirmID, Job: review.JobID})
+	if err != nil {
+		return lookupErr(err)
+	}
+	if review.ArchiveSHA256 != archiveDigest {
+		return ErrMismatch
+	}
+	change, err := evidenceReviewChange(evidence, profile.ID, review.JobID, archiveDigest)
 	if err != nil {
 		return err
 	}
 	return s.recordSourceAudit(ctx, principal, change)
 }
 
-func evidenceReviewChange(evidence portableimport.Evidence) (audit.Change, error) {
+func evidenceReviewChange(evidence portableimport.Evidence, profileID, jobID, archiveDigest string) (audit.Change, error) {
 	entity := "portable_import_evidence_review"
-	entityHash := sha256.Sum256([]byte(strings.Join([]string{entity, evidence.FirmID, evidence.Reference}, "\x00")))
+	entityHash := sha256.Sum256([]byte(strings.Join([]string{entity, evidence.FirmID, profileID, jobID, archiveDigest, evidence.Reference}, "\x00")))
 	entityID := domain.ID(hex.EncodeToString(entityHash[:]))
 	digest := sha256.Sum256(evidence.Payload)
 	id, err := sourceAuditID(string(entityID), evidence.Revision, evidence.Namespace, evidence.SourceSystem, evidence.DatasetID, hex.EncodeToString(digest[:]))
@@ -230,6 +253,10 @@ func evidenceReviewChange(evidence portableimport.Evidence) (audit.Change, error
 		ID: id, Entity: entity, EntityID: entityID, Field: "independent_source_review", New: evidence.Revision,
 		Reason: "administrator attested to independent source evidence review",
 	}, err
+}
+
+func profileMatchesEvidence(profile portableimport.Profile, evidence portableimport.Evidence) bool {
+	return profile.Namespace == evidence.Namespace && profile.SourceSystem == evidence.SourceSystem && profile.DatasetID == evidence.DatasetID
 }
 
 // Confirm binds the published digest for this job. The digest is read from
@@ -267,13 +294,18 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 	if !ok || evidence.FirmID != req.FirmID || evidence.Reference != req.EvidenceReference || evidence.Revision != req.EvidenceRevision {
 		return Binding{}, ErrUnavailable
 	}
-	if profile.Namespace != evidence.Namespace || profile.SourceSystem != evidence.SourceSystem || profile.DatasetID != evidence.DatasetID {
+	if !profileMatchesEvidence(profile, evidence) {
 		return Binding{}, ErrMismatch
 	}
 	if len(evidence.Payload) == 0 {
 		return Binding{}, ErrUnavailable
 	}
-	review, err := evidenceReviewChange(evidence)
+	scope := portableimport.Scope{Owner: req.FirmID, Job: req.JobID}
+	digest, err := s.store.PublishedDigest(ctx, scope)
+	if err != nil {
+		return Binding{}, lookupErr(err)
+	}
+	review, err := evidenceReviewChange(evidence, req.ProfileID, req.JobID, digest)
 	if err != nil {
 		return Binding{}, err
 	}
@@ -283,11 +315,6 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 	}
 	if err != nil || row.ActorID.IsZero() || row.Entity != review.Entity || row.EntityID != review.EntityID || row.Field != review.Field || row.NewValue != review.New {
 		return Binding{}, ErrUnavailable
-	}
-	scope := portableimport.Scope{Owner: req.FirmID, Job: req.JobID}
-	digest, err := s.store.PublishedDigest(ctx, scope)
-	if err != nil {
-		return Binding{}, lookupErr(err)
 	}
 	assoc, err := newOperation(associationFrom(req, profile, evidence, digest, principal))
 	if err != nil {
