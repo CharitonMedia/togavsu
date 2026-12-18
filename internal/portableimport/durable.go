@@ -414,6 +414,9 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 			return err
 		}
 	}
+	if err := r.removeContactApprovals(dir); err != nil {
+		return err
+	}
 	return persistDir(dir)
 }
 

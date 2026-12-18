@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,6 +27,14 @@ const contactsSchema = `{
   },
   "additionalProperties": false
 }`
+
+// ContactsImportContract identifies the contacts schema this process writes
+// into a portable archive. The hash covers the schema document bytes. It is
+// not a mapping from a source contact onto an existing destination row.
+func ContactsImportContract() (formatVersion, schemaSHA256 string) {
+	sum := sha256.Sum256([]byte(contactsSchema))
+	return versionV1, hex.EncodeToString(sum[:])
+}
 
 // ContactRecord is the basic contact projection of a portable archive.
 // Callers supply records from an authorized contact query.

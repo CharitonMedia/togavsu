@@ -1,0 +1,648 @@
+package portableapproval
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go/parser"
+	"go/token"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portabledata"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
+	"github.com/CharitonMedia/togavsu/internal/repository"
+)
+
+const (
+	profileID   = "profile-1"
+	namespaceOK = "synthetic.namespace"
+	evidenceRef = "evidence-1"
+	revCurrent  = "rev-2"
+	revNext     = "rev-3"
+	verifiedSys = "verified-system-9f3c2a7b"
+	verifiedSet = "verified-dataset-9f3c2a7b"
+	secretName  = "Synthetic"
+	secretSSN   = "ssn-secret-9f3c2a7b"
+	secretRaw   = "raw-evidence-secret-9f3c2a7b"
+)
+
+func TestApproveReadyContactBindsRevision(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	sel := fx.selection("c-ready")
+	revision, err := fx.approval.Revision(ctx, fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Revision = revision
+	if _, err := fx.approval.Approve(ctx, fx.admin, Selection{FirmID: fx.install, JobID: fx.job, ProfileID: profileID, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent, SourceIDs: []string{"c-ready"}}); !errors.Is(err, ErrRevisionRequired) {
+		t.Fatalf("missing revision: %v", err)
+	}
+	granted, err := fx.approval.Approve(ctx, fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if granted.Revision != revision || granted.CommitAllowed || granted.DomainWrites != 0 || granted.SensitiveContact {
+		t.Fatalf("grant %+v", granted)
+	}
+	if granted.FormatVersion == "" || granted.SchemaSHA256 == "" || granted.TableVersion != "2150" {
+		t.Fatalf("destination contract %+v", granted)
+	}
+	version, sum := portabledata.ContactsImportContract()
+	if granted.FormatVersion != version || granted.SchemaSHA256 != sum {
+		t.Fatalf("contract %s %s grant %s %s", version, sum, granted.FormatVersion, granted.SchemaSHA256)
+	}
+	if len(granted.Contacts) != 1 || granted.Contacts[0].SourceID != "c-ready" || granted.Contacts[0].ProjectionSHA256 == "" {
+		t.Fatalf("contacts %+v", granted.Contacts)
+	}
+	again, err := fx.approval.Approve(ctx, fx.admin, sel)
+	if err != nil || again.Revision != granted.Revision || again.DomainWrites != 0 {
+		t.Fatalf("retry %+v %v", again, err)
+	}
+	checked, err := fx.approval.Revalidate(ctx, fx.admin, sel)
+	if err != nil || checked.Revision != revision || checked.CommitAllowed || checked.DomainWrites != 0 {
+		t.Fatalf("revalidate %+v %v", checked, err)
+	}
+	preview, err := fx.repo.Resume(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.CommitAllowed || preview.DomainWrites != 0 || preview.SourceBinding != "unverified" || preview.Authorization != "not_evaluated" {
+		t.Fatalf("preview flags %+v", preview)
+	}
+	if containsPlaintext(t, fx.dir, secretName) || containsPlaintext(t, fx.dir, secretRaw) {
+		t.Fatal("staging kept contact or evidence text")
+	}
+	for _, row := range fx.rows(t) {
+		if row.Entity == auditEntity && (strings.Contains(row.NewValue, secretName) || strings.Contains(row.NewValue, "c-ready") || strings.Contains(row.Reason, secretName)) {
+			t.Fatalf("audit carried contact text %+v", row)
+		}
+	}
+	stale := sel
+	stale.Revision = strings.Repeat("ab", 32)
+	if _, err := fx.approval.Approve(ctx, fx.admin, stale); !errors.Is(err, ErrStale) {
+		t.Fatalf("stale explicit revision: %v", err)
+	}
+}
+
+func TestAuthorizationLossHidesPriorApproval(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	sel := fx.approveReady(t, "c-ready")
+	staff := fx.admin
+	staff.Roles = []domain.Role{domain.RoleStaff}
+	missing := fx.selection("c-ready")
+	missing.JobID = "job-missing"
+	missing.Revision = sel.Revision
+	_, staffErr := fx.approval.Revalidate(ctx, staff, sel)
+	staffErr = mustErr(t, staffErr)
+	lostBefore := fx.deactivate(fx.admin.UserID)
+	_, lostErr := fx.approval.Revalidate(ctx, fx.admin, sel)
+	lostErr = mustErr(t, lostErr)
+	_, unknownErr := fx.approval.Revalidate(ctx, staff, missing)
+	unknownErr = mustErr(t, unknownErr)
+	if staffErr.Error() != lostErr.Error() || staffErr.Error() != unknownErr.Error() || !errors.Is(lostErr, ErrUnavailable) {
+		t.Fatalf("staff %v lost %v unknown %v", staffErr, lostErr, unknownErr)
+	}
+	if strings.Contains(lostErr.Error(), sel.Revision) || strings.Contains(lostErr.Error(), secretName) || strings.Contains(lostErr.Error(), "c-ready") {
+		t.Fatalf("loss revealed approval: %v", lostErr)
+	}
+	fx.activate(lostBefore)
+	other := testPrincipal(t, 9)
+	fx.user(other, domain.RoleAdmin, true)
+	if _, err := fx.approval.Revalidate(ctx, other, sel); err != nil {
+		t.Fatal(err)
+	}
+	fx.deactivate(fx.admin.UserID)
+	if _, err := fx.approval.Revalidate(ctx, other, sel); !errors.Is(err, ErrStale) || strings.Contains(err.Error(), secretName) {
+		t.Fatalf("approver loss: %v", err)
+	}
+	stored, ok, err := fx.repo.ContactApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	if err != nil || !ok || stored.Revision != sel.Revision {
+		t.Fatalf("stored approval changed ok=%v err=%v", ok, err)
+	}
+}
+
+func TestDriftBlocksRevalidation(t *testing.T) {
+	ctx := context.Background()
+	raw := archive(t, "export-1", contactLine("c-ready", secretName, ""))
+	fx := newFixture(t, raw)
+	version, sum := portabledata.ContactsImportContract()
+	fx.contracts.contract = Contract{FormatVersion: version, SchemaSHA256: sum, TableVersion: "2150"}
+	fx.approval = fx.serviceWithContract(t)
+	sel := fx.approveReady(t, "c-ready")
+
+	fx.contracts.contract.TableVersion = "2151"
+	if _, err := fx.approval.Revalidate(ctx, fx.admin, sel); !errors.Is(err, ErrStale) {
+		t.Fatalf("mapping drift: %v", err)
+	}
+	fresh, err := fx.approval.Revision(ctx, fx.admin, fx.selection("c-ready"))
+	if err != nil || fresh == sel.Revision {
+		t.Fatalf("fresh revision %s err %v", fresh, err)
+	}
+	replacement := fx.selection("c-ready")
+	replacement.Revision = fresh
+	granted, err := fx.approval.Approve(ctx, fx.admin, replacement)
+	if err != nil || granted.TableVersion != "2151" || granted.DomainWrites != 0 || granted.CommitAllowed {
+		t.Fatalf("fresh approval %+v %v", granted, err)
+	}
+	if _, err := fx.approval.Revalidate(ctx, fx.admin, sel); !errors.Is(err, ErrStale) {
+		t.Fatalf("old revision still granted: %v", err)
+	}
+
+	next := evidenceAt(fx.install, revNext)
+	if err := fx.source.RegisterEvidence(ctx, fx.admin, next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.approval.Revalidate(ctx, fx.admin, replacement); !errors.Is(err, ErrStale) {
+		t.Fatalf("evidence drift: %v", err)
+	}
+	other := archive(t, "export-2", contactLine("c-other", secretName, ""))
+	otherJob := "job-2"
+	fx.stage(t, otherJob, other)
+	fx.reviewRevision(t, otherJob, revNext, other)
+	if _, err := fx.source.Confirm(ctx, fx.admin, portablesource.Confirmation{FirmID: fx.install, ProfileID: profileID, JobID: otherJob, EvidenceReference: evidenceRef, EvidenceRevision: revNext}); err != nil {
+		t.Fatal(err)
+	}
+	otherSel := Selection{FirmID: fx.install, JobID: otherJob, ProfileID: profileID, EvidenceReference: evidenceRef, EvidenceRevision: revNext, SourceIDs: []string{"c-other"}, Revision: replacement.Revision}
+	if _, err := fx.approval.Revalidate(ctx, fx.admin, otherSel); !errors.Is(err, ErrStale) && !errors.Is(err, ErrDenied) {
+		t.Fatalf("archive drift: %v", err)
+	}
+}
+
+func TestDenyHeldRejectedAndUnmapped(t *testing.T) {
+	ctx := context.Background()
+	raw := archive(t, "export-1",
+		contactLine("c-held", "", "held"),
+		`{"id":"c-map","kind":"person","full_name":"Mapped","created_by":"user-1"}`,
+		contactLine("c-ready", secretName, ""),
+	)
+	fx := newFixture(t, raw)
+	ready := fx.selection("c-ready")
+	revision, err := fx.approval.Revision(ctx, fx.admin, ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready.Revision = revision
+	if _, err := fx.approval.Approve(ctx, fx.admin, ready); err != nil {
+		t.Fatal(err)
+	}
+	_, heldErr := fx.approval.Revision(ctx, fx.admin, fx.selection("c-held"))
+	held := denial(t, heldErr)
+	if held.Reason != ReasonHeld || held.SourceID != "c-held" {
+		t.Fatalf("held %+v", held)
+	}
+	_, rejectedErr := fx.approval.Revision(ctx, fx.admin, fx.selection("matter-1"))
+	rejected := denial(t, rejectedErr)
+	if rejected.Reason != ReasonRejected || strings.Contains(rejected.Error(), "matter-1") {
+		t.Fatalf("rejected %+v %q", rejected, rejected.Error())
+	}
+	_, unmappedErr := fx.approval.Revision(ctx, fx.admin, fx.selection("c-map"))
+	unmapped := denial(t, unmappedErr)
+	if unmapped.Reason != ReasonUnmapped || unmapped.SourceID != "c-map" || strings.Contains(unmapped.Error(), "user-1") {
+		t.Fatalf("unmapped %+v", unmapped)
+	}
+	preview, err := fx.repo.Resume(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	if err != nil || preview.DomainWrites != 0 || preview.CommitAllowed {
+		t.Fatalf("writes %+v %v", preview, err)
+	}
+}
+
+func TestRetryAndReopenFinishOneApproval(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	sel := fx.selection("c-ready")
+	revision, err := fx.approval.Revision(ctx, fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Revision = revision
+	t.Cleanup(func() { portableimport.SetContactApprovalBarrier(nil) })
+	portableimport.SetContactApprovalBarrier(func() error { return errors.New("stopped") })
+	if _, err := fx.approval.Approve(ctx, fx.admin, sel); err == nil || strings.Contains(err.Error(), secretName) {
+		t.Fatalf("barrier: %v", err)
+	}
+	other := testPrincipal(t, 11)
+	fx.user(other, domain.RoleAdmin, true)
+	if _, err := fx.approval.Approve(ctx, other, sel); !errors.Is(err, ErrConflict) || strings.Contains(err.Error(), secretName) {
+		t.Fatalf("other administrator: %v", err)
+	}
+	if _, ok, err := fx.repo.ContactApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job}); err != nil || ok {
+		t.Fatalf("published during barrier ok=%v err=%v", ok, err)
+	}
+	portableimport.SetContactApprovalBarrier(nil)
+	reopened, err := portableimport.OpenRepository(fx.dir, fx.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.repo = reopened
+	fx.approval = fx.serviceWithContract(t)
+	granted, err := fx.approval.Approve(ctx, fx.admin, sel)
+	if err != nil || granted.Revision != revision || granted.DomainWrites != 0 || granted.CommitAllowed {
+		t.Fatalf("reopen %+v %v", granted, err)
+	}
+	intent, published := 0, 0
+	for _, row := range fx.rows(t) {
+		if row.Entity != auditEntity {
+			continue
+		}
+		if strings.Contains(row.NewValue, secretName) || strings.Contains(row.Reason, secretName) {
+			t.Fatalf("audit text %+v", row)
+		}
+		switch row.Field {
+		case "approval_intent":
+			intent++
+		case "approval_published":
+			published++
+		}
+	}
+	if intent != 1 || published != 1 {
+		t.Fatalf("intent %d published %d", intent, published)
+	}
+}
+
+func TestConcurrentApproveAgrees(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	sel := fx.selection("c-ready")
+	revision, err := fx.approval.Revision(ctx, fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Revision = revision
+	var wg sync.WaitGroup
+	errCh := make(chan error, 8)
+	revCh := make(chan string, 8)
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			granted, err := fx.approval.Approve(ctx, fx.admin, sel)
+			errCh <- err
+			revCh <- granted.Revision
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	close(revCh)
+	for err := range errCh {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for got := range revCh {
+		if got != revision {
+			t.Fatalf("revision %s", got)
+		}
+	}
+}
+
+func TestSensitiveContactStaysOutOfAudit(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", `{"id":"c-ssn","kind":"person","full_name":"Secret","ssn_ein":"`+secretSSN+`"}`))
+	sel := fx.approveReady(t, "c-ssn")
+	granted, err := fx.approval.Revalidate(ctx, fx.admin, sel)
+	if err != nil || !granted.SensitiveContact || granted.DomainWrites != 0 {
+		t.Fatalf("grant %+v %v", granted, err)
+	}
+	if containsPlaintext(t, fx.dir, secretSSN) {
+		t.Fatal("ssn was stored in the clear")
+	}
+	for _, row := range fx.rows(t) {
+		if strings.Contains(row.NewValue, secretSSN) || strings.Contains(row.OldValue, secretSSN) || strings.Contains(row.Reason, secretSSN) {
+			t.Fatalf("audit carried ssn %+v", row)
+		}
+	}
+	if !sensitiveAllowed(fx.admin) || sensitiveAllowed(domain.Principal{UserID: fx.admin.UserID, Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceUI}) {
+		t.Fatal("sensitive contact authority")
+	}
+}
+
+func TestApprovalSourcesDoNotImportWriters(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(set, name, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range file.Imports {
+			path, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch path {
+			case "github.com/CharitonMedia/togavsu/internal/practice",
+				"github.com/CharitonMedia/togavsu/internal/billing",
+				"github.com/CharitonMedia/togavsu/internal/core":
+				t.Fatalf("%s imports %s", name, path)
+			}
+		}
+	}
+}
+
+type fixture struct {
+	t         *testing.T
+	repo      *portableimport.Repository
+	key       []byte
+	dir       string
+	install   string
+	job       string
+	admin     domain.Principal
+	users     *directory
+	audit     *audit.Service
+	mem       *audit.Memory
+	source    *portablesource.Service
+	approval  *Service
+	contracts *contractStub
+}
+
+func newFixture(t *testing.T, raw []byte) *fixture {
+	t.Helper()
+	key := bytes.Repeat([]byte{7}, 32)
+	dir := t.TempDir()
+	repo, err := portableimport.OpenRepository(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := audit.NewMemory()
+	rec, err := audit.New(mem, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := testPrincipal(t, 4)
+	users := &directory{users: map[domain.ID]domain.User{}}
+	fx := &fixture{t: t, repo: repo, key: key, dir: dir, install: repo.InstallationID(), job: "job-1", admin: admin, users: users, audit: rec, mem: mem, contracts: &contractStub{}}
+	fx.user(admin, domain.RoleAdmin, true)
+	version, sum := portabledata.ContactsImportContract()
+	fx.contracts.contract = Contract{FormatVersion: version, SchemaSHA256: sum, TableVersion: "2150"}
+	gate, err := portablesource.NewInstallGate(users, fx.install)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := portablesource.New(repo, gate, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.source = source
+	fx.approval = fx.serviceWithContract(t)
+	if err := source.RegisterProfile(context.Background(), admin, portableimport.Profile{FirmID: fx.install, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.RegisterEvidence(context.Background(), admin, evidenceAt(fx.install, revCurrent)); err != nil {
+		t.Fatal(err)
+	}
+	fx.stage(t, fx.job, raw)
+	fx.review(t, fx.job, raw)
+	if _, err := source.Confirm(context.Background(), admin, portablesource.Confirmation{FirmID: fx.install, ProfileID: profileID, JobID: fx.job, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); err != nil {
+		t.Fatal(err)
+	}
+	return fx
+}
+
+func (fx *fixture) serviceWithContract(t *testing.T) *Service {
+	t.Helper()
+	svc, err := New(fx.repo, fx.users, fx.contracts, fx.audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc
+}
+
+func (fx *fixture) selection(ids ...string) Selection {
+	return Selection{FirmID: fx.install, JobID: fx.job, ProfileID: profileID, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent, SourceIDs: ids}
+}
+
+func (fx *fixture) approveReady(t *testing.T, id string) Selection {
+	t.Helper()
+	sel := fx.selection(id)
+	revision, err := fx.approval.Revision(context.Background(), fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Revision = revision
+	if _, err := fx.approval.Approve(context.Background(), fx.admin, sel); err != nil {
+		t.Fatal(err)
+	}
+	return sel
+}
+
+func (fx *fixture) stage(t *testing.T, job string, raw []byte) {
+	t.Helper()
+	if _, err := fx.repo.Stage(context.Background(), portableimport.Scope{Owner: fx.install, Job: job}, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (fx *fixture) review(t *testing.T, job string, raw []byte) {
+	t.Helper()
+	fx.reviewRevision(t, job, revCurrent, raw)
+}
+
+func (fx *fixture) reviewRevision(t *testing.T, job, revision string, raw []byte) {
+	t.Helper()
+	payload := sha256.Sum256([]byte(secretRaw))
+	archiveSum := sha256.Sum256(raw)
+	err := fx.source.RecordEvidenceReview(context.Background(), fx.admin, portablesource.EvidenceReview{
+		FirmID: fx.install, ProfileID: profileID, JobID: job, ArchiveSHA256: hex.EncodeToString(archiveSum[:]),
+		Reference: evidenceRef, Revision: revision, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet,
+		PayloadSHA256: hex.EncodeToString(payload[:]),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (fx *fixture) user(principal domain.Principal, role domain.Role, active bool) {
+	roles, err := domain.MarshalRoles([]domain.Role{role})
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	fx.users.mu.Lock()
+	fx.users.users[principal.UserID] = domain.User{Meta: domain.Meta{ID: principal.UserID}, Roles: roles, Active: active}
+	fx.users.mu.Unlock()
+}
+
+func (fx *fixture) deactivate(id domain.ID) domain.User {
+	fx.users.mu.Lock()
+	defer fx.users.mu.Unlock()
+	user := fx.users.users[id]
+	user.Active = false
+	fx.users.users[id] = user
+	return user
+}
+
+func (fx *fixture) activate(user domain.User) {
+	user.Active = true
+	fx.users.mu.Lock()
+	fx.users.users[user.ID] = user
+	fx.users.mu.Unlock()
+}
+
+func (fx *fixture) rows(t *testing.T) []domain.AuditEntry {
+	t.Helper()
+	rows, err := fx.mem.Rows(context.Background(), audit.RowQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+type directory struct {
+	mu    sync.Mutex
+	users map[domain.ID]domain.User
+}
+
+func (d *directory) Get(_ context.Context, id domain.ID) (domain.User, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	user, ok := d.users[id]
+	if !ok {
+		return domain.User{}, repository.ErrNotFound
+	}
+	return user, nil
+}
+
+type contractStub struct {
+	mu       sync.Mutex
+	contract Contract
+}
+
+func (c *contractStub) ContactsContract(context.Context) (Contract, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.contract, nil
+}
+
+func testPrincipal(t *testing.T, node uint16) domain.Principal {
+	t.Helper()
+	id, err := domain.ComposeV7(1_767_225_600_000, node, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+}
+
+func evidenceAt(firm, revision string) portableimport.Evidence {
+	return portableimport.Evidence{
+		FirmID: firm, Reference: evidenceRef, Revision: revision, Namespace: namespaceOK,
+		SourceSystem: verifiedSys, DatasetID: verifiedSet, Payload: []byte(secretRaw),
+	}
+}
+
+func contactLine(id, name, mode string) string {
+	switch mode {
+	case "held":
+		return `{"id":"` + id + `","display_name":"Ada","full_name":"Grace","kind":"person"}`
+	default:
+		return `{"id":"` + id + `","kind":"person","full_name":"` + name + `","archived":false}`
+	}
+}
+
+func archive(t *testing.T, exportID string, lines ...string) []byte {
+	t.Helper()
+	const schema = `{
+  "type": "object",
+  "required": ["id", "kind", "full_name", "archived"],
+  "properties": {
+    "id": {"type": "string"},
+    "kind": {"type": "string"},
+    "full_name": {"type": "string"},
+    "archived": {"type": "boolean"}
+  }
+}`
+	manifest, err := json.Marshal(map[string]any{
+		"format": "togavsu-portable-data", "format_version": 1, "export_id": exportID,
+		"application_version": "dev", "created_at": "2026-12-16T15:30:00Z", "completeness": "partial",
+		"source_system": verifiedSys, "source_dataset_id": verifiedSet,
+		"entities": []map[string]any{{"name": "contacts", "count": len(lines), "schema": "schemas/contacts.schema.json"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Join(lines, "\n") + "\n"
+	members := []struct{ name, contents string }{
+		{"manifest.json", string(manifest)},
+		{"README.txt", "Synthetic portable archive\n"},
+		{"schemas/contacts.schema.json", schema},
+		{"data/contacts.jsonl", body},
+	}
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	var checksums strings.Builder
+	for _, member := range members {
+		entry, err := writer.Create(member.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash := sha256.New()
+		if _, err := io.WriteString(io.MultiWriter(entry, hash), member.contents); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&checksums, "%x  %s\n", hash.Sum(nil), member.name)
+	}
+	entry, err := writer.Create("checksums.sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(entry, checksums.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func containsPlaintext(t *testing.T, root, secret string) bool {
+	t.Helper()
+	found := false
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		raw, readErr := os.ReadFile(path)
+		if readErr == nil && bytes.Contains(raw, []byte(secret)) {
+			found = true
+		}
+		return nil
+	})
+	return found
+}
+
+func mustErr(t *testing.T, err error) error {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	return err
+}
+
+func denial(t *testing.T, err error) Denial {
+	t.Helper()
+	var got Denial
+	if !errors.As(err, &got) {
+		t.Fatalf("got %v", err)
+	}
+	return got
+}

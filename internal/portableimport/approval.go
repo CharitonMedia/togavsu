@@ -1,0 +1,368 @@
+package portableimport
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	fileContactApproval        = "contact-approval"
+	fileContactApprovalPending = "contact-approval.pending"
+
+	// ApprovalPhaseIntent is recorded before the contact approval seal is published.
+	ApprovalPhaseIntent = AssociationPhaseIntent
+	// ApprovalPhaseOutcome is recorded only after that seal is durable.
+	ApprovalPhaseOutcome = AssociationPhaseOutcome
+	// ApprovalPhaseAbandoned is a terminal row for a pending approval whose
+	// evidence revision is no longer current. It is not a publication.
+	ApprovalPhaseAbandoned = AssociationPhaseAbandoned
+)
+
+// ErrApprovalConflict means a stored contact approval differs from the one
+// being written. The stored bytes are left unchanged.
+var ErrApprovalConflict = errors.New("portable import contact approval conflicts")
+
+// ContactApproval is the sealed record of one explicit contacts approval.
+// It carries digests and source ids, not contact projections.
+type ContactApproval struct {
+	Revision          string            `json:"revision"`
+	ArchiveDigest     string            `json:"archive_digest"`
+	FirmID            string            `json:"firm_id"`
+	JobID             string            `json:"job_id"`
+	ProfileID         string            `json:"profile_id"`
+	Namespace         string            `json:"namespace"`
+	SourceSystem      string            `json:"source_system"`
+	DatasetID         string            `json:"dataset_id"`
+	EvidenceReference string            `json:"evidence_reference"`
+	EvidenceRevision  string            `json:"evidence_revision"`
+	AdministratorID   string            `json:"administrator_id"`
+	OperationID       string            `json:"operation_id"`
+	IntentAuditID     string            `json:"intent_audit_id"`
+	OutcomeAuditID    string            `json:"outcome_audit_id"`
+	FormatVersion     string            `json:"format_version"`
+	SchemaSHA256      string            `json:"schema_sha256"`
+	TableVersion      string            `json:"table_version"`
+	Sensitive         bool              `json:"sensitive"`
+	Contacts          []ApprovedContact `json:"contacts"`
+}
+
+// ApprovedContact is one ready contact bound into the approval. ProjectionSHA256
+// identifies the sealed projection without copying it.
+type ApprovedContact struct {
+	SourceID         string   `json:"source_id"`
+	ProjectionSHA256 string   `json:"projection_sha256"`
+	Disposition      string   `json:"disposition"`
+	ExportIDs        []string `json:"export_ids"`
+}
+
+// beforeContactApprovalPublish runs while the evidence and scope locks are
+// held, after the intent phase and before the approval seal is published.
+// Tests stop between those steps. Production leaves it unset.
+var beforeContactApprovalPublish = func() error { return nil }
+
+// SetContactApprovalBarrier installs that test seam. A nil function is a no-op.
+func SetContactApprovalBarrier(publish func() error) {
+	if publish == nil {
+		publish = func() error { return nil }
+	}
+	beforeContactApprovalPublish = publish
+}
+
+// ContactApproval reads the published contact approval. ok is false when this
+// scope has none. A cancelled scope fails closed. The preview seal is not
+// rewritten, and CommitAllowed is not a field of this record.
+func (r *Repository) ContactApproval(ctx context.Context, scope Scope) (ContactApproval, bool, error) {
+	body, err := r.load(ctx, scope)
+	if err != nil {
+		return ContactApproval{}, false, err
+	}
+	unlock, err := r.lockScope(scope, false)
+	if err != nil {
+		return ContactApproval{}, false, err
+	}
+	defer unlock()
+	approval, ok, err := r.readContactApproval(scope, body.SnapshotDigest, fileContactApproval)
+	if err != nil || !ok {
+		return ContactApproval{}, false, err
+	}
+	if approval.ArchiveDigest != body.SnapshotDigest || approval.FirmID != scope.Owner || approval.JobID != scope.Job {
+		return ContactApproval{}, false, ErrCorrupt
+	}
+	if err := persistDir(r.scopePath(scope)); err != nil {
+		return ContactApproval{}, false, err
+	}
+	return approval, true, nil
+}
+
+// PublishContactApproval stores approval after checking that its evidence
+// revision is still current. Lock order matches association publication:
+// repository root, then the evidence reference, then the scope. phase runs
+// without the root lock. A published approval for a different live revision
+// is left in place. A pending seal for a revision that is no longer current
+// is abandoned and removed. authorize runs before the pending seal is written
+// and again after beforeContactApprovalPublish.
+func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, approval ContactApproval, phase func(string, ContactApproval) error, authorize func() error) (ContactApproval, error) {
+	if err := r.available(); err != nil {
+		return ContactApproval{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return ContactApproval{}, err
+	}
+	if phase == nil || authorize == nil || !validContactApproval(scope, approval) {
+		return ContactApproval{}, ErrScope
+	}
+	unlock, err := r.lockEvidenceAndScope(scope, approval.EvidenceReference)
+	if err != nil {
+		return ContactApproval{}, err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return ContactApproval{}, err
+	}
+	if r.cancelled(scope) {
+		return ContactApproval{}, ErrCancelled
+	}
+	body, ok, err := r.publishedBody(scope)
+	if err != nil {
+		return ContactApproval{}, err
+	}
+	if !ok || body.SnapshotDigest != approval.ArchiveDigest {
+		return ContactApproval{}, ErrNotPublished
+	}
+	current, currentOK, err := r.currentRevision(scope.Owner, approval.EvidenceReference)
+	if err != nil {
+		return ContactApproval{}, err
+	}
+	published, publishedOK, err := r.readContactApproval(scope, body.SnapshotDigest, fileContactApproval)
+	if err != nil {
+		return ContactApproval{}, err
+	}
+	pending, pendingOK, err := r.readContactApproval(scope, body.SnapshotDigest, fileContactApprovalPending)
+	if err != nil && !errors.Is(err, ErrCorrupt) {
+		return ContactApproval{}, err
+	}
+	if errors.Is(err, ErrCorrupt) {
+		if err := r.discardContactPending(scope); err != nil {
+			return ContactApproval{}, err
+		}
+		pendingOK = false
+	}
+	if pendingOK && currentOK && pending.EvidenceRevision != current {
+		if err := phase(ApprovalPhaseAbandoned, pending); err != nil {
+			return ContactApproval{}, err
+		}
+		if err := r.discardContactPending(scope); err != nil {
+			return ContactApproval{}, err
+		}
+		pendingOK = false
+	}
+	if pendingOK && pending.AdministratorID != approval.AdministratorID {
+		return ContactApproval{}, ErrApprovalConflict
+	}
+	// A pending seal for a different approval by the same administrator is an
+	// unfinished attempt. The intent row already recorded stays.
+	if pendingOK && !sameContactApproval(pending, approval) {
+		if err := r.discardContactPending(scope); err != nil {
+			return ContactApproval{}, err
+		}
+		pendingOK = false
+	}
+	if !pendingOK && publishedOK && sameContactApproval(published, approval) {
+		if !currentOK || current != approval.EvidenceRevision {
+			return ContactApproval{}, ErrEvidenceNotCurrent
+		}
+		if err := authorize(); err != nil {
+			return ContactApproval{}, err
+		}
+		if err := persistDir(r.scopePath(scope)); err != nil {
+			return ContactApproval{}, err
+		}
+		if err := phase(ApprovalPhaseOutcome, published); err != nil {
+			return ContactApproval{}, err
+		}
+		return published, nil
+	}
+	if !currentOK || current != approval.EvidenceRevision {
+		return ContactApproval{}, ErrEvidenceNotCurrent
+	}
+	if err := authorize(); err != nil {
+		return ContactApproval{}, err
+	}
+	staged := approval
+	if pendingOK {
+		staged = pending
+		if err := persistDir(r.scopePath(scope)); err != nil {
+			return ContactApproval{}, err
+		}
+	} else if err := r.writeContactPending(scope, staged); err != nil {
+		return ContactApproval{}, err
+	}
+	if err := phase(ApprovalPhaseIntent, staged); err != nil {
+		return ContactApproval{}, err
+	}
+	if err := beforeContactApprovalPublish(); err != nil {
+		return ContactApproval{}, err
+	}
+	if err := authorize(); err != nil {
+		return ContactApproval{}, err
+	}
+	current, currentOK, err = r.currentRevision(scope.Owner, staged.EvidenceReference)
+	if err != nil {
+		return ContactApproval{}, err
+	}
+	if !currentOK || current != staged.EvidenceRevision {
+		return ContactApproval{}, ErrEvidenceNotCurrent
+	}
+	if err := r.publishContactPending(scope, staged); err != nil {
+		return ContactApproval{}, err
+	}
+	if err := phase(ApprovalPhaseOutcome, staged); err != nil {
+		return ContactApproval{}, err
+	}
+	return staged, nil
+}
+
+func (r *Repository) writeContactPending(scope Scope, approval ContactApproval) error {
+	raw, err := json.Marshal(approval)
+	if err != nil {
+		return ErrCorrupt
+	}
+	sealed, err := sealWith(r.key, contactApprovalAAD(scope, approval.ArchiveDigest), raw)
+	if err != nil {
+		return err
+	}
+	return replaceSealed(r.scopePath(scope), r.root, fileContactApprovalPending, sealed)
+}
+
+func (r *Repository) discardContactPending(scope Scope) error {
+	dir := r.scopePath(scope)
+	if err := removeIfExists(filepath.Join(dir, fileContactApprovalPending)); err != nil {
+		return err
+	}
+	if err := removeIfExists(filepath.Join(dir, fileContactApprovalPending+stampPartialExt)); err != nil {
+		return err
+	}
+	return persistDir(dir)
+}
+
+func (r *Repository) publishContactPending(scope Scope, approval ContactApproval) error {
+	dir := r.scopePath(scope)
+	pending, ok, err := r.readContactApproval(scope, approval.ArchiveDigest, fileContactApprovalPending)
+	if err != nil {
+		return err
+	}
+	if !ok || !sameContactApproval(pending, approval) || pending.OperationID != approval.OperationID {
+		return ErrApprovalConflict
+	}
+	if err := os.Rename(filepath.Join(dir, fileContactApprovalPending), filepath.Join(dir, fileContactApproval)); err != nil {
+		return err
+	}
+	return persistDir(dir)
+}
+
+func (r *Repository) readContactApproval(scope Scope, digest, name string) (ContactApproval, bool, error) {
+	raw, ok, err := readSealed(r.key, contactApprovalAAD(scope, digest), filepath.Join(r.scopePath(scope), name))
+	if err != nil || !ok {
+		if err != nil {
+			return ContactApproval{}, false, ErrCorrupt
+		}
+		return ContactApproval{}, false, nil
+	}
+	var approval ContactApproval
+	if json.Unmarshal(raw, &approval) != nil || !validContactApproval(scope, approval) || approval.ArchiveDigest != digest {
+		return ContactApproval{}, false, ErrCorrupt
+	}
+	return approval, true, nil
+}
+
+func (r *Repository) removeContactApprovals(dir string) error {
+	for _, name := range []string{
+		fileContactApproval,
+		fileContactApprovalPending,
+		fileContactApproval + stampPartialExt,
+		fileContactApprovalPending + stampPartialExt,
+	} {
+		if err := removeIfExists(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func contactApprovalAAD(scope Scope, digest string) []byte {
+	return boundAAD("contact-approval", scope.Owner, scope.Job, digest)
+}
+
+func digestHexLen() int {
+	return hex.EncodedLen(sha256.Size)
+}
+
+func validContactApproval(scope Scope, approval ContactApproval) bool {
+	if approval.FirmID != scope.Owner || approval.JobID != scope.Job {
+		return false
+	}
+	if !validLabel(approval.Revision) || len(approval.Revision) != digestHexLen() || !validLabel(approval.ArchiveDigest) || len(approval.ArchiveDigest) != digestHexLen() {
+		return false
+	}
+	if !validLabel(approval.ProfileID) || !validLabel(approval.Namespace) || !validLabel(approval.SourceSystem) || !validLabel(approval.DatasetID) {
+		return false
+	}
+	if !validLabel(approval.EvidenceReference) || !validLabel(approval.EvidenceRevision) || !validLabel(approval.AdministratorID) {
+		return false
+	}
+	if !validLabel(approval.OperationID) || !validLabel(approval.IntentAuditID) || !validLabel(approval.OutcomeAuditID) {
+		return false
+	}
+	if !validLabel(approval.FormatVersion) || !validLabel(approval.SchemaSHA256) || len(approval.SchemaSHA256) != digestHexLen() || !validLabel(approval.TableVersion) {
+		return false
+	}
+	if len(approval.Contacts) == 0 {
+		return false
+	}
+	previous := ""
+	for _, contact := range approval.Contacts {
+		if contact.SourceID == "" || len(contact.SourceID) > 1<<10 || contact.SourceID != strings.TrimSpace(contact.SourceID) || strings.Contains(contact.SourceID, "\x00") {
+			return false
+		}
+		if contact.SourceID <= previous {
+			return false
+		}
+		previous = contact.SourceID
+		if len(contact.ProjectionSHA256) != digestHexLen() || !validLabel(contact.ProjectionSHA256) {
+			return false
+		}
+		if contact.Disposition != "inserted" && contact.Disposition != "unchanged" {
+			return false
+		}
+		if len(contact.ExportIDs) == 0 {
+			return false
+		}
+		for _, id := range contact.ExportIDs {
+			if !validLabel(id) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func sameContactApproval(a, b ContactApproval) bool {
+	a.OperationID, a.IntentAuditID, a.OutcomeAuditID = "", "", ""
+	b.OperationID, b.IntentAuditID, b.OutcomeAuditID = "", "", ""
+	left, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(b)
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(left, right)
+}

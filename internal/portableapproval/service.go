@@ -1,0 +1,617 @@
+package portableapproval
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
+	"github.com/CharitonMedia/togavsu/internal/repository"
+)
+
+const (
+	auditEntity = "portable_contact_approval"
+
+	// ReasonHeld means a selected contact is staged as held.
+	ReasonHeld = "held"
+	// ReasonRejected means a selected id is not a ready supported contact.
+	ReasonRejected = "rejected"
+	// ReasonUnmapped means the contact depends on a destination mapping this
+	// process cannot source.
+	ReasonUnmapped = "unmapped"
+	// ReasonUnverified means the archive has no current verified binding for
+	// the requested profile and evidence.
+	ReasonUnverified = "unverified"
+	// ReasonUnauthorized means the contact needs authority the caller does not
+	// currently have. The denial does not include the protected value.
+	ReasonUnauthorized = "unauthorized"
+
+	entityContacts    = "contacts"
+	postingReady      = "not_applicable"
+	dispositionReady  = "inserted"
+	dispositionReplay = "unchanged"
+)
+
+var unmappedProjectionKeys = []string{"custom_fields", "created_by", "created_module_id", "created_workflow_id"}
+
+// ErrUnavailable is the only result returned to a caller who is not a current
+// trusted administrator with contact write authority. It is also used when
+// the job cannot be read. The text does not say whether an approval exists.
+var ErrUnavailable = errors.New("portable contact approval is unavailable")
+
+// ErrRevisionRequired means an authorized caller tried to approve or revalidate
+// without the preview revision.
+var ErrRevisionRequired = errors.New("portable contact approval requires the preview revision")
+
+// ErrStale means the requested revision is not the revision derived now.
+var ErrStale = errors.New("portable contact approval revision is stale")
+
+// ErrConflict means a different live approval is already stored for this job.
+var ErrConflict = errors.New("portable contact approval conflicts with the stored revision")
+
+// ErrDenied means an authorized caller selected a contact this boundary will
+// not approve. The error text does not include the contact.
+var ErrDenied = errors.New("portable contact approval was denied")
+
+// Denial is a refused selection. SourceID is the caller's own id. Reason is
+// one of the Reason constants. Error does not include either field.
+type Denial struct {
+	Reason   string
+	SourceID string
+}
+
+func (d Denial) Error() string { return ErrDenied.Error() }
+
+func (d Denial) Is(target error) bool { return target == ErrDenied }
+
+// Selection is the contacts an administrator asks to approve. Revision is
+// required for Approve and Revalidate. Empty SourceIDs approve nothing.
+type Selection struct {
+	FirmID            string
+	JobID             string
+	ProfileID         string
+	EvidenceReference string
+	EvidenceRevision  string
+	SourceIDs         []string
+	Revision          string
+}
+
+// ContactFact identifies one approved contact without its projection.
+type ContactFact struct {
+	SourceID         string
+	ProjectionSHA256 string
+}
+
+// Grant is the narrow contract a later transactional contacts writer may read.
+// CommitAllowed is false and DomainWrites is zero. This package does not insert
+// contacts. The writer is expected to call Revalidate in its own transaction
+// and to refuse the grant when that call fails.
+type Grant struct {
+	Revision          string
+	FirmID            string
+	JobID             string
+	ProfileID         string
+	Namespace         string
+	SourceSystem      string
+	DatasetID         string
+	EvidenceReference string
+	EvidenceRevision  string
+	ArchiveDigest     string
+	FormatVersion     string
+	SchemaSHA256      string
+	TableVersion      string
+	SourceIDs         []string
+	Contacts          []ContactFact
+	SensitiveContact  bool
+	CommitAllowed     bool
+	DomainWrites      int
+}
+
+// Service approves selected ready contacts on a verified portable preview.
+type Service struct {
+	repo      *portableimport.Repository
+	users     UserDirectory
+	gate      portablesource.FirmGate
+	contracts ContractReader
+	recorder  Recorder
+	installID string
+}
+
+// New requires staging, a user directory, and audit. A nil contract reader
+// uses the installed contacts contract. A missing dependency is an error.
+func New(repo *portableimport.Repository, users UserDirectory, contracts ContractReader, recorder Recorder) (*Service, error) {
+	if repo == nil || users == nil || recorder == nil {
+		return nil, errors.New("portable contact approval requires staging, users, and audit")
+	}
+	gate, err := installGate(users, repo.InstallationID())
+	if err != nil {
+		return nil, err
+	}
+	if contracts == nil {
+		contracts = installedContract{}
+	}
+	return &Service{repo: repo, users: users, gate: gate, contracts: contracts, recorder: recorder, installID: repo.InstallationID()}, nil
+}
+
+// Recorder is the append-only audit log.
+type Recorder interface {
+	Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error)
+	Record(ctx context.Context, principal domain.Principal, change audit.Change) (domain.AuditEntry, error)
+}
+
+// Revision derives the preview revision for this selection. It does not store
+// an approval.
+func (s *Service) Revision(ctx context.Context, principal domain.Principal, sel Selection) (string, error) {
+	if err := s.authorizeActor(ctx, principal); err != nil {
+		return "", err
+	}
+	if sel.FirmID != s.installID {
+		return "", ErrUnavailable
+	}
+	derived, err := s.derive(ctx, sel)
+	if err != nil {
+		return "", err
+	}
+	if err := s.guardSensitive(ctx, principal.UserID, derived.approval.Sensitive); err != nil {
+		return "", err
+	}
+	return derived.revision, nil
+}
+
+// Approve stores the approval for the exact revision in sel. A second call
+// with that same revision finishes a pending seal or returns the stored one.
+func (s *Service) Approve(ctx context.Context, principal domain.Principal, sel Selection) (Grant, error) {
+	if err := s.authorizeActor(ctx, principal); err != nil {
+		return Grant{}, err
+	}
+	if sel.FirmID != s.installID {
+		return Grant{}, ErrUnavailable
+	}
+	if sel.Revision == "" {
+		return Grant{}, ErrRevisionRequired
+	}
+	derived, err := s.derive(ctx, sel)
+	if err != nil {
+		return Grant{}, err
+	}
+	if sel.Revision != derived.revision {
+		return Grant{}, ErrStale
+	}
+	if err := s.guardSensitive(ctx, principal.UserID, derived.approval.Sensitive); err != nil {
+		return Grant{}, err
+	}
+	return s.publish(ctx, principal, derived)
+}
+
+// Revalidate checks the stored approval against a freshly derived revision
+// and the current authority of both the caller and the original approver.
+// It does not write an approval and it does not write a contact.
+func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, sel Selection) (Grant, error) {
+	if err := s.authorizeActor(ctx, principal); err != nil {
+		return Grant{}, err
+	}
+	if sel.FirmID != s.installID {
+		return Grant{}, ErrUnavailable
+	}
+	if sel.Revision == "" {
+		return Grant{}, ErrRevisionRequired
+	}
+	stored, ok, err := s.repo.ContactApproval(ctx, portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID})
+	if err != nil {
+		return Grant{}, lookupErr(err)
+	}
+	if !ok {
+		return Grant{}, Denial{Reason: ReasonUnverified}
+	}
+	derived, err := s.derive(ctx, sel)
+	if err != nil {
+		return Grant{}, err
+	}
+	if sel.Revision != derived.revision || stored.Revision != derived.revision || !sameSelection(stored, derived.approval) {
+		return Grant{}, ErrStale
+	}
+	if err := s.authorizeStored(ctx, domain.ID(stored.AdministratorID)); err != nil {
+		return Grant{}, ErrStale
+	}
+	if err := s.guardSensitive(ctx, principal.UserID, derived.approval.Sensitive); err != nil {
+		return Grant{}, err
+	}
+	if derived.approval.Sensitive {
+		if err := s.guardSensitive(ctx, domain.ID(stored.AdministratorID), true); err != nil {
+			return Grant{}, ErrStale
+		}
+	}
+	return grantFrom(derived), nil
+}
+
+type material struct {
+	revision string
+	approval portableimport.ContactApproval
+}
+
+func (s *Service) publish(ctx context.Context, principal domain.Principal, derived material) (Grant, error) {
+	approval, err := newOperation(derived.approval, principal)
+	if err != nil {
+		return Grant{}, err
+	}
+	expected := Contract{FormatVersion: approval.FormatVersion, SchemaSHA256: approval.SchemaSHA256, TableVersion: approval.TableVersion}
+	authorize := func() error {
+		if err := s.authorizeActor(ctx, principal); err != nil {
+			return err
+		}
+		contract, err := s.contracts.ContactsContract(ctx)
+		if err != nil || contract != expected {
+			return ErrStale
+		}
+		return nil
+	}
+	stored, err := s.repo.PublishContactApproval(ctx, portableimport.Scope{Owner: approval.FirmID, Job: approval.JobID}, approval, func(phase string, got portableimport.ContactApproval) error {
+		return s.auditPhase(ctx, principal, phase, got)
+	}, authorize)
+	if err != nil {
+		return Grant{}, storeErr(err)
+	}
+	derived.approval = stored
+	return grantFrom(derived), nil
+}
+
+func (s *Service) derive(ctx context.Context, sel Selection) (material, error) {
+	if err := ctx.Err(); err != nil {
+		return material{}, err
+	}
+	ids, err := selectedIDs(sel.SourceIDs)
+	if err != nil {
+		return material{}, err
+	}
+	scope := portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}
+	assoc, ok, err := s.repo.Association(ctx, scope)
+	if err != nil {
+		return material{}, lookupErr(err)
+	}
+	if !ok || !bindingMatches(assoc, sel) {
+		return material{}, Denial{Reason: ReasonUnverified}
+	}
+	current, currentOK, err := s.repo.CurrentEvidenceRevision(ctx, sel.FirmID, sel.EvidenceReference)
+	if err != nil {
+		return material{}, lookupErr(err)
+	}
+	if !currentOK || current != assoc.EvidenceRevision {
+		return material{}, ErrStale
+	}
+	digest, err := s.repo.PublishedDigest(ctx, scope)
+	if err != nil {
+		return material{}, lookupErr(err)
+	}
+	if digest != assoc.ArchiveDigest {
+		return material{}, Denial{Reason: ReasonUnverified}
+	}
+	evidence, evidenceOK, err := s.repo.Evidence(ctx, sel.FirmID, sel.EvidenceReference, sel.EvidenceRevision)
+	if err != nil {
+		return material{}, lookupErr(err)
+	}
+	if !evidenceOK || evidence.SourceSystem != assoc.SourceSystem || evidence.DatasetID != assoc.DatasetID || evidence.Namespace != assoc.Namespace || evidence.Revision != assoc.EvidenceRevision {
+		return material{}, Denial{Reason: ReasonUnverified}
+	}
+	profile, profileOK, err := s.repo.Profile(ctx, sel.FirmID, sel.ProfileID)
+	if err != nil {
+		return material{}, lookupErr(err)
+	}
+	if !profileOK || profile.ID != assoc.ProfileID || profile.SourceSystem != assoc.SourceSystem || profile.DatasetID != assoc.DatasetID || profile.Namespace != assoc.Namespace {
+		return material{}, Denial{Reason: ReasonUnverified}
+	}
+	preview, err := s.repo.Resume(ctx, scope)
+	if err != nil {
+		return material{}, lookupErr(err)
+	}
+	contract, err := s.contracts.ContactsContract(ctx)
+	if err != nil {
+		return material{}, ErrUnavailable
+	}
+	if contract.FormatVersion == "" || len(contract.SchemaSHA256) != hex.EncodedLen(sha256.Size) || contract.TableVersion == "" {
+		return material{}, ErrUnavailable
+	}
+	contacts, sensitive, err := s.readyContacts(ctx, scope, preview, ids)
+	if err != nil {
+		return material{}, err
+	}
+	approval := portableimport.ContactApproval{
+		ArchiveDigest: digest, FirmID: sel.FirmID, JobID: sel.JobID, ProfileID: assoc.ProfileID,
+		Namespace: assoc.Namespace, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID,
+		EvidenceReference: assoc.EvidenceReference, EvidenceRevision: assoc.EvidenceRevision,
+		FormatVersion: contract.FormatVersion, SchemaSHA256: contract.SchemaSHA256, TableVersion: contract.TableVersion,
+		Sensitive: sensitive, Contacts: contacts,
+	}
+	revision, err := revisionOf(approval)
+	if err != nil {
+		return material{}, err
+	}
+	approval.Revision = revision
+	return material{revision: revision, approval: approval}, nil
+}
+
+func (s *Service) readyContacts(ctx context.Context, scope portableimport.Scope, preview portableimport.Preview, ids []string) ([]portableimport.ApprovedContact, bool, error) {
+	staged := map[string]portableimport.StagedRecord{}
+	for _, record := range preview.Records {
+		if record.Identity.Entity == entityContacts {
+			staged[record.Identity.SourceID] = record
+		}
+	}
+	findings := map[string]struct{}{}
+	for _, finding := range preview.Findings {
+		if finding.Entity == entityContacts && finding.SourceID != "" {
+			findings[finding.SourceID] = struct{}{}
+		}
+	}
+	contacts := make([]portableimport.ApprovedContact, 0, len(ids))
+	sensitive := false
+	for _, id := range ids {
+		record, ok := staged[id]
+		if !ok {
+			return nil, false, Denial{Reason: ReasonRejected, SourceID: id}
+		}
+		switch record.Disposition {
+		case dispositionReady, dispositionReplay:
+		case "held":
+			return nil, false, Denial{Reason: ReasonHeld, SourceID: id}
+		default:
+			return nil, false, Denial{Reason: ReasonRejected, SourceID: id}
+		}
+		if _, found := findings[id]; found || record.Posting != postingReady || record.Identity.Entity != entityContacts {
+			return nil, false, Denial{Reason: ReasonRejected, SourceID: id}
+		}
+		projection, err := s.repo.Projection(ctx, scope, entityContacts, id)
+		if err != nil {
+			return nil, false, lookupErr(err)
+		}
+		if len(projection) == 0 {
+			return nil, false, Denial{Reason: ReasonRejected, SourceID: id}
+		}
+		hasSensitive, unmapped, err := classifyProjection(projection)
+		if err != nil {
+			return nil, false, Denial{Reason: ReasonRejected, SourceID: id}
+		}
+		if unmapped {
+			return nil, false, Denial{Reason: ReasonUnmapped, SourceID: id}
+		}
+		if hasSensitive {
+			sensitive = true
+		}
+		sum := sha256.Sum256(projection)
+		exports := append([]string(nil), record.ExportIDs...)
+		slices.Sort(exports)
+		if len(exports) == 0 {
+			return nil, false, Denial{Reason: ReasonRejected, SourceID: id}
+		}
+		contacts = append(contacts, portableimport.ApprovedContact{
+			SourceID: id, ProjectionSHA256: hex.EncodeToString(sum[:]), Disposition: record.Disposition, ExportIDs: exports,
+		})
+	}
+	return contacts, sensitive, nil
+}
+
+func classifyProjection(raw []byte) (sensitive, unmapped bool, err error) {
+	var body map[string]json.RawMessage
+	if json.Unmarshal(raw, &body) != nil {
+		return false, false, errors.New("projection")
+	}
+	if _, ok := body["ssn_ein"]; ok {
+		sensitive = true
+	}
+	for _, key := range unmappedProjectionKeys {
+		if _, ok := body[key]; ok {
+			unmapped = true
+		}
+	}
+	return sensitive, unmapped, nil
+}
+
+func selectedIDs(ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, Denial{Reason: ReasonRejected}
+	}
+	out := append([]string(nil), ids...)
+	slices.Sort(out)
+	var previous string
+	for _, id := range out {
+		if id == "" || len(id) > 1<<10 || id != strings.TrimSpace(id) || strings.Contains(id, "\x00") || id == previous {
+			return nil, Denial{Reason: ReasonRejected, SourceID: id}
+		}
+		previous = id
+	}
+	return out, nil
+}
+
+func bindingMatches(assoc portableimport.Association, sel Selection) bool {
+	return assoc.FirmID == sel.FirmID && assoc.JobID == sel.JobID && assoc.ProfileID == sel.ProfileID &&
+		assoc.EvidenceReference == sel.EvidenceReference && assoc.EvidenceRevision == sel.EvidenceRevision &&
+		assoc.ArchiveDigest != "" && assoc.SourceSystem != "" && assoc.DatasetID != "" && assoc.Namespace != ""
+}
+
+func revisionOf(approval portableimport.ContactApproval) (string, error) {
+	contacts := make([]revisionContact, len(approval.Contacts))
+	for i, contact := range approval.Contacts {
+		contacts[i] = revisionContact{
+			SourceID: contact.SourceID, ProjectionSHA256: contact.ProjectionSHA256,
+			Disposition: contact.Disposition, ExportIDs: append([]string(nil), contact.ExportIDs...),
+		}
+	}
+	raw, err := json.Marshal(revisionDocument{
+		ArchiveDigest: approval.ArchiveDigest, FirmID: approval.FirmID, JobID: approval.JobID,
+		ProfileID: approval.ProfileID, Namespace: approval.Namespace, SourceSystem: approval.SourceSystem,
+		DatasetID: approval.DatasetID, EvidenceReference: approval.EvidenceReference, EvidenceRevision: approval.EvidenceRevision,
+		FormatVersion: approval.FormatVersion, SchemaSHA256: approval.SchemaSHA256, TableVersion: approval.TableVersion,
+		Contacts: contacts,
+	})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+type revisionDocument struct {
+	ArchiveDigest     string            `json:"archive_digest"`
+	FirmID            string            `json:"firm_id"`
+	JobID             string            `json:"job_id"`
+	ProfileID         string            `json:"profile_id"`
+	Namespace         string            `json:"namespace"`
+	SourceSystem      string            `json:"source_system"`
+	DatasetID         string            `json:"dataset_id"`
+	EvidenceReference string            `json:"evidence_reference"`
+	EvidenceRevision  string            `json:"evidence_revision"`
+	FormatVersion     string            `json:"destination_format_version"`
+	SchemaSHA256      string            `json:"destination_schema_sha256"`
+	TableVersion      string            `json:"destination_table_version"`
+	Contacts          []revisionContact `json:"contacts"`
+}
+
+type revisionContact struct {
+	SourceID         string   `json:"source_id"`
+	ProjectionSHA256 string   `json:"projection_sha256"`
+	Disposition      string   `json:"disposition"`
+	ExportIDs        []string `json:"export_ids"`
+}
+
+func (s *Service) guardSensitive(ctx context.Context, id domain.ID, sensitive bool) error {
+	if !sensitive {
+		return nil
+	}
+	stored, err := s.storedPrincipal(ctx, id)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if !sensitiveAllowed(stored) {
+		return Denial{Reason: ReasonUnauthorized}
+	}
+	return nil
+}
+
+func grantFrom(derived material) Grant {
+	facts := make([]ContactFact, len(derived.approval.Contacts))
+	ids := make([]string, len(derived.approval.Contacts))
+	for i, contact := range derived.approval.Contacts {
+		ids[i] = contact.SourceID
+		facts[i] = ContactFact{SourceID: contact.SourceID, ProjectionSHA256: contact.ProjectionSHA256}
+	}
+	approval := derived.approval
+	return Grant{
+		Revision: approval.Revision, FirmID: approval.FirmID, JobID: approval.JobID, ProfileID: approval.ProfileID,
+		Namespace: approval.Namespace, SourceSystem: approval.SourceSystem, DatasetID: approval.DatasetID,
+		EvidenceReference: approval.EvidenceReference, EvidenceRevision: approval.EvidenceRevision,
+		ArchiveDigest: approval.ArchiveDigest, FormatVersion: approval.FormatVersion, SchemaSHA256: approval.SchemaSHA256,
+		TableVersion: approval.TableVersion, SourceIDs: ids, Contacts: facts, SensitiveContact: approval.Sensitive,
+		CommitAllowed: false, DomainWrites: int(0),
+	}
+}
+
+func sameSelection(stored portableimport.ContactApproval, want portableimport.ContactApproval) bool {
+	stored.OperationID, stored.IntentAuditID, stored.OutcomeAuditID = "", "", ""
+	stored.AdministratorID = ""
+	want.AdministratorID = ""
+	left, err := json.Marshal(stored)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(want)
+	if err != nil {
+		return false
+	}
+	return bytesEqual(left, right)
+}
+
+func bytesEqual(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func newOperation(approval portableimport.ContactApproval, principal domain.Principal) (portableimport.ContactApproval, error) {
+	approval.AdministratorID = string(principal.UserID)
+	operation, err := domain.NewID()
+	if err != nil {
+		return portableimport.ContactApproval{}, err
+	}
+	intent, err := domain.NewID()
+	if err != nil {
+		return portableimport.ContactApproval{}, err
+	}
+	outcome, err := domain.NewID()
+	if err != nil {
+		return portableimport.ContactApproval{}, err
+	}
+	approval.OperationID = string(operation)
+	approval.IntentAuditID = string(intent)
+	approval.OutcomeAuditID = string(outcome)
+	return approval, nil
+}
+
+func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, phase string, approval portableimport.ContactApproval) error {
+	id := domain.ID(approval.IntentAuditID)
+	field := "approval_intent"
+	switch phase {
+	case portableimport.ApprovalPhaseOutcome:
+		id = domain.ID(approval.OutcomeAuditID)
+		field = "approval_published"
+	case portableimport.ApprovalPhaseAbandoned:
+		id = domain.ID(approval.OutcomeAuditID)
+		field = "approval_abandoned"
+	}
+	sum := sha256.Sum256([]byte(auditEntity + "\x00" + approval.FirmID + "\x00" + approval.JobID))
+	return s.record(ctx, principal, audit.Change{
+		ID: id, Entity: auditEntity, EntityID: domain.ID(hex.EncodeToString(sum[:])), Field: field,
+		New: approval.Revision, Reason: "contact import approval",
+	})
+}
+
+func (s *Service) record(ctx context.Context, principal domain.Principal, change audit.Change) error {
+	if _, err := s.recorder.Get(ctx, change.ID); err == nil {
+		return nil
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return fmt.Errorf("portable contact approval audit failed: %w", err)
+	}
+	if _, err := s.recorder.Record(ctx, principal, change); err != nil {
+		if _, getErr := s.recorder.Get(ctx, change.ID); getErr == nil {
+			return nil
+		}
+		return fmt.Errorf("portable contact approval audit failed: %w", err)
+	}
+	return nil
+}
+
+func lookupErr(err error) error {
+	if err == nil || errors.Is(err, portableimport.ErrKeyUnavailable) {
+		return err
+	}
+	return ErrUnavailable
+}
+
+func storeErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrUnavailable), errors.Is(err, ErrStale), errors.Is(err, ErrConflict), errors.Is(err, ErrDenied), errors.Is(err, ErrRevisionRequired):
+		return err
+	case errors.Is(err, portableimport.ErrApprovalConflict):
+		return ErrConflict
+	case errors.Is(err, portableimport.ErrEvidenceNotCurrent):
+		return ErrStale
+	case errors.Is(err, portableimport.ErrNotPublished), errors.Is(err, portableimport.ErrCancelled), errors.Is(err, portableimport.ErrScope), errors.Is(err, portableimport.ErrCorrupt):
+		return ErrUnavailable
+	default:
+		return fmt.Errorf("portable contact approval was not stored: %w", err)
+	}
+}
