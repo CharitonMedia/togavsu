@@ -168,7 +168,7 @@ func (a *portableReviewAdmin) decorateSource(ctx context.Context, p domain.Princ
 	}
 	binding, err := a.source().Recall(ctx, p, scope.Owner, page.Job)
 	if err != nil || !confirmedBinding(binding, scope.Owner, page.Job, marker) {
-		if err == nil && (binding.CommitAllowed || binding.DomainWrites != 0 || binding.Authorization != "not_evaluated") {
+		if err == nil && (binding.CommitAllowed || !noDomainWrites(binding.DomainWrites) || binding.Authorization != "not_evaluated") {
 			page.Unavailable = true
 			page.Staged = false
 			page.EvidenceState = ""
@@ -182,7 +182,6 @@ func (a *portableReviewAdmin) decorateSource(ctx context.Context, p domain.Princ
 	page.SourceBinding = "associated"
 	page.Authorization = "not_evaluated"
 	page.CommitAllowed = false
-	page.DomainWrites = 0
 	page.EvidencePayload = a.evidenceText(ctx, scope.Owner, marker)
 	return page
 }
@@ -304,7 +303,7 @@ func (a *portableReviewAdmin) evidenceText(ctx context.Context, install string, 
 	if err != nil || !ok || len(evidence.Payload) == 0 || len(evidence.Payload) > sourcePayloadMax {
 		return ""
 	}
-	if !utf8.Valid(evidence.Payload) || bytes.Contains(evidence.Payload, []byte{0}) {
+	if !utf8.Valid(evidence.Payload) || bytes.Contains(evidence.Payload, []byte{'\x00'}) {
 		return ""
 	}
 	return string(evidence.Payload)
@@ -315,11 +314,12 @@ func (a *portableReviewAdmin) readIntake(ctx context.Context, job string) (sourc
 	if err != nil || !ok {
 		return sourceIntake{}, false, err
 	}
-	parts := strings.Split(raw, "\n")
-	if len(parts) != 3 || !sourceLabel(parts[0]) || !sourceLabel(parts[1]) || !sourceLabel(parts[2]) {
+	profile, rest, found := strings.Cut(raw, "\n")
+	reference, revision, split := strings.Cut(rest, "\n")
+	if !found || !split || strings.Contains(revision, "\n") || !sourceLabel(profile) || !sourceLabel(reference) || !sourceLabel(revision) {
 		return sourceIntake{}, false, nil
 	}
-	return sourceIntake{profile: parts[0], reference: parts[1], revision: parts[2]}, true, nil
+	return sourceIntake{profile: profile, reference: reference, revision: revision}, true, nil
 }
 
 func (a *portableReviewAdmin) reviewRecorded(ctx context.Context, job, revision string) (bool, bool) {
@@ -408,7 +408,7 @@ func confirmedBinding(binding portablesource.Binding, install, job string, marke
 	return binding.FirmID == install && binding.JobID == job && binding.ProfileID == marker.profile &&
 		binding.EvidenceReference == marker.reference && binding.EvidenceRevision == marker.revision &&
 		binding.SourceBinding == "associated" && binding.Authorization == "not_evaluated" &&
-		!binding.CommitAllowed && binding.DomainWrites == 0
+		!binding.CommitAllowed && noDomainWrites(binding.DomainWrites)
 }
 
 func sourceReadError(err error) error {
