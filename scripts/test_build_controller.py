@@ -5394,14 +5394,27 @@ class RolloverLaneTests(unittest.TestCase):
         self.remote.run(self.record, run)
         self.assertEqual((self.state / "worker-limits.json").read_text(), limits)
 
+    def test_without_a_rollover_plan_no_worker_is_held_back(self):
+        remote = self.lanes(rollover=[])
+        run = self.launch()["run"]["id"]
+        self.finish(run, self.base, self.base, None, conclusion="failure",
+                    limit={"text": "You've hit your usage limit.", "retry_after": None})
+        self.assertNotIn("limit", self.remote.agent(self.record))
+        remote.mark_limited("cursor", "usage limit reached")
+        self.assertIsNone(remote.limited("cursor"))
+        self.assertEqual(remote.pick({}), "cursor")
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        self.assertEqual(self.dispatched_inputs()[-1]["worker"], "cursor")
+
     def test_a_failed_branch_read_puts_the_lane_back_before_anything_is_sent(self):
         remote = self.lanes()
         self.launch()
         remote.mark_limited("cursor", "usage limit reached")
         real = remote.branch_head
         remote.branch_head = lambda branch: (_ for _ in ()).throw(RuntimeError("gh: connection reset"))
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(build_controller.DispatchRefused) as refused:  # Known unsent: retried, not held.
             remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        self.assertFalse(refused.exception.halt)
         agent = remote.load()[LANE_AGENT]
         self.assertEqual((agent["worker"], agent.get("rollovers"), len(agent["runs"])), ("cursor", None, 1))
         remote.branch_head = real
@@ -5522,6 +5535,29 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertTrue(refused.exception.halt)
         agent = remote.load()[LANE_AGENT]
         self.assertEqual((agent["worker"], agent.get("rollovers")), ("cursor-tag", None))
+        self.assertEqual(remote.dispatched, [])
+
+    def test_handoff_of_a_lane_whose_pr_never_opened_checks_its_start_commit(self):
+        remote = self.tag_lanes()
+        remote.comment_error = "gh: Forbidden (HTTP 403)"
+        real = remote.gh
+
+        def no_pr(path, method="GET", payload=None, binary=False):
+            if path == "pulls" and method == "POST":
+                raise RuntimeError("gh: Validation Failed (HTTP 422)")
+            return real(path, method, payload, binary)
+        remote.gh = no_pr
+        with self.assertRaises(build_controller.DispatchRefused):
+            self.launch()
+        lane = remote.load()[LANE_AGENT]
+        self.assertEqual((lane.get("pr"), lane["runs"]), (None, []))
+        remote.gh = real
+        remote.mark_limited("cursor-tag", "usage limit reached")
+        remote.push("Unchecked", branch=lane["branch"])  # Something other than the empty start commit.
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.halt)
+        self.assertEqual(remote.load()[LANE_AGENT]["worker"], "cursor-tag")
         self.assertEqual(remote.dispatched, [])
 
     def test_refused_handoff_dispatch_puts_the_lane_back_on_cursor(self):
@@ -5846,7 +5882,13 @@ class RolloverPackageTests(unittest.TestCase):
         self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
         self.assertIsNone(self.result()["limit"])
         shutil.rmtree(self.runner / "lane-pack")
-        (self.runner / "lane-claude.json").write_text(json.dumps({"result": "Claude AI usage limit reached|1797652800"}))
+        (self.runner / "lane-claude.json").write_text(json.dumps({"result": "Tests failed because the endpoint returned "
+                                                                   "HTTP 429", "is_error": False}))
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])  # A finished worker describing a failure is not a limit.
+        shutil.rmtree(self.runner / "lane-pack")
+        (self.runner / "lane-claude.json").write_text(json.dumps({"result": "Claude AI usage limit reached|1797652800",
+                                                                   "is_error": True}))
         self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
         self.assertIn("usage limit reached", self.result()["limit"]["text"])
 

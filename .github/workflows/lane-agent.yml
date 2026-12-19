@@ -375,7 +375,7 @@ jobs:
             python3 -I -c 'import json, pathlib, sys; t = pathlib.Path(sys.argv[1]); print(json.dumps({"result": t.read_text(errors="replace")[-8000:] if t.exists() else "", "is_error": sys.argv[2] != "0", "subtype": "opencode " + sys.argv[3] + " exit " + sys.argv[2]}))' \
               "$RUNNER_TEMP/lane-opencode.txt" "$status" "$chosen" > "$RUNNER_TEMP/lane-claude.json"
             # OpenCode prints its own error last; only those lines, not the work output before them, are read for a limit.
-            [ "$status" = 0 ] || tail -n 3 "$RUNNER_TEMP/lane-opencode.txt" >> "$errors"
+            [ "$status" = 0 ] || tail -n 3 "$RUNNER_TEMP/lane-opencode.txt" | grep "^Error: " >> "$errors" || true
             rm -f "$RUNNER_TEMP/lane-opencode.txt"
             exit "$status"
           elif [ "$LANE_WORKER" = codex ]; then
@@ -522,7 +522,13 @@ jobs:
               errors = (temp / "lane-errors.txt").read_text(errors="replace")[-20000:] if (temp / "lane-errors.txt").is_file() else ""
               # The CLI's own error output, and its final message only when it is a short one: a limit message is a line
               # or two, while a summary of work done can name any topic, rate limiting included.
-              lines = (errors + ("\n" + summary if len(summary) <= 400 else "")).splitlines()
+              try:
+                  failed = json.loads((temp / "lane-claude.json").read_text()).get("is_error") is True
+              except (OSError, ValueError):
+                  failed = False
+              # The final message counts only when the worker itself reported an error (its limit message), never
+              # when it finished and described the work.
+              lines = (errors + ("\n" + summary if failed and len(summary) <= 400 else "")).splitlines()
               # A worker may give its reset time on a line of its own, after the line that names the limit.
               RESET = re.compile(r"reset|try again|retry[- ]after|available again", re.I)
               limited = any(LIMIT.search(line) for line in lines)

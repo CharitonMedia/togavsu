@@ -739,6 +739,8 @@ class ActionsRemote(Remote):
         return json.loads(self.limits_path.read_text()) if self.limits_path.exists() else {}
 
     def limited(self, worker, clock=None):
+        if not self.rollover:
+            return None  # A plan without worker_rollover keeps the old behavior: no worker is ever held back.
         record = self.limits().get(worker)
         until = parse_time((record or {}).get("until"))
         return record if until and until > (clock or dt.datetime.now(dt.timezone.utc)) else None
@@ -943,7 +945,7 @@ class ActionsRemote(Remote):
             raise WorkersLimited(self.soonest_reset())
         # A Cursor tag lane hands over only what its request ID checks covered, on an open pull request: the same
         # checks a new tag would get. The head checked here is the replacement run's base.
-        head = self.tag_branch_check(agent) if current == TAG_WORKER else None
+        head = self.tag_branch_check(agent, handoff=True) if current == TAG_WORKER else None
         undo = {"worker": agent.get("worker"), "model": agent.get("model")}
         agent.setdefault("rollovers", []).append({"from": current, "to": target, "time": now(),
                                                   "limit": self.limits().get(current, {}), "undo": undo})
@@ -980,12 +982,16 @@ class ActionsRemote(Remote):
         moved = self.reroute(registry, agent_id)
         try:
             return self.dispatch_on(registry, agent_id, prompt, (moved or {}).get("head"))
-        except BaseException:
+        except Exception as error:
             # Nothing recorded means nothing was sent (a refusal, or a failed branch read before the run was saved):
-            # the lane goes back on its worker. A recorded run may have been sent, so it stays where it went.
-            if moved is not None and len(registry[agent_id]["runs"]) == runs:
-                self.unroute(registry, agent_id)
-            raise
+            # the lane goes back on its worker, and the controller retries rather than holding an uncertain delivery.
+            # A recorded run may have been sent, so it stays where it went.
+            if moved is None or len(registry[agent_id]["runs"]) != runs:
+                raise
+            self.unroute(registry, agent_id)
+            if isinstance(error, (DispatchRefused, WorkersLimited)):
+                raise
+            raise DispatchRefused("Handoff to another worker failed before anything was sent: " + str(error)[-200:]) from error
 
     def dispatch_on(self, registry, agent_id, prompt, checked_head=None):
         agent = registry[agent_id]
@@ -1098,7 +1104,7 @@ class ActionsRemote(Remote):
     def limit_snapshot(self, registry, agent, entry, snapshot):
         # A run that ended on its worker's usage limit marks that worker limited (once) and tells the controller,
         # which moves the lane to the next worker in the rollover order.
-        if entry.get("limit") and snapshot["status"] in TERMINAL:
+        if entry.get("limit") and snapshot["status"] in TERMINAL and self.rollover:
             worker = entry.get("worker") or agent.get("worker", "claude")
             if not entry.get("limit_marked") and not self.dry:
                 entry["limit_marked"] = dict(self.mark_limited(worker, entry["limit"]["text"],
@@ -1250,7 +1256,7 @@ class ActionsRemote(Remote):
         lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
         return self.tag_post(registry, agent_id, prompt, head, run_id, lead, split, instruction)
 
-    def tag_branch_check(self, agent):
+    def tag_branch_check(self, agent, handoff=False):
         # Before a tag lane takes another instruction, on Cursor or on a worker it hands over to: its pull request is
         # open and its branch holds only commits a request ID check covered. Returns the checked head.
         published = next((r for r in reversed(agent["runs"]) if r.get("published")), None)
@@ -1268,6 +1274,15 @@ class ActionsRemote(Remote):
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             raise DispatchRefused("Could not check lane branch " + agent["branch"] + " before tagging, nothing was sent: "
                                   + str(error)[-200:]) from error
+        if handoff and not agent.get("pr"):
+            # A first tag refused before its pull request opened: the branch, if it exists, may hold only the
+            # controller's empty start commit, the one base no request ID check needs to cover.
+            try:
+                head = self.branch_head(agent["branch"])
+                unstarted = head is not None and not self.tag_start_ok(agent, head)
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                raise DispatchRefused("Could not check lane branch " + agent["branch"] + " before the handoff, nothing "
+                                      "was sent: " + str(error)[-200:]) from error
         if closed:
             raise DispatchRefused("Pull request #" + str(agent["pr"]) + " of lane " + agent["branch"] + " is closed, nothing "
                                   "was sent; retire the lane with --rehome", halt=True)
@@ -1495,7 +1510,7 @@ class ActionsRemote(Remote):
                 changed = True
         if changed:
             self.store(registry)
-        if not acks and not entry.get("limit") and not any(ids(c) == {rid} for c in fresh) and not self.dry:
+        if self.rollover and not acks and not entry.get("limit") and not any(ids(c) == {rid} for c in fresh) and not self.dry:
             # Cursor answered the tag with its usage limit instead of starting an agent. Nothing runs on this tag,
             # so the tag is deleted (a late start after the reset can't pick it up) and the run counts as refused,
             # which frees the lane to move to the next worker in the rollover order.
