@@ -1,6 +1,12 @@
-{{define "connected.html"}}{{template "subnav" .}}{{$csrf := .CSRF}}{{with .Data}}
+{{define "connected.html"}}{{template "subnav" .}}{{with .Data}}
 {{if .Paused}}<p class="notice">Sending to outside calendars is paused. Changes save in Togavsu and wait, marked not sent, until an admin turns Pause sending to outside calendars off.</p>{{end}}
-{{if .Admin}}
+{{end}}{{.Layout.Tools}}
+{{template "sync-panels" .}}
+{{end}}
+
+{{define "connected-panel"}}{{$id := .P.ID}}{{$csrf := .V.CSRF}}{{with .V.Data}}
+{{if and (not .Admin) (or (eq $id "accounts") (eq $id "firm") (eq $id "people"))}}
+{{else if eq $id "accounts"}}
 <section class="card" id="accounts">
   <h2>Accounts</h2>
   <p>Togavsu signs in to Google with a service account and to Microsoft 365 with an Entra app registration. Each credential is stored encrypted and never shown again.</p>
@@ -33,7 +39,7 @@
   {{with .Microsoft}}<form method="post" action="/calendar/connected/accounts/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="danger">Remove Microsoft 365 account</button></form>{{end}}
   <p class="muted">Personal Outlook.com and other non-work Microsoft accounts can't use app access. Use a read-only <a href="/calendar/feeds">calendar feed</a> for those.</p>
 </section>
-
+{{else if eq $id "firm"}}
 <section class="card" id="firm">
   <h2>Firm calendar</h2>
   <p>The firm calendar gets every Togavsu event. An event on a walled matter shows there as Busy.</p>
@@ -41,7 +47,7 @@
   {{if .Accounts}}{{template "link-form" (dict "CSRF" $csrf "Owner" "" "Accounts" .Accounts "Calendar" "" "Placeholder" "Calendar id, such as an email address" "Aria" "Firm calendar id" "Button" "Link firm calendar")}}
   {{else}}<p>Connect a Google or Microsoft account first.</p>{{end}}
 </section>
-
+{{else if eq $id "people"}}
 <section class="card" id="people">
   <h2>People's calendars</h2>
   <p>Each person's calendar gets the events they attend or own. Leave the calendar blank to use their own calendar at their Togavsu email, which needs domain-wide delegation or Microsoft 365.</p>
@@ -51,8 +57,7 @@
   {{if $accounts}}{{template "link-form" (dict "CSRF" $csrf "Owner" .ID "Accounts" $accounts "Calendar" "" "Placeholder" (printf "Blank uses %s" .Email) "Aria" (printf "Calendar for %s" .Name) "Button" (printf "Link %s's calendar" .Name))}}{{end}}
   {{else}}<p class="muted">No users to list.</p>{{end}}
 </section>
-{{end}}
-
+{{else if eq $id "mine"}}
 <section class="card" id="mine">
   <h2>Your calendar</h2>
   {{if .Me.Link}}{{template "link-row" (dict "CSRF" $csrf "Link" .Me.Link "CanChange" .CanChoose)}}{{else}}<p>You have no connected calendar.</p>{{end}}
@@ -60,7 +65,8 @@
   {{else}}<p>An admin needs to connect a Google or Microsoft account first.</p>{{end}}
   {{else}}<p>An admin sets your connected calendar.</p>{{end}}
 </section>
-
+{{else if eq $id "more"}}
 <p><a href="/calendar/connected/deleted">Events deleted in outside calendars</a>{{if .Deleted}} ({{.Deleted}} to restore){{end}}</p>
 {{if .Admin}}<p><a href="/admin?tab=calendar">Connected calendars settings</a> are on the Calendar tab of the admin page.</p>{{end}}
+{{end}}
 {{end}}{{end}}

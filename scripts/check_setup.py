@@ -55,8 +55,24 @@ assert len({t["id"] for t in module3}) == len(module3), "Duplicate batch 3 modul
 for t in module3:
     assert re.fullmatch(r"b3-[a-z0-9-]+", t["id"]) and t["id"] not in {x["id"] for x in plan["tasks"]}, t["id"]
     assert re.fullmatch(r"CharitonMedia/togavsu-[a-z0-9-]+", t["repo"]), t["id"]
+    if t.get("module_prd"):
+        # A module rebuilt under its own approved PRD (Discovery 2) names that file in the module repository
+        # and that PRD's criteria instead of batch 3 sections.
+        assert re.fullmatch(r"docs/[A-Za-z0-9._/-]+\.md", t["module_prd"]) and ".." not in t["module_prd"] and not t["batch3_sections"], t["id"]
+        assert t["acceptance_ids"] and all(re.fullmatch(r"MOD-[A-Z]+-\d\d", a) for a in t["acceptance_ids"]), t["id"]
+        continue
     assert t["batch3_sections"] and set(t["batch3_sections"]) <= heads3, t["id"]
     assert t["acceptance_ids"] and set(t["acceptance_ids"]) <= mod_ids3, t["id"]
+# Layout module assignments are reviewed by the same Module checkpoint workflow; each names the module
+# repository, real core PRD sections and real core criteria, and no id is shared with batch 3 or the plan.
+module_layouts = json.loads((root / "docs/build/module-tasks-layouts.json").read_text())["tasks"]
+core_heads = set(re.findall(r"^### (\d+\.\d+) ", prd, re.M))
+assert len({t["id"] for t in module_layouts}) == len(module_layouts), "Duplicate layout module assignment ids"
+for t in module_layouts:
+    assert re.fullmatch(r"lay-[a-z0-9-]+", t["id"]) and t["id"] not in {x["id"] for x in plan["tasks"]} | {x["id"] for x in module3}, t["id"]
+    assert re.fullmatch(r"CharitonMedia/togavsu-[a-z0-9-]+", t["repo"]), t["id"]
+    assert t["core_sections"] and set(t["core_sections"]) <= core_heads, t["id"]
+    assert t["acceptance_ids"] and set(t["acceptance_ids"]) <= {x["id"] for x in acceptance}, t["id"]
 tasks = {t["id"]: t for t in plan["tasks"]}
 assert len(tasks) == len(plan["tasks"])
 for t in tasks.values():
@@ -127,7 +143,7 @@ assert set(batch2["held_tasks"]) <= b2.keys()
 for p in ["AGENTS.md","docs/build/AGENTS.md","docs/build/WORKFLOW.md","docs/build/review.schema.json","docs/build/prompts/codex-review.md","PONYTAIL-DEBT.md",
           "togavsu-initial-modules-prd.md","docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md", "togavsu-features-batch3-prd.md",
           "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/build/acceptance-release.json", "docs/build/acceptance-batch3.json",
-          "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json", ".github/workflows/module-checkpoint.yml",
+          "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json", "docs/build/module-tasks-layouts.json", ".github/workflows/module-checkpoint.yml", "scripts/module_review_docs.py",
           "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/decisions/2026-12-08-doc-tender-rebuild.md", "docs/build/batch2-plan.json",
           "docs/decisions/2026-12-09-filed-text-records.md", "docs/build/acceptance-records.json",
           "docs/decisions/2026-12-11-failed-update-after-start.md"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:

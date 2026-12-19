@@ -13,12 +13,12 @@ from harness.oracles import (
     default_naming_pattern,
     free_days,
     markdown_copy_name,
+    matter_visible,
     naming_pattern_errors,
     perf_within_budget,
     phase_report_errors,
     plan_doc_job,
     scan_env_and_tunables,
-    wall_visible,
     withdraw_below_zero,
 )
 
@@ -54,11 +54,12 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(category_decided_by("call_meeting", "correspondence", 999, active), "rule")
         self.assertEqual(category_decided_by("court_notice", None, 0, active, model_reachable=False), "rule")
 
-    def test_wall_hides_unnamed_admin(self):
-        self.assertTrue(wall_visible("staff", None))
-        self.assertTrue(wall_visible("attorney-1", ["attorney-1"]))
-        self.assertFalse(wall_visible("admin", ["attorney-1"]))
-        self.assertFalse(wall_visible("staff", ["attorney-1"]))
+    def test_firm_users_see_every_matter(self):
+        self.assertTrue(matter_visible({"staff"}, False))
+        self.assertTrue(matter_visible({"attorney"}, False))
+        self.assertTrue(matter_visible({"admin", "attorney"}, False))
+        self.assertTrue(matter_visible({"client"}, True))
+        self.assertFalse(matter_visible({"client"}, False))
 
     def test_accountant_access(self):
         self.assertTrue(accountant_allowed("GET", "invoices"))

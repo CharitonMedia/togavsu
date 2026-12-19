@@ -168,6 +168,11 @@ func TestUIVisualQC(t *testing.T) {
 	// Desk-fix marketplace catalog: Modules tab at phone width with three listings.
 	seedMarketplaceListings(t, e)
 	add(qcPage{Name: "modules-marketplace-phone", Role: "admin", Path: "/admin?tab=modules", Width: 390, Height: 844, Full: true})
+	add(qcPage{Name: "module-permissions-desktop", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Full: true})
+	add(qcPage{Name: "module-permissions-narrow-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "narrow", Full: true})
+	add(qcPage{Name: "module-permissions-intermediate-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "intermediate", Full: true})
+	add(qcPage{Name: "module-permissions-compact-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "compact", Full: true})
+	add(qcPage{Name: "module-permissions-phone", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Width: 390, Height: 844, Full: true})
 	// Billing screens at phone width, standard and Customize: every table row, control
 	// and fieldset stays inside its panel. The invoice is a draft so Edit draft shows.
 	lark, _, _ := e.matter("Estate of Lark", nil)
@@ -365,6 +370,16 @@ price: %q
 		}
 	}
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": market.URL})
+	e.admin.must(http.StatusCreated, "POST", "/api/v1/trusted-signing-keys", map[string]any{
+		"name": "QC publisher", "public_key_pem": marketplace.PublicKeyPEM(pub),
+	})
+	for _, id := range []string{"qc-mod-one", "qc-mod-two"} {
+		e.admin.form("/admin/modules/install-listing", url.Values{"listing_id": {id}, "version": {"1.0.0"}})
+	}
+	page := e.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	if strings.Count(page.body, "data-approve-all") != 2 {
+		t.Fatal("QC requires two modules awaiting permission approval")
+	}
 }
 
 // TestRestoreOutageInBrowser runs qc/restore-outage.mjs in headless Chrome: a staff
@@ -465,4 +480,60 @@ func TestRestoreOutageInBrowser(t *testing.T) {
 	if !e.audited(e.staff.id, "phone", phone, phone2) {
 		t.Fatal("the second phone change was not audited")
 	}
+}
+
+// TestLayoutRepairVisualQC opens the close-matter and new-plan screens in Chrome and
+// checks the warning and the schedule stay on the page, with no console errors.
+func TestLayoutRepairVisualQC(t *testing.T) {
+	mods := os.Getenv("TOGAVSU_UI_QC_NODE_MODULES")
+	if mods == "" || os.Getenv("CHROME") == "" {
+		t.Skip("TOGAVSU_UI_QC_NODE_MODULES and CHROME are not set")
+	}
+	e := newEnv(t)
+	id, _, contact := e.matter("Estate of Visual", nil)
+	e.admin.must(http.StatusCreated, "POST", "/api/v1/contact-emails", map[string]any{"contact_id": contact, "email": "visual@example.test", "primary": true})
+	now := time.Now().UTC()
+	invID, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.Store.PutInvoice(context.Background(), domain.Invoice{Meta: domain.Meta{ID: invID, CreatedAt: now, UpdatedAt: now, CreatedBy: domain.ID(e.admin.id)},
+		MatterID: domain.ID(id), Number: "INV-VIS", Status: "sent", BalanceDueCents: 6400, IssuedOn: "2026-05-01"}); err != nil {
+		t.Fatal(err)
+	}
+	e.staff.must(http.StatusOK, "PUT", "/api/v1/me/layout?page=practice-matter-close", map[string]any{"widgets": []map[string]any{
+		{"widget_id": "money", "x": 0, "y": 0, "w": 8, "h": 1, "hidden": true},
+		{"widget_id": "close", "x": 8, "y": 0, "w": 4, "h": 1},
+	}})
+	preview := e.staff.do("POST", "/billing/plans/new", url.Values{
+		"csrf": {e.staff.csrf}, "matter_id": {id}, "total": {"300.00"}, "installment_count": {"2"},
+		"interval": {"month"}, "destination": {"trust"}, "first_on": {time.Now().UTC().AddDate(0, 0, 3).Format("2006-01-02")},
+		"note": {"Synthetic private note"},
+	})
+	if preview.code != http.StatusOK || !strings.Contains(preview.body, "Installment") {
+		t.Fatalf("plan preview %d %.500s", preview.code, preview.body)
+	}
+	const marker = `href="/billing/plans/new?draft=`
+	at := strings.Index(preview.body, marker)
+	if at < 0 {
+		t.Fatal("preview Customize link has no draft id")
+	}
+	rest := preview.body[at+len(`href="`):]
+	end := strings.Index(rest, `"`)
+	draftPath := html.UnescapeString(rest[:end])
+	if strings.Contains(draftPath, "total=") || strings.Contains(draftPath, "note=") || strings.Contains(draftPath, "matter_id=") || strings.Contains(draftPath, "Synthetic") {
+		t.Fatalf("customize address carries the draft: %s", draftPath)
+	}
+	if got := e.staff.must(http.StatusOK, "GET", draftPath, nil).body; !strings.Contains(got, "Installment") || !strings.Contains(got, "Synthetic private note") {
+		t.Fatalf("draft page lost the schedule: %.400s", got)
+	}
+	out := t.TempDir()
+	runQCPlan(t, e, []qcPage{
+		{Name: "close-warning", Role: "staff", Path: "/practice/matters/" + id + "/close",
+			Texts: []string{"Money is still owed or held on this matter", "Close matter"}, Absent: []string{"Every panel on this page is hidden"}},
+		{Name: "plan-schedule", Role: "staff", Path: "/billing/plans/new?matter_id=" + id,
+			Texts: []string{"Show the schedule", "Schedule", "Send the plan"}},
+		{Name: "plan-customize", Role: "staff", Path: draftPath,
+			Texts: []string{"Installment", "Schedule", "Send the plan"}, Absent: []string{"Every panel on this page is hidden"}},
+	}, out, mods, map[string]*client{"staff": e.staff})
 }

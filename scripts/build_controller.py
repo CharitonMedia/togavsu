@@ -70,7 +70,7 @@ PROTECTED = {
     "docs/build/acceptance-release.json", "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/decisions/2026-12-08-doc-tender-rebuild.md",
     "docs/build/prompts/codex-review.md", "togavsu-initial-modules-prd.md", "docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md",
     "togavsu-features-batch3-prd.md", "docs/build/acceptance-batch3.json",
-    ".github/workflows/module-checkpoint.yml", "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json",
+    ".github/workflows/module-checkpoint.yml", "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json", "docs/build/module-tasks-layouts.json", "scripts/module_review_docs.py", "scripts/test_module_review_docs.py",
     "docs/decisions/2026-12-09-filed-text-records.md", "docs/build/acceptance-records.json",
     "docs/decisions/2026-12-11-failed-update-after-start.md",
 } | {"docs/modules/" + _m + "/SPEC.md" for _m in ("documents", "email", "client-portal", "lawpay-docuseal", "quickbooks")}
@@ -98,13 +98,19 @@ class AgentNotFound(Exception):
 class DispatchRefused(RuntimeError):
     """GitHub refused the dispatch, so nothing was sent; halt says a retry would not help."""
 
-    def __init__(self, message, halt=False):
+    def __init__(self, message, halt=False, live=False, pushed=False):
         super().__init__(message)
         self.halt = halt
+        self.live = live  # An earlier run on the lane may be working after all: it keeps its worker slot.
+        self.pushed = pushed  # The lane's branch holds commits nobody accounted for.
 
 
 class ObservationError(ValueError):
     """The response cannot establish worker execution state; observe again later."""
+
+    def __init__(self, message="", slots=1):
+        super().__init__(message)
+        self.slots = slots  # Worker slots the unobserved lane may be using: two when two Cursor runs may be live.
 
 
 def validate_snapshot(snapshot):
@@ -566,8 +572,34 @@ class Remote:
 
 
 LANE_WORKFLOW = ".github/workflows/lane-agent.yml"
-LANE_WORKERS = ("claude", "cursor", "codex")  # codex runs on the LawLab Codex runner, on Patrick's ChatGPT sign-in.
-LANE_MODEL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9.-]{0,60}"  # Mirrors the Lane agent workflow's dispatch check.
+# codex runs on the LawLab Codex runner, on Patrick's ChatGPT sign-in. zen and nvidia run OpenCode's CLI in a
+# GitHub-hosted lane: zen on OpenCode Zen's free models with no key, nvidia on NVIDIA's API with
+# NVIDIA_API_KEY. Each takes an ordered model list from the plan (zen_models, nvidia_models) and uses the first
+# model that answers.
+# go runs OpenCode Go on Patrick's Go plan with OPENCODE_API_KEY, openrouter runs OpenRouter with OPENROUTER_API_KEY.
+LANE_WORKERS = ("claude", "cursor", "codex", "zen", "go", "openrouter", "nvidia")
+OPENCODE_WORKERS = {"zen": "zen_models", "go": "go_models", "openrouter": "openrouter_models", "nvidia": "nvidia_models"}
+OPENCODE_MODEL_LIMIT = 8  # Models one OpenCode lane may try, in order.
+LANE_MODEL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,80}"  # Mirrors the Lane agent workflow's dispatch check.
+LANE_MODELS_PATTERN = LANE_MODEL_PATTERN + "(?:," + LANE_MODEL_PATTERN + "){0,%d}" % (OPENCODE_MODEL_LIMIT - 1)
+DEFAULT_LIMIT_RETRY = dt.timedelta(minutes=60)  # A limited worker with no reset time is tried again after this.
+WORKER_NAMES = {"cursor-tag": "Cursor (GitHub app)", "cursor": "Cursor CLI", "claude": "Claude Code",
+                "codex": "Codex", "zen": "OpenCode Zen", "go": "OpenCode Go", "openrouter": "OpenRouter",
+                "nvidia": "NVIDIA"}
+# A worker's own message that it is out of usage, rate limited or out of credits. Read only from the worker's error
+# output or from a Cursor reply that is not a finished run, never from the code or a summary of finished work.
+LIMIT_TEXT = re.compile(r"usage limit (?:reached|exceeded|hit)|(?:reached|exceeded|hit) (?:your|the) (?:usage |rate |spend )?limit\b"
+                        r"|rate limit (?:reached|exceeded)|rate_limit_error|too many requests|(?:HTTP|status|error|code)[ :]*429\b"
+                        r"|out of credits|insufficient (?:credits?|balance|funds)|credit balance is too low"
+                        r"|resource has been exhausted|quota exceeded|exceeded your (?:usage |api |request |daily |monthly )?quota", re.I)
+# Cursor's GitHub app tells the person who tagged it, in the second person; a review or summary about rate limits
+# in the code does not. Only such a reply, as Cursor's first answer to a tag, is taken as its usage limit.
+# Each form says the allowance is used up (hit, reached, exceeded, run out), never just that a limit exists, so advice
+# such as "you should add a rate limit" is not one.
+TAG_LIMIT_TEXT = re.compile(r"\byou(?:'ve| have)? (?:hit|reached|exceeded|used up|run out of) (?:your|the) "
+                            r"(?:(?:usage|spend|spending|rate|request|monthly|weekly|plan|included|free)[ -])*(?:limit|quota|allowance)\b"
+                            r"|\byou(?:'re| are) out of (?:usage|credits|requests)\b"
+                            r"|\b(?:usage|spend|spending) limit (?:has been |was )?(?:reached|exceeded|hit)\b", re.I)
 LANE_PROMPT_LIMIT = 60_000  # GitHub caps a workflow_dispatch payload at 65,535 characters.
 LANE_ARTIFACT_LIMIT = 300_000_000
 LANE_DISPATCH_GRACE = dt.timedelta(minutes=15)  # A dispatched run appears within seconds, even while queued.
@@ -580,6 +612,7 @@ TAG_AUTHOR = "pattalkslaw-del"  # The account the controller posts its tags as; 
 TAG_COMMENT_LIMIT = 65_000  # GitHub caps a comment body at 65,536 characters.
 TAG_AGENT_LINK = "https://cursor.com/agents/"  # Cursor links its agent from every acknowledgement it posts.
 TAG_WORKING = "Taking a look"  # Cursor's acknowledgement while its agent works.
+TAG_SILENT = "Cursor did not answer within 15 minutes"  # The refusal of a tag withdrawn as silent.
 # Cursor's replies carry no reference to the tag they answer, and every tag on a pull request answers with the same
 # agent link, so the controller stamps each tag with its run ID and credits work to a run by that ID alone.
 TAG_REQUEST = re.compile(r"Request ID:\s*`?(run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9A-Za-z-])")
@@ -596,6 +629,56 @@ TAG_COMPARE_LIMIT = 250  # GitHub's compare endpoint lists at most 250 commits.
 
 class LaneRejected(ValueError):
     """The lane run finished but its result cannot be published; report the run as ERROR."""
+
+
+ROLLOVER_MARK = "\n\n## The instruction the stopped run was working on\n\n"
+
+
+class WorkersLimited(RuntimeError):
+    """Every worker a lane could move to is at its usage limit, or (stays) the lane is a Cursor tag lane that waits for
+    Cursor. Nothing was sent; try again after `until`."""
+
+    def __init__(self, until, stays=False):
+        super().__init__(("Cursor's GitHub app is at its usage limit until " if stays
+                          else "Every lane worker is at its usage limit until ") + until)
+        self.until, self.stays = until, stays
+
+
+_UNITS = {"second": 1, "sec": 1, "s": 1, "minute": 60, "min": 60, "m": 60, "hour": 3600, "hr": 3600, "h": 3600,
+          "day": 86400, "d": 86400}
+
+
+def limit_reset(text, retry_after=None, clock=None):
+    """When a worker's limit message says it resets, as a UTC datetime, or None when it gives no time.
+
+    Reads a Retry-After value, an ISO time, a Unix time (Claude Code ends its limit line with |epoch), or a
+    relative "in 2 hours 30 minutes" / "try again in 45m". A time in the past or more than 40 days away is ignored."""
+    clock = clock or dt.datetime.now(dt.timezone.utc)
+    found = []
+    if isinstance(retry_after, (int, float)) and not isinstance(retry_after, bool) and retry_after > 0:
+        found.append(clock + dt.timedelta(seconds=retry_after))
+    text = str(text or "")
+    # A bare number after "retry after" is Retry-After seconds; one with a unit ("retry after 30 minutes") is read
+    # with the relative times below.
+    for match in re.finditer(r"retry[- ]after:?\s*(\d{1,7})\b(?!\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b)", text, re.I):
+        found.append(clock + dt.timedelta(seconds=int(match.group(1))))
+    for match in re.finditer(r"\b(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)", text):
+        stamp = parse_time(match.group(1).replace(" ", "T"))
+        if stamp:
+            found.append(stamp)
+    for match in re.finditer(r"(?:\||reset[s]?(?: at)?\s+)(1[6-9]\d{8})\b", text, re.I):
+        found.append(dt.datetime.fromtimestamp(int(match.group(1)), dt.timezone.utc))
+    for match in re.finditer(r"\b(?:in|after)\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,and]*)+)",
+                             text, re.I):
+        total = 0
+        for amount, unit in re.findall(r"(\d+)\s*([a-z]+)", match.group(1), re.I):
+            unit = unit.lower()
+            unit = unit[:-1] if unit.endswith("s") and unit[:-1] in _UNITS else unit
+            total += int(amount) * _UNITS.get(unit, 0)
+        if total:
+            found.append(clock + dt.timedelta(seconds=total))
+    found = [f for f in found if clock < f <= clock + dt.timedelta(days=40)]
+    return max(found) if found else None
 
 
 class ActionsRemote(Remote):
@@ -616,7 +699,8 @@ class ActionsRemote(Remote):
     push_url = "https://github.com/" + REPO + ".git"  # Owner credentials via gh's git credential helper.
 
     def __init__(self, state_dir, repo_dir, dry=False, new_on_cursor=False, worker="claude", model=None, base="main",
-                 shares=None, codex_model=None):
+                 shares=None, codex_model=None, models=None, rollover=None, limit_retry=None, worker_retry=None,
+                 lane_limits=None, shared_dir=None):
         shares = dict(shares or {worker: 1})
         for name, weight in shares.items():
             if name not in WORKERS:
@@ -625,19 +709,132 @@ class ActionsRemote(Remote):
                 raise ValueError("Lane worker share must be a whole number of at least 1: " + str(name))
         if worker not in shares:
             raise ValueError("The primary lane worker needs a share: " + str(worker))
-        if "cursor" in shares and not re.fullmatch(LANE_MODEL_PATTERN, model or ""):
+        # worker_rollover: the order lanes move through when a worker reports its usage limit. A GitHub lane moves only
+        # to the GitHub-lane workers in it; a Cursor tag lane never moves, and nothing moves onto one.
+        rollover = list(rollover or [])
+        if len(set(rollover)) != len(rollover) or any(name not in WORKERS for name in rollover):
+            raise ValueError("worker_rollover must list known lane workers once each: " + str(rollover))
+        used = set(shares) | set(rollover)
+        if "cursor" in used and not re.fullmatch(LANE_MODEL_PATTERN, model or ""):
             raise ValueError("Cursor lanes need a valid cursor_model")
-        if "codex" in shares and not re.fullmatch(LANE_MODEL_PATTERN, codex_model or ""):
+        if "codex" in used and not re.fullmatch(LANE_MODEL_PATTERN, codex_model or ""):
             raise ValueError("Codex lanes need a valid codex_model")
+        self.models = {}
+        for name, setting in OPENCODE_WORKERS.items():
+            if name not in used:
+                continue
+            listed = (models or {}).get(name)
+            if (not isinstance(listed, list) or not listed or len(listed) > OPENCODE_MODEL_LIMIT
+                    or not all(isinstance(m, str) and re.fullmatch(LANE_MODEL_PATTERN, m) for m in listed)
+                    or len(set(listed)) != len(listed)):
+                raise ValueError(name.capitalize() + " lanes need " + setting + ": 1 to " + str(OPENCODE_MODEL_LIMIT)
+                                 + " model IDs, in the order to try them")
+            self.models[name] = list(listed)
         self.new_on_cursor = new_on_cursor
         self.base = base_branch({"base_branch": base})
-        self.worker, self.model = worker, (model if "cursor" in shares else None)
-        self.codex_model = codex_model if "codex" in shares else None
+        self.worker, self.model = worker, (model if "cursor" in used else None)
+        self.codex_model = codex_model if "codex" in used else None
         self.shares = shares
+        self.rollover = rollover
+        self.limit_retry = limit_retry or DEFAULT_LIMIT_RETRY
+        # Per worker: how long a limit with no reset time holds (OpenRouter's free models allow 20 requests a minute,
+        # so a 429 there means wait a minute, not an hour), and how many lanes it may run at once.
+        self.worker_retry, self.lane_limits = {}, {}
+        for setting, given, target in (("worker_limit_retry", worker_retry, self.worker_retry),
+                                       ("worker_lane_limits", lane_limits, self.lane_limits)):
+            for name, value in (given or {}).items():
+                if name not in WORKERS or isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                    raise ValueError(setting + " takes known lane workers with whole numbers of at least 1: " + str(name))
+                target[name] = value
         self.registry_path = Path(state_dir) / "lane-agents.json"
+        # Worker limits and lane caps are about provider accounts, which the main and batch2 controllers share: limits
+        # live in SHARED_DIR (the folder holding both state folders), and a cap counts the lanes of both registries.
+        self.shared_dir = Path(shared_dir or state_dir)
+        self.limits_path = self.shared_dir / "worker-limits.json"
         self.work_dir = Path(state_dir)
         self.repo_dir = Path(repo_dir)
         self.dry = dry
+
+    def worker_model(self, worker):
+        # What the Lane agent workflow's model input carries for WORKER: one model, or OpenCode's ordered list.
+        if worker in OPENCODE_WORKERS:
+            return ",".join(self.models[worker])
+        return {"cursor": self.model, "codex": self.codex_model}.get(worker)
+
+    # Usage limits. A worker that reports its limit is taken out of new assignments and of every lane's next run
+    # until its reset time, or until limit_retry later when it gave none. worker-limits.json keeps that across ticks.
+
+    def limits(self):
+        return json.loads(self.limits_path.read_text()) if self.limits_path.exists() else {}
+
+    def limited(self, worker, clock=None):
+        if not self.rollover:
+            return None  # A plan without worker_rollover keeps the old behavior: no worker is ever held back.
+        record = self.limits().get(worker)
+        until = parse_time((record or {}).get("until"))
+        return record if until and until > (clock or dt.datetime.now(dt.timezone.utc)) else None
+
+    def mark_limited(self, worker, text, retry_after=None, source=""):
+        clock = dt.datetime.now(dt.timezone.utc)
+        reset = limit_reset(text, retry_after, clock)
+        retry = dt.timedelta(minutes=self.worker_retry[worker]) if worker in self.worker_retry else self.limit_retry
+        record = {"since": clock.isoformat(), "until": (reset or clock + retry).isoformat(),
+                  "reset_given": bool(reset), "detail": " ".join(str(text or "").split())[:300], "source": source}
+        if not self.dry:
+            limits = self.limits()
+            kept = limits.get(worker)
+            if kept and (parse_time(kept.get("until")) or clock) > parse_time(record["until"]):
+                return kept  # Another lane already reported a later reset; a shorter guess must not cut it short.
+            limits[worker] = record
+            atomic(self.limits_path, limits)
+        return record
+
+    def worker_status(self, clock=None):
+        # For status.json and --workers: every worker in the plan, whether it can take work, and until when not.
+        clock = clock or dt.datetime.now(dt.timezone.utc)
+        status = {}
+        for name in list(self.shares) + [w for w in self.rollover if w not in self.shares]:
+            limit = self.limited(name, clock)
+            status[name] = {"name": WORKER_NAMES.get(name, name), "share": self.shares.get(name, 0),
+                            "rollover_position": self.rollover.index(name) + 1 if name in self.rollover else None,
+                            "model": self.worker_model(name), "available": not limit and not self.full(name, self.load())}
+            if limit:
+                status[name].update(limited_until=limit["until"], reset_given=limit.get("reset_given", False),
+                                    limit_detail=limit.get("detail", ""))
+        return status
+
+    def soonest_reset(self):
+        clock = dt.datetime.now(dt.timezone.utc)
+        times = [parse_time(r.get("until")) for r in self.limits().values()]
+        return min((t for t in times if t and t > clock), default=clock).isoformat()
+
+    def full(self, worker, registry):
+        # The worker already runs as many lanes as worker_lane_limits allows: a lane whose newest run has not
+        # finished (published) or been refused.
+        cap = self.lane_limits.get(worker)
+        if not cap:
+            return False
+        lanes = dict(registry or {})
+        for path in sorted(self.shared_dir.glob(".build-state*/lane-agents.json")):
+            if path.resolve() != self.registry_path.resolve():
+                try:
+                    lanes.update({path.parent.name + ":" + k: v for k, v in json.loads(path.read_text()).items()})
+                except (OSError, ValueError):
+                    return True  # Another controller's lanes can't be read: assume the slot is taken.
+        running = [a for a in lanes.values() if a.get("worker") == worker and not a.get("retired")
+                   and a.get("runs") and not any(a["runs"][-1].get(end) for end in ("published", "refused", "rejected",
+                                                                                     "lost", "stopped"))]
+        return len(running) >= cap
+
+    def next_worker(self, current, clock=None, registry=None):
+        # The first GitHub-lane worker after CURRENT in the rollover order that is not at its limit or full, wrapping
+        # around; None when there is none.
+        order = [w for w in self.rollover if w != TAG_WORKER]
+        if not order:
+            return None
+        start = self.rollover.index(current) + 1 if current in self.rollover else 0
+        ranked = [w for w in self.rollover[start:] + self.rollover[:start] if w in order and w != current]
+        return next((w for w in ranked if not self.limited(w, clock) and not self.full(w, registry)), None)
 
     def load(self):
         return json.loads(self.registry_path.read_text()) if self.registry_path.exists() else {}
@@ -694,13 +891,29 @@ class ActionsRemote(Remote):
     def pick(self, registry):
         # New lanes split across the plan's workers by weight: the worker furthest below its share goes next,
         # ties to the first listed. Only lanes started under shares count, so older lanes do not skew the split.
-        if len(self.shares) == 1:
-            return next(iter(self.shares))
-        counts = {name: 0 for name in self.shares}
+        # A worker at its usage limit takes no new lane: its share goes to the next free worker after it in the
+        # rollover order (Cursor, then DeepSeek, say), and when none is free, nothing launches until the soonest reset.
+        clock = dt.datetime.now(dt.timezone.utc)
+        open_shares = {}
+        for name, weight in self.shares.items():
+            if self.limited(name, clock) or self.full(name, registry):
+                at = self.rollover.index(name) + 1 if name in self.rollover else 0
+                order = self.rollover[at:] + self.rollover[:at]  # Wraps, as next_worker does.
+                name = next((w for w in order if w != name and not self.limited(w, clock)
+                             and not self.full(w, registry)), None)
+                if name is None:
+                    continue
+            open_shares[name] = open_shares.get(name, 0) + weight
+        if not open_shares:
+            raise WorkersLimited(self.soonest_reset())
+        if len(open_shares) == 1:
+            return next(iter(open_shares))
+        counts = {name: 0 for name in open_shares}
         for agent in registry.values():
             if agent.get("shared") and not agent.get("retired") and agent.get("worker") in counts:
                 counts[agent["worker"]] += 1
-        return min(self.shares, key=lambda name: (counts[name] / self.shares[name], list(self.shares).index(name)))
+        names = list(open_shares)
+        return min(names, key=lambda name: (counts[name] / open_shares[name], names.index(name)))
 
     def create(self, body):
         agent_id = body["agentId"]
@@ -730,8 +943,8 @@ class ActionsRemote(Remote):
             "worker": worker}
         if len(self.shares) > 1:
             registry[agent_id]["shared"] = True
-        if worker in ("cursor", "codex"):
-            registry[agent_id]["model"] = self.model if worker == "cursor" else self.codex_model
+        if worker in ("cursor", "codex") or worker in OPENCODE_WORKERS:
+            registry[agent_id]["model"] = self.worker_model(worker)
         self.store(registry)  # Saved before dispatch, so a refused first dispatch still leaves a lane --rehome can retire.
         run_id = self.dispatch(registry, agent_id, body["prompt"]["text"])
         return {"agent": {"id": agent_id}, "run": {"id": run_id}}
@@ -771,7 +984,76 @@ class ActionsRemote(Remote):
                 return None
             raise
 
+    def reroute(self, registry, agent_id):
+        # A lane whose worker is at its usage limit moves to the next worker in the rollover order before its next
+        # run, keeping its branch, pull request and commits. Raises WorkersLimited, before anything is recorded or
+        # sent, when no worker it could move to is free.
+        agent = registry[agent_id]
+        current = agent.get("worker", "claude")  # Lanes from before the field ran Claude.
+        if not self.limited(current):
+            if self.full(current, {k: v for k, v in registry.items() if k != agent_id}):
+                # Another lane holds the worker's only slot (OpenRouter's one lane, say): wait a minute for it.
+                raise WorkersLimited((dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=1)).isoformat())
+            return None
+        if current == TAG_WORKER:
+            # A Cursor tag lane never moves: Cursor's app can still push to its branch (a late agent, a retried tag),
+            # and no other worker can tell those commits from its own. It waits for Cursor's reset on its branch,
+            # while new assignments go to the next free worker in the rollover order.
+            if self.tag_unanswered(agent):
+                return None  # A tag still in play keeps the lane where it is; tag_dispatch reports it.
+            raise WorkersLimited(self.limits().get(TAG_WORKER, {}).get("until") or self.soonest_reset(), stays=True)
+        target = self.next_worker(current, registry=registry)
+        if target is None:
+            raise WorkersLimited(self.soonest_reset())
+        head = None
+        undo = {"worker": agent.get("worker"), "model": agent.get("model")}
+        agent.setdefault("rollovers", []).append({"from": current, "to": target, "time": now(),
+                                                  "limit": self.limits().get(current, {}), "undo": undo})
+        agent["worker"], agent["model"] = target, self.worker_model(target)
+        if agent["model"] is None:
+            agent.pop("model")
+        self.store(registry)
+        return {"head": head}
+
+    def unroute(self, registry, agent_id):
+        # A handoff whose first dispatch GitHub refused sent nothing: put the lane back on its worker, so the next
+        # observation and retry follow the run that really exists.
+        agent = registry[agent_id]
+        move = agent["rollovers"].pop()
+        for key, value in move["undo"].items():
+            if value is None:
+                agent.pop(key, None)
+            else:
+                agent[key] = value
+        if not agent["rollovers"]:
+            agent.pop("rollovers")
+        self.store(registry)
+
+    def run_prompt(self, agent_id, run_id):
+        # The instruction a run was sent, as kept with it; None for runs from before it was kept.
+        entry = next((r for r in self.load().get(agent_id, {}).get("runs", []) if r["id"] == run_id), None)
+        try:
+            return zlib.decompress(base64.b64decode(entry["prompt_z"])).decode() if entry and entry.get("prompt_z") else None
+        except (ValueError, zlib.error):
+            return None
+
     def dispatch(self, registry, agent_id, prompt):
+        runs = len(registry[agent_id]["runs"])
+        moved = self.reroute(registry, agent_id)
+        try:
+            return self.dispatch_on(registry, agent_id, prompt, (moved or {}).get("head"))
+        except Exception as error:
+            # Nothing recorded means nothing was sent (a refusal, or a failed branch read before the run was saved):
+            # the lane goes back on its worker, and the controller retries rather than holding an uncertain delivery.
+            # A recorded run may have been sent, so it stays where it went.
+            if moved is None or len(registry[agent_id]["runs"]) != runs:
+                raise
+            self.unroute(registry, agent_id)
+            if isinstance(error, (DispatchRefused, WorkersLimited)):
+                raise
+            raise DispatchRefused("Handoff to another worker failed before anything was sent: " + str(error)[-200:]) from error
+
+    def dispatch_on(self, registry, agent_id, prompt, checked_head=None):
         agent = registry[agent_id]
         if agent.get("worker") == TAG_WORKER:
             return self.tag_dispatch(registry, agent_id, prompt)
@@ -780,15 +1062,19 @@ class ActionsRemote(Remote):
             # Checked before any run is recorded or dispatched: a known refusal, not an uncertain delivery.
             raise DispatchRefused("Lane prompt exceeds the workflow dispatch limit, nothing was sent; shorten the "
                                   "instruction", halt=True)
-        base = self.branch_head(agent["branch"]) or agent["starting_sha"]
+        base = checked_head or self.branch_head(agent["branch"]) or agent["starting_sha"]
         run_id = "run-" + str(uuid.uuid4())
-        # Persist before the non-idempotent POST: a lost response leaves a findable run ID.
-        agent["runs"].append({"id": run_id, "base": base, "dispatched_at": now(), "state": "dispatching"})
+        # Persist before the non-idempotent POST: a lost response leaves a findable run ID. The instruction is kept
+        # with the run, so a worker that takes over after a limit gets the instruction the run was working on.
+        agent["runs"].append({"id": run_id, "base": base, "dispatched_at": now(), "state": "dispatching",
+                              "worker": agent.get("worker", "claude"), "prompt_z": packed})
         self.store(registry)
         inputs = {"agent_id": agent_id, "run_id": run_id, "task": agent["task"], "branch": agent["branch"],
                   "base": base, "prompt_z": packed}
-        if agent.get("worker") in ("cursor", "codex"):
+        if agent.get("worker") in ("cursor", "codex") or agent.get("worker") in OPENCODE_WORKERS:
             inputs.update(worker=agent["worker"], model=agent["model"])  # Lanes from before the field run Claude.
+        elif agent.get("rollovers"):
+            inputs.update(worker="claude")  # Moved onto Claude: say so, since the workflow's default is not a record.
         try:
             self.gh("actions/workflows/" + Path(LANE_WORKFLOW).name + "/dispatches", "POST", {"ref": "main", "inputs": inputs})
         except DispatchRefused:
@@ -832,7 +1118,7 @@ class ActionsRemote(Remote):
         entry = next((r for r in (agent or {}).get("runs", []) if r["id"] == run_id), None)
         if not entry:
             raise self.missing("/agents/" + record["agent_id"] + "/runs/" + run_id, "lane run unknown")
-        if agent.get("worker") == TAG_WORKER:
+        if (entry.get("worker") or agent.get("worker")) == TAG_WORKER:
             return self.tag_run(registry, agent, entry)
         if entry.get("github_run_id"):
             github = self.gh("actions/runs/" + str(entry["github_run_id"]))
@@ -871,8 +1157,23 @@ class ActionsRemote(Remote):
         branch = {"branch": agent["branch"], "repoUrl": "https://github.com/" + REPO}
         if agent.get("pr_url"):
             branch["prUrl"] = agent["pr_url"]
-        return {"status": status, "run_id": run_id, "git": {"branches": [branch]},
-                "updated_at": (github or {}).get("updated_at"), "created_at": entry["dispatched_at"]}
+        snapshot = {"status": status, "run_id": run_id, "git": {"branches": [branch]},
+                    "updated_at": (github or {}).get("updated_at"), "created_at": entry["dispatched_at"]}
+        return self.limit_snapshot(registry, agent, entry, snapshot)
+
+    def limit_snapshot(self, registry, agent, entry, snapshot):
+        # A run that ended on its worker's usage limit marks that worker limited (once) and tells the controller,
+        # which moves the lane to the next worker in the rollover order.
+        if entry.get("limit") and snapshot["status"] in TERMINAL and self.rollover:
+            worker = entry.get("worker") or agent.get("worker", "claude")
+            if not entry.get("limit_marked") and not self.dry:
+                entry["limit_marked"] = dict(self.mark_limited(worker, entry["limit"]["text"],
+                                             entry["limit"].get("retry_after"), "run " + entry["id"]), worker=worker)
+                self.store(registry)
+            marked = entry.get("limit_marked") or {}
+            snapshot["limit"] = {"worker": marked.get("worker", worker), "until": marked.get("until"),
+                                 "reset_given": marked.get("reset_given", False), "detail": marked.get("detail", "")}
+        return snapshot
 
     def publish(self, agent_id, agent, entry, github):
         artifacts = self.gh("actions/runs/" + str(github["id"]) + "/artifacts?per_page=100")["artifacts"]
@@ -894,6 +1195,13 @@ class ActionsRemote(Remote):
         for key, value in expected.items():
             if result.get(key) != value:
                 raise LaneRejected("Lane result " + key + " does not match the dispatched run")
+        limit = result.get("limit")
+        if isinstance(limit, dict) and LIMIT_TEXT.search(str(limit.get("text") or "")) and not self.dry:
+            # The worker stopped on its usage limit. Kept even if the result is rejected below, so the lane still
+            # moves on; the text is the worker's own error output, already scanned for credentials by the workflow.
+            retry = limit.get("retry_after")
+            entry["limit"] = {"text": str(limit.get("text"))[:2000],
+                              "retry_after": retry if isinstance(retry, int) and not isinstance(retry, bool) else None}
         head = result.get("head")
         if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
             raise LaneRejected("Lane result head is malformed")
@@ -997,6 +1305,24 @@ class ActionsRemote(Remote):
                                   + "; close that pull request, then retire the lane with --rehome", halt=True)
         # A follow-up repeats the whole assignment for the lane workflow; on the pull request it is already in the
         # first tag, so send only the new instruction and keep the comment inside GitHub's limit.
+        self.tag_recheck_silent(registry, agent)
+        try:
+            head = self.tag_branch_check(agent)
+        except DispatchRefused as error:
+            # A push answering the withdrawn tag fails the branch check: that run holds the lane and keeps its slot.
+            # The check's own finding is the evidence; no second read is needed for it.
+            if error.pushed:
+                self.tag_hold_silent(registry, agent, "Lane branch " + agent["branch"] + " moved after its tag was withdrawn "
+                                     "as silent; nothing new was sent")
+            self.tag_recheck_silent(registry, agent)
+            raise
+        self.tag_recheck_silent(registry, agent)  # The last read before the tag goes out.
+        lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
+        return self.tag_post(registry, agent_id, prompt, head, run_id, lead, split, instruction)
+
+    def tag_branch_check(self, agent):
+        # Before a tag lane takes another instruction: its pull request is open and its branch holds only commits a
+        # request ID check covered. Returns the checked head.
         published = next((r for r in reversed(agent["runs"]) if r.get("published")), None)
         try:  # Checked before any run is recorded or posted, so a failure here sends nothing.
             # One read of the branch serves both the check and the next run's base, so a push landing between two
@@ -1018,12 +1344,15 @@ class ActionsRemote(Remote):
         if unstarted:
             raise DispatchRefused("Lane branch " + agent["branch"] + " has commits no request ID check covered before "
                                   "its first published run; inspect pull request #" + str(agent.get("pr")) + ", close it, "
-                                  "then retire the lane with --rehome", halt=True)
+                                  "then retire the lane with --rehome", halt=True, pushed=True)
         if unvalidated:
             raise DispatchRefused("Lane branch " + agent["branch"] + " has commits pushed after run " + published["id"]
                                   + " was published; inspect pull request #" + str(agent.get("pr")) + ", close it, then "
-                                  "retire the lane with --rehome", halt=True)
-        lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
+                                  "retire the lane with --rehome", halt=True, pushed=True)
+        return head
+
+    def tag_post(self, registry, agent_id, prompt, head, run_id, lead, split, instruction):
+        agent = registry[agent_id]
         full = not (split and lead.startswith("Your original assignment follows"))
         if not full:
             # Only when the tag that carried the whole assignment is still on the pull request: a refused, unsent or
@@ -1054,7 +1383,8 @@ class ActionsRemote(Remote):
             raise DispatchRefused("Cursor tag exceeds GitHub's comment limit, nothing was sent; shorten the "
                                   "instruction", halt=True)
         # Persist before the non-idempotent POSTs: a lost response leaves a findable run ID and marker.
-        agent["runs"].append({"id": run_id, "dispatched_at": now(), "state": "dispatching", "full": full})
+        agent["runs"].append({"id": run_id, "dispatched_at": now(), "state": "dispatching", "full": full,
+                              "worker": TAG_WORKER, "prompt_z": base64.b64encode(zlib.compress(prompt.encode(), 9)).decode()})
         self.store(registry)
         try:
             if not agent.get("pr"):
@@ -1091,12 +1421,21 @@ class ActionsRemote(Remote):
             page += 1
         raise ObservationError("Lane pull request has too many comments to follow")
 
+    @staticmethod
+    def tag_stop_message(agent, entry, reason):
+        return (reason + " (run " + entry["id"] + ", pull request #" + str(agent.get("pr"))
+                + "); close that pull request, then retire the lane with --rehome")
+
+    def tag_stop_note(self, agent, entry, reason):
+        # Records the stop on ENTRY without saving, so a caller saves it in the same write as the hold it restores.
+        if not entry.get("stopped") and not self.dry:
+            entry["stopped"] = {"reason": self.tag_stop_message(agent, entry, reason), "time": now()}
+
     def tag_stop(self, agent, entry, reason):
         # Raised, never returned as ERROR: the run may still be live, so the controller keeps its worker slot and
         # alerts the operator instead of freeing the slot for another tag. The stop is saved, so a late answer
         # never reopens a run the controller has already stopped; only --rehome clears it.
-        message = (reason + " (run " + entry["id"] + ", pull request #" + str(agent.get("pr"))
-                   + "); close that pull request, then retire the lane with --rehome")
+        message = self.tag_stop_message(agent, entry, reason)
         if not entry.get("stopped") and not self.dry:
             entry["stopped"] = {"reason": message, "time": now()}
             # Saved into the registry as stored now, never a snapshot a caller held: another lane may have
@@ -1106,7 +1445,12 @@ class ActionsRemote(Remote):
                 if run.get("id") == entry["id"]:
                     run["stopped"] = entry["stopped"]
             self.store(fresh)
-        raise ObservationError(message)
+        raise ObservationError(message, self.tag_slots(agent))
+
+    @staticmethod
+    def tag_slots(agent):
+        # The newest run plus any earlier run held alongside it because Cursor answered it as the newer tag went out.
+        return 1 + sum(1 for r in agent.get("runs", [])[:-1] if r.get("held_with") and not r.get("published"))
 
     def tag_own(self, comments, entry, key, marker):
         # The controller's own comment carrying MARKER, recovered when its POST response was lost.
@@ -1121,9 +1465,153 @@ class ActionsRemote(Remote):
                 return True
         return False
 
+    def tag_keep_prompt(self, registry, agent, entry):
+        # A run tagged by an older controller kept no copy of its instruction: keep the tag's own text before the tag
+        # is deleted, so the worker that picks the lane up later gets the correction it carried.
+        if entry.get("prompt_z") or not entry.get("comment_id"):
+            return
+        rid = entry["id"]
+        try:
+            text = self.gh("issues/comments/" + str(entry["comment_id"])).get("body") or ""
+        except RuntimeError as error:
+            if "HTTP 404" not in str(error):
+                raise
+            text = ""
+        # Only the instruction: not the old tag's request ID rule, prefix or marker, which a new tag repeats
+        # with its own ID.
+        prefix = TAG_PREFIX.format(id=rid, branch=agent["branch"])
+        text = text[len(prefix):] if text.startswith(prefix) else text
+        rule = text.rfind(TAG_ID_RULE.format(id=rid))
+        text = text[:rule] if rule >= 0 else text
+        text = "\n".join(line for line in text.splitlines()
+                         if "Request ID:" not in line and "<!-- togavsu-lane" not in line).strip()
+        if text:
+            entry["prompt_z"] = base64.b64encode(zlib.compress(text.encode(), 9)).decode()
+            self.store(registry)  # Saved before the tag is deleted, so a stop in between loses nothing.
+
+    def tag_late_answer(self, agent, entry, comments, gone=False):
+        # Whether Cursor answered or pushed after a tag it was taken to have left unanswered. Any "Taking a look" among
+        # the late replies is saved, so the operator and a later finish see the agent Cursor started. GONE counts a
+        # deleted branch as moved.
+        tag = entry.get("comment_id") or 0
+        late = [c for c in comments if c["user"]["login"] == TAG_BOT and c["id"] > tag]
+        self.tag_collect_acks(entry, late)
+        if late:
+            return True  # Settled by the reply alone; a failed branch read can't undo it.
+        head = self.branch_head(agent["branch"]) if entry.get("base") else entry.get("base")
+        moved = head != entry.get("base") and (gone or head is not None)
+        return bool(late or moved)
+
+    @staticmethod
+    def tag_collect_acks(entry, comments):
+        # Cursor's "Taking a look" replies among COMMENTS, kept on ENTRY. Reads nothing, so it can't fail.
+        acks = entry.setdefault("acks", [])
+        for c in comments:
+            if c["user"]["login"] == TAG_BOT and TAG_WORKING in (c.get("body") or "") and c["id"] not in acks:
+                acks.append(c["id"])
+
+    def tag_between(self, registry, agent, entry, comments):
+        # Earlier tags on this lane withdrawn as silent are not in play, but Cursor may still answer one of them after
+        # the next tag went out. Evidence that one did: a Cursor comment carrying its request ID (whenever it came);
+        # for the tag just before this one, a Cursor comment between the two tags (comment IDs only grow); and a
+        # second agent acknowledgement after this tag, since Cursor answers each tag once. Every run so answered gets
+        # its hold back, this run stops, and both count as live.
+        if self.dry or entry not in agent["runs"]:
+            return
+        runs = agent["runs"][:agent["runs"].index(entry)]
+        silent = [r for r in runs if r.get("refused", {}).get("reason") == TAG_SILENT and r.get("comment_id")]
+        if not silent:
+            return
+        prev = next((r for r in reversed(runs) if r.get("comment_id") or r.get("tag_posted")), None)
+        bot = [c for c in comments if c["user"]["login"] == TAG_BOT]
+        ids = lambda c: set(TAG_REQUEST.findall(c.get("body") or ""))
+        tag = entry.get("comment_id")
+        answered = []
+        for run in silent:
+            hits = [c for c in bot if c["id"] > run["comment_id"] and run["id"] in ids(c)]
+            if run is prev and tag:
+                hits += [c for c in bot if run["comment_id"] < c["id"] < tag and c not in hits]
+                # Cursor links its agent from every acknowledgement and answers each tag once: a second one after
+                # this tag, carrying no other request's ID, may be the withdrawn tag's.
+                # Only up to this run's re-request, whose own acknowledgement is expected.
+                upto = ((entry.get("rerequested") or {}).get("comment_id")
+                        or (float("inf") if not entry.get("rerequested") else tag))
+                linked = [c for c in bot if tag < c["id"] < upto and TAG_AGENT_LINK in (c.get("body") or "")
+                          and not ids(c) - {entry["id"]}]
+                if len(linked) > 1:
+                    hits += [c for c in linked if c not in hits and not ids(c)]
+            if hits:
+                answered.append((run, hits))
+        if not answered:
+            return
+        claimed = [c for _, hits in answered for c in hits]
+        if tag:
+            # The retry's own "Taking a look", if Cursor took it up too. An unattributable one is kept on both.
+            self.tag_collect_acks(entry, [c for c in bot if c["id"] > tag and (c not in claimed or not ids(c))])
+        reason = ("Cursor answered request ID " + ", ".join(r["id"] for r, _ in answered) + " after its tag was withdrawn "
+                  "as silent, after request ID " + entry["id"] + " was tagged")
+        for run, hits in answered:
+            self.tag_collect_acks(run, hits)
+            run.pop("refused")
+            run["lost"] = run.get("lost") or now()
+            run["held_with"] = entry["id"]  # Counted as another live run on this lane.
+            self.tag_stop_note(agent, run, reason)
+        entry["lost"] = entry.get("lost") or now()
+        self.tag_stop_note(agent, entry, reason)
+        self.store(registry)  # One write: the restored holds and the stops are saved together.
+        self.tag_stop(agent, entry, reason)
+
+    def tag_recheck_silent(self, registry, agent):
+        # A tag withdrawn as silent is not in play, so it does not hold back a new tag. Cursor may still have answered
+        # one since the last tick: checked once more right before a new tag is posted. The newest withdrawn tag is
+        # answered by any later Cursor reply or push; an older one (a later run may even have been published since) by
+        # a Cursor reply carrying its request ID.
+        last = next((r for r in reversed(agent["runs"]) if r.get("comment_id") or r.get("tag_posted")), None)
+        silent = [r for r in agent["runs"] if r.get("refused", {}).get("reason") == TAG_SILENT and r.get("comment_id")]
+        if not silent or not agent.get("pr") or self.dry:
+            return
+        try:
+            comments = self.tag_comments(agent["pr"])
+            bot = [c for c in comments if c["user"]["login"] == TAG_BOT]
+            answered = []
+            for run in silent:
+                hits = [c for c in bot if c["id"] > run["comment_id"]
+                        and run["id"] in TAG_REQUEST.findall(c.get("body") or "")]
+                self.tag_collect_acks(run, hits)
+                if hits or (run is last and self.tag_late_answer(agent, run, comments)):
+                    answered.append(run)
+        except (RuntimeError, subprocess.TimeoutExpired, ObservationError) as error:
+            # The comments could not be read, or the branch could not after none answered: nothing is known to be
+            # running, and nothing is sent.
+            raise DispatchRefused("Could not recheck the withdrawn tags on pull request #" + str(agent["pr"])
+                                  + ", nothing was sent: " + str(error)[-200:]) from error
+        if answered:
+            self.tag_hold_silent(registry, agent, "Cursor answered request ID " + ", ".join(r["id"] for r in answered)
+                                 + " after its tag was withdrawn as silent; nothing new was sent", answered)
+
+    def tag_hold_silent(self, registry, agent, reason, runs=None):
+        # Tags withdrawn as silent were answered after all (by default the newest tag, when it was): each gets its hold
+        # back and the lane keeps its worker slots, saved in one write, and nothing new is sent.
+        if runs is None:
+            last = next((r for r in reversed(agent["runs"]) if r.get("comment_id") or r.get("tag_posted")), None)
+            runs = [last] if last and last.get("refused", {}).get("reason") == TAG_SILENT else []
+        if not runs or self.dry:
+            return
+        newest = runs[-1]
+        for run in runs:
+            run.pop("refused", None)
+            run["lost"] = run.get("lost") or now()
+            if run is not agent["runs"][-1]:
+                run["held_with"] = agent["runs"][-1]["id"]  # Live alongside the lane's newest run.
+            self.tag_stop_note(agent, run, reason)
+        self.store(registry)
+        raise DispatchRefused(newest["stopped"]["reason"], halt=True, live=True)
+
     def tag_rerequest(self, registry, agent, entry, why):
         # The one re-request a run gets when Cursor's finish or its commits lack this run's ID. Recorded before the
         # POST, so a lost response is found by its marker; a second miss stops for the operator.
+        if self.rollover and self.limited(TAG_WORKER):
+            return  # Cursor is at its usage limit (another lane found it): ask again on a later tick, after the reset.
         mark = TAG_REREQUEST_MARK.format(id=entry["id"])
         entry["rerequested"] = {"time": now(), "why": why[:300]}
         self.store(registry)
@@ -1178,7 +1666,7 @@ class ActionsRemote(Remote):
     def tag_run(self, registry, agent, entry):
         status, updated = "CREATING", None
         if entry.get("stopped"):
-            raise ObservationError(entry["stopped"]["reason"])
+            raise ObservationError(entry["stopped"]["reason"], self.tag_slots(agent))
         if not agent.get("pr"):
             prs = self.gh("pulls?state=all&head=CharitonMedia:" + urllib.parse.quote(agent["branch"], safe=""))
             if len(prs) == 1:
@@ -1204,6 +1692,7 @@ class ActionsRemote(Remote):
         comments = self.tag_comments(agent["pr"]) if agent.get("pr") else []
         rid, clock = entry["id"], dt.datetime.now(dt.timezone.utc)
         changed = self.tag_own(comments, entry, "comment_id", "<!-- togavsu-lane-run: " + rid + " -->")
+        self.tag_between(registry, agent, entry, comments)
         rereq = entry.get("rerequested")
         if rereq:
             changed = self.tag_own(comments, entry, "rerequested", TAG_REREQUEST_MARK.format(id=rid)) or changed
@@ -1233,8 +1722,59 @@ class ActionsRemote(Remote):
             if note:
                 entry["unlinked_reply"] = {"reply": body(note)[:300], "time": now()}
                 changed = True
+        if entry.get("withdrawing") and not entry.get("refused") and not self.dry:
+            # The tag was being withdrawn when the last tick stopped. A "Taking a look" since then is outside the
+            # usual window but answers this tag (it was the lane's only tag): keep it before the run stops for it.
+            kept = list(entry.get("acks", []))
+            self.tag_late_answer(agent, entry, comments)
+            changed = changed or entry.get("acks", []) != kept
         if changed:
             self.store(registry)
+        # Only an unacknowledged first tag can be refused. A re-request follows work Cursor already pushed under
+        # this run; refusing the run would strand that work, so a limit reply there is left to the re-request's own
+        # timeout, which stops for the integration lead.
+        if (self.rollover and not acks and not rereq and not entry.get("limit")
+                and not any(ids(c) == {rid} for c in fresh) and not self.dry):
+            # Cursor answered the tag with its usage limit instead of starting an agent. Nothing runs on this tag,
+            # so the tag is deleted (a late start after the reset can't pick it up) and the run counts as refused,
+            # which frees the lane to move to the next worker in the rollover order.
+            # Only Cursor's first reply to this tag can be its refusal, and only one that is not an acknowledgement:
+            # not edited since posted, without the agent link every acknowledgement carries, and with nothing pushed
+            # since the tag. A Bugbot review or a finished run's summary is never taken for it.
+            first = window[:1]
+            refusal = next((c for c in first if TAG_WORKING not in body(c) and not ids(c) and TAG_LIMIT_TEXT.search(body(c))
+                            and "bugbot" not in body(c).lower() and TAG_AGENT_LINK not in body(c)
+                            and c.get("updated_at") in (None, c.get("created_at"))), None)
+            # Nothing pushed since the tag it answers: the branch is where it was then.
+            if refusal and entry.get("base") and self.branch_head(agent["branch"]) != entry["base"]:
+                refusal = None
+            if refusal:
+                self.tag_keep_prompt(registry, agent, entry)
+            if refusal:
+                for comment in (entry.get("comment_id"), (rereq or {}).get("comment_id")):
+                    if comment:
+                        try:
+                            self.gh("issues/comments/" + str(comment), "DELETE")
+                        except RuntimeError as error:
+                            if "HTTP 404" not in str(error):
+                                raise
+                entry["limit"] = {"text": body(refusal)[:2000], "retry_after": None}
+                entry["refused"] = {"reason": "Cursor answered with its usage limit", "time": now(),
+                                    "comment_id": refusal["id"]}
+                self.store(registry)
+        if (entry.get("refused", {}).get("reason") == TAG_SILENT and not self.dry
+                and self.tag_late_answer(agent, entry, comments)):
+            # Cursor answered (or pushed) after all, after the tag was withdrawn as silent: an agent may be running,
+            # so the run is no longer refused; it holds its slot and stops for the integration lead.
+            reason = "Cursor answered request ID " + rid + " after its tag was withdrawn as silent"
+            entry.pop("refused")
+            entry["lost"] = entry.get("lost") or now()
+            self.tag_stop_note(agent, entry, reason)
+            self.store(registry)  # One write: the restored hold and its stop are saved together.
+            self.tag_stop(agent, entry, reason)
+        if entry.get("limit") and entry.get("refused"):
+            return self.limit_snapshot(registry, agent, entry, {"status": "ERROR", "run_id": rid,
+                "git": {"branches": [branch]}, "updated_at": None, "created_at": entry["dispatched_at"]})
         done = [c for c in fresh if ids(c) == {rid} and TAG_WORKING not in body(c)]  # One ID, and it is this run's.
         wrong = [c for c in comments if c["id"] in acks and TAG_WORKING not in body(c) and ids(c) and ids(c) != {rid}]
         if wrong and not done:
@@ -1254,7 +1794,17 @@ class ActionsRemote(Remote):
             if unseen and self.tag_commits(agent, entry, self.branch_head(agent["branch"]))[0]:
                 bare = unseen[-1:]
         posted = entry.get("comment_id") or entry.get("tag_posted")
-        late = (parse_time(entry["dispatched_at"]) or clock) < clock - LANE_DISPATCH_GRACE
+        # Measured from the tag itself when the controller found it on the pull request (dispatched_at is recorded
+        # before the draft PR and the tag exist), else from the dispatch.
+        # (With a rollover plan; without one the old timing from dispatch stands.)
+        tagged = (start if self.rollover and not rereq and entry.get("comment_id")
+                  and any(c["id"] == entry["comment_id"] for c in comments) else None)  # Seen on the PR, not inferred.
+        if not tagged and self.rollover and not rereq and entry.get("withdrawing"):
+            # The tag was being withdrawn as silent when the last tick stopped: its DELETE may have gone through, so
+            # it is no longer on the pull request. Its time was seen and saved before the DELETE.
+            tagged = parse_time(entry["withdrawing"].get("tag_time"))
+        sent = max([t for t in (tagged, parse_time(entry["dispatched_at"])) if t] or [clock])  # The later of the two.
+        late = sent < clock - LANE_DISPATCH_GRACE
         if done:
             updated = done[-1].get("updated_at")
             status = "FINISHED"
@@ -1284,6 +1834,40 @@ class ActionsRemote(Remote):
             self.tag_stop(agent, entry, "Cursor never answered the re-request for request ID " + rid)
         elif entry.get("answered") or rereq:
             status = "RUNNING"
+        elif (posted and entry.get("comment_id") and self.rollover and not fresh and not acks
+              and not entry.get("unlinked_reply") and not entry.get("lost") and not self.dry
+              and tagged and late and entry.get("base") and self.branch_head(agent["branch"]) == entry["base"]):
+            # Cursor sends no message when it is out of usage; it just never answers. Patrick (Dec 18, 2026): no answer
+            # to a tag in 15 minutes means Cursor is out. Nothing was pushed since the tag, so the tag is deleted (a
+            # late start can't pick it up), the run counts as refused, and Cursor is marked limited until it is tried
+            # again, as for a limit reply. Only a tag the controller found (its comment ID known) and no Cursor reply
+            # at all since it, counted from the tag's own time; a lost POST or any reply keeps the operator hold.
+            self.tag_keep_prompt(registry, agent, entry)
+            if not entry.get("withdrawing"):
+                # Saved before the DELETE: if its response is lost or the controller stops before the refusal is
+                # saved, the next tick finds the tag gone and finishes the withdrawal from this record.
+                entry["withdrawing"] = {"time": now(), "tag_time": since["created_at"]}
+                self.store(registry)
+            try:
+                self.gh("issues/comments/" + str(entry["comment_id"]), "DELETE")
+            except RuntimeError as error:
+                if "HTTP 404" not in str(error):
+                    raise
+            # Cursor may have answered between the read above and the delete: an agent may be running, so the run
+            # keeps the operator hold rather than counting as refused.
+            if self.tag_late_answer(agent, entry, self.tag_comments(agent["pr"]), gone=True):
+                reason = "Cursor answered the tag for request ID " + rid + " just as it was withdrawn"
+                entry["lost"] = now()
+                self.tag_stop_note(agent, entry, reason)
+                self.store(registry)
+                self.tag_stop(agent, entry, reason)
+            entry["limit"] = {"text": "Cursor did not answer the tag within 15 minutes, so it is treated as out of usage",
+                              "retry_after": None}
+            entry["refused"] = {"reason": TAG_SILENT, "time": now()}
+            entry.pop("withdrawing", None)
+            self.store(registry)
+            return self.limit_snapshot(registry, agent, entry, {"status": "ERROR", "run_id": rid,
+                "git": {"branches": [branch]}, "updated_at": None, "created_at": entry["dispatched_at"]})
         elif posted and (late or entry.get("lost")):
             # The tag may be on the pull request, so a late answer could still start an agent: hold the slot.
             if not entry.get("lost") and not self.dry:
@@ -1571,15 +2155,36 @@ class Controller:
                 {"prompt": {"text": prompt + "\n\n" + CI_OWNERSHIP}})
         except DispatchRefused as error:
             # GitHub refused it, so nothing was sent: no uncertain delivery to hold for. Retry, up to three times.
+            # A refusal because the lane's withdrawn tag was answered after all keeps the slot for that run.
+            record.pop("intent", None)
+            if not error.live:
+                self.occupied -= 1
+            return self.dispatch_refused(task, record, "dispatch", error)
+        except WorkersLimited as error:
+            # Nothing was recorded or sent: every worker this lane could move to is at its limit. Wait, unstalled.
             record.pop("intent", None)
             self.occupied -= 1
-            return self.dispatch_refused(task, record, "dispatch", error)
+            record["waiting"] = ("Cursor's GitHub app is at its usage limit; this lane stays with Cursor on its branch "
+                                 "and resumes after " if error.stays
+                                 else "Every build worker is at its usage limit; next try after ") + error.until
+            limit = self.remote.limits().get(TAG_WORKER, {}) if error.stays and hasattr(self.remote, "limits") else {}
+            if error.stays and not key.startswith("rollover:") and record.get("waiting_noticed") != limit.get("since"):
+                # A lane that never hit the limit itself (another lane reported it) is told once per limit too.
+                record["waiting_noticed"] = limit.get("since")
+                self.add_notice(task, record, {"run_id": "wait:" + key, "from": TAG_WORKER, "to": None,
+                                               "until": error.until, "reset_given": limit.get("reset_given"),
+                                               "detail": limit.get("detail", ""), "stays": True})
+            self.retry_comments(task)
+            self.save()
+            return
         except Exception:
             self.event(task, "Delivery uncertain; integration lead must verify the dispatched run before reconciliation")
             raise
         self.acknowledge(record, result["run"]["id"])
+        self.notice_reroutes(task, record)
         self.event(task, ("Cursor correction dispatched (cycle " + str(record.get("repair_count", 0)) + ")")
-                   if repair else "Cursor integration conflict resolution dispatched")
+                   if repair else "Rollover run dispatched" if key.startswith("rollover:")
+                   else "Cursor integration conflict resolution dispatched")
 
     def acknowledge(self, record, run_id):
         # Only a dispatch response (or independently verified delivery) binds an
@@ -1863,6 +2468,7 @@ class Controller:
             record.pop("waiting", None)
         if record.get("halted") or record.get("completed"):
             return False
+        self.notice_reroutes(task, record)  # A switch from any path, announced once and commented once a PR exists.
         self.flag_volume(record)
         record["agent_status"] = snapshot["status"]
         if not record.get("expected_branch"):
@@ -1895,6 +2501,9 @@ class Controller:
             record.pop("stalled")
         if snapshot["status"] == "FINISHED":
             self.reset_fixed_problems(task, record, ["interrupted"], "run finished")
+        if snapshot["status"] != "FINISHED" and snapshot.get("limit"):
+            self.roll_over(task, record, snapshot)
+            return False
         if snapshot["status"] != "FINISHED":
             self.followup(task, record, snapshot, "interrupted:" + str(snapshot.get("run_id")),
                 "Your previous run ended with status " + str(snapshot["status"]) + ". Resume the same assignment and branch, "
@@ -2306,6 +2915,8 @@ class Controller:
             return
         self.occupied += 1
         record = self.tasks.setdefault(task, {"agent_id": "bc-" + str(uuid.uuid4()), "starting_sha": main, "repair_count": 0})
+        # This attempt may reach a worker even if its answer is lost, so it is no longer known unsent.
+        record.pop("launch_unsent", None)
         self.save()
         prompt = ("Implement Togavsu assignment " + task + ". Read docs/build/AGENTS.md, the full togavsu-core-prd.md, "
             "docs/build/WORKFLOW.md and docs/build/AUTOMATION.md. "
@@ -2321,6 +2932,13 @@ class Controller:
                 "agentId": record["agent_id"], "name": "Togavsu " + task, "prompt": {"text": prompt},
                 "repos": [{"url": "https://github.com/" + REPO, "startingRef": record["starting_sha"]}],
                 "env": {"type": "cloud"}, "autoCreatePR": True, "workOnCurrentBranch": False}))
+        except WorkersLimited as error:
+            # Nothing was recorded or sent: every worker is at its usage limit. Launch on a later tick.
+            self.occupied -= 1
+            record["waiting"] = "Every build worker is at its usage limit; launch after " + error.until
+            record["launch_unsent"] = True  # Known unsent: no worker is asked about this agent ID until it launches.
+            self.save()
+            return
         except DispatchRefused as error:
             # GitHub refused the first dispatch, so nothing was sent and no agent is on record. Retry the same
             # create with the same agent ID, up to three times, as for a refused follow-up. launch_refused marks
@@ -2340,6 +2958,7 @@ class Controller:
             record["submitted"] = True
             record.pop("launch_refusals", None)
             record.pop("launch_refused", None)
+            record.pop("launch_unsent", None)
             record.pop("waiting", None)
             record["url"] = "https://cursor.com/agents/" + record["agent_id"]
             self.save()
@@ -2369,6 +2988,7 @@ class Controller:
                 self.state["last_result"] = "Needs supervision: " + (", ".join(attention) or "controller request failed")
             self.save()
             self.alert()
+            self.send_rollover_notices()
             self.stage_reports()
             try:
                 self.publish()
@@ -2395,6 +3015,8 @@ class Controller:
         for task, record in list(self.tasks.items()):
             if task not in specs or record.get("completed"):
                 continue
+            if record.get("launch_unsent") and not record.get("submitted"):
+                continue  # Its launch found every worker limited and sent nothing; the launch step retries it.
             try:
                 snapshot = self.remote.agent(record)
                 validate_snapshot(snapshot)
@@ -2417,7 +3039,9 @@ class Controller:
                     self.halt(task, record, "Cursor agent unavailable; verify existing worker before recovery")
                 continue
             except Exception as error:
-                self.occupied += 1  # Includes run-endpoint 404 and every unknown observation outcome.
+                # Includes run-endpoint 404 and every unknown observation outcome; a tag lane whose withdrawn run was
+                # answered as its retry went out may have two Cursor agents working.
+                self.occupied += getattr(error, "slots", 1)
                 if not record.get("submitted"):
                     record["launch_uncertain"] = True
                 record["last_error"] = observation_error(error)
@@ -2625,6 +3249,160 @@ class Controller:
         finally:
             self.save()
 
+    def roll_over(self, task, record, snapshot):
+        # The run stopped on its worker's usage limit. That is not a defect in the work, so it uses no repair budget:
+        # the lane's next run goes to the next worker in the rollover order (ActionsRemote.reroute) with the
+        # instruction the stopped run was working on, and notice_reroutes tells Patrick and the pull request.
+        limit, run_id = snapshot["limit"], str(snapshot.get("run_id"))
+        self.reset_fixed_problems(task, record, ["interrupted"], "worker reached its usage limit")
+        name, key = WORKER_NAMES.get(limit["worker"], limit["worker"]), "rollover:" + run_id
+        previous = self.remote.run_prompt(record["agent_id"], run_id) if hasattr(self.remote, "run_prompt") else None
+        if previous:
+            # Only the instruction itself, not the assignment and rules every prompt repeats: a rollover's own
+            # forwarded instruction, else a correction, else the whole launch prompt.
+            previous = previous.removesuffix("\n\n" + CI_OWNERSHIP)
+            for mark in (ROLLOVER_MARK, "\n\n## Correction\n\n"):
+                if mark in previous:
+                    previous = previous.rsplit(mark, 1)[1]
+                    break
+            if len(previous) > 40_000:  # Keep the end, where a correction's findings are.
+                previous = "[The start of this instruction was cut to fit.]\n\n" + previous[-40_000:]
+        self.followup(task, record, snapshot, key,
+            "Your previous run stopped because the build worker (" + name + ") reached its usage limit, not because "
+            "of a problem in the work. You are taking over the same assignment, branch and pull request. Check what is "
+            "already committed on the branch and in the PR body, then finish the remaining work, tests and PR "
+            "evidence, and push. Do not merge or bypass gates."
+            + (ROLLOVER_MARK + previous if previous else ""), repair=False)
+        if key in record.get("delivered", []):
+            return  # Sent: notice_reroutes, run after the dispatch, announced the switch.
+        if not str(record.get("waiting", "")).startswith(("Every build worker", "Cursor's GitHub app")):
+            return  # Queued for a worker slot: the switch is announced once it is sent.
+        notices = self.state.setdefault("rollover_notices", [])
+        kept = next((n for n in notices if n.get("run_id") == run_id), None)
+        if kept:
+            # Announced already; a PR comment that failed is tried again on later ticks, as for a move.
+            self.retry_comments(task)
+            return
+        # A first tag's draft pull request may not be on the task record yet; the snapshot names it.
+        url = next((b.get("prUrl") for b in snapshot.get("git", {}).get("branches", []) if b.get("prUrl")), "")
+        number = re.search(r"/pull/(\d+)$", url or "")
+        self.add_notice(task, record, {"run_id": run_id, "from": limit["worker"], "to": None, "until": limit["until"],
+                                       "pr": record.get("pr") or (int(number.group(1)) if number else None),
+                                       "reset_given": limit.get("reset_given"), "detail": limit.get("detail", ""),
+                                       "stays": str(record.get("waiting", "")).startswith("Cursor's GitHub app")})
+
+    def notice_reroutes(self, task, record):
+        # Every move of this task's lane to another worker, whatever dispatch made it, joins the next rollover email
+        # once, and gets one PR comment once the lane has a pull request (a lane that moved before its first commit
+        # gets its comment when the replacement opens one).
+        if not hasattr(self.remote, "load") or self.dry:
+            return
+        registry = self.remote.load()
+        lane = registry.get(record.get("agent_id"))
+        moves = (lane or {}).get("rollovers", [])
+        pr = (lane or {}).get("pr") or record.get("pr")
+        todo = [m for m in moves if not m.get("noticed") or (pr and not m.get("commented"))]
+        if not todo:
+            return
+        for move in todo:
+            limit = move.get("limit") or {}
+            notice = {"run_id": None, "from": move["from"], "to": move["to"], "until": limit.get("until", ""),
+                      "reset_given": limit.get("reset_given"), "detail": limit.get("detail", ""), "pr": pr}
+            if not move.get("noticed"):
+                self.add_notice(task, record, notice, comment=False)
+                move["noticed"] = now()
+            if pr and not move.get("commented") and self.switch_comment(task, notice):
+                move["commented"] = now()
+        self.remote.store(registry)
+
+    def add_notice(self, task, record, notice, comment=True):
+        notice = dict({"task": task, "pr": record.get("pr"), "time": now(), "sent": False}, **notice)
+        notice["pr"] = notice.get("pr") or record.get("pr")
+        notices = self.state.setdefault("rollover_notices", [])
+        notices.append(notice)
+        # Keep the recent history only, and every notice whose email has not gone yet: its move is already marked
+        # noticed, so a dropped unsent notice could not be rebuilt.
+        sent = [n for n in notices if n.get("sent")]
+        keep = {id(n) for n in sent[-50:]}
+        notices[:] = [n for n in notices if not n.get("sent") or id(n) in keep]
+        name, target = WORKER_NAMES.get(notice["from"], notice["from"]), notice.get("to")
+        self.event(task, name + " reached its usage limit; " + ("moved to " + WORKER_NAMES.get(target, target)
+                   if target else "waiting for a free worker") + "; " + name + " is tried again " + self.retry_words(notice))
+        if comment and notice["pr"]:
+            notice["commented"] = self.switch_comment(task, notice)
+        self.save()
+
+    def retry_comments(self, task):
+        # A waiting notice's PR comment that failed is tried again on later ticks, as a move's is.
+        for notice in self.state.get("rollover_notices", []):
+            if notice.get("task") == task and notice.get("pr") and notice.get("commented") is False:
+                if self.switch_comment(task, notice):
+                    notice["commented"] = True
+                    self.save()
+
+    @staticmethod
+    def retry_words(notice):
+        return ("at its reset time, " + notice["until"] if notice.get("reset_given")
+                else "after " + notice["until"] + ", since it gave no reset time")
+
+    def switch_comment(self, task, notice):
+        # One comment on the lane's pull request for one switch. True once posted; a failure is retried next tick.
+        if self.dry:
+            return False
+        name, target = WORKER_NAMES.get(notice["from"], notice["from"]), notice.get("to")
+        text = ("Build worker switch: " + name + " reached its usage limit on this assignment. "
+                + ("The work continues on " + WORKER_NAMES.get(target, target) + ", on this branch and pull request. "
+                   if target else "Its app can still push to this branch, so the work stays with it here; new "
+                   "assignments go to the next free worker. " if notice.get("stays")
+                   else "Every other build worker is at its limit too, so the work waits on this branch. ")
+                + name + " gets new work again " + self.retry_words(notice) + ".")
+        try:
+            self.remote.gh("issues/" + str(notice["pr"]) + "/comments", "POST", {"body": text})
+            return True
+        except Exception as error:  # The comment is a courtesy; the email and status carry the switch.
+            self.event(task, "Rollover comment failed: " + type(error).__name__)
+            return False
+
+    def send_rollover_notices(self):
+        # Never raises: one email per tick lists every worker switch not yet sent; a failed send is retried later.
+        to = alert_email(self.plan)
+        pending = [n for n in self.state.get("rollover_notices", []) if not n.get("sent")]
+        if not to or self.dry or not pending:
+            return
+        failure = self.state.get("rollover_mail_failure")
+        if failure and age(failure["time"]) < ALERT_RETRY_SECONDS:
+            return
+        try:
+            if self.mailer is None:
+                raise RuntimeError("No mailer configured for alert_email")
+            subject = "Togavsu build: " + (WORKER_NAMES.get(pending[0]["from"], pending[0]["from"]) + " hit its usage "
+                      "limit" if len(pending) == 1 else str(len(pending)) + " build worker switches")
+            body = "A build worker reached its usage limit, so the controller moved the work on. Nothing is needed from you.\n\n"
+            for n in pending:
+                name = WORKER_NAMES.get(n["from"], n["from"])
+                body += (n["task"] + (" (PR #" + str(n["pr"]) + ")" if n.get("pr") else "") + ": " + name
+                         + " hit its limit; " + ("now on " + WORKER_NAMES.get(n["to"], n["to"]) if n.get("to")
+                         else "staying with Cursor on its branch until the reset; new assignments go to the next free "
+                         "worker" if n.get("stays") else "waiting for the next free worker") + ".\n")
+                body += ("  " + name + " is tried again " + ("at its reset time, " + n["until"] if n.get("reset_given")
+                         else "after " + n["until"] + " (it gave no reset time)") + ".\n")
+                if n.get("detail"):
+                    body += "  Its message: " + n["detail"][:300] + "\n"
+                if n.get("pr"):
+                    body += "  https://github.com/" + REPO + "/pull/" + str(n["pr"]) + "\n"
+                body += "\n"
+            body += "Controller status: https://github.com/" + REPO + "/issues/1\n"
+            self.mailer.send(to, subject, body)
+            for n in pending:
+                n["sent"] = now()
+            self.state.pop("rollover_mail_failure", None)
+            self.event("controller", "Rollover email sent: " + ", ".join(n["task"] for n in pending))
+        except Exception as error:
+            self.state["rollover_mail_failure"] = {"time": now(), "error": type(error).__name__ + ": " + str(error)[:300]}
+            self.event("controller", "Rollover email failed: " + self.state["rollover_mail_failure"]["error"])
+        finally:
+            self.save()
+
     def lane_worker(self, record):
         if not isinstance(self.remote, ActionsRemote):
             return None
@@ -2715,6 +3493,8 @@ class Controller:
             k: {field: v[field] for field in ("pr", "agent_status", "repair_count", "correction_volume", "repair_window", "last_submission", "active_watch",
                 "completed", "halted", "stalled", "review_hold", "last_error", "waiting", "launch_uncertain", "intent") if field in v}
             for k, v in self.tasks.items()}}
+        if isinstance(self.remote, ActionsRemote):
+            summary["workers"] = self.remote.worker_status()  # Which build workers can take work, and until when not.
         atomic(self.dir / "status.json", summary)
         return summary
 
@@ -2771,10 +3551,17 @@ def select_remote(plan, state, dry=False):
     backend = plan.get("worker_backend", "cursor")
     lane = {"cursor": "cursor", "claude-actions": "claude", TAG_WORKER: TAG_WORKER}.get(backend)
     if lane:
+        retry = plan.get("worker_limit_retry_minutes", 60)
+        if isinstance(retry, bool) or not isinstance(retry, int) or retry < 1:
+            raise ValueError("worker_limit_retry_minutes must be a whole number of minutes, at least 1")
         return ActionsRemote(state, state.resolve().parent, dry, worker=lane, model=plan.get("cursor_model", "auto"),
-                             base=base_branch(plan), shares=plan.get("worker_shares"), codex_model=plan.get("codex_model"))
-    if plan.get("worker_shares"):
-        raise ValueError("worker_shares needs a lane worker_backend (cursor-tag, cursor or claude-actions)")
+                             base=base_branch(plan), shares=plan.get("worker_shares"), codex_model=plan.get("codex_model"),
+                             models={name: plan.get(setting) for name, setting in OPENCODE_WORKERS.items()},
+                             rollover=plan.get("worker_rollover"), limit_retry=dt.timedelta(minutes=retry),
+                             worker_retry=plan.get("worker_limit_retry"), lane_limits=plan.get("worker_lane_limits"),
+                             shared_dir=state.resolve().parent)
+    if plan.get("worker_shares") or plan.get("worker_rollover"):
+        raise ValueError("worker_shares and worker_rollover need a lane worker_backend (cursor-tag, cursor or claude-actions)")
     if backend != "cursor-cloud":
         raise ValueError("Unknown worker_backend: " + str(backend))
     if (state / "lane-agents.json").exists():
@@ -2801,6 +3588,8 @@ def main():
     parser.add_argument("--adopt-protection", action="store_true",
         help="accept main's current protection, including admin enforcement turned off, and clear protection halts; runs no tick")
     parser.add_argument("--test-alert", action="store_true", help="email a test alert to the plan's alert_email; runs no tick")
+    parser.add_argument("--workers", action="store_true",
+        help="print each build worker's share, rollover place, model and usage-limit state as JSON; runs no tick")
     parser.add_argument("--operator",
         help="name recorded with --reconcile-intent, --rehome, --resume, --note, --clear-notes or --adopt-protection")
     args = parser.parse_args()
@@ -2808,17 +3597,26 @@ def main():
             or args.adopt_protection) and not args.operator:
         parser.error("--reconcile-intent, --rehome, --resume, --note, --clear-notes and --adopt-protection require --operator")
     plan = json.loads(Path(args.plan).read_text())
+    if args.workers:
+        # Read-only, so it needs neither the alert address nor the tick lock: agents can ask while a tick runs.
+        remote = select_remote(plan, Path(args.state), dry=True)
+        print(json.dumps(remote.worker_status() if isinstance(remote, ActionsRemote) else {}, indent=2))
+        return
     to = alert_email(plan)
     if not to and (not args.dry_run or args.test_alert):
         raise SystemExit("Set alert_email in the plan or TOGAVSU_ALERT_EMAIL in the environment")
     state = Path(args.state)
     state.mkdir(parents=True, exist_ok=True)
-    with open(state / "controller.lock", "w") as lock:
+    with open(state / "controller.lock", "w") as lock, open(state.resolve().parent / "worker-rollover.lock", "w") as shared:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print("Another controller tick owns the lock")
             return
+        if plan.get("worker_rollover"):
+            # The main and batch2 controllers share provider accounts, worker limits and lane caps: one of them
+            # ticks at a time, so a limit or the one OpenRouter slot is never read and written by both at once.
+            fcntl.flock(shared, fcntl.LOCK_EX)
         remote = select_remote(plan, state, args.dry_run)
         controller = Controller(remote, plan, state, args.dry_run, Mailer())
         if args.test_alert:

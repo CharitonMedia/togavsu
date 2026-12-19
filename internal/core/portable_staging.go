@@ -9,7 +9,7 @@ import (
 
 // portableImportDir is the encrypted preview folder on the core data volume,
 // beside upload staging. MigrationRanges has no portable-import block. The
-// contacts commit reservation uses portable-contacts-commit (2420-2429); this
+// contacts commit reservation uses portable-contacts-commit (2440-2449); this
 // folder still does not take a schema number.
 const portableImportDir = "portable-import"
 

@@ -122,6 +122,7 @@ problem_reports
 recovery_codes
 referral_sources
 role_layouts
+role_page_layouts
 sessions
 settings
 storage_alerts

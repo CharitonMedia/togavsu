@@ -7,7 +7,14 @@
 <p>Dates proposed from scheduling orders and court notices. Nothing is put on the calendar until you accept it.</p>
 {{if .Waiting}}<p class="notice" role="status">The document is saved. Dates will show here once its text has been read.</p>{{end}}
 {{if .BulkError}}<p class="notice" role="alert">Nothing was saved. {{.BulkError}}</p>{{end}}
+{{.Layout.Tools}}
+{{template "court-panels" .}}
+{{end}}
+
+{{define "queue-panel"}}{{$id := .P.ID}}{{with .V}}
+{{if eq $id "rules"}}
 <p class="muted">Deadline rules are in Settings, under Court deadline rules. A rule runs only when its phrase names one verified anchor.</p>
+{{else if eq $id "drop"}}
 <form id="court-drop" method="post" action="/calendar/court-proposals/import" enctype="multipart/form-data">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <p>Drop a scheduling order here, or choose a file.</p>
@@ -20,6 +27,7 @@
   </label>
   <button type="submit">Propose dates</button>
 </form>
+{{else if eq $id "proposals"}}
 {{if not .Rows}}<p>No court dates are waiting for review.</p>{{else}}
 <form method="post" action="/calendar/court-proposals/bulk">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -42,3 +50,42 @@
 </form>
 {{end}}
 {{end}}
+{{end}}{{end}}
+
+{{/* court-panels draws a court dates page's panels as the viewer arranged them, the
+same way the other calendar pages do: a main column, a side column when a panel sits
+there, and in Customize mode each panel's buttons and the hidden panels. */}}
+{{define "court-panels"}}{{$v := .}}
+{{if .Layout.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it. Each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
+{{$main := .Layout.In "" false false}}{{$side := .Layout.In "" true false}}
+<div class="matter-grid cal-grid{{if not $side}} one{{end}}">
+  <div class="matter-main">
+    {{range $i, $p := $main}}{{template "court-panel" ($v.Cell $p $i $main)}}{{else}}{{if not $side}}<p class="muted">Every panel on this page is hidden.{{if not $v.Layout.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
+  </div>
+  {{if $side}}<aside class="matter-side" aria-label="Side panels">
+    {{range $i, $p := $side}}{{template "court-panel" ($v.Cell $p $i $side)}}{{end}}
+  </aside>{{end}}
+</div>
+{{if .Layout.Editing}}{{$hidden := .Layout.HiddenIn ""}}
+<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "panel-op" ($v.Cell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
+</section>
+{{end}}
+{{end}}
+
+{{define "panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+
+{{/* court-panel is one panel. Outside Customize it draws only its content, so the
+default arrangement looks as the page did before it had panels; a panel with nothing to
+show then is left out. In Customize it is a card with its title and buttons. */}}
+{{define "court-panel"}}{{$id := .P.ID}}{{if or .Editing (not .Empty)}}
+<div class="cal-panel{{if .Editing}} card panel{{end}}" id="panel-{{$id}}" data-panel="{{$id}}">
+  {{if .Editing}}<div class="panel-head">
+    <h2>{{.P.Title}}</h2>
+    <div class="panel-ops">{{if not .Top}}{{template "panel-op" .Up}}{{end}}{{if not .End}}{{template "panel-op" .Down}}{{end}}{{template "panel-op" .Move}}{{template "panel-op" .Hide}}</div>
+  </div>{{end}}
+  {{if eq .Page "calendar-court-proposals"}}{{template "queue-panel" .}}
+  {{else if eq .Page "calendar-court-proposal"}}{{template "review-panel" .}}
+  {{end}}
+</div>{{end}}{{end}}

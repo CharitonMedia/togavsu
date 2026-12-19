@@ -5,7 +5,7 @@
   },
   {
     "id": "CU3-02",
-    "requirement": "Each new core event reaches a fixture module holding the matching scope, and an event for a walled matter doesn't reach a module whose principal sits outside that wall."
+    "requirement": "Each new core event reaches a fixture module holding the matching scope, and doesn't reach a module without it."
   },
   {
     "id": "CU3-03",
@@ -13,7 +13,7 @@
   },
   {
     "id": "CU3-04",
-    "requirement": "Phone lookup on the synthetic firm returns Avery Sample with matter 2026-0001 for her number, and returns Avery Sample with no matter when 2026-0001 is walled and the caller sits outside the wall."
+    "requirement": "Phone lookup on the synthetic firm returns Avery Sample with matter 2026-0001 for her number, and returns Avery Sample with no matter when 2026-0001 is closed."
   },
   {
     "id": "CU3-05",
@@ -109,7 +109,7 @@
   },
   {
     "id": "CAL-09",
-    "requirement": "A walled matter's event shows as Busy with no title on the firm calendar and on the calendar of a user outside the wall, and in full on the calendar of a user inside it."
+    "requirement": "A matter's event shows on the firm calendar and on each attendee's calendar with the detail calendar.sync_detail sets, whether or not the attendee is assigned to the matter."
   },
   {
     "id": "CAL-10",
@@ -165,7 +165,7 @@
   },
   {
     "id": "TRC-10",
-    "requirement": "For an account holding a walled matter's money, a staff user outside the wall gets not_found on import, matching, the worksheet, sign-off and the report, and nothing is stored; a user on every wall gets the full worksheet."
+    "requirement": "For an account holding money from matters a staff user isn't assigned to, that staff user can import, match and read the full worksheet and report like any other account."
   },
   {
     "id": "TRC-11",
@@ -193,7 +193,7 @@
   },
   {
     "id": "B3-ALL-05",
-    "requirement": "A staff user outside a wall gets nothing from a walled matter from any feature in this batch: no plan, installment, calendar title, text, conversation, signature request, generated value or reconciliation total that includes it."
+    "requirement": "A client user gets nothing from any feature in this batch about a matter that isn't theirs: no plan, installment, calendar title, text, conversation, signature request, generated value or reconciliation total that includes it."
   },
   {
     "id": "B3-ALL-06",

@@ -1,12 +1,9 @@
-{{range .Search.Groups}}
-  <section>
-    <h2>{{.Scope}}</h2>
-    {{if .Hits}}
-      <ul>
-      {{range .Hits}}<li><a href="{{.TargetPath}}"{{if and (eq .RecordType "file") .RecordID}} data-file-id="{{.RecordID}}"{{end}}>{{.Title}}</a> <span class="muted">{{.Subtitle}}</span></li>{{end}}
-      </ul>
-    {{else}}
-      <p>No matches for {{$.Query}} in {{.Scope}}.</p>
-    {{end}}
-  </section>
-{{end}}
+{{template "practice-arranged" .Arranged}}
+
+{{define "pp-practice-search-group"}}{{if .Group.Hits}}
+  <ul>
+  {{range .Group.Hits}}<li><a href="{{.TargetPath}}"{{if and (eq .RecordType "file") .RecordID}} data-file-id="{{.RecordID}}"{{end}}>{{.Title}}</a> <span class="muted">{{.Subtitle}}</span></li>{{end}}
+  </ul>
+{{else}}
+  <p>No matches for {{.Query}} in {{.Group.Scope}}.</p>
+{{end}}{{end}}

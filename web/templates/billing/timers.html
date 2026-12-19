@@ -1,4 +1,12 @@
 {{template "subnav" .}}
-<section class="card timers-page" aria-label="Timers">
-{{template "timers_panel" .}}
-</section>
+{{template "billing-panels" .}}
+
+{{/* The Timers page draws the popout's parts (partials.html) as its panels. The page
+frame shows the notice and error. */}}
+{{define "bp-timers"}}{{$t := .TimerPanel}}
+<div class="timers-panel" id="timers-panel">
+<p class="muted">Up to {{$t.Max}} timers at once, running or paused.</p>
+{{if $t.Review}}{{template "timer_review" .}}{{else}}{{template "timer_cards" .}}{{end}}
+<p class="muted popout-note">A timer becomes a time entry only when you save it.</p>
+</div>
+{{end}}

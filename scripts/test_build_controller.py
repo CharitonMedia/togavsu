@@ -1283,6 +1283,15 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("stalled", self.record)
         self.assertFalse(self.posts())
 
+    def test_an_unobserved_lane_with_two_live_cursor_runs_holds_two_slots(self):
+        def two_live(record):
+            raise build_controller.ObservationError("Cursor answered a withdrawn tag as its retry went out", 2)
+        self.remote.agent = two_live
+        self.restart()
+        self.remote.agent = two_live
+        self.controller.tick()
+        self.assertEqual(self.controller.occupied, 2)
+
     def test_continuation_after_observed_run_is_an_active_worker_not_an_unobserved_dispatch(self):
         self.record.update(last_dispatched_run="R3", last_dispatch_source_run="R2",
             last_dispatch_at="2026-11-08T00:00:00+00:00")
@@ -3751,6 +3760,7 @@ class LaneBackendTests(unittest.TestCase):
             "module review gate": {".github/workflows/module-checkpoint.yml": safe},
             "module review policy": {"docs/build/prompts/module-review.md": "scope\n"},
             "batch 3 module assignments": {"docs/build/module-tasks-batch3.json": "{}\n"},
+            "layout module assignments": {"docs/build/module-tasks-layouts.json": "{}\n"},
             "file record decision record": {"docs/decisions/2026-12-09-filed-text-records.md": "scope\n"},
             "file record acceptance index": {"docs/build/acceptance-records.json": "[]\n"},
             "update rollback decision record": {"docs/decisions/2026-12-11-failed-update-after-start.md": "scope\n"},
@@ -5266,6 +5276,1209 @@ class LanePackageScanTests(unittest.TestCase):
         body = self.result()["pr_body"]
         self.assertLessEqual(len(body), 60000)
         self.assertIn("Credential guard: removed 1 line(s)", body)
+
+
+
+
+ZEN_MODELS = ["deepseek-v4.1-flash-free", "big-pickle"]
+NVIDIA_MODELS = ["moonshotai/kimi-k3.1-pro", "z-ai/glm-5.3-flash", "nvidia/nemotron-3-ultra-550b-a55b"]
+ROLLOVER = ["cursor-tag", "cursor", "zen", "nvidia", "claude"]
+
+
+class LimitResetTests(unittest.TestCase):
+    CLOCK = dt.datetime(2026, 12, 19, 3, 0, tzinfo=dt.timezone.utc)
+
+    def reset(self, text, retry_after=None):
+        return build_controller.limit_reset(text, retry_after, self.CLOCK)
+
+    def test_reset_times_workers_give_are_read(self):
+        hour = dt.timedelta(hours=1)
+        self.assertEqual(self.reset("Claude AI usage limit reached|1797652800"), self.CLOCK + hour)
+        self.assertEqual(self.reset("You've hit your usage limit. Try again in 2 days 3 hours."),
+                         self.CLOCK + dt.timedelta(days=2, hours=3))
+        self.assertEqual(self.reset("Provider request failed with HTTP 429. Retry-After: 3600"), self.CLOCK + hour)
+        self.assertEqual(self.reset("Rate limit exceeded. Retry after 30 minutes."), self.CLOCK + hour / 2)  # Not 30 s.
+        self.assertEqual(self.reset("Rate limit exceeded. Retry after 90 seconds."), self.CLOCK + dt.timedelta(seconds=90))
+        self.assertEqual(self.reset("Your limit resets at 2026-12-19T09:00:00Z"), self.CLOCK + 6 * hour)
+        self.assertEqual(self.reset("Too many requests", retry_after=120), self.CLOCK + dt.timedelta(minutes=2))
+
+    def test_no_time_a_past_time_or_a_far_time_gives_none(self):
+        self.assertIsNone(self.reset("Usage limit reached. Upgrade your plan."))
+        self.assertIsNone(self.reset("limit resets at 2026-12-01T00:00:00Z"))
+        self.assertIsNone(self.reset("limit resets at 2027-06-01T00:00:00Z"))
+
+    def test_limit_text_needs_the_workers_own_words(self):
+        for text in ("You've hit your usage limit", "Provider request failed with HTTP 429: Too Many Requests",
+                     "Rate limit exceeded", "Resource has been exhausted (e.g. check quota).", "Out of credits"):
+            self.assertTrue(build_controller.LIMIT_TEXT.search(text), text)
+        for text in ("Tests failed: 429 passed, 2 failed", "Implemented the login form", "Done.",
+                     "Tests failed in the rate limit handler", "Added quota checks to the upload API",
+                     "go test: exceeded the time limit", "Agent hit the context limit"):
+            self.assertFalse(build_controller.LIMIT_TEXT.search(text), text)
+
+
+class RolloverLaneTests(unittest.TestCase):
+    setUp = LaneBackendTests.setUp
+    git = LaneBackendTests.git
+    launch = LaneBackendTests.launch
+    lane_commit = LaneBackendTests.lane_commit
+    finish = LaneBackendTests.finish
+    dispatched_inputs = LaneBackendTests.dispatched_inputs
+
+    def lanes(self, **backend):
+        backend.setdefault("worker", "cursor")
+        backend.setdefault("model", "auto")
+        backend.setdefault("shares", {"cursor": 1})
+        backend.setdefault("models", {"zen": ZEN_MODELS, "nvidia": NVIDIA_MODELS})
+        backend.setdefault("rollover", ["cursor", "zen", "nvidia", "claude"])
+        self.remote = FakeLaneRemote(self.state, self.control, self.bare, **backend)
+        return self.remote
+
+    def test_a_capped_worker_takes_one_lane_at_a_time_and_its_limit_holds_a_minute(self):
+        remote = self.lanes(models={"openrouter": ["openrouter/free"]}, rollover=["cursor", "openrouter", "claude"],
+                            lane_limits={"openrouter": 1}, worker_retry={"openrouter": 1})
+        remote.mark_limited("cursor", "usage limit reached")
+        self.assertEqual(remote.pick({}), "openrouter")
+        busy = {"bc-x": {"worker": "openrouter", "runs": [{"id": "run-1"}]}}
+        self.assertEqual(remote.pick(busy), "claude")  # One OpenRouter lane is running: the next goes on.
+        busy["bc-x"]["runs"][-1]["published"] = {"head": "a"}
+        self.assertEqual(remote.pick(busy), "openrouter")
+        record = remote.mark_limited("openrouter", "Error: HTTP 429 Too Many Requests")
+        held = build_controller.parse_time(record["until"]) - build_controller.parse_time(record["since"])
+        self.assertEqual(held, dt.timedelta(minutes=1))
+        for bad in ({"openrouter": 0}, {"nobody": 1}, {"openrouter": True}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.lanes(models={"openrouter": ["openrouter/free"]}, rollover=["cursor", "openrouter"], lane_limits=bad)
+
+    def test_limits_and_lane_caps_are_shared_with_the_other_controller(self):
+        shared = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, shared)
+        main_state, batch2_state = shared / ".build-state", shared / ".build-state-batch2"
+        main_state.mkdir()
+        batch2_state.mkdir()
+        options = dict(worker="cursor", model="auto", shares={"cursor": 1}, rollover=["cursor", "openrouter", "claude"],
+                       models={"openrouter": ["openrouter/free"]}, lane_limits={"openrouter": 1}, shared_dir=shared)
+        main = build_controller.ActionsRemote(main_state, self.control, **options)
+        batch2 = build_controller.ActionsRemote(batch2_state, self.control, **options)
+        main.mark_limited("cursor", "usage limit reached")
+        self.assertTrue(batch2.limited("cursor"))  # One Cursor account, one limit.
+        (batch2_state / "lane-agents.json").write_text(json.dumps({"bc-y": {"worker": "openrouter", "runs": [{"id": "r"}]}}))
+        self.assertEqual(main.pick({}), "claude")  # The other controller holds OpenRouter's one lane.
+        self.assertFalse(main.worker_status()["openrouter"]["available"])
+        lane = {"bc-z": {"worker": "openrouter", "runs": [{"id": "r2", "published": {"head": "a"}}]}}
+        with self.assertRaises(build_controller.WorkersLimited):  # Its correction waits for the slot, unsent.
+            main.reroute(lane, "bc-z")
+
+    def test_a_lane_whose_last_run_ended_holds_no_slot(self):
+        remote = self.lanes(models={"openrouter": ["openrouter/free"]}, rollover=["cursor", "openrouter", "claude"],
+                            lane_limits={"openrouter": 1})
+        for end in ("rejected", "lost", "stopped", "refused", "published"):
+            with self.subTest(end=end):
+                ended = {"bc-x": {"worker": "openrouter", "runs": [{"id": "run-1", end: {"time": "t"}}]}}
+                self.assertFalse(remote.full("openrouter", ended))
+        self.assertTrue(remote.full("openrouter", {"bc-x": {"worker": "openrouter", "runs": [{"id": "run-1"}]}}))
+
+    def test_a_limited_share_wraps_around_the_rollover_order(self):
+        remote = self.lanes(worker="claude", shares={"claude": 1}, rollover=["zen", "claude"], model=None)
+        remote.mark_limited("claude", "usage limit reached")
+        self.assertEqual(remote.pick({}), "zen")
+
+    def test_opencode_workers_need_an_ordered_model_list(self):
+        for models in ({}, {"zen": []}, {"zen": ["ok", "ok"]}, {"zen": ["bad model"]}, {"zen": ["m"] * 9}):
+            with self.subTest(models=models), self.assertRaises(ValueError):
+                self.lanes(models=models, rollover=["cursor", "zen"])
+        with self.assertRaises(ValueError):
+            self.lanes(rollover=["cursor", "gemini"])  # Not a lane worker.
+        with self.assertRaises(ValueError):
+            self.lanes(rollover=["cursor", "zen", "zen"])
+        # A worker in neither the shares nor the rollover needs no models.
+        self.assertEqual(self.lanes(models=None, rollover=[]).models, {})
+
+    def test_opencode_lane_sends_its_models_in_order(self):
+        self.lanes(worker="nvidia", shares={"nvidia": 1}, rollover=[])
+        self.launch()
+        agent = self.remote.load()[LANE_AGENT]
+        self.assertEqual((agent["worker"], agent["model"]), ("nvidia", ",".join(NVIDIA_MODELS)))
+        inputs = self.dispatched_inputs()[0]
+        self.assertEqual((inputs["worker"], inputs["model"]), ("nvidia", ",".join(NVIDIA_MODELS)))
+        self.assertTrue(re.fullmatch(build_controller.LANE_MODELS_PATTERN, inputs["model"]))
+
+    def test_limited_worker_takes_no_new_lane_and_the_rollover_covers_for_it(self):
+        remote = self.lanes(shares={"cursor": 3, "claude": 1})
+        remote.mark_limited("cursor", "usage limit reached")
+        # Cursor's share goes to the next free worker after it in the rollover order, not to Claude's share.
+        self.assertEqual(remote.pick({}), "zen")
+        remote.mark_limited("claude", "usage limit reached")
+        self.assertEqual(remote.pick({}), "zen")
+        remote.mark_limited("zen", "HTTP 429")
+        remote.mark_limited("nvidia", "HTTP 429")
+        with self.assertRaises(build_controller.WorkersLimited) as limited:
+            remote.pick({})
+        self.assertTrue(limited.exception.until)
+        with self.assertRaises(build_controller.WorkersLimited):
+            self.launch()
+        self.assertEqual(self.remote.load(), {})  # Nothing was recorded or sent.
+        self.assertEqual(self.dispatched_inputs(), [])
+
+    def test_limit_without_a_reset_time_is_tried_again_after_the_plan_interval(self):
+        remote = self.lanes(limit_retry=dt.timedelta(minutes=30))
+        before = dt.datetime.now(dt.timezone.utc)
+        record = remote.mark_limited("cursor", "usage limit reached")
+        until = parse = build_controller.parse_time(record["until"])
+        self.assertFalse(record["reset_given"])
+        self.assertTrue(before + dt.timedelta(minutes=29) < until < before + dt.timedelta(minutes=31))
+        given = remote.mark_limited("cursor", "usage limit reached. Retry-After: 7200")
+        self.assertTrue(given["reset_given"])
+        self.assertTrue(remote.limited("cursor"))
+        self.assertFalse(remote.limited("cursor", clock=parse + dt.timedelta(hours=3)))
+
+    def test_lane_that_hits_its_limit_moves_to_the_next_worker_with_its_branch_and_work(self):
+        self.lanes()
+        run = self.launch()["run"]["id"]
+        head, bundle = self.lane_commit(self.base, "part of one")
+        self.finish(run, self.base, head, bundle, conclusion="failure",
+                    limit={"text": "You've hit your usage limit. Try again in 3 hours.", "retry_after": None})
+        snapshot = self.remote.agent(self.record)
+        self.assertEqual(snapshot["status"], "ERROR")
+        self.assertEqual((snapshot["limit"]["worker"], snapshot["limit"]["reset_given"]), ("cursor", True))
+        self.assertTrue(self.remote.limited("cursor"))
+        branch = self.remote.load()[LANE_AGENT]["branch"]
+        self.assertEqual(self.git(self.bare, "rev-parse", branch), head)  # The partial work is kept.
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        agent = self.remote.load()[LANE_AGENT]
+        self.assertEqual((agent["worker"], agent["model"], agent["branch"]), ("zen", ",".join(ZEN_MODELS), branch))
+        self.assertEqual([(r["from"], r["to"]) for r in agent["rollovers"]], [("cursor", "zen")])
+        inputs = self.dispatched_inputs()[-1]
+        self.assertEqual((inputs["worker"], inputs["model"], inputs["base"]), ("zen", ",".join(ZEN_MODELS), head))
+        self.assertEqual(agent["runs"][-1]["worker"], "zen")
+        # Observed again, the limited run does not mark the worker a second time.
+        limits = (self.state / "worker-limits.json").read_text()
+        self.remote.run(self.record, run)
+        self.assertEqual((self.state / "worker-limits.json").read_text(), limits)
+
+    def test_without_a_rollover_plan_no_worker_is_held_back(self):
+        remote = self.lanes(rollover=[])
+        run = self.launch()["run"]["id"]
+        self.finish(run, self.base, self.base, None, conclusion="failure",
+                    limit={"text": "You've hit your usage limit.", "retry_after": None})
+        self.assertNotIn("limit", self.remote.agent(self.record))
+        remote.mark_limited("cursor", "usage limit reached")
+        self.assertIsNone(remote.limited("cursor"))
+        self.assertEqual(remote.pick({}), "cursor")
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        self.assertEqual(self.dispatched_inputs()[-1]["worker"], "cursor")
+
+    def test_a_failed_branch_read_puts_the_lane_back_before_anything_is_sent(self):
+        remote = self.lanes()
+        self.launch()
+        remote.mark_limited("cursor", "usage limit reached")
+        real = remote.branch_head
+        remote.branch_head = lambda branch: (_ for _ in ()).throw(RuntimeError("gh: connection reset"))
+        with self.assertRaises(build_controller.DispatchRefused) as refused:  # Known unsent: retried, not held.
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        self.assertFalse(refused.exception.halt)
+        agent = remote.load()[LANE_AGENT]
+        self.assertEqual((agent["worker"], agent.get("rollovers"), len(agent["runs"])), ("cursor", None, 1))
+        remote.branch_head = real
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        self.assertEqual(remote.load()[LANE_AGENT]["worker"], "zen")
+
+    def test_a_later_reset_is_kept_when_another_lane_reports_no_time(self):
+        remote = self.lanes()
+        long = remote.mark_limited("cursor", "You've hit your usage limit. Try again in 3 days.")
+        short = remote.mark_limited("cursor", "usage limit reached")
+        self.assertEqual(short["until"], long["until"])
+        self.assertTrue(remote.limited("cursor")["reset_given"])
+
+    def test_a_limited_next_worker_is_skipped_and_the_order_wraps_past_the_end(self):
+        remote = self.lanes()
+        remote.mark_limited("zen", "HTTP 429")
+        self.assertEqual(remote.next_worker("cursor"), "nvidia")
+        self.assertEqual(remote.next_worker("claude"), "cursor")  # Wraps; tag lanes are never a target.
+        remote.mark_limited("nvidia", "HTTP 429")
+        remote.mark_limited("claude", "usage limit")
+        self.assertIsNone(remote.next_worker("cursor"))
+
+    def test_failure_that_is_not_a_limit_moves_nothing(self):
+        self.lanes()
+        run = self.launch()["run"]["id"]
+        self.finish(run, self.base, self.base, None, conclusion="failure",
+                    limit={"text": "Tests failed in internal/one", "retry_after": None})
+        snapshot = self.remote.agent(self.record)
+        self.assertNotIn("limit", snapshot)
+        self.assertFalse((self.state / "worker-limits.json").exists())
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        self.assertEqual(self.dispatched_inputs()[-1]["worker"], "cursor")
+
+    def test_worker_status_shows_every_worker_and_its_limit(self):
+        remote = self.lanes(shares={"cursor": 1, "claude": 1})
+        remote.mark_limited("cursor", "usage limit reached. Retry-After: 3600")
+        status = remote.worker_status()
+        self.assertEqual(list(status), ["cursor", "claude", "zen", "nvidia"])
+        self.assertFalse(status["cursor"]["available"])
+        self.assertTrue(status["cursor"]["reset_given"])
+        self.assertEqual((status["zen"]["share"], status["zen"]["rollover_position"]), (0, 2))
+        self.assertEqual(status["nvidia"]["model"], ",".join(NVIDIA_MODELS))
+        self.assertTrue(status["claude"]["available"])
+
+    def test_plan_settings_select_rollover_models_and_retry(self):
+        select = build_controller.select_remote
+        plan = {"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 3, "claude": 1},
+                "worker_rollover": ROLLOVER, "cursor_model": "auto", "zen_models": ZEN_MODELS,
+                "nvidia_models": NVIDIA_MODELS, "worker_limit_retry_minutes": 45}
+        remote = select(plan, self.state)
+        self.assertEqual((remote.rollover, remote.models["zen"], remote.limit_retry),
+                         (ROLLOVER, ZEN_MODELS, dt.timedelta(minutes=45)))
+        for bad in ({"worker_limit_retry_minutes": 0}, {"worker_limit_retry_minutes": "60"}, {"nvidia_models": []},
+                    {"worker_backend": "cursor-cloud", "worker_shares": None}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                select(dict(plan, **bad), self.state)
+
+    def test_workers_flag_prints_status_without_a_tick(self):
+        plan = Path(self.temp.name) / "plan.json"
+        plan.write_text(json.dumps({"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 1},
+                                    "worker_rollover": ["cursor-tag", "nvidia"], "nvidia_models": NVIDIA_MODELS}))
+        script = Path(__file__).resolve().with_name("build_controller.py")
+        result = subprocess.run([sys.executable, "-I", str(script), "--plan", str(plan), "--state", str(self.state),
+                                 "--workers"], capture_output=True, text=True, env=dict(os.environ, TOGAVSU_ALERT_EMAIL=""))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(json.loads(result.stdout)), ["cursor-tag", "nvidia"])
+        self.assertFalse((self.state / "controller.json").exists())
+
+
+class RolloverTagLaneTests(unittest.TestCase):
+    setUp = TagLaneTests.setUp
+    launch = TagLaneTests.launch
+
+    def tag_lanes(self):
+        self.remote = FakeTagRemote(self.state, shares={"cursor-tag": 1}, rollover=ROLLOVER, model="auto",
+                                    models={"zen": ZEN_MODELS, "nvidia": NVIDIA_MODELS})
+        self.remote.dispatched = []
+        real = self.remote.gh
+
+        def gh(path, method="GET", payload=None, binary=False):
+            if path.endswith("/dispatches"):
+                self.remote.calls.append((method, path, payload))
+                self.remote.dispatched.append(payload["inputs"])
+                return {}
+            return real(path, method, payload, binary)
+        self.remote.gh = gh
+        return self.remote
+
+    def test_cursor_limit_reply_deletes_the_tag_and_the_lane_waits_for_cursor(self):
+        remote = self.tag_lanes()
+        self.launch()
+        tag = remote.comments[0]["id"]
+        remote.bot("You've hit your usage limit for Background Agents. Your limit resets in 4 hours.")
+        snapshot = remote.agent(self.record)
+        self.assertEqual((snapshot["status"], snapshot["limit"]["worker"]), ("ERROR", "cursor-tag"))
+        self.assertTrue(snapshot["limit"]["reset_given"])
+        self.assertNotIn(tag, [c["id"] for c in remote.comments])  # A late start after the reset can't happen.
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertEqual(run["refused"]["reason"], "Cursor answered with its usage limit")
+        # Cursor's app can still push to the branch, so the lane never moves: it waits for Cursor's reset.
+        with self.assertRaises(build_controller.WorkersLimited) as limited:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(limited.exception.stays)
+        self.assertEqual(limited.exception.until, remote.limits()["cursor-tag"]["until"])
+        agent = remote.load()[LANE_AGENT]
+        self.assertEqual((agent["worker"], agent.get("rollovers")), ("cursor-tag", None))
+        self.assertEqual(remote.dispatched, [])
+        self.assertEqual(remote.pick({}), "cursor")  # New assignments go to the next free worker.
+
+    def limit_reply(self, remote):
+        self.launch()
+        remote.bot("You've hit your usage limit for Background Agents. Your limit resets in 4 hours.")
+        return remote.agent(self.record)
+
+    def test_a_tag_lane_with_a_tag_still_in_play_keeps_its_report(self):
+        remote = self.tag_lanes()
+        self.launch()
+        remote.mark_limited("cursor-tag", "usage limit reached")
+        with self.assertRaises(build_controller.DispatchRefused) as refused:  # The unanswered tag, not a limit.
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.halt)
+
+    def test_a_tag_from_an_older_controller_keeps_its_instruction_for_the_takeover(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        run.pop("prompt_z")
+        remote.store(registry)
+        text = next(c["body"] for c in remote.comments if c["id"] == run["comment_id"])
+        remote.bot("You've hit your usage limit for Background Agents. Your limit resets in 4 hours.")
+        remote.agent(self.record)
+        self.assertNotIn(run["comment_id"], [c["id"] for c in remote.comments])
+        kept = remote.run_prompt(LANE_AGENT, run["id"])
+        self.assertIn("Implement Togavsu assignment one.", text)
+        self.assertTrue(kept.startswith("Implement Togavsu assignment one."), kept[:80])
+        # Only the instruction: a new tag carries its own request ID, rule and marker.
+        self.assertNotIn("Request ID", kept)
+        self.assertNotIn("<!-- togavsu-lane", kept)
+        self.assertNotIn("@cursor", kept)
+
+    def test_no_re_request_goes_to_cursor_while_it_is_limited(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        agent, entry = registry[LANE_AGENT], registry[LANE_AGENT]["runs"][-1]
+        remote.mark_limited("cursor-tag", "usage limit reached")
+        posted = len(remote.comments)
+        remote.tag_rerequest(registry, agent, entry, "Your summary lacks the ID.")
+        self.assertEqual(len(remote.comments), posted)
+        self.assertNotIn("rerequested", entry)
+
+    def test_no_answer_in_fifteen_minutes_means_cursor_is_out(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        tag = run["comment_id"]
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        snapshot = remote.agent(self.record)
+        self.assertEqual((snapshot["status"], snapshot["limit"]["worker"]), ("ERROR", "cursor-tag"))
+        self.assertTrue(remote.limited("cursor-tag"))
+        self.assertNotIn(tag, [c["id"] for c in remote.comments])  # A late start can't pick it up.
+        self.assertEqual(remote.load()[LANE_AGENT]["runs"][-1]["refused"]["reason"],
+                         "Cursor did not answer within 15 minutes")
+
+    def test_any_cursor_reply_keeps_the_operator_hold_after_fifteen_minutes(self):
+        for body in ("Please link your Cursor account to GitHub to use background agents.", None):
+            with self.subTest(body=body):
+                self.state = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, self.state)
+                remote = self.tag_lanes()
+                self.launch()
+                if body:
+                    remote.bot(body)
+                else:
+                    remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+                registry = remote.load()
+                registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+                    dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+                remote.store(registry)
+                try:
+                    remote.agent(self.record)
+                except Exception:
+                    pass  # The operator stop for an unanswered tag.
+                run = remote.load()[LANE_AGENT]["runs"][-1]
+                self.assertNotIn("refused", run)
+                self.assertFalse(remote.limited("cursor-tag"))
+
+    def test_silence_is_timed_from_the_tag_and_rechecked_after_the_delete(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        tag = next(c for c in remote.comments if c["id"] == run["comment_id"])
+        tag["created_at"] = dt.datetime.now(dt.timezone.utc).isoformat()  # A slow POST: the tag is two seconds old.
+        snapshot = remote.agent(self.record)
+        self.assertNotIn("limit", snapshot)
+        self.assertNotIn("lost", remote.load()[LANE_AGENT]["runs"][-1])
+        tag["created_at"] = "2026-12-14T00:14:08Z"
+        real = remote.tag_comments
+        calls = []
+
+        def answered_late(number):
+            # Cursor answers between the controller's read and its delete: seen only on the read after the delete.
+            if tag not in remote.comments and not calls:
+                calls.append(remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x"))
+                calls[0]["id"] = 9999  # Comment IDs only grow.
+            return real(number)
+        remote.tag_comments = answered_late
+        with self.assertRaises(Exception):
+            remote.agent(self.record)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
+        self.assertIn(9999, run["acks"])
+
+    def test_an_answer_after_a_silence_refusal_restores_the_operator_hold(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        self.assertEqual(remote.agent(self.record)["status"], "ERROR")
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
+        self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 1)  # No new tag while it may run.
+        self.assertIn(9999, run["acks"])  # The late "Taking a look" is kept for the operator and a later finish.
+
+    def silent_refusal(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        self.assertEqual(remote.agent(self.record)["status"], "ERROR")
+        return remote
+
+    def test_a_late_answer_found_right_before_the_next_tag_holds_the_lane(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")  # Cursor's limit has passed: the lane may be tagged again.
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999  # Cursor answered after the last tick and before the retry.
+        posted = len(remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.halt)
+        self.assertTrue(refused.exception.live)  # The answered run keeps its worker slot.
+        self.assertEqual(len(remote.comments), posted)  # No second tag while Cursor may be working.
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
+        self.assertIn(9999, run["acks"])
+
+    def test_an_answer_landing_between_the_recheck_and_the_retry_tag_holds_both(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        real = remote.gh
+
+        def answered_first(path, method="GET", payload=None, binary=False):
+            if path == "issues/41/comments" and method == "POST":
+                remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")["id"] = 1001  # Just before the tag.
+                tag = real(path, method, payload, binary)
+                tag["id"] = 1002  # Comment IDs only grow.
+                return tag
+            return real(path, method, payload, binary)
+        remote.gh = answered_first
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        remote.gh = real
+        retry = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "y")
+        retry["id"] = 1003  # Cursor took up the retry too.
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertEqual(old["acks"], [1001])
+        self.assertIn(1003, new["acks"])  # Kept before the stop, which later ticks only repeat.
+        self.assertTrue(old.get("stopped"))  # Saved in the same write as the restored hold.
+        self.assertTrue(new.get("stopped"))
+        with self.assertRaises(build_controller.ObservationError) as again:  # Later ticks: two Cursor runs may be live.
+            remote.agent(self.record)
+        self.assertEqual(again.exception.slots, 2)
+        self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 2)
+
+    def test_a_push_that_fails_the_retrys_branch_check_holds_the_withdrawn_run(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        real = remote.tag_branch_check
+
+        def pushed_first(agent):
+            remote.push("Work on the withdrawn request")  # Cursor pushed after the recheck, before the branch check.
+            return real(agent)
+        remote.tag_branch_check = pushed_first
+        posted = len(remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.live)  # The withdrawn run keeps its worker slot.
+        self.assertEqual(len(remote.comments), posted)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
+
+    def test_a_late_reply_holds_the_lane_even_when_the_branch_cannot_be_read(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999
+        real = remote.tag_branch_check
+
+        def unreadable(branch):
+            raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+        remote.tag_branch_check = lambda agent: real(agent)
+        remote.branch_head = unreadable
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.live)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertIn(9999, run["acks"])
+
+    def retry_with_answer_between(self, remote):
+        real = remote.gh
+
+        def answered_first(path, method="GET", payload=None, binary=False):
+            if path == "issues/41/comments" and method == "POST":
+                remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")["id"] = 1001  # Just before the tag.
+                tag = real(path, method, payload, binary)
+                tag["id"] = 1002
+                return tag
+            return real(path, method, payload, binary)
+        remote.gh = answered_first
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        remote.gh = real
+
+    def test_an_answer_between_the_tags_holds_both_even_when_the_branch_cannot_be_read(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        self.retry_with_answer_between(remote)
+
+        def unreadable(branch):
+            raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+        remote.branch_head = unreadable
+        with self.assertRaises(build_controller.ObservationError) as stopped:
+            remote.agent(self.record)
+        self.assertEqual(stopped.exception.slots, 2)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertTrue(old.get("stopped") and new.get("stopped"))
+
+    def test_a_reply_carrying_the_withdrawn_requests_id_after_the_retry_holds_both(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        old_id = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        late = remote.bot("Taking a look! Request ID: " + old_id + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 5000  # After the retry tag.
+        with self.assertRaises(build_controller.ObservationError) as stopped:
+            remote.agent(self.record)
+        self.assertEqual(stopped.exception.slots, 2)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertIn(5000, old["acks"])
+        self.assertNotIn(5000, new.get("acks", []))
+
+    def test_a_push_that_fails_the_branch_check_holds_without_another_read(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        real_check, real_comments = remote.tag_branch_check, remote.tag_comments
+        reads = []
+
+        def pushed_first(agent):
+            remote.push("Work on the withdrawn request")
+            return real_check(agent)
+
+        def once(number):
+            reads.append(number)
+            if len(reads) > 1:
+                raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+            return real_comments(number)
+        remote.tag_branch_check, remote.tag_comments = pushed_first, once
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.live)
+        self.assertNotIn("refused", remote.load()[LANE_AGENT]["runs"][-1])
+
+    def retry(self, remote):
+        remote.limits_path.write_text("{}")
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        return remote.load()[LANE_AGENT]["runs"][-1]
+
+    def test_two_acknowledgements_after_the_retry_tag_hold_both_runs(self):
+        remote = self.silent_refusal()
+        new = self.retry(remote)
+        for n in (1, 2):  # Cursor answers each tag once: one of these is the withdrawn tag's.
+            remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + str(n))["id"] = new["comment_id"] + n
+        with self.assertRaises(build_controller.ObservationError) as stopped:
+            remote.agent(self.record)
+        self.assertEqual(stopped.exception.slots, 2)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertTrue(new.get("stopped"))
+
+    def test_one_acknowledgement_after_the_retry_tag_is_the_retrys(self):
+        remote = self.silent_refusal()
+        new = self.retry(remote)
+        remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")["id"] = new["comment_id"] + 1
+        self.assertEqual(remote.agent(self.record)["status"], "RUNNING")
+        self.assertEqual(remote.load()[LANE_AGENT]["runs"][-2]["refused"]["reason"], build_controller.TAG_SILENT)
+
+    def test_a_reply_to_an_older_withdrawn_tag_holds_it(self):
+        remote = self.silent_refusal()
+        first = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        self.retry(remote)
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        self.assertEqual(remote.agent(self.record)["status"], "ERROR")  # The second tag was silent too.
+        self.retry(remote)
+        late = remote.bot("Taking a look! Request ID: " + first + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9000
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        runs = remote.load()[LANE_AGENT]["runs"]
+        held = next(r for r in runs if r["id"] == first)
+        self.assertNotIn("refused", held)
+        self.assertEqual(held["held_with"], runs[-1]["id"])
+
+    def test_a_reply_carrying_the_withdrawn_id_holds_it_when_the_retry_tag_was_not_found(self):
+        remote = self.silent_refusal()
+        old_id = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        new = self.retry(remote)
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1].pop("comment_id")  # The retry's POST answer was lost.
+        remote.store(registry)
+        tag = next(c for c in remote.comments if c["id"] == new["comment_id"])
+        tag["body"] = tag["body"].split("<!--")[0]  # And its marker can't be found.
+        late = remote.bot("Taking a look! Request ID: " + old_id + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9000
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        self.assertNotIn("refused", remote.load()[LANE_AGENT]["runs"][-2])
+
+    def test_an_acknowledgement_of_the_retrys_re_request_is_not_the_withdrawn_tags(self):
+        remote = self.silent_refusal()
+        new = self.retry(remote)
+        remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "1")["id"] = new["comment_id"] + 1
+        registry = remote.load()
+        ask = {"id": new["comment_id"] + 2, "user": {"login": "pattalkslaw-del"}, "body": "@cursor Request ID: " + new["id"],
+               "created_at": "2026-12-14T00:20:00Z", "updated_at": "2026-12-14T00:20:00Z"}
+        remote.comments.append(ask)
+        registry[LANE_AGENT]["runs"][-1]["rerequested"] = {"time": build_controller.now(), "why": "x", "comment_id": ask["id"]}
+        remote.store(registry)
+        remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "2")["id"] = new["comment_id"] + 3
+        try:
+            remote.agent(self.record)
+        except build_controller.ObservationError:
+            pass
+        old = remote.load()[LANE_AGENT]["runs"][-2]
+        self.assertEqual(old["refused"]["reason"], build_controller.TAG_SILENT)
+        self.assertNotIn("held_with", old)
+
+    def test_a_reply_to_a_withdrawn_tag_after_a_published_retry_holds_the_next_tag(self):
+        remote = self.silent_refusal()
+        first = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        self.retry(remote)
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["published"] = {"head": remote.refs["cursor/togavsu-one-12345678"],
+                                                         "time": build_controller.now()}
+        remote.store(registry)
+        late = remote.bot("Taking a look! Request ID: " + first + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9000
+        posted = len(remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "next correction"}})
+        self.assertTrue(refused.exception.live)
+        self.assertEqual(len(remote.comments), posted)
+        held = next(r for r in remote.load()[LANE_AGENT]["runs"] if r["id"] == first)
+        self.assertNotIn("refused", held)
+        self.assertIn(9000, held["acks"])
+
+    def test_the_retry_tag_goes_out_when_cursor_stayed_silent(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        posted = len(remote.comments)
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertEqual(len(remote.comments), posted + 1)
+
+    def test_a_lost_delete_response_still_finishes_the_withdrawal(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        tag = run["comment_id"]
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        real = remote.gh
+
+        def lost(path, method="GET", payload=None, binary=False):
+            answer = real(path, method, payload, binary)
+            if method == "DELETE":
+                raise RuntimeError("gh: Bad Gateway (HTTP 502)")  # GitHub deleted the tag; the answer was lost.
+            return answer
+        remote.gh = lost
+        with self.assertRaises(Exception):
+            remote.agent(self.record)
+        remote.gh = real
+        self.assertNotIn(tag, [c["id"] for c in remote.comments])
+        self.assertIn("withdrawing", remote.load()[LANE_AGENT]["runs"][-1])
+        snapshot = remote.agent(self.record)  # The tag is gone now; the saved withdrawal finishes it.
+        self.assertEqual((snapshot["status"], snapshot["limit"]["worker"]), ("ERROR", "cursor-tag"))
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertEqual(run["refused"]["reason"], build_controller.TAG_SILENT)
+        self.assertNotIn("withdrawing", run)
+        self.assertNotIn("lost", run)
+
+    def test_a_lost_delete_response_then_an_answer_keeps_the_operator_hold(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        real = remote.gh
+
+        def lost(path, method="GET", payload=None, binary=False):
+            answer = real(path, method, payload, binary)
+            if method == "DELETE":
+                raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+            return answer
+        remote.gh = lost
+        with self.assertRaises(Exception):
+            remote.agent(self.record)
+        remote.gh = real
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999
+        try:
+            status = remote.agent(self.record)["status"]
+        except build_controller.ObservationError:
+            status = "STOPPED"  # The operator stop for a tag Cursor answered late.
+        self.assertIn(status, ("RUNNING", "STOPPED"))  # Either way the run keeps its slot.
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertIn(9999, run["acks"])  # Kept although it came after the usual window.
+        self.assertFalse(remote.limited("cursor-tag"))
+        self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 1)  # No new tag while it may run.
+
+    def test_silence_keeps_an_older_tags_instruction_before_deleting_it(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        run.pop("prompt_z")
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        remote.agent(self.record)
+        kept = remote.run_prompt(LANE_AGENT, run["id"])
+        self.assertTrue(kept and kept.startswith("Implement Togavsu assignment one."), kept)
+
+    def test_a_review_or_edited_cursor_comment_is_never_a_limit_refusal(self):
+        for body, edited in (("Bugbot: this handler ignores the provider's rate limit exceeded response", True),
+                             ("Bugbot: HTTP 429 responses are mishandled", False),
+                             ("The upload handler returns 429 Too Many Requests without a Retry-After.", False),
+                             ("Rate limit exceeded is not handled here. " + build_controller.TAG_AGENT_LINK + "x", False),
+                             ("You should add a rate limit to this endpoint.", False),
+                             ("You have a usage limit check that never resets; upgrade your plan handling.", False)):
+            with self.subTest(body=body):
+                self.state = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, self.state)
+                remote = self.tag_lanes()
+                self.launch()
+                remote.bot(body, edited=edited)
+                self.assertNotIn("limit", remote.agent(self.record))
+                self.assertFalse(remote.limited("cursor-tag"))
+                self.assertEqual(len([c for c in remote.comments if c["user"]["login"] == "pattalkslaw-del"]), 1)
+
+    def test_ordinary_cursor_reply_is_not_a_limit(self):
+        remote = self.tag_lanes()
+        self.launch()
+        remote.bot("Please link your Cursor account to GitHub to use background agents.")
+        snapshot = remote.agent(self.record)
+        self.assertNotIn("limit", snapshot)
+        self.assertFalse(remote.limited("cursor-tag"))
+
+
+class RolloverControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.remote = FakeRemote()
+        self.mailer = FakeMailer()
+        self.plan = {"tasks": [SPEC], "max_repairs": 1, "max_implementation_agents": 4, "alert_email": "lead@example.com"}
+        self.controller = Controller(self.remote, self.plan, self.temp.name, mailer=self.mailer)
+        self.controller.occupied = 0
+        self.record = {"agent_id": "bc-one", "expected_branch": "cursor/one", "submitted": True, "pr": 7,
+                       "repair_count": 0, "repair_problems": {}}
+        self.controller.tasks["one"] = self.record
+        # The lane registry the controller reads, as ActionsRemote keeps it; dispatch moves the lane, as reroute does.
+        packed = base64.b64encode(zlib.compress(b"Fix the Codex finding in internal/one/store.go")).decode()
+        self.lane = {"bc-one": {"pr": 7, "runs": [{"id": "run-old", "prompt_z": packed}]}}
+        self.remote.load = lambda: self.lane
+        self.remote.store = lambda registry: None
+        self.remote.run_prompt = lambda agent, run: build_controller.ActionsRemote.run_prompt(self.remote, agent, run)
+        real = self.remote.cursor
+
+        def cursor(method, path, body=None):
+            self.lane["bc-one"].setdefault("rollovers", []).append({"from": "cursor-tag", "to": "nvidia", "time": "t",
+                "limit": {"until": "2026-12-19T07:00:00+00:00", "reset_given": True, "detail": "You've hit your usage limit"}})
+            return real(method, path, body)
+        self.remote.cursor = cursor
+
+    def limited_snapshot(self, run="run-old"):
+        return {"status": "ERROR", "run_id": run, "git": {"branches": []},
+                "limit": {"worker": "cursor-tag", "until": "2026-12-19T07:00:00+00:00", "reset_given": True,
+                          "detail": "You've hit your usage limit"}}
+
+    def comments(self):
+        return [c for c in self.remote.calls if c[:2] == ("POST", "issues/7/comments")]
+
+    def test_limit_rolls_over_with_the_stopped_instruction_and_no_repair_budget(self):
+        self.record["repair_problems"] = {problem_fingerprints("interrupted")[0]: {
+            "fingerprint": problem_fingerprints("interrupted")[0], "attempts": 1}}
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        posts = [c for c in self.remote.calls if c[0] == "POST" and c[1].endswith("/runs")]
+        self.assertEqual(len(posts), 1)
+        text = posts[0][2]["prompt"]["text"]
+        self.assertIn("reached its usage limit", text)
+        self.assertIn("Fix the Codex finding in internal/one/store.go", text)  # The correction is not lost.
+        self.assertEqual((self.record.get("repair_count"), self.record.get("correction_volume", 0)), (0, 0))
+        self.assertNotIn(problem_fingerprints("interrupted")[0], self.record["repair_problems"])
+        self.assertNotIn("stalled", self.record)
+        self.assertEqual(len(self.comments()), 1)
+        body = self.comments()[0][2]["body"]
+        self.assertIn("Cursor (GitHub app) reached its usage limit", body)
+        self.assertIn("continues on NVIDIA", body)
+        self.assertIn("at its reset time", body)
+        self.controller.send_rollover_notices()
+        self.controller.send_rollover_notices()
+        self.assertEqual(len(self.mailer.sent), 1)
+        to, subject, mail = self.mailer.sent[0]
+        self.assertEqual(to, "lead@example.com")
+        self.assertIn("hit its usage limit", subject)
+        self.assertIn("now on NVIDIA", mail)
+        self.assertIn("https://github.com/CharitonMedia/togavsu/pull/7", mail)
+
+    def test_rollover_forwards_only_the_instruction_and_keeps_its_end(self):
+        correction = ("Continue on the same branch.\n\n## Current assignment\n\n{}\n\n## Correction\n\n"
+                      + "x" * 50_000 + "FINDING: fix store.go")
+        self.lane["bc-one"]["runs"][0]["prompt_z"] = base64.b64encode(zlib.compress(
+            (correction + "\n\n" + build_controller.CI_OWNERSHIP).encode())).decode()
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        text = [c for c in self.remote.calls if c[0] == "POST" and c[1].endswith("/runs")][0][2]["prompt"]["text"]
+        forwarded = text.split(build_controller.ROLLOVER_MARK, 1)[1]
+        self.assertIn("FINDING: fix store.go", forwarded)
+        self.assertNotIn("## Current assignment", forwarded)
+        self.assertLess(len(forwarded), 41_000)
+        # A second rollover forwards the same instruction, not the first rollover's whole prompt.
+        self.lane["bc-one"]["runs"].append({"id": "run-new", "prompt_z": base64.b64encode(zlib.compress(text.encode())).decode()})
+        self.record.pop("intent", None)
+        self.record["last_dispatched_run_observed"] = True
+        self.controller.roll_over("one", self.record, self.limited_snapshot("run-new"))
+        again = [c for c in self.remote.calls if c[0] == "POST" and c[1].endswith("/runs")][-1][2]["prompt"]["text"]
+        self.assertEqual(again.count(build_controller.ROLLOVER_MARK), 1)
+        self.assertEqual(again.count("## Current assignment"), 1)
+
+    def test_a_lane_without_a_pr_gets_its_switch_comment_once_the_pr_exists(self):
+        self.lane["bc-one"]["pr"] = None
+        self.record.pop("pr")
+        self.lane["bc-one"]["rollovers"] = [{"from": "cursor", "to": "nvidia", "time": "t",
+            "limit": {"until": "2026-12-19T07:00:00+00:00", "reset_given": False}}]
+        self.controller.notice_reroutes("one", self.record)
+        self.assertEqual(self.comments(), [])
+        self.assertEqual(len(self.controller.state["rollover_notices"]), 1)  # The email does not wait.
+        self.lane["bc-one"]["pr"] = 7
+        self.controller.notice_reroutes("one", self.record)
+        self.controller.notice_reroutes("one", self.record)
+        self.assertEqual(len(self.comments()), 1)
+        self.assertIn("since it gave no reset time", self.comments()[0][2]["body"])
+        self.assertEqual(len(self.controller.state["rollover_notices"]), 1)
+
+    def test_a_switch_made_by_an_ordinary_correction_is_announced_too(self):
+        # Another lane already marked the worker limited; this lane moves inside an ordinary correction.
+        self.controller.followup("one", self.record, {"status": "FINISHED", "run_id": "run-old"}, "review:x", "Fix it.")
+        self.assertEqual(len(self.comments()), 1)
+        self.assertTrue(self.lane["bc-one"]["rollovers"][0]["noticed"])
+        self.controller.notice_reroutes("one", self.record)
+        self.assertEqual(len(self.comments()), 1)  # Announced once.
+        self.controller.send_rollover_notices()
+        self.assertEqual(len(self.mailer.sent), 1)
+
+    def test_failed_rollover_email_is_retried_later(self):
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        self.mailer.fail = True
+        self.controller.send_rollover_notices()
+        self.assertIn("rollover_mail_failure", self.controller.state)
+        self.mailer.fail = False
+        self.controller.send_rollover_notices()
+        self.assertEqual(self.mailer.sent, [])  # Not before the retry wait.
+        self.controller.state["rollover_mail_failure"]["time"] = "2026-01-01T00:00:00+00:00"
+        self.controller.send_rollover_notices()
+        self.assertEqual(len(self.mailer.sent), 1)
+
+    def test_every_worker_limited_waits_without_a_halt_or_a_held_intent(self):
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00")
+        self.remote.cursor = limited
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        self.assertIn("Every build worker is at its usage limit", self.record["waiting"])
+        self.assertNotIn("intent", self.record)
+        self.assertNotIn("halted", self.record)
+        self.assertEqual(self.controller.occupied, 0)
+        notices = self.controller.state["rollover_notices"]
+        self.assertEqual((len(notices), notices[0]["to"]), (1, None))
+        self.assertIn("Every other build worker is at its limit", self.comments()[0][2]["body"])
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        self.assertEqual(len(self.controller.state["rollover_notices"]), 1)  # Once per stopped run.
+        self.controller.send_rollover_notices()
+        self.assertIn("waiting for the next free worker", self.mailer.sent[0][2])
+
+    def test_a_cursor_tag_lane_at_its_limit_stays_with_cursor_and_says_so(self):
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00", stays=True)
+        self.remote.cursor = limited
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        self.assertTrue(self.record["waiting"].startswith("Cursor's GitHub app is at its usage limit"))
+        self.assertNotIn("intent", self.record)
+        self.assertNotIn("halted", self.record)
+        notice = self.controller.state["rollover_notices"][0]
+        self.assertEqual((notice["to"], notice["stays"]), (None, True))
+        self.assertIn("the work stays with it here", self.comments()[0][2]["body"])
+        self.controller.send_rollover_notices()
+        self.assertIn("staying with Cursor on its branch", self.mailer.sent[0][2])
+
+    def test_a_waiting_notice_finds_the_pull_request_from_the_snapshot(self):
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00", stays=True)
+        self.remote.cursor = limited
+        self.record.pop("pr")
+        snapshot = self.limited_snapshot()
+        snapshot["git"]["branches"] = [{"branch": "cursor/one", "prUrl": "https://github.com/CharitonMedia/togavsu/pull/7"}]
+        self.controller.process(SPEC, self.record, snapshot, BASE)
+        self.assertEqual(self.controller.state["rollover_notices"][0]["pr"], 7)
+        self.assertEqual(len(self.comments()), 1)
+
+    def test_a_failed_waiting_comment_is_tried_again(self):
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00", stays=True)
+        self.remote.cursor = limited
+        real = self.remote.gh
+        self.remote.gh = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("gh: Server Error (HTTP 502)"))
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        self.assertIs(self.controller.state["rollover_notices"][0]["commented"], False)
+        self.remote.gh = real
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        self.assertIs(self.controller.state["rollover_notices"][0]["commented"], True)
+        self.assertEqual(len(self.comments()), 1)
+
+    def test_a_lane_that_meets_a_limit_another_lane_found_is_told_once(self):
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00", stays=True)
+        self.remote.cursor = limited
+        self.remote.limits = lambda: {"cursor-tag": {"since": "2026-12-19T03:00:00+00:00", "reset_given": True,
+                                                     "until": "2026-12-19T07:00:00+00:00", "detail": "limit"}}
+        snapshot = {"status": "FINISHED", "run_id": "run-old", "git": {"branches": []}}
+        for _ in range(2):
+            self.controller.followup("one", self.record, snapshot, "sync:abc", "Merge main", repair=False)
+        notices = self.controller.state["rollover_notices"]
+        self.assertEqual(len(notices), 1)
+        self.assertTrue(notices[0]["stays"])
+
+    def test_a_launch_that_finds_every_worker_limited_is_known_unsent(self):
+        del self.controller.tasks["one"]
+
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00")
+        self.remote.cursor = limited
+        self.controller.launch(SPEC, BASE)
+        record = self.controller.tasks["one"]
+        self.assertTrue(record["launch_unsent"])  # So no tick asks Cursor about an agent ID nothing was sent for.
+        self.assertNotIn("submitted", record)
+        self.assertEqual(self.controller.occupied, 0)
+        self.remote.cursor = lambda method, path, body=None: {"id": record["agent_id"], "status": "CREATING"}
+        self.controller.launch(SPEC, BASE)
+        self.assertNotIn("launch_unsent", record)
+        self.assertTrue(record["submitted"])
+
+    def test_unsent_notices_outlive_the_history_cap(self):
+        notices = self.controller.state.setdefault("rollover_notices", [])
+        notices.append({"task": "one", "from": "cursor-tag", "to": "zen", "until": "u", "sent": False})
+        notices.extend({"task": "x", "from": "cursor-tag", "to": "zen", "until": "u", "sent": True} for _ in range(60))
+        self.controller.add_notice("one", self.record, {"from": "cursor-tag", "to": "zen", "until": "u"}, comment=False)
+        kept = self.controller.state["rollover_notices"]
+        self.assertEqual(len([n for n in kept if n["sent"]]), 50)
+        self.assertEqual(len([n for n in kept if not n["sent"]]), 2)  # Both unsent emails still go out.
+
+    def test_finished_run_with_a_limit_note_is_not_rolled_over(self):
+        snapshot = self.limited_snapshot()
+        snapshot["status"] = "FINISHED"
+        with patch.object(self.controller, "roll_over") as roll:
+            try:
+                self.controller.process(SPEC, self.record, snapshot, BASE)
+            except Exception:
+                pass
+        roll.assert_not_called()
+
+
+class RolloverWorkflowTests(unittest.TestCase):
+    """The lane workflow's dispatch check and result step for OpenCode workers and usage limits."""
+
+    def text(self):
+        return (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+
+    def validate(self, worker, model, branch="claude/togavsu-one-12345678"):
+        text = self.text()
+        step = text[text.index("- name: Validate dispatch"):]
+        body = step[step.index("<<'PY'\n") + len("<<'PY'\n"):]
+        script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
+        env = dict(os.environ, LANE_AGENT=LANE_AGENT, LANE_RUN="run-12345678-1234-4234-8234-123456789abc",
+                   LANE_TASK="one", LANE_BRANCH=branch, LANE_BASE="a" * 40, LANE_WORKER=worker, LANE_MODEL=model,
+                   GITHUB_ACTOR="pattalkslaw-del")
+        return subprocess.run([sys.executable, "-I", "-c", script], env=env, capture_output=True, text=True).returncode
+
+    def test_dispatch_check_takes_model_lists_only_for_opencode_workers(self):
+        self.assertEqual(self.validate("nvidia", ",".join(NVIDIA_MODELS)), 0)
+        self.assertEqual(self.validate("zen", ",".join(ZEN_MODELS)), 0)
+        self.assertEqual(self.validate("cursor", "auto", branch="cursor/togavsu-one-12345678"), 0)
+        self.assertNotEqual(self.validate("cursor", "auto,gpt-5"), 0)
+        self.assertNotEqual(self.validate("nvidia", "a,b;rm -rf /"), 0)
+        self.assertNotEqual(self.validate("nvidia", ",".join(["m"] * 9)), 0)
+        self.assertNotEqual(self.validate("gemini", "x"), 0)
+        self.assertNotEqual(self.validate("zen", "x", branch="other/togavsu-one"), 0)
+        # The controller's patterns mirror the workflow's.
+        self.assertTrue(re.fullmatch(build_controller.LANE_MODELS_PATTERN, ",".join(NVIDIA_MODELS)))
+
+    def test_a_model_passed_over_in_its_check_does_not_mark_the_worker_limited(self):
+        run = self.text()[self.text().index("- name: Run assignment"):self.text().index("- name: Stop Postgres for Codex")]
+        loop = run[run.index('for model in "${models[@]}"'):run.index('echo "Running on $provider/$chosen"')]
+        # Check errors go to their own file and join the worker's error output only when no model answered.
+        self.assertIn('>> "$RUNNER_TEMP/lane-probe-errors.txt"', loop)
+        self.assertNotIn('} >> "$errors"', loop)
+        self.assertLess(loop.index('if [ -z "$chosen" ]'), loop.index('cat "$RUNNER_TEMP/lane-probe-errors.txt" >> "$errors"'))
+        self.assertIn('rm -f "$RUNNER_TEMP/lane-probe-errors.txt"', loop[loop.rindex("fi"):])
+
+    def run_step(self, model, fake):
+        # Runs the Run assignment step for an nvidia lane with a stand-in opencode on PATH.
+        text = self.text()
+        step = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        body = step[step.index("run: |\n") + len("run: |\n"):]
+        script = "\n".join(l[10:] for l in body.splitlines())
+        temp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, temp)
+        (temp / "bin").mkdir()
+        (temp / "bin" / "opencode").write_text("#!/bin/bash\n" + fake)
+        (temp / "bin" / "opencode").chmod(0o755)
+        (temp / "lane-out").mkdir()
+        (temp / "lane-out" / "prompt.md").write_text("Build it.")
+        env = dict(os.environ, RUNNER_TEMP=str(temp), LANE_WORKER="nvidia", LANE_MODEL=model, LANE_PROBE_SECONDS="20",
+                   PATH=str(temp / "bin") + os.pathsep + os.environ["PATH"])
+        result = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, cwd=temp)
+        return result, temp
+
+    def test_opencode_lane_uses_the_first_model_that_answers(self):
+        fake = ('m=""; while [ $# -gt 0 ]; do [ "$1" = -m ] && m="$2"; shift; done; input=$(cat)\n'
+                'case "$m" in nvidia/first) echo "Error: Provider request failed with HTTP 429"; exit 1;;\n'
+                '  nvidia/second) if [ "$input" = "Build it." ]; then echo "panic: build broke" >&2; exit 2; fi; echo ready;;\n'
+                'esac\n')
+        result, temp = self.run_step("first,second", fake)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Running on nvidia/second", result.stdout)
+        errors = (temp / "lane-errors.txt").read_text()
+        self.assertIn("panic: build broke", errors)
+        self.assertNotIn("429", errors)  # The passed-over model's limit is not the worker's.
+        self.assertIn("opencode second exit 2", (temp / "lane-claude.json").read_text())
+        none, temp = self.run_step("first", fake)
+        self.assertEqual(none.returncode, 1)
+        self.assertIn("HTTP 429", (temp / "lane-errors.txt").read_text())
+        self.assertIn("no OpenCode model answered", (temp / "lane-claude.json").read_text())
+
+    def test_each_opencode_worker_gets_only_its_own_key_and_a_pinned_cli(self):
+        text = self.text()
+        run = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        # Zen lanes run free models with no key, so nothing is billed; Go and OpenRouter lanes each get their own.
+        self.assertIn("OPENCODE_API_KEY: ${{ inputs.worker == 'go' && secrets.OPENCODE_API_KEY || '' }}", run)
+        self.assertIn("OPENROUTER_API_KEY: ${{ inputs.worker == 'openrouter' && secrets.OPENROUTER_API_KEY || '' }}", run)
+        self.assertNotIn("inputs.worker == 'zen' && secrets", text)
+        self.assertIn("SECRET_GO: ${{ inputs.worker == 'go' && secrets.OPENCODE_API_KEY || '' }}", text)
+        self.assertIn("SECRET_OPENROUTER: ${{ inputs.worker == 'openrouter' && secrets.OPENROUTER_API_KEY || '' }}", text)
+        self.assertIn("NVIDIA_API_KEY: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}", run)
+        install = text[text.index("- name: Install OpenCode CLI"):text.index("- name: Check Codex sign-in")]
+        self.assertIn("sha256sum --check --strict", install)
+        self.assertIn('"$bin" --version', install)  # GITHUB_PATH reaches only later steps.
+        self.assertNotIn("\n          opencode --version", install)
+        self.assertIn("OPENCODE_SHA256:", install)
+        self.assertIn('"mcp": {}', install)
+        self.assertIn('"share": "disabled"', install)
+        self.assertIn("SECRET_NVIDIA: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}", text)
+
+
+class RolloverPackageTests(unittest.TestCase):
+    TOKEN, CURSOR = LanePackageScanTests.TOKEN, LanePackageScanTests.CURSOR
+    setUp = LanePackageScanTests.setUp
+    git = LanePackageScanTests.git
+    commit = LanePackageScanTests.commit
+    package = LanePackageScanTests.package
+
+    def result(self):
+        return json.loads((self.runner / "lane-pack" / "lane-result.json").read_text())
+
+    def test_failed_worker_with_a_limit_message_reports_it(self):
+        (self.runner / "lane-errors.txt").write_text("starting\nError: Provider request failed with HTTP 429: Too Many "
+                                                      "Requests\nRetry-After: 3959\nother noise\n")
+        result = self.package(CLAUDE_OUTCOME="failure")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        limit = self.result()["limit"]
+        self.assertIn("HTTP 429", limit["text"])
+        self.assertNotIn("other noise", limit["text"])
+        self.assertEqual(limit["retry_after"], 3959)
+
+    def test_reset_time_on_its_own_line_reaches_the_controller(self):
+        (self.runner / "lane-errors.txt").write_text("Usage limit reached\nYour allowance resets at 2026-12-20T09:00:00Z\n"
+                                                      "Your allowance resets next week\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        text = self.result()["limit"]["text"]
+        self.assertIn("2026-12-20T09:00:00Z", text)
+        self.assertEqual(build_controller.limit_reset(text, None, dt.datetime(2026, 12, 19, tzinfo=dt.timezone.utc)),
+                         dt.datetime(2026, 12, 20, 9, tzinfo=dt.timezone.utc))
+        shutil.rmtree(self.runner / "lane-pack")
+        (self.runner / "lane-errors.txt").write_text("Tests failed\nretry after the fix\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])  # A reset-like line alone is not a limit.
+
+    def test_success_or_another_failure_reports_no_limit(self):
+        (self.runner / "lane-errors.txt").write_text("usage limit reached\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="success").returncode, 0)
+        self.assertIsNone(self.result()["limit"])
+        shutil.rmtree(self.runner / "lane-pack")
+        (self.runner / "lane-errors.txt").write_text("panic: nil pointer\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])
+
+    def test_a_recovered_429_before_another_failure_is_not_a_limit(self):
+        (self.runner / "lane-errors.txt").write_text("Error: HTTP 429 Too Many Requests, retrying\nretried\n"
+                                                     "Error: build failed: undefined: Store\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])
+        shutil.rmtree(self.runner / "lane-pack")
+        (self.runner / "lane-errors.txt").write_text("HTTP 429 Too Many Requests\nRetry-After: 900\nretried\n"
+                                                     "panic: build broke\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])
+
+    def test_only_the_final_limits_retry_after_counts(self):
+        (self.runner / "lane-errors.txt").write_text("HTTP 429 Too Many Requests\nRetry-After: 3600\nretried\n"
+                                                     "Error: HTTP 429 Too Many Requests\nRetry-After: 60\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertEqual(self.result()["limit"]["retry_after"], 60)
+        self.assertNotIn("3600", self.result()["limit"]["text"])
+
+    def test_an_opencode_lane_never_reads_its_final_text_for_a_limit(self):
+        # The lane writes that file itself from OpenCode's exit status, so its result is the model's own words.
+        (self.runner / "lane-claude.json").write_text(json.dumps({"result": "Tests hit HTTP 429 from the stub.",
+                                                                   "is_error": True}))
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure", LANE_WORKER="zen").returncode, 0)
+        self.assertIsNone(self.result()["limit"])
+
+    def test_a_long_work_summary_is_not_read_for_a_limit(self):
+        (self.runner / "lane-claude.json").write_text(json.dumps({"result": "Worked on the upload handler. " * 20
+                                                                   + "Rate limit exceeded responses now retry."}))
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])
+        shutil.rmtree(self.runner / "lane-pack")
+        (self.runner / "lane-claude.json").write_text(json.dumps({"result": "Tests failed because the endpoint returned "
+                                                                   "HTTP 429", "is_error": False}))
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])  # A finished worker describing a failure is not a limit.
+        shutil.rmtree(self.runner / "lane-pack")
+        (self.runner / "lane-claude.json").write_text(json.dumps({"result": "Claude AI usage limit reached|1797652800",
+                                                                   "is_error": True}))
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIn("usage limit reached", self.result()["limit"]["text"])
+
+    def test_key_in_a_limit_message_withholds_the_result(self):
+        key = "nvapi-" + "Kq7" * 20
+        (self.runner / "lane-errors.txt").write_text("HTTP 429 for key " + key + "\n")
+        result = self.package(CLAUDE_OUTCOME="failure", SECRET_NVIDIA=key, LANE_WORKER="nvidia")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("credential", result.stderr)
+        shutil.rmtree(self.runner / "lane-pack")
+        # A key-shaped string that is not this run's key loses its line instead.
+        (self.runner / "lane-errors.txt").write_text("HTTP 429 for key nvapi-" + "Zz9" * 20 + "\nRate limit exceeded\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertEqual(self.result()["limit"]["text"], "Rate limit exceeded")
 
 
 if __name__ == "__main__":

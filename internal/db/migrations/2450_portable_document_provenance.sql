@@ -1,5 +1,5 @@
 -- +goose Up
--- portable-document-write range 2430-2439, proposed for the integration lead.
+-- portable-document-write range 2450-2459, proposed for the integration lead.
 -- One row reserves a source file and records the provenance of the new matter
 -- document written from its verified original. It does not alter files, grant
 -- access, or store the original bytes.

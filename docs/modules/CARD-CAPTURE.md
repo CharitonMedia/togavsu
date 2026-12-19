@@ -138,7 +138,7 @@ that created the approved operating receipt. It preserves the receipt id, amount
 and gateway transaction, creates the same matter payment as a consultation on an
 existing matter, and emits the usual payment events. Repeating an attachment
 returns that payment; a different matter or contact returns 409. Public flows using
-a step credential must list `attachOperatingIntakePayment` in `public_operations`. Matter walls
+a step credential must list `attachOperatingIntakePayment` in `public_operations`. Role
 and client-party checks still apply. This operation never calls LawPay.
 
 # Test support

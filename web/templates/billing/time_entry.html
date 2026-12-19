@@ -1,16 +1,17 @@
 {{template "subnav" .}}
-{{with .Entry}}
+{{template "billing-panels" .}}
+
+{{define "bp-entry-summary"}}{{with .Entry}}
 <p class="meta"><a href="/practice/matters/{{.MatterID}}">{{index $.MatterNames .MatterID}}</a> · {{.WorkedOn}} · {{hours .}} h at {{money .RateCents}} = {{amount .}}
 {{if .NeedsReview}} · <span class="tag">timer draft: needs review</span>{{end}}{{if not .Billable}} · <span class="tag">non-billable</span>{{end}}
 · {{if .InvoiceID}}<a href="/billing/invoices/{{.InvoiceID}}">billed</a>{{else}}unbilled{{end}}</p>
 <p>{{.Description}}</p>
 <p class="muted">Activity: {{index $.TypeNames .ActivityType}} · Source: {{.Source}}</p>
-{{end}}
-{{$e := .Entry}}
-{{if and .CanWrite (not $e.InvoiceID)}}
-<section class="card" aria-labelledby="edit-h">
-<h2 id="edit-h">Edit time entry</h2>
-<form method="post" action="/billing/time/{{$e.ID}}" class="grid">
+{{if .InvoiceID}}<p class="muted"><span class="tag tag-locked">Locked</span> This entry is billed. It can change or be deleted only after its invoice is voided.</p>{{end}}
+{{end}}{{end}}
+
+{{define "bp-entry-edit"}}{{$e := .Entry}}
+<form method="post" action="/billing/time/{{$e.ID}}" class="grid" aria-label="Edit time entry">
   {{template "csrf" .CSRF}}
   <label>Matter {{.Matters.Pickable.Field "matter_id" "entry-matter" "Select matter" true (print .Entry.MatterID)}}</label>
   <label>Date <input type="date" name="worked_on" value="{{$e.WorkedOn}}" required></label>
@@ -21,11 +22,11 @@
   <label><input type="checkbox" name="billable" value="1" {{if $e.Billable}}checked{{end}}> Billable</label>
   <button type="submit">Save time entry</button>
 </form>
+{{end}}
+
+{{define "bp-entry-delete"}}{{$e := .Entry}}
 <form method="post" action="/billing/time/{{$e.ID}}/delete" class="inline" data-confirm="Delete this {{hours $e}} hr entry? You can't undo this. The audit log keeps a copy.">
   {{template "csrf" .CSRF}}
   <button type="submit" class="danger">Delete time entry</button>
 </form>
-</section>
-{{else if $e.InvoiceID}}<p class="muted"><span class="tag tag-locked">Locked</span> This entry is billed. It can change or be deleted only after its invoice is voided.</p>
 {{end}}
-{{template "history" .History}}

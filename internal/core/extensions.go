@@ -104,7 +104,7 @@ func (x *extensions) openModules(a *App, cfg Config, ui *UI, now func() time.Tim
 	}
 	svc, err := modules.New(modules.Deps{DB: a.Pool, Key: cfg.Key, Audit: a.Audit, Settings: a.Settings, Walls: a.Practice.Policy.Walls,
 		PaymentRecordReadable: a.paymentRecordReadable, PaymentReadable: a.paymentReadableForModule, RecordProcessorPayment: a.recordProcessorReceipt, Phone: a.Practice.GetPhone, Contacts: a.Practice, BooksContactOK: a.booksContactReadableForModule, FileReadable: a.fileReadableForModule, EventDetail: a.moduleEventDetail, Signing: x.Market, Users: a.Users, Tokens: modules.IdentityTokens{Svc: a.Identity}, Help: ui.Help,
-		Widgets: ui.Catalog, Nav: ui.Dashboard, Runtime: rt, Backups: backups, Now: now})
+		Widgets: ui.Catalog, Nav: ui.Dashboard, Pages: ui.Dashboard, Runtime: rt, Backups: backups, Now: now})
 	if err != nil {
 		return err
 	}
@@ -112,6 +112,8 @@ func (x *extensions) openModules(a *App, cfg Config, ui *UI, now func() time.Tim
 	x.Modules = svc
 	ui.Dashboard.SetModuleQuickCreates(svc.QuickCreates)
 	x.modH = modules.NewHandler(svc, a.moduleCaller)
+	x.modH.Idem = a.layoutIdem
+	x.modH.Remember = a.rememberLayoutIdem
 	x.modH.FirmName = func(ctx context.Context) string {
 		v, err := a.Settings.Get(ctx, "firm.name")
 		if err != nil {

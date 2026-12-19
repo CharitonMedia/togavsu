@@ -291,7 +291,8 @@ var editableExt = map[string]bool{"docx": true, "doc": true, "odt": true, "rtf":
 
 // filePage is one file: its name with the summary popup, the summary itself, Doc
 // Tender's state with what failed, the Process or Re-run button for admins and
-// attorneys, and Open, Download and Edit. Every read goes through the files service
+// attorneys, and Open, Download and Edit, in panels each user arranges
+// (pagelayout.FileLayout). Every read goes through the files service
 // as p, so a wall, a role or attorney-only hides the page exactly as it hides the file.
 func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 	p, err := h.Principal(r)
@@ -366,6 +367,10 @@ func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data.File = &rows[0]
+	if err := h.arrange(r, p, pagelayout.FileLayout(), "/files/"+string(f.ID), &data); err != nil {
+		h.pageError(w, r, err)
+		return
+	}
 	h.renderPage(w, r, "file.html", data, data.Notice)
 }
 
