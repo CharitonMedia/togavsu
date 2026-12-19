@@ -5746,13 +5746,35 @@ class RolloverTagLaneTests(unittest.TestCase):
         remote.gh = answered_first
         remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
         remote.gh = real
+        retry = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "y")
+        retry["id"] = 1003  # Cursor took up the retry too.
         with self.assertRaises(build_controller.ObservationError):
             remote.agent(self.record)
         old, new = remote.load()[LANE_AGENT]["runs"][-2:]
         self.assertNotIn("refused", old)
-        self.assertTrue(old["acks"])
+        self.assertEqual(old["acks"], [1001])
+        self.assertIn(1003, new["acks"])  # Kept before the stop, which later ticks only repeat.
+        self.assertTrue(old.get("stopped"))  # Saved in the same write as the restored hold.
         self.assertTrue(new.get("stopped"))
         self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 2)
+
+    def test_a_push_that_fails_the_retrys_branch_check_holds_the_withdrawn_run(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        real = remote.tag_branch_check
+
+        def pushed_first(agent):
+            remote.push("Work on the withdrawn request")  # Cursor pushed after the recheck, before the branch check.
+            return real(agent)
+        remote.tag_branch_check = pushed_first
+        posted = len(remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.live)  # The withdrawn run keeps its worker slot.
+        self.assertEqual(len(remote.comments), posted)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
 
     def test_the_retry_tag_goes_out_when_cursor_stayed_silent(self):
         remote = self.silent_refusal()

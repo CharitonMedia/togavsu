@@ -1300,7 +1300,13 @@ class ActionsRemote(Remote):
                                   + "; close that pull request, then retire the lane with --rehome", halt=True)
         # A follow-up repeats the whole assignment for the lane workflow; on the pull request it is already in the
         # first tag, so send only the new instruction and keep the comment inside GitHub's limit.
-        head = self.tag_branch_check(agent)
+        self.tag_recheck_silent(registry, agent)
+        try:
+            head = self.tag_branch_check(agent)
+        except DispatchRefused:
+            # A push answering the withdrawn tag fails the branch check: that run holds the lane and keeps its slot.
+            self.tag_recheck_silent(registry, agent)
+            raise
         self.tag_recheck_silent(registry, agent)  # The last read before the tag goes out.
         lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
         return self.tag_post(registry, agent_id, prompt, head, run_id, lead, split, instruction)
@@ -1406,12 +1412,21 @@ class ActionsRemote(Remote):
             page += 1
         raise ObservationError("Lane pull request has too many comments to follow")
 
+    @staticmethod
+    def tag_stop_message(agent, entry, reason):
+        return (reason + " (run " + entry["id"] + ", pull request #" + str(agent.get("pr"))
+                + "); close that pull request, then retire the lane with --rehome")
+
+    def tag_stop_note(self, agent, entry, reason):
+        # Records the stop on ENTRY without saving, so a caller saves it in the same write as the hold it restores.
+        if not entry.get("stopped") and not self.dry:
+            entry["stopped"] = {"reason": self.tag_stop_message(agent, entry, reason), "time": now()}
+
     def tag_stop(self, agent, entry, reason):
         # Raised, never returned as ERROR: the run may still be live, so the controller keeps its worker slot and
         # alerts the operator instead of freeing the slot for another tag. The stop is saved, so a late answer
         # never reopens a run the controller has already stopped; only --rehome clears it.
-        message = (reason + " (run " + entry["id"] + ", pull request #" + str(agent.get("pr"))
-                   + "); close that pull request, then retire the lane with --rehome")
+        message = self.tag_stop_message(agent, entry, reason)
         if not entry.get("stopped") and not self.dry:
             entry["stopped"] = {"reason": message, "time": now()}
             # Saved into the registry as stored now, never a snapshot a caller held: another lane may have
@@ -1488,12 +1503,16 @@ class ActionsRemote(Remote):
         if not between:
             return
         self.tag_late_answer(agent, prev, between)
+        self.tag_late_answer(agent, entry, comments)  # The retry's own "Taking a look", if Cursor took it up too.
+        reason = ("Cursor answered request ID " + prev["id"] + " after its tag was withdrawn as silent, just as request ID "
+                  + entry["id"] + " was tagged")
         prev.pop("refused")
         prev["lost"] = prev.get("lost") or now()
+        self.tag_stop_note(agent, prev, reason)
         entry["lost"] = entry.get("lost") or now()
-        self.store(registry)
-        self.tag_stop(agent, entry, "Cursor answered request ID " + prev["id"] + " after its tag was withdrawn as silent, "
-                      "just as request ID " + entry["id"] + " was tagged")
+        self.tag_stop_note(agent, entry, reason)
+        self.store(registry)  # One write: the restored hold and both stops are saved together.
+        self.tag_stop(agent, entry, reason)
 
     def tag_recheck_silent(self, registry, agent):
         # The newest tag withdrawn as silent is not in play, so it does not hold back a new tag. Cursor may still
@@ -1507,13 +1526,12 @@ class ActionsRemote(Remote):
             raise DispatchRefused("Could not recheck the withdrawn tag of request ID " + last["id"] + " on pull request #"
                                   + str(agent["pr"]) + ", nothing was sent: " + str(error)[-200:]) from error
         if answered:
-            message = ("Cursor answered request ID " + last["id"] + " after its tag was withdrawn as silent (pull request #"
-                       + str(agent["pr"]) + "); nothing was sent; close that pull request, then retire the lane with --rehome")
             last.pop("refused")
             last["lost"] = last.get("lost") or now()
-            last["stopped"] = last.get("stopped") or {"reason": message, "time": now()}
+            self.tag_stop_note(agent, last, "Cursor answered request ID " + last["id"] + " after its tag was withdrawn as "
+                               "silent; nothing new was sent")
             self.store(registry)
-            raise DispatchRefused(message, halt=True, live=True)
+            raise DispatchRefused(last["stopped"]["reason"], halt=True, live=True)
 
     def tag_rerequest(self, registry, agent, entry, why):
         # The one re-request a run gets when Cursor's finish or its commits lack this run's ID. Recorded before the
@@ -1674,10 +1692,12 @@ class ActionsRemote(Remote):
                 and self.tag_late_answer(agent, entry, comments)):
             # Cursor answered (or pushed) after all, after the tag was withdrawn as silent: an agent may be running,
             # so the run is no longer refused; it holds its slot and stops for the integration lead.
+            reason = "Cursor answered request ID " + rid + " after its tag was withdrawn as silent"
             entry.pop("refused")
             entry["lost"] = entry.get("lost") or now()
-            self.store(registry)
-            self.tag_stop(agent, entry, "Cursor answered request ID " + rid + " after its tag was withdrawn as silent")
+            self.tag_stop_note(agent, entry, reason)
+            self.store(registry)  # One write: the restored hold and its stop are saved together.
+            self.tag_stop(agent, entry, reason)
         if entry.get("limit") and entry.get("refused"):
             return self.limit_snapshot(registry, agent, entry, {"status": "ERROR", "run_id": rid,
                 "git": {"branches": [branch]}, "updated_at": None, "created_at": entry["dispatched_at"]})
@@ -1762,9 +1782,11 @@ class ActionsRemote(Remote):
             # Cursor may have answered between the read above and the delete: an agent may be running, so the run
             # keeps the operator hold rather than counting as refused.
             if self.tag_late_answer(agent, entry, self.tag_comments(agent["pr"]), gone=True):
+                reason = "Cursor answered the tag for request ID " + rid + " just as it was withdrawn"
                 entry["lost"] = now()
+                self.tag_stop_note(agent, entry, reason)
                 self.store(registry)
-                self.tag_stop(agent, entry, "Cursor answered the tag for request ID " + rid + " just as it was withdrawn")
+                self.tag_stop(agent, entry, reason)
             entry["limit"] = {"text": "Cursor did not answer the tag within 15 minutes, so it is treated as out of usage",
                               "retry_after": None}
             entry["refused"] = {"reason": TAG_SILENT, "time": now()}
