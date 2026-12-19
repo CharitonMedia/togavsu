@@ -478,6 +478,16 @@ func TestCommitReplayAlertWaitsForTheLock(t *testing.T) {
 			if len(alerts) != 1 || alerts[0].FileID != first.FileID || alerts[0].ObjectID != first.VersionID {
 				t.Fatalf("alerts %+v", alerts)
 			}
+			if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+				t.Fatal("failed replay wrote another file or provenance row")
+			}
+			objects := committedDiskObjects(t, filepath.Join(w.env.Root(), "local"))
+			if tc.name == "missing" && len(objects) != 0 {
+				t.Fatalf("missing replay left stored bytes: %v", objects)
+			}
+			if tc.name == "corrupt" && len(objects) != 1 {
+				t.Fatalf("corrupt replay stored extra bytes: %v", objects)
+			}
 		})
 	}
 }
