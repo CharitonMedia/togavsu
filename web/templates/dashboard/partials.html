@@ -53,3 +53,31 @@ customizes, it also offers the page's current arrangement as a role's starting l
   <details class="menu layouts" id="manage-setups"><summary class="button">Manage setups</summary>
     <div class="panel wide">{{template "layout-manage" .}}</div></details>
 </div>{{end}}
+
+{{/* screen-grid draws a dashboard screen's panels as the viewer arranged them
+(screenlayouts.go): the setup bar, the main and side columns, and in Customize the
+hidden panels. Each panel's body was drawn from "<page id>:<panel id>". */}}
+{{define "screen-grid"}}{{.Layout.Tools}}
+{{if .Layout.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
+<div class="matter-grid screen-grid{{if not .Side}} one{{end}}" data-screen="{{.ID}}">
+  <div class="matter-main">
+    {{range .Main}}{{template "screen-panel" .}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $.Layout.Editing}} Click Customize to show one.{{end}}</p>{{end}}
+  </div>
+  {{if .Side}}<aside class="matter-side" aria-label="Side panels">
+    {{range .Side}}{{template "screen-panel" .}}{{end}}
+  </aside>{{end}}
+</div>
+{{if .Layout.Editing}}<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if .Hidden}}<ul>{{range .Hidden}}<li>{{.P.Title}} {{template "screen-panel-op" .Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
+</section>{{end}}{{end}}
+
+{{define "screen-panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+
+{{define "screen-panel"}}<section class="card panel" id="{{.Anchor}}" data-panel="{{.P.ID}}">
+  <div class="panel-head">
+    <h2>{{.P.Title}}</h2>
+    {{if .Editing}}<div class="panel-ops">{{if not .Top}}{{template "screen-panel-op" .Up}}{{end}}{{if not .End}}{{template "screen-panel-op" .Down}}{{end}}{{template "screen-panel-op" .Move}}{{template "screen-panel-op" .Hide}}</div>{{end}}
+  </div>
+  {{.Body}}
+</section>{{end}}

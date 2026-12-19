@@ -1,3 +1,8 @@
 {{define "notifications.html"}}{{template "shell-top" .}}
-<div class="card">{{template "notification_list" .}}</div>
+{{template "screen-grid" .Page}}
 {{template "shell-bottom" .}}{{end}}
+
+{{/* The panels of Notifications (screenlayouts.go). */}}
+{{define "notifications:notification-list"}}{{template "notification_items" .}}{{end}}
+
+{{define "notifications:notification-actions"}}<form method="post" action="/notifications/read-all"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="/notifications"><button type="submit">Mark all read</button></form>{{end}}

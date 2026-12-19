@@ -1,8 +1,14 @@
 {{define "quick_create.html"}}{{template "shell-top" .}}
-<ul class="card menu-list">
-  {{range .ModuleQuickCreates}}<li><a href="{{.Path}}">{{.Title}}</a></li>{{end}}
- {{if .CanNewMatter}}<li><a href="/practice/matters/new">New matter</a></li>{{end}}
-  {{if .CanNewPerson}}<li><a href="/practice/contacts/new">New person</a></li>{{end}}
-  {{if .CanTime}}<li><a href="/billing/time/log" data-popout="/billing/ui/log-time">Log time</a></li>{{end}}
-</ul>
+{{template "screen-grid" .Page}}
 {{template "shell-bottom" .}}{{end}}
+
+{{/* The panels of Quick create (screenlayouts.go). A panel with nothing this person can
+add is left off the page. */}}
+{{define "quick-create:module-items"}}<ul class="menu-list">{{range .ModuleQuickCreates}}<li><a href="{{.Path}}">{{.Title}}</a></li>{{end}}</ul>{{end}}
+
+{{define "quick-create:new-records"}}{{if or .CanNewMatter .CanNewPerson}}<ul class="menu-list">
+  {{if .CanNewMatter}}<li><a href="/practice/matters/new">New matter</a></li>{{end}}
+  {{if .CanNewPerson}}<li><a href="/practice/contacts/new">New person</a></li>{{end}}
+</ul>{{else}}<p class="muted">Your roles don't let you add matters or people.</p>{{end}}{{end}}
+
+{{define "quick-create:log-time"}}<ul class="menu-list"><li><a href="/billing/time/log" data-popout="/billing/ui/log-time">Log time</a></li></ul>{{end}}

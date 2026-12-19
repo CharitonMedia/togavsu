@@ -1,6 +1,7 @@
 package pagelayout
 
-// The document pages a user arranges: a matter's Files tab and the storage admin page.
+// The document pages a user arranges: a matter's Files tab, a single file's page and
+// the storage admin page.
 // The document editor is left out: its page is the editing frame with a one-line bar
 // over it and has no panels to arrange. Doc Tender's pages are declared by Doc Tender.
 
@@ -8,6 +9,7 @@ package pagelayout
 const (
 	MatterFilesPageID = "matter-files"
 	FileStoragePageID = "file-storage"
+	FilePageID        = "files-file"
 )
 
 // Matter Files panels.
@@ -15,6 +17,14 @@ const (
 	PanelFilesUpload  = "upload"
 	PanelFilesFolders = "folders"
 	PanelFilesList    = "files"
+)
+
+// Single file page panels. The ids differ from the Files tab's so the shared panel
+// template can tell them apart.
+const (
+	PanelFileSummary = "file-summary"
+	PanelFileDetails = "file-details"
+	PanelFileActions = "file-actions"
 )
 
 // Storage admin panels.
@@ -44,5 +54,16 @@ func FileStorageLayout() Page {
 	}}
 }
 
+// FileLayout declares one file's page (/files/{file_id}): the summary with Doc
+// Tender's notes, the file's details, and the Open and Download links, one under
+// another in the main column as the page has always shown them.
+func FileLayout() Page {
+	return Page{ID: FilePageID, Title: "File", Panels: []Panel{
+		{ID: PanelFileSummary, Title: "Summary"},
+		{ID: PanelFileDetails, Title: "Details"},
+		{ID: PanelFileActions, Title: "Open and download"},
+	}}
+}
+
 // DocumentPages is every document page, for the core to register at start.
-func DocumentPages() []Page { return []Page{MatterFilesLayout(), FileStorageLayout()} }
+func DocumentPages() []Page { return []Page{MatterFilesLayout(), FileStorageLayout(), FileLayout()} }
