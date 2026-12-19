@@ -34,7 +34,6 @@ jobs:
           fetch-depth: 0
       - name: Prepare exact revision context
         env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -59,13 +58,9 @@ jobs:
             "body":event["pull_request"].get("body","")
           }))
           PY
-          # A PR into a branch other than main must contain that branch's current tip,
-          # as the LawLab integration checkpoint requires, so the patch is reviewed
-          # against the revision it would merge into.
-          if [ "$BASE_REF" != main ] && ! git -C candidate merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
-            echo "The PR branch does not contain the current tip of $BASE_REF; update the branch and the review runs again"
-            exit 1
-          fi
+          # Owner decision (Dec 18): a PR into any branch is reviewed against its merge
+          # base, the same as a PR into main. It does not have to contain the target's
+          # latest commit, because several sessions build on one branch at once.
           git -C candidate diff "$BASE_SHA...$HEAD_SHA" > review.diff
           # The review gate, the controller and their workflows change only under the control task.
           # The protected list comes from main's controller, not the candidate.

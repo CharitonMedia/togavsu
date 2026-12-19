@@ -165,8 +165,15 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{if .PriceDisplay}}<p class="muted" id="price-{{.ID}}">Listed price (Togavsu never charges it): {{.PriceDisplay}}</p>{{end}}
 {{if .Undecided}}<form method="post" action="/admin/modules/permissions" class="form-grid permissions"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}">
 <p>This module asks for these permissions. Declining a required one cancels the install.</p>
-{{range .Permissions}}{{if eq .Decision "pending"}}<fieldset><legend>{{if .Network}}{{if eq .Network.Host "*"}}<span class="warning">Can connect to any public internet address</span>{{else}}{{.NetworkLabel}}{{end}}{{else}}<code>{{.Scope}}</code>{{end}}{{if .Required}} (required){{end}}</legend><p>{{.Reason}}</p>
-<label class="check"><input type="radio" name="scope:{{.Scope}}" value="approve" required> Approve</label> <label class="check"><input type="radio" name="scope:{{.Scope}}" value="decline"> Decline</label></fieldset>{{else}}<p>{{if .Network}}{{if eq .Network.Host "*"}}<span class="warning">Can connect to any public internet address</span>{{else}}{{.NetworkLabel}}{{end}}{{else}}<code>{{.Scope}}</code>{{end}} ({{.Decision}}): {{.Reason}}</p>{{end}}{{end}}
+<div><button type="button" data-approve-all hidden>Approve all</button></div>
+{{range .Permissions}}{{if eq .Decision "pending"}}<fieldset>
+<legend>{{if .Network}}{{if eq .Network.Host "*"}}<span class="warning">Can connect to any public internet address</span>{{else}}{{.NetworkLabel}}{{end}}{{else}}<code>{{.Scope}}</code>{{end}}{{if .Required}} (required){{end}}</legend>
+<div class="permission-row">
+<p>{{.Reason}}</p>
+<label class="check"><input type="radio" name="scope:{{.Scope}}" value="approve" required> Approve</label>
+<label class="check"><input type="radio" name="scope:{{.Scope}}" value="decline"> Decline</label>
+</div>
+</fieldset>{{else}}<p>{{if .Network}}{{if eq .Network.Host "*"}}<span class="warning">Can connect to any public internet address</span>{{else}}{{.NetworkLabel}}{{end}}{{else}}<code>{{.Scope}}</code>{{end}} ({{.Decision}}): {{.Reason}}</p>{{end}}{{end}}
 <div><button type="submit">Save decisions</button></div></form>
 {{else}}<p class="muted">Permissions: {{range $i, $p := .Permissions}}{{if $i}}, {{end}}{{if $p.Network}}{{if eq $p.Network.Host "*"}}<span class="warning">Can connect to any public internet address</span>{{else}}{{$p.NetworkLabel}}{{end}}{{else}}<code>{{$p.Scope}}</code>{{end}} ({{if $p.Approved}}approved{{else}}declined{{end}}): {{$p.Reason}}{{end}}</p>{{end}}
 {{if or (eq .Status "installed") (eq .Status "disabled")}}

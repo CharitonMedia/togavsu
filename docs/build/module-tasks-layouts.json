@@ -1,0 +1,181 @@
+{
+ "note": "Module assignments for per-person layouts on module screens (core PRD 8.6, Other pages; Patrick, Dec 18 2026). The Module checkpoint workflow reviews their PRs at exact base and head SHAs, the same review batch 3 module PRs get. Only public repositories can be reviewed there.",
+ "tasks": [
+  {
+   "id": "lay-discovery",
+   "repo": "CharitonMedia/togavsu-discovery",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-discovery #11."
+  },
+  {
+   "id": "lay-matter-wiki",
+   "repo": "CharitonMedia/togavsu-matter-wiki",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-matter-wiki #10."
+  },
+  {
+   "id": "lay-quick-notes",
+   "repo": "CharitonMedia/togavsu-quick-notes",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-quick-notes #5."
+  },
+  {
+   "id": "lay-mileage-log",
+   "repo": "CharitonMedia/togavsu-mileage-log",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-mileage-log #5."
+  },
+  {
+   "id": "lay-email",
+   "repo": "CharitonMedia/togavsu-email",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-email #13."
+  },
+  {
+   "id": "lay-texting",
+   "repo": "CharitonMedia/togavsu-texting",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-texting #8."
+  },
+  {
+   "id": "lay-texting-telnyx",
+   "repo": "CharitonMedia/togavsu-texting-telnyx",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-texting-telnyx #4."
+  },
+  {
+   "id": "lay-phone",
+   "repo": "CharitonMedia/togavsu-phone",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-phone #8."
+  },
+  {
+   "id": "lay-phone-google",
+   "repo": "CharitonMedia/togavsu-phone-google",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-phone-google #7."
+  },
+  {
+   "id": "lay-phone-zoom",
+   "repo": "CharitonMedia/togavsu-phone-zoom",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-phone-zoom #11."
+  },
+  {
+   "id": "lay-intake",
+   "repo": "CharitonMedia/togavsu-intake",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-intake #9."
+  },
+  {
+   "id": "lay-workflows",
+   "repo": "CharitonMedia/togavsu-workflows",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-workflows #9."
+  },
+  {
+   "id": "lay-lawpay-docuseal",
+   "repo": "CharitonMedia/togavsu-lawpay-docuseal",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-lawpay-docuseal #19."
+  },
+  {
+   "id": "lay-quickbooks",
+   "repo": "CharitonMedia/togavsu-quickbooks",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-quickbooks #10."
+  },
+  {
+   "id": "lay-documents",
+   "repo": "CharitonMedia/togavsu-documents",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-documents #14."
+  },
+  {
+   "id": "lay-client-portal",
+   "repo": "CharitonMedia/togavsu-client-portal",
+   "core_sections": [
+    "8.6"
+   ],
+   "acceptance_ids": [
+    "AC-010"
+   ],
+   "scope": "Per-person layouts on this module's staff screens (core PRD 8.6, Other pages): layout_pages in the manifest, each screen drawn in the viewer's arrangement through pkg/modulekit (LayoutViewFor, LayoutFormHandler), the declared order with no setup bar when the core can't answer, and no change to who can see what. Client and public pages are out of scope. First PR: togavsu-client-portal #12."
+  }
+ ]
+}
