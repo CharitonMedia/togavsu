@@ -39,10 +39,18 @@ type Proposal struct {
 	Time        string
 	// TimeFrom is the file that supplied Time when that file is not the primary file.
 	// A later read hides the time when the caller cannot read TimeFrom.
-	TimeFrom         domain.ID
-	EndTime          string
-	DueOn            string
-	Location         string
+	TimeFrom domain.ID
+	EndTime  string
+	DueOn    string
+	Location string
+	// LocationFrom is the file that supplied Location when that file is not the
+	// primary file. A courtroom the notice itself states leaves it empty. A later
+	// read hides the courtroom when the caller cannot read LocationFrom.
+	LocationFrom domain.ID
+	// Supersedes is the accepted proposal whose calendar entry a newer version of
+	// an attachment changed. The old entry stays on the calendar, marked
+	// superseded, and this one waits in the review queue.
+	Supersedes       domain.ID
 	Page             string
 	Excerpt          string
 	Anchor           string

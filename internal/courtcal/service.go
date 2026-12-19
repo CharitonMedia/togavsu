@@ -333,6 +333,11 @@ func fingerprint(p Proposal) string {
 		return "relative|" + strings.ToLower(p.Anchor) + "|" + who
 	}
 	extra := "|" + slug(p.Title)
+	if !p.Supersedes.IsZero() {
+		// A replacement for an accepted date can share its day, clock and title, so
+		// it keeps a print of its own while both rows are open.
+		extra += "|after:" + string(p.Supersedes)
+	}
 	return group + "|" + p.Date + "|" + p.Time + extra + "|" + who
 }
 
@@ -857,6 +862,15 @@ func (s *Service) current(ctx context.Context, p Proposal) error {
 			return domain.Conflict("the attachment that stated the time has a newer version")
 		}
 	}
+	if !p.LocationFrom.IsZero() && p.LocationFrom != p.FileID {
+		got, err := s.d.Version(ctx, p.LocationFrom)
+		if err != nil || got.IsZero() {
+			return domain.Conflict("the attachment that stated the courtroom could not be verified")
+		}
+		if versions := latest[p.LocationFrom]; len(versions) > 0 && !versionListed(versions, got) {
+			return domain.Conflict("the attachment that stated the courtroom has a newer version")
+		}
+	}
 	if s.d.Placement != nil && !p.MatterID.IsZero() {
 		matter, err := s.d.Placement(ctx, p.FileID)
 		if err != nil || matter.IsZero() || matter != p.MatterID {
@@ -1153,7 +1167,11 @@ func (s *Service) saveProposal(ctx context.Context, src Source, p Proposal) (Pro
 		if old.Status == StatusMerged || old.ID == p.ID {
 			continue
 		}
-		switch relateProposal(old, p, s.linked(ctx, old.FileID, src.FileID)) {
+		rel := relateProposal(old, p, s.linked(ctx, old.FileID, src.FileID))
+		if rel != relSame && lenderRevision(old, src, p) {
+			rel = relSame
+		}
+		switch rel {
 		case relSame:
 			return s.refresh(ctx, old, src, p)
 		case relUncertain:
@@ -1174,6 +1192,9 @@ func (s *Service) saveProposal(ctx context.Context, src Source, p Proposal) (Pro
 }
 
 func (s *Service) refresh(ctx context.Context, old Proposal, src Source, incoming Proposal) (Proposal, bool, error) {
+	if old.Status == StatusAccepted {
+		return s.supersede(ctx, old, src, incoming)
+	}
 	row, err := s.d.Store.Update(ctx, old.ID, func(_ context.Context, p Proposal) (Proposal, []Decision, error) {
 		if !unresolved(p.Status) {
 			return p, nil, nil
@@ -1201,31 +1222,14 @@ func (s *Service) refresh(ctx context.Context, old Proposal, src Source, incomin
 			if incoming.Status != "" {
 				p.Status = incoming.Status
 			}
-			p.TimeFrom = ""
+			p.TimeFrom, p.LocationFrom = "", ""
 			p.Fingerprint = fingerprint(p)
 			return p, nil, nil
 		}
-		// The clock is whatever the attachment's current text still states. A new
-		// version that omits the time drops the borrowed clock. A restricted
-		// attachment does not lend one.
+		// The clock and courtroom are whatever the attachment's current text still
+		// states. A new version that omits either drops what it lent.
 		safe := releaseText(incoming, s.sourceRestricted(ctx, src.FileID, incoming.AttorneyOnly), false, audCalendar)
-		if src.FileID == p.TimeFrom {
-			if safe.Time == "" {
-				p.Time, p.EndTime, p.TimeFrom = "", "", ""
-			} else {
-				p.Time, p.EndTime = safe.Time, safe.EndTime
-			}
-			p.Fingerprint = fingerprint(p)
-			return p, nil, nil
-		}
-		if safe.Time != "" && p.Time == "" {
-			p.Time, p.EndTime = safe.Time, safe.EndTime
-			if p.Location == "" {
-				p.Location = safe.Location
-			}
-			p.TimeFrom = src.FileID
-			p.Fingerprint = fingerprint(p)
-		}
+		p = borrowFrom(p, src.FileID, safe)
 		return p, nil, nil
 	})
 	if err != nil {
@@ -1235,6 +1239,218 @@ func (s *Service) refresh(ctx context.Context, old Proposal, src Source, incomin
 		return Proposal{}, false, err
 	}
 	return row, false, nil
+}
+
+// borrowFrom applies what file's current version states to p's borrowed clock and
+// courtroom. A file that already lent a value updates or clears it. A file that
+// lent nothing fills a missing clock, and the courtroom with it.
+func borrowFrom(p Proposal, file domain.ID, safe Proposal) Proposal {
+	lentTime, lentPlace := file == p.TimeFrom, file == p.LocationFrom
+	if lentTime || lentPlace {
+		if lentTime {
+			if safe.Time == "" {
+				p.Time, p.EndTime, p.TimeFrom = "", "", ""
+			} else {
+				p.Time, p.EndTime = safe.Time, safe.EndTime
+			}
+		}
+		switch {
+		case lentPlace && safe.Location == "":
+			p.Location, p.LocationFrom = "", ""
+		case lentPlace:
+			p.Location = safe.Location
+		case p.Location == "" && safe.Location != "" && p.TimeFrom == file:
+			p.Location, p.LocationFrom = safe.Location, file
+		}
+		p.Fingerprint = fingerprint(p)
+		return p
+	}
+	if safe.Time != "" && p.Time == "" {
+		p.Time, p.EndTime = safe.Time, safe.EndTime
+		p.TimeFrom = file
+		if p.Location == "" && safe.Location != "" {
+			p.Location, p.LocationFrom = safe.Location, file
+		}
+		p.Fingerprint = fingerprint(p)
+	}
+	return p
+}
+
+// lender is the file that first stated a value: the file a row borrowed it from,
+// or the row's own file.
+func lender(from, own domain.ID) domain.ID {
+	if !from.IsZero() {
+		return from
+	}
+	return own
+}
+
+// lenderRevision reports whether src is a newer version of the attachment that
+// lent old its clock or courtroom, for the same setting on the same day. A changed
+// clock from that attachment updates the row instead of reading as another hearing.
+func lenderRevision(old Proposal, src Source, p Proposal) bool {
+	if src.FileID.IsZero() || src.VersionID.IsZero() || src.FileID == old.FileID {
+		return false
+	}
+	if old.TimeFrom != src.FileID && old.LocationFrom != src.FileID {
+		return false
+	}
+	if old.MatterID != p.MatterID || settingGroup(old.Kind) == "" || settingGroup(old.Kind) != settingGroup(p.Kind) {
+		return false
+	}
+	if old.Date == "" || old.Date != p.Date {
+		return false
+	}
+	seen, ok := sourceVersion(old, src.FileID)
+	return ok && seen != src.VersionID
+}
+
+func sourceVersion(p Proposal, file domain.ID) (domain.ID, bool) {
+	for _, ref := range p.Sources {
+		if ref.FileID == file {
+			return ref.VersionID, true
+		}
+	}
+	return "", false
+}
+
+// supersededLine is the line added to an accepted calendar entry when a newer
+// version of the attachment that lent its clock or courtroom says something else.
+// It names no file and quotes nothing from the document.
+const supersededLine = "Superseded: a newer version of the attached document changed this date's time or courtroom. Review it on the matter: "
+
+// supersedeConflict is shown beside the replacement in the review queue.
+const supersedeConflict = "the superseded calendar entry"
+
+func matterLink(matter domain.ID) string {
+	return "/practice/matters/" + string(matter)
+}
+
+// supersede handles a newer version of an attachment that lent an accepted row
+// its clock or courtroom. The accepted calendar entry keeps its time and place.
+// It gains one Superseded line, and a new proposal with the new values waits for
+// review. A version already handled changes nothing.
+func (s *Service) supersede(ctx context.Context, acc Proposal, src Source, incoming Proposal) (Proposal, bool, error) {
+	touched := []domain.ID{acc.ID}
+	finish := func(out Proposal, created bool) (Proposal, bool, error) {
+		for _, id := range touched {
+			if err := s.d.Store.AddSource(ctx, id, src.FileID, src.VersionID); err != nil {
+				return Proposal{}, false, err
+			}
+		}
+		return out, created, nil
+	}
+	if src.FileID == acc.FileID || (acc.TimeFrom != src.FileID && acc.LocationFrom != src.FileID) {
+		return finish(acc, false)
+	}
+	if seen, ok := sourceVersion(acc, src.FileID); ok && seen == src.VersionID {
+		return acc, false, nil
+	}
+	rows, err := s.d.Store.List(ctx, ListFilter{MatterID: acc.MatterID})
+	if err != nil {
+		return Proposal{}, false, err
+	}
+	// Walk to the newest entry for this setting. A replacement still waiting for
+	// review takes the newer version itself.
+	cur := acc
+	for hops := 0; hops < len(rows); hops++ {
+		// A replacement still open wins over one already accepted. A declined one
+		// leaves cur as the newest entry.
+		var next *Proposal
+		for i := range rows {
+			r := &rows[i]
+			if r.Supersedes != cur.ID {
+				continue
+			}
+			if unresolved(r.Status) {
+				next = r
+				break
+			}
+			if r.Status == StatusAccepted && next == nil {
+				next = r
+			}
+		}
+		if next == nil {
+			break
+		}
+		if unresolved(next.Status) {
+			if err := s.d.Store.AddSource(ctx, acc.ID, src.FileID, src.VersionID); err != nil {
+				return Proposal{}, false, err
+			}
+			return s.refresh(ctx, *next, src, incoming)
+		}
+		cur = *next
+		touched = append(touched, cur.ID)
+	}
+	safe := releaseText(incoming, s.sourceRestricted(ctx, src.FileID, incoming.AttorneyOnly), false, audCalendar)
+	want := borrowFrom(cur, src.FileID, safe)
+	if want.Time == cur.Time && want.EndTime == cur.EndTime && want.Location == cur.Location {
+		return finish(cur, false)
+	}
+	if err := s.markSuperseded(ctx, cur); err != nil {
+		return Proposal{}, false, err
+	}
+	id, err := s.id()
+	if err != nil {
+		return Proposal{}, false, err
+	}
+	next := want
+	next.ID, next.CreatedAt, next.UpdatedAt = id, s.now(), time.Time{}
+	next.Status, next.Resolution, next.Conflict = StatusPending, "", supersedeConflict
+	next.TargetEventID, next.ResultEventID, next.ResultDeadlineID = "", "", ""
+	next.DecidedBy, next.DecidedAt = "", time.Time{}
+	next.Supersedes = cur.ID
+	next.Sources = nil
+	for _, ref := range cur.Sources {
+		if ref.FileID != src.FileID {
+			next.Sources = append(next.Sources, ref)
+		}
+	}
+	next.Sources = append(next.Sources, SourceRef{FileID: src.FileID, VersionID: src.VersionID})
+	next.Fingerprint = fingerprint(next)
+	row, created, err := s.d.Store.Insert(ctx, next)
+	if err != nil {
+		return Proposal{}, false, err
+	}
+	// Ingest announces a created row, so the firm hears about the replacement.
+	return finish(row, created)
+}
+
+// markSuperseded adds the Superseded line to the accepted calendar entry once. The
+// existing notes are kept; the line is appended. Deadlines have no notes field, so
+// a deadline is left as it is and the replacement proposal carries the change.
+func (s *Service) markSuperseded(ctx context.Context, row Proposal) error {
+	if s.d.Cal == nil || row.ResultEventID.IsZero() {
+		return nil
+	}
+	who := s.d.System
+	if who.UserID.IsZero() {
+		return nil
+	}
+	ev, err := s.d.Cal.GetEvent(ctx, who, row.ResultEventID)
+	if err != nil {
+		// An entry someone already deleted has nothing to mark; the replacement
+		// still goes to review.
+		var api *domain.APIError
+		if errors.As(err, &api) && api.Code == domain.CodeNotFound {
+			return nil
+		}
+		return err
+	}
+	matter := row.MatterID
+	if matter.IsZero() {
+		matter = ev.MatterID
+	}
+	line := supersededLine + matterLink(matter)
+	if strings.Contains(ev.Notes, line) {
+		return nil
+	}
+	notes := line
+	if strings.TrimSpace(ev.Notes) != "" {
+		notes = strings.TrimRight(ev.Notes, "\n") + "\n" + line
+	}
+	_, err = s.d.Cal.UpdateEvent(ctx, who, ev.ID, calendar.EventPatch{Notes: &notes})
+	return err
 }
 
 // sameFileRevision updates the one unresolved proposal for this file when a
@@ -1440,11 +1656,12 @@ func (s *Service) markerNeedles(ctx context.Context, row Proposal) []string {
 	if err != nil {
 		return needles
 	}
+	replaced := supersededChain(others, row)
 	for _, other := range others {
 		if row.Kind == KindCancel || row.Kind == KindReschedule || !isSetting(other.Kind) || settingGroup(other.Kind) != settingGroup(row.Kind) {
 			continue
 		}
-		if other.ID == row.ID || other.Date != row.Date || other.Time == "" || other.Time != row.Time {
+		if other.ID == row.ID || replaced[other.ID] || other.Date != row.Date || other.Time == "" || other.Time != row.Time {
 			continue
 		}
 		if !s.sharesFiling(ctx, row, other) {
@@ -1481,8 +1698,10 @@ func (s *Service) acceptedSibling(ctx context.Context, row Proposal) (domain.ID,
 	if err != nil {
 		return "", false
 	}
+	// The entries a replacement supersedes are the ones it must not be folded into.
+	replaced := supersededChain(rows, row)
 	for _, other := range rows {
-		if other.ID == row.ID || other.Status != StatusAccepted || other.ResultEventID.IsZero() || !isSetting(other.Kind) {
+		if other.ID == row.ID || replaced[other.ID] || other.Status != StatusAccepted || other.ResultEventID.IsZero() || !isSetting(other.Kind) {
 			continue
 		}
 		if other.Date != row.Date || other.Time != row.Time {
@@ -1493,6 +1712,20 @@ func (s *Service) acceptedSibling(ctx context.Context, row Proposal) (domain.ID,
 		}
 	}
 	return "", false
+}
+
+// supersededChain is every earlier row that row replaces, following Supersedes.
+func supersededChain(rows []Proposal, row Proposal) map[domain.ID]bool {
+	out := map[domain.ID]bool{}
+	byID := make(map[domain.ID]Proposal, len(rows))
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	for at := row.Supersedes; !at.IsZero() && !out[at]; {
+		out[at] = true
+		at = byID[at].Supersedes
+	}
+	return out
 }
 
 func (s *Service) findMarked(ctx context.Context, p domain.Principal, row Proposal, needles []string) (domain.ID, bool) {
@@ -1751,10 +1984,11 @@ func (s *Service) NoteLinked(ctx context.Context, a, b domain.ID) error {
 				_, merged, err := s.d.Store.Combine(ctx, winner.ID, loser.ID, func(_ context.Context, p Proposal) (Proposal, error) {
 					if p.Time == "" && loser.Time != "" {
 						p.Time, p.EndTime = loser.Time, loser.EndTime
-						if p.Location == "" {
+						p.TimeFrom = lender(loser.TimeFrom, loser.FileID)
+						if p.Location == "" && loser.Location != "" {
 							p.Location = loser.Location
+							p.LocationFrom = lender(loser.LocationFrom, loser.FileID)
 						}
-						p.TimeFrom = loser.FileID
 						p.Fingerprint = fingerprint(p)
 					}
 					return p, nil

@@ -146,6 +146,12 @@ func (f *fakeCal) UpdateEvent(_ context.Context, _ domain.Principal, id domain.I
 			if patch.Title != nil {
 				f.events[i].Title = *patch.Title
 			}
+			if patch.Location != nil {
+				f.events[i].Location = *patch.Location
+			}
+			if patch.Notes != nil {
+				f.events[i].Notes = *patch.Notes
+			}
 			return f.events[i], nil
 		}
 	}
