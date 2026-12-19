@@ -117,6 +117,7 @@ portable_contact_provenance
 portable_document_provenance
 portable_document_version_provenance
 portable_installation_identity
+portable_recovered_audit
 practice_areas
 practice_records
 problem_reports

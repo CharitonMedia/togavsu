@@ -169,6 +169,10 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable
 		return page
 	}
+	if err := a.checkSourceEvidence(ctx, sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+		page.ApprovalState = dashboard.PortableApprovalStateStale
+		return page
+	}
 	offer, err := a.approval().Offer(ctx, p, sel)
 	if err != nil {
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable

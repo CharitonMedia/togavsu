@@ -14,6 +14,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -294,7 +295,7 @@ func (b *backups) recoverRestoreAudit(ctx context.Context) (int, error) {
 			log.Printf("backups: line %d of the kept restore audit rows does not read; skipped", n)
 			continue
 		}
-		added, err := b.app.Audit.Recover(ctx, row)
+		added, err := b.recoverAuditRow(ctx, row)
 		if err != nil {
 			return put, err
 		}
@@ -303,6 +304,26 @@ func (b *backups) recoverRestoreAudit(ctx context.Context) (int, error) {
 		}
 	}
 	return put, sc.Err()
+}
+
+// Keep audit history imported from the outgoing database, but mark rows
+// absent from the backup so they cannot authenticate staged portable work.
+func (b *backups) recoverAuditRow(ctx context.Context, row domain.AuditEntry) (bool, error) {
+	if b.app.Pool == nil || !strings.HasPrefix(row.Entity, "portable_import_") {
+		return b.app.Audit.Recover(ctx, row)
+	}
+	var added bool
+	err := audit.WithTx(ctx, b.app.Pool, func(ctx context.Context) error {
+		var err error
+		added, err = b.app.Audit.Recover(ctx, row)
+		if err != nil || !added {
+			return err
+		}
+		_, err = audit.Tx(ctx, b.app.Pool).ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
+			VALUES ($1) ON CONFLICT DO NOTHING`, row.ID)
+		return err
+	})
+	return added && err == nil, err
 }
 
 // restoreFileLock tries a nonblocking flock so a contended audit or request file

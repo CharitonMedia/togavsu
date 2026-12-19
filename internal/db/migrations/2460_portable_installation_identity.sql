@@ -7,6 +7,12 @@ CREATE TABLE portable_installation_identity (
   provisional BOOLEAN NOT NULL DEFAULT FALSE
 );
 
+-- Preserve recovered audit rows for history without treating them as staged
+-- import authority in the dataset restored from the backup.
+CREATE TABLE portable_recovered_audit (
+  audit_id TEXT PRIMARY KEY
+);
+
 -- A carried record or an older core can write under the former destination
 -- namespace while a newer core is running. Reserve each source ID across
 -- namespaces in this firm database, even before startup reconciles the identity.
@@ -26,4 +32,5 @@ HAVING MIN(installation_id) = MAX(installation_id);
 -- +goose Down
 DROP INDEX portable_document_provenance_dataset_source;
 DROP INDEX portable_contact_provenance_dataset_source;
+DROP TABLE portable_recovered_audit;
 DROP TABLE portable_installation_identity;

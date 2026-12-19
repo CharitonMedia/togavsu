@@ -407,7 +407,7 @@ func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profil
 		err = a.app.Pool.QueryRowContext(ctx, `SELECT
 			COALESCE(MAX(CASE WHEN id = $2 THEN 1 ELSE 0 END), 0) > 0,
 			COALESCE(MAX(CASE WHEN id <> $2 THEN 1 ELSE 0 END), 0) > 0
-			FROM core.audit_log WHERE entity = 'portable_import_profile'
+			`+activePortableAudit+`entity = 'portable_import_profile'
 			AND field = 'registration_published' AND entity_id = $1`, entityID, expected).Scan(&published, &conflict)
 		if err != nil {
 			return sourceUnavailable()

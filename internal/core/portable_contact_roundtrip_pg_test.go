@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
@@ -252,11 +253,6 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	openStaging(dest.cfg.DataDir, restoredIdentity)
-	reconciledJob := stageRoundTrip(t, dest.admin, raw)
-	reconciled := dest.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+reconciledJob, nil)
-	if !strings.Contains(reconciled.body, "Review status") {
-		t.Fatal("running core could not reopen an upload under the reconciled database identity")
-	}
 
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET legacy_candidate = $1, provisional = TRUE`, wantInstallID); err != nil {
 		t.Fatal(err)
@@ -300,6 +296,30 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	if unrelated.InstallationID() == wantInstallID {
 		t.Fatal("an unrelated database adopted the legacy volume identity")
+	}
+	// Restore preserves the outgoing audit log, including the expired upload's
+	// intake and staging rows. Those rows must not prove ownership of its volume.
+	for _, entity := range []string{"portable_import_stage", "portable_import_evidence", "portable_import_profile"} {
+		outgoing, err := dest.app.Audit.Rows(ctx, audit.RowQuery{Entity: entity})
+		if err != nil || len(outgoing) == 0 {
+			t.Fatalf("read outgoing %s audit: %v", entity, err)
+		}
+		for _, row := range outgoing {
+			added, err := (&backups{app: source.app}).recoverAuditRow(ctx, row)
+			if err != nil || !added {
+				t.Fatalf("preserve outgoing %s audit: %v", entity, err)
+			}
+			if _, err := source.app.Audit.Get(ctx, row.ID); err != nil {
+				t.Fatalf("outgoing audit disappeared from history: %v", err)
+			}
+		}
+	}
+	restarted, err := openDatabasePortableStaging(ctx, source.app.Pool, dest.cfg.DataDir, source.cfg.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restarted.InstallationID() != unrelated.InstallationID() {
+		t.Fatal("audit recovery allowed an unrelated database to adopt the outgoing volume")
 	}
 	job := stageRoundTrip(t, dest.admin, archive.Bytes())
 	unchanged()
@@ -575,6 +595,16 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	sameRevision := dest.admin.do("POST", sourcePath(restoredJob), lateEvidence, "X-CSRF-Token", "")
 	if sameRevision.code != http.StatusSeeOther || !strings.Contains(sameRevision.loc, url.QueryEscape("Independent evidence saved.")) {
 		t.Fatalf("restore rejected the original evidence bytes: %d %s", sameRevision.code, sameRevision.loc)
+	}
+
+	// Use a separate established namespace after the legacy adoption fixture.
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1`, restoredIdentity); err != nil {
+		t.Fatal(err)
+	}
+	reconciledJob := stageRoundTrip(t, dest.admin, raw)
+	reconciled := dest.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+reconciledJob, nil)
+	if !strings.Contains(reconciled.body, "Review status") {
+		t.Fatal("running core could not reopen an upload under the reconciled database identity")
 	}
 }
 

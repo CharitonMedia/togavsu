@@ -119,11 +119,16 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	return portableimport.OpenRepositoryWithInstallationID(root, key, id)
 }
 
+// Recovered audit rows describe work in the database replaced by a restore.
+const activePortableAudit = ` FROM core.audit_log
+	LEFT JOIN core.portable_recovered_audit ON audit_id = id
+	WHERE audit_id IS NULL AND `
+
 func legacyPortableStagingID(ctx context.Context, pool *sql.DB, current, repo *portableimport.Repository) (string, error) {
 	// A staged preview proves ownership while live. Its audited intake and
 	// retained upload lock prove it after the preview and marker expire.
 	rows, err := pool.QueryContext(ctx, `SELECT entity_id, SUM(CASE WHEN field = 'source_intake' AND new_value = 'recorded' THEN 1 ELSE 0 END) > 0
-		FROM core.audit_log WHERE entity = 'portable_import_stage'
+		`+activePortableAudit+`entity = 'portable_import_stage'
 		GROUP BY entity_id HAVING SUM(CASE WHEN field = 'state' AND new_value = 'staged' THEN 1 ELSE 0 END) > 0`)
 	if err != nil {
 		return "", err

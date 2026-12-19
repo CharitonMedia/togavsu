@@ -166,8 +166,8 @@ func (a *portableReviewAdmin) readEvidenceHistory(ctx context.Context, reference
 	localID := portablesource.EvidenceRegistrationAuditEntityID(local, reference)
 	peerID := portablesource.EvidenceRegistrationAuditEntityID(peer, reference)
 	candidateID := portablesource.EvidenceRegistrationAuditEntityID(candidate, reference)
-	rows, err := a.app.Pool.QueryContext(ctx, `SELECT new_value, old_value, entity_id FROM core.audit_log
-		WHERE entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $2, $3)`,
+	rows, err := a.app.Pool.QueryContext(ctx, `SELECT new_value, old_value, entity_id
+		`+activePortableAudit+`entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $2, $3)`,
 		localID, peerID, candidateID)
 	if err != nil {
 		return evidenceHistory{}, err
@@ -236,7 +236,7 @@ func (a *portableReviewAdmin) checkEvidencePublication(ctx context.Context, evid
 	}
 	localID := portablesource.EvidenceRegistrationAuditEntityID(local, evidence.Reference)
 	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, entity_id, old_value
-		FROM core.audit_log WHERE entity = 'portable_import_evidence' AND field = 'registration_published'
+		`+activePortableAudit+`entity = 'portable_import_evidence' AND field = 'registration_published'
 		AND new_value = $1 AND entity_id IN ($2, $3, $4)`, evidence.Revision,
 		localID,
 		portablesource.EvidenceRegistrationAuditEntityID(peer, evidence.Reference),
@@ -269,7 +269,7 @@ func (a *portableReviewAdmin) checkEvidencePublication(ctx context.Context, evid
 func (a *portableReviewAdmin) hasPeerEvidenceAudit(ctx context.Context, peer, reference string) (bool, error) {
 	var exists bool
 	err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM core.audit_log WHERE entity = 'portable_import_evidence'
+		SELECT 1`+activePortableAudit+`entity = 'portable_import_evidence'
 		AND entity_id = $1 AND field IN ('registration_intent', 'registration_published')
 	)`, portablesource.EvidenceRegistrationAuditEntityID(peer, reference)).Scan(&exists)
 	return exists, err
@@ -553,6 +553,13 @@ func (a *portableReviewAdmin) installScope(job string) (portableimport.Scope, bo
 }
 
 func (a *portableReviewAdmin) stagedActor(ctx context.Context, job string) (domain.ID, bool) {
+	if a.app.Pool != nil {
+		var first, last string
+		err := a.app.Pool.QueryRowContext(ctx, `SELECT COALESCE(MIN(actor_id), ''), COALESCE(MAX(actor_id), '')
+			`+activePortableAudit+`entity = 'portable_import_stage' AND entity_id = $1
+			AND field = 'state' AND new_value = 'staged'`, job).Scan(&first, &last)
+		return domain.ID(first), err == nil && first != "" && first == last
+	}
 	rows, err := a.app.Audit.Rows(ctx, audit.RowQuery{
 		Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "state",
 	})
