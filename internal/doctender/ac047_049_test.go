@@ -211,7 +211,7 @@ func TestAC049PersonSetFieldsSurviveReprocess(t *testing.T) {
 	if _, err := e.files.UpdateMetadata(e.ctx, e.attorney, f.ID, files.Metadata{CategoryID: &cat}); err != nil {
 		t.Fatal(err)
 	}
-	moved := e.walled
+	moved := e.second
 	if _, err := e.files.UpdateMetadata(e.ctx, e.attorney, f.ID, files.Metadata{MatterID: &moved}); err != nil {
 		t.Fatal(err)
 	}
