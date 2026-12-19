@@ -829,6 +829,26 @@ func TestSyncRefreshesBusyCopyOfLinkedExternalEvent(t *testing.T) {
 	}
 }
 
+func TestSyncDoesNotRefreshAnOutOfWindowBusyCopy(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingDetail, DetailBusy)
+	event := f.event(f.jordan, calendar.EventInput{Title: "Ordinary meeting", Kind: calendar.KindClientMeeting,
+		StartsAt: f.at(15, 15), EndsAt: f.at(15, 16), MatterID: f.matter.ID})
+	f.pull(f.firm)
+	copy := f.remote(firmCal, event)
+	f.clock.Add(90 * 24 * time.Hour)
+	f.set(SettingWindowBack, "10")
+	if err := f.fake.OutsideDelete(firmCal, copy.ID, "riley@example-law.test"); err != nil {
+		t.Fatal(err)
+	}
+	f.fake.ExpireToken(firmCal)
+	f.set(SettingDetail, DetailTitle)
+	f.pull(f.firm)
+	if _, found := f.fake.Find(firmCal, string(event.ID)); found {
+		t.Fatal("sync recreated an ordinary meeting outside its window")
+	}
+}
+
 // CAL-10: title_and_matter sends no notes, busy_only no title, full the notes.
 func TestCAL10DetailLevels(t *testing.T) {
 	f := newFixture(t)

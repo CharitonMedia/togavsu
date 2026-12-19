@@ -35,6 +35,9 @@ func (s *Service) BalancesReport(ctx context.Context, who domain.Principal, acco
 
 // ClientLedger is one client's entries with a running balance, optionally one matter.
 func (s *Service) ClientLedger(ctx context.Context, who domain.Principal, client, matter domain.ID) (Report, error) {
+	if clientOnly(who) {
+		return Report{}, domain.NotFound("trust")
+	}
 	if client.IsZero() {
 		return Report{}, domain.Invalid("client_id", "client_id is required")
 	}
@@ -48,6 +51,9 @@ func (s *Service) ClientLedger(ctx context.Context, who domain.Principal, client
 // AccountLedger is one account's entries with a running balance between two dates. The
 // opening balance row carries the visible entries before from_date.
 func (s *Service) AccountLedger(ctx context.Context, who domain.Principal, account domain.ID, from, to string) (Report, error) {
+	if clientOnly(who) {
+		return Report{}, domain.NotFound("trust")
+	}
 	if account.IsZero() {
 		return Report{}, domain.Invalid("trust_account_id", "trust_account_id is required")
 	}

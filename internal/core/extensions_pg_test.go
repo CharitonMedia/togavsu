@@ -685,6 +685,9 @@ func TestExtensionsMarketplaceAlerts(t *testing.T) {
 	if r := x.admin.must(http.StatusOK, "GET", "/api/v1/widgets/module-alerts", nil); !strings.Contains(r.body, "matter-clock") {
 		t.Fatalf("admin dashboard module-alerts widget: %s", r.body)
 	}
+	if r := x.admin.do("GET", "/api/v1/widgets/module-alerts?matter_id="+string(mustID(t)), nil); r.code != http.StatusNotFound {
+		t.Fatalf("module alerts with missing matter: %d %s", r.code, r.body)
+	}
 	if r := x.staff.do("GET", "/api/v1/widgets/module-alerts", nil); r.code < 400 {
 		t.Fatalf("staff read module alerts: %d", r.code)
 	}

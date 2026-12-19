@@ -20,7 +20,7 @@ func (s *Service) Entry(ctx context.Context, who domain.Principal, id domain.ID)
 	if err != nil {
 		return Entry{}, err
 	}
-	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, e.MatterID); err != nil {
+	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, ""); err != nil {
 		return Entry{}, err
 	}
 	return e, nil

@@ -493,7 +493,7 @@ func TestPGFlagAndPullAlertInstalledFirms(t *testing.T) {
 	}
 
 	// The admin dashboard's module-alerts widget shows it; other roles get nothing.
-	cat := dashboard.NewCatalog(map[string]dashboard.Source{"module-alerts": w.svc.WidgetSource()})
+	cat := dashboard.NewCatalog(map[string]dashboard.Source{"module-alerts": w.svc.WidgetSource()}, nil)
 	wd, err := cat.Load(w.ctx, w.admin, "module-alerts", nil)
 	if err != nil || len(wd.Rows) != 1 || wd.Rows[0].Subtitle != a.Warning || wd.Target.URL() != "/admin?tab=modules" || !strings.HasPrefix(wd.Rows[0].TargetPath, "/admin?tab=modules#alert-") {
 		t.Fatalf("widget %+v %v", wd, err)

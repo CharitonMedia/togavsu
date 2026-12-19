@@ -659,6 +659,12 @@ func TestPGReports(t *testing.T) {
 	w := e.in(TypeWithdrawal, 2500)
 	w.Description = "=HYPERLINK(\"http://example.test\")"
 	e.post(e.attorney, w)
+	if _, err := e.svc.ClientLedger(e.ctx, e.client, e.clientID, e.matter.ID); code(err) != domain.CodeNotFound {
+		t.Fatalf("portal client reached the firm client ledger: %v", err)
+	}
+	if _, err := e.svc.AccountLedger(e.ctx, e.client, e.account, "", ""); code(err) != domain.CodeNotFound {
+		t.Fatalf("portal client reached the firm account ledger: %v", err)
+	}
 	rep, err := e.svc.ClientLedger(e.ctx, e.accountant, e.clientID, "")
 	if err != nil || len(rep.Rows) != 2 || rep.Rows[1]["balance"] != "75.00" || rep.Rows[1]["amount"] != "-25.00" {
 		t.Fatalf("client ledger %+v %v", rep, err)

@@ -894,9 +894,12 @@ ORDER BY created_at DESC, id DESC LIMIT $4`, q.Module, at, id, q.Limit+one)
 				if !seen {
 					dec, err := s.canReadMatter(ctx, p, ev.MatterID)
 					if err != nil {
-						return nil, "", err
+						var apiErr *domain.APIError
+						if !errors.As(err, &apiErr) || apiErr.Code != domain.CodeNotFound {
+							return nil, "", err
+						}
 					}
-					ok = dec.Allow
+					ok = err == nil && dec.Allow
 					readable[ev.MatterID] = ok
 				}
 				if !ok {

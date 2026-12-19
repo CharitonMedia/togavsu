@@ -239,6 +239,9 @@ func TestPGRebuildRetriesAFailedCheck(t *testing.T) {
 	// record is missing.
 	for _, who := range []domain.Principal{e.admin, e.accountant} {
 		filter := EntryFilter{TrustAccountID: e.account}
+		if got, err := e.svc.Entry(e.ctx, who, carried); err != nil || got.ID != carried {
+			t.Fatalf("open carried-over row: %+v %v", got, err)
+		}
 		ledger, err := e.svc.Entries(e.ctx, who, filter)
 		if err != nil || len(ledger.Items) != 1 || ledger.Items[0].ID != carried {
 			t.Fatalf("carried-over ledger row missing: %+v %v", ledger, err)

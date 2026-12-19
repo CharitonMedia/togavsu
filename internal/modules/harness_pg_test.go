@@ -140,7 +140,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.cat = dashboard.NewCatalog(nil)
+	e.cat = dashboard.NewCatalog(nil, nil)
 	// The supervisor's stand-in starts each deployed module in this process with the
 	// secrets the core handed over: matter-clock unless a test routes the module elsewhere.
 	e.rt = testkit.NewRuntime(func() string { return e.srv.URL }, e.dsn)

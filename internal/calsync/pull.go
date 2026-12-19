@@ -91,7 +91,7 @@ func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error)
 			return res, e.failed(ctx, link, "", err)
 		}
 	}
-	if err := e.refreshBusyCopies(ctx, lk, &res); err != nil {
+	if err := e.refreshBusyCopies(ctx, lk, win, &res); err != nil {
 		return res, e.failed(ctx, link, "", err)
 	}
 	if link, err = e.d.Store.Link(ctx, id); err != nil {
@@ -106,7 +106,7 @@ func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error)
 }
 
 // refreshBusyCopies replaces stale Busy placeholders on still-eligible links.
-func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, res *PullResult) error {
+func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, win Window, res *PullResult) error {
 	detail, err := e.setting(ctx, SettingDetail)
 	if err != nil || detail == DetailBusy {
 		return err
@@ -130,7 +130,7 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, res *PullResu
 		if err != nil {
 			return err
 		}
-		if row.IsExternal() {
+		if row.IsExternal() || !win.Contains(row.Start(), row.End()) {
 			continue
 		}
 		targets, err := e.targets(ctx, row, nil)

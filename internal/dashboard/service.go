@@ -148,7 +148,7 @@ func New(d Deps) (*Service, error) {
 		return nil, errors.New("dashboard: settings registry is required")
 	}
 	if d.Catalog == nil {
-		d.Catalog = NewCatalog(nil)
+		d.Catalog = NewCatalog(nil, nil)
 	}
 	if d.Now == nil {
 		d.Now = time.Now
