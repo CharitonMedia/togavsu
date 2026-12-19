@@ -598,6 +598,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		if err := wireCalendarLayouts(ui, docs.calH); err != nil {
 			return fail(err)
 		}
+		if err := wireCalendarMoreLayouts(ui, docs.courtH, docs.calSyncH); err != nil {
+			return fail(err)
+		}
 		// The trust screens keep setups the same way (pagelayout.TrustPages).
 		for _, pg := range pagelayout.TrustPages() {
 			if err := ui.Dashboard.RegisterPage(pg); err != nil {
