@@ -65,6 +65,21 @@ func TestEveryScreenAndAdminTabHasAGuideTopic(t *testing.T) {
 			t.Errorf("%s has no guide topic", path)
 		}
 	}
+	// Arranged screens whose templates are shared with a parent page still need
+	// their own path, because the ? icon matches path segments.
+	for path, want := range map[string]string{
+		"/calendar/connected": "calendar", "/calendar/connected/deleted": "calendar",
+		"/calendar/connected/events/0190/link": "calendar",
+		"/calendar/court-proposals":            "calendar", "/calendar/court-proposals/0190": "calendar",
+		"/billing/plans/0190/edit": "billing-plans", "/billing/plans/0190/phone": "billing-plans",
+		"/billing/plans/0190/take": "billing-plans", "/billing/take-payment": "billing-plans",
+		"/billing/autopay/0190": "billing-autopay",
+	} {
+		got, ok := g.ForPath(path)
+		if !ok || got.ID != want {
+			t.Errorf("? on %s opens %q, want %q", path, got.ID, want)
+		}
+	}
 	roles := map[string]bool{}
 	for _, tut := range g.Tutorials() {
 		roles[tut.Tutorial] = true

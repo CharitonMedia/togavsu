@@ -39,6 +39,18 @@ type SourceReader interface {
 	Screen(text string) bool
 }
 
+// FiledMeta is a filed document's text and the version that text came from.
+type FiledMeta struct {
+	Text      string
+	VersionID domain.ID
+}
+
+// FiledMetaReader is a SourceReader that names the version it read, so a later
+// review can repeat the access and quarantine checks for that version.
+type FiledMetaReader interface {
+	ReadFiledMeta(ctx context.Context, p domain.Principal, fileID domain.ID) (FiledMeta, error)
+}
+
 // Dropped is text taken from a file the user dropped, without keeping the file.
 type Dropped struct {
 	Text string
@@ -119,9 +131,11 @@ type CaptureView struct {
 	Payload    string
 	// UpdateAction, UpdateName and UpdateKey keep an explicit update on the form
 	// when a value is refused, so the next submit retries that update.
+	// Target is that contact. Restoring the review reads it again.
 	UpdateAction string
 	UpdateName   string
 	UpdateKey    string
+	Target       domain.ID
 }
 
 // CanWriteContact reports whether this person may create and update contacts.

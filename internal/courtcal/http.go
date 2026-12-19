@@ -18,6 +18,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
@@ -41,6 +42,9 @@ type Handler struct {
 	Read func(ctx context.Context, p domain.Principal, row Proposal) (string, error)
 	// PageLimit returns api.page_size and api.max_page_size. Nil uses those settings' install defaults.
 	PageLimit func(ctx context.Context) (def, max int, err error)
+	// Layouts keeps each user's arrangement and named setups of the queue and the
+	// review page; nil draws the default arrangement.
+	Layouts   pagelayout.Layouts
 	templates *template.Template
 }
 
@@ -143,6 +147,7 @@ func (h *Handler) csrf(w http.ResponseWriter, r *http.Request) string {
 }
 
 type queueView struct {
+	shell
 	CSRF      string
 	Rows      []Proposal
 	Matters   []MatterOption
@@ -168,8 +173,13 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	s, err := h.arrange(r, p, PageQueue)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	h.render(w, r, "queue", "Court dates to review", queueView{
-		CSRF: h.csrf(w, r), Rows: rows, Matters: h.matters(r.Context(), p), Waiting: r.URL.Query().Get("waiting") == "1",
+		shell: s, CSRF: h.csrf(w, r), Rows: rows, Matters: h.matters(r.Context(), p), Waiting: r.URL.Query().Get("waiting") == "1",
 		BulkError: r.URL.Query().Get("bulk_error"),
 	})
 }
@@ -186,6 +196,7 @@ func (h *Handler) matters(ctx context.Context, p domain.Principal) []MatterOptio
 }
 
 type reviewView struct {
+	shell
 	CSRF          string
 	Row           Proposal
 	Preview       string
@@ -215,10 +226,15 @@ func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	s, err := h.arrange(r, p, PageReview)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	row, err := h.Svc.Get(r.Context(), p, domain.ID(r.PathValue("id")))
 	if err != nil {
 		h.render(w, r, "review", "Review court date", reviewView{
-			CSRF: h.csrf(w, r), Matters: h.matters(r.Context(), p),
+			shell: s, CSRF: h.csrf(w, r), Matters: h.matters(r.Context(), p),
 			Kinds: []string{KindHearing, KindAppearance, KindTrial, KindDeadline, KindCancel, KindReschedule, KindHistorical, KindFiling, KindRelative, KindMention},
 		})
 		return
@@ -230,7 +246,7 @@ func (h *Handler) review(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.render(w, r, "review", "Review court date", reviewView{
-		CSRF: h.csrf(w, r), Row: row, Preview: preview, VersionHref: versionHref(row), RenditionHref: renditionHref(row),
+		shell: s, CSRF: h.csrf(w, r), Row: row, Preview: preview, VersionHref: versionHref(row), RenditionHref: renditionHref(row),
 		Matters: h.matters(r.Context(), p),
 		Kinds:   []string{KindHearing, KindAppearance, KindTrial, KindDeadline, KindCancel, KindReschedule, KindHistorical, KindFiling, KindRelative, KindMention},
 	})

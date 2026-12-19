@@ -58,7 +58,7 @@ func TestBillingScreensDrawPanels(t *testing.T) {
 			`action="/pages/`+s.page+`/panels/`+s.panels[0]+`/hide"`, `action="/pages/`+s.page+`/panels/`+s.panels[0]+`/side"`)
 	}
 	// The layout pages list the billing screens for agents.
-	pages := e.atty.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	pages := layoutPages(t, e.atty)
 	has(t, pages, `"id":"billing-generate"`, `"id":"billing-invoice"`, `"id":"billing-reports"`, `"id":"hourly"`)
 }
 

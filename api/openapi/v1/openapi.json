@@ -61518,10 +61518,11 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "maxLength": 77,
+              "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
               "default": "home"
             },
-            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
+            "description": "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most."
           }
         ],
         "responses": {
@@ -61615,10 +61616,11 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "maxLength": 77,
+              "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
               "default": "home"
             },
-            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
+            "description": "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most."
           },
           {
             "$ref": "#/components/parameters/idempotencyKey"
@@ -61767,10 +61769,11 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "maxLength": 77,
+              "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
               "default": "home"
             },
-            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
+            "description": "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most."
           }
         ],
         "responses": {
@@ -61888,10 +61891,11 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "maxLength": 77,
+              "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
               "default": "home"
             },
-            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
+            "description": "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most."
           }
         ],
         "responses": {
@@ -62353,10 +62357,11 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "maxLength": 77,
+              "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
               "default": "home"
             },
-            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
+            "description": "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most."
           },
           {
             "$ref": "#/components/parameters/idempotencyKey"
@@ -62478,10 +62483,11 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "maxLength": 77,
+              "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
               "default": "home"
             },
-            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
+            "description": "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most."
           },
           {
             "$ref": "#/components/parameters/idempotencyKey"
@@ -62577,6 +62583,166 @@
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/api/v1/me/layout/panels/{panel}/{op}": {
+      "post": {
+        "operationId": "movePanel",
+        "summary": "Move, hide, or show one panel",
+        "description": "One Customize step on the page that page= names, for a page other than home. op is hide, show, up, down, side, or main: hide and show a panel, move it up or down among the shown panels of its tab and column, or move it to the side or main column. The body is optional; {\"past\": \"<panel id>\"} names the shown neighbor to swap with on up or down, skipping panels between them that are hidden. Any signed-in firm user may arrange a page they can open. Returns the working layout after the change. An unknown panel or op returns validation_failed.",
+        "tags": [
+          "Shell"
+        ],
+        "parameters": [
+          {
+            "name": "panel",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,191}$",
+              "description": "A panel id from GET /api/v1/layout-pages, or a module panel named module.<module>.<item>."
+            },
+            "description": "Path parameter panel."
+          },
+          {
+            "name": "op",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hide",
+                "show",
+                "up",
+                "down",
+                "side",
+                "main"
+              ]
+            },
+            "description": "Path parameter op."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 77,
+              "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
+              "default": "home"
+            },
+            "description": "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeLayout"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "layouts"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "layouts:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "layout.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "movePanel",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PanelMove"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/layout-pages": {
@@ -62742,10 +62908,11 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "maxLength": 77,
+              "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
               "default": "home"
             },
-            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
+            "description": "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most."
           }
         ],
         "responses": {
@@ -62849,7 +63016,7 @@
       "get": {
         "operationId": "getRoleLayout",
         "summary": "Get a role default layout",
-        "description": "The layout the admin set for the role.",
+        "description": "The layout the role starts with on one page: home, or the page that page= names. Away from home, a role with no layout set gets the page's standard panel order.",
         "tags": [
           "Shell"
         ],
@@ -62870,6 +63037,18 @@
               "description": "One role. A user may hold several."
             },
             "description": "Path parameter role."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 77,
+              "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
+              "default": "home"
+            },
+            "description": "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most."
           }
         ],
         "responses": {
@@ -62949,7 +63128,7 @@
       "put": {
         "operationId": "putRoleLayout",
         "summary": "Set a role default layout",
-        "description": "An admin sets the default widgets for a role.",
+        "description": "An admin sets the layout a role starts with on one page: home's widgets, or, with page=, the panels of a page that GET /api/v1/layout-pages lists. Users of that role who have not arranged the page start from it. A body page must match page=. An admin page takes a layout for the admin role only.",
         "tags": [
           "Shell"
         ],
@@ -62970,6 +63149,18 @@
               "description": "One role. A user may hold several."
             },
             "description": "Path parameter role."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 77,
+              "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
+              "default": "home"
+            },
+            "description": "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most."
           },
           {
             "$ref": "#/components/parameters/idempotencyKey"
@@ -98521,6 +98712,10 @@
             ],
             "description": "One role. A user may hold several."
           },
+          "page": {
+            "type": "string",
+            "description": "The page the layout is for: home, or a page id from GET /api/v1/layout-pages."
+          },
           "widgets": {
             "type": "array",
             "items": {
@@ -98532,7 +98727,18 @@
           "role",
           "widgets"
         ],
-        "description": "The admin-set default layout for a role."
+        "description": "The admin-set starting layout for a role on one page."
+      },
+      "PanelMove": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "past": {
+            "type": "string",
+            "description": "The id of the shown panel to swap with on up or down."
+          }
+        },
+        "description": "Optional body of a single panel move."
       },
       "WidgetCatalogItem": {
         "type": "object",
@@ -102670,6 +102876,90 @@
         ],
         "description": "One field of the module's settings form."
       },
+      "ManifestLayoutPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "maxLength": 32
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "tabs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*$",
+                  "maxLength": 32
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              "required": [
+                "id",
+                "title"
+              ]
+            },
+            "maxItems": 12
+          },
+          "panels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*$",
+                  "maxLength": 32
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "tab": {
+                  "type": "string",
+                  "description": "One of the page's tabs; empty on a page with tabs means the first tab."
+                },
+                "side": {
+                  "type": "boolean",
+                  "description": "Starts in the side column."
+                },
+                "hidden": {
+                  "type": "boolean",
+                  "description": "Starts hidden."
+                }
+              },
+              "required": [
+                "id",
+                "title"
+              ]
+            },
+            "description": "Panels in the order the screen draws them before anyone arranges it.",
+            "minItems": 1,
+            "maxItems": 40
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "panels"
+        ],
+        "description": "A module screen whose panels each user arranges. The core keeps each user's arrangement and saved setups under the page id m.{module_id}.{id}, lists it in GET /api/v1/layout-pages while the module is enabled, and serves it to the module with its token and the frame's context token."
+      },
       "ManifestAiTask": {
         "type": "object",
         "additionalProperties": false,
@@ -102965,6 +103255,14 @@
               "height"
             ],
             "description": "A slot above every staff page. Needs banner:show."
+          },
+          "layout_pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestLayoutPage"
+            },
+            "description": "Module screens each user arranges, with unique ids.",
+            "maxItems": 20
           }
         },
         "required": [

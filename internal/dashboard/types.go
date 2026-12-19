@@ -56,9 +56,11 @@ type Layout struct {
 	Current bool `json:"-"`
 }
 
-// RoleLayout is the admin-set default layout for one role.
+// RoleLayout is the admin-set starting layout for one role on one page: home's widgets,
+// or another page's panels.
 type RoleLayout struct {
 	Role      domain.Role    `json:"role"`
+	Page      string         `json:"page"`
 	Widgets   []LayoutWidget `json:"widgets"`
 	UpdatedAt time.Time      `json:"-"`
 	UpdatedBy domain.ID      `json:"-"`
@@ -130,7 +132,9 @@ type Store interface {
 	// SetDefault marks id as the user's only default layout of page; the zero id
 	// clears it.
 	SetDefault(ctx context.Context, user domain.ID, page string, id domain.ID, at time.Time) error
-	RoleLayout(ctx context.Context, role domain.Role) (RoleLayout, bool, error)
+	// RoleLayout is the admin's starting layout of page for role; PutRoleLayout stores
+	// l under l.Page (home when empty).
+	RoleLayout(ctx context.Context, role domain.Role, page string) (RoleLayout, bool, error)
 	PutRoleLayout(ctx context.Context, l RoleLayout) error
 	Prefs(ctx context.Context, user domain.ID) (Prefs, bool, error)
 	PutPrefs(ctx context.Context, user domain.ID, p Prefs, at time.Time) error

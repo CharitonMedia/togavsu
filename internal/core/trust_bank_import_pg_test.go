@@ -3,12 +3,14 @@ package core
 import (
 	"bytes"
 	"encoding/base64"
+	"html"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -91,6 +93,30 @@ func TestTrustBankImportBrowserForm(t *testing.T) {
 	if staged() != 1 {
 		t.Fatalf("mapping step staged %d uploads, want 1", staged())
 	}
+	link := regexp.MustCompile(`href="([^"]*upload_id=[^"]*)"`).FindStringSubmatch(r.body)
+	if link == nil || !strings.Contains(r.body, "Pick which column holds each value") {
+		t.Fatal("the mapping step's layout return lost the staged upload")
+	}
+	back := html.UnescapeString(link[1])
+	kept := f.staff.must(http.StatusOK, "GET", back, nil).body
+	if !strings.Contains(kept, "Pick which column holds each value") || !strings.Contains(kept, "upload_id") {
+		t.Fatal("Customize dropped the column preview")
+	}
+	f.staff.must(http.StatusOK, "PUT", "/api/v1/me/layout?page=trust-bank-import", map[string]any{"widgets": []map[string]any{
+		{"widget_id": "import-result", "x": 0, "y": 0, "w": 8, "h": 1},
+		{"widget_id": "import-next", "x": 0, "y": 1, "w": 8, "h": 1},
+		{"widget_id": "import-choose", "x": 0, "y": 2, "w": 8, "h": 1, "hidden": true},
+		{"widget_id": "import-sample", "x": 0, "y": 3, "w": 8, "h": 1},
+	}})
+	hidden := f.staff.must(http.StatusOK, "GET", back, nil).body
+	if strings.Contains(hidden, `data-panel="import-choose"`) || !strings.Contains(hidden, "upload_id") {
+		t.Fatal("a hidden choice panel dropped the staged upload")
+	}
+	f.staff.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/import-choose/show?page=trust-bank-import", nil)
+	shown := f.staff.must(http.StatusOK, "GET", back, nil).body
+	if !strings.Contains(shown, `data-panel="import-choose"`) || !strings.Contains(shown, "Pick which column holds each value") {
+		t.Fatal("showing the choice panel did not restore the preview")
+	}
 
 	// Sent by the page's script, the mapping step comes back as its own address, which
 	// shows it to this session while it is signed in and to no one else.
@@ -111,7 +137,7 @@ func TestTrustBankImportBrowserForm(t *testing.T) {
 	}
 	sb, sct := body(form.Fields, form.Fields.Get("csrf"), "dec.csv", []byte(bankImportCSV))
 	saved := serve("POST", action, sb, sct, session)
-	kept := saved.Header().Get(saveLocation)
+	kept = saved.Header().Get(saveLocation)
 	if saved.Code != http.StatusNoContent || !strings.HasPrefix(kept, action+"?"+saveAnswerParam+"=") {
 		t.Fatalf("script import: %d %v %s", saved.Code, saved.Header(), saved.Body.String())
 	}

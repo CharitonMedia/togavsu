@@ -1,8 +1,11 @@
 {{template "subnav" .}}
-{{$b := .Bank}}
-<section class="card">
-<h2>Bank statements</h2>
+{{template "trust-layout" .}}
+
+{{define "panel-bank-about"}}
 <p class="hint">Import the statement file your bank gives you, as OFX, QFX, QBO or CSV. Lines already imported are skipped. Togavsu then matches bank lines to ledger entries. The ledger itself never changes.</p>
+{{end}}
+
+{{define "panel-bank-accounts"}}{{$b := .Bank}}
 <div class="table-wrap"><table>
 <thead><tr><th>Account</th><th class="num">Imports</th><th class="num">Unmatched bank lines</th><th>Latest statement end</th><th></th>{{if $b.CanMatch}}<th>Import a statement</th>{{end}}</tr></thead>
 <tbody>
@@ -26,4 +29,4 @@
 {{else}}<tr><td colspan="6">No trust accounts yet. An admin adds them in Settings.</td></tr>{{end}}
 </tbody>
 </table></div>
-</section>
+{{end}}

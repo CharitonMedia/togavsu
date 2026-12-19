@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // The sign-off screens (PRD batch 3 sections 7.7 and 7.8): Sign off on the worksheet,
@@ -163,6 +164,9 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v.Signoff = sv
+	if !h.arrange(w, r, p, v, pagelayout.TrustSignoff(), signoffDrops(sv)...) {
+		return
+	}
 	h.render(w, r, "signoff.html", v)
 }
 

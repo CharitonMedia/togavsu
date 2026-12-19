@@ -9,6 +9,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -423,9 +424,9 @@ func receiptFormPath(path string) bool {
 // moduleRuntimeRoute reports a module token calling the runtime's module-facing routes
 // that either sit outside the published contract (verify, own settings, published view)
 // or need a trailing path wildcard the contract's single-segment {name} cannot express
-// (module secrets with / in the name, CORE-06). The module handler still enforces own-id
-// and scope rules.
-// ponytail: ceiling: verify/settings/views plus secrets wildcard. Upgrade path: contract
+// (module secrets with / in the name, CORE-06), and the module's screen layout calls
+// (modules.LayoutRoutes). The module handler still enforces own-id and scope rules.
+// ponytail: ceiling: verify/settings/views, module layout calls, plus secrets wildcard. Upgrade path: contract
 // path params that span segments. Trigger: OpenAPI gains a multi-segment secret name form.
 func moduleRuntimeRoute(r *http.Request, p domain.Principal) bool {
 	if p.ModuleID == "" || p.Source != domain.SourceModule {
@@ -442,6 +443,9 @@ func moduleRuntimeRoute(r *http.Request, p domain.Principal) bool {
 		"DELETE /api/v1/modules/{module_id}/secrets/{name...}":
 		return moduleIDOf(r.URL.Path) == p.ModuleID
 	}
+	if slices.Contains(modules.LayoutRoutes, pattern) {
+		return moduleIDOf(r.URL.Path) == p.ModuleID
+	}
 	return false
 }
 
@@ -456,6 +460,9 @@ var moduleRuntimeRoutes = func() *http.ServeMux {
 		"GET /api/v1/modules/{module_id}/secrets/{name...}",
 		"DELETE /api/v1/modules/{module_id}/secrets/{name...}",
 	} {
+		m.Handle(p, http.NotFoundHandler())
+	}
+	for _, p := range modules.LayoutRoutes {
 		m.Handle(p, http.NotFoundHandler())
 	}
 	return m
