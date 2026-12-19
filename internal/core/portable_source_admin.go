@@ -104,6 +104,9 @@ func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Pri
 	if err != nil {
 		return err
 	}
+	if r.PostFormValue("evidence_revision") != marker.revision {
+		return sourceStale()
+	}
 	sum := sha256.Sum256(evidence.Payload)
 	review := portablesource.EvidenceReview{
 		FirmID: install, ProfileID: profile.ID, JobID: job, ArchiveSHA256: digest,
@@ -139,6 +142,9 @@ func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Pr
 	}
 	if !hasMarker || a.evidenceText(r.Context(), install, marker) == "" {
 		return sourceUnavailable()
+	}
+	if r.PostFormValue("evidence_revision") != marker.revision {
+		return sourceStale()
 	}
 	binding, err := a.source().Confirm(r.Context(), p, portablesource.Confirmation{
 		FirmID: install, ProfileID: marker.profile, JobID: job,
@@ -219,6 +225,7 @@ func (a *portableReviewAdmin) decorateSource(ctx context.Context, p domain.Princ
 	if page.EvidencePayload == "" {
 		return page
 	}
+	page.EvidenceRevision = marker.revision
 	page.EvidenceState = dashboard.PortableEvidenceStored
 	if reviewed, ok := a.reviewRecorded(ctx, scope, marker.revision); ok && reviewed {
 		page.EvidenceState = dashboard.PortableEvidenceReviewed

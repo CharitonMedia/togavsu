@@ -42,11 +42,11 @@
 {{else if eq .EvidenceState "reviewed"}}
 <p role="status">Evidence review is recorded. Confirmation is a separate action. A matching label is not confirmation.</p>
 {{if .EvidencePayload}}<pre>{{.EvidencePayload}}</pre>{{end}}
-<form method="post" action="/admin/portable-import/{{.Job}}/source/confirm"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Confirm source evidence</button></form>
+<form method="post" action="/admin/portable-import/{{.Job}}/source/confirm"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="evidence_revision" value="{{.EvidenceRevision}}"><button type="submit">Confirm source evidence</button></form>
 {{else if eq .EvidenceState "stored"}}
 <p role="status">Independent evidence is stored for this upload. Review that evidence before confirmation.</p>
 {{if .EvidencePayload}}<pre>{{.EvidencePayload}}</pre>{{end}}
-<form method="post" action="/admin/portable-import/{{.Job}}/source/review"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Record evidence review</button></form>
+<form method="post" action="/admin/portable-import/{{.Job}}/source/review"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="evidence_revision" value="{{.EvidenceRevision}}"><button type="submit">Record evidence review</button></form>
 {{else if eq .EvidenceState "earlier"}}
 <p role="status">Stage this archive again to record independent evidence. Reload and cancel still work for this upload.</p>
 {{else if eq .EvidenceState "stale"}}

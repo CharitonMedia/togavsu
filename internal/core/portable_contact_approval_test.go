@@ -49,7 +49,7 @@ func TestPortableContactApproval(t *testing.T) {
 	rh := newReviewHarness(t)
 	svc := bindContactApproval(t, rh)
 	job := confirmReady(t, rh, approvalArchive(t))
-	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision))
 	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
 	page := rh.follow(reviewOwnerA, confirmed)
 	body := page.Body.String()
@@ -210,7 +210,7 @@ func TestPortableContactApprovalPendingAndRace(t *testing.T) {
 	rh := newReviewHarness(t)
 	bindContactApproval(t, rh)
 	job := confirmReady(t, rh, approvalArchive(t))
-	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}}), "Source evidence confirmed.")
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision)), "Source evidence confirmed.")
 	body := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "").Body.String()
 	revision := approvalRevision(t, body)
 	form := url.Values{
@@ -245,7 +245,7 @@ func TestPortableContactApprovalPendingAndRace(t *testing.T) {
 	rh = newReviewHarness(t)
 	bindContactApproval(t, rh)
 	job = confirmReady(t, rh, approvalArchive(t))
-	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}}), "Source evidence confirmed.")
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision)), "Source evidence confirmed.")
 	body = rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "").Body.String()
 	revision = approvalRevision(t, body)
 	form = url.Values{
@@ -295,7 +295,7 @@ func TestPortableContactApprovalLargeSelection(t *testing.T) {
 	rh := newReviewHarness(t)
 	bindContactApproval(t, rh)
 	job := confirmReady(t, rh, approvalBulkArchive(t, count))
-	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}}), "Source evidence confirmed.")
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision)), "Source evidence confirmed.")
 	body := rh.do(http.MethodGet, dashboard.PortableReviewPath+"/"+job, reviewOwnerA, string(domain.RoleAdmin), nil, "").Body.String()
 	firstID := approvalBulkID(1)
 	lastID := approvalBulkID(count)
@@ -341,8 +341,7 @@ func TestPortableContactApprovalLargeSubset(t *testing.T) {
 	rh := newReviewHarness(t)
 	bindContactApproval(t, rh)
 	job := confirmReady(t, rh, approvalBulkArchive(t, count))
-	csrf := url.Values{"csrf": {reviewCSRF}}
-	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), csrf)
+	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision))
 	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
 	body := rh.follow(reviewOwnerA, confirmed).Body.String()
 	allRevision := approvalRevision(t, body)
@@ -529,8 +528,8 @@ func TestPortableContactApprovalRealAuthSubset(t *testing.T) {
 		form         url.Values
 	}{
 		{sourcePath(job), "Independent evidence saved.", intake},
-		{reviewPath(job), "Evidence review recorded.", url.Values{"csrf": {login.CSRFToken}}},
-		{confirmPath(job), "Source evidence confirmed.", url.Values{"csrf": {login.CSRFToken}}},
+		{reviewPath(job), "Evidence review recorded.", sourceRevisionForm(login.CSRFToken, reviewRevision)},
+		{confirmPath(job), "Source evidence confirmed.", sourceRevisionForm(login.CSRFToken, reviewRevision)},
 	} {
 		rec := authForm(routes, step.path, step.form, session)
 		if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), url.QueryEscape(step.notice)) {
