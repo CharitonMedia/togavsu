@@ -82,7 +82,7 @@ func (g Gate) VisibleMatter(ctx context.Context, who domain.Principal, matterID 
 	return g.Allow(ctx, who, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matterID})
 }
 
-// FilterMatters drops matters the caller cannot see. One wall check per id.
+// FilterMatters drops matters the caller cannot see. One check per id.
 func (g Gate) FilterMatters(ctx context.Context, who domain.Principal, matters []domain.Matter) ([]domain.Matter, error) {
 	var out []domain.Matter
 	for _, matter := range matters {

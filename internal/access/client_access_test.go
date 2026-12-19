@@ -46,7 +46,7 @@ func TestClientMatterAccessWindow(t *testing.T) {
 		domain.MatterParty{Meta: domain.Meta{ID: "party-3"}, MatterID: "matter-closed-stale", ContactID: contactID, Role: "client"},
 	)
 	reader := Reader{
-		Walls: wallsFake{f}, Parties: partyFake{f}, Users: userFake{f},
+		Parties: partyFake{f}, Users: userFake{f},
 		Matters: matters, Now: func() time.Time { return now },
 		Days: func(context.Context) int { return domain.ClientAccessDaysAfterClose },
 	}
