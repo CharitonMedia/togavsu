@@ -164,8 +164,8 @@ func TestProviderRestoresBusyVisibilityConditionally(t *testing.T) {
 	if event, _ := e.fake.Event(firmCal, busy.ID); event.Visibility != "private" {
 		t.Fatalf("Busy copy visibility = %q, want private", event.Visibility)
 	}
-	moved, err := e.fake.EditEvent(firmCal, busy.ID, jordan, func(event *google.Event) {
-		event.Start, event.End = google.At(start.Add(time.Hour)), google.At(start.Add(2*time.Hour))
+	moved, err := e.fake.EditEvent(firmCal, busy.ID, jordan, func(event *googlefake.Event) {
+		event.Start.DateTime, event.End.DateTime = start.Add(time.Hour).Format(time.RFC3339), start.Add(2*time.Hour).Format(time.RFC3339)
 	})
 	if err != nil {
 		t.Fatal(err)
