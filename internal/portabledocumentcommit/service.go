@@ -77,7 +77,8 @@ func New(repo *portableimport.Repository, approval *portabledocumentapproval.Ser
 //
 // Order:
 //  1. Check this installation and the caller's current authority, including
-//     files:write for a bearer token. An unauthorized caller gets the uniform
+//     files:write for a bearer token, both as it authenticated and as its
+//     stored token reads now. An unauthorized caller gets the uniform
 //     unavailable response and no revision-specific result. This step does
 //     not read the upload.
 //  2. Revalidate on a detached context. A missing approval audit commits in
@@ -87,8 +88,10 @@ func New(repo *portableimport.Repository, approval *portabledocumentapproval.Ser
 //  4. Recheck authority, the evidence pointer, the approval, the held
 //     operation, and its publication audit without writing.
 //  5. Import through the file service while the exclusion is held. The file
-//     transaction locks authority and rechecks the held operation once more
-//     before it commits.
+//     transaction locks the caller's API token, the caller, the approver, and
+//     the folder, decides from those rows, and rechecks the held operation
+//     once more before it commits. Both replay exits make the same decision in
+//     their own transaction before they return a stored file.
 func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Request) (Result, error) {
 	if s == nil || s.documents == nil {
 		return Result{}, ErrUnavailable
@@ -103,6 +106,9 @@ func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Re
 		return Result{}, ErrUnavailable
 	}
 	if err := s.approval.AuthorizeCaller(ctx, principal); err != nil {
+		return Result{}, err
+	}
+	if err := s.currentToken(ctx, principal); err != nil {
 		return Result{}, err
 	}
 	if req.Revision == "" {
@@ -202,16 +208,33 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 	}, nil
 }
 
-// holdAuthorization locks the caller, the original approver, and the
-// destination folder for the rest of the open file transaction, and decides
-// from those locked rows. A later user update or folder change waits until
-// this transaction commits, or it has already committed and this decision
-// sees it. The approver id comes from the staged approval, which this call
-// already holds against replacement.
+// currentToken refuses a bearer caller whose stored API token is no longer
+// live or no longer holds files:write, before any staged data is read or any
+// byte is written. It does not lock; holdAuthorization makes the decision
+// that counts, under the token row lock.
+func (s *Service) currentToken(ctx context.Context, principal domain.Principal) error {
+	live, scopes, err := s.documents.PortableTokenScopes(ctx, principal)
+	if err != nil {
+		return refuseLookup(err)
+	}
+	if !live {
+		return portabledocumentapproval.ErrUnavailable
+	}
+	stored := principal
+	stored.Scopes = scopes
+	return portabledocumentapproval.RequireCommitScope(stored)
+}
+
+// holdAuthorization locks the caller's API token, the caller, the original
+// approver, and the destination folder for the rest of the open file
+// transaction, and decides from those locked rows. A later token revocation,
+// user update, or folder change waits until this transaction commits, or it
+// has already committed and this decision sees it. The approver id comes from
+// the staged approval, which this call already holds against replacement.
 func (s *Service) holdAuthorization(ctx context.Context, principal domain.Principal, req Request, grant portabledocumentapproval.Grant) error {
-	// The locked rows decide role and status, not a token's scopes. A bearer
-	// caller without files:write is refused before any row is locked, on the
-	// write and on both replay exits.
+	// A bearer caller without files:write as it authenticated is refused
+	// before any row is locked, on the write and on both replay exits. The
+	// token's stored scopes are checked again below, under its lock.
 	if err := portabledocumentapproval.RequireCommitScope(principal); err != nil {
 		return err
 	}
@@ -219,12 +242,17 @@ func (s *Service) holdAuthorization(ctx context.Context, principal domain.Princi
 	if err != nil || held.Cancelled || !held.ApprovalOK || held.Approval.AdministratorID == "" {
 		return ErrUnavailable
 	}
-	auth, err := s.documents.LockPortableAuthorization(ctx, principal.UserID, domain.ID(held.Approval.AdministratorID), domain.ID(grant.MatterID), domain.ID(grant.FolderID))
+	auth, err := s.documents.LockPortableAuthorization(ctx, principal, domain.ID(held.Approval.AdministratorID), domain.ID(grant.MatterID), domain.ID(grant.FolderID))
 	if err != nil {
 		return err
 	}
 	if !auth.CallerAllowed {
 		return portabledocumentapproval.ErrUnavailable
+	}
+	stored := principal
+	stored.Scopes = auth.CallerScopes
+	if err := portabledocumentapproval.RequireCommitScope(stored); err != nil {
+		return err
 	}
 	if !auth.ApproverAllowed {
 		return portabledocumentapproval.ErrStale

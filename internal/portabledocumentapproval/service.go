@@ -416,6 +416,12 @@ func (s *Service) derive(ctx context.Context, principal domain.Principal, req Re
 	if err != nil {
 		return material{}, err
 	}
+	// The file writers accept exactly these source ids and media types, so
+	// nothing is approved that cannot be committed.
+	if !domain.PortableSourceID(document.SourceID) || !domain.PortableSourceID(version.SourceID) ||
+		!domain.PortableMediaType(version.MediaType) || strings.TrimSpace(version.MediaType) != version.MediaType {
+		return material{}, Denial{Reason: ReasonRejected}
+	}
 	if err := s.authorizeDestination(ctx, principal, req.MatterID, req.FolderID); err != nil {
 		return material{}, err
 	}

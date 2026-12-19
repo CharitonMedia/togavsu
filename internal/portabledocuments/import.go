@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"math"
-	"mime"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -222,24 +221,10 @@ func displayName(name string) bool {
 	return utf8.ValidString(name) && !strings.ContainsAny(name, "/\\\x00")
 }
 
+// declaredMedia is domain.PortableMediaType, the rule approval and the file
+// writers apply.
 func declaredMedia(value string) bool {
-	if value == "" || len(value) > nameLimit || controls(value) {
-		return false
-	}
-	parsed, _, err := mime.ParseMediaType(value)
-	return err == nil && mediaPair(parsed)
-}
-
-func mediaPair(parsed string) bool {
-	parts := strings.Split(parsed, "/")
-	var count int
-	for _, part := range parts {
-		if part == "" {
-			return false
-		}
-		count++
-	}
-	return count == one+one
+	return domain.PortableMediaType(value)
 }
 
 func controls(value string) bool {

@@ -1042,12 +1042,17 @@ func (w *world) replayOriginal(caller domain.Principal) files.PortableOriginal {
 		InstallationID: w.install, SourceSystem: w.system, DatasetID: w.dataset,
 		SourceFileID: sourceFile, SourceVersionID: sourceVer, ArchiveSHA256: hex.EncodeToString(archive[:]),
 		BeforeCommit: func(ctx context.Context) error {
-			auth, err := svc.LockPortableAuthorization(ctx, caller.UserID, approver, matter, folder)
+			auth, err := svc.LockPortableAuthorization(ctx, caller, approver, matter, folder)
 			if err != nil {
 				return err
 			}
 			if !auth.CallerAllowed {
 				return portabledocumentapproval.ErrUnavailable
+			}
+			stored := caller
+			stored.Scopes = auth.CallerScopes
+			if err := portabledocumentapproval.RequireCommitScope(stored); err != nil {
+				return err
 			}
 			if !auth.ApproverAllowed {
 				return portabledocumentapproval.ErrStale

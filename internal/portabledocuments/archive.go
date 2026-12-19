@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 const (
@@ -618,14 +620,14 @@ func reasonToken(value string) bool {
 }
 
 func originalPath(fileID, versionID string) (string, bool) {
-	if !safeToken(fileID) || !safeToken(versionID) {
+	if !domain.PortableSourceID(fileID) || !domain.PortableSourceID(versionID) {
 		return "", false
 	}
 	return "documents/" + fileID + "/" + versionID + "/original", true
 }
 
 func renditionPath(fileID, versionID, renditionID string) (string, bool) {
-	if !safeToken(fileID) || !safeToken(versionID) || !safeToken(renditionID) {
+	if !domain.PortableSourceID(fileID) || !domain.PortableSourceID(versionID) || !safeToken(renditionID) {
 		return "", false
 	}
 	return "documents/" + fileID + "/" + versionID + "/renditions/" + renditionID, true
@@ -645,10 +647,10 @@ func classify(name string) memberClass {
 		return memberClass{kind: "unsafe"}
 	}
 	tail, renditionID, isRendition := strings.Cut(rest, "/")
-	if !isRendition && tail == "original" && safeToken(fileID) && safeToken(versionID) {
+	if !isRendition && tail == "original" && domain.PortableSourceID(fileID) && domain.PortableSourceID(versionID) {
 		return memberClass{kind: "original", fileID: fileID, versionID: versionID}
 	}
-	if isRendition && tail == "renditions" && !strings.Contains(renditionID, "/") && safeToken(fileID) && safeToken(versionID) && safeToken(renditionID) {
+	if isRendition && tail == "renditions" && !strings.Contains(renditionID, "/") && domain.PortableSourceID(fileID) && domain.PortableSourceID(versionID) && safeToken(renditionID) {
 		return memberClass{kind: "rendition", fileID: fileID, versionID: versionID, renditionID: renditionID}
 	}
 	return memberClass{kind: "unsafe"}

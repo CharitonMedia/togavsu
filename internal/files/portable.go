@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"mime"
 	"strings"
 	"unicode"
 
@@ -221,10 +220,8 @@ func validPortableOriginal(in PortableOriginal) error {
 	if in.Size < zero || !validSHA(in.SHA256) || !validSHA(in.ArchiveSHA256) || !validMediaType(in.MediaType) {
 		return domain.Invalid("sha256", "the original size and digest are required")
 	}
-	for _, part := range []string{in.InstallationID, in.SourceFileID, in.SourceVersionID} {
-		if !portableToken(part) {
-			return domain.Invalid("source", "the source identity is required")
-		}
+	if !portableToken(in.InstallationID) || !domain.PortableSourceID(in.SourceFileID) || !domain.PortableSourceID(in.SourceVersionID) {
+		return domain.Invalid("source", "the source identity is required")
 	}
 	if !domain.PortableSourceLabel(in.SourceSystem) || !domain.PortableSourceLabel(in.DatasetID) {
 		return domain.Invalid("source", "the source identity is required")
@@ -246,27 +243,13 @@ func validSHA(value string) bool {
 	return true
 }
 
+// validMediaType is domain.PortableMediaType, the rule approval and the
+// importer also apply. ParseMediaType accepts parameter whitespace, such as
+// "charset=utf-8", and also Content-Disposition values that have no subtype,
+// which the rule refuses. The declared text is what provenance stores;
+// parsing does not rewrite it.
 func validMediaType(value string) bool {
-	if value == "" || len(value) > maxName || controls(value) {
-		return false
-	}
-	// ParseMediaType accepts parameter whitespace, such as "charset=utf-8", and
-	// also Content-Disposition values that have no subtype. The declared text
-	// is what provenance stores; parsing does not rewrite it.
-	parsed, _, err := mime.ParseMediaType(value)
-	return err == nil && mediaPair(parsed)
-}
-
-func mediaPair(parsed string) bool {
-	parts := strings.Split(parsed, "/")
-	var count int
-	for _, part := range parts {
-		if part == "" {
-			return false
-		}
-		count++
-	}
-	return count == int(zero)+1+1
+	return domain.PortableMediaType(value)
 }
 
 func portableToken(value string) bool {
@@ -416,41 +399,77 @@ func portableUnique(err error) bool {
 }
 
 // PortableAuthorization is the administrator and destination decision read
-// while the user and folder rows are locked. The open file transaction holds
-// those locks until it commits or rolls back, so a user update or a folder
-// change waits for that decision or is already visible in it.
+// while the token, user, and folder rows are locked. The open file
+// transaction holds those locks until it commits or rolls back, so a token
+// revocation, a user update, or a folder change waits for that decision or is
+// already visible in it.
 type PortableAuthorization struct {
 	CallerAllowed   bool
 	ApproverAllowed bool
 	DestinationOK   bool
+	// CallerScopes are the scopes stored on the caller's API token when the
+	// row was locked, not the scopes it held when the request authenticated.
+	// They are empty for a signed-in session, which is authorized by role.
+	CallerScopes []string
 }
 
-// LockPortableAuthorization reads the caller, the original approver, and the
-// destination folder under row locks. The caller must already be inside this
-// service's file transaction. The locks stay until that transaction ends.
-// User ids are locked in id order, then the folder.
+// LockPortableAuthorization reads the caller's API token, the caller, the
+// original approver, and the destination folder under row locks. The caller
+// must already be inside this service's file transaction. The locks stay
+// until that transaction ends. The token is locked first, then user ids in id
+// order, then the folder.
 //
-// The lock is FOR NO KEY UPDATE. The file and provenance inserts earlier in
-// this transaction already hold FOR KEY SHARE on the administrator through
-// saved_by and created_by. FOR UPDATE conflicts with another transaction's
-// key-share lock, so two valid commits would deadlock. FOR NO KEY UPDATE does
-// not. It still conflicts with UPDATE and DELETE, so a revocation or a folder
-// move waits until this transaction ends, or it has already committed and
-// this read sees it. An empty folder is a matter-root original and has no
-// folder row to hold.
-func (s *Service) LockPortableAuthorization(ctx context.Context, callerID, approverID, matterID, folderID domain.ID) (PortableAuthorization, error) {
-	if s == nil || s.st == nil || audit.Tx(ctx, s.st.pool) == nil {
+// A bearer caller is allowed only while the token named by caller.TokenID is
+// live under the identity token store's rule: the row exists, is not revoked,
+// still belongs to caller.UserID, is not a module token, and holds at least
+// one scope. Its stored scopes are returned. Tokens have no expiry column;
+// revocation is how a token ends. A bearer caller without a token id is
+// refused.
+//
+// The token lock is FOR SHARE. Revocation is an UPDATE of that row, so it
+// waits until this transaction ends, or it has already committed and this
+// read sees the revoked row. Two commits with one token do not wait on each
+// other. Revocation changes only the token row and writes its audit row, so it
+// never waits on a lock this transaction holds, and the order cannot cycle.
+//
+// The user and folder locks are FOR NO KEY UPDATE. The file and provenance
+// inserts earlier in this transaction already hold FOR KEY SHARE on the
+// administrator through saved_by and created_by. FOR UPDATE conflicts with
+// another transaction's key-share lock, so two valid commits would deadlock.
+// FOR NO KEY UPDATE does not. It still conflicts with UPDATE and DELETE, so a
+// revocation or a folder move waits until this transaction ends, or it has
+// already committed and this read sees it. An empty folder is a matter-root
+// original and has no folder row to hold.
+//
+// Every read runs on the transaction's own connection. The locking clauses
+// are PostgreSQL's; on any other store dialect nothing is read and the
+// decision fails closed.
+func (s *Service) LockPortableAuthorization(ctx context.Context, caller domain.Principal, approverID, matterID, folderID domain.ID) (PortableAuthorization, error) {
+	if s == nil || s.st == nil || !s.st.rowLocks() || audit.Tx(ctx, s.st.pool) == nil {
 		return PortableAuthorization{}, ErrPortableAuthorization
 	}
-	if callerID == "" || approverID == "" || matterID == "" {
+	if caller.UserID == "" || approverID == "" || matterID == "" {
 		return PortableAuthorization{}, ErrPortableAuthorization
 	}
-	ids := []domain.ID{callerID}
-	if approverID != callerID {
-		if string(approverID) < string(callerID) {
-			ids = []domain.ID{approverID, callerID}
+	callerOK := true
+	var scopes []string
+	switch caller.Source {
+	case domain.SourceUI:
+	case domain.SourceAPIToken:
+		var err error
+		callerOK, scopes, err = s.st.portableTokenScopes(ctx, caller, true)
+		if err != nil {
+			return PortableAuthorization{}, err
+		}
+	default:
+		callerOK = false
+	}
+	ids := []domain.ID{caller.UserID}
+	if approverID != caller.UserID {
+		if string(approverID) < string(caller.UserID) {
+			ids = []domain.ID{approverID, caller.UserID}
 		} else {
-			ids = []domain.ID{callerID, approverID}
+			ids = []domain.ID{caller.UserID, approverID}
 		}
 	}
 	allowed := map[domain.ID]bool{}
@@ -469,15 +488,37 @@ func (s *Service) LockPortableAuthorization(ctx context.Context, callerID, appro
 			return PortableAuthorization{}, err
 		}
 	}
+	if !callerOK {
+		scopes = nil
+	}
 	return PortableAuthorization{
-		CallerAllowed: allowed[callerID], ApproverAllowed: allowed[approverID], DestinationOK: destinationOK,
+		CallerAllowed: callerOK && allowed[caller.UserID], ApproverAllowed: allowed[approverID], DestinationOK: destinationOK, CallerScopes: scopes,
 	}, nil
+}
+
+// PortableTokenScopes reads, without a lock, whether caller's API token is
+// live under the same rule LockPortableAuthorization applies, and returns its
+// stored scopes. A signed-in session reports true with no scopes. It lets a
+// commit refuse a revoked token before it reads staged data or writes bytes;
+// the locked read inside the file transaction still decides.
+func (s *Service) PortableTokenScopes(ctx context.Context, caller domain.Principal) (bool, []string, error) {
+	if s == nil || s.st == nil {
+		return false, nil, ErrPortableAuthorization
+	}
+	switch caller.Source {
+	case domain.SourceUI:
+		return true, nil, nil
+	case domain.SourceAPIToken:
+		return s.st.portableTokenScopes(ctx, caller, false)
+	default:
+		return false, nil, nil
+	}
 }
 
 func (s *Service) lockedAdministrator(ctx context.Context, id domain.ID) (bool, error) {
 	var roles string
 	var active, mustChange int64
-	err := s.st.row(ctx, `SELECT roles, active, must_change_password FROM users AS portable_auth_user WHERE id = ? FOR NO KEY UPDATE`, string(id)).Scan(&roles, &active, &mustChange)
+	err := s.st.row(ctx, s.st.lockFor(`SELECT roles, active, must_change_password FROM users AS portable_auth_user WHERE id = ?`, lockNoKeyUpdate), string(id)).Scan(&roles, &active, &mustChange)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -493,7 +534,7 @@ func (s *Service) lockedAdministrator(ctx context.Context, id domain.ID) (bool, 
 
 func (s *Service) lockedFolder(ctx context.Context, id, matter domain.ID) (bool, error) {
 	var got string
-	err := s.st.row(ctx, `SELECT matter_id FROM folders AS portable_auth_folder WHERE id = ? FOR NO KEY UPDATE`, string(id)).Scan(&got)
+	err := s.st.row(ctx, s.st.lockFor(`SELECT matter_id FROM folders AS portable_auth_folder WHERE id = ?`, lockNoKeyUpdate), string(id)).Scan(&got)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

@@ -260,10 +260,8 @@ func validPortableHistory(in PortableHistory) error {
 	if !validSHA(in.ArchiveSHA256) {
 		return domain.Invalid("sha256", "the original size and digest are required")
 	}
-	for _, part := range []string{in.InstallationID, in.SourceFileID} {
-		if !portableToken(part) {
-			return domain.Invalid("source", "the source identity is required")
-		}
+	if !portableToken(in.InstallationID) || !domain.PortableSourceID(in.SourceFileID) {
+		return domain.Invalid("source", "the source identity is required")
 	}
 	if !domain.PortableSourceLabel(in.SourceSystem) || !domain.PortableSourceLabel(in.DatasetID) {
 		return domain.Invalid("source", "the source identity is required")
@@ -273,7 +271,7 @@ func validPortableHistory(in PortableHistory) error {
 	}
 	seen := map[string]struct{}{}
 	for i, version := range in.Versions {
-		if version.Size < zero || !validSHA(version.SHA256) || !validMediaType(version.MediaType) || !portableToken(version.SourceVersionID) {
+		if version.Size < zero || !validSHA(version.SHA256) || !validMediaType(version.MediaType) || !domain.PortableSourceID(version.SourceVersionID) {
 			return domain.Invalid("sha256", "the original size and digest are required")
 		}
 		if _, dup := seen[version.SourceVersionID]; dup || version.SourceVersionNumber != int64(i)+int64(zero)+1 || version.SourceVersionNumber > int64(math.MaxInt32) {

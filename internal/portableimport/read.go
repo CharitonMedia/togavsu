@@ -43,7 +43,6 @@ var (
 	currencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
 	minorPattern    = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
 	entityPattern   = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	segmentPattern  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
 type parsedArchive struct {
@@ -1395,14 +1394,10 @@ func validSHA256(value string) bool {
 }
 
 func documentPath(fileID, versionID string) (string, bool) {
-	if !pathSegment(fileID) || !pathSegment(versionID) {
+	if !domain.PortableSourceID(fileID) || !domain.PortableSourceID(versionID) {
 		return "", false
 	}
 	return "documents/" + fileID + "/" + versionID + "/original", true
-}
-
-func pathSegment(value string) bool {
-	return segmentPattern.MatchString(value) && value != "." && value != ".."
 }
 
 func zipMembers(archive io.ReaderAt, size int64, lim limits) (map[string]*zip.File, error) {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
 )
 
@@ -248,7 +249,7 @@ func (c *checker) files() (map[string]fileRec, error) {
 	records := map[string]fileRec{}
 	err := c.eachRecord("data/files.jsonl", func(fields map[string]json.RawMessage) error {
 		id, ok := parseString(fields["id"])
-		if !ok || !safeToken(id) {
+		if !ok || !domain.PortableSourceID(id) {
 			c.add(codeUnsafePath, entityFiles, "")
 			return nil
 		}
@@ -347,7 +348,7 @@ func versionIDs(records map[string]versionRec) map[string]struct{} {
 
 func (c *checker) version(fields map[string]json.RawMessage, numbers map[string]map[uint64]struct{}) versionRec {
 	id, ok := parseString(fields["id"])
-	if !ok || !safeToken(id) {
+	if !ok || !domain.PortableSourceID(id) {
 		c.add(codeUnsafePath, entityVersions, "")
 		return versionRec{}
 	}

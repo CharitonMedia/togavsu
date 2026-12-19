@@ -10,10 +10,10 @@ import (
 )
 
 // The in-transaction authorization decision, which runs on the first write
-// and on both replay exits, refuses a token without files:write before it
-// reads the held approval or locks a row. The locked rows decide only role
-// and status, so they cannot stand in for the scope. This service has no
-// staging repository or file service: a step that read either would panic.
+// and on both replay exits, refuses a token without files:write as it
+// authenticated before it reads the held approval or locks a row. The locked
+// token row is checked after that, in the PostgreSQL tests. This service has
+// no staging repository or file service: a step that read either would panic.
 func TestHoldAuthorizationRefusesInsufficientScopeFirst(t *testing.T) {
 	admin := domain.Principal{UserID: "synthetic-admin", Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceAPIToken}
 	for name, scopes := range map[string][]string{

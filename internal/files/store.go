@@ -3,6 +3,7 @@ package files
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -891,4 +892,57 @@ func (s *store) categoryExists(ctx context.Context, name string) (bool, error) {
 	var n int
 	err := s.row(ctx, `SELECT COUNT(*) FROM doc_categories WHERE name = ?`, name).Scan(&n)
 	return n != int(zero), err
+}
+
+// Row lock strengths for a portable authorization decision. They are
+// PostgreSQL's locking clauses and are added only through lockFor.
+const (
+	lockShare       = "FOR SHARE"
+	lockNoKeyUpdate = "FOR NO KEY UPDATE"
+)
+
+// rowLocks reports whether this store can hold a row lock for the rest of a
+// transaction. A decision that depends on one fails closed when it cannot.
+func (s *store) rowLocks() bool { return s.dialect == "postgres" }
+
+// lockFor adds a row locking clause to query on PostgreSQL, as lockFile and
+// lockFolder do. Callers that must hold the lock check rowLocks first.
+func (s *store) lockFor(query, clause string) string {
+	if !s.rowLocks() {
+		return query
+	}
+	return query + " " + clause
+}
+
+// portableTokenScopes reads caller's API token, FOR SHARE when lock is set,
+// and reports whether it is live under the identity token store's rule: the
+// row exists, revoked_at is empty, it is bound to caller.UserID and to no
+// module, and its stored JSON scope list is not empty. Its stored scopes are
+// returned. The row is read on the transaction's connection when one is open.
+func (s *store) portableTokenScopes(ctx context.Context, caller domain.Principal, lock bool) (bool, []string, error) {
+	if caller.TokenID.IsZero() || caller.UserID.IsZero() || caller.ModuleID != "" {
+		return false, nil, nil
+	}
+	query := `SELECT user_id, module_id, scopes, revoked_at FROM api_tokens AS portable_auth_token WHERE id = ?`
+	if lock {
+		query = s.lockFor(query, lockShare)
+	}
+	var user sql.NullString
+	var module, raw string
+	var revoked sql.NullInt64
+	err := s.row(ctx, query, string(caller.TokenID)).Scan(&user, &module, &raw, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	if revoked.Valid || !user.Valid || domain.ID(user.String) != caller.UserID || module != "" {
+		return false, nil, nil
+	}
+	var scopes []string
+	if raw == "" || json.Unmarshal([]byte(raw), &scopes) != nil || len(scopes) == int(zero) {
+		return false, nil, nil
+	}
+	return true, scopes, nil
 }

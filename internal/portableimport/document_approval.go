@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"mime"
 	"os"
 	"path/filepath"
 	"strings"
@@ -595,7 +594,7 @@ func validDocumentApproval(scope Scope, approval DocumentApproval) bool {
 	if !validLabel(approval.OperationID) || !validLabel(approval.IntentAuditID) || !validLabel(approval.OutcomeAuditID) {
 		return false
 	}
-	if !validSourceToken(approval.SourceFileID) || !validSourceToken(approval.SourceVersionID) {
+	if !domain.PortableSourceID(approval.SourceFileID) || !domain.PortableSourceID(approval.SourceVersionID) {
 		return false
 	}
 	if !validLabel(approval.OriginalSHA256) || len(approval.OriginalSHA256) != digestHexLen() || !validMediaLabel(approval.MediaType) {
@@ -610,23 +609,10 @@ func validDocumentApproval(scope Scope, approval DocumentApproval) bool {
 	return true
 }
 
-func validSourceToken(value string) bool {
-	if value == "" || len(value) > 1<<10 || value != strings.TrimSpace(value) || strings.ContainsAny(value, "/\\\x00") {
-		return false
-	}
-	return utf8.ValidString(value)
-}
-
+// validMediaLabel is domain.PortableMediaType, the file writers' rule, with
+// no outer white space. Every media type it accepts can be stored.
 func validMediaLabel(value string) bool {
-	if !validLabel(value) {
-		return false
-	}
-	parsed, _, err := mime.ParseMediaType(value)
-	if err != nil {
-		return false
-	}
-	kind, subtype, ok := strings.Cut(parsed, "/")
-	return ok && kind != "" && subtype != "" && !strings.Contains(subtype, "/")
+	return validLabel(value) && domain.PortableMediaType(value)
 }
 
 func validDisplayName(name string) bool {

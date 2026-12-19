@@ -10,6 +10,18 @@
 // one transaction. The same check runs again inside that transaction, so a
 // concurrent cancel, replacement, or revocation rolls the write back.
 //
+// A bearer caller is decided from its stored API token, not from the scopes
+// it authenticated with. Inside the file transaction, on the first write and
+// on both replay exits, the token row is read FOR SHARE before the user and
+// folder rows: a token revoked, stripped of files:write, or no longer the
+// caller's is refused, and a revocation that arrives later waits for the
+// commit.
+//
+// Source file and version ids and the declared media type follow one rule at
+// planning, staging, approval, both file writers, and replay
+// (domain.PortableSourceID, domain.PortableMediaType), so nothing is approved
+// that cannot be committed.
+//
 // The same approved original is replayed without another file, provenance row,
 // or audit row. A different original for that source identity fails closed.
 // An existing file is never overwritten.
