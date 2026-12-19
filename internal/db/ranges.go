@@ -62,6 +62,8 @@ func MigrationRanges() []MigrationRange {
 		// with court-calendaring.
 		{Task: "page-layouts", Min: 2420, Max: 2429},
 		{Task: "d2-core-hooks", Min: 2430, Max: 2439},
+		{Task: "portable-contacts-commit", Min: 2440, Max: 2449},
+		{Task: "portable-document-write", Min: 2450, Max: 2459},
 	}
 }
 

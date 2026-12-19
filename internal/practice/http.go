@@ -28,6 +28,10 @@ type Handler struct {
 	Root      string
 	FS        fs.FS
 	Principal func(*http.Request) (domain.Principal, error)
+	// ApplicationVersion identifies the core build in portable archives.
+	ApplicationVersion string
+	// RefreshPrincipal reauthenticates a caller before publishing a portable archive.
+	RefreshPrincipal func(*http.Request) (domain.Principal, error)
 	// Panels adds the matter screen's module items (PRD 9.4, 9.9): enabled modules' matter
 	// tabs as framed pages and their extension rows for this matter, read as the viewer.
 	// The core sets it when it wires the module runtime; nil shows none.
@@ -460,6 +464,7 @@ type page struct {
 	NoteFrom       string
 	NoteTo         string
 	Contacts       []domain.Contact
+	CanExportZIP   bool
 	Contact        domain.Contact
 	PhoneRows      []PhoneRow
 	Activity       []ActivityGroup
@@ -759,7 +764,7 @@ func (h *Handler) contactsPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	pg := page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows}
+	pg := page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows, CanExportZIP: canDownloadContactsArchive(p)}
 	if err := h.arrangeContact(r, p, &pg.ContactScreen, ContactsPageID, "/practice/contacts", nil); err != nil {
 		writeErr(w, err)
 		return

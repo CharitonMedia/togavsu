@@ -38,7 +38,7 @@ subcommand); `examples/matter-clock` shows both. Import `pkg/modulekit/coretest`
 
 | Need | Call |
 | --- | --- |
-| Read a package directory's own files (`togavsu-module.yaml`, `pending.yaml`, `migrations/`; see [What a package holds](#what-a-package-holds)) | `ReadDir(dir)`, `Files(fsys)` |
+| Read a package directory's own files (`togavsu-module.yaml`, optional `portability.json`, `pending.yaml`, `migrations/`; see [What a package holds](#what-a-package-holds)) | `ReadDir(dir)`, `Files(fsys)` |
 | Manifest checks | `ParseManifest(src)` |
 | Install checks: unpacking, manifest, scopes, migration files, and migration rules | `Check(files)`, `CheckPackage(raw)`, `CheckMigrations(m, ms)` |
 | Every refusal at once, structured | `CheckAll(files)` (a `Refusals` list of `Refusal`) |
@@ -69,9 +69,12 @@ when a test needs a refused package on purpose: sign `Archive(files)` with it.
 
 ## What a package holds
 
-A package holds exactly the files the core reads: `togavsu-module.yaml` at its root and
-numbered migrations, `migrations/NNNN_name.sql`. The core refuses any other file at install
-(`unknown_file`). `Check`, `CheckAll`, and `Build` refuse it the same way.
+A package holds exactly the files the core reads: `togavsu-module.yaml` at its root,
+optional `portability.json` at its root, and numbered migrations, `migrations/NNNN_name.sql`.
+The core refuses any other file at install (`unknown_file`). `Check`, `CheckAll`, and `Build`
+refuse it the same way. `portability.json` is the opt-in declaration in
+`module.portability.v1`. A package that omits it still installs. A malformed member, or one
+whose module id or version differs from the signed manifest, is `portability_invalid`.
 `pending.yaml` sits beside the manifest in the package directory (`package/pending.yaml`).
 It never ships; a package holding it is refused like any other extra file, with a hint to
 build with `Installable`.
@@ -183,7 +186,8 @@ Each `Refusal` has:
 
 | Code | What it reports | All reported? |
 | --- | --- | --- |
-| `unknown_file` | a package file the core doesn't read (anything but the manifest and `migrations/`) | every one |
+| `unknown_file` | a package file the core doesn't read (anything but the manifest, optional `portability.json`, and `migrations/`) | every one |
+| `portability_invalid` | `portability.json` is malformed or does not match the signed module id and version | reported with the other refusals; a missing member is not a refusal |
 | `unknown_field` | a manifest key, at any depth, this core doesn't read | every one |
 | `unknown_scope` | a scope not in `Scopes()` | every one |
 | `core_reference` | a migration reference to a core relation a module can't link to | every one |

@@ -27,6 +27,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
+	"github.com/CharitonMedia/togavsu/internal/modules/portability"
 )
 
 // Module statuses (API contract Module.status, plus the terminal states the runtime
@@ -134,11 +135,14 @@ func (s *Service) MailAuthKey() []byte { return s.subkey("mail-task-auth") }
 
 // Installed is an installed module as the runtime serves it.
 type Installed struct {
-	ID              string
-	Version         string
-	Status          string
-	Enabled         bool
-	Manifest        Manifest
+	ID       string
+	Version  string
+	Status   string
+	Enabled  bool
+	Manifest Manifest
+	// Portability is the opt-in declaration from the verified package, or nil when
+	// the module did not declare one. It is not a permission and it authorizes nothing.
+	Portability     *portability.PortabilityDeclaration
 	ApprovedNetwork []NetworkEntry
 	NetworkSettings map[string]string // saved values for approved setting-based destinations only
 	Approved        map[string]bool
@@ -561,6 +565,10 @@ type View struct {
 	// LastError is the last failed bring-up (help, widgets, sidebar or container), for
 	// the admin tab; the contract's Module has no field for it.
 	LastError string `json:"-"`
+	// Portability is the opt-in declaration from the verified package, or nil when
+	// the module did not declare one. It is not part of the public Module document
+	// and it does not add a permission.
+	Portability *portability.PortabilityDeclaration `json:"-"`
 	// BackupPaused is set while the module's latest resume after a backup failed, so
 	// it still holds its writes; the admin tab flags it.
 	BackupPaused *BackupPause `json:"-"`
@@ -579,6 +587,11 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 		if err != nil {
 			return View{}, err
 		}
+		doc, err := PortabilityFromVerifiedArchive(pkg.Archive, pkg.Digest, r.ID, r.Version)
+		if err != nil {
+			return View{}, err
+		}
+		v.Portability = doc
 		settingSpecs = append(settingSpecs, pkg.Manifest.Settings...)
 		for _, declared := range pkg.Manifest.requests() {
 			for i := range v.Permissions {
@@ -755,6 +768,9 @@ func CheckSigned(v marketplace.Verified) (*Package, []db.Migration, error) {
 	}
 	if pkg.Manifest.ID != v.ModuleID || pkg.Manifest.Version != v.Version {
 		return nil, nil, refuse(CodeTampered, "the package manifest doesn't match the signed manifest")
+	}
+	if pkg.Portability != nil && (pkg.Portability.ModuleID != v.ModuleID || pkg.Portability.ModuleVersion != v.Version) {
+		return nil, nil, invalid("portability", "the portability declaration does not match the signed module")
 	}
 	if err := pkg.CheckFiles(); err != nil {
 		return nil, nil, err
@@ -2470,11 +2486,15 @@ func (s *Service) Installed(ctx context.Context, id string) (*Installed, error) 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errInstalledManifest, err)
 	}
+	doc, err := PortabilityFromVerifiedArchive(pkg.Archive, pkg.Digest, r.ID, r.Version)
+	if err != nil {
+		return nil, err
+	}
 	scopes, err := s.approvedScopes(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	in := &Installed{ID: r.ID, Version: r.Version, Status: r.Status, Enabled: r.Enabled, Manifest: pkg.Manifest, Approved: map[string]bool{}, TokenID: r.TokenID}
+	in := &Installed{ID: r.ID, Version: r.Version, Status: r.Status, Enabled: r.Enabled, Manifest: pkg.Manifest, Portability: doc, Approved: map[string]bool{}, TokenID: r.TokenID}
 	for _, sc := range scopes {
 		in.Approved[sc] = true
 	}

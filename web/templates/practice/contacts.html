@@ -11,7 +11,10 @@
 {{template "contact-hidden-panels" .}}
 
 {{define "contacts-new"}}
-<p class="page-actions"><a class="button primary" href="/practice/contacts/new">New person</a> <a class="button" href="/practice/contacts/new?kind=organization">New organization</a></p>
+<p class="page-actions"><a class="button primary" href="/practice/contacts/new">New person</a> <a class="button" href="/practice/contacts/new?kind=organization">New organization</a>
+  <a class="button" href="/api/v1/contacts?format=csv">Download contacts CSV</a>
+  {{if .CanExportZIP}}<a class="button" href="/api/v1/contacts?format=zip">Download contacts ZIP</a>{{end}}
+</p>
 {{end}}
 
 {{define "contacts-list"}}

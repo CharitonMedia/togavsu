@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -22,7 +24,8 @@ import (
 // that was not stored.
 // ponytail: ceiling: one core process per database and a full load at start; the section 5
 // relational tables are not yet the practice source of truth. Concurrent readers can see a
-// unit's Memory changes before it commits, and briefly until the reload if the commit fails.
+// regular Begin unit's Memory changes before it commits. Transact keeps changes private
+// until its database commit succeeds.
 // Upgrade path: typed repositories over contacts, matters, matter_parties and notes with SQL
 // filters, read inside the same transaction. Trigger: a second core replica, a firm above
 // 100k practice rows, or a reader that must never see an uncommitted write.
@@ -249,7 +252,10 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 	if d.unitOf(ctx) != nil {
 		return ctx, func(err error) error { return err }
 	}
-	d.wmu.Lock()
+	if !d.wmu.TryLock() {
+		noteMutationWait()
+		d.wmu.Lock()
+	}
 	u := &unit{d: d}
 	return context.WithValue(ctx, unitKey{}, u), func(err error) error {
 		defer d.wmu.Unlock()
@@ -261,6 +267,16 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 		}
 		return d.commitWith(ctx, u.recs, u.audits, u.pre)
 	}
+}
+
+// Pool is the database this store commits on. Callers that join the store's
+// transaction through audit.WithTx must pass this pool so the transaction
+// identity matches.
+func (d *Durable) Pool() *sql.DB {
+	if d == nil {
+		return nil
+	}
+	return d.db
 }
 
 // InTx runs fn in the transaction that stores the current unit, before its rows, so a
@@ -283,6 +299,79 @@ func (d *Durable) reload(ctx context.Context) {
 	if err := d.load(context.WithoutCancel(ctx)); err != nil {
 		stopUnstored(fmt.Errorf("practice: memory may hold a write Postgres did not store and cannot be reloaded: %w", err))
 	}
+}
+
+// ErrTransactionOpen means Transact was asked to join a transaction or unit that
+// this call does not own.
+var ErrTransactionOpen = errors.New("practice: transaction already open")
+
+// mutationWaitObserver runs when Transact finds the mutation exclusion already
+// held, before this call waits for it.
+var mutationWaitObserver atomic.Value
+
+type mutationWaitFunc func()
+
+// SetMutationWaitObserver installs fn for the next contended Transact. The
+// returned function restores the previous observer.
+func SetMutationWaitObserver(fn func()) func() {
+	previous, _ := mutationWaitObserver.Load().(mutationWaitFunc)
+	if fn == nil {
+		fn = func() {}
+	}
+	mutationWaitObserver.Store(mutationWaitFunc(fn))
+	return func() {
+		if previous == nil {
+			mutationWaitObserver.Store(mutationWaitFunc(func() {}))
+			return
+		}
+		mutationWaitObserver.Store(previous)
+	}
+}
+
+func noteMutationWait() {
+	fn, _ := mutationWaitObserver.Load().(mutationWaitFunc)
+	if fn != nil {
+		fn()
+	}
+}
+
+// Transact runs fn with a practice service whose writes are private until
+// PostgreSQL commits. The original service continues to read committed state
+// while the transaction is open. The mutation lock excludes competing writes
+// through commit and publication of the private state.
+func (d *Durable) Transact(ctx context.Context, service *Service, fn func(context.Context, *Service) error) error {
+	if fn == nil || service == nil || service.db != d || audit.Tx(ctx, d.db) != nil || d.unitOf(ctx) != nil {
+		return ErrTransactionOpen
+	}
+	if !d.wmu.TryLock() {
+		noteMutationWait()
+		d.wmu.Lock()
+	}
+	defer d.wmu.Unlock()
+	private := &Durable{db: d.db, ledger: d.ledger, users: d.users, project: d.project}
+	if err := private.load(ctx); err != nil {
+		return err
+	}
+	private.seq = max(private.seq, d.seq)
+	local := *service
+	local.db = private
+	if _, ok := local.Policy.Walls.(wallSource); ok {
+		local.Policy.Walls = wallSource{&local}
+	}
+	u := &unit{d: private}
+	if err := audit.WithTx(context.WithValue(ctx, unitKey{}, u), d.db, func(ctx context.Context) error {
+		if err := fn(ctx, &local); err != nil {
+			return err
+		}
+		return private.persistUnit(ctx, u.recs, u.audits, u.pre)
+	}); err != nil {
+		return err
+	}
+	if len(u.recs) > 0 || len(u.audits) > 0 {
+		d.Memory.adopt(private.Memory)
+		d.seq = private.seq
+	}
+	return nil
 }
 
 // Reload discards Memory changes whose Postgres rows another service's transaction rolled
@@ -327,10 +416,18 @@ func (d *Durable) commit(ctx context.Context, list []record, audits []domain.Aud
 
 // commitWith is commit that first runs pre in the same transaction (InTx).
 func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error) error {
+	if err := d.persistUnit(ctx, list, audits, pre); err != nil {
+		d.reload(ctx)
+		return err
+	}
+	return nil
+}
+
+func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error) error {
 	if len(list) == 0 && len(audits) == 0 && len(pre) == 0 {
 		return nil
 	}
-	err := audit.WithTx(ctx, d.db, func(ctx context.Context) error {
+	return audit.WithTx(ctx, d.db, func(ctx context.Context) error {
 		for _, fn := range pre {
 			if err := fn(ctx); err != nil {
 				return err
@@ -366,11 +463,6 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 		}
 		return nil
 	})
-	if err != nil {
-		d.reload(ctx)
-		return err
-	}
-	return nil
 }
 
 func simple(ctx context.Context, d *Durable, op func() error, recs ...record) error {

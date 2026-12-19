@@ -113,6 +113,9 @@ payment_plan_occurrences
 payment_plans
 payment_refunds
 payments
+portable_contact_provenance
+portable_document_provenance
+portable_document_version_provenance
 practice_areas
 practice_records
 problem_reports

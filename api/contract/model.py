@@ -623,6 +623,7 @@ class Contract:
         include: bool = False,
         csv: bool = False,
         filters: list[str] | None = None,
+        list_zip: bool = False,
         events: dict[str, str] | None = None,
         replaceable: str | None = None,
         matter_wall: bool = False,
@@ -662,6 +663,18 @@ class Contract:
             include=include,
             query=filters,
         )
+        if list_zip:
+            listing = self.spec["paths"][collection]["get"]
+            format_param = next(row for row in listing["parameters"] if row.get("name") == "format")
+            format_param["schema"] = {"type": "string", "enum": ["json", "csv", "zip"]}
+            format_param["description"] = (
+                "json is the default. csv returns text/csv. zip returns a partial Contacts archive "
+                "and requires an administrator."
+            )
+            listing["responses"]["200"]["content"]["application/zip"] = {
+                "schema": {"type": "string", "format": "binary"}
+            }
+            _attach_mcp_transfer(listing)
         if create:
             self.add(
                 "post",

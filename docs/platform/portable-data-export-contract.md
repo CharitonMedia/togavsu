@@ -22,6 +22,20 @@ PR #222 proposes this contract for the firm export and the normalized records us
 - A shared payment retains its identity and its authorized allocations. Mark the payment as partial and omit any aggregate that would disclose an out-of-scope allocation. Preserve each in-scope signed amount and its invoice, payment and reversal references. Record that the payment cannot reconcile in isolation. Never synthesize a missing allocation, credit, write-off or ledger entry.
 - Reject duplicate ZIP paths, unsafe paths, symlinks, unlisted entries and checksums that do not match. File metadata links directly to each included version or rendition member and records its MIME type, size, checksum and timestamp. Use the served version's quarantine status before opening bytes. Describe any withheld version through the narrowest metadata projection the viewer can read. Verify the underlying ZIP before publication. Document any interoperable encryption wrapper applied to the user’s downloaded copy.
 
+## Contacts ZIP and offline verification
+
+An administrator can request a partial Contacts ZIP from `GET /api/v1/contacts?format=zip`. The ZIP includes stable IDs, contact kind, full name, and archive status for authorized contacts matching the request. Archived contacts are included unless the request filters them. The server verifies the ZIP, rechecks the caller and included rows, and audits the download before sending the file. The server holds the ZIP in memory during verification. Downloads above 32 MiB require narrower contact filters.
+
+Run `go run ./cmd/verify-portable-integrity -archive archive.zip` from the repository to check the ZIP member names, member types, and SHA-256 digests offline. The command requires a digest for every member other than `checksums.sha256`. Archive integrity is one prerequisite for import. Manifest completeness, entity schemas, record relationships, and authorization require additional validation.
+
+Add `-manifest-header` to validate the manifest header and print the declared completeness. The header requires a UTF-8 JSON object with unique top-level keys, format `togavsu-portable-data`, integer format version `1`, nonempty export ID and application version, a UTC creation timestamp, and completeness `complete` or `partial`. The header check accepts manifests up to 1 MiB and reads the same bytes it verifies against the checksum.
+
+Add `-core-records` to include the header check and verify the structure of each `data/<entity>.jsonl` stream present in the archive. Each line must be a UTF-8 JSON object with unique top-level keys and a nonempty string `id` that occurs once in that stream. The offline check supports lines up to 1 MiB and up to 262,144 IDs and 16 MiB of decoded ID text per stream. Schema conformance, declared counts, and relationships require additional checks.
+
+Add `-core-inventory` to also reconcile core record counts. The manifest's `entities` array contains objects with a unique `name` and a nonnegative integer `count`. Each entry names a stream at `data/<name>.jsonl` and its count must match the number of records in that stream. A zero count requires an empty stream. Every core JSONL stream needs an entry, and an empty array declares no core streams.
+
+Add `-core-schemas` to include inventory checks and verify the schema declarations. Each entity entry must give a `schema` path of `schemas/<name>.schema.json`. The corresponding member must be a JSON object schema that requires an `id` property of type `string`. Each schema must fit within 1 MiB. This check verifies the local declarations and member checksums. Validation of records against schema keywords requires a separate check.
+
 ## Scope and completeness
 
 Authorize the scope at submission and generation. Apply current core role, client scope, field and file rules during generation. Keep a protected authorization inventory of the stored archive's contents, including nested and historical field projections, module records, and exact file versions and renditions.

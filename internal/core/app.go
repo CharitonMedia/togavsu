@@ -40,6 +40,11 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
+	"github.com/CharitonMedia/togavsu/internal/portableapproval"
+	"github.com/CharitonMedia/togavsu/internal/portablecommit"
+	"github.com/CharitonMedia/togavsu/internal/portabledocumentapproval"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/trust"
@@ -172,10 +177,25 @@ type App struct {
 	stopMail        context.CancelFunc
 
 	// CORE-30: per-operation service-call rate counters (modules.service_call_limit.*).
-	svcHitMu          sync.Mutex
-	svcHits           map[string][]time.Time
-	mailDone          chan struct{}
-	docs              *documents
+	svcHitMu sync.Mutex
+	svcHits  map[string][]time.Time
+	mailDone chan struct{}
+	docs     *documents
+	// portableStaging is the encrypted portable-import preview repository on the
+	// core data volume. It has no HTTP route.
+	portableStaging *portableimport.Repository
+	// portableSource associates a staged digest with independent evidence.
+	// It has no HTTP route, and commit stays closed.
+	portableSource *portablesource.Service
+	// portableApproval approves eligible new contacts on the review screen.
+	// It does not write firm records.
+	portableApproval *portableapproval.Service
+	// portableDocumentApproval approves one verified original. It does not
+	// write a destination file, and it has no HTTP route.
+	portableDocumentApproval *portabledocumentapproval.Service
+	// portableCommit writes the stored new-contact approval. Approval stays a
+	// separate step and cannot commit.
+	portableCommit    *portablecommit.Service
 	stopAuditRecovery context.CancelFunc
 	auditRecoveryDone chan struct{}
 	stopDocs          context.CancelFunc
@@ -457,16 +477,53 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(err)
 	}
+	ph.ApplicationVersion = Version
+	ph.RefreshPrincipal = func(r *http.Request) (domain.Principal, error) {
+		caller, err := app.authenticateRequest(r, true)
+		if err != nil {
+			return domain.Principal{}, err
+		}
+		return app.principal(r.WithContext(context.WithValue(r.Context(), callerKey{}, &callerMemo{done: true, c: caller})))
+	}
 	app.practice = ph.Routes()
 	dataDir, cli, dist := cfg.DataDir, cfg.WordcraftCLI, cfg.EditorDist
 	if dataDir == "" {
 		dataDir = DataDir
 	}
+	// The field key seals portable-import previews on the data volume. The
+	// review screen can approve eligible new contacts from that repository.
+	// Commit is a separate action for that stored approval. This does not add
+	// a schema migration.
+	staging, err := openPortableStaging(dataDir, cfg.Key)
+	if err != nil {
+		return fail(err)
+	}
+	app.portableStaging = staging
+	source, err := openPortableSource(staging, aud, users)
+	if err != nil {
+		return fail(err)
+	}
+	app.portableSource = source
+	contactApproval, err := openPortableApproval(staging, aud, users)
+	if err != nil {
+		return fail(err)
+	}
+	app.portableApproval = contactApproval
+	contactCommit, err := openPortableCommit(staging, contactApproval, app.Practice, store, aud)
+	if err != nil {
+		return fail(err)
+	}
+	app.portableCommit = contactCommit
 	docs, err := openFiles(ctx, pool, aud, reg, store, app.Practice.Policy.Walls, cfg.Key, dataDir, now, sysMail)
 	if err != nil {
 		return fail(err)
 	}
 	app.docs = docs
+	documentApproval, err := openPortableDocumentApproval(staging, aud, users, docs.Files)
+	if err != nil {
+		return fail(err)
+	}
+	app.portableDocumentApproval = documentApproval
 	fin, err := openFinance(ctx, pool, aud, reg, store, users, app.Practice.Policy.Walls, docs.Files, app.Practice, app.principal, app.scopes, now, sysMail)
 	if err != nil {
 		return fail(err)

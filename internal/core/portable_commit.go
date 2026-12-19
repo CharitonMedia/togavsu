@@ -1,0 +1,158 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableapproval"
+	"github.com/CharitonMedia/togavsu/internal/portablecommit"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/practice"
+)
+
+// openPortableCommit wires the new-contact writer to the same staging
+// repository, approval service, practice service, durable store, and audit log
+// the running core already opened. It does not add a schema migration.
+func openPortableCommit(repo *portableimport.Repository, approval *portableapproval.Service, contacts *practice.Service, durable *practice.Durable, aud *audit.Service) (*portablecommit.Service, error) {
+	if repo == nil || approval == nil || contacts == nil || durable == nil || aud == nil {
+		return nil, errors.New("portable contact commit requires staging, approval, contacts, and audit")
+	}
+	return portablecommit.New(repo, approval, contacts, durable, aud)
+}
+
+func (a *portableReviewAdmin) commit() *portablecommit.Service {
+	if a == nil || a.app == nil {
+		return nil
+	}
+	return a.app.portableCommit
+}
+
+// withContactCommit offers the separate commit action only when this process
+// can write and the page is showing a current published approval. The staging
+// preview's CommitAllowed flag stays false.
+func (a *portableReviewAdmin) withContactCommit(page dashboard.PortableReviewPage) dashboard.PortableReviewPage {
+	page.CommitAllowed = false
+	page.ContactCommit = false
+	if a.commit() == nil || page.ApprovalState != dashboard.PortableApprovalStateOpen {
+		return page
+	}
+	if page.ApprovalStored != dashboard.PortableApprovalPublished || page.ApprovalStoredRevision == "" || len(page.ApprovalStoredIDs) == 0 {
+		return page
+	}
+	page.ContactCommit = true
+	return page
+}
+
+// CommitContacts writes the durable approval for this upload. The posted
+// revision must be that approval's revision. The selection comes from the
+// stored seal, not from the form. Approval remains a separate call.
+func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal, job string) (bool, error) {
+	if err := reviewAdmin(p); err != nil {
+		return false, err
+	}
+	if a.commit() == nil || a.approval() == nil {
+		return false, reviewUnavailable()
+	}
+	scope, ok := a.ownedScope(r.Context(), p, job)
+	if !ok || !a.installOwned(scope) {
+		return false, reviewUnavailable()
+	}
+	if err := r.ParseForm(); err != nil {
+		return false, commitRejected()
+	}
+	if !acceptedCommitForm(r) {
+		return false, commitRejected()
+	}
+	release, err := a.lockUpload(r.Context(), scope)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	page, err := a.Review(r, p, job)
+	if err != nil {
+		return false, err
+	}
+	if page.Unavailable || page.Cancelled || !page.Staged || page.EvidenceState != dashboard.PortableEvidenceConfirmed {
+		return false, reviewUnavailable()
+	}
+	stored, found, err := a.repo().ContactApproval(r.Context(), scope)
+	if err != nil {
+		return false, commitRejected()
+	}
+	if !found || stored.Revision == "" || len(stored.Contacts) == 0 {
+		return false, commitMissing()
+	}
+	if r.PostFormValue("revision") != stored.Revision || stored.FirmID != scope.Owner || stored.JobID != scope.Job {
+		return false, commitStale()
+	}
+	sel, err := a.approvalSelection(r.Context(), p, scope)
+	if err != nil {
+		return false, commitRejected()
+	}
+	if stored.ProfileID != sel.ProfileID || stored.EvidenceReference != sel.EvidenceReference || stored.EvidenceRevision != sel.EvidenceRevision {
+		return false, commitStale()
+	}
+	ids := make([]string, len(stored.Contacts))
+	for i, contact := range stored.Contacts {
+		if contact.SourceID == "" {
+			return false, commitRejected()
+		}
+		ids[i] = contact.SourceID
+	}
+	sel.SourceIDs = ids
+	sel.Revision = stored.Revision
+	result, err := a.commit().Commit(r.Context(), p, sel)
+	if err != nil {
+		return false, commitFailure(err)
+	}
+	return result.Repeated, nil
+}
+
+func acceptedCommitForm(r *http.Request) bool {
+	if r.PostFormValue("intent") != "commit" {
+		return false
+	}
+	for key := range r.PostForm {
+		switch key {
+		case "csrf", "intent", "revision":
+		default:
+			return false
+		}
+	}
+	revision := r.PostFormValue("revision")
+	if revision == "" || strings.Contains(revision, "\x00") || len(revision) > 1<<8 {
+		return false
+	}
+	return true
+}
+
+func commitFailure(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	switch {
+	case errors.Is(err, portableapproval.ErrStale):
+		return commitStale()
+	case errors.Is(err, portablecommit.ErrConflict), errors.Is(err, portableapproval.ErrConflict):
+		return &domain.APIError{Code: domain.CodeConflict, Message: dashboard.PortableContactCommitConflict}
+	default:
+		return commitRejected()
+	}
+}
+
+func commitMissing() error {
+	return &domain.APIError{Code: domain.CodeValidation, Message: dashboard.PortableContactCommitMissing}
+}
+
+func commitStale() error {
+	return &domain.APIError{Code: domain.CodeConflict, Message: dashboard.PortableContactCommitStale}
+}
+
+func commitRejected() error {
+	return &domain.APIError{Code: domain.CodeValidation, Message: dashboard.PortableContactCommitRejected}
+}

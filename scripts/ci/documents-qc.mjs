@@ -8,7 +8,9 @@
 // env:   CHROME (browser binary), PUPPETEER_CORE (the puppeteer-core package folder)
 import { createRequire } from "node:module";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 const [planPath, outDir] = process.argv.slice(2);
 const plan = JSON.parse(fs.readFileSync(planPath, "utf8"));
@@ -24,7 +26,11 @@ const browser = await puppeteer.launch({
 const results = [];
 try {
   for (const step of plan.pages) {
-    const context = await browser.createBrowserContext();
+    const downloadFormat = { "18-contacts-csv": "csv", "19-contacts-zip": "zip" }[step.name];
+    const downloadDir = downloadFormat ? fs.mkdtempSync(path.join(os.tmpdir(), "contacts-download-")) : null;
+    const context = await browser.createBrowserContext(downloadDir ? {
+      downloadBehavior: { policy: "allow", downloadPath: downloadDir },
+    } : {});
     const page = await context.newPage();
     const rec = { name: step.name, role: step.role, url: step.path, console: [], failed: [] };
     page.on("console", (m) => { if (m.type() === "error") rec.console.push(m.text()); });
@@ -71,6 +77,31 @@ try {
       await page.waitForSelector("iframe.module-frame", {visible: true});
     }
     await page.screenshot({ path: path.join(outDir, step.name + ".png"), fullPage: true });
+    if (downloadDir) {
+      try {
+        if (downloadFormat === "csv" && await page.$('a[href="/api/v1/contacts?format=zip"]')) {
+          throw new Error("Staff can see the administrator contacts ZIP link");
+        }
+        const link = await page.waitForSelector(`a[href="/api/v1/contacts?format=${downloadFormat}"]`, { visible: true });
+        await link.click();
+        const filename = `contacts.${downloadFormat}`;
+        const file = path.join(downloadDir, filename);
+        const deadline = Date.now() + 10000;
+        while (!fs.existsSync(file) && Date.now() < deadline) await delay(50);
+        const download = fs.readFileSync(file);
+        if (downloadFormat === "csv") {
+          const csv = download.toString("utf8");
+          if (!csv.startsWith("id,kind,full_name,") || !csv.includes("Visible CSV Fixture") || csv.includes("Walled CSV Fixture")) {
+            throw new Error("Contacts CSV is missing the visible fixture or includes the walled fixture");
+          }
+        } else if (!download.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) {
+          throw new Error("Contacts ZIP is missing the ZIP file header");
+        }
+        rec.download = filename;
+      } finally {
+        fs.rmSync(downloadDir, { recursive: true, force: true });
+      }
+    }
     results.push(rec);
     await context.close();
   }

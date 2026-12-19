@@ -39,6 +39,12 @@ func customQuery(r *http.Request) map[string]string {
 
 func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	q := r.URL.Query()
+	exportCSV := q.Get("format") == "csv"
+	exportZIP := q.Get("format") == "zip"
+	if exportZIP && !canDownloadContactsArchive(p) {
+		writeErr(w, domain.Forbidden("contact archive export requires an administrator"))
+		return
+	}
 	custom := customQuery(r)
 	kind := q.Get("kind")
 	tag := q.Get("tag")
@@ -48,6 +54,10 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 	phoneExact := strings.TrimSpace(q.Get("phone"))
 	serviceCall := (p.Source == domain.SourceService || p.Source == domain.SourceModule) && p.ModuleID != "" && p.UserID.IsZero()
 	if serviceCall {
+		if exportCSV {
+			writeErr(w, domain.Forbidden("contact CSV export requires a signed-in user"))
+			return
+		}
 		hasEmail, hasPhone := emailExact != "", phoneExact != ""
 		if hasEmail == hasPhone {
 			writeErr(w, &domain.APIError{Code: "scope_denied", Message: "listContacts for a service call requires exactly one of email or phone"})
@@ -64,7 +74,19 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 		return
 	}
 	var out []map[string]any
+	var exportContacts []domain.Contact
+	var keepArchived func(bool) bool
+	if (exportCSV || exportZIP) && q.Has("archived") {
+		keepArchived, err = archivedFilter(r)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	for _, row := range rows {
+		if keepArchived != nil && !keepArchived(row.Archived) {
+			continue
+		}
 		if kind != "" && row.Kind != kind {
 			continue
 		}
@@ -109,6 +131,10 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 				continue
 			}
 		}
+		if exportCSV || exportZIP {
+			exportContacts = append(exportContacts, row)
+			continue
+		}
 		doc, err := h.contactDocument(r.Context(), p, row)
 		if err != nil {
 			writeErr(w, err)
@@ -116,7 +142,14 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 		}
 		out = append(out, doc)
 	}
-	writeJSON(w, http.StatusOK, listEnvelope(out, len(out), ""))
+	switch {
+	case exportCSV:
+		h.contactsCSV(w, r, p, exportContacts, rows)
+	case exportZIP:
+		h.contactsArchive(w, r, p, exportContacts)
+	default:
+		writeJSON(w, http.StatusOK, listEnvelope(out, len(out), ""))
+	}
 }
 
 func (h *Handler) contactJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

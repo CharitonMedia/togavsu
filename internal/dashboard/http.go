@@ -45,6 +45,8 @@ type Handler struct {
 	// by admin.html under .AICalls); the core's module runtime checks the admin role and
 	// matter walls, as GET /api/v1/ai/calls does. Nil shows the tab's settings only.
 	AICalls func(r *http.Request, p domain.Principal) (any, error)
+	// Portable backs the portable archive review screen. Nil leaves that screen closed.
+	Portable PortableReviewAdmin
 	// Idem runs one write once per caller, operation and Idempotency-Key, replaying the
 	// stored response and refusing a reused key whose body changed. The core sets it to
 	// its stored-response table. Nil runs the write on every request.
@@ -132,6 +134,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	h.modulesRoutes(m)
 	h.migrationRoutes(m)
 	h.backupsRoutes(m)
+	h.portableReviewRoutes(m)
 	return m
 }
 

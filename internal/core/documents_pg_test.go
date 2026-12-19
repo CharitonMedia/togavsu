@@ -1831,6 +1831,12 @@ func TestDocumentsScreens(t *testing.T) {
 	matter, _ := d.matter("Example Dissolution", "", map[string]any{"case_number": "23AR-CV00825", "court": "Circuit Court"})
 	walled, _ := d.matter("Sealed Guardianship", "", nil)
 	d.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{d.adminID, d.attyID}})
+	d.staff.must(http.StatusCreated, "POST", "/api/v1/contacts",
+		map[string]any{"kind": "person", "given_name": "Visible", "family_name": "CSV Fixture"})
+	hiddenContact := str(t, d.atty.must(http.StatusCreated, "POST", "/api/v1/contacts",
+		map[string]any{"kind": "person", "given_name": "Walled", "family_name": "CSV Fixture"}).json, "id")
+	d.atty.must(http.StatusCreated, "POST", "/api/v1/matter-parties",
+		map[string]any{"matter_id": walled, "contact_id": hiddenContact, "role": "client", "primary": true})
 	today := firmToday(t)
 	deadline := str(t, d.staff.must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"matter_id": matter, "title": "Answer due",
 		"due_on": today.AddDate(0, 0, 3).Format("2006-01-02"), "responsible_user_id": d.attyID}).json, "id")
@@ -1893,6 +1899,8 @@ func TestDocumentsScreens(t *testing.T) {
 		{"15-doc-tender-guide", "staff", "/doc-tender/guide", 0},
 		{"16-walled-deadline-staff", "staff", "/calendar/deadlines/" + hidden, 0},
 		{"17-signed-out-calendar", "anonymous", "/calendar", 0},
+		{"18-contacts-csv", "staff", "/practice/contacts", 0},
+		{"19-contacts-zip", "admin", "/practice/contacts", 0},
 	}
 	plan := map[string]any{"base": d.srv.URL, "pages": steps,
 		"roles": map[string]any{"staff": cookies(d.staff), "attorney": cookies(d.atty), "admin": cookies(d.admin), "anonymous": []any{}}}
@@ -1912,12 +1920,13 @@ func TestDocumentsScreens(t *testing.T) {
 	}
 	var got struct {
 		Pages []struct {
-			Name    string   `json:"name"`
-			Status  int      `json:"status"`
-			Landed  string   `json:"landed"`
-			Title   string   `json:"title"`
-			Console []string `json:"console"`
-			Failed  []string `json:"failed"`
+			Name     string   `json:"name"`
+			Status   int      `json:"status"`
+			Landed   string   `json:"landed"`
+			Title    string   `json:"title"`
+			Console  []string `json:"console"`
+			Failed   []string `json:"failed"`
+			Download string   `json:"download"`
 		} `json:"pages"`
 	}
 	if err := json.Unmarshal(res, &got); err != nil || len(got.Pages) != len(steps) {
@@ -1931,6 +1940,14 @@ func TestDocumentsScreens(t *testing.T) {
 		case "17-signed-out-calendar":
 			if p.Landed != "/login" {
 				t.Errorf("%s landed on %s", p.Name, p.Landed)
+			}
+		case "18-contacts-csv":
+			if p.Download != "contacts.csv" {
+				t.Errorf("%s: downloaded %q", p.Name, p.Download)
+			}
+		case "19-contacts-zip":
+			if p.Download != "contacts.zip" {
+				t.Errorf("%s: downloaded %q", p.Name, p.Download)
 			}
 		}
 		if p.Status != want {
