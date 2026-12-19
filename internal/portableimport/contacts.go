@@ -248,7 +248,7 @@ func normalizeContact(row contactInput) (map[string]any, string) {
 	}
 	if row.UnresolvedFields != nil {
 		var fields []string
-		if json.Unmarshal(row.UnresolvedFields, &fields) != nil || len(fields) == 0 || len(fields) > 2 {
+		if json.Unmarshal(row.UnresolvedFields, &fields) != nil || len(fields) == 0 {
 			return nil, "contact unresolved fields are invalid"
 		}
 		for i, field := range fields {
