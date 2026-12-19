@@ -137,11 +137,11 @@ existing origin default. Only a module may name an author. `PracticeDirectory` r
 the current user, and the file service requires an active staff, attorney or admin
 with access to the target matter. The named user is stored in the immutable first
 version's `saved_by` and the file's `created_by`. Authorization still uses the caller,
-so a named author never supplies access the module service lacks. The
+so a named author never supplies access the service lacks. The
 module id stays the file source; audit and timeline rows still identify the module
 service caller. All bulk items share the existing transaction and rollback behavior.
 
 Under the approved `files:write` scope a module service may mark status on its own
 published files. For files from another source, the existing CORE-25 path remains:
 only that signature module's signed fee-agreement copy can be marked executed. Both
-paths retain the service's attorney-only check.
+paths retain the service's scope and attorney-only checks.

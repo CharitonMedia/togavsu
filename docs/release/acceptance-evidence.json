@@ -260,7 +260,9 @@
         "go-modules",
         "go-release-api"
       ],
-      "gaps": []
+      "gaps": [
+        "Product tests must show that staff, attorneys and admins can see every matter across the required surfaces and that clients are limited to shared items on their own matters."
+      ]
     },
     "AC-004": {
       "checks": [
@@ -315,7 +317,9 @@
         "go-ui",
         "go-documents"
       ],
-      "gaps": []
+      "gaps": [
+        "Product tests must show that staff can open another attorney's deadline from the widget."
+      ]
     },
     "AC-012": {
       "checks": [
@@ -379,14 +383,18 @@
       "checks": [
         "go-ui"
       ],
-      "gaps": []
+      "gaps": [
+        "Product tests must show that sidebar counts include every matter for staff, attorneys and admins."
+      ]
     },
     "AC-020": {
       "checks": [
         "go-ui",
         "go-practice-records"
       ],
-      "gaps": []
+      "gaps": [
+        "Product tests must show that staff can find every matter and that the core search API refuses client users."
+      ]
     },
     "AC-021": {
       "checks": [
@@ -488,7 +496,9 @@
       "checks": [
         "go-modules"
       ],
-      "gaps": []
+      "gaps": [
+        "Product tests must show that a client cannot read module include rows from another client's matter."
+      ]
     },
     "AC-037": {
       "checks": [
@@ -506,7 +516,9 @@
       "checks": [
         "go-documents"
       ],
-      "gaps": []
+      "gaps": [
+        "Product tests must show that clients cannot list, preview or download files outside their own matters' shared items."
+      ]
     },
     "AC-040": {
       "checks": [
@@ -598,7 +610,9 @@
         "go-doctender",
         "backup-e2e"
       ],
-      "gaps": []
+      "gaps": [
+        "Product tests must show that a client on the matter can read the Markdown while the original is shared and loses access when sharing is withdrawn. A client on another matter is refused in either state."
+      ]
     },
     "AC-051": {
       "checks": [

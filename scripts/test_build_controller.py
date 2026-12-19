@@ -1283,6 +1283,15 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("stalled", self.record)
         self.assertFalse(self.posts())
 
+    def test_an_unobserved_lane_with_two_live_cursor_runs_holds_two_slots(self):
+        def two_live(record):
+            raise build_controller.ObservationError("Cursor answered a withdrawn tag as its retry went out", 2)
+        self.remote.agent = two_live
+        self.restart()
+        self.remote.agent = two_live
+        self.controller.tick()
+        self.assertEqual(self.controller.occupied, 2)
+
     def test_continuation_after_observed_run_is_an_active_worker_not_an_unobserved_dispatch(self):
         self.record.update(last_dispatched_run="R3", last_dispatch_source_run="R2",
             last_dispatch_at="2026-11-08T00:00:00+00:00")
@@ -5619,6 +5628,423 @@ class RolloverTagLaneTests(unittest.TestCase):
         remote.tag_rerequest(registry, agent, entry, "Your summary lacks the ID.")
         self.assertEqual(len(remote.comments), posted)
         self.assertNotIn("rerequested", entry)
+
+    def test_no_answer_in_fifteen_minutes_means_cursor_is_out(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        tag = run["comment_id"]
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        snapshot = remote.agent(self.record)
+        self.assertEqual((snapshot["status"], snapshot["limit"]["worker"]), ("ERROR", "cursor-tag"))
+        self.assertTrue(remote.limited("cursor-tag"))
+        self.assertNotIn(tag, [c["id"] for c in remote.comments])  # A late start can't pick it up.
+        self.assertEqual(remote.load()[LANE_AGENT]["runs"][-1]["refused"]["reason"],
+                         "Cursor did not answer within 15 minutes")
+
+    def test_any_cursor_reply_keeps_the_operator_hold_after_fifteen_minutes(self):
+        for body in ("Please link your Cursor account to GitHub to use background agents.", None):
+            with self.subTest(body=body):
+                self.state = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, self.state)
+                remote = self.tag_lanes()
+                self.launch()
+                if body:
+                    remote.bot(body)
+                else:
+                    remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+                registry = remote.load()
+                registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+                    dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+                remote.store(registry)
+                try:
+                    remote.agent(self.record)
+                except Exception:
+                    pass  # The operator stop for an unanswered tag.
+                run = remote.load()[LANE_AGENT]["runs"][-1]
+                self.assertNotIn("refused", run)
+                self.assertFalse(remote.limited("cursor-tag"))
+
+    def test_silence_is_timed_from_the_tag_and_rechecked_after_the_delete(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        tag = next(c for c in remote.comments if c["id"] == run["comment_id"])
+        tag["created_at"] = dt.datetime.now(dt.timezone.utc).isoformat()  # A slow POST: the tag is two seconds old.
+        snapshot = remote.agent(self.record)
+        self.assertNotIn("limit", snapshot)
+        self.assertNotIn("lost", remote.load()[LANE_AGENT]["runs"][-1])
+        tag["created_at"] = "2026-12-14T00:14:08Z"
+        real = remote.tag_comments
+        calls = []
+
+        def answered_late(number):
+            # Cursor answers between the controller's read and its delete: seen only on the read after the delete.
+            if tag not in remote.comments and not calls:
+                calls.append(remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x"))
+                calls[0]["id"] = 9999  # Comment IDs only grow.
+            return real(number)
+        remote.tag_comments = answered_late
+        with self.assertRaises(Exception):
+            remote.agent(self.record)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
+        self.assertIn(9999, run["acks"])
+
+    def test_an_answer_after_a_silence_refusal_restores_the_operator_hold(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        self.assertEqual(remote.agent(self.record)["status"], "ERROR")
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
+        self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 1)  # No new tag while it may run.
+        self.assertIn(9999, run["acks"])  # The late "Taking a look" is kept for the operator and a later finish.
+
+    def silent_refusal(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        self.assertEqual(remote.agent(self.record)["status"], "ERROR")
+        return remote
+
+    def test_a_late_answer_found_right_before_the_next_tag_holds_the_lane(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")  # Cursor's limit has passed: the lane may be tagged again.
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999  # Cursor answered after the last tick and before the retry.
+        posted = len(remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.halt)
+        self.assertTrue(refused.exception.live)  # The answered run keeps its worker slot.
+        self.assertEqual(len(remote.comments), posted)  # No second tag while Cursor may be working.
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
+        self.assertIn(9999, run["acks"])
+
+    def test_an_answer_landing_between_the_recheck_and_the_retry_tag_holds_both(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        real = remote.gh
+
+        def answered_first(path, method="GET", payload=None, binary=False):
+            if path == "issues/41/comments" and method == "POST":
+                remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")["id"] = 1001  # Just before the tag.
+                tag = real(path, method, payload, binary)
+                tag["id"] = 1002  # Comment IDs only grow.
+                return tag
+            return real(path, method, payload, binary)
+        remote.gh = answered_first
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        remote.gh = real
+        retry = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "y")
+        retry["id"] = 1003  # Cursor took up the retry too.
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertEqual(old["acks"], [1001])
+        self.assertIn(1003, new["acks"])  # Kept before the stop, which later ticks only repeat.
+        self.assertTrue(old.get("stopped"))  # Saved in the same write as the restored hold.
+        self.assertTrue(new.get("stopped"))
+        with self.assertRaises(build_controller.ObservationError) as again:  # Later ticks: two Cursor runs may be live.
+            remote.agent(self.record)
+        self.assertEqual(again.exception.slots, 2)
+        self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 2)
+
+    def test_a_push_that_fails_the_retrys_branch_check_holds_the_withdrawn_run(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        real = remote.tag_branch_check
+
+        def pushed_first(agent):
+            remote.push("Work on the withdrawn request")  # Cursor pushed after the recheck, before the branch check.
+            return real(agent)
+        remote.tag_branch_check = pushed_first
+        posted = len(remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.live)  # The withdrawn run keeps its worker slot.
+        self.assertEqual(len(remote.comments), posted)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
+
+    def test_a_late_reply_holds_the_lane_even_when_the_branch_cannot_be_read(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999
+        real = remote.tag_branch_check
+
+        def unreadable(branch):
+            raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+        remote.tag_branch_check = lambda agent: real(agent)
+        remote.branch_head = unreadable
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.live)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertIn(9999, run["acks"])
+
+    def retry_with_answer_between(self, remote):
+        real = remote.gh
+
+        def answered_first(path, method="GET", payload=None, binary=False):
+            if path == "issues/41/comments" and method == "POST":
+                remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")["id"] = 1001  # Just before the tag.
+                tag = real(path, method, payload, binary)
+                tag["id"] = 1002
+                return tag
+            return real(path, method, payload, binary)
+        remote.gh = answered_first
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        remote.gh = real
+
+    def test_an_answer_between_the_tags_holds_both_even_when_the_branch_cannot_be_read(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        self.retry_with_answer_between(remote)
+
+        def unreadable(branch):
+            raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+        remote.branch_head = unreadable
+        with self.assertRaises(build_controller.ObservationError) as stopped:
+            remote.agent(self.record)
+        self.assertEqual(stopped.exception.slots, 2)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertTrue(old.get("stopped") and new.get("stopped"))
+
+    def test_a_reply_carrying_the_withdrawn_requests_id_after_the_retry_holds_both(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        old_id = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        late = remote.bot("Taking a look! Request ID: " + old_id + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 5000  # After the retry tag.
+        with self.assertRaises(build_controller.ObservationError) as stopped:
+            remote.agent(self.record)
+        self.assertEqual(stopped.exception.slots, 2)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertIn(5000, old["acks"])
+        self.assertNotIn(5000, new.get("acks", []))
+
+    def test_a_push_that_fails_the_branch_check_holds_without_another_read(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        real_check, real_comments = remote.tag_branch_check, remote.tag_comments
+        reads = []
+
+        def pushed_first(agent):
+            remote.push("Work on the withdrawn request")
+            return real_check(agent)
+
+        def once(number):
+            reads.append(number)
+            if len(reads) > 1:
+                raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+            return real_comments(number)
+        remote.tag_branch_check, remote.tag_comments = pushed_first, once
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.live)
+        self.assertNotIn("refused", remote.load()[LANE_AGENT]["runs"][-1])
+
+    def retry(self, remote):
+        remote.limits_path.write_text("{}")
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        return remote.load()[LANE_AGENT]["runs"][-1]
+
+    def test_two_acknowledgements_after_the_retry_tag_hold_both_runs(self):
+        remote = self.silent_refusal()
+        new = self.retry(remote)
+        for n in (1, 2):  # Cursor answers each tag once: one of these is the withdrawn tag's.
+            remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + str(n))["id"] = new["comment_id"] + n
+        with self.assertRaises(build_controller.ObservationError) as stopped:
+            remote.agent(self.record)
+        self.assertEqual(stopped.exception.slots, 2)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertTrue(new.get("stopped"))
+
+    def test_one_acknowledgement_after_the_retry_tag_is_the_retrys(self):
+        remote = self.silent_refusal()
+        new = self.retry(remote)
+        remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")["id"] = new["comment_id"] + 1
+        self.assertEqual(remote.agent(self.record)["status"], "RUNNING")
+        self.assertEqual(remote.load()[LANE_AGENT]["runs"][-2]["refused"]["reason"], build_controller.TAG_SILENT)
+
+    def test_a_reply_to_an_older_withdrawn_tag_holds_it(self):
+        remote = self.silent_refusal()
+        first = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        self.retry(remote)
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        self.assertEqual(remote.agent(self.record)["status"], "ERROR")  # The second tag was silent too.
+        self.retry(remote)
+        late = remote.bot("Taking a look! Request ID: " + first + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9000
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        runs = remote.load()[LANE_AGENT]["runs"]
+        held = next(r for r in runs if r["id"] == first)
+        self.assertNotIn("refused", held)
+        self.assertEqual(held["held_with"], runs[-1]["id"])
+
+    def test_a_reply_carrying_the_withdrawn_id_holds_it_when_the_retry_tag_was_not_found(self):
+        remote = self.silent_refusal()
+        old_id = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        new = self.retry(remote)
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1].pop("comment_id")  # The retry's POST answer was lost.
+        remote.store(registry)
+        tag = next(c for c in remote.comments if c["id"] == new["comment_id"])
+        tag["body"] = tag["body"].split("<!--")[0]  # And its marker can't be found.
+        late = remote.bot("Taking a look! Request ID: " + old_id + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9000
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        self.assertNotIn("refused", remote.load()[LANE_AGENT]["runs"][-2])
+
+    def test_an_acknowledgement_of_the_retrys_re_request_is_not_the_withdrawn_tags(self):
+        remote = self.silent_refusal()
+        new = self.retry(remote)
+        remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "1")["id"] = new["comment_id"] + 1
+        registry = remote.load()
+        ask = {"id": new["comment_id"] + 2, "user": {"login": "pattalkslaw-del"}, "body": "@cursor Request ID: " + new["id"],
+               "created_at": "2026-12-14T00:20:00Z", "updated_at": "2026-12-14T00:20:00Z"}
+        remote.comments.append(ask)
+        registry[LANE_AGENT]["runs"][-1]["rerequested"] = {"time": build_controller.now(), "why": "x", "comment_id": ask["id"]}
+        remote.store(registry)
+        remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "2")["id"] = new["comment_id"] + 3
+        try:
+            remote.agent(self.record)
+        except build_controller.ObservationError:
+            pass
+        old = remote.load()[LANE_AGENT]["runs"][-2]
+        self.assertEqual(old["refused"]["reason"], build_controller.TAG_SILENT)
+        self.assertNotIn("held_with", old)
+
+    def test_a_reply_to_a_withdrawn_tag_after_a_published_retry_holds_the_next_tag(self):
+        remote = self.silent_refusal()
+        first = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        self.retry(remote)
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["published"] = {"head": remote.refs["cursor/togavsu-one-12345678"],
+                                                         "time": build_controller.now()}
+        remote.store(registry)
+        late = remote.bot("Taking a look! Request ID: " + first + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9000
+        posted = len(remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "next correction"}})
+        self.assertTrue(refused.exception.live)
+        self.assertEqual(len(remote.comments), posted)
+        held = next(r for r in remote.load()[LANE_AGENT]["runs"] if r["id"] == first)
+        self.assertNotIn("refused", held)
+        self.assertIn(9000, held["acks"])
+
+    def test_the_retry_tag_goes_out_when_cursor_stayed_silent(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        posted = len(remote.comments)
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertEqual(len(remote.comments), posted + 1)
+
+    def test_a_lost_delete_response_still_finishes_the_withdrawal(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        tag = run["comment_id"]
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        real = remote.gh
+
+        def lost(path, method="GET", payload=None, binary=False):
+            answer = real(path, method, payload, binary)
+            if method == "DELETE":
+                raise RuntimeError("gh: Bad Gateway (HTTP 502)")  # GitHub deleted the tag; the answer was lost.
+            return answer
+        remote.gh = lost
+        with self.assertRaises(Exception):
+            remote.agent(self.record)
+        remote.gh = real
+        self.assertNotIn(tag, [c["id"] for c in remote.comments])
+        self.assertIn("withdrawing", remote.load()[LANE_AGENT]["runs"][-1])
+        snapshot = remote.agent(self.record)  # The tag is gone now; the saved withdrawal finishes it.
+        self.assertEqual((snapshot["status"], snapshot["limit"]["worker"]), ("ERROR", "cursor-tag"))
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertEqual(run["refused"]["reason"], build_controller.TAG_SILENT)
+        self.assertNotIn("withdrawing", run)
+        self.assertNotIn("lost", run)
+
+    def test_a_lost_delete_response_then_an_answer_keeps_the_operator_hold(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        real = remote.gh
+
+        def lost(path, method="GET", payload=None, binary=False):
+            answer = real(path, method, payload, binary)
+            if method == "DELETE":
+                raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+            return answer
+        remote.gh = lost
+        with self.assertRaises(Exception):
+            remote.agent(self.record)
+        remote.gh = real
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999
+        try:
+            status = remote.agent(self.record)["status"]
+        except build_controller.ObservationError:
+            status = "STOPPED"  # The operator stop for a tag Cursor answered late.
+        self.assertIn(status, ("RUNNING", "STOPPED"))  # Either way the run keeps its slot.
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertIn(9999, run["acks"])  # Kept although it came after the usual window.
+        self.assertFalse(remote.limited("cursor-tag"))
+        self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 1)  # No new tag while it may run.
+
+    def test_silence_keeps_an_older_tags_instruction_before_deleting_it(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        run.pop("prompt_z")
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        remote.agent(self.record)
+        kept = remote.run_prompt(LANE_AGENT, run["id"])
+        self.assertTrue(kept and kept.startswith("Implement Togavsu assignment one."), kept)
 
     def test_a_review_or_edited_cursor_comment_is_never_a_limit_refusal(self):
         for body, edited in (("Bugbot: this handler ignores the provider's rate limit exceeded response", True),

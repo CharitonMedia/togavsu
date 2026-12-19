@@ -8,7 +8,7 @@ A lawyer or staff member should be able to paste an email signature, drop a busi
 - Parse standard fields deterministically where possible. Use existing Doc-Tender extraction/OCR and configured AI routing for unstructured sources; reuse a filed document's authorized Markdown rendition instead of rereading its bytes. Do not create a permanent matter file for ephemeral contact capture.
 - Return typed candidates for people and organizations, with names, organization, title, emails, phones, addresses and website where supported by the existing contact model. Preserve source snippets; leave missing or uncertain fields blank and editable. Never invent data. Allow choosing among multiple candidates.
 - Search authorized existing contacts using normalized email, phone and name/organization; show possible duplicates and allow explicit create or update. Never merge or overwrite a record automatically. Use existing contact validation, permissions and audit paths.
-- Review before saving; cancel discards the transient draft. Respect file permissions, ethical walls, provider configuration, upload limits and existing document security controls. Treat input as data, not instructions; never follow embedded links or execute content. Keep temporary content out of logs and remove it promptly.
+- Review before saving; cancel discards the transient draft. Respect file permissions, provider configuration, upload limits and existing document security controls. Treat input as data, not instructions; never follow embedded links or execute content. Keep temporary content out of logs and remove it promptly.
 - Add user help and document supported formats, provider behavior and failure cases.
 
 ## Integration
@@ -42,13 +42,13 @@ Supported input:
 - Spreadsheets (`.csv`, `.xlsx`, `.xls`), the first 200 rows.
 - Images (a card or a screenshot). They are read on the server first. The firm's photo route is used only when that finds nothing and a provider is configured.
 
-A filed document is read from its Markdown copy, and only when this person can read the file. A version a scanner quarantined is not returned. A walled or missing document is not distinguished in the message. No second copy of the bytes is made.
+A filed document is read from its Markdown copy, and only when this person can read the file. A version a scanner quarantined is not returned. A document this person can't read and a missing document get the same message. No second copy of the bytes is made.
 
 The contact form stores a name, email, two phones, and an address. A job title, website, or organization is stored only when a contact custom field is labeled Title, Job title, Position, Website, URL, Employer, Organization, Company, or Firm. Otherwise the review names the value and leaves it off the form. An SSN or EIN in the material is ignored. Extra emails and phones are named so they can be added after saving.
 
 People and organizations in one paste are listed. Choosing one replaces the form and refreshes the duplicate list, including a job title, website, employer, and phone label. A later read replaces a refused update, so the form goes back to creating a contact. Unclear values stay blank and editable. Two people who share only a surname, or who appear in the same paragraph, stay separate. A line that names two people with "and" is not assigned. Values proposed by the firm's AI are kept only when they appear in the same excerpt of the material. A name from one person and a phone from another are not combined.
 
-Duplicates match a contact this person can see on any parsed email or phone, or on the full name, before the form keeps one email and two phones. A contact that exists only on a walled matter is omitted for someone outside the wall. Nothing is merged or overwritten until **Update**. Update writes only the non-blank reviewed fields and does not add an email, phone, or address that is already current. If that update is refused, the form stays pointed at the same contact.
+Duplicates match a contact this person can see on any parsed email or phone, or on the full name, before the form keeps one email and two phones. Nothing is merged or overwritten until **Update**. Update writes only the non-blank reviewed fields and does not add an email, phone, or address that is already current. If that update is refused, the form stays pointed at the same contact.
 
 `POST /api/v1/contacts/capture` (`captureContact`) needs `contacts:read` and `contacts:write`. Sending `file_id` also needs `files:read`. The body may be JSON (`text` or `file_id`) or multipart with a `file`. It returns candidates and duplicates and does not create or change a contact. The browser form posts multipart to `/practice/contacts/capture`. The session check reads the csrf field from that body. An invalid email is refused. A different suite, region, or postal code is a different address.
 
