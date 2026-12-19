@@ -50,14 +50,19 @@ type Review struct {
 // ImportRequest is one immutable archive and the reviewed destination for its
 // originals. BeforeCommit is supported for a single original and runs inside
 // the file transaction after the provenance row is staged. A returned error
-// rolls the file, provenance, and audit back.
+// rolls the file, provenance, and audit back. NotifyArrival is supported for
+// a single original: the file service runs the after-commit version
+// subscriber once, after a new original has durably committed. A request
+// with either one must not run inside a transaction on the file service's
+// pool; the file service refuses it with files.ErrPortableTransaction.
 type ImportRequest struct {
-	Archive      io.ReaderAt
-	Size         int64
-	Mappings     Mappings
-	Identity     Identity
-	Review       Review
-	BeforeCommit func(context.Context) error
+	Archive       io.ReaderAt
+	Size          int64
+	Mappings      Mappings
+	Identity      Identity
+	Review        Review
+	BeforeCommit  func(context.Context) error
+	NotifyArrival bool
 }
 
 // ImportedVersion is one stored original in source order.
@@ -101,6 +106,9 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 	if err := actingUser(p); err != nil {
 		return Imported{}, err
 	}
+	if (req.BeforeCommit != nil || req.NotifyArrival) && svc != nil && svc.TransactionOpen(ctx) {
+		return Imported{}, files.ErrPortableTransaction
+	}
 	if err := readyReview(req.Review, req.Identity); err != nil {
 		return Imported{}, err
 	}
@@ -140,7 +148,7 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 			MediaType: version.MediaType, Size: size, SHA256: version.SHA256,
 			InstallationID: req.Identity.InstallationID, SourceSystem: req.Identity.SourceSystem, DatasetID: req.Identity.DatasetID,
 			SourceFileID: document.SourceID, SourceVersionID: version.SourceID, ArchiveSHA256: sum,
-			BeforeCommit: req.BeforeCommit,
+			BeforeCommit: req.BeforeCommit, NotifyArrival: req.NotifyArrival,
 		}, &originalStream{open: func() (io.ReadCloser, error) {
 			return prep.OpenOriginal(ctx, version.SourceID)
 		}})
@@ -156,7 +164,7 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 			SHA256: version.SHA256, SizeBytes: size, Repeated: stored.Repeated,
 		}, nil
 	}
-	if req.BeforeCommit != nil {
+	if req.BeforeCommit != nil || req.NotifyArrival {
 		return Imported{}, ErrRejected
 	}
 	history, err := historyInput(document, versions, req, sum)

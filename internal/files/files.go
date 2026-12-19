@@ -49,8 +49,9 @@ type NewFile struct {
 	// trashed, purged or moved to another matter. Only creation sets it (REC-01).
 	Record bool
 	// skipSubscriber leaves the after-commit version subscriber uncalled. Audit
-	// rows and the timeline event inside the transaction still run. Portable
-	// import sets it so this slice does not queue a rendition or a rename.
+	// rows and the timeline event inside the transaction still run. A portable
+	// import sets it unless it carries NotifyArrival: a lower-level import
+	// queues no rendition or rename, and the approved commit is notified.
 	skipSubscriber bool
 }
 
@@ -333,6 +334,12 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 			return FileView{}, err
 		}
 	}
+	// owned is true when this call begins and commits its own transaction. sent
+	// is set once the body has finished, so a later error came from commit (or a
+	// cancellation racing it) and the outcome has to be reconciled before the
+	// bytes may be deleted.
+	owned := !s.TransactionOpen(ctx)
+	sent := false
 	err = s.tx(ctx, func(ctx context.Context) error {
 		if err := s.st.insertFile(ctx, f); err != nil {
 			return err
@@ -358,13 +365,32 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 			return err
 		}
 		if extra != nil {
-			return extra(ctx, f, v)
+			if err := extra(ctx, f, v); err != nil {
+				return err
+			}
 		}
+		// A context that ended here rolls back for certain. Checking it now
+		// leaves only commit itself, or a cancellation racing it, to reconcile.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		sent = owned
 		return nil
 	})
+	if owned && sent && commitReplyFault != nil {
+		err = commitReplyFault(err)
+	}
 	if err != nil {
-		s.dropObject(ctx, loc)
-		return FileView{}, err
+		switch s.settle(ctx, sent, v, loc) {
+		case outcomeCommitted:
+			// The commit is durable; only its reply was lost. Report the file
+			// as written, so the after-commit subscriber runs exactly once.
+		case outcomeUnknown:
+			return FileView{}, err
+		default:
+			s.dropObject(ctx, loc)
+			return FileView{}, err
+		}
 	}
 	if b := batchOf(ctx); b != nil {
 		// The bulk transaction has not committed yet.

@@ -14,6 +14,12 @@
 // or audit row. A different original for that source identity fails closed.
 // An existing file is never overwritten.
 //
+// A new original is an arrival: after its transaction has durably committed,
+// the file service runs the normal file.version_created subscriber, so Doc
+// Tender processes it once (PRD 8.21, internal/files/CONTRACT.md). A replay or
+// a rollback is not notified. The commit must own its transaction; a call
+// inside one is refused before anything is read or stored.
+//
 // The caller supplies the upload's firm and job and the approval revision.
 // Approval itself still cannot commit: its grant keeps CommitAllowed false,
 // and this package is the only writer. There is no HTTP route.

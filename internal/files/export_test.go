@@ -38,3 +38,15 @@ func (x *TestEnv) Create(p domain.Principal, name string, matter domain.ID, body
 
 // SetPortableImportFault installs the rollback barrier for one import test.
 func SetPortableImportFault(fn func() error) { portableImportFault = fn }
+
+// NotifiedVersions copies the after-commit version notices seen so far.
+func (x *TestEnv) NotifiedVersions() []VersionCreated {
+	return append([]VersionCreated(nil), x.e.versions...)
+}
+
+// SetCommitReplyFault replaces the reply of a commit that create's own
+// transaction reached. A nil function clears it.
+func SetCommitReplyFault(fn func(error) error) { commitReplyFault = fn }
+
+// SetReconcileFault makes the lost-reply lookup fail. A nil function clears it.
+func SetReconcileFault(fn func() error) { reconcileFault = fn }

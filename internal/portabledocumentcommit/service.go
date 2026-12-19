@@ -182,6 +182,11 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 			fireAuthorizationBarrier()
 			return ctx.Err()
 		},
+		// The approved original is a new arrival: once its own transaction
+		// has durably committed, the file service runs the normal
+		// file.version_created subscriber (Doc Tender) exactly once. A replay
+		// or a rollback does not.
+		NotifyArrival: true,
 	})
 	if err != nil {
 		return Result{}, writeErr(err)
@@ -362,6 +367,9 @@ func writeErr(err error) error {
 	}
 	if errors.Is(err, files.ErrPortableConflict) {
 		return ErrConflict
+	}
+	if errors.Is(err, files.ErrPortableTransaction) {
+		return ErrUnavailable
 	}
 	if errors.Is(err, portabledocuments.ErrRejected) {
 		return ErrUnavailable

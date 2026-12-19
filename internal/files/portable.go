@@ -24,6 +24,14 @@ var ErrPortableConflict = errors.New("files: portable original conflict")
 // authorization rows cannot be held until commit.
 var ErrPortableAuthorization = errors.New("files: portable authorization requires the file transaction")
 
+// ErrPortableTransaction means a portable import that carries BeforeCommit or
+// NotifyArrival was called inside a transaction on this service's pool, or
+// inside a bulk or AfterCommit batch. Such an import must begin and commit its
+// own transaction: its authorization locks, its held storage alerts, and its
+// after-commit notice all depend on knowing when that transaction really
+// ends. Nothing is stored or locked.
+var ErrPortableTransaction = errors.New("files: a portable import with a commit callback or arrival notice must own its transaction")
+
 // portableImportFault runs inside the import transaction after the provenance
 // row is inserted. A non-nil error rolls the file, version, audit, and
 // provenance back and deletes the stored bytes.
@@ -51,6 +59,12 @@ type PortableOriginal struct {
 	// error rolls the file, version, provenance, and audit back and deletes
 	// the stored bytes.
 	BeforeCommit func(context.Context) error
+	// NotifyArrival runs the after-commit version subscriber (Doc Tender's
+	// arrival processing, file.version_created) once, after this call's own
+	// transaction has durably committed a new file. A replay, a rollback, or a
+	// refusal never notifies. Only the approved single-original commit sets
+	// it; a lower-level import stays silent.
+	NotifyArrival bool
 }
 
 // PortableImported is the destination file for one source original.
@@ -99,6 +113,11 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 	if err := ctx.Err(); err != nil {
 		return PortableImported{}, err
 	}
+	// A bulk or AfterCommit batch would also take over the after-commit work
+	// and the cleanup of the bytes, so it counts as an enclosing owner too.
+	if (in.BeforeCommit != nil || in.NotifyArrival) && (s.TransactionOpen(ctx) || batchOf(ctx) != nil) {
+		return PortableImported{}, ErrPortableTransaction
+	}
 	if err := portableActor(p); err != nil {
 		return PortableImported{}, err
 	}
@@ -132,7 +151,7 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 	view, err := s.create(ctx, p, NewFile{
 		Name: in.Name, MatterID: in.MatterID, FolderID: in.FolderID,
 		MediaType: in.MediaType, Source: "importer", How: "upload", Origin: "firm",
-		skipSubscriber: true,
+		skipSubscriber: !in.NotifyArrival,
 	}, r, in.Size, in.SHA256, func(ctx context.Context, f fileRow, v domain.FileVersion) error {
 		if v.Number != int(zero)+1 || v.SHA256 != in.SHA256 || v.SizeBytes != in.Size || f.MatterID != in.MatterID || f.Name != in.Name {
 			return ErrPortableConflict
@@ -317,6 +336,11 @@ func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in Porta
 	// The authorization lock runs before either a conflict or a stored file is
 	// returned. A storage alert raised while that transaction holds the
 	// connection waits until the connection and the lock are released.
+	// ImportPortableOriginal refused an enclosing transaction, so s.tx below
+	// begins and ends its own, and send runs after it has released both.
+	if s.TransactionOpen(ctx) {
+		return PortableImported{}, ErrPortableTransaction
+	}
 	held, send := HoldAlerts(ctx)
 	var view FileView
 	err := s.tx(held, func(ctx context.Context) error {
@@ -345,7 +369,10 @@ func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal
 	if err := s.visible(ctx, p, f); err != nil {
 		return FileView{}, err
 	}
-	if f.Name != row.Name || f.MatterID != domain.ID(row.Matter) || f.Folder != row.Folder || f.ContactID != "" ||
+	// The arrival name is the name this original was stored under. The current
+	// name may since have been set by Doc Tender's arrival processing or by a
+	// person, which changes neither the original nor its provenance.
+	if f.ArrivedName != row.Name || f.MatterID != domain.ID(row.Matter) || f.Folder != row.Folder || f.ContactID != "" ||
 		f.AttorneyOnly || f.SharedWithClient || f.Library || f.Source != "importer" || f.CurrentVersionID != domain.ID(row.VersionID) ||
 		f.TrashedAt != zero || f.PurgedAt != zero || f.CreatedBy.IsZero() || f.CreatedBy == domain.SystemUserID || string(f.CreatedBy) != row.CreatedBy {
 		return FileView{}, ErrPortableConflict
