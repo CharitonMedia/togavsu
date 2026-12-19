@@ -107,8 +107,11 @@ only for the field or rule named. The contract's own file repeats the exception 
 - **sms.provider.v1, Request envelope:** once a provider has deleted a file, after media_filed or when its own
   limit ran out, a replay of an earlier media call's `request_id` answers `expired` instead of the saved result.
   This covers only the media operation, and only after deletion.
-- **sms.send.v1, Response envelope:** the `quiet_hours` error carries `message_id` and `send_at` beside `code`
-  and `message`.
+- **sms.send.v1 and sms.send.v2, Response envelope:** the `quiet_hours` error carries `message_id` and
+  `send_at` beside `code` and `message`.
+- **sms.send.v1, Shared error codes:** on a send with no context token, `not_allowed` refers to the calling
+  module's service principal rather than a viewer. The core uses that response when it refuses an automated
+  v1 call after matter walls are removed. See the migration sequence in [sms.send.v2](sms.send.v2.md).
 - **payment.plans.v1, Scopes and links:** no module consumes the contract, so there's no consumer manifest and
   no consumer-provider link. The module recorded on each plan, autopay and scheduled charge takes the link's
   place, and the core's `payments.processor` setting names the module new ones go to.
@@ -130,4 +133,5 @@ only for the field or rule named. The contract's own file repeats the exception 
 | --- | --- | --- | --- |
 | [sms.provider.v1](sms.provider.v1.md) | phone-zoom, texting-telnyx | texting | many providers per firm |
 | [sms.send.v1](sms.send.v1.md) | texting | any module (lawpay-docuseal in this batch) | one provider per firm |
+| [sms.send.v2](sms.send.v2.md) | texting | modules that have moved to v2 | one provider per firm |
 | [payment.plans.v1](payment.plans.v1.md) | a processor module used in place of built-in LawPay (none in this batch) | the core's payment plans and invoice autopay | one provider per firm for new plans and autopay; each existing one stays with the module recorded on it |

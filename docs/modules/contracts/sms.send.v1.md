@@ -37,9 +37,8 @@ and takes the caller's id only from `X-Togavsu-Sender`.
     "<RFC 3339>"`, the time the text will go. The text is already queued and goes then with no further call.
   - `texting_off`: texting is turned off or no provider is linked.
 
-  With a context token, texting returns `not_allowed` if the viewer can't read the matter or contact.
-  For an automated send, the broker checks the calling module's access before forwarding. A contact that
-  isn't on the matter is `invalid_input`.
+  `not_allowed` is returned when the send's caller (see "Who the send acts as") can't see the matter, including
+  a matter walled from it. A contact that isn't on the matter is `invalid_input`.
 
 ## Who the send acts as
 
@@ -47,14 +46,12 @@ A context token is optional.
 
 - **With a context token.** When a staff user's action starts the send, such as a staff resend of a signing
   link, the consumer sends that viewer's context, and texting reads the matter and contact with it. The viewer's
-  roles and client scope apply, and `not_allowed` means that viewer can't see the matter.
+  roles and matter walls apply, and `not_allowed` means that viewer can't see the matter.
 - **Without a context token.** An automated send, such as a signing reminder lawpay-docuseal sends on its own
-  schedule (PRD 11.5), acts as the calling module's service principal. Before forwarding
-  `sms.send.v1/send`, the broker checks `matters:read` and `contacts:read` on that caller's bearer
-  and applies the core read policy to the request's `matter_id` and `contact_id`. If either
-  scope or record access is missing, the broker returns a `scope_denied` transport error without
-  dispatching. Texting verifies the forwarded call and uses its own permissions for its provider-side reads,
-  including checking that the contact is on the matter and that the destination number belongs to the contact.
+  schedule (PRD 11.5), acts as the calling module's service principal, and the core's walls apply to that
+  principal. Every module service principal sits outside every matter wall, so texting checks the matter and
+  contact with a service read under its own bearer and no context token, which sees what the caller's principal
+  would see. A matter or contact that read can't see answers `not_allowed`, and nothing is sent.
 
 Consent, opt-out and quiet hours apply the same way to both.
 
@@ -77,15 +74,10 @@ gets the same page address again.
 
 ## Owed by the core
 
-The broker needs the automated-send authorization described above before modules can use context-free
-sends. Verify that a caller with `contracts:call` but without either required read scope is refused
-even when texting holds both scopes. Verify that a caller with both scopes and access to both records
-reaches the provider. Consent, opt-out and quiet hours still apply at texting.
-
 CORE-42 today serves only `invoice`, `plan` and `payment_method` (internal/core/portal_links.go) and answers any
 other kind as a `validation` error. The `signature` kind is owed by the core: GET /api/v1/portal/links with
 `kind=signature` and a signature request id must return the portal page address described in Signing links,
-after the caller's read of that request, with the same checks as for the other kinds. Until the core serves it,
+after the caller's read of that request, with walls applied as for the other kinds. Until the core serves it,
 texting answers a send with `link_kind` `signature` with `invalid_input` and sends nothing, and lawpay-docuseal
 sends signing links by email and the portal's Sign tab only.
 
@@ -107,3 +99,5 @@ These go beyond PRD 8.3, and each is named here so both sides build the same thi
 - **`signature` link kind.** PRD 8.3 names `link_kind` for CORE-42 without listing kinds; CORE-42 in PRD 4.2
   lists invoice, plan and payment_method. `signature` is added so a signing link (PRD 11.5 and 11.6, MOD-SIG-05)
   goes through the core's portal address like the others. The core work it needs is in Owed by the core.
+- **`not_allowed` without a context token.** The shared code means the context token's viewer may not do this.
+  Here it also covers the calling module's service principal on a send with no context token.
