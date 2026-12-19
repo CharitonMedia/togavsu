@@ -212,19 +212,19 @@ func (quiet) SettingChanged(context.Context, settings.Change) error { return nil
 // env is one test install: users of every role, an open matter, a walled matter, a
 // closed matter, a client contact, and a local disk default backend.
 type env struct {
-	t        *testing.T
-	pool     *sql.DB
-	svc      *Service
-	cfg      Config
-	dir      *dir
-	mail     *mails
-	clock    *clock
-	reg      *settings.Registry
-	root     string
+	t     *testing.T
+	pool  *sql.DB
+	svc   *Service
+	cfg   Config
+	dir   *dir
+	mail  *mails
+	clock *clock
+	reg   *settings.Registry
+	root  string
 	// versionMu guards versions and versionErrs: concurrent writes can each
 	// run the version callback.
 	versionMu sync.Mutex
-	versions []VersionCreated
+	versions  []VersionCreated
 	// versionErrs are queries a version callback could not run on its context.
 	versionErrs []error
 
