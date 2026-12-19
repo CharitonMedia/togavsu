@@ -47,7 +47,7 @@ func checkCoreMember(ctx context.Context, member *zip.File, output io.Writer) (i
 		if len(lines.Bytes()) > maxRecordLine {
 			return 0, fmt.Errorf("line %d: record exceeds size limit", line+1)
 		}
-		fields, err := readJSONObject(lines.Bytes(), "record")
+		fields, err := ReadJSONObject(lines.Bytes(), "record")
 		if err != nil {
 			return 0, fmt.Errorf("line %d: %w", line+1, err)
 		}

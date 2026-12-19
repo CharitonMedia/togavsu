@@ -286,6 +286,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		{"missing version target", `"id":"ver-1"`, `"id":"ver-missing"`, "missing_dependency"},
 		{"null current version", `{"entity":"file_versions","id":"ver-1"}`, `null`, "malformed_record"},
 		{"omitted current version", `,"current_version":{"entity":"file_versions","id":"ver-1"}`, ``, "malformed_record"},
+		{"duplicate reference key", `"id":"ver-1"`, `"id":"ver-missing","id":"ver-1"`, "malformed_record"},
 		{"missing folder target", `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, "missing_dependency"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -322,10 +323,29 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 	t.Run("unsupported folder metadata", func(t *testing.T) {
 		badStreams := mapsClone(streams)
 		badStreams["files"] = strings.Replace(files, `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, 1)
-		badStreams["folders"] = jsonl(`{"id":"folder-1","matter":{"entity":"matters","id":"matter-missing"}}`)
+		badStreams["folders"] = jsonl(`{"id":"folder-1","matter":{"entity":"matters","id":"matter-missing"},"ID":"unrecognized-source-text"}`)
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
 		if !hasFinding(preview, "unsupported_field", "folders", "folder-1") || !hasFinding(preview, "missing_dependency", "files", "file-1") {
 			t.Fatalf("unsupported folder and dependent file were not held: %+v", preview.Findings)
+		}
+		assertHidden(t, preview, "unrecognized-source-text")
+	})
+	t.Run("excluded version with bytes", func(t *testing.T) {
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+			streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",
+			exclusions: json.RawMessage(`[{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`),
+		}))
+		if !hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+			t.Fatalf("excluded version bytes were accepted: %+v", preview.Findings)
+		}
+	})
+	t.Run("legacy record with canonical null field", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["files"] = jsonl(`{"id":"file-1","name":"retainer.pdf","matter":{"entity":"matters","id":"matter-1"}}`)
+		badStreams["file_versions"] = jsonl(fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"sha256":"%x","size":%d,"mime":"application/pdf","quarantined":null}`, sum, len(documentBody)))
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+			t.Fatalf("legacy record with canonical metadata was accepted: %+v", preview.Findings)
 		}
 	})
 	t.Run("duplicate version number", func(t *testing.T) {
@@ -1061,6 +1081,7 @@ type archiveOptions struct {
 	streams                                         map[string]string
 	extra                                           map[string]string
 	omitProvenance                                  bool
+	exclusions                                      json.RawMessage
 }
 
 func contactArchive(t *testing.T, exportID, line string) []byte {
@@ -1110,6 +1131,9 @@ func buildArchive(t *testing.T, opt archiveOptions) []byte {
 	if !opt.omitProvenance {
 		manifest["source_system"] = opt.system
 		manifest["source_dataset_id"] = opt.dataset
+	}
+	if opt.exclusions != nil {
+		manifest["exclusions"] = opt.exclusions
 	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {

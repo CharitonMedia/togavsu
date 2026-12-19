@@ -49,19 +49,21 @@ var (
 )
 
 type parsedArchive struct {
-	system          string
-	dataset         string
-	exportID        string
-	exportIDBytes   int
-	completeness    string
-	snapshotDigest  string
-	coverage        []EntityCoverage
-	open            map[string]*decoded
-	held            map[string]*decoded
-	findings        []Finding
-	moduleCount     int
-	tableCount      int
-	projectionBytes int
+	system           string
+	dataset          string
+	exportID         string
+	exportIDBytes    int
+	completeness     string
+	excludeDocuments bool
+	excludedVersions map[string]struct{}
+	snapshotDigest   string
+	coverage         []EntityCoverage
+	open             map[string]*decoded
+	held             map[string]*decoded
+	findings         []Finding
+	moduleCount      int
+	tableCount       int
+	projectionBytes  int
 }
 
 type decoded struct {
@@ -215,6 +217,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			return parsedArchive{}, err
 		}
 	}
+	parsed.holdExcludedDocumentVersions(members)
 	parsed.holdInconsistentDocumentVersions()
 	if err := settle(ctx, parsed.open, parsed.held); err != nil {
 		return parsedArchive{}, err
@@ -228,6 +231,25 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	}
 	sort.Slice(parsed.coverage, func(i, j int) bool { return coverageLess(parsed.coverage[i], parsed.coverage[j]) })
 	return parsed, nil
+}
+
+func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.File) {
+	for key, row := range p.open {
+		if row.entity != "file_versions" {
+			continue
+		}
+		if _, excluded := p.excludedVersions[row.sourceID]; !p.excludeDocuments && !excluded {
+			continue
+		}
+		row.holdCode = "withheld_required_reference"
+		row.holdMessage = "the manifest excludes this file version"
+		if members[row.member] != nil {
+			row.holdCode = "malformed_record"
+			row.holdMessage = "the archive contains bytes for an excluded file version"
+		}
+		p.held[key] = row
+		delete(p.open, key)
+	}
 }
 
 func (p *parsedArchive) holdInconsistentDocumentVersions() {
@@ -307,6 +329,13 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File) erro
 	encodedID, _ := json.Marshal(doc.ExportID)
 	p.exportIDBytes = len(encodedID)
 	p.completeness = doc.Completeness
+	fields, err := portabledata.ReadJSONObject(body, "manifest")
+	if err != nil {
+		return err
+	}
+	if err := p.readDocumentExclusions(fields["exclusions"]); err != nil {
+		return err
+	}
 	p.coverage = make([]EntityCoverage, len(doc.Entities))
 	seen := map[string]struct{}{}
 	for i, entity := range doc.Entities {
@@ -321,6 +350,43 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File) erro
 	}
 	if validProvenance(doc.SourceDatasetID) {
 		p.dataset = doc.SourceDatasetID
+	}
+	return nil
+}
+
+func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
+	if raw == nil {
+		return nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return errors.New("invalid manifest exclusions")
+	}
+	for _, item := range items {
+		fields, err := portabledata.ReadJSONObject(item, "manifest exclusion")
+		if err != nil {
+			return errors.New("invalid manifest exclusion")
+		}
+		var entity, source string
+		if rawEntity, ok := fields["entity"]; ok && json.Unmarshal(rawEntity, &entity) != nil {
+			return errors.New("invalid manifest exclusion entity")
+		}
+		if rawSource, ok := fields["source"]; ok && json.Unmarshal(rawSource, &source) != nil {
+			return errors.New("invalid manifest exclusion source")
+		}
+		switch {
+		case entity == "documents", source == "documents":
+			p.excludeDocuments = true
+		case entity == "file_versions":
+			var id string
+			if err := json.Unmarshal(fields["id"], &id); err != nil || !validID(id) || !pathSegment(id) {
+				return errors.New("invalid file version exclusion")
+			}
+			if p.excludedVersions == nil {
+				p.excludedVersions = make(map[string]struct{})
+			}
+			p.excludedVersions[id] = struct{}{}
+		}
 	}
 	return nil
 }
@@ -701,8 +767,8 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		var folder struct {
 			ID string `json:"id"`
 		}
-		if field, err := decodeDocumentRecord(line, &folder, "id"); err != nil {
-			return heldDecode(entity, line, field, err)
+		if fields, field, err := decodeDocumentRecord(line, &folder, "id"); err != nil {
+			return heldDocumentDecode(entity, fields, field)
 		}
 		if !validID(folder.ID) || !pathSegment(folder.ID) {
 			return heldRow(entity, folder.ID, "malformed_record", "folder identity is invalid"), nil
@@ -1091,10 +1157,11 @@ func decodeFile(line []byte) (*decoded, error) {
 		Folder      json.RawMessage `json:"folder"`
 		Current     json.RawMessage `json:"current_version"`
 	}
-	if field, err := decodeDocumentRecord(line, &row, "id", "name", "arrived_name", "matter", "contact", "folder", "current_version"); err != nil {
-		return heldDecode("files", line, field, err)
+	fields, field, err := decodeDocumentRecord(line, &row, "id", "name", "arrived_name", "matter", "contact", "folder", "current_version")
+	if err != nil {
+		return heldDocumentDecode("files", fields, field)
 	}
-	canonical := row.Current != nil || row.ArrivedName != nil || row.Folder != nil
+	canonical := hasDocumentField(fields, "current_version", "arrived_name", "folder")
 	if !validID(row.ID) || ((!canonical || row.Name != "") && !validFileName(row.Name)) {
 		return heldRow("files", row.ID, "malformed_record", "file fields are invalid"), nil
 	}
@@ -1186,15 +1253,16 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		Quarantined *bool           `json:"quarantined"`
 		Member      json.RawMessage `json:"member"`
 	}
-	if field, err := decodeDocumentRecord(line, &row, "id", "file", "sha256", "size", "mime", "size_bytes", "media_type", "number", "saved_at", "quarantined", "member"); err != nil {
-		return heldDecode("file_versions", line, field, err)
+	fields, field, err := decodeDocumentRecord(line, &row, "id", "file", "sha256", "size", "mime", "size_bytes", "media_type", "number", "saved_at", "quarantined", "member")
+	if err != nil {
+		return heldDocumentDecode("file_versions", fields, field)
 	}
 	size, media := row.Size, row.MIME
 	mediaOK := validMIME(media)
-	if row.SizeBytes != nil || row.MediaType != "" || row.Number != nil || row.SavedAt != "" || row.Quarantined != nil || row.Member != nil {
+	if hasDocumentField(fields, "size_bytes", "media_type", "number", "saved_at", "quarantined", "member") {
 		stamp, err := time.Parse(time.RFC3339Nano, row.SavedAt)
 		var zeroVersion uint64
-		if row.Size != nil || row.MIME != "" || row.Number == nil || *row.Number == zeroVersion || err != nil || stamp.IsZero() ||
+		if hasDocumentField(fields, "size", "mime") || row.Number == nil || *row.Number == zeroVersion || err != nil || stamp.IsZero() ||
 			!strings.HasSuffix(row.SavedAt, "Z") || row.Quarantined == nil {
 			return heldRow("file_versions", row.ID, "malformed_record", "file version fields are invalid"), nil
 		}
@@ -1271,21 +1339,21 @@ func documentRef(raw json.RawMessage, expected string) (refProjection, []depRef,
 	var withheld struct {
 		Reason string `json:"withheld"`
 	}
-	if _, err := decodeDocumentRecord(raw, &withheld, "withheld"); err == nil && withheld.Reason != "" {
+	if _, _, err := decodeDocumentRecord(raw, &withheld, "withheld"); err == nil && withheld.Reason != "" {
 		return requiredRef(ref{Entity: expected, Withheld: true, Reason: withheld.Reason}, expected)
 	}
 	var value ref
-	if _, err := decodeDocumentRecord(raw, &value, "entity", "id", "withheld", "reason"); err != nil {
+	if _, _, err := decodeDocumentRecord(raw, &value, "entity", "id", "withheld", "reason"); err != nil {
 		return refProjection{}, nil, "malformed_record", "reference is invalid", false
 	}
 	return requiredRef(value, expected)
 }
 
 // JSON struct decoding matches fields case-insensitively. Document archives use exact keys.
-func decodeDocumentRecord(line []byte, dest any, allowed ...string) (string, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(line, &fields); err != nil {
-		return "", err
+func decodeDocumentRecord(line []byte, dest any, allowed ...string) (map[string]json.RawMessage, string, error) {
+	fields, err := portabledata.ReadJSONObject(line, "document record")
+	if err != nil {
+		return nil, "", err
 	}
 	unknown := ""
 	for field := range fields {
@@ -1294,9 +1362,30 @@ func decodeDocumentRecord(line []byte, dest any, allowed ...string) (string, err
 		}
 	}
 	if unknown != "" {
-		return unknown, errors.New("unknown document field")
+		return fields, unknown, errors.New("unknown document field")
 	}
-	return decodeStrict(line, dest)
+	field, err := decodeStrict(line, dest)
+	return fields, field, err
+}
+
+func hasDocumentField(fields map[string]json.RawMessage, names ...string) bool {
+	for _, name := range names {
+		if _, ok := fields[name]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func heldDocumentDecode(entity string, fields map[string]json.RawMessage, field string) (*decoded, error) {
+	var id string
+	if err := json.Unmarshal(fields["id"], &id); err != nil || !validID(id) {
+		return nil, errors.New("document record ID is invalid")
+	}
+	if field != "" {
+		return heldRow(entity, id, "unsupported_field", "record has a field that is not staged"), nil
+	}
+	return heldRow(entity, id, "malformed_record", "record does not match the staged fields"), nil
 }
 
 type matterBody struct {

@@ -29,7 +29,7 @@ func checkCoreSchema(ctx context.Context, member *zip.File, output io.Writer) er
 	if err := copyMember(ctx, member, io.MultiWriter(output, &contents)); err != nil {
 		return err
 	}
-	fields, err := readJSONObject(contents.Bytes(), "schema")
+	fields, err := ReadJSONObject(contents.Bytes(), "schema")
 	if err != nil {
 		return err
 	}
@@ -41,11 +41,11 @@ func checkCoreSchema(ctx context.Context, member *zip.File, output io.Writer) er
 	if err := json.Unmarshal(fields["required"], &required); err != nil || !slices.Contains(required, "id") {
 		return fmt.Errorf("schema must require id")
 	}
-	properties, err := readJSONObject(fields["properties"], "schema properties")
+	properties, err := ReadJSONObject(fields["properties"], "schema properties")
 	if err != nil {
 		return err
 	}
-	id, err := readJSONObject(properties["id"], "schema ID")
+	id, err := ReadJSONObject(properties["id"], "schema ID")
 	if err != nil {
 		return err
 	}
