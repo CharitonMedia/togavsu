@@ -93,7 +93,7 @@
   },
   {
     "id": "AC-024",
-    "requirement": "The edit history card shows every change to a matter with old and new values; attorney-only values show redacted to staff."
+    "requirement": "The edit history card shows every change to a matter with old and new values; only attorneys, staff and admins read it, attorney-only values included."
   },
   {
     "id": "AC-025",
