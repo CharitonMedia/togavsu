@@ -609,6 +609,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err := wireBillingLayouts(ui, fin); err != nil {
 		return fail(err)
 	}
+	if err := wirePracticeLayouts(ui); err != nil {
+		return fail(err)
+	}
 	if err := docs.wireLayouts(ui); err != nil {
 		return fail(err)
 	}

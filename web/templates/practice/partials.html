@@ -252,3 +252,54 @@ contact.custom_fields and contact.history. Each block takes the panel's cell
 </details>
 </section>
 {{end}}
+
+{{/*
+List screen panels: matters, new matter, close matter, missing case numbers, notes,
+activity and search. Each screen passes its Arranged value; each panel's body is a
+{{define}} block in the screen's file, named "pp-<layout id>-<panel id>".
+*/}}
+{{define "practice-arranged"}}{{$l := .Layout}}
+{{$l.Tools}}
+{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
+{{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
+<div class="matter-grid practice-grid{{if not $side}} one{{end}}">
+  <div class="matter-main">
+    {{range $i, $p := $main}}{{template "practice-arranged-panel" ($.Cell $p $i $main)}}{{else}}{{if $l.Panels}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
+  </div>
+  {{if $side}}<aside class="matter-side" aria-label="Side panels">
+    {{range $i, $p := $side}}{{template "practice-arranged-panel" ($.Cell $p $i $side)}}{{end}}
+  </aside>{{end}}
+</div>
+{{if $l.Editing}}{{$hidden := $l.HiddenIn ""}}
+<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "panel-op" ($.Cell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
+</section>
+{{end}}{{end}}
+
+{{define "practice-arranged-panel"}}{{$id := .P.ID}}{{$k := .Key}}
+<section class="card panel" id="panel-{{$id}}" data-panel="{{$id}}">
+  <div class="panel-head">
+    <h2>{{.P.Title}}</h2>
+    {{if .Editing}}<div class="panel-ops">{{if not .Top}}{{template "panel-op" .Up}}{{end}}{{if not .End}}{{template "panel-op" .Down}}{{end}}{{template "panel-op" .Move}}{{template "panel-op" .Hide}}</div>{{end}}
+  </div>
+{{if eq $k "practice-matters/list"}}{{template "pp-practice-matters-list" .Pg}}
+{{else if eq $k "practice-matters/case-numbers"}}{{template "pp-practice-matters-case-numbers" .Pg}}
+{{else if eq $k "practice-matter-new/details"}}{{template "pp-practice-matter-new-details" .Pg}}
+{{else if eq $k "practice-matter-new/billing"}}{{template "pp-practice-matter-new-billing" .Pg}}
+{{else if eq $k "practice-matter-close/money"}}{{template "pp-practice-matter-close-money" .Pg}}
+{{else if eq $k "practice-matter-close/close"}}{{template "pp-practice-matter-close-close" .Pg}}
+{{else if eq $k "practice-needs-case-number/about"}}{{template "pp-practice-needs-case-number-about" .Pg}}
+{{else if eq $k "practice-needs-case-number/matters"}}{{template "pp-practice-needs-case-number-matters" .Pg}}
+{{else if eq $k "practice-notes/filters"}}{{template "pp-practice-notes-filters" .Pg}}
+{{else if eq $k "practice-notes/notes"}}{{template "pp-practice-notes-notes" .Pg}}
+{{else if eq $k "practice-activity/tabs"}}{{template "pp-practice-activity-tabs" .Pg}}
+{{else if eq $k "practice-activity/people"}}{{template "pp-practice-activity-people" .Pg}}
+{{else if eq $k "practice-activity/feed"}}{{template "pp-practice-activity-feed" .Pg}}
+{{else if eq $k "practice-search/matters"}}{{template "pp-practice-search-group" (.Pg.SearchGroup $id)}}
+{{else if eq $k "practice-search/people"}}{{template "pp-practice-search-group" (.Pg.SearchGroup $id)}}
+{{else if eq $k "practice-search/invoices"}}{{template "pp-practice-search-group" (.Pg.SearchGroup $id)}}
+{{else if eq $k "practice-search/files"}}{{template "pp-practice-search-group" (.Pg.SearchGroup $id)}}
+{{end}}
+</section>
+{{end}}

@@ -2,11 +2,11 @@
 
 ## Matters {#practice-matters}
 <!-- template: practice/matters.html | path: /practice/matters | where: Sidebar > Matters | keywords: create matter, status, open matters, list -->
-Every matter you can see gets a row on Sidebar > Matters with its number, name, and status. A walled matter shows up only for people inside the wall. Click a matter's number to open it, or click **New matter** above the list to start one. **Next page** shows more. The **Matters missing a case number** link at the bottom opens that worklist.
+Every matter you can see gets a row on Sidebar > Matters with its number, name, and status. A walled matter shows up only for people inside the wall. Click a matter's number to open it, or click **New matter** above the list to start one. **Next page** shows more. The **Matters missing a case number** link at the bottom opens that worklist. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
 
 ## New matter {#practice-matter-new}
 <!-- template: practice/matter_new.html | path: /practice/matters/new | where: Sidebar > Matters > New matter, or New in the top bar | keywords: create matter, open a matter, matter number -->
-Type the matter's name and practice area. Pick the billing type: hourly, flat, mixed, contingency, or pro bono. Click **Create matter**. Togavsu gives the matter its number (YYYY-NNNN by default) and opens the matter screen. Add the client, the other parties, and the lead attorney there.
+Type the matter's name and practice area. Pick the billing type: hourly, flat, mixed, contingency, or pro bono. Click **Create matter**. Togavsu gives the matter its number (YYYY-NNNN by default) and opens the matter screen. Add the client, the other parties, and the lead attorney there. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
 
 ## Matter screen {#practice-matter}
 <!-- template: practice/matter.html | path: /practice/matters/{matter_id} | where: Sidebar > Matters > a matter | keywords: parties, at a glance, details, inline edit, tabs, panels, customize, page setups, timeline, conflict check, notes, edit history -->
@@ -37,11 +37,11 @@ A setup is a saved arrangement of the whole matter screen, every tab included, a
 
 ## Close a matter {#practice-close}
 <!-- template: practice/close.html | path: /practice/matters/{matter_id}/close | where: Matter screen > Close matter | keywords: close reason, warnings, unpaid, trust balance -->
-If the matter has an unpaid invoice balance or money left in trust, the page shows a warning first. The warning doesn't block the close. Type a close reason if you want one, then click **Close matter**. An attorney or admin can reopen it later from the matter screen with a reason.
+If the matter has an unpaid invoice balance or money left in trust, the page shows a warning first. The warning doesn't block the close. Type a close reason if you want one, then click **Close matter**. An attorney or admin can reopen it later from the matter screen with a reason. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
 
 ## Matters missing a case number {#practice-needs-case-number}
 <!-- template: practice/needs_case_number.html | path: /practice/matters/needs-case-number | where: Sidebar > Matters > Missing case number | keywords: docket, worklist -->
-This list shows open matters with no case number that have a court set or a name that looks like it holds a docket number. Click a row to open the matter and fill in the case number. Once you do, the matter drops off the list. Nothing on this page changes a matter by itself.
+This list shows open matters with no case number that have a court set or a name that looks like it holds a docket number. Click a row to open the matter and fill in the case number. Once you do, the matter drops off the list. Nothing on this page changes a matter by itself. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
 
 ## Contacts {#practice-contacts}
 <!-- template: practice/contacts.html | path: /practice/contacts | where: Sidebar > Contacts | keywords: people, organizations, create contact, archive -->
@@ -87,14 +87,14 @@ Edit history lists every change, with when, who, and the old and new values. Cli
 
 ## Notes {#practice-notes}
 <!-- template: practice/notes.html | path: /practice/notes | where: Communications > Notes | keywords: search notes, pinned, tags -->
-Use Communications > Notes to find a note on any matter or contact you can see. Search the title and body, or narrow the list by tag or by a From and To date. Pick a matter, or type an author's user id in **Author user id**, to narrow it further. The matter list shows only matters you can see. It starts with the first 200 by default, the API maximum page size setting. To find any other, type part of its number, name or client's name in the search box beside it. If search isn't working, the list turns back into a box where you can type the matter's id, the last part of its page address. A user's id is the last part of the address that user's **Edit** link opens on Administrative > Users and roles, so only an admin can look it up. Click **Filter** to apply. Pinned notes come first, then the newest. A page holds 25 notes by default. Click **Next page** for more.
+Use Communications > Notes to find a note on any matter or contact you can see. Search the title and body, or narrow the list by tag or by a From and To date. Pick a matter, or type an author's user id in **Author user id**, to narrow it further. The matter list shows only matters you can see. It starts with the first 200 by default, the API maximum page size setting. To find any other, type part of its number, name or client's name in the search box beside it. If search isn't working, the list turns back into a box where you can type the matter's id, the last part of its page address. A user's id is the last part of the address that user's **Edit** link opens on Administrative > Users and roles, so only an admin can look it up. Click **Filter** to apply. Pinned notes come first, then the newest. A page holds 25 notes by default. Click **Next page** for more. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
 
 ## Activities Feed {#practice-activity}
 <!-- template: practice/activity.html | path: /practice/activity | where: Activity > Activities Feed | keywords: recent activity, clients, staff, agents -->
 By default, the Activities Feed shows the last 30 days of activity across the firm, newest first. It's grouped under Today, Yesterday, Earlier this week, Earlier this month, and Earlier.
 
-The tabs at the top filter to All, Clients, Staff, or Agents, with a count on each. Click a staff member's name to see only that person's activity. Activity on a matter you're walled off from is left out of the list and the counts.
+The tabs at the top filter to All, Clients, Staff, or Agents, with a count on each. Click a staff member's name to see only that person's activity. Activity on a matter you're walled off from is left out of the list and the counts. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
 
 ## Practice search page {#practice-search}
 <!-- template: practice/search.html | path: /practice/search | where: Header > Search > full results | keywords: search results -->
-This page shows the full results of a search, grouped by scope. It runs the same search as the box in the header.
+This page shows the full results of a search, grouped by scope. It runs the same search as the box in the header. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
