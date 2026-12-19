@@ -3433,7 +3433,7 @@
   },
   {
     "id": "AC-024",
-    "requirement": "The edit history card shows every change to a matter with old and new values; attorney-only values show to attorneys, staff and admins and redacted to accountants and clients.",
+    "requirement": "The edit history card shows every change to a matter with old and new values; attorney-only values show to attorneys, staff and admins and redacted to a module reading as itself.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -3474,7 +3474,7 @@
       "integrate-extensions",
       "ui"
     ],
-    "note": "The history card shows every matter change with old and new values. Attorneys, staff and admins see attorney-only values; accountants and clients see them redacted. The service redacts them too.",
+    "note": "The history card shows every matter change with old and new values. Attorneys, staff and admins see attorney-only values. Accountants and clients can't read matter history; a module reading as itself sees attorney-only values redacted.",
     "legacy_failures": [],
     "positive": [
       {
@@ -3520,11 +3520,11 @@
       {
         "phase": 1,
         "kind": "security",
-        "title": "Accountant or client service read of an attorney-only value",
+        "title": "Accountant or client reads matter history",
         "arrange": "Matter change that touches a conflict reason.",
-        "action": "An accountant and a client each call the history API.",
+        "action": "An accountant and a client each call the matter history API.",
         "expect": [
-          "The old and new values are redacted."
+          "Both reads are refused; neither caller gets a history row."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -3532,6 +3532,25 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-024-F1",
+        "criterion": "AC-024",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 1,
+        "kind": "security",
+        "title": "Module reading as itself gets attorney-only values",
+        "arrange": "Same matter change. A module with history read scope, calling with its service token and no viewer.",
+        "action": "The module calls the matter history API.",
+        "expect": [
+          "The rows come back with the conflict reason's old and new values redacted."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-024-F1-module",
         "criterion": "AC-024",
         "polarity": "failure",
         "expected_exit_code": 0
