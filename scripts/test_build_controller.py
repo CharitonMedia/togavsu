@@ -5560,6 +5560,30 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertEqual(remote.load()[LANE_AGENT]["worker"], "cursor-tag")
         self.assertEqual(remote.dispatched, [])
 
+    def test_every_run_after_the_handoff_checks_the_branch_again(self):
+        remote = self.tag_lanes()
+        self.limit_reply(remote)
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertEqual(len(remote.dispatched), 1)
+        remote.push("Late Cursor push")  # Lands after the move, with no request ID check over it.
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "correction"}})
+        self.assertTrue(refused.exception.halt)
+        self.assertEqual(len(remote.dispatched), 1)
+
+    def test_a_tag_from_an_older_controller_keeps_its_instruction_for_the_takeover(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        run.pop("prompt_z")
+        remote.store(registry)
+        text = next(c["body"] for c in remote.comments if c["id"] == run["comment_id"])
+        remote.bot("You've hit your usage limit for Background Agents. Your limit resets in 4 hours.")
+        remote.agent(self.record)
+        self.assertNotIn(run["comment_id"], [c["id"] for c in remote.comments])
+        self.assertEqual(remote.run_prompt(LANE_AGENT, run["id"]), text)
+
     def test_refused_handoff_dispatch_puts_the_lane_back_on_cursor(self):
         remote = self.tag_lanes()
         self.limit_reply(remote)
@@ -5581,7 +5605,9 @@ class RolloverTagLaneTests(unittest.TestCase):
         for body, edited in (("Bugbot: this handler ignores the provider's rate limit exceeded response", True),
                              ("Bugbot: HTTP 429 responses are mishandled", False),
                              ("The upload handler returns 429 Too Many Requests without a Retry-After.", False),
-                             ("Rate limit exceeded is not handled here. " + build_controller.TAG_AGENT_LINK + "x", False)):
+                             ("Rate limit exceeded is not handled here. " + build_controller.TAG_AGENT_LINK + "x", False),
+                             ("You should add a rate limit to this endpoint.", False),
+                             ("You have a usage limit check that never resets; upgrade your plan handling.", False)):
             with self.subTest(body=body):
                 self.state = Path(tempfile.mkdtemp())
                 self.addCleanup(shutil.rmtree, self.state)
@@ -5873,6 +5899,13 @@ class RolloverPackageTests(unittest.TestCase):
         shutil.rmtree(self.runner / "lane-pack")
         (self.runner / "lane-errors.txt").write_text("panic: nil pointer\n")
         self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])
+
+    def test_an_opencode_lane_never_reads_its_final_text_for_a_limit(self):
+        # The lane writes that file itself from OpenCode's exit status, so its result is the model's own words.
+        (self.runner / "lane-claude.json").write_text(json.dumps({"result": "Tests hit HTTP 429 from the stub.",
+                                                                   "is_error": True}))
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure", LANE_WORKER="zen").returncode, 0)
         self.assertIsNone(self.result()["limit"])
 
     def test_a_long_work_summary_is_not_read_for_a_limit(self):

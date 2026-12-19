@@ -586,9 +586,12 @@ LIMIT_TEXT = re.compile(r"usage limit (?:reached|exceeded|hit)|(?:reached|exceed
                         r"|resource has been exhausted|quota exceeded|exceeded your (?:usage |api |request |daily |monthly )?quota", re.I)
 # Cursor's GitHub app tells the person who tagged it, in the second person; a review or summary about rate limits
 # in the code does not. Only such a reply, as Cursor's first answer to a tag, is taken as its usage limit.
-TAG_LIMIT_TEXT = re.compile(r"\byou(?:'ve| have|'re| are)?\b[^.\n]{0,60}?(?:usage limit|spend limit|rate limit|out of (?:usage|credits|requests)"
-                            r"|(?:hit|reached|exceeded) (?:your|the) (?:usage |spend |rate |monthly |weekly )?limit\b)"
-                            r"|usage limit (?:reached|exceeded)|upgrade your (?:plan|subscription)", re.I)
+# Each form says the allowance is used up (hit, reached, exceeded, run out), never just that a limit exists, so advice
+# such as "you should add a rate limit" is not one.
+TAG_LIMIT_TEXT = re.compile(r"\byou(?:'ve| have)? (?:hit|reached|exceeded|used up|run out of) (?:your|the) "
+                            r"(?:(?:usage|spend|spending|rate|request|monthly|weekly|plan|included|free)[ -])*(?:limit|quota|allowance)\b"
+                            r"|\byou(?:'re| are) out of (?:usage|credits|requests)\b"
+                            r"|\b(?:usage|spend|spending) limit (?:has been |was )?(?:reached|exceeded|hit)\b", re.I)
 LANE_PROMPT_LIMIT = 60_000  # GitHub caps a workflow_dispatch payload at 65,535 characters.
 LANE_ARTIFACT_LIMIT = 300_000_000
 LANE_DISPATCH_GRACE = dt.timedelta(minutes=15)  # A dispatched run appears within seconds, even while queued.
@@ -969,6 +972,11 @@ class ActionsRemote(Remote):
             agent.pop("rollovers")
         self.store(registry)
 
+    @staticmethod
+    def tag_origin(agent):
+        # The lane ran on Cursor's GitHub app before it moved to the worker it is on now.
+        return agent.get("worker") != TAG_WORKER and any(m.get("from") == TAG_WORKER for m in agent.get("rollovers", []))
+
     def run_prompt(self, agent_id, run_id):
         # The instruction a run was sent, as kept with it; None for runs from before it was kept.
         entry = next((r for r in self.load().get(agent_id, {}).get("runs", []) if r["id"] == run_id), None)
@@ -1002,7 +1010,13 @@ class ActionsRemote(Remote):
             # Checked before any run is recorded or dispatched: a known refusal, not an uncertain delivery.
             raise DispatchRefused("Lane prompt exceeds the workflow dispatch limit, nothing was sent; shorten the "
                                   "instruction", halt=True)
-        base = checked_head or self.branch_head(agent["branch"]) or agent["starting_sha"]
+        if self.tag_origin(agent):
+            # A lane that came off Cursor's GitHub app may still get a late push from a Cursor agent. Every run on it,
+            # not only the first after the move, starts from a branch read that the request ID checks just covered;
+            # a branch absent at that one read starts from the starting revision, never from a second read.
+            base = self.tag_branch_check(agent, handoff=True) or agent["starting_sha"]
+        else:
+            base = checked_head or self.branch_head(agent["branch"]) or agent["starting_sha"]
         run_id = "run-" + str(uuid.uuid4())
         # Persist before the non-idempotent POST: a lost response leaves a findable run ID. The instruction is kept
         # with the run, so a worker that takes over after a limit gets the instruction the run was working on.
@@ -1146,6 +1160,10 @@ class ActionsRemote(Remote):
         if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
             raise LaneRejected("Lane result head is malformed")
         published = {"head": head, "time": now()}
+        if head == entry["base"] and self.tag_origin(agent) and self.branch_head(agent["branch"]) not in (None, head):
+            # No commits from the run, but something else pushed meanwhile (a late Cursor agent, say): nothing a
+            # request ID check covered, so it can't go on to review as this run's result.
+            raise LaneRejected("Branch moved during the lane run; commits on it came from outside this run")
         if head != entry["base"]:
             if bundle is None:
                 raise LaneRejected("Lane reported new commits without a bundle")
@@ -1523,6 +1541,17 @@ class ActionsRemote(Remote):
                             and c.get("updated_at") in (None, c.get("created_at"))), None)
             if refusal and entry.get("base") and self.branch_head(agent["branch"]) != entry["base"]:
                 refusal = None
+            if refusal and not entry.get("prompt_z") and entry.get("comment_id"):
+                # A run tagged by an older controller kept no copy of its instruction: keep the tag's own text before
+                # the tag is deleted, so the worker that takes over gets the correction it carried.
+                try:
+                    text = self.gh("issues/comments/" + str(entry["comment_id"])).get("body") or ""
+                except RuntimeError as error:
+                    if "HTTP 404" not in str(error):
+                        raise
+                    text = ""
+                if text:
+                    entry["prompt_z"] = base64.b64encode(zlib.compress(text.encode(), 9)).decode()
             if refusal:
                 for comment in (entry.get("comment_id"), (rereq or {}).get("comment_id")):
                     if comment:

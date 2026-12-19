@@ -520,8 +520,11 @@ jobs:
               errors = (temp / "lane-errors.txt").read_text(errors="replace")[-20000:] if (temp / "lane-errors.txt").is_file() else ""
               # The CLI's own error output, and its final message only when it is a short one: a limit message is a line
               # or two, while a summary of work done can name any topic, rate limiting included.
+              # Only Claude Code and Cursor's CLI write that file themselves; for OpenCode the lane writes it from the
+              # exit status, so its result is the model's own text and never a provider's message.
               try:
-                  failed = json.loads((temp / "lane-claude.json").read_text()).get("is_error") is True
+                  failed = os.environ.get("LANE_WORKER", "claude") in ("claude", "cursor") and \
+                      json.loads((temp / "lane-claude.json").read_text()).get("is_error") is True
               except (OSError, ValueError):
                   failed = False
               # The final message counts only when the worker itself reported an error (its limit message), never
