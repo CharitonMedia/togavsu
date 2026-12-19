@@ -226,7 +226,7 @@ func validPortableOriginal(in PortableOriginal) error {
 			return domain.Invalid("source", "the source identity is required")
 		}
 	}
-	if !sourceLabel(in.SourceSystem) || !sourceLabel(in.DatasetID) {
+	if !domain.PortableSourceLabel(in.SourceSystem) || !domain.PortableSourceLabel(in.DatasetID) {
 		return domain.Invalid("source", "the source identity is required")
 	}
 	return nil
@@ -271,23 +271,6 @@ func mediaPair(parsed string) bool {
 
 func portableToken(value string) bool {
 	if value == "" || value == "." || value == ".." || len(value) > maxName || strings.ContainsAny(value, "/\\") || controls(value) || spaces(value) {
-		return false
-	}
-	return true
-}
-
-// maxSourceLabel is the longest source system or dataset name that source
-// registration accepts.
-const maxSourceLabel = maxName + 1
-
-// sourceLabel reports whether value can be the approved source system or
-// dataset name. Registration, staging, and approval accept a name with inner
-// spaces, such as "Legacy DMS", so the writer accepts it too and stores it
-// exactly as approved. An empty name, "." or "..", leading or trailing space,
-// a path separator, a control character, or a name longer than registration
-// allows is still refused. Source file and version ids keep portableToken.
-func sourceLabel(value string) bool {
-	if value == "" || value == "." || value == ".." || len(value) > maxSourceLabel || strings.TrimSpace(value) != value || strings.ContainsAny(value, "/\\") || controls(value) {
 		return false
 	}
 	return true

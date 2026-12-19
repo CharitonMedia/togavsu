@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
 )
 
@@ -263,10 +264,10 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File) erro
 		seen[entity.Name] = struct{}{}
 		p.coverage[i] = EntityCoverage{Entity: entity.Name, Declared: entity.Count}
 	}
-	if validProvenance(doc.SourceSystem) {
+	if domain.PortableSourceLabel(doc.SourceSystem) {
 		p.system = doc.SourceSystem
 	}
-	if validProvenance(doc.SourceDatasetID) {
+	if domain.PortableSourceLabel(doc.SourceDatasetID) {
 		p.dataset = doc.SourceDatasetID
 	}
 	return nil
@@ -1335,13 +1336,6 @@ func canonicalMoney(value money) (string, string, error) {
 		return "", "", errors.New("invalid money")
 	}
 	return amount.String(), value.Currency, nil
-}
-
-func validProvenance(value string) bool {
-	if value == "" || len(value) > 1<<8 || strings.TrimSpace(value) != value {
-		return false
-	}
-	return validText(value, false)
 }
 
 func validID(value string) bool {

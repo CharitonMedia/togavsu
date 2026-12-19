@@ -76,9 +76,10 @@ func New(repo *portableimport.Repository, approval *portabledocumentapproval.Ser
 // non-committing. A failed revalidation writes nothing.
 //
 // Order:
-//  1. Check this installation and the caller's current authority. An
-//     unauthorized caller gets the uniform unavailable response and no
-//     revision-specific result. This step does not read the upload.
+//  1. Check this installation and the caller's current authority, including
+//     files:write for a bearer token. An unauthorized caller gets the uniform
+//     unavailable response and no revision-specific result. This step does
+//     not read the upload.
 //  2. Revalidate on a detached context. A missing approval audit commits in
 //     its own transaction before the file write, so a later file rollback
 //     cannot remove that audit. The grant keeps that operation's identity.
@@ -208,6 +209,12 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 // sees it. The approver id comes from the staged approval, which this call
 // already holds against replacement.
 func (s *Service) holdAuthorization(ctx context.Context, principal domain.Principal, req Request, grant portabledocumentapproval.Grant) error {
+	// The locked rows decide role and status, not a token's scopes. A bearer
+	// caller without files:write is refused before any row is locked, on the
+	// write and on both replay exits.
+	if err := portabledocumentapproval.RequireCommitScope(principal); err != nil {
+		return err
+	}
 	held, err := s.repo.ReadHeldDocument(portableimport.Scope{Owner: req.FirmID, Job: req.JobID}, grant.EvidenceReference)
 	if err != nil || held.Cancelled || !held.ApprovalOK || held.Approval.AdministratorID == "" {
 		return ErrUnavailable

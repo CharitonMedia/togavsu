@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 const (
@@ -584,7 +586,7 @@ func validDocumentApproval(scope Scope, approval DocumentApproval) bool {
 	if !validLabel(approval.Revision) || len(approval.Revision) != digestHexLen() || !validLabel(approval.ArchiveDigest) || len(approval.ArchiveDigest) != digestHexLen() {
 		return false
 	}
-	if !validLabel(approval.ProfileID) || !validLabel(approval.Namespace) || !validLabel(approval.SourceSystem) || !validLabel(approval.DatasetID) {
+	if !validLabel(approval.ProfileID) || !validLabel(approval.Namespace) || !domain.PortableSourceLabel(approval.SourceSystem) || !domain.PortableSourceLabel(approval.DatasetID) {
 		return false
 	}
 	if !validLabel(approval.EvidenceReference) || !validLabel(approval.EvidenceRevision) || !validLabel(approval.AdministratorID) {

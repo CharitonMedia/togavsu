@@ -265,7 +265,7 @@ func validPortableHistory(in PortableHistory) error {
 			return domain.Invalid("source", "the source identity is required")
 		}
 	}
-	if !sourceLabel(in.SourceSystem) || !sourceLabel(in.DatasetID) {
+	if !domain.PortableSourceLabel(in.SourceSystem) || !domain.PortableSourceLabel(in.DatasetID) {
 		return domain.Invalid("source", "the source identity is required")
 	}
 	if len(in.Versions) < int(zero)+2 {

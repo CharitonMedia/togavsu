@@ -13,40 +13,62 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// A verified source whose system and dataset names have inner spaces passes
-// registration, staging, and approval, and the approved commit stores it with
-// the names exactly as approved. Names and ids the writer refused before are
-// still refused.
-func TestCommitStoresSourceNamesWithSpaces(t *testing.T) {
-	ctx := context.Background()
-	w := newSourceWorld(t, "Legacy DMS", "Smith Firm 2019 export")
-	req := w.approve(t)
-	before := w.env.Notified()
-	first, err := w.commit.Commit(ctx, w.admin, req)
-	if err != nil || first.Repeated {
-		t.Fatalf("commit %+v %v", first, err)
-	}
-	assertCommittedOriginal(t, w, first)
-	assertOneArrival(t, w, before, first)
-	again, err := w.commit.Commit(ctx, w.admin, req)
-	if err != nil || !again.Repeated || again.FileID != first.FileID || again.VersionID != first.VersionID {
-		t.Fatalf("replay %+v %v", again, err)
-	}
-	if w.env.Notified() != before+1 {
-		t.Fatal("replay notified again")
+// A verified source whose system and dataset names are unusual but valid
+// passes registration, staging, and approval, and the approved commit stores
+// it with the names exactly as approved: inner spaces, a slash, a backslash,
+// and dots. The names are opaque labels. Names that registration refuses, and
+// source ids with spaces, are still refused by the writer.
+func TestCommitStoresSourceNamesExactlyAsApproved(t *testing.T) {
+	for _, names := range [][2]string{
+		{"Legacy DMS", "Smith Firm 2019 export"},
+		{`Legacy\DMS`, "Smith/2019"},
+		{"..", "./exports/../2019 Ünïcode"},
+	} {
+		t.Run(names[0]+" "+names[1], func(t *testing.T) {
+			ctx := context.Background()
+			w := newSourceWorld(t, names[0], names[1])
+			req := w.approve(t)
+			before := w.env.Notified()
+			first, err := w.commit.Commit(ctx, w.admin, req)
+			if err != nil || first.Repeated {
+				t.Fatalf("commit %+v %v", first, err)
+			}
+			assertCommittedOriginal(t, w, first)
+			assertOneArrival(t, w, before, first)
+			var system, dataset string
+			if err := w.pool.QueryRowContext(ctx, `SELECT source_system, dataset_id FROM portable_document_provenance WHERE file_id = $1`, string(first.FileID)).Scan(&system, &dataset); err != nil {
+				t.Fatal(err)
+			}
+			if system != names[0] || dataset != names[1] {
+				t.Fatalf("stored %q %q, approved %q %q", system, dataset, names[0], names[1])
+			}
+			again, err := w.commit.Commit(ctx, w.admin, req)
+			if err != nil || !again.Repeated || again.FileID != first.FileID || again.VersionID != first.VersionID {
+				t.Fatalf("replay %+v %v", again, err)
+			}
+			if w.env.Notified() != before+1 {
+				t.Fatal("replay notified again")
+			}
+		})
 	}
 
+	ctx := context.Background()
+	w := newSourceWorld(t, "Legacy DMS", "Smith/2019")
+	w.approve(t)
 	svc := w.env.Service()
 	for name, hurt := range map[string]func(*files.PortableOriginal){
-		"leading space":    func(in *files.PortableOriginal) { in.SourceSystem = " Legacy DMS" },
-		"trailing space":   func(in *files.PortableOriginal) { in.DatasetID = "Smith Firm 2019 export " },
-		"tab":              func(in *files.PortableOriginal) { in.SourceSystem = "Legacy\tDMS" },
-		"slash":            func(in *files.PortableOriginal) { in.DatasetID = "Smith/2019" },
-		"empty":            func(in *files.PortableOriginal) { in.SourceSystem = "" },
-		"spaced file id":   func(in *files.PortableOriginal) { in.SourceFileID = "file 1" },
-		"spaced version":   func(in *files.PortableOriginal) { in.SourceVersionID = "ver 1" },
-		"spaced install":   func(in *files.PortableOriginal) { in.InstallationID = "install 1" },
-		"dot dataset name": func(in *files.PortableOriginal) { in.DatasetID = ".." },
+		"leading space":  func(in *files.PortableOriginal) { in.SourceSystem = " Legacy DMS" },
+		"trailing space": func(in *files.PortableOriginal) { in.DatasetID = "Smith/2019 " },
+		"tab":            func(in *files.PortableOriginal) { in.SourceSystem = "Legacy\tDMS" },
+		"newline":        func(in *files.PortableOriginal) { in.DatasetID = "Smith\n2019" },
+		"nul":            func(in *files.PortableOriginal) { in.DatasetID = "Smith\x002019" },
+		"not utf-8":      func(in *files.PortableOriginal) { in.SourceSystem = "Legacy\xffDMS" },
+		"too long":       func(in *files.PortableOriginal) { in.SourceSystem = strings.Repeat("s", 1<<8+1) },
+		"empty":          func(in *files.PortableOriginal) { in.SourceSystem = "" },
+		"spaced file id": func(in *files.PortableOriginal) { in.SourceFileID = "file 1" },
+		"slashed file":   func(in *files.PortableOriginal) { in.SourceFileID = "file/1" },
+		"spaced version": func(in *files.PortableOriginal) { in.SourceVersionID = "ver 1" },
+		"spaced install": func(in *files.PortableOriginal) { in.InstallationID = "install 1" },
 	} {
 		in := w.replayOriginal(w.admin)
 		in.BeforeCommit = nil
@@ -57,7 +79,7 @@ func TestCommitStoresSourceNamesWithSpaces(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+	if count(t, w.pool, `SELECT count(*) FROM files`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 0 {
 		t.Fatal("a refused identity wrote a file or provenance row")
 	}
 }

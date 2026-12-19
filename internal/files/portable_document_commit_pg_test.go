@@ -1196,7 +1196,7 @@ func waitForLock(t *testing.T, pool *sql.DB, queryLike string) {
 		var waiting bool
 		err := pool.QueryRowContext(context.Background(), `SELECT EXISTS (
 			SELECT 1 FROM pg_stat_activity
-			WHERE pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query LIKE $1
+			WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query LIKE $1
 		)`, queryLike).Scan(&waiting)
 		if err != nil {
 			t.Fatal(err)

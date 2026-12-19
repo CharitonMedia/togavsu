@@ -25,12 +25,49 @@ func administrator(principal domain.Principal) bool {
 		(principal.Source == domain.SourceUI || principal.Source == domain.SourceAPIToken)
 }
 
+// CommitScope is the bearer scope a commit needs. Adding a file through the
+// file routes needs files:write, and committing an approved original adds one.
+const CommitScope = "files:write"
+
+// RequireCommitScope refuses a bearer caller whose token does not hold
+// files:write, as identity.Caller.RequireScopes does for the file routes. A
+// signed-in session is authorized by role and passes. It reads nothing, so it
+// can run before any staged data is read and inside the file transaction. A
+// refusal is ErrUnavailable, the same response as any other unauthorized
+// caller.
+func RequireCommitScope(principal domain.Principal) error {
+	switch principal.Source {
+	case domain.SourceAPIToken, domain.SourceModule, domain.SourceService:
+	default:
+		return nil
+	}
+	for _, scope := range principal.Scopes {
+		if scope == CommitScope {
+			return nil
+		}
+	}
+	return ErrUnavailable
+}
+
 // AuthorizeCaller reports whether principal is a current trusted administrator
-// of this installation. It does not read an upload, an approval, or a
-// revision. A refusal is ErrUnavailable.
+// of this installation who may commit: a bearer token must also hold
+// files:write. It does not read an upload, an approval, or a revision. A
+// refusal is ErrUnavailable.
 func (s *Service) AuthorizeCaller(ctx context.Context, principal domain.Principal) error {
 	if s == nil {
 		return ErrUnavailable
+	}
+	return s.authorizeCommitter(ctx, principal)
+}
+
+// authorizeCommitter is authorizeActor for a step that writes a file or
+// returns one already written: the scope is checked first, before any read.
+func (s *Service) authorizeCommitter(ctx context.Context, principal domain.Principal) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := RequireCommitScope(principal); err != nil {
+		return err
 	}
 	return s.authorizeActor(ctx, principal)
 }

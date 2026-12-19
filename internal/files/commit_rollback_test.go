@@ -4,7 +4,6 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -37,24 +36,5 @@ func TestCommitRolledBackIsNarrow(t *testing.T) {
 		if commitRolledBack(err) {
 			t.Errorf("%v was classified as a definite rollback", err)
 		}
-	}
-}
-
-// An approved source system or dataset name may have inner spaces, as
-// registration allows. Everything else the writer refused is still refused.
-func TestSourceLabelAcceptsInnerSpaces(t *testing.T) {
-	for _, ok := range []string{"Legacy DMS", "Smith & Jones 2019 export", "verified-system-9f3c2a7b", strings.Repeat("a", maxSourceLabel)} {
-		if !sourceLabel(ok) {
-			t.Errorf("refused %q", ok)
-		}
-	}
-	for _, bad := range []string{"", ".", "..", " Legacy DMS", "Legacy DMS ", "Legacy\tDMS", "Legacy\nDMS", "Legacy/DMS", `Legacy\DMS`, "Legacy\x00DMS", strings.Repeat("a", maxSourceLabel+1)} {
-		if sourceLabel(bad) {
-			t.Errorf("accepted %q", bad)
-		}
-	}
-	// Source file and version ids keep their stricter rule.
-	if portableToken("file 1") {
-		t.Error("a source id with a space was accepted")
 	}
 }

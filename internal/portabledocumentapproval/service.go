@@ -194,13 +194,14 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, req R
 	return s.publish(ctx, principal, derived)
 }
 
-// Revalidate checks the stored approval against a freshly derived revision,
-// the current authority of both the caller and the original approver, and
-// the current destination permission. A missing publication audit row is
+// Revalidate is the commit's check, so a bearer caller needs files:write
+// before anything is read. It checks the stored approval against a freshly
+// derived revision, the current authority of both the caller and the original
+// approver, and the current destination permission. A missing publication audit row is
 // appended from the stored outcome id before the grant is returned. It does
 // not write an approval seal and it does not write a file.
 func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, req Request) (Grant, error) {
-	if err := s.authorizeActor(ctx, principal); err != nil {
+	if err := s.authorizeCommitter(ctx, principal); err != nil {
 		return Grant{}, err
 	}
 	if req.FirmID != s.installID {
@@ -283,13 +284,14 @@ func (s *Service) ConfirmHeldPublication(ctx context.Context, grant Grant, held 
 	return nil
 }
 
-// AuthorizeCommit rechecks the caller, the recorded approver, and the current
+// AuthorizeCommit rechecks the caller, including files:write for a bearer
+// caller, the recorded approver, and the current
 // destination permission. It does not read the staged archive or write a file,
 // so a caller that already holds the evidence and scope exclusion can use it.
 // A destination refusal for the caller is returned as a denial. A destination
 // refusal for the original approver, or an approver who lost authority, is stale.
 func (s *Service) AuthorizeCommit(ctx context.Context, principal domain.Principal, approver domain.ID, matterID, folderID string) error {
-	if err := s.authorizeActor(ctx, principal); err != nil {
+	if err := s.authorizeCommitter(ctx, principal); err != nil {
 		return err
 	}
 	if approver.IsZero() {
