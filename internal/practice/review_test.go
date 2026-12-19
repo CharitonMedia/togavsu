@@ -1898,3 +1898,92 @@ func auditHas(rows []storedAudit, entity, field string) bool {
 	}
 	return false
 }
+
+// A first decision with no reason still records the decision.
+func TestFirstConflictDecisionWithoutAReasonIsRecorded(t *testing.T) {
+	svc, db := newSvc(t)
+	ctx := context.Background()
+	admin := person(tid(1), domain.RoleAdmin)
+	staff := person(tid(3), domain.RoleStaff)
+	putUser(t, db, admin, "Admin")
+	area := makeArea(t, svc, admin, "Probate")
+	m := makeMatter(t, svc, staff, area, "Open matter", "")
+	other := makeMatter(t, svc, staff, area, "Other matter", "")
+	a, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Doe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Doe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddParty(ctx, staff, m.ID, PartyInput{ContactID: a.ID, Role: "client", Primary: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddParty(ctx, staff, other.ID, PartyInput{ContactID: b.ID, Role: "client", Primary: true}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := svc.RunConflictCheck(ctx, staff, m.ID)
+	if err != nil || len(run.Hits) == 0 {
+		t.Fatal(err, run)
+	}
+	if _, err := svc.DecideConflict(ctx, staff, run.Hits[0].ID, DecisionClear, ""); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := svc.History(ctx, staff, "matter", m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, h := range rows {
+		if h.Field == "conflict_reason" && h.Reason == DecisionClear {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("decision without a reason left no history row: %+v", rows)
+	}
+}
+
+// Rows written before this release copied a first decision's old value from the
+// matched record. Staff get it withheld unless an earlier decision on this matter
+// typed it; admins see it.
+func TestLegacyConflictReasonOldValueIsWithheld(t *testing.T) {
+	svc, db := newSvc(t)
+	ctx := context.Background()
+	admin := person(tid(1), domain.RoleAdmin)
+	staff := person(tid(3), domain.RoleStaff)
+	putUser(t, db, admin, "Admin")
+	area := makeArea(t, svc, admin, "Probate")
+	m := makeMatter(t, svc, staff, area, "Open matter", "")
+	legacy := change{MatterID: m.ID, Entity: "matter", EntityID: m.ID, Field: "conflict_reason",
+		Old: "reason from another matter", New: "typed here", Reason: DecisionEscalate, Kind: "update", AttorneyOnly: true,
+		Action: "conflict_check.decided", Summary: "Recorded a conflict decision"}
+	if err := svc.record(ctx, admin, []change{legacy}); err != nil {
+		t.Fatal(err)
+	}
+	next := legacy
+	next.Old, next.New, next.Reason = "typed here", "typed again", DecisionClear
+	if err := svc.record(ctx, admin, []change{next}); err != nil {
+		t.Fatal(err)
+	}
+	olds := func(p domain.Principal) map[string]bool {
+		rows, err := svc.History(ctx, p, "matter", m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, h := range rows {
+			if h.Field == "conflict_reason" {
+				out[h.Old] = true
+			}
+		}
+		return out
+	}
+	if got := olds(staff); got["reason from another matter"] || !got[Redacted] || !got["typed here"] {
+		t.Fatalf("staff history old values %v", got)
+	}
+	if got := olds(admin); !got["reason from another matter"] {
+		t.Fatalf("admin history old values %v", got)
+	}
+}

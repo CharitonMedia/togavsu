@@ -1263,3 +1263,36 @@ func TestAfterResponseHoldsTheIdentifierView(t *testing.T) {
 		t.Fatalf("queued view: %v, %d", err, count())
 	}
 }
+
+// A Show whose page fails to load records no view.
+func TestShowWithAFailedPageLogsNoView(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	c, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Ada", FamilyName: "Reed", SSNEIN: "123-45-6789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := csrf(t, f.svc, f.staff, "/practice/contacts")
+	form := url.Values{"csrf": {token}}
+	h := testHandler(t, f.svc)
+	h.PhoneItems = func(*http.Request, domain.Principal, domain.ID) ([]PhoneRow, error) {
+		return nil, errors.New("synthetic phone module failure")
+	}
+	req := authReq(http.MethodPost, "/practice/contacts/"+string(c.ID)+"/identifier/show", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code == http.StatusOK || strings.Contains(res.Body.String(), "123-45-6789") {
+		t.Fatalf("failed page %d showed the number", res.Code)
+	}
+	rows, err := f.svc.History(ctx, f.attorney, "contact", c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Field == "ssn_ein_viewed" {
+			t.Fatal("a page that never loaded logged a view")
+		}
+	}
+}

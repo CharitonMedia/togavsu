@@ -303,7 +303,7 @@ func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID 
 	if err := s.record(ctx, p, []change{{
 		MatterID: run.MatterID, Entity: "matter", EntityID: run.MatterID, Field: "conflict_reason",
 		Old: prevReason, New: review.Reason, Reason: decision, Kind: "update", AttorneyOnly: true,
-		Action: "conflict_check.decided", Summary: "Recorded a conflict decision",
+		Action: "conflict_check.decided", Summary: "Recorded a conflict decision", Always: true,
 	}}); err != nil {
 		return Hit{}, err
 	}

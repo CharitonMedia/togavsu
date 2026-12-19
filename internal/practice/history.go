@@ -306,6 +306,13 @@ func (s *Service) historyRow(ctx context.Context, p domain.Principal, row stored
 	if row.Entry.Entity == "matter" && purgedIntakeField(row.Entry.Field) {
 		out.Old, out.New, out.Redacted = Redacted, Redacted, true
 	}
+	if row.Entry.Field == "conflict_reason" && out.Old != "" && !s.reasonTypedOnMatter(row) && !p.HasRole(domain.RoleAdmin) {
+		// Rows written before this release copied a first decision's old value
+		// from the matched conflict record, which can belong to another, walled
+		// matter. An old value no earlier decision on this matter typed is
+		// withheld; admins pass every wall and still see it.
+		out.Old = Redacted
+	}
 	if row.AttorneyOnly || row.Entry.Field == "conflict_reason" || row.Entry.Field == "ssn_ein_ciphertext" {
 		d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionRead, MatterID: row.MatterID})
 		if err != nil || d.Redact || !d.Allow {
@@ -376,4 +383,21 @@ func (s *Service) sharedEvents(ctx context.Context, matter domain.ID, since time
 		return reader.ReadEvents(ctx, matter, since)
 	}
 	return s.db.Events(), nil
+}
+
+// reasonTypedOnMatter reports whether row's old conflict reason is one an earlier
+// decision on the same matter recorded as its new value.
+func (s *Service) reasonTypedOnMatter(row storedAudit) bool {
+	for _, prior := range s.db.Audits() {
+		if prior.Entry.ID == row.Entry.ID || prior.MatterID != row.MatterID || prior.Entry.Field != "conflict_reason" {
+			continue
+		}
+		if prior.Entry.CreatedAt.After(row.Entry.CreatedAt) {
+			continue
+		}
+		if prior.Entry.NewValue == row.Entry.OldValue {
+			return true
+		}
+	}
+	return false
 }

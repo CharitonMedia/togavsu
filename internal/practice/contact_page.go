@@ -4,6 +4,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"sort"
 	"strconv"
@@ -356,7 +357,9 @@ func (h *Handler) contactIdentifierShowPost(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	id := domain.ID(r.PathValue("contact_id"))
-	value, err := h.Svc.RevealIdentifier(r.Context(), p, id)
+	ctx, after := domain.WithAfterResponse(r.Context())
+	r = r.WithContext(ctx)
+	value, err := h.Svc.RevealIdentifier(ctx, p, id)
 	if forbidden(err) {
 		h.notAllowed(w, r, "Your role can't see an SSN or EIN.", "/practice/contacts/"+string(id), "Back to the contact")
 		return
@@ -365,8 +368,22 @@ func (h *Handler) contactIdentifierShowPost(w http.ResponseWriter, r *http.Reque
 		h.contactBack(w, r, id, "identity", "", err)
 		return
 	}
+	// Draw the page first and log the view only once it is ready, so a page that
+	// fails to load records no view; a view that fails to log shows no number.
+	page := httptest.NewRecorder()
+	h.drawContact(page, r, p, value)
+	if page.Code == http.StatusOK {
+		if err := after.Run(ctx); err != nil {
+			h.contactBack(w, r, id, "identity", "", err)
+			return
+		}
+	}
+	for k, v := range page.Header() {
+		w.Header()[k] = v
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	h.drawContact(w, r, p, value)
+	w.WriteHeader(page.Code)
+	_, _ = w.Write(page.Body.Bytes())
 }
 
 func (h *Handler) drawContact(w http.ResponseWriter, r *http.Request, p domain.Principal, shownID string) {

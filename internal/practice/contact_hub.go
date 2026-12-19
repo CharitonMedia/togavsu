@@ -662,7 +662,10 @@ func (s *Service) RevealIdentifier(ctx context.Context, p domain.Principal, id d
 	if err != nil {
 		return "", domain.Conflict("the stored SSN or EIN can't be opened with this install's key")
 	}
-	if err := s.logIdentifierView(ctx, p, row); err != nil {
+	if after := domain.AfterResponseFrom(ctx); after != nil {
+		// The caller logs the view once its page is ready to go out.
+		after.Add(func(ctx context.Context) error { return s.logIdentifierView(ctx, p, row) })
+	} else if err := s.logIdentifierView(ctx, p, row); err != nil {
 		return "", err
 	}
 	return plain, nil
