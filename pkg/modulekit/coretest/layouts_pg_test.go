@@ -412,6 +412,17 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 	if n := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'module:` + modA + `' AND field = 'layout.read'`); n != beforeRead+1 {
 		t.Fatalf("layout read audit rows %d, before %d", n, beforeRead)
 	}
+	beforeShared := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'service_call' AND field = 'operation' AND new_value = 'getCurrentLayout'`)
+	shared := botA.Do(http.MethodGet, "/api/v1/me/layout?page="+pageA, nil, coretest.ContextHeader, staffTok)
+	if shared.Code != http.StatusOK {
+		t.Fatalf("shared layout read: %d %s", shared.Code, shared.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'service_call' AND field = 'operation' AND new_value = 'getCurrentLayout'`); n != beforeShared+1 {
+		t.Fatalf("shared layout read audit rows %d, before %d", n, beforeShared)
+	}
+	if n := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'module:` + modA + `' AND field = 'layout.read'`); n != beforeRead+1 {
+		t.Fatalf("shared read duplicated the dedicated audit: %d", n)
+	}
 	beforeCreated := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.created' AND summary = 'Saved a layout setup'`)
 	saved := botA.Do(http.MethodPost, savePath, map[string]any{"name": "Replay queue", "default": false}, coretest.ContextHeader, staffTok, "Idempotency-Key", "layout-replay-1")
 	if saved.Code != http.StatusOK || !strings.Contains(saved.Body, "Replay queue") {

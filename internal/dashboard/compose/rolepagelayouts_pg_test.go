@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -303,8 +304,34 @@ func TestSaveLayoutOnOneConnection(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("save waited on a second database connection")
 	}
+	// A browser form and the API save at the same time, still with one connection.
+	both := make(chan resp, 2)
+	go func() {
+		both <- e.staff.do("POST", "/api/v1/me/layouts?page=matter-files", map[string]any{
+			"name": "From the API", "widgets": body["widgets"],
+		}, "Idempotency-Key", "limit-api")
+	}()
+	go func() {
+		both <- e.staff.do("POST", "/pages/matter-files/layouts", url.Values{
+			"csrf": {e.staff.csrf}, "name": {"From the browser"}, "back": {"/practice/matters"},
+		}, "X-CSRF-Token", "")
+	}()
+	for range 2 {
+		select {
+		case r := <-both:
+			if r.code >= http.StatusInternalServerError {
+				t.Fatalf("concurrent save: %d %s", r.code, r.body)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a browser save and an API save stalled on one connection")
+		}
+	}
 	e.app.Pool.SetMaxOpenConns(0)
-	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/home.max_saved_layouts", map[string]any{"value": "2"})
+	var have int
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM home_layouts WHERE page = 'matter-files'`).Scan(&have); err != nil {
+		t.Fatal(err)
+	}
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/home.max_saved_layouts", map[string]any{"value": strconv.Itoa(have + 1)})
 	results := make(chan int, 2)
 	for _, name := range []string{"Second", "Third"} {
 		go func(name string) {
@@ -329,8 +356,8 @@ func TestSaveLayoutOnOneConnection(t *testing.T) {
 		t.Fatalf("concurrent saves %v", codes)
 	}
 	var n int
-	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM home_layouts WHERE page = 'matter-files'`).Scan(&n); err != nil || n != 2 {
-		t.Fatalf("stored %d layouts: %v", n, err)
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM home_layouts WHERE page = 'matter-files'`).Scan(&n); err != nil || n != have+1 {
+		t.Fatalf("stored %d layouts, want %d: %v", n, have+1, err)
 	}
 }
 

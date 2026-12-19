@@ -349,7 +349,30 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 		}
 		c.Principal.Scopes = append([]string(nil), c.Scopes...)
 	}
-	return u.App.delegate(r, c.Principal)
+	p, err := u.App.delegate(r, c.Principal)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	// A module reading a viewer's layout through the shared API is the same
+	// delegated call App.principal audits. The dedicated module layout route
+	// keeps its own row and does not come through here.
+	if sharedLayoutRead(r) && p.ModuleID != "" && !p.UserID.IsZero() {
+		if err := u.App.auditServiceCall(r, p); err != nil {
+			return domain.Principal{}, err
+		}
+	}
+	return p, nil
+}
+
+func sharedLayoutRead(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/v1/me/layout", "/api/v1/me/layouts", "/api/v1/me/layout-reset-options":
+		return true
+	}
+	return strings.HasPrefix(r.URL.Path, "/api/v1/me/layouts/")
 }
 
 // loadScopes reads each contract route's scopes from the published OpenAPI document.

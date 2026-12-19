@@ -326,14 +326,15 @@ func (s *Service) PutSidebar(ctx context.Context, p domain.Principal, st Sidebar
 		subs = []SubgroupState{}
 	}
 	st.Subgroups = subs
-	s.lmu.Lock()
-	defer s.lmu.Unlock()
-	prefs, _, err := s.d.Store.Prefs(ctx, p.UserID)
+	err := s.withLayoutLock(ctx, func(ctx context.Context) error {
+		prefs, _, err := s.d.Store.Prefs(ctx, p.UserID)
+		if err != nil {
+			return err
+		}
+		prefs.Sidebar = st
+		return s.d.Store.PutPrefs(ctx, p.UserID, prefs, s.d.Now().UTC())
+	})
 	if err != nil {
-		return SidebarState{}, err
-	}
-	prefs.Sidebar = st
-	if err := s.d.Store.PutPrefs(ctx, p.UserID, prefs, s.d.Now().UTC()); err != nil {
 		return SidebarState{}, err
 	}
 	return st, nil

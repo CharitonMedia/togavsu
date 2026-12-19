@@ -729,43 +729,66 @@ func (s *Service) SaveLayoutOn(ctx context.Context, p domain.Principal, page, na
 	if ws == nil {
 		ws = []LayoutWidget{}
 	}
-	s.lmu.Lock()
-	defer s.lmu.Unlock()
-	limit := s.LayoutLimit(ctx)
-	id, err := s.d.IDs()
+	var saved Layout
+	err = s.withLayoutLock(ctx, func(ctx context.Context) error {
+		limit := s.LayoutLimit(ctx)
+		id, err := s.d.IDs()
+		if err != nil {
+			return err
+		}
+		now := s.d.Now().UTC()
+		for attempt := 0; attempt < fixed.SaveAttempts; attempt++ {
+			existing, err := s.d.Store.Layouts(ctx, p.UserID, page)
+			if err != nil {
+				return err
+			}
+			used := map[int]bool{}
+			for _, l := range existing {
+				if strings.EqualFold(l.Name, name) {
+					return domain.Conflict("a saved layout already has that name")
+				}
+				used[l.Slot] = true
+			}
+			slot, free := freeSlot(used, limit)
+			if !free || len(existing) >= limit {
+				return &domain.APIError{Code: CodeLayoutLimit, Message: fmt.Sprintf("You can save up to %d layouts on each page, and this page is full. Delete or overwrite one of its layouts first.", limit)}
+			}
+			l := Layout{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: p.UserID, UserID: p.UserID, Page: page, Name: name, Slot: slot, Widgets: cloneWidgets(ws)}
+			err = s.commitLayout(ctx, p, layoutChange(p, "layout", "save", "", name, "layout.created"), "layout.created", "Saved a layout setup", func(ctx context.Context) error {
+				return s.d.Store.InsertLayout(ctx, l)
+			})
+			if errors.Is(err, ErrSlotTaken) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			saved = l
+			return nil
+		}
+		return domain.Conflict("another save took the last free layout place; try again")
+	})
 	if err != nil {
 		return Layout{}, err
 	}
-	now := s.d.Now().UTC()
-	for attempt := 0; attempt < fixed.SaveAttempts; attempt++ {
-		existing, err := s.d.Store.Layouts(ctx, p.UserID, page)
-		if err != nil {
-			return Layout{}, err
-		}
-		used := map[int]bool{}
-		for _, l := range existing {
-			if strings.EqualFold(l.Name, name) {
-				return Layout{}, domain.Conflict("a saved layout already has that name")
-			}
-			used[l.Slot] = true
-		}
-		slot, free := freeSlot(used, limit)
-		if !free || len(existing) >= limit {
-			return Layout{}, &domain.APIError{Code: CodeLayoutLimit, Message: fmt.Sprintf("You can save up to %d layouts on each page, and this page is full. Delete or overwrite one of its layouts first.", limit)}
-		}
-		l := Layout{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: p.UserID, UserID: p.UserID, Page: page, Name: name, Slot: slot, Widgets: cloneWidgets(ws)}
-		err = s.commitLayout(ctx, p, layoutChange(p, "layout", "save", "", name, "layout.created"), "layout.created", "Saved a layout setup", func(ctx context.Context) error {
-			return s.d.Store.InsertLayout(ctx, l)
-		})
-		if errors.Is(err, ErrSlotTaken) {
-			continue
-		}
-		if err != nil {
-			return Layout{}, err
-		}
-		return l, nil
+	return saved, nil
+}
+
+// withLayoutLock serializes a layout or preference write. A database takes its
+// connection first and then a transaction lock, so a save never holds the
+// process lock while waiting for a connection. Memory tests keep the process lock.
+func (s *Service) withLayoutLock(ctx context.Context, fn func(context.Context) error) error {
+	if s.d.Pool == nil {
+		s.lmu.Lock()
+		defer s.lmu.Unlock()
+		return fn(ctx)
 	}
-	return Layout{}, domain.Conflict("another save took the last free layout place; try again")
+	return audit.WithTx(ctx, s.d.Pool, func(ctx context.Context) error {
+		if _, err := audit.Tx(ctx, s.d.Pool).ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, "togavsu-layout-save"); err != nil {
+			return err
+		}
+		return fn(ctx)
+	})
 }
 
 // freeSlot is the lowest slot below limit no saved layout holds.

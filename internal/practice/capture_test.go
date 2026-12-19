@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -172,6 +173,7 @@ type fakeSource struct {
 	filed          map[domain.ID]string
 	filedErr       error
 	filedCalls     int
+	version        domain.ID
 	structure      string
 	structureErr   error
 	structureCalls int
@@ -189,15 +191,20 @@ func (f *fakeSource) ReadDropped(ctx context.Context, name, mediaType string, da
 }
 
 func (f *fakeSource) ReadFiled(ctx context.Context, p domain.Principal, id domain.ID) (string, error) {
+	meta, err := f.ReadFiledMeta(ctx, p, id)
+	return meta.Text, err
+}
+
+func (f *fakeSource) ReadFiledMeta(ctx context.Context, p domain.Principal, id domain.ID) (FiledMeta, error) {
 	f.filedCalls++
 	if f.filedErr != nil {
-		return "", f.filedErr
+		return FiledMeta{}, f.filedErr
 	}
 	text, ok := f.filed[id]
 	if !ok {
-		return "", domain.NotFound("markdown copy")
+		return FiledMeta{}, domain.NotFound("markdown copy")
 	}
-	return text, nil
+	return FiledMeta{Text: text, VersionID: f.version}, nil
 }
 
 func (f *fakeSource) Screen(text string) bool {
@@ -1098,6 +1105,105 @@ func TestCaptureCompanyPhoneIsNotAPerson(t *testing.T) {
 		if c.Kind == KindOrganization && (len(c.Phones) != 0 || c.Line1 != "") {
 			t.Fatalf("employer inherited the person's phone or address: %+v", c)
 		}
+	}
+}
+
+func TestFiledCaptureRestoreRechecksAccess(t *testing.T) {
+	f := newContactFixture(t)
+	id := tid(41)
+	ver, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &fakeSource{filed: map[domain.ID]string{id: signatureFixture}, version: ver}
+	h := testHandler(t, f.svc)
+	h.SetSource(src)
+	code, body := postCapture(t, h, f.staff, url.Values{"file_id": {string(id)}, "kind": {"person"}})
+	if code != http.StatusOK || !strings.Contains(body, "Jane Q. Public") {
+		t.Fatalf("capture %d", code)
+	}
+	if len(h.captures) != 1 {
+		t.Fatal("filed capture was not kept for review")
+	}
+	var capID string
+	for id := range h.captures {
+		capID = id
+	}
+	open := func() string {
+		t.Helper()
+		req := authReq(http.MethodGet, "/practice/contacts/new?capture="+url.QueryEscape(capID), nil, f.staff)
+		res := httptest.NewRecorder()
+		h.Routes().ServeHTTP(res, req)
+		return res.Body.String()
+	}
+	if !strings.Contains(open(), "Jane Q. Public") {
+		t.Fatal("the filed review did not restore")
+	}
+	src.filedErr = domain.Forbidden("that document is not available to you")
+	if strings.Contains(open(), "Jane Q. Public") {
+		t.Fatal("a revoked document still restored its review")
+	}
+	src.filedErr = nil
+	if strings.Contains(open(), "Jane Q. Public") {
+		t.Fatal("the refused review was kept")
+	}
+	code, _ = postCapture(t, h, f.staff, url.Values{"file_id": {string(id)}, "kind": {"person"}})
+	if code != http.StatusOK || len(h.captures) != 1 {
+		t.Fatalf("second capture %d", code)
+	}
+	for id := range h.captures {
+		capID = id
+	}
+	src.version, _ = domain.NewID()
+	if strings.Contains(open(), "Jane Q. Public") {
+		t.Fatal("a changed version still restored the old review")
+	}
+	code, _ = postCapture(t, h, f.staff, url.Values{"file_id": {string(id)}, "kind": {"person"}})
+	if code != http.StatusOK || len(h.captures) != 1 {
+		t.Fatal("no capture to expire")
+	}
+	for id := range h.captures {
+		capID = id
+	}
+	h.captureMu.Lock()
+	kept := h.captures[capID]
+	kept.at = time.Now().Add(-2 * time.Hour)
+	h.captures[capID] = kept
+	h.captureMu.Unlock()
+	if strings.Contains(open(), "Jane Q. Public") {
+		t.Fatal("an expired review was shown")
+	}
+	h.captureMu.Lock()
+	_, still := h.captures[capID]
+	h.captureMu.Unlock()
+	if still {
+		t.Fatal("an expired review was renewed")
+	}
+}
+
+func TestCaptureAPIOmitsBrowserState(t *testing.T) {
+	f := newContactFixture(t)
+	h := testHandler(t, f.svc)
+	raw := `{"text":"Jane Q. Public\njane.public@acme.example\n(660) 555-0142\n"}`
+	req := authReq(http.MethodPost, "/api/v1/contacts/capture", strings.NewReader(raw), f.staff)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Source", string(domain.SourceAPIToken))
+	req.Header.Set("X-Test-Scopes", "contacts:read,contacts:write")
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || strings.Contains(res.Body.String(), "capture_id") {
+		t.Fatalf("api capture %d %s", res.Code, res.Body.String())
+	}
+	token, _ := csrf(t, h.Svc, f.staff, "/practice/contacts/new")
+	form := url.Values{"csrf": {token}, "kind": {"person"}, "text": {"Jane Q. Public\njane.public@acme.example\n(660) 555-0142\n"}}
+	req = authReq(http.MethodPost, "/practice/contacts/capture", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res = httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "capture_id") || !strings.Contains(res.Body.String(), "Jane") {
+		t.Fatalf("browser json capture %d %s", res.Code, res.Body.String())
 	}
 }
 

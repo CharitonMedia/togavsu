@@ -150,7 +150,7 @@ func (h *Handler) newContactPage(w http.ResponseWriter, r *http.Request) {
 		kind = KindOrganization
 	}
 	if id := strings.TrimSpace(r.URL.Query().Get("capture")); id != "" {
-		if keptKind, form, view, ok := h.loadCapture(p.UserID, id); ok {
+		if keptKind, form, view, ok := h.loadCapture(r.Context(), p, id); ok {
 			h.renderNewContact(w, r, p, keptKind, form, "", http.StatusOK, view)
 			return
 		}
@@ -206,7 +206,7 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 		q.Set("kind", KindOrganization)
 	}
 	if capture != nil {
-		if id := h.keepCapture(p.UserID, r.URL.Query().Get("capture"), kind, form, capture); id != "" {
+		if id := h.keepCapture(p.UserID, r.URL.Query().Get("capture"), kind, form, capture, captureOrigin{}); id != "" {
 			q.Set("capture", id)
 		}
 	}

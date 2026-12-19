@@ -158,6 +158,23 @@
           var here = document.createElement("p");
           here.textContent = "These values are in the form.";
           article.appendChild(here);
+        } else {
+          var create = document.createElement("form");
+          create.method = "post";
+          create.action = "/practice/contacts";
+          create.id = "contact-capture-apply";
+          add(create, "csrf", csrf());
+          add(create, "kind", cand.kind || (field(form, "kind") ? field(form, "kind").value : "person"));
+          add(create, "idempotency_key", idem());
+          Object.keys(cand.fields || {}).forEach(function (name) {
+            if (cand.fields[name]) add(create, name, cand.fields[name]);
+          });
+          var submit = document.createElement("button");
+          submit.type = "submit";
+          submit.className = "primary";
+          submit.textContent = cand.kind === "organization" ? "Create organization" : "Create person";
+          create.appendChild(submit);
+          article.appendChild(create);
         }
       } else {
         var button = document.createElement("button");

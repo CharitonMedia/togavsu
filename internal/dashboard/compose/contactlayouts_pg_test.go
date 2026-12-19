@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"encoding/json"
 	"html"
 	"net/http"
 	"net/url"
@@ -124,6 +125,32 @@ func TestContactScreensArrangePerUser(t *testing.T) {
 	restored := e.staff.must(http.StatusOK, "GET", shown.loc, nil).body
 	if !strings.Contains(restored, `data-panel="form"`) || !strings.Contains(restored, "Ada Lovelace") || !strings.Contains(restored, "ada@example.test") {
 		t.Fatal("Customize did not bring the capture back with the form")
+	}
+	// The fetch the page uses, with Contact details hidden, returns a review the
+	// script can turn into Create. The public API does not use this path.
+	e.staff.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/form/hide?page=practice-contact-new", nil)
+	fetched := e.staff.do("POST", "/practice/contacts/capture", url.Values{
+		"csrf": {e.staff.csrf}, "kind": {"person"}, "text": {card},
+	}, "Accept", "application/json", "X-CSRF-Token", "")
+	if fetched.code != http.StatusOK || !strings.Contains(fetched.body, `"capture_id"`) || !strings.Contains(fetched.body, "Ada Lovelace") {
+		t.Fatalf("fetch capture %d %s", fetched.code, fetched.body)
+	}
+	var review struct {
+		Candidates []struct {
+			Fields map[string]string `json:"fields"`
+			Kind   string            `json:"kind"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal([]byte(fetched.body), &review); err != nil || len(review.Candidates) == 0 {
+		t.Fatalf("capture json: %v %s", err, fetched.body)
+	}
+	create := url.Values{"csrf": {e.staff.csrf}, "kind": {review.Candidates[0].Kind}, "idempotency_key": {"capture-create-1"}}
+	for name, value := range review.Candidates[0].Fields {
+		create.Set(name, value)
+	}
+	made := e.staff.do("POST", "/practice/contacts", create, "X-CSRF-Token", "")
+	if made.code != http.StatusSeeOther || !strings.Contains(made.loc, "/practice/contacts/") {
+		t.Fatalf("create from the hidden-form review: %d %s %s", made.code, made.loc, made.body)
 	}
 }
 

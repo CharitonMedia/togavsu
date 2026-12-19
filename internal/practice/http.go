@@ -57,11 +57,18 @@ type Handler struct {
 // keptCapture is one contact review, so Customize can return to it. The browser
 // only sees its id.
 type keptCapture struct {
-	owner domain.ID
-	kind  string
-	form  url.Values
-	view  *CaptureView
-	at    time.Time
+	owner   domain.ID
+	kind    string
+	form    url.Values
+	view    *CaptureView
+	at      time.Time
+	file    domain.ID
+	version domain.ID
+}
+
+// captureOrigin names a filed document a review was read from. A paste has neither.
+type captureOrigin struct {
+	file, version domain.ID
 }
 
 // SetSource wires document reading for contact capture. Nil leaves paste, vCard and email.
@@ -73,7 +80,7 @@ func (h *Handler) SetSource(s SourceReader) {
 
 // keepCapture stores a contact review for this caller. current, when it is theirs,
 // is updated so Customize keeps one address.
-func (h *Handler) keepCapture(owner domain.ID, current, kind string, form url.Values, view *CaptureView) string {
+func (h *Handler) keepCapture(owner domain.ID, current, kind string, form url.Values, view *CaptureView, origin captureOrigin) string {
 	if h == nil || view == nil || owner.IsZero() {
 		return ""
 	}
@@ -94,7 +101,10 @@ func (h *Handler) keepCapture(owner domain.ID, current, kind string, form url.Va
 	}
 	current = strings.TrimSpace(current)
 	if d, ok := h.captures[current]; ok && d.owner == owner {
-		d.kind, d.form, d.view, d.at = kind, copied, view, now
+		if origin.file.IsZero() {
+			origin.file, origin.version = d.file, d.version
+		}
+		d.kind, d.form, d.view, d.at, d.file, d.version = kind, copied, view, now, origin.file, origin.version
 		h.captures[current] = d
 		return current
 	}
@@ -102,21 +112,40 @@ func (h *Handler) keepCapture(owner domain.ID, current, kind string, form url.Va
 	if err != nil {
 		return ""
 	}
-	h.captures[string(nid)] = keptCapture{owner: owner, kind: kind, form: copied, view: view, at: now}
+	h.captures[string(nid)] = keptCapture{owner: owner, kind: kind, form: copied, view: view, at: now, file: origin.file, version: origin.version}
 	return string(nid)
 }
 
-// loadCapture reads a review this caller stored. Anyone else's id is not found.
-func (h *Handler) loadCapture(owner domain.ID, id string) (string, url.Values, *CaptureView, bool) {
-	if h == nil || owner.IsZero() || strings.TrimSpace(id) == "" {
+// loadCapture reads a review this caller stored. A filed document is read again,
+// including its access and quarantine checks, before the review is shown. A refusal
+// or an expired review removes the stored review and does not renew it.
+func (h *Handler) loadCapture(ctx context.Context, p domain.Principal, id string) (string, url.Values, *CaptureView, bool) {
+	if h == nil || p.UserID.IsZero() || strings.TrimSpace(id) == "" {
 		return "", nil, nil, false
 	}
 	now := time.Now().UTC()
 	h.captureMu.Lock()
-	defer h.captureMu.Unlock()
 	d, ok := h.captures[id]
-	if !ok || d.owner != owner || d.at.IsZero() || now.Sub(d.at) > domain.SavedAnswerBackTTL {
+	if !ok || d.owner != p.UserID || d.at.IsZero() || now.Sub(d.at) > domain.SavedAnswerBackTTL {
 		if ok {
+			delete(h.captures, id)
+		}
+		h.captureMu.Unlock()
+		return "", nil, nil, false
+	}
+	file, version, seen := d.file, d.version, d.at
+	h.captureMu.Unlock()
+	if !file.IsZero() {
+		if err := h.recheckFiled(ctx, p, file, version); err != nil {
+			h.dropCapture(id, p.UserID, seen)
+			return "", nil, nil, false
+		}
+	}
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
+	d, ok = h.captures[id]
+	if !ok || d.owner != p.UserID || !d.at.Equal(seen) || now.Sub(d.at) > domain.SavedAnswerBackTTL {
+		if ok && d.owner == p.UserID {
 			delete(h.captures, id)
 		}
 		return "", nil, nil, false
@@ -128,6 +157,35 @@ func (h *Handler) loadCapture(owner domain.ID, id string) (string, url.Values, *
 		copied[k] = append([]string(nil), v...)
 	}
 	return d.kind, copied, d.view, true
+}
+
+func (h *Handler) dropCapture(id string, owner domain.ID, seen time.Time) {
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
+	d, ok := h.captures[id]
+	if ok && d.owner == owner && d.at.Equal(seen) {
+		delete(h.captures, id)
+	}
+}
+
+// recheckFiled repeats the filed-document read. A different version, a lost
+// wall, or a quarantine refuses the stored review.
+func (h *Handler) recheckFiled(ctx context.Context, p domain.Principal, file, version domain.ID) error {
+	if h == nil || h.Source == nil {
+		return domain.NotFound("markdown copy")
+	}
+	if meta, ok := h.Source.(FiledMetaReader); ok {
+		got, err := meta.ReadFiledMeta(ctx, p, file)
+		if err != nil {
+			return err
+		}
+		if !version.IsZero() && got.VersionID != version {
+			return domain.NotFound("markdown copy")
+		}
+		return nil
+	}
+	_, err := h.Source.ReadFiled(ctx, p, file)
+	return err
 }
 
 // ModulePanel is one module's items on the matter screen.

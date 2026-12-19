@@ -356,7 +356,7 @@ func (h *Handler) write(scope string, fn handlerFunc) http.HandlerFunc {
 			h.idemMu.Unlock()
 			if kept {
 				status, body := prev.status, prev.body
-				if strings.Contains(r.URL.Path, "/layout-pages/") && !hasScope(c.Scopes, "layouts:read") {
+				if strings.Contains(r.URL.Path, "/layout-pages/") && !hasScope(c.Scopes, "layouts:read") && prev.status >= http.StatusOK && prev.status < http.StatusMultipleChoices {
 					status, body = http.StatusOK, []byte("{\"acknowledged\":true}\n")
 				}
 				for k, v := range prev.header {

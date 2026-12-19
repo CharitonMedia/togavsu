@@ -83,7 +83,8 @@ func TestLayoutWriteReplaysWhenTheReadFails(t *testing.T) {
 
 // namedPages commits one change and returns an arrangement that names a setup.
 type namedPages struct {
-	ops int
+	ops  int
+	fail bool
 }
 
 func (f *namedPages) AddModulePages(string, []pagelayout.Page) error { return nil }
@@ -93,6 +94,9 @@ func (f *namedPages) ModuleArrange(context.Context, domain.Principal, string, st
 }
 func (f *namedPages) ModulePanelOp(context.Context, domain.Principal, string, string, string, string, string) error {
 	f.ops++
+	if f.fail {
+		return domain.Invalid("op", "that move is not available")
+	}
 	return nil
 }
 func (f *namedPages) ModuleSaveSetup(context.Context, domain.Principal, string, string, string, bool) (dashboard.Layout, error) {
@@ -152,5 +156,40 @@ func TestLayoutReplayHidesArrangementWithoutRead(t *testing.T) {
 	again := post()
 	if again.Code != http.StatusOK || strings.Contains(again.Body.String(), "Secret setup") || !strings.Contains(again.Body.String(), `"acknowledged":true`) || pages.ops != 1 {
 		t.Fatalf("replay %d %s ops %d", again.Code, again.Body.String(), pages.ops)
+	}
+}
+
+// A cached refusal keeps its status. A write-only retry does not turn it into success.
+func TestLayoutReplayKeepsARefusedChange(t *testing.T) {
+	pages := &namedPages{}
+	pages.fail = true
+	n := 0
+	h := NewHandler(&Service{d: Deps{Pages: pages}}, func(*http.Request) (Caller, error) {
+		n++
+		scopes := []string{"layouts:read", "layouts:write"}
+		if n > 1 {
+			scopes = []string{"layouts:write"}
+		}
+		return Caller{Principal: domain.Principal{UserID: "u-staff", Source: domain.SourceModule, ModuleID: "mod-a", Roles: []domain.Role{domain.RoleStaff}},
+			Scopes: scopes, Bearer: true}, nil
+	})
+	mux := http.NewServeMux()
+	h.layoutRoutes(mux)
+	post := func() *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/modules/mod-a/layout-pages/review/panels/intro/nope", strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "layout-refuse-1")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	first := post()
+	if first.Code == http.StatusOK || strings.Contains(first.Body.String(), `"acknowledged":true`) {
+		t.Fatalf("refused change looked successful: %d %s", first.Code, first.Body.String())
+	}
+	again := post()
+	if again.Code != first.Code || again.Body.String() != first.Body.String() || strings.Contains(again.Body.String(), `"acknowledged":true`) {
+		t.Fatalf("replay changed the refusal: %d %s", again.Code, again.Body.String())
 	}
 }

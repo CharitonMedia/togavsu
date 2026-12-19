@@ -121,13 +121,26 @@ func (s PG) InsertLayout(ctx context.Context, l Layout) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO home_layouts (`+layoutInsertCols+`) VALUES ($1, $2, $2, $3, $4, $5, $6, 0, $7, $8)`,
+	q := s.q(ctx)
+	inTx := audit.Tx(ctx, s.DB) != nil
+	if inTx {
+		if _, err = q.ExecContext(ctx, `SAVEPOINT layout_slot`); err != nil {
+			return err
+		}
+	}
+	_, err = q.ExecContext(ctx, `INSERT INTO home_layouts (`+layoutInsertCols+`) VALUES ($1, $2, $2, $3, $4, $5, $6, 0, $7, $8)`,
 		string(l.ID), micro(l.CreatedAt), string(l.CreatedBy), string(l.UserID), l.Page, l.Name, l.Slot, raw)
+	if err != nil && inTx {
+		_, _ = q.ExecContext(ctx, `ROLLBACK TO SAVEPOINT layout_slot`)
+	}
 	switch {
 	case isUnique(err, "home_layouts_user_page_slot_key"):
 		return ErrSlotTaken
 	case isUnique(err, "home_layouts_user_page_name_key"):
 		return domain.Conflict("a saved layout already has that name")
+	}
+	if err == nil && inTx {
+		_, err = q.ExecContext(ctx, `RELEASE SAVEPOINT layout_slot`)
 	}
 	return err
 }

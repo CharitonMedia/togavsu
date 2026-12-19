@@ -39,6 +39,18 @@ type SourceReader interface {
 	Screen(text string) bool
 }
 
+// FiledMeta is a filed document's text and the version that text came from.
+type FiledMeta struct {
+	Text      string
+	VersionID domain.ID
+}
+
+// FiledMetaReader is a SourceReader that names the version it read, so a later
+// review can repeat the access and quarantine checks for that version.
+type FiledMetaReader interface {
+	ReadFiledMeta(ctx context.Context, p domain.Principal, fileID domain.ID) (FiledMeta, error)
+}
+
 // Dropped is text taken from a file the user dropped, without keeping the file.
 type Dropped struct {
 	Text string
