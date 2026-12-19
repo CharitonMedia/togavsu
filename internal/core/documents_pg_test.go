@@ -154,8 +154,8 @@ func TestDocumentsCalendarDeadlines(t *testing.T) {
 	overdue := deadline(d.staff, open, "Disclosures late", day(-4))
 	later := deadline(d.staff, open, "Pretrial brief", day(40))
 	other := deadline(d.atty, second, "Second report", day(2))
-	// A deadline on a missing matter is refused.
-	if r := d.staff.do("POST", "/api/v1/deadlines", map[string]any{"matter_id": string(mustID(t)), "title": "x", "due_on": day(1), "responsible_user_id": d.attyID}); r.code != http.StatusBadRequest {
+	// A deadline on a missing matter is refused as not found, like any missing record.
+	if r := d.staff.do("POST", "/api/v1/deadlines", map[string]any{"matter_id": string(mustID(t)), "title": "x", "due_on": day(1), "responsible_user_id": d.attyID}); r.code != http.StatusNotFound {
 		t.Fatalf("staff deadline on a missing matter: %d %s", r.code, r.body)
 	}
 

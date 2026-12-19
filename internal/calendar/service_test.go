@@ -185,12 +185,15 @@ func TestDeadlineLifecycle(t *testing.T) {
 		{"bad offset", DeadlineInput{MatterID: m.ID, Title: "x", DueOn: "2026-12-01", ResponsibleUserID: f.staff.UserID, Offsets: []int{-1}}},
 		{"no user", DeadlineInput{MatterID: m.ID, Title: "x", DueOn: "2026-12-01"}},
 		{"unknown user", DeadlineInput{MatterID: m.ID, Title: "x", DueOn: "2026-12-01", ResponsibleUserID: tid(999)}},
-		{"unknown matter", DeadlineInput{MatterID: tid(998), Title: "x", DueOn: "2026-12-01", ResponsibleUserID: f.staff.UserID}},
 	}
 	for _, c := range bad {
 		if _, err := f.svc.CreateDeadline(f.ctx, f.staff, c.in); code(err) != domain.CodeValidation {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+	// A matter that isn't there is not_found, the same answer as any missing record.
+	if _, err := f.svc.CreateDeadline(f.ctx, f.staff, DeadlineInput{MatterID: tid(998), Title: "x", DueOn: "2026-12-01", ResponsibleUserID: f.staff.UserID}); code(err) != domain.CodeNotFound {
+		t.Errorf("unknown matter: %v", err)
 	}
 	// Overdue is judged on the firm's date: 03:00 UTC Nov 21 is still Nov 20 in Chicago.
 	f.clock.Set(time.Date(2026, 11, 21, 3, 0, 0, 0, time.UTC))

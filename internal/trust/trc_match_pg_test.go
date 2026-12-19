@@ -125,7 +125,7 @@ func (e *env) noAccountNumber() {
 	}
 	for _, table := range tables {
 		var n int
-		if err := e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM "`+table+`" t WHERE t::text LIKE '%98765%'`).Scan(&n); err != nil {
+		if err := e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM "`+table+`" t WHERE t::text LIKE '%`+fullAccountNumber+`%' OR t::text LIKE '%9876501111%'`).Scan(&n); err != nil {
 			e.t.Fatalf("%s: %v", table, err)
 		}
 		if n != 0 {
