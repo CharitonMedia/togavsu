@@ -130,8 +130,9 @@ func IsModulePanel(id string) bool {
 	return ok && domain.ValidModuleID(mod) && item != "" && len(item) <= domain.PanelItemMaxLen && !strings.ContainsAny(item, "/?#&")
 }
 
-// ValidPageID reports a page id a layout may be stored under.
-func ValidPageID(id string) bool { return slug.MatchString(id) }
+// ValidPageID reports a page id a layout may be stored under: a core page's slug or a
+// module page's "m.<module>.<page>" (ModulePageID).
+func ValidPageID(id string) bool { return slug.MatchString(id) || IsModulePage(id) }
 
 // Default is a page's declared arrangement with no setup controls, for a page drawn
 // without a Layouts value (an area served on its own, as in its package tests).

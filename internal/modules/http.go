@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
@@ -112,6 +113,7 @@ func (h *Handler) Routes() http.Handler {
 	m.HandleFunc("GET /modules/{module_id}/banner", h.scoped("", h.bannerPage))
 	m.HandleFunc("GET /modules/{module_id}/device-connect", h.scoped("", h.deviceConnectGet))
 	m.HandleFunc("POST /modules/{module_id}/device-connect", h.write("", h.deviceConnectPost))
+	h.layoutRoutes(m)
 	m.HandleFunc("/m/{module_id}/", h.frame)
 	// CORE-07: public provider webhook intake. POST only; undeclared hooks 404.
 	m.HandleFunc("POST /hooks/{module_id}/{hook_id}", h.inboundWebhook)
@@ -188,7 +190,7 @@ func statusOf(err error) int {
 		return http.StatusBadGateway
 	case "module_unavailable":
 		return http.StatusServiceUnavailable
-	case "contract_unlinked":
+	case "contract_unlinked", dashboard.CodeLayoutLimit:
 		return http.StatusConflict
 	case "payload_too_large", "too_large":
 		return http.StatusRequestEntityTooLarge

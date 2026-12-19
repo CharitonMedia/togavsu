@@ -4376,6 +4376,35 @@ SCHEMAS = _register(
             ["key", "type"],
             "One field of the module's settings form.",
         ),
+        "ManifestLayoutPage": _obj(
+            {
+                "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 32},
+                "title": {"type": "string", "minLength": 1, "maxLength": 80},
+                "tabs": {
+                    **_arr(_obj({"id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 32}, "title": {"type": "string", "minLength": 1, "maxLength": 80}}, ["id", "title"])),
+                    "maxItems": 12,
+                },
+                "panels": {
+                    **_arr(
+                        _obj(
+                            {
+                                "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 32},
+                                "title": {"type": "string", "minLength": 1, "maxLength": 80},
+                                "tab": {"type": "string", "description": "One of the page's tabs; empty on a page with tabs means the first tab."},
+                                "side": {"type": "boolean", "description": "Starts in the side column."},
+                                "hidden": {"type": "boolean", "description": "Starts hidden."},
+                            },
+                            ["id", "title"],
+                        ),
+                        "Panels in the order the screen draws them before anyone arranges it.",
+                    ),
+                    "minItems": 1,
+                    "maxItems": 40,
+                },
+            },
+            ["id", "title", "panels"],
+            "A module screen whose panels each user arranges. The core keeps each user's arrangement and saved setups under the page id m.{module_id}.{id}, lists it in GET /api/v1/layout-pages while the module is enabled, and serves it to the module with its token and the frame's context token.",
+        ),
         "ManifestAiTask": _obj(
             {"id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"}, "description": {"type": "string"}},
             ["id"],
@@ -4438,6 +4467,7 @@ SCHEMAS = _register(
                     ["path", "height"],
                     "A slot above every staff page. Needs banner:show.",
                 ),
+                "layout_pages": {**_arr(_ref("ManifestLayoutPage"), "Module screens each user arranges, with unique ids."), "maxItems": 20},
             },
             ["id", "name", "version", "author", "container"],
             "Signed togavsu-module.yaml as JSON. The core refuses unknown fields at every level. "

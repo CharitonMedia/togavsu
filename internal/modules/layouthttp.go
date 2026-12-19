@@ -1,0 +1,168 @@
+package modules
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// Module screen layouts (manifest layout_pages). A module draws its screen in its frame,
+// so it reads and changes the viewer's arrangement with its API token and the frame's
+// context token (X-Togavsu-Context-Token): the call then runs as the viewer, and the
+// dashboard keeps the arrangement under the viewer's account, the same layout
+// /api/v1/me/layout?page=m.<module>.<page> reads. A module reaches only the pages it declares,
+// and only for the viewer its context token names. Every call answers the arrangement
+// as it stands after the call, so the module can draw it straight away.
+//
+//	GET    /api/v1/modules/{module_id}/layout-pages/{page}
+//	POST   /api/v1/modules/{module_id}/layout-pages/{page}/panels/{panel}/{op}  {"past": "<panel>"}
+//	POST   /api/v1/modules/{module_id}/layout-pages/{page}/setups               {"name": "...", "default": false}
+//	POST   /api/v1/modules/{module_id}/layout-pages/{page}/setups/{setup_id}/apply
+//	POST   /api/v1/modules/{module_id}/layout-pages/{page}/setups/{setup_id}/default
+//	DELETE /api/v1/modules/{module_id}/layout-pages/{page}/setups/{setup_id}
+//	POST   /api/v1/modules/{module_id}/layout-pages/{page}/reset                {"setup_id": "..."}
+func (h *Handler) layoutRoutes(m *http.ServeMux) {
+	handlers := []handlerFunc{h.layoutGet, h.layoutPanel, h.layoutSave, h.layoutApply, h.layoutDefault, h.layoutDelete, h.layoutReset}
+	for i, pattern := range LayoutRoutes {
+		m.HandleFunc(pattern, h.scoped("", handlers[i]))
+	}
+}
+
+// LayoutRoutes are the module layout call patterns, in layoutRoutes' order. They sit
+// outside the published contract, like the context verify and settings calls: the core
+// lets a module token through to them only for that module's id (core
+// moduleRuntimeRoute), and the handler checks the module again.
+var LayoutRoutes = []string{
+	"GET " + layoutBase,
+	"POST " + layoutBase + "/panels/{panel}/{op}",
+	"POST " + layoutBase + "/setups",
+	"POST " + layoutBase + "/setups/{setup_id}/apply",
+	"POST " + layoutBase + "/setups/{setup_id}/default",
+	"DELETE " + layoutBase + "/setups/{setup_id}",
+	"POST " + layoutBase + "/reset",
+}
+
+const layoutBase = "/api/v1/modules/{module_id}/layout-pages/{page}"
+
+// layouts is the dashboard, or not_found when the core runs without module layouts.
+func (h *Handler) layouts() (LayoutPages, error) {
+	if h.Svc.d.Pages == nil {
+		return nil, domain.NotFound("page")
+	}
+	return h.Svc.d.Pages, nil
+}
+
+// layoutCall is a module's layout call: the module in the path must be the caller.
+func layoutCall(r *http.Request, c Caller) (module, page string, err error) {
+	module, page = r.PathValue("module_id"), r.PathValue("page")
+	if c.Principal.Source != domain.SourceModule || c.Principal.ModuleID != module {
+		return "", "", domain.Forbidden("a module arranges only the pages it declares, with its API token")
+	}
+	return module, page, nil
+}
+
+// layoutAnswer writes the arrangement after a change, or the change's error.
+func (h *Handler) layoutAnswer(w http.ResponseWriter, r *http.Request, c Caller, err error) {
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	h.layoutGet(w, r, c)
+}
+
+func (h *Handler) layoutGet(w http.ResponseWriter, r *http.Request, c Caller) {
+	pages, err := h.layouts()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	module, page, err := layoutCall(r, c)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	a, err := pages.ModuleArrange(r.Context(), c.Principal, module, page)
+	writeResult(w, http.StatusOK, a, err)
+}
+
+func (h *Handler) layoutPanel(w http.ResponseWriter, r *http.Request, c Caller) {
+	var in struct {
+		Past string `json:"past"`
+	}
+	h.layoutWrite(w, r, c, &in, func(pages LayoutPages, module, page string) error {
+		return pages.ModulePanelOp(r.Context(), c.Principal, module, page, r.PathValue("panel"), r.PathValue("op"), in.Past)
+	})
+}
+
+func (h *Handler) layoutSave(w http.ResponseWriter, r *http.Request, c Caller) {
+	var in struct {
+		Name    string `json:"name"`
+		Default bool   `json:"default"`
+	}
+	h.layoutWrite(w, r, c, &in, func(pages LayoutPages, module, page string) error {
+		_, err := pages.ModuleSaveSetup(r.Context(), c.Principal, module, page, in.Name, in.Default)
+		return err
+	})
+}
+
+func (h *Handler) layoutApply(w http.ResponseWriter, r *http.Request, c Caller) {
+	h.layoutWrite(w, r, c, nil, func(pages LayoutPages, module, page string) error {
+		_, err := pages.ModuleApplySetup(r.Context(), c.Principal, module, page, domain.ID(r.PathValue("setup_id")))
+		return err
+	})
+}
+
+func (h *Handler) layoutDefault(w http.ResponseWriter, r *http.Request, c Caller) {
+	h.layoutWrite(w, r, c, nil, func(pages LayoutPages, module, page string) error {
+		_, err := pages.ModuleDefaultSetup(r.Context(), c.Principal, module, page, domain.ID(r.PathValue("setup_id")))
+		return err
+	})
+}
+
+func (h *Handler) layoutDelete(w http.ResponseWriter, r *http.Request, c Caller) {
+	h.layoutWrite(w, r, c, nil, func(pages LayoutPages, module, page string) error {
+		return pages.ModuleDeleteSetup(r.Context(), c.Principal, module, page, domain.ID(r.PathValue("setup_id")))
+	})
+}
+
+func (h *Handler) layoutReset(w http.ResponseWriter, r *http.Request, c Caller) {
+	var in struct {
+		SetupID domain.ID `json:"setup_id"`
+	}
+	h.layoutWrite(w, r, c, &in, func(pages LayoutPages, module, page string) error {
+		_, err := pages.ModuleReset(r.Context(), c.Principal, module, page, in.SetupID)
+		return err
+	})
+}
+
+// layoutWrite reads the optional JSON body into in (an empty body leaves it zero), runs
+// change and answers the arrangement.
+func (h *Handler) layoutWrite(w http.ResponseWriter, r *http.Request, c Caller, in any, change func(LayoutPages, string, string) error) {
+	pages, err := h.layouts()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	module, page, err := layoutCall(r, c)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if in != nil {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, limits().MaxPackageBytes))
+		if err != nil {
+			writeErr(w, invalid("body", "the request body is unreadable"))
+			return
+		}
+		if len(bytes.TrimSpace(raw)) > int(0) {
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			if err := decode(r, in); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
+	}
+	h.layoutAnswer(w, r, c, change(pages, module, page))
+}
