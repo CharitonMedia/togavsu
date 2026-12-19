@@ -653,17 +653,22 @@ func (s *Service) RevealIdentifier(ctx context.Context, p domain.Principal, id d
 	if err != nil {
 		return "", domain.Conflict("the stored SSN or EIN can't be opened with this install's key")
 	}
+	if err := s.logIdentifierView(ctx, p, row); err != nil {
+		return "", err
+	}
+	return plain, nil
+}
+
+// logIdentifierView writes one history row saying p saw the contact's full SSN or EIN.
+func (s *Service) logIdentifierView(ctx context.Context, p domain.Principal, row domain.Contact) error {
 	label := "SSN"
 	if row.Kind == KindOrganization {
 		label = "EIN"
 	}
-	if err := s.record(ctx, p, []change{{
-		ContactID: id, Entity: "contact", EntityID: id, Field: "ssn_ein_viewed", New: label + " viewed", Kind: "view",
+	return s.record(ctx, p, []change{{
+		ContactID: row.ID, Entity: "contact", EntityID: row.ID, Field: "ssn_ein_viewed", New: label + " viewed", Kind: "view",
 		Action: "contact.identifier_viewed", Summary: label + " viewed",
-	}}); err != nil {
-		return "", err
-	}
-	return plain, nil
+	}})
 }
 
 // CanSetIdentifier reports whether p may store an SSN or EIN.

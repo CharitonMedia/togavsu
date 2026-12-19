@@ -1721,11 +1721,15 @@ func testDocTenderCorpus(t *testing.T) {
 	if notices != 1 {
 		t.Fatalf("the admin got %d needs-attention notices, want 1", notices)
 	}
-	if r := d.staff.do("GET", "/api/v1/doc-tender/exceptions", nil); r.code != http.StatusForbidden {
-		t.Fatalf("staff read the review queue: %d", r.code)
+	// Staff work the review queue as attorneys do; an accountant does not.
+	d.staff.must(http.StatusOK, "GET", "/api/v1/doc-tender/exceptions", nil)
+	if r := d.acct.do("GET", "/api/v1/doc-tender/exceptions", nil); r.code != http.StatusForbidden {
+		t.Fatalf("an accountant read the review queue: %d", r.code)
 	}
-	if n := d.count(`SELECT COUNT(*) FROM notifications WHERE kind LIKE 'doc_tender%' AND user_id = $1`, d.attyID); n == 0 {
-		t.Fatal("no review-queue notification for the attorney")
+	for who, id := range map[string]string{"attorney": d.attyID, "staff member": d.staffID} {
+		if n := d.count(`SELECT COUNT(*) FROM notifications WHERE kind LIKE 'doc_tender%' AND user_id = $1`, id); n == 0 {
+			t.Fatalf("no review-queue notification for the %s", who)
+		}
 	}
 
 	// --- AC-049: what a person set is never changed; reprocessing adds a Markdown version ---

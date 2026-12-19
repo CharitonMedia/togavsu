@@ -3998,7 +3998,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -6059,7 +6060,9 @@
         "conflicts:decide"
       ],
       "roles": [
-        "attorney"
+        "admin",
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -9053,7 +9056,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -9095,7 +9099,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -9187,7 +9192,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -9235,7 +9241,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -9283,7 +9290,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -9727,7 +9735,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -9823,7 +9832,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -9870,7 +9880,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
@@ -9972,7 +9983,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -10895,7 +10907,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -11090,7 +11103,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -16235,7 +16249,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {

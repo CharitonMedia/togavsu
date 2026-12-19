@@ -256,11 +256,15 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 	if _, err := mdb.ExecContext(ctx, `SELECT 1 FROM core.contacts LIMIT 1`); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("module login read core contacts: %v", err)
 	}
-	// include= on the API: staff sees the target, not the attorney-only note; the walled
-	// matter is not found for staff and shows its row to the attorney inside the wall.
+	// include= on the API: staff see the target and the firm-only note, as attorneys do;
+	// an accountant sees the target without the note. The walled matter is not found for
+	// staff and shows its row to the attorney inside the wall.
 	inc := x.staff.must(http.StatusOK, "GET", "/api/v1/matters/"+open+"?include=matter-clock.targets", nil)
-	if !strings.Contains(inc.body, `"monthly_target_tenths":120`) || strings.Contains(inc.body, "partner note") {
+	if !strings.Contains(inc.body, `"monthly_target_tenths":120`) || !strings.Contains(inc.body, "partner note") {
 		t.Fatalf("staff include=: %s", inc.body)
+	}
+	if r := x.acct.do("GET", "/api/v1/matters/"+open+"?include=matter-clock.targets", nil); strings.Contains(r.body, "partner note") {
+		t.Fatalf("accountant include=: %d %s", r.code, r.body)
 	}
 	if r := x.staff.do("GET", "/api/v1/matters/"+walled+"?include=matter-clock.targets", nil); r.code != http.StatusNotFound || strings.Contains(r.body, "120") {
 		t.Fatalf("staff outside the wall: %d %s", r.code, r.body)
@@ -279,8 +283,8 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 			t.Fatalf("matter screen lacks %q", want)
 		}
 	}
-	if strings.Contains(screen.body, "partner note") {
-		t.Fatal("matter screen showed the attorney-only note to staff")
+	if !strings.Contains(screen.body, "partner note") {
+		t.Fatal("matter screen hid the firm-only note from staff")
 	}
 	if r := x.atty.must(http.StatusOK, "GET", "/practice/matters/"+walled, nil); !strings.Contains(r.body, "partner note") {
 		t.Fatal("matter screen hid the note from the attorney inside the wall")

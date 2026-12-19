@@ -95,7 +95,9 @@ func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domai
 	}
 	for _, u := range users {
 		roles, _ := domain.ParseRoles(u.Roles)
-		if (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) || u.ID == m.ResponsibleAttorneyID || onMatterStaff(m.AssignedStaffID, u.ID) {
+		if (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) || u.ID == m.ResponsibleAttorneyID {
+			add(u.Email, inside == nil || inside(domain.Principal{UserID: u.ID, Roles: roles}))
+		} else if s.assignedStaffGets(ctx, m, u.ID, roles, u.Active) {
 			add(u.Email, inside == nil || inside(domain.Principal{UserID: u.ID, Roles: roles}))
 		}
 	}

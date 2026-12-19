@@ -1860,9 +1860,9 @@ def _matter_patch_decision(subject: dict) -> dict:
 
 
 def _reopen_matter_decision(subject: dict) -> dict:
-    """Attorney or admin, with a reason, restores the trusted prior status. The close record stays."""
+    """Attorney, staff or admin, with a reason, restores the trusted prior status. The close record stays."""
     quiet = {"effects": False, "public": False, "events": []}
-    if subject.get("role") not in ("admin", "attorney"):
+    if subject.get("role") not in FIRM_PERSON_ROLES:
         return {"result": "forbidden", **quiet}
     reason = subject.get("reason")
     if not isinstance(reason, str) or not reason.strip():
@@ -4448,7 +4448,7 @@ def _trust_openings(row: dict) -> dict:
 def trust_debit_decision(call: dict) -> dict:
     """Select the client and trust account before any ledger post. Denial changes nothing."""
     denied = {"ledger_mutated": False, "debited_account_id": None, "amount_cents": 0, "events": []}
-    if call.get("role") not in ("admin", "attorney"):
+    if call.get("role") not in FIRM_PERSON_ROLES:
         return {"result": "forbidden", **denied}
     if not matter_visible(call, call, single_record=True):
         return {"result": "not_found", **denied}

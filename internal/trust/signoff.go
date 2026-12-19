@@ -262,6 +262,10 @@ func (s *Service) allowSign(ctx context.Context, who domain.Principal) error {
 	if err := s.allowRead(ctx, who); err != nil {
 		return err
 	}
+	// A person signs. A module's own service token has no person behind it.
+	if who.UserID.IsZero() {
+		return domain.Forbidden("A person at the firm signs trust reconciliations.")
+	}
 	roles, err := s.signRoles(ctx)
 	if err != nil {
 		return err

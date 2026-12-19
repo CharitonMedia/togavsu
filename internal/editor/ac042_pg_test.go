@@ -127,9 +127,13 @@ func TestPGEditorRunCanSaveANewFileWithTheSourcesAccess(t *testing.T) {
 	if res.Version.Number != 1 || res.Version.How != "editor_run" || res.File.Source != "editor" {
 		t.Fatalf("new version = %+v (source %s)", res.Version, res.File.Source)
 	}
-	// The attorney-only result is as hidden as its source.
-	if _, err := e.files.Get(e.ctx, e.staff, res.File.ID); code(err) != domain.CodeNotFound {
-		t.Fatalf("staff see the attorney-only run result: %v", err)
+	// The firm-only result is as hidden as its source: staff see it, an accountant
+	// does not.
+	if _, err := e.files.Get(e.ctx, e.staff, res.File.ID); err != nil {
+		t.Fatalf("staff can't see the firm-only run result: %v", err)
+	}
+	if _, err := e.files.Get(e.ctx, e.accountant, res.File.ID); code(err) != domain.CodeNotFound {
+		t.Fatalf("an accountant sees the firm-only run result: %v", err)
 	}
 	if n := len(e.versions(src.ID)); n != 1 {
 		t.Fatalf("a new-file run changed the source: %d versions", n)
@@ -283,8 +287,11 @@ func TestPGConversionsToEveryFormatAndTheirRestrictions(t *testing.T) {
 			t.Errorf("%s: Convert = %v", name, err)
 		}
 	}
-	if _, err := e.svc.Convert(e.ctx, e.staff, src.ID, "pdf"); code(err) != domain.CodeNotFound {
-		t.Fatalf("staff converted an attorney-only file: %v", err)
+	if _, err := e.svc.Convert(e.ctx, e.staff, src.ID, "pdf"); err != nil {
+		t.Fatalf("staff can't convert a firm-only file: %v", err)
+	}
+	if _, err := e.svc.Convert(e.ctx, e.accountant, src.ID, "pdf"); code(err) == "" {
+		t.Fatal("an accountant converted a firm-only file")
 	}
 }
 

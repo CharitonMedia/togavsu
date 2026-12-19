@@ -125,7 +125,7 @@ func (h *Handler) contactJSON(w http.ResponseWriter, r *http.Request, p domain.P
 		writeErr(w, err)
 		return
 	}
-	doc, err := h.contactDocument(r.Context(), p, row)
+	doc, err := h.contactDocumentFull(r.Context(), p, row)
 	if err != nil {
 		writeErr(w, err)
 		return

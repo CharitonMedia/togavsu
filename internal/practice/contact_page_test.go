@@ -1169,3 +1169,41 @@ func TestContactRefusalsUsePlainWording(t *testing.T) {
 // lastFour finds the test SSN's last four digits standing on their own, not inside a
 // generated id that happens to contain them.
 var lastFour = regexp.MustCompile(`(^|[^0-9A-Za-z])6789([^0-9A-Za-z]|$)`)
+
+// The API lists a contact's SSN masked to its last four digits. Reading the one contact
+// returns the full number to a person at the firm and logs that view.
+func TestContactAPIMasksListsAndLogsFullReads(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	c, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Ada", FamilyName: "Reed", SSNEIN: "123-45-6789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, list := getAPI(t, f.svc, f.staff, "/api/v1/contacts")
+	if status != 200 || strings.Contains(list, "123-45-6789") || !strings.Contains(list, "***-**-6789") {
+		t.Fatalf("list %d %s", status, list)
+	}
+	views := func() int {
+		rows, err := f.svc.History(ctx, f.attorney, "contact", c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, h := range rows {
+			if h.Field == "ssn_ein_viewed" {
+				n++
+			}
+		}
+		return n
+	}
+	if views() != 0 {
+		t.Fatal("a list read was logged as a view")
+	}
+	status, one := getAPI(t, f.svc, f.staff, "/api/v1/contacts/"+string(c.ID))
+	if status != 200 || !strings.Contains(one, `"identifier":"123-45-6789"`) {
+		t.Fatalf("get %d %s", status, one)
+	}
+	if got := views(); got != 1 {
+		t.Fatalf("views after one read: %d", got)
+	}
+}

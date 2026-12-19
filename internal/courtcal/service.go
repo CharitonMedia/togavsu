@@ -777,6 +777,7 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, id domain.ID, 
 				return Proposal{}, nil, err
 			}
 			cur = releaseText(cur, false, s.hideBorrowedTime(ctx, p, cur), audAPI)
+			ed.extractedTitle = cur.Title
 			applyEdits(&cur, ed)
 			if sib, ok := s.acceptedSibling(ctx, cur); ok && action == "accept" && isSetting(cur.Kind) {
 				cur.ResultEventID = sib
@@ -982,7 +983,9 @@ func (s *Service) writeCalendar(ctx context.Context, p domain.Principal, row Pro
 		// A reviewer may type a different title or place. The flag that confirms
 		// the extracted words does not copy them onto the calendar.
 		if ed.Title != nil && !ed.ConfirmCalendarText {
-			if typed := strings.TrimSpace(*ed.Title); typed != "" && typed != safe.Title {
+			// The form sends the extracted title back unchanged; only a title the
+			// reviewer typed replaces the generic one.
+			if typed := strings.TrimSpace(*ed.Title); typed != "" && typed != safe.Title && typed != strings.TrimSpace(ed.extractedTitle) {
 				safe.Title = typed
 			}
 		}
@@ -1743,7 +1746,7 @@ func (s *Service) NoteLinked(ctx context.Context, a, b domain.ID) error {
 				}
 				winner, loser := keep[i], keep[j]
 				_, merged, err := s.d.Store.Combine(ctx, winner.ID, loser.ID, func(_ context.Context, p Proposal) (Proposal, error) {
-					if !loser.AttorneyOnly && p.Time == "" && loser.Time != "" {
+					if p.Time == "" && loser.Time != "" {
 						p.Time = loser.Time
 						p.TimeFrom = loser.FileID
 						p.Fingerprint = fingerprint(p)

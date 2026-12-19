@@ -171,6 +171,8 @@ func TestFinalNoGoGuardsAndRepeat(t *testing.T) {
 	}
 }
 
+// Staff and admins record a No-Go and read its reason, as attorneys do. Accountants and
+// clients can't decide a conflict, and the reason stays hidden from them.
 func TestFinalNoGoAttorneyOnlyAndRedaction(t *testing.T) {
 	f, _ := pmsCore(t)
 	ctx := context.Background()
@@ -186,35 +188,40 @@ func TestFinalNoGoAttorneyOnlyAndRedaction(t *testing.T) {
 	}
 	body := map[string]any{"hit_id": run.Hits[0].ID, "decision": "no_go", "reason": "never disclose this reason"}
 	clientSession := pmsClient(t, f, contact, "no-go-client-refusal@example.test")
-	for _, c := range []*client{f.admin, f.staff, f.acct, clientSession} {
+	for _, c := range []*client{f.acct, clientSession} {
 		c.must(403, "POST", "/api/v1/conflict-checks/"+string(run.ID)+"/decisions", body)
 		pr := testkit.Caller(t, f.app.Identity, c.kit()).Principal
 		if _, err := f.app.Practice.DecideConflict(ctx, pr, run.Hits[0].ID, practice.DecisionNoGo, "never disclose this reason"); err == nil {
-			t.Fatal("non-attorney service decision accepted")
+			t.Fatal("an accountant or client decision was accepted")
 		}
 	}
-	f.atty.must(200, "POST", "/api/v1/conflict-checks/"+string(run.ID)+"/decisions", body)
-	for _, c := range []*client{f.admin, f.staff} {
-		for _, path := range []string{"/api/v1/conflict-checks?matter_id=" + matter, "/api/v1/matters/" + matter + "/history", "/api/v1/matters/" + matter + "/timeline"} {
-			res := c.must(200, "GET", path, nil)
-			if strings.Contains(res.body, "never disclose this reason") {
-				t.Fatalf("reason leaked: %s", res.body)
-			}
+	// A staff member records the No-Go.
+	f.staff.must(200, "POST", "/api/v1/conflict-checks/"+string(run.ID)+"/decisions", body)
+	for _, c := range []*client{f.admin, f.atty, f.staff} {
+		res := c.must(200, "GET", "/api/v1/conflict-checks?matter_id="+matter, nil)
+		if !strings.Contains(res.body, "never disclose this reason") {
+			t.Fatalf("a firm person can't read the reason: %s", res.body)
+		}
+		for _, path := range []string{"/api/v1/matters/" + matter + "/history", "/api/v1/matters/" + matter + "/timeline"} {
+			c.must(200, "GET", path, nil)
 		}
 	}
 	staffPage := f.staff.must(200, "GET", "/practice/matters/"+matter+"?tab=conflicts", nil)
-	if strings.Contains(staffPage.body, "never disclose this reason") || !strings.Contains(staffPage.body, "No confirmed payment") {
-		t.Fatal("staff page lacks redacted outcome", staffPage.body)
+	if !strings.Contains(staffPage.body, "No confirmed payment") {
+		t.Fatal("staff page lacks the recorded outcome", staffPage.body)
 	}
 	staffChecks := f.staff.must(200, "GET", "/api/v1/conflict-checks?matter_id="+matter, nil)
 	if !strings.Contains(staffChecks.body, "audit_record_id") || !strings.Contains(staffChecks.body, "No confirmed payment") {
 		t.Fatal("staff lack the recorded refund outcome", staffChecks.body)
 	}
-	if r := f.admin.must(200, "GET", "/api/v1/audit-log", nil); strings.Contains(r.body, "never disclose this reason") {
-		t.Fatal(r.body)
+	if r := f.acct.do("GET", "/api/v1/conflict-checks?matter_id="+matter, nil); strings.Contains(r.body, "never disclose this reason") {
+		t.Fatalf("an accountant read the reason: %d %s", r.code, r.body)
+	}
+	if r := clientSession.do("GET", "/api/v1/conflict-checks?matter_id="+matter, nil); strings.Contains(r.body, "never disclose this reason") {
+		t.Fatalf("a client read the reason: %d %s", r.code, r.body)
 	}
 	rpc := f.admin.must(200, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "listConflictChecks", "arguments": map[string]any{"query": map[string]any{"matter_id": matter}}}})
-	if strings.Contains(rpc.body, "never disclose this reason") || strings.Contains(rpc.body, `"isError":true`) || !strings.Contains(rpc.body, "audit_record_id") {
+	if !strings.Contains(rpc.body, "never disclose this reason") || strings.Contains(rpc.body, `"isError":true`) || !strings.Contains(rpc.body, "audit_record_id") {
 		t.Fatal(rpc.body)
 	}
 }

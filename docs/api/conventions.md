@@ -36,6 +36,8 @@ Two-factor reset returns a single-use enrollment token. The old secret stays act
 
 Roles are admin, attorney, staff, accountant, and client. The service layer checks them on every call, HTTP and MCP alike.
 
+Staff can do everything an attorney does: trust withdrawals, transfers to operating, refunds, adjustments and reversals; resolving trust flags; approving, sending, voiding and writing off invoices; payment refunds and reversals; applying trust and flat fees; reopening matters; conflict decisions, No-Go included; court-profile approval; merges; and the Doc Tender queue. A staff API token can carry every scope an attorney token can. Only an admin changes settings, users, roles, access, tokens, backups, updates and modules.
+
 A matter wall hides the matter from anyone off the wall except an admin. No wall keeps an admin out, on the wall or not ([decision](../decisions/2026-12-11-admins-pass-walls.md)). A module's own token has no user and stays outside every wall. Walls are checked one matter at a time. For an off-wall caller who isn't an admin:
 
 - A direct read returns `not_found`, the same body as a missing row.
@@ -193,10 +195,10 @@ Contact, matter, time entry, and expense creates take `custom_fields` on the rec
 
 - A draft needs the same role and `invoices:write` as drafting.
 - Sent and viewed need `sendInvoice`.
-- Void and write-off need the attorney invoice write.
+- Void and write-off need `invoices:write`, the same as `voidInvoice` and `writeOffInvoice`.
 - An amount paid needs `payments:write`, and paid also needs `sendInvoice`.
 
-Staff can't import a sent, paid, or void invoice or a write-off; one such item rejects the request. Line sum, adjustment, interest, total, payments, write-off, and balance must add up or the request is rejected. A replay with the same key and body returns the original invoices and emits nothing. A committed request emits one `invoice.created` per item, over HTTP and MCP. Opening-balance imports are in [the module API](modules.md#opening-invoice-import).
+Accountants and clients can't import invoices, and a token without the scope an item needs can't import that item; one such item rejects the request. Line sum, adjustment, interest, total, payments, write-off, and balance must add up or the request is rejected. A replay with the same key and body returns the original invoices and emits nothing. A committed request emits one `invoice.created` per item, over HTTP and MCP. Opening-balance imports are in [the module API](modules.md#opening-invoice-import).
 
 ## Records that never change
 

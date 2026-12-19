@@ -7,7 +7,6 @@ from contract.schemas import QUERY
 from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, TRUSTED_KEY_DESCRIPTION, finalize, version_publication
 
 ADMIN = ["admin"]
-ATTORNEY = ["admin", "attorney"]
 STAFF = ["admin", "attorney", "staff"]
 BILLING = ["admin", "attorney", "staff", "accountant"]
 FIRM = ["admin", "attorney", "staff", "accountant"]
@@ -215,10 +214,10 @@ TRUST_SCOPE_CASES = [
 TRUST_ENTRY_ROLES = {
     "entry_type_roles": {
         "deposit": STAFF,
-        "withdrawal": ATTORNEY,
-        "transfer_to_operating": ATTORNEY,
-        "refund": ATTORNEY,
-        "adjustment": ATTORNEY,
+        "withdrawal": STAFF,
+        "transfer_to_operating": STAFF,
+        "refund": STAFF,
+        "adjustment": STAFF,
     },
     "entry_type_scopes": ENTRY_TYPE_SCOPES,
     "scope_combination": "per_entry_type",
@@ -1344,7 +1343,7 @@ def _practice(api: Contract) -> None:
     )
     api.spec["paths"]["/api/v1/matters/{matter_id}"]["patch"]["description"] = (
         "Patches ordinary fields. status can move among prospect, open, and on_hold. It can't set closed or "
-        "change a closed matter; use closeMatter. reopenMatter, for an attorney or admin with a reason, "
+        "change a closed matter; use closeMatter. reopenMatter, for an attorney, staff member, or admin with a reason, "
         "restores the status from before the close and emits matter.reopened."
     )
     api.add(
@@ -1408,7 +1407,7 @@ def _practice(api: Contract) -> None:
         description="Needs a reason. Restores the status from before the close. The close date and close reason stay on the record and on the timeline.",
         tag="Matters",
         features=["matter-reopen"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["matters:write"],
         body="ReopenMatter",
         response="Matter",
@@ -1732,10 +1731,10 @@ def _practice(api: Contract) -> None:
         "/api/v1/conflict-checks/{conflict_check_id}/decisions",
         operation_id="decideConflictHit",
         summary="Record a conflict decision",
-        description="An attorney records clear, escalate, or no go for one hit. Staff can't call this.",
+        description="An attorney, staff member, or admin records clear, escalate, or no go for one hit.",
         tag="Conflicts",
         features=["conflicts"],
-        roles=["attorney"],
+        roles=STAFF,
         scopes=["conflicts:decide"],
         body="ConflictDecision",
         response="ConflictCheck",
@@ -2159,7 +2158,7 @@ def _billing(api: Contract) -> None:
             "The importer's invoice write. Each item needs the role and scope of the operation its status stands "
             "for: a draft follows createInvoiceDrafts (invoices:write), sent and viewed follow sendInvoice, void "
             "follows voidInvoice, a write-off follows writeOffInvoice, and an amount paid follows createPayment. "
-            "Paid also needs sendInvoice, so staff can't import a paid invoice. One item the caller can't perform "
+            "Paid also needs sendInvoice and its invoices:send scope. One item the caller can't perform "
             "rejects the whole batch before any row is written. The core validates every item, reconciles the "
             "integer cents, and checks each matter wall; any failure writes nothing. A repeated Idempotency-Key "
             "with the same body returns the original invoices and emits nothing; the same key with a different "
@@ -2276,10 +2275,10 @@ def _billing(api: Contract) -> None:
         "/api/v1/invoices/{invoice_id}/approve",
         operation_id="approveInvoice",
         summary="Approve an invoice",
-        description="An attorney or admin approves a draft.",
+        description="An attorney, staff member, or admin approves a draft.",
         tag="Billing",
         features=["invoices"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["invoices:approve"],
         response="Invoice",
         events=["invoice.approved"],
@@ -2299,7 +2298,7 @@ def _billing(api: Contract) -> None:
         extra_responses={"409": {"description": "The invoice can't be sent in its current state, or outgoing email isn't set up (mail_not_configured).", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}},
         tag="Billing",
         features=["invoices"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["invoices:send"],
         body="InvoiceSend",
         response="Invoice",
@@ -2331,7 +2330,7 @@ def _billing(api: Contract) -> None:
         description="Voids the invoice and returns its time and expenses to unbilled.",
         tag="Billing",
         features=["invoices"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["invoices:write"],
         body="Reason",
         response="Invoice",
@@ -2346,13 +2345,13 @@ def _billing(api: Contract) -> None:
         summary="Apply trust to an invoice",
         description=(
             "Posts one trust transfer to operating and a matching payment. The amount is required in the body. "
-            "Only an attorney or admin can call it. The invoice update follows the time domain, and the trust "
+            "An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust "
             "handler posts the one ledger row; a time module never posts a second. A below-zero balance still "
             "posts and flags."
         ),
         tag="Billing",
         features=["collections", "trust-ledger"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["trust:withdraw"],
         body="ApplyTrust",
         response="Payment",
@@ -2369,7 +2368,7 @@ def _billing(api: Contract) -> None:
         description="Writes off amount_cents of a sent invoice's open balance and records the reason, which is required. An amount above the balance due returns validation on amount_cents. A draft, a void invoice, or one with no balance due returns conflict.",
         tag="Billing",
         features=["invoices", "collections"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["invoices:write"],
         body="WriteOff",
         response="Invoice",
@@ -2530,7 +2529,7 @@ def _billing(api: Contract) -> None:
         ),
         tag="Billing",
         features=["payments"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["payments:write"],
         body="Reason",
         response="Payment",
@@ -2582,7 +2581,7 @@ def _billing(api: Contract) -> None:
         ),
         tag="Billing",
         features=["payments"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["payments:write"],
         body="PaymentRefundWrite",
         response="PaymentRefund",
@@ -2617,7 +2616,7 @@ def _billing(api: Contract) -> None:
         ),
         tag="Billing",
         features=["payments"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["payments:write"],
         body="PaymentRefundStatusWrite",
         response="PaymentRefund",
@@ -2655,13 +2654,13 @@ def _billing(api: Contract) -> None:
         operation_id="applyFlatFee",
         summary="Apply a flat fee from trust",
         description=(
-            "Moves the confirmed amount from trust to operating, and the row can then show Collected. Only an "
-            "attorney or admin can post it. The trust handler posts the one ledger row; a time module that holds "
+            "Moves the confirmed amount from trust to operating, and the row can then show Collected. An "
+            "attorney, staff member, or admin can post it. The trust handler posts the one ledger row; a time module that holds "
             "the domain never posts a second. A below-zero balance still posts and flags."
         ),
         tag="Billing",
         features=["billing-worklist", "trust-ledger"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["trust:withdraw"],
         body="FlatFeeApply",
         response="TrustPostResult",
@@ -2754,8 +2753,8 @@ def _trust(api: Contract) -> None:
         description=(
             "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope "
             "depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need "
-            "trust:withdraw, so a token with only trust:write is scope_denied on them. Those four also need an "
-            "attorney or admin; staff may post a deposit. An adjustment amount is signed, positive to credit the "
+            "trust:withdraw, so a token with only trust:write is scope_denied on them. Attorneys, staff, "
+            "and admins can post all five; accountants and clients can't. An adjustment amount is signed, positive to credit the "
             "client and negative to debit, with adjustment_direction set to match. An entry that leaves a client "
             "balance below zero, on the matter or overall, still posts: the core raises the trust flag "
             "trust.flag_raised once the row commits and emails the admins and the lead attorney. The flag "
@@ -2816,7 +2815,7 @@ def _trust(api: Contract) -> None:
         ),
         tag="Trust",
         features=["trust-ledger"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["trust:withdraw"],
         body="Reason",
         response="TrustPostResult",
@@ -2850,7 +2849,7 @@ def _trust(api: Contract) -> None:
         feature="trust-flags",
         singular="trust flag",
         read_roles=BILLING,
-        write_roles=ATTORNEY,
+        write_roles=STAFF,
         read_scope="trust:read",
         write_scope="trust:write",
         create=False,
@@ -2865,10 +2864,10 @@ def _trust(api: Contract) -> None:
         "/api/v1/trust-flags/{trust_flag_id}/resolve",
         operation_id="resolveTrustFlag",
         summary="Resolve a trust flag",
-        description="An attorney or admin resolves the flag with a note. The ledger entry stays.",
+        description="An attorney, staff member, or admin resolves the flag with a note. The ledger entry stays.",
         tag="Trust",
         features=["trust-flags"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["trust:write"],
         body="TrustFlagResolve",
         response="TrustFlag",
@@ -3153,7 +3152,7 @@ def _trust_signoff(api: Contract, wall_note: str) -> None:
             "Signs a reconciliation stored with POST /api/v1/trust-reconciliations. The worksheet on its statement date with its "
             "statement balance is frozen with every match group in the period in an append-only sign-off row, and the report "
             "PDF is saved on the core's files as a trust record. After that, matches in the period can't change. The caller "
-            "needs a role listed in trust.recon_signoff_roles (default attorney and admin). A reconciliation that doesn't "
+            "needs a role listed in trust.recon_signoff_roles (default attorney, staff and admin). A reconciliation that doesn't "
             "balance needs explanation, which prints on the report, and returns conflict when "
             "trust.recon_allow_unbalanced_signoff is off. A date already signed returns conflict until an admin reopens it."
             + wall_note
@@ -4191,7 +4190,7 @@ def _files(api: Contract) -> None:
         description="A person approves a profile, including one an agent created.",
         tag="Editor",
         features=["court-profiles"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["files:write"],
         response="CourtProfile",
         events=["court_profile.verified"],

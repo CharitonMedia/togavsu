@@ -393,10 +393,29 @@ func shownDocs(fields []ShownField) []map[string]string {
 	return out
 }
 
+// contactDocument is a contact as the API returns it in lists and after a write: the
+// SSN or EIN masked to its last four digits. contactDocumentFull is the single-contact
+// read, which returns the full number and logs the view.
 func (h *Handler) contactDocument(ctx context.Context, p domain.Principal, row domain.Contact) (map[string]any, error) {
 	fields, err := h.Svc.CustomFields(ctx, p, RecordContact, row.ID, domain.ID(""))
 	if err != nil {
 		return nil, err
+	}
+	if row.SSNEINCiphertext != "" {
+		row.SSNEINCiphertext = MaskIdentifier(row.Kind, row.SSNEINCiphertext)
+	}
+	return contactDoc(row, fields), nil
+}
+
+func (h *Handler) contactDocumentFull(ctx context.Context, p domain.Principal, row domain.Contact) (map[string]any, error) {
+	fields, err := h.Svc.CustomFields(ctx, p, RecordContact, row.ID, domain.ID(""))
+	if err != nil {
+		return nil, err
+	}
+	if row.SSNEINCiphertext != "" {
+		if err := h.Svc.logIdentifierView(ctx, p, row); err != nil {
+			return nil, err
+		}
 	}
 	return contactDoc(row, fields), nil
 }

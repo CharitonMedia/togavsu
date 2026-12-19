@@ -47,11 +47,14 @@ func TestPGCourtProfilesStayUnverifiedUntilAPersonApproves(t *testing.T) {
 	if _, err := e.svc.VerifyProfile(e.ctx, module, created.ID); code(err) != domain.CodeForbidden {
 		t.Fatalf("a module approved a profile: %v", err)
 	}
-	if _, err := e.svc.VerifyProfile(e.ctx, e.staff, created.ID); code(err) != domain.CodeForbidden {
-		t.Fatalf("staff approved a profile: %v", err)
+	for _, who := range []domain.Principal{e.accountant, e.client} {
+		if _, err := e.svc.VerifyProfile(e.ctx, who, created.ID); code(err) != domain.CodeForbidden {
+			t.Fatalf("%v approved a profile: %v", who.Roles, err)
+		}
 	}
-	ok, err := e.svc.VerifyProfile(e.ctx, e.attorney, created.ID)
-	if err != nil || !ok.Verified || ok.VerifiedBy == nil || *ok.VerifiedBy != e.attorney.UserID || ok.VerifiedAt == nil || ok.Body["verified"] != true {
+	// Staff approve court profiles, as attorneys and admins do.
+	ok, err := e.svc.VerifyProfile(e.ctx, e.staff, created.ID)
+	if err != nil || !ok.Verified || ok.VerifiedBy == nil || *ok.VerifiedBy != e.staff.UserID || ok.VerifiedAt == nil || ok.Body["verified"] != true {
 		t.Fatalf("approved = %+v, %v", ok, err)
 	}
 	// A changed body needs approving again.

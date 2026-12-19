@@ -140,6 +140,10 @@ type Notice struct {
 
 // Edits are the fields a reviewer changed before deciding.
 type Edits struct {
+	// extractedTitle is the proposal's title as read from the document, before the
+	// reviewer's edits. The service sets it; a request can't.
+	extractedTitle string
+
 	Title               *string    `json:"title"`
 	Kind                *string    `json:"kind"`
 	Date                *string    `json:"date"`

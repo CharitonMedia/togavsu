@@ -67,7 +67,7 @@ func TestCORE37PreviewCommitResultsAndRollback(t *testing.T) {
 	walled := good
 	walled.MatterID = domain.ID(wall)
 	walled.Number = "1003"
-	unauthorized := item("1004", "unauthorized")
+	sent := item("1004", "unauthorized")
 	missing := item("1005", "within-file")
 	missing.Status = billing.StatusDraft
 	missing.DocumentFileName = "missing.pdf"
@@ -83,7 +83,7 @@ func TestCORE37PreviewCommitResultsAndRollback(t *testing.T) {
 	duplicate := missing
 	duplicate.Number = "1009"
 	duplicate.DocumentFileName = ""
-	mixed := []billing.InvoiceImport{good, skipped, walled, unauthorized, missing, email, amount, date, duplicate}
+	mixed := []billing.InvoiceImport{good, skipped, walled, sent, missing, email, amount, date, duplicate}
 	prev, err := f.app.Billing.BulkInvoicesPreview(ctx, staff, mixed)
 	if err != nil {
 		t.Fatal(err)
@@ -101,6 +101,14 @@ func TestCORE37PreviewCommitResultsAndRollback(t *testing.T) {
 	for i, want := range []string{"", "", "not found", "", "document_file_name", "contact_email", "total_cents", "issued_on", "duplicate external_ref"} {
 		if prev[i].Row != i+1 || prev[i].Index != i {
 			t.Fatalf("row number %+v", prev[i])
+		}
+		// Row 4 is a sent invoice; staff import sent invoices as attorneys do, so it
+		// previews clean.
+		if i == 3 {
+			if !prev[i].PreviewOK || prev[i].PreviewError != "" {
+				t.Fatalf("row 4, a sent invoice staff may import: %+v", prev[i])
+			}
+			continue
 		}
 		if i >= 2 && (prev[i].PreviewOK || !strings.Contains(prev[i].PreviewError, fmt.Sprintf("row %d:", i+1)) || !strings.Contains(strings.ToLower(prev[i].PreviewError), want)) {
 			t.Fatalf("row %d want %q: %+v", i+1, want, prev[i])

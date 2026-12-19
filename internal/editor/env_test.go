@@ -225,6 +225,12 @@ func tid(t *testing.T) domain.ID {
 	return v
 }
 
+// moduleToken is a module's own service token with the staff role and no person behind
+// it. It keeps the narrow staff reach, so a firm-only file stays hidden from it.
+func (e *env) moduleToken() domain.Principal {
+	return domain.Principal{Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceService, ModuleID: "synthetic"}
+}
+
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	return newEnvWith(t, testCLI(t))

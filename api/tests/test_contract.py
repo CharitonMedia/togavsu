@@ -678,8 +678,15 @@ class ContractTest(unittest.TestCase):
             self.spec,
             {**bearer(role="staff", token_scopes=["trust:withdraw"]), "tool": "postTrustEntry", "arguments": {"body": {"entry_type": "withdrawal"}}},
         )
-        self.assertEqual(staff_withdraw["result"], "forbidden")
-        self.assertFalse(staff_withdraw["effects"])
+        self.assertEqual(staff_withdraw["result"], "allowed")
+        self.assertTrue(staff_withdraw["effects"])
+        for role in ("accountant", "client"):
+            refused = mcp_tool_dispatch(
+                self.spec,
+                {**bearer(role=role, token_scopes=["trust:withdraw"]), "tool": "postTrustEntry", "arguments": {"body": {"entry_type": "withdrawal"}}},
+            )
+            self.assertEqual(refused["result"], "forbidden", role)
+            self.assertFalse(refused["effects"], role)
         attorney_withdraw = mcp_tool_dispatch(
             self.spec,
             {**bearer(role="attorney", token_scopes=["trust:withdraw"]), "tool": "postTrustEntry", "arguments": {"body": {"entry_type": "withdrawal"}}},
@@ -1092,10 +1099,11 @@ class ContractTest(unittest.TestCase):
         access = operation["x-togavsu-access"]
         self.assertEqual(access["below_zero"], "posts")
         self.assertNotIn("accountant", access["roles"])
-        self.assertNotIn("staff", access["entry_type_roles"]["withdrawal"])
-        self.assertNotIn("accountant", access["entry_type_roles"]["deposit"])
-        self.assertIn("staff", access["entry_type_roles"]["deposit"])
-        self.assertIn("attorney", access["entry_type_roles"]["withdrawal"])
+        for entry_type in ("deposit", "withdrawal", "transfer_to_operating", "refund", "adjustment"):
+            roles = access["entry_type_roles"][entry_type]
+            self.assertEqual(set(roles), {"admin", "attorney", "staff"}, entry_type)
+            self.assertNotIn("accountant", roles, entry_type)
+            self.assertNotIn("client", roles, entry_type)
         text = operation["description"].lower()
         self.assertIn("trust flag", text)
         self.assertIn("email", text)
@@ -1110,9 +1118,9 @@ class ContractTest(unittest.TestCase):
                 continue
             self.assertEqual("accountant" in operation["x-togavsu-access"]["roles"], operation["operationId"] in ACCOUNTANT_BANK_WRITES, f"{method} {path}")
 
-    def test_conflict_decisions_are_attorney_only(self):
+    def test_conflict_decisions_are_for_firm_people(self):
         operation = self.spec["paths"]["/api/v1/conflict-checks/{conflict_check_id}/decisions"]["post"]
-        self.assertEqual(set(operation["x-togavsu-access"]["roles"]), {"attorney"})
+        self.assertEqual(set(operation["x-togavsu-access"]["roles"]), {"admin", "attorney", "staff"})
         self.assertIn("conflicts:decide", operation["x-togavsu-access"]["scopes"])
 
     def test_search_is_staff_only_and_walled(self):
@@ -2350,22 +2358,25 @@ class ContractTest(unittest.TestCase):
         paid = {**item, "number": "2026-0005", "status": "paid", "amount_paid_cents": 9500, "balance_due_cents": 0}
         voided = {**item, "number": "2026-0006", "status": "void"}
         written_off = {**item, "number": "2026-0007", "write_off_cents": 500, "balance_due_cents": 9000}
-        for label, extra in (("sent", sent), ("paid", paid), ("void", voided), ("write-off", written_off)):
+        for label, extra in (("sent", sent), ("paid", paid)):
             denied = bulk_invoice_apply(store, operation, {**staff, "idempotency_key": label, "items": [extra]})
-            self.assertEqual(denied["result"], "forbidden", label)
+            self.assertEqual(denied["result"], "scope_denied", label)
             self.assertFalse(denied["written"], label)
             self.assertEqual(denied["events"], [], label)
         mixed = bulk_invoice_apply(store, operation, {**staff, "idempotency_key": "mixed", "items": [item, sent]})
-        self.assertEqual(mixed["result"], "forbidden")
+        self.assertEqual(mixed["result"], "scope_denied")
         self.assertFalse(mixed["written"])
         self.assertEqual(len(store["invoices"]), 1)
         self.assertEqual(store["events"], ["invoice.created"])
-        privileged = {"role": "attorney", "token_scopes": ["invoices:write", "invoices:send", "payments:write"], "matter_walled": True, "on_wall": True, "matter_membership": {matter: True}}
-        for label, extra in (("sent", sent), ("paid", paid), ("void", voided), ("write-off", written_off)):
-            allowed = bulk_invoice_apply(store, operation, {**privileged, "idempotency_key": "attorney-" + label, "items": [extra]})
-            self.assertEqual(allowed["result"], "allowed", label)
-            self.assertEqual(allowed["events"], ["invoice.created"], label)
-        self.assertEqual(len(store["invoices"]), 5)
+        full_scopes = ["invoices:write", "invoices:send", "payments:write"]
+        for role in ("staff", "attorney"):
+            privileged = {"role": role, "token_scopes": full_scopes, "matter_walled": True, "on_wall": True, "matter_membership": {matter: True}}
+            for label, extra in (("sent", sent), ("paid", paid), ("void", voided), ("write-off", written_off)):
+                numbered = {**extra, "number": extra["number"] + "-" + role}
+                allowed = bulk_invoice_apply(store, operation, {**privileged, "idempotency_key": role + "-" + label, "items": [numbered]})
+                self.assertEqual(allowed["result"], "allowed", role + " " + label)
+                self.assertEqual(allowed["events"], ["invoice.created"], role + " " + label)
+        self.assertEqual(len(store["invoices"]), 9)
         missing_send = bulk_invoice_apply(
             store,
             operation,
@@ -2373,7 +2384,7 @@ class ContractTest(unittest.TestCase):
         )
         self.assertEqual(missing_send["result"], "scope_denied")
         self.assertFalse(missing_send["written"])
-        self.assertEqual(len(store["invoices"]), 5)
+        self.assertEqual(len(store["invoices"]), 9)
         self.assertEqual(bulk_privilege_expansions(self.spec), [])
         for key, rule in operation["x-togavsu-access"]["item_privileges"].items():
             individual = _operation(self.spec, rule["operation"])
@@ -3412,8 +3423,9 @@ class ContractTest(unittest.TestCase):
             ({"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "matter_walled": False, "below_zero": True, **trust_ok, **compensation}, "allowed", True, True),
             ({"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": True, "matter_walled": False}, "scope_denied", False, False),
             ({"role": "attorney", "token_scopes": ["trust:withdraw"], "trust_linked": True, "matter_walled": False}, "scope_denied", False, False),
-            ({"role": "staff", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "matter_walled": False}, "forbidden", False, False),
+            ({"role": "staff", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "matter_walled": False, "below_zero": True, **trust_ok, **compensation}, "allowed", True, True),
             ({"role": "accountant", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": False, "matter_walled": False}, "forbidden", False, False),
+            ({"role": "client", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "matter_walled": False}, "forbidden", False, False),
             ({"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "matter_walled": True, "on_wall": False}, "not_found", False, False),
         ]
         for call, result, ledger, flag in cases:
@@ -6488,13 +6500,17 @@ class ContractTest(unittest.TestCase):
             ("missing-client", {"client_id": None}, "validation_failed"),
             ("scope", {"token_scopes": ["trust:read"]}, "scope_denied"),
             ("wall", {"matter_walled": True, "on_wall": False}, "not_found"),
-            ("staff", {"role": "staff"}, "forbidden"),
+            ("accountant", {"role": "accountant"}, "forbidden"),
+            ("client", {"role": "client"}, "forbidden"),
             ("inactive", {"balances": [{**balances[0], "active": False}, balances[1]]}, "forbidden"),
         ):
             decision = trust_debit_decision({**call, **patch})
             self.assertEqual(decision["result"], expected, label)
             self.assertFalse(decision["ledger_mutated"], label)
         self.assertEqual(trust_debit_decision({**call, "trust_account_id": account_b})["debited_account_id"], account_b)
+        staff = trust_debit_decision({**call, "role": "staff"})
+        self.assertEqual(staff["result"], "allowed")
+        self.assertEqual(staff["debited_account_id"], account_a)
         for operation_id in ("applyTrustToInvoice", "applyFlatFee"):
             rule = _operation(self.spec, operation_id)["x-togavsu-access"]["trust_debit"]
             self.assertEqual(rule["trust_account_id"], "required", operation_id)
@@ -7620,7 +7636,8 @@ class ContractTest(unittest.TestCase):
             {"family": "processor_issuance", "name": "trust init minimal scopes", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["payments:write", "trust:write"], registered=True, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], current_approved_scopes=["payments:write", "trust:write"], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1", matter_walled=False), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
             {"family": "entry_type_scopes", "name": "cookie attorney withdrawal", "result": "allowed", "call": {**cookie(role="attorney", matter_walled=False), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
             {"family": "entry_type_scopes", "name": "empty bearer withdrawal", "result": "scope_denied", "call": {**bearer(role="attorney", token_scopes=[]), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
-            {"family": "entry_type_scopes", "name": "cookie staff withdrawal", "result": "forbidden", "call": {**cookie(role="staff"), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
+            {"family": "entry_type_scopes", "name": "cookie staff withdrawal", "result": "allowed", "call": {**cookie(role="staff", matter_walled=False), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
+            {"family": "entry_type_scopes", "name": "cookie accountant withdrawal", "result": "forbidden", "call": {**cookie(role="accountant", matter_walled=False), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
             {"family": "payment_effect", "name": "cookie pending payment", "result": "allowed", "call": {**cookie(role="staff", matter_walled=False), "tool": "createPayment", "arguments": {"body": payment}}},
             {"family": "payment_effect", "name": "empty bearer payment", "result": "scope_denied", "call": {**bearer(role="staff", token_scopes=[]), "tool": "createPayment", "arguments": {"body": payment}}},
             {"family": "payment_reversal", "name": "cookie operating reversal", "result": "allowed", "call": {**cookie(role="attorney", trust_linked=False, matter_id=visible, matter_walled=False), "tool": "reversePayment", "arguments": {"path": {"payment_id": entry_a}, "body": reason}}},
@@ -7929,10 +7946,16 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(blank_reason["result"], "validation_failed")
         self.assertEqual(blank_reason["events"], [])
         staff_reopen = call(reopen, "staff", {"reason": "Client returned"}, **kept)
-        self.assertEqual(staff_reopen["result"], "forbidden")
-        self.assertFalse(staff_reopen["effects"])
-        self.assertEqual(staff_reopen["events"], [])
-        self.assertNotIn("status", staff_reopen)
+        self.assertEqual(staff_reopen["result"], "allowed")
+        self.assertTrue(staff_reopen["effects"])
+        self.assertEqual(staff_reopen["status"], "on_hold")
+        self.assertEqual(staff_reopen["events"], ["matter.reopened"])
+        for outside_role in ("accountant", "client"):
+            refused = call(reopen, outside_role, {"reason": "Client returned"}, **kept)
+            self.assertEqual(refused["result"], "forbidden", outside_role)
+            self.assertFalse(refused["effects"], outside_role)
+            self.assertEqual(refused["events"], [], outside_role)
+            self.assertNotIn("status", refused, outside_role)
 
     def test_stopped_timer_response_is_terminal(self):
         schemas = self.spec["components"]["schemas"]

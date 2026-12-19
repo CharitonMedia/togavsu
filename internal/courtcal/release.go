@@ -90,9 +90,8 @@ func (s *Service) hideBorrowedTime(ctx context.Context, caller domain.Principal,
 	if row.TimeFrom.IsZero() {
 		return false
 	}
-	if s.sourceRestricted(ctx, row.TimeFrom, false) {
-		return true
-	}
+	// A firm-only attachment lends its clock to the firm; a caller who can't read
+	// the attachment doesn't get it.
 	return s.d.CanRead != nil && !caller.UserID.IsZero() && s.d.CanRead(ctx, caller, row.TimeFrom) != nil
 }
 
