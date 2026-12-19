@@ -3,8 +3,9 @@ run-name: Lane ${{ inputs.run_id }}
 # One Togavsu implementation run, dispatched only by the build controller. The worker runs headless
 # in this GitHub-hosted VM: Cursor's CLI on the Cursor subscription (worker "cursor"), or Claude Code
 # on the Max subscription (worker "claude", for lanes started before the switch), or Codex on Patrick's
-# ChatGPT sign-in (worker "codex", on the LawLab Codex runner, never an API key). The job token is
-# read-only: the controller verifies the returned git bundle and pushes it itself, so protected CI and
+# ChatGPT sign-in (worker "codex", on the LawLab Codex runner, never an API key), or OpenCode's CLI on
+# OpenCode Zen (worker "zen") or NVIDIA's API (worker "nvidia"), each with an ordered model list it tries
+# until one answers. The job token is read-only: the controller verifies the returned git bundle and pushes it itself, so protected CI and
 # the Claude Code review gate run on every published revision.
 on:
   workflow_dispatch:
@@ -32,10 +33,10 @@ on:
         description: Which CLI runs the assignment
         required: false
         type: choice
-        options: [claude, cursor, codex]
+        options: [claude, cursor, codex, zen, nvidia]
         default: claude
       model:
-        description: Cursor or Codex model (cursor and codex workers only)
+        description: Cursor or Codex model, or the comma-separated models an OpenCode worker tries in order
         required: false
         type: string
         default: auto
@@ -70,9 +71,13 @@ jobs:
           import os, re, sys
           rules = {"LANE_AGENT": r"bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                    "LANE_RUN": r"run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                   "LANE_TASK": r"[a-z0-9][a-z0-9-]{0,40}", "LANE_BRANCH": r"claude/togavsu-[a-z0-9-]{1,60}",
-                   "LANE_BASE": r"[0-9a-f]{40}", "LANE_WORKER": r"claude|cursor|codex",
-                   "LANE_MODEL": r"[A-Za-z0-9][A-Za-z0-9.-]{0,60}"}
+                   "LANE_TASK": r"[a-z0-9][a-z0-9-]{0,40}",
+                   # cursor/: a Cursor tag lane the controller moved to this workflow when Cursor hit its usage limit.
+                   "LANE_BRANCH": r"(?:claude|cursor)/togavsu-[a-z0-9-]{1,60}",
+                   "LANE_BASE": r"[0-9a-f]{40}", "LANE_WORKER": r"claude|cursor|codex|zen|nvidia"}
+          model = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,80}"
+          rules["LANE_MODEL"] = (model + r"(?:," + model + r"){0,7}" if os.environ.get("LANE_WORKER") in ("zen", "nvidia")
+                                 else model)
           bad = [k for k, rule in rules.items() if not re.fullmatch(rule, os.environ.get(k, ""))]
           if bad or os.environ["GITHUB_ACTOR"] != "pattalkslaw-del":
               sys.exit("Rejected dispatch: " + ", ".join(bad or ["actor"]))
@@ -103,6 +108,49 @@ jobs:
           tar --strip-components=1 -xzf "$RUNNER_TEMP/cursor-cli.tar.gz" -C "$RUNNER_TEMP/cursor-cli"
           rm "$RUNNER_TEMP/cursor-cli.tar.gz"
           echo "$RUNNER_TEMP/cursor-cli" >> "$GITHUB_PATH"
+      - name: Install OpenCode CLI
+        if: inputs.worker == 'zen' || inputs.worker == 'nvidia'
+        env:
+          OPENCODE_VERSION: v2.2.0
+          OPENCODE_SHA256: 6d597970a8cc448f1b9a9f645532584b339dd3ab9583bb5f063f13d83e54768f
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/opencode.tar.gz" \
+            "https://github.com/anomalyco/opencode/releases/download/$OPENCODE_VERSION/opencode-linux-x64.tar.gz"
+          echo "$OPENCODE_SHA256  $RUNNER_TEMP/opencode.tar.gz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/opencode-cli"
+          tar -xzf "$RUNNER_TEMP/opencode.tar.gz" -C "$RUNNER_TEMP/opencode-cli"
+          rm "$RUNNER_TEMP/opencode.tar.gz"
+          bin=$(find "$RUNNER_TEMP/opencode-cli" -type f -name opencode | head -n 1)
+          [ -n "$bin" ] || { echo "The OpenCode release has no opencode binary"; exit 1; }
+          chmod +x "$bin"
+          dirname "$bin" >> "$GITHUB_PATH"
+          # OpenCode's config, data and caches stay in this job's temporary folder, away from the checkout. The
+          # provider for this lane reads its key from the environment of the Run assignment step only; no MCP server
+          # or sharing is set up, and every tool runs without asking, as Claude Code does here.
+          home="$RUNNER_TEMP/opencode-home"
+          mkdir -p "$home/config" "$home/data" "$home/state" "$home/cache"
+          python3 -I - "$home/opencode.json" <<'PY'
+          import json, os, sys
+          models = os.environ["LANE_MODEL"].split(",")
+          config = {"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled", "mcp": {},
+                    "permission": {"edit": "allow", "bash": "allow", "webfetch": "allow"}}
+          if os.environ["LANE_WORKER"] == "nvidia":
+              config["provider"] = {"nvidia": {"npm": "@ai-sdk/openai-compatible", "name": "NVIDIA",
+                  "options": {"baseURL": "https://integrate.api.nvidia.com/v1", "apiKey": "{env:NVIDIA_API_KEY}"},
+                  "models": {m: {"name": m} for m in models}}}
+          else:
+              config["provider"] = {"opencode": {"options": {"apiKey": "{env:OPENCODE_API_KEY}"}}}
+          with open(sys.argv[1], "w") as stream:
+              json.dump(config, stream)
+          PY
+          {
+            echo "OPENCODE_CONFIG=$home/opencode.json"
+            echo "XDG_CONFIG_HOME=$home/config"
+            echo "XDG_DATA_HOME=$home/data"
+            echo "XDG_STATE_HOME=$home/state"
+            echo "XDG_CACHE_HOME=$home/cache"
+          } >> "$GITHUB_ENV"
+          opencode --version
       - name: Check Codex sign-in
         if: inputs.worker == 'codex'
         run: |
@@ -280,11 +328,50 @@ jobs:
           # Each worker gets only its own credential.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           CURSOR_API_KEY: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}
+          OPENCODE_API_KEY: ${{ inputs.worker == 'zen' && secrets.OPENCODE_API_KEY || '' }}
+          NVIDIA_API_KEY: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}
           GH_TOKEN: ${{ inputs.worker != 'codex' && github.token || '' }}  # Codex fetches nothing itself.
+          # How long an OpenCode model gets to answer a one-line check before the lane tries the next model.
+          LANE_PROBE_SECONDS: "120"
         run: |
+          # Each worker's error output also goes to lane-errors.txt, which Package result reads to tell a usage
+          # limit apart from any other failure; the job log keeps it as before.
+          errors="$RUNNER_TEMP/lane-errors.txt"
+          : > "$errors"
           if [ "$LANE_WORKER" = cursor ]; then
             cursor-agent -p --force --trust --model "$LANE_MODEL" --output-format json \
-              < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-claude.json"
+              < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-claude.json" 2> >(tee -a "$errors" >&2)
+          elif [ "$LANE_WORKER" = zen ] || [ "$LANE_WORKER" = nvidia ]; then
+            provider=nvidia
+            [ "$LANE_WORKER" = zen ] && provider=opencode
+            chosen=""
+            IFS=, read -ra models <<< "$LANE_MODEL"
+            for model in "${models[@]}"; do
+              probe=0
+              echo "Reply with the single word ready." | timeout "$LANE_PROBE_SECONDS" \
+                opencode run --standalone --auto -m "$provider/$model" > "$RUNNER_TEMP/lane-probe.txt" 2>&1 || probe=$?
+              if [ "$probe" = 0 ] && grep -qi ready "$RUNNER_TEMP/lane-probe.txt"; then
+                chosen="$model"
+                break
+              fi
+              echo "Model $model did not answer its check (exit $probe); trying the next one"
+              { echo "Model $model:"; tail -c 3000 "$RUNNER_TEMP/lane-probe.txt"; echo; } >> "$errors"
+            done
+            rm -f "$RUNNER_TEMP/lane-probe.txt"
+            if [ -z "$chosen" ]; then
+              python3 -I -c 'import json; print(json.dumps({"result": "", "is_error": True, "subtype": "no OpenCode model answered"}))' \
+                > "$RUNNER_TEMP/lane-claude.json"
+              exit 1
+            fi
+            echo "Running on $provider/$chosen"
+            status=0
+            opencode run --standalone --auto -m "$provider/$chosen" < "$RUNNER_TEMP/lane-out/prompt.md" \
+              > "$RUNNER_TEMP/lane-opencode.txt" 2> >(tee -a "$errors" >&2) || status=$?
+            python3 -I -c 'import json, pathlib, sys; t = pathlib.Path(sys.argv[1]); print(json.dumps({"result": t.read_text(errors="replace")[-8000:] if t.exists() else "", "is_error": sys.argv[2] != "0", "subtype": "opencode " + sys.argv[3] + " exit " + sys.argv[2]}))' \
+              "$RUNNER_TEMP/lane-opencode.txt" "$status" "$chosen" > "$RUNNER_TEMP/lane-claude.json"
+            [ "$status" = 0 ] || tail -c 4000 "$RUNNER_TEMP/lane-opencode.txt" >> "$errors"
+            rm -f "$RUNNER_TEMP/lane-opencode.txt"
+            exit "$status"
           elif [ "$LANE_WORKER" = codex ]; then
             # Build commands run in Codex's sandbox under the lane profile written in "Check Codex sign-in". Codex
             # leaves its work uncommitted, because .git is read-only to it; this trusted step commits it.
@@ -350,11 +437,12 @@ jobs:
             python3 -I -c 'import json, pathlib, sys; t = pathlib.Path(sys.argv[1]); print(json.dumps({"result": t.read_text(errors="replace") if t.exists() else "", "is_error": sys.argv[2] != "0", "subtype": "codex exit " + sys.argv[2]}))' \
               "$RUNNER_TEMP/lane-codex.txt" "$status" > "$RUNNER_TEMP/lane-claude.json"
             rm -f "$RUNNER_TEMP/lane-codex.txt"
+            [ "$status" = 0 ] || tail -c 20000 "$RUNNER_TEMP/lane-codex.log" > "$errors"
             rm -f "$RUNNER_TEMP/lane-codex.log"  # The transcript stays off the job log, as with the other workers.
             exit "$status"
           else
             claude -p --model opus --dangerously-skip-permissions --max-turns 600 --output-format json \
-              < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-claude.json"
+              < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-claude.json" 2> >(tee -a "$errors" >&2)
           fi
       - name: Stop Postgres for Codex
         if: always() && inputs.worker == 'codex'
@@ -366,6 +454,8 @@ jobs:
           # never enters a process that runs after worker-controlled code on this VM.
           SECRET_OAUTH: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           SECRET_CURSOR: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}
+          SECRET_ZEN: ${{ inputs.worker == 'zen' && secrets.OPENCODE_API_KEY || '' }}
+          SECRET_NVIDIA: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}
           SECRET_GITHUB: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # -I: no checkout directory, user site or PYTHON* variables on the import path, so a module the
@@ -413,8 +503,21 @@ jobs:
               summary = str(json.loads((temp / "lane-claude.json").read_text()).get("result", ""))[:4000]
           except (OSError, ValueError):
               pass
+          # A worker that failed on its usage limit says so in its error output or final message. Only the lines
+          # that say so go to the controller, which moves the lane to the next worker; any other failure sends none.
+          LIMIT = re.compile(r"usage limit|rate[ -]?limit(?:ed)?|\bquota\b|too many requests|(?:HTTP|status|error|code)[ :]*429\b|out of credits"
+                             r"|insufficient (?:credits?|balance|funds)|credit balance|limit (?:reached|exceeded)"
+                             r"|hit (?:your|the) (?:\w+ )?limit|resource has been exhausted|exceeded your|request limit", re.I)
+          limit_text, retry_after = "", None
+          if os.environ["CLAUDE_OUTCOME"] != "success":
+              errors = (temp / "lane-errors.txt").read_text(errors="replace")[-20000:] if (temp / "lane-errors.txt").is_file() else ""
+              hits = [line.strip()[:400] for line in (errors + "\n" + summary).splitlines() if LIMIT.search(line)]
+              limit_text = "\n".join(dict.fromkeys(hits))[:2000]
+              found = re.findall(r"retry[- ]after:?\s*(\d{1,7})\b", errors, re.I)
+              retry_after = max(int(f) for f in found) if found and limit_text else None
           forms = set()
-          values = [os.environ.get(name, "") for name in ("SECRET_OAUTH", "SECRET_CURSOR", "SECRET_GITHUB")]
+          values = [os.environ.get(name, "") for name in ("SECRET_OAUTH", "SECRET_CURSOR", "SECRET_ZEN", "SECRET_NVIDIA",
+                                                          "SECRET_GITHUB")]
           if os.environ.get("LANE_WORKER") == "codex":
               # The Codex sign-in is a file on the runner, not a secret: scan for its tokens the same way, both as
               # they were before Codex ran and as they are now, after any refresh during the run.
@@ -428,7 +531,8 @@ jobs:
               if value:
                   forms.update({value, value[::-1], base64.b64encode(value.encode()).decode().rstrip("=")})
                   forms.update(value[i:i + 16] for i in range(0, max(len(value) - 15, 1), 4))
-          SHAPED = re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|crsr_[0-9a-f]{20,}")
+          SHAPED = re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|crsr_[0-9a-f]{20,}"
+                              r"|nvapi-[A-Za-z0-9_-]{20,}|oc_sk[A-Za-z0-9_-]{20,}")
           def history():
               # Every commit the bundle publishes, not only the net diff: a token added then removed still counts.
               return git("log", "-p", "-m", "--text", "--no-textconv", "--no-ext-diff", "--format=%H%n%B",
@@ -436,7 +540,7 @@ jobs:
           def live(text):
               return any(len(f) >= 16 and f in text for f in forms)
           # A piece of a real repository secret means the run leaked a live credential: withhold the whole result.
-          if live("\n".join([title, body, summary, history()])):
+          if live("\n".join([title, body, summary, limit_text, history()])):
               sys.exit("Lane output contains a credential; result withheld")
           # Text merely shaped like a token (usually a fake test fixture) costs only the lines that carry it.
           removed = {}
@@ -450,6 +554,7 @@ jobs:
               return "".join(kept)
           written = body  # As the run wrote it: a line the guard removes may be the one naming a tested commit.
           title, body, summary = strip(title, "PR title"), strip(body, "PR body"), strip(summary, "run summary")
+          limit_text = strip(limit_text, "limit message")
           if head != base and SHAPED.search(history()):
               commits = git("rev-list", "--reverse", "--topo-order", base + ".." + head).split()
               # The run's own commits are the first-parent chain from its head. Anything else in the range, such as
@@ -543,7 +648,7 @@ jobs:
                       " token-shaped string; build fake tokens at runtime.\n")
               note = note if not SHAPED.search(note) else "\n\nCredential guard removed lines shaped like a token.\n"
               body = body[:60000 - len(note)] + note  # The notice always survives the body cap.
-          if SHAPED.search("\n".join([title, body, summary, history()])) or live(history()):
+          if SHAPED.search("\n".join([title, body, summary, limit_text, history()])) or live(history()):
               sys.exit("Lane output contains a credential; result withheld")
           if head != base:
               git("bundle", "create", str(pack / "lane.bundle"), "refs/heads/lane", "^" + base)
@@ -551,7 +656,8 @@ jobs:
               "agent_id": os.environ["LANE_AGENT"], "run_id": os.environ["LANE_RUN"], "task": os.environ["LANE_TASK"],
               "branch": os.environ["LANE_BRANCH"], "base": base, "head": head, "pr_title": title, "pr_body": body,
               "claude_outcome": os.environ["CLAUDE_OUTCOME"], "uncommitted": uncommitted,
-              "summary": summary, "credential_lines_removed": counts}))
+              "summary": summary, "credential_lines_removed": counts,
+              "limit": {"text": limit_text, "retry_after": retry_after} if limit_text else None}))
           PY
       - name: Retain lane result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -5270,3 +5270,387 @@ class LanePackageScanTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+ZEN_MODELS = ["gemini-4-hydrogen", "deepseek-v4.1-flash-free"]
+NVIDIA_MODELS = ["moonshotai/kimi-k3.1-pro", "z-ai/glm-5.3-flash", "nvidia/nemotron-3-ultra-550b-a55b"]
+ROLLOVER = ["cursor-tag", "cursor", "zen", "nvidia", "claude"]
+
+
+class LimitResetTests(unittest.TestCase):
+    CLOCK = dt.datetime(2026, 12, 19, 3, 0, tzinfo=dt.timezone.utc)
+
+    def reset(self, text, retry_after=None):
+        return build_controller.limit_reset(text, retry_after, self.CLOCK)
+
+    def test_reset_times_workers_give_are_read(self):
+        hour = dt.timedelta(hours=1)
+        self.assertEqual(self.reset("Claude AI usage limit reached|1797652800"), self.CLOCK + hour)
+        self.assertEqual(self.reset("You've hit your usage limit. Try again in 2 days 3 hours."),
+                         self.CLOCK + dt.timedelta(days=2, hours=3))
+        self.assertEqual(self.reset("Provider request failed with HTTP 429. Retry-After: 3600"), self.CLOCK + hour)
+        self.assertEqual(self.reset("Your limit resets at 2026-12-19T09:00:00Z"), self.CLOCK + 6 * hour)
+        self.assertEqual(self.reset("Too many requests", retry_after=120), self.CLOCK + dt.timedelta(minutes=2))
+
+    def test_no_time_a_past_time_or_a_far_time_gives_none(self):
+        self.assertIsNone(self.reset("Usage limit reached. Upgrade your plan."))
+        self.assertIsNone(self.reset("limit resets at 2026-12-01T00:00:00Z"))
+        self.assertIsNone(self.reset("limit resets at 2027-06-01T00:00:00Z"))
+
+    def test_limit_text_needs_the_workers_own_words(self):
+        for text in ("You've hit your usage limit", "Provider request failed with HTTP 429: Too Many Requests",
+                     "Rate limit exceeded", "Resource has been exhausted (e.g. check quota).", "Out of credits"):
+            self.assertTrue(build_controller.LIMIT_TEXT.search(text), text)
+        for text in ("Tests failed: 429 passed, 2 failed", "Implemented the login form", "Done."):
+            self.assertFalse(build_controller.LIMIT_TEXT.search(text), text)
+
+
+class RolloverLaneTests(unittest.TestCase):
+    setUp = LaneBackendTests.setUp
+    git = LaneBackendTests.git
+    launch = LaneBackendTests.launch
+    lane_commit = LaneBackendTests.lane_commit
+    finish = LaneBackendTests.finish
+    dispatched_inputs = LaneBackendTests.dispatched_inputs
+
+    def lanes(self, **backend):
+        backend.setdefault("worker", "cursor")
+        backend.setdefault("model", "auto")
+        backend.setdefault("shares", {"cursor": 1})
+        backend.setdefault("models", {"zen": ZEN_MODELS, "nvidia": NVIDIA_MODELS})
+        backend.setdefault("rollover", ["cursor", "zen", "nvidia", "claude"])
+        self.remote = FakeLaneRemote(self.state, self.control, self.bare, **backend)
+        return self.remote
+
+    def test_opencode_workers_need_an_ordered_model_list(self):
+        for models in ({}, {"zen": []}, {"zen": ["ok", "ok"]}, {"zen": ["bad model"]}, {"zen": ["m"] * 9}):
+            with self.subTest(models=models), self.assertRaises(ValueError):
+                self.lanes(models=models, rollover=["cursor", "zen"])
+        with self.assertRaises(ValueError):
+            self.lanes(rollover=["cursor", "gemini"])  # Not a lane worker.
+        with self.assertRaises(ValueError):
+            self.lanes(rollover=["cursor", "zen", "zen"])
+        # A worker in neither the shares nor the rollover needs no models.
+        self.assertEqual(self.lanes(models=None, rollover=[]).models, {})
+
+    def test_opencode_lane_sends_its_models_in_order(self):
+        self.lanes(worker="nvidia", shares={"nvidia": 1}, rollover=[])
+        self.launch()
+        agent = self.remote.load()[LANE_AGENT]
+        self.assertEqual((agent["worker"], agent["model"]), ("nvidia", ",".join(NVIDIA_MODELS)))
+        inputs = self.dispatched_inputs()[0]
+        self.assertEqual((inputs["worker"], inputs["model"]), ("nvidia", ",".join(NVIDIA_MODELS)))
+        self.assertTrue(re.fullmatch(build_controller.LANE_MODELS_PATTERN, inputs["model"]))
+
+    def test_limited_worker_takes_no_new_lane_and_the_rollover_covers_for_it(self):
+        remote = self.lanes(shares={"cursor": 3, "claude": 1})
+        remote.mark_limited("cursor", "usage limit reached")
+        self.assertEqual(remote.pick({}), "claude")
+        remote.mark_limited("claude", "usage limit reached")
+        self.assertEqual(remote.pick({}), "zen")  # Every shared worker is limited: the first free in the rollover.
+        remote.mark_limited("zen", "HTTP 429")
+        remote.mark_limited("nvidia", "HTTP 429")
+        with self.assertRaises(build_controller.WorkersLimited) as limited:
+            remote.pick({})
+        self.assertTrue(limited.exception.until)
+        with self.assertRaises(build_controller.WorkersLimited):
+            self.launch()
+        self.assertEqual(self.remote.load(), {})  # Nothing was recorded or sent.
+        self.assertEqual(self.dispatched_inputs(), [])
+
+    def test_limit_without_a_reset_time_is_tried_again_after_the_plan_interval(self):
+        remote = self.lanes(limit_retry=dt.timedelta(minutes=30))
+        before = dt.datetime.now(dt.timezone.utc)
+        record = remote.mark_limited("cursor", "usage limit reached")
+        until = parse = build_controller.parse_time(record["until"])
+        self.assertFalse(record["reset_given"])
+        self.assertTrue(before + dt.timedelta(minutes=29) < until < before + dt.timedelta(minutes=31))
+        given = remote.mark_limited("cursor", "usage limit reached. Retry-After: 7200")
+        self.assertTrue(given["reset_given"])
+        self.assertTrue(remote.limited("cursor"))
+        self.assertFalse(remote.limited("cursor", clock=parse + dt.timedelta(hours=3)))
+
+    def test_lane_that_hits_its_limit_moves_to_the_next_worker_with_its_branch_and_work(self):
+        self.lanes()
+        run = self.launch()["run"]["id"]
+        head, bundle = self.lane_commit(self.base, "part of one")
+        self.finish(run, self.base, head, bundle, conclusion="failure",
+                    limit={"text": "You've hit your usage limit. Try again in 3 hours.", "retry_after": None})
+        snapshot = self.remote.agent(self.record)
+        self.assertEqual(snapshot["status"], "ERROR")
+        self.assertEqual((snapshot["limit"]["worker"], snapshot["limit"]["reset_given"]), ("cursor", True))
+        self.assertTrue(self.remote.limited("cursor"))
+        branch = self.remote.load()[LANE_AGENT]["branch"]
+        self.assertEqual(self.git(self.bare, "rev-parse", branch), head)  # The partial work is kept.
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        agent = self.remote.load()[LANE_AGENT]
+        self.assertEqual((agent["worker"], agent["model"], agent["branch"]), ("zen", ",".join(ZEN_MODELS), branch))
+        self.assertEqual([(r["from"], r["to"]) for r in agent["rollovers"]], [("cursor", "zen")])
+        inputs = self.dispatched_inputs()[-1]
+        self.assertEqual((inputs["worker"], inputs["model"], inputs["base"]), ("zen", ",".join(ZEN_MODELS), head))
+        self.assertEqual(agent["runs"][-1]["worker"], "zen")
+        # Observed again, the limited run does not mark the worker a second time.
+        limits = (self.state / "worker-limits.json").read_text()
+        self.remote.run(self.record, run)
+        self.assertEqual((self.state / "worker-limits.json").read_text(), limits)
+
+    def test_a_limited_next_worker_is_skipped_and_the_order_wraps_past_the_end(self):
+        remote = self.lanes()
+        remote.mark_limited("zen", "HTTP 429")
+        self.assertEqual(remote.next_worker("cursor"), "nvidia")
+        self.assertEqual(remote.next_worker("claude"), "cursor")  # Wraps; tag lanes are never a target.
+        remote.mark_limited("nvidia", "HTTP 429")
+        remote.mark_limited("claude", "usage limit")
+        self.assertIsNone(remote.next_worker("cursor"))
+
+    def test_failure_that_is_not_a_limit_moves_nothing(self):
+        self.lanes()
+        run = self.launch()["run"]["id"]
+        self.finish(run, self.base, self.base, None, conclusion="failure",
+                    limit={"text": "Tests failed in internal/one", "retry_after": None})
+        snapshot = self.remote.agent(self.record)
+        self.assertNotIn("limit", snapshot)
+        self.assertFalse((self.state / "worker-limits.json").exists())
+        self.remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        self.assertEqual(self.dispatched_inputs()[-1]["worker"], "cursor")
+
+    def test_worker_status_shows_every_worker_and_its_limit(self):
+        remote = self.lanes(shares={"cursor": 1, "claude": 1})
+        remote.mark_limited("cursor", "usage limit reached. Retry-After: 3600")
+        status = remote.worker_status()
+        self.assertEqual(list(status), ["cursor", "claude", "zen", "nvidia"])
+        self.assertFalse(status["cursor"]["available"])
+        self.assertTrue(status["cursor"]["reset_given"])
+        self.assertEqual((status["zen"]["share"], status["zen"]["rollover_position"]), (0, 2))
+        self.assertEqual(status["nvidia"]["model"], ",".join(NVIDIA_MODELS))
+        self.assertTrue(status["claude"]["available"])
+
+    def test_plan_settings_select_rollover_models_and_retry(self):
+        select = build_controller.select_remote
+        plan = {"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 3, "claude": 1},
+                "worker_rollover": ROLLOVER, "cursor_model": "auto", "zen_models": ZEN_MODELS,
+                "nvidia_models": NVIDIA_MODELS, "worker_limit_retry_minutes": 45}
+        remote = select(plan, self.state)
+        self.assertEqual((remote.rollover, remote.models["zen"], remote.limit_retry),
+                         (ROLLOVER, ZEN_MODELS, dt.timedelta(minutes=45)))
+        for bad in ({"worker_limit_retry_minutes": 0}, {"worker_limit_retry_minutes": "60"}, {"nvidia_models": []},
+                    {"worker_backend": "cursor-cloud", "worker_shares": None}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                select(dict(plan, **bad), self.state)
+
+    def test_workers_flag_prints_status_without_a_tick(self):
+        plan = Path(self.temp.name) / "plan.json"
+        plan.write_text(json.dumps({"worker_backend": "cursor-tag", "worker_shares": {"cursor-tag": 1},
+                                    "worker_rollover": ["cursor-tag", "nvidia"], "nvidia_models": NVIDIA_MODELS}))
+        script = Path(__file__).resolve().with_name("build_controller.py")
+        result = subprocess.run([sys.executable, "-I", str(script), "--plan", str(plan), "--state", str(self.state),
+                                 "--workers"], capture_output=True, text=True, env=dict(os.environ, TOGAVSU_ALERT_EMAIL=""))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(json.loads(result.stdout)), ["cursor-tag", "nvidia"])
+        self.assertFalse((self.state / "controller.json").exists())
+
+
+class RolloverTagLaneTests(unittest.TestCase):
+    setUp = TagLaneTests.setUp
+    launch = TagLaneTests.launch
+
+    def tag_lanes(self):
+        self.remote = FakeTagRemote(self.state, shares={"cursor-tag": 1}, rollover=ROLLOVER, model="auto",
+                                    models={"zen": ZEN_MODELS, "nvidia": NVIDIA_MODELS})
+        self.remote.dispatched = []
+        real = self.remote.gh
+
+        def gh(path, method="GET", payload=None, binary=False):
+            if path.endswith("/dispatches"):
+                self.remote.calls.append((method, path, payload))
+                self.remote.dispatched.append(payload["inputs"])
+                return {}
+            return real(path, method, payload, binary)
+        self.remote.gh = gh
+        return self.remote
+
+    def test_cursor_limit_reply_deletes_the_tag_and_the_lane_moves_to_the_github_lane(self):
+        remote = self.tag_lanes()
+        self.launch()
+        tag = remote.comments[0]["id"]
+        remote.bot("You've hit your usage limit for Background Agents. Your limit resets in 4 hours.")
+        snapshot = remote.agent(self.record)
+        self.assertEqual((snapshot["status"], snapshot["limit"]["worker"]), ("ERROR", "cursor-tag"))
+        self.assertTrue(snapshot["limit"]["reset_given"])
+        self.assertNotIn(tag, [c["id"] for c in remote.comments])  # A late start after the reset can't happen.
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertEqual(run["refused"]["reason"], "Cursor answered with its usage limit")
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        agent = remote.load()[LANE_AGENT]
+        self.assertEqual((agent["worker"], agent["branch"]), ("cursor", "cursor/togavsu-one-12345678"))
+        self.assertEqual((remote.dispatched[-1]["worker"], remote.dispatched[-1]["branch"]),
+                         ("cursor", "cursor/togavsu-one-12345678"))
+        self.assertEqual(len(remote.pulls), 1)  # Same pull request.
+
+    def test_ordinary_cursor_reply_is_not_a_limit(self):
+        remote = self.tag_lanes()
+        self.launch()
+        remote.bot("Please link your Cursor account to GitHub to use background agents.")
+        snapshot = remote.agent(self.record)
+        self.assertNotIn("limit", snapshot)
+        self.assertFalse(remote.limited("cursor-tag"))
+
+
+class RolloverControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.remote = FakeRemote()
+        self.mailer = FakeMailer()
+        self.plan = {"tasks": [SPEC], "max_repairs": 1, "max_implementation_agents": 4, "alert_email": "lead@example.com"}
+        self.controller = Controller(self.remote, self.plan, self.temp.name, mailer=self.mailer)
+        self.controller.occupied = 0
+        self.record = {"agent_id": "bc-one", "expected_branch": "cursor/one", "submitted": True, "pr": 7,
+                       "repair_count": 0, "repair_problems": {}}
+        self.controller.tasks["one"] = self.record
+
+    def limited_snapshot(self, run="run-old"):
+        return {"status": "ERROR", "run_id": run, "git": {"branches": []},
+                "limit": {"worker": "cursor-tag", "until": "2026-12-19T07:00:00+00:00", "reset_given": True,
+                          "detail": "You've hit your usage limit"}}
+
+    def test_limit_rolls_over_without_spending_the_repair_budget_and_emails_once(self):
+        self.record["repair_problems"] = {problem_fingerprints("interrupted")[0]: {
+            "fingerprint": problem_fingerprints("interrupted")[0], "attempts": 1}}
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        posts = [c for c in self.remote.calls if c[0] == "POST" and c[1].endswith("/runs")]
+        self.assertEqual(len(posts), 1)
+        self.assertIn("reached its usage limit", posts[0][2]["prompt"]["text"])
+        self.assertEqual((self.record.get("repair_count"), self.record.get("correction_volume", 0)), (0, 0))
+        self.assertNotIn(problem_fingerprints("interrupted")[0], self.record["repair_problems"])
+        self.assertNotIn("stalled", self.record)
+        comments = [c for c in self.remote.calls if c[:2] == ("POST", "issues/7/comments")]
+        self.assertEqual(len(comments), 1)
+        self.assertIn("Cursor (GitHub app) reached its usage limit", comments[0][2]["body"])
+        self.assertIn("at its reset time", comments[0][2]["body"])
+        self.controller.send_rollover_notices()
+        self.controller.send_rollover_notices()
+        self.assertEqual(len(self.mailer.sent), 1)
+        to, subject, body = self.mailer.sent[0]
+        self.assertEqual(to, "lead@example.com")
+        self.assertIn("hit its usage limit", subject)
+        self.assertIn("https://github.com/CharitonMedia/togavsu/pull/7", body)
+
+    def test_failed_rollover_email_is_retried_later(self):
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        self.mailer.fail = True
+        self.controller.send_rollover_notices()
+        self.assertIn("rollover_mail_failure", self.controller.state)
+        self.mailer.fail = False
+        self.controller.state["rollover_mail_failure"]["time"] = "2026-01-01T00:00:00+00:00"
+        self.controller.send_rollover_notices()
+        self.assertEqual(len(self.mailer.sent), 1)
+
+    def test_every_worker_limited_waits_without_a_halt_or_a_held_intent(self):
+
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00")
+        self.remote.cursor = limited
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        self.assertIn("Every build worker is at its usage limit", self.record["waiting"])
+        self.assertNotIn("intent", self.record)
+        self.assertNotIn("halted", self.record)
+        self.assertEqual(self.controller.occupied, 0)
+        notices = self.controller.state["rollover_notices"]
+        self.assertEqual((len(notices), notices[0]["to"]), (1, None))
+        self.controller.send_rollover_notices()
+        self.assertIn("waiting for the next free worker", self.mailer.sent[0][2])
+
+    def test_finished_run_with_a_limit_note_is_not_rolled_over(self):
+        snapshot = self.limited_snapshot()
+        snapshot["status"] = "FINISHED"
+        with patch.object(self.controller, "roll_over") as roll:
+            try:
+                self.controller.process(SPEC, self.record, snapshot, BASE)
+            except Exception:
+                pass
+        roll.assert_not_called()
+
+
+class RolloverWorkflowTests(unittest.TestCase):
+    """The lane workflow's dispatch check and result step for OpenCode workers and usage limits."""
+
+    def text(self):
+        return (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
+
+    def validate(self, worker, model, branch="claude/togavsu-one-12345678"):
+        text = self.text()
+        step = text[text.index("- name: Validate dispatch"):]
+        body = step[step.index("<<'PY'\n") + len("<<'PY'\n"):]
+        script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
+        env = dict(os.environ, LANE_AGENT=LANE_AGENT, LANE_RUN="run-12345678-1234-4234-8234-123456789abc",
+                   LANE_TASK="one", LANE_BRANCH=branch, LANE_BASE="a" * 40, LANE_WORKER=worker, LANE_MODEL=model,
+                   GITHUB_ACTOR="pattalkslaw-del")
+        return subprocess.run([sys.executable, "-I", "-c", script], env=env, capture_output=True, text=True).returncode
+
+    def test_dispatch_check_takes_model_lists_only_for_opencode_workers(self):
+        self.assertEqual(self.validate("nvidia", ",".join(NVIDIA_MODELS)), 0)
+        self.assertEqual(self.validate("zen", ",".join(ZEN_MODELS)), 0)
+        self.assertEqual(self.validate("cursor", "auto", branch="cursor/togavsu-one-12345678"), 0)
+        self.assertNotEqual(self.validate("cursor", "auto,gpt-5"), 0)
+        self.assertNotEqual(self.validate("nvidia", "a,b;rm -rf /"), 0)
+        self.assertNotEqual(self.validate("nvidia", ",".join(["m"] * 9)), 0)
+        self.assertNotEqual(self.validate("gemini", "x"), 0)
+        self.assertNotEqual(self.validate("zen", "x", branch="other/togavsu-one"), 0)
+        # The controller's patterns mirror the workflow's.
+        self.assertTrue(re.fullmatch(build_controller.LANE_MODELS_PATTERN, ",".join(NVIDIA_MODELS)))
+
+    def test_each_opencode_worker_gets_only_its_own_key_and_a_pinned_cli(self):
+        text = self.text()
+        run = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        self.assertIn("OPENCODE_API_KEY: ${{ inputs.worker == 'zen' && secrets.OPENCODE_API_KEY || '' }}", run)
+        self.assertIn("NVIDIA_API_KEY: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}", run)
+        install = text[text.index("- name: Install OpenCode CLI"):text.index("- name: Check Codex sign-in")]
+        self.assertIn("sha256sum --check --strict", install)
+        self.assertIn("OPENCODE_SHA256:", install)
+        self.assertIn('"mcp": {}', install)
+        self.assertIn('"share": "disabled"', install)
+        self.assertIn("SECRET_ZEN: ${{ inputs.worker == 'zen' && secrets.OPENCODE_API_KEY || '' }}", text)
+        self.assertIn("SECRET_NVIDIA: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}", text)
+
+
+class RolloverPackageTests(unittest.TestCase):
+    TOKEN, CURSOR = LanePackageScanTests.TOKEN, LanePackageScanTests.CURSOR
+    setUp = LanePackageScanTests.setUp
+    git = LanePackageScanTests.git
+    commit = LanePackageScanTests.commit
+    package = LanePackageScanTests.package
+
+    def result(self):
+        return json.loads((self.runner / "lane-pack" / "lane-result.json").read_text())
+
+    def test_failed_worker_with_a_limit_message_reports_it(self):
+        (self.runner / "lane-errors.txt").write_text("starting\nError: Provider request failed with HTTP 429: Too Many "
+                                                      "Requests\nRetry-After: 3959\nother noise\n")
+        result = self.package(CLAUDE_OUTCOME="failure")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        limit = self.result()["limit"]
+        self.assertIn("HTTP 429", limit["text"])
+        self.assertNotIn("other noise", limit["text"])
+        self.assertEqual(limit["retry_after"], 3959)
+
+    def test_success_or_another_failure_reports_no_limit(self):
+        (self.runner / "lane-errors.txt").write_text("usage limit reached\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="success").returncode, 0)
+        self.assertIsNone(self.result()["limit"])
+        shutil.rmtree(self.runner / "lane-pack")
+        (self.runner / "lane-errors.txt").write_text("panic: nil pointer\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])
+
+    def test_key_in_a_limit_message_withholds_the_result(self):
+        key = "nvapi-" + "Kq7" * 20
+        (self.runner / "lane-errors.txt").write_text("HTTP 429 for key " + key + "\n")
+        result = self.package(CLAUDE_OUTCOME="failure", SECRET_NVIDIA=key, LANE_WORKER="nvidia")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("credential", result.stderr)
+        shutil.rmtree(self.runner / "lane-pack")
+        # A key-shaped string that is not this run's key loses its line instead.
+        (self.runner / "lane-errors.txt").write_text("HTTP 429 for key nvapi-" + "Zz9" * 20 + "\nRate limit exceeded\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertEqual(self.result()["limit"]["text"], "Rate limit exceeded")
