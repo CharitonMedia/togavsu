@@ -394,6 +394,9 @@ td.nowrap{white-space:nowrap}
 .area-billing .card form h3{width:100%;margin:.2rem 0;font-size:1rem}
 /* Billing screens on the page layout (billing/partials.html): panels fill their column, and Customize buttons, inline row forms and the generate form keep their own flow inside a panel. */
 .area-billing .billing-grid .card{max-width:none}
+/* The time page's panels (time-grid) keep the entries table's phone layout below; the Timers and Log time pages stay narrow in one column, as they were. */
+.area-billing .time-grid .card{max-width:none}
+.area-billing .popout-grid.one{max-width:40rem}
 .area-billing .card form.inline,.area-billing .panel-head form,.area-billing .saved-layouts form{display:inline-flex;margin:0}
 .area-billing .card form.block{display:block}
 .area-billing .panel.fold>summary{cursor:pointer;font-weight:600}

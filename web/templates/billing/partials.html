@@ -19,7 +19,7 @@ panel's buttons and the hidden panels. A screen's panel bodies are its bp-* temp
 {{$l.Tools}}
 {{if $l.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
 {{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
-<div class="matter-grid billing-grid{{if not $side}} one{{end}}">
+<div class="matter-grid {{$.GridClass}}{{if not $side}} one{{end}}">
   <div class="matter-main">
     {{range $i, $p := $main}}{{template "billing-panel" ($.Cell $p $i $main)}}{{else}}{{if $l.Panels}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
   </div>
@@ -46,6 +46,26 @@ panel's buttons and the hidden panels. A screen's panel bodies are its bp-* temp
 {{end}}
 {{if eq $k "billing-generate/flat-fees"}}{{template "bp-flat-fees" .Pg}}
 {{else if eq $k "billing-generate/hourly"}}{{template "bp-hourly" .Pg}}
+{{else if eq $k "billing-time/summary"}}{{template "time_summary" .Pg}}
+{{else if eq $k "billing-time/filters"}}{{template "time_filters" .Pg}}
+{{else if eq $k "billing-time/log"}}{{template "time_log" .Pg}}
+{{else if eq $k "billing-time/review"}}{{template "time_review" .Pg}}
+{{else if eq $k "billing-time/entries"}}{{template "time_entries" .Pg}}
+{{else if eq $k "billing-time/bulk"}}{{template "time_bulk" .Pg}}
+{{else if eq $k "billing-time-log/log"}}{{template "log_panel" .Pg}}
+{{else if eq $k "billing-timers/timers"}}{{template "bp-timers" .Pg}}
+{{else if eq $k "billing-timers/add"}}{{template "timer_add" .Pg}}
+{{else if eq $k "billing-time-entry/summary"}}{{template "bp-entry-summary" .Pg}}
+{{else if eq $k "billing-time-entry/edit"}}{{template "bp-entry-edit" .Pg}}
+{{else if eq $k "billing-time-entry/delete"}}{{template "bp-entry-delete" .Pg}}
+{{else if eq $k "billing-time-entry/history"}}{{template "bp-history" .Pg.History}}
+{{else if eq $k "billing-expense/summary"}}{{template "bp-expense-summary" .Pg}}
+{{else if eq $k "billing-expense/edit"}}{{template "bp-expense-edit" .Pg}}
+{{else if eq $k "billing-expense/receipt"}}{{template "bp-expense-receipt" .Pg}}
+{{else if eq $k "billing-expense/history"}}{{template "bp-history" .Pg.History}}
+{{else if eq $k "billing-types/about"}}{{template "bp-types-about" .Pg}}
+{{else if eq $k "billing-types/activity"}}{{template "bp-type-list" (.Pg.TypeList "activity")}}
+{{else if eq $k "billing-types/expense"}}{{template "bp-type-list" (.Pg.TypeList "expense")}}
 {{else if eq $k "billing-invoices/overdue"}}{{template "bp-overdue" .Pg}}
 {{else if eq $k "billing-invoices/invoices"}}{{template "bp-invoices" .Pg}}
 {{else if eq $k "billing-invoice/summary"}}{{template "bp-invoice-summary" .Pg}}
@@ -135,7 +155,13 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
 {{else}}<p class="muted">Up to {{$t.Max}} timers at once, running or paused.</p>{{end}}
 {{if $t.Notice}}<p class="notice" role="status">{{$t.Notice}}</p>{{end}}
 {{if $t.Error}}<p class="error" role="alert">{{$t.Error}}</p>{{end}}
-{{with $t.Review}}
+{{if $t.Review}}{{template "timer_review" .}}{{else}}{{template "timer_cards" .}}{{if $t.CanWrite}}{{template "timer_add" .}}{{end}}{{end}}
+<p class="muted popout-note">A timer becomes a time entry only when you save it.</p>
+</div>
+{{end}}
+
+{{/* The Timers popout's parts, which the Timers page also draws as its panels. */}}
+{{define "timer_review"}}{{$pop := ne .Path "/billing/timers"}}{{$csrf := .CSRF}}{{$t := .TimerPanel}}{{with $t.Review}}
 <form class="timer-review popout-form" method="post" action="/billing/timers/{{.ID}}/save" aria-label="Save time entry"{{if $pop}} hx-post="/billing/timers/{{.ID}}/save"{{end}}>
   {{template "csrf" $csrf}}
   <h3>Save time entry</h3>
@@ -150,7 +176,9 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
   <label class="check"><input type="checkbox" name="billable" value="1"{{if .Billable}} checked{{end}}> Billable{{if .Flat}}<span class="field-hint">Flat-fee matters start as non-billable.</span>{{end}}</label>
   <p class="popout-foot"><a class="button" href="/billing/timers"{{if $pop}} hx-get="/billing/ui/timers"{{end}}>Back to timer</a> <button type="submit" class="primary">Save time entry</button></p>
 </form>
-{{else}}
+{{end}}{{end}}
+
+{{define "timer_cards"}}{{$pop := ne .Path "/billing/timers"}}{{$csrf := .CSRF}}{{$t := .TimerPanel}}
 {{range $t.Cards}}
 <article class="timer-card{{if .Running}} running{{end}}" aria-label="Timer on {{.Matter}}">
 <form method="post" action="/billing/timers/{{.ID}}/update" hx-post="/billing/timers/{{.ID}}/update" hx-trigger="change"{{if not $pop}} hx-swap="none"{{end}}>
@@ -171,7 +199,9 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
 </form>
 </article>
 {{else}}<p class="muted">No timers running.</p>{{end}}
-{{if $t.CanWrite}}
+{{end}}
+
+{{define "timer_add"}}{{$pop := ne .Path "/billing/timers"}}{{$csrf := .CSRF}}{{$t := .TimerPanel}}
 <form class="timer-add popout-form" method="post" action="/billing/timers"{{if $pop}} hx-post="/billing/timers"{{end}}>
   {{template "csrf" $csrf}}
   {{if $t.Full}}<p class="muted">You have {{$t.Max}} timers. Save or discard one to add another.</p>
@@ -179,8 +209,4 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
   <label>Description <input name="description" placeholder="What are you working on?"></label>{{end}}
   <p><button type="submit"{{if $t.Full}} disabled{{end}}>Add timer ({{$t.Used}} of {{$t.Max}} used)</button></p>
 </form>
-{{end}}
-{{end}}
-<p class="muted popout-note">A timer becomes a time entry only when you save it.</p>
-</div>
 {{end}}
