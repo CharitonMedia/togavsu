@@ -1175,7 +1175,9 @@ func decodeFile(line []byte) (*decoded, error) {
 	if err != nil {
 		return heldDocumentDecode("files", fields, field)
 	}
-	canonical := hasDocumentField(fields, "current_version", "arrived_name", "folder")
+	_, matterWithheld := documentWithholding(row.Matter)
+	_, contactWithheld := documentWithholding(row.Contact)
+	canonical := hasDocumentField(fields, "current_version", "arrived_name", "folder") || matterWithheld || contactWithheld
 	if !validID(row.ID) || ((!canonical || row.Name != "") && !validFileName(row.Name)) {
 		return heldRow("files", row.ID, "malformed_record", "file fields are invalid"), nil
 	}
@@ -1349,12 +1351,29 @@ func presentDocumentRef(raw json.RawMessage) bool {
 	return len(raw) != 0 && string(raw) != "null"
 }
 
-func documentRef(raw json.RawMessage, expected string) (refProjection, []depRef, string, string, bool) {
-	var withheld struct {
-		Reason string `json:"withheld"`
+func documentWithholding(raw json.RawMessage) (string, bool) {
+	if !presentDocumentRef(raw) {
+		return "", false
 	}
-	if _, _, err := decodeDocumentRecord(raw, &withheld, "withheld"); err == nil && withheld.Reason != "" {
-		return requiredRef(ref{Entity: expected, Withheld: true, Reason: withheld.Reason}, expected)
+	var withheld struct {
+		Reason *string `json:"withheld"`
+	}
+	if _, _, err := decodeDocumentRecord(raw, &withheld, "withheld"); err != nil || withheld.Reason == nil {
+		return "", false
+	}
+	return *withheld.Reason, true
+}
+
+func documentReasonToken(value string) bool {
+	return pathSegment(value) && !strings.Contains(value, ".")
+}
+
+func documentRef(raw json.RawMessage, expected string) (refProjection, []depRef, string, string, bool) {
+	if reason, withheld := documentWithholding(raw); withheld {
+		if !documentReasonToken(reason) {
+			return refProjection{}, nil, "malformed_record", "withheld reference is invalid", false
+		}
+		return refProjection{Entity: expected, Withheld: true, Reason: reason}, nil, "withheld_required_reference", "required reference is withheld", false
 	}
 	var value ref
 	if _, _, err := decodeDocumentRecord(raw, &value, "entity", "id", "withheld", "reason"); err != nil {

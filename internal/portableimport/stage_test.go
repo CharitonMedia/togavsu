@@ -288,6 +288,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		{"omitted current version", `,"current_version":{"entity":"file_versions","id":"ver-1"}`, ``, "malformed_record"},
 		{"duplicate reference key", `"id":"ver-1"`, `"id":"ver-missing","id":"ver-1"`, "malformed_record"},
 		{"missing folder target", `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, "missing_dependency"},
+		{"invalid withheld reason", `"withheld":"outside_scope"`, `"withheld":"outside scope"`, "malformed_record"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			badStreams := mapsClone(streams)
@@ -298,6 +299,26 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			}
 		})
 	}
+	t.Run("canonical withholding without a current version", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["files"] = jsonl(`{"id":"file-1","name":"retainer.pdf","matter":{"entity":"matters","id":"matter-1"},"contact":{"withheld":"outside_scope"}}`)
+		delete(badStreams, "file_versions")
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams}))
+		if !hasFinding(preview, "malformed_record", "files", "file-1") {
+			t.Fatalf("canonical file without a current version was accepted: %+v", preview.Findings)
+		}
+	})
+	t.Run("resolved folder and inferred member", func(t *testing.T) {
+		withFolder := mapsClone(streams)
+		withFolder["files"] = strings.Replace(files, `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, 1)
+		withFolder["folders"] = jsonl(`{"id":"folder-1"}`)
+		withFolder["file_versions"] = strings.Replace(version, fmt.Sprintf(`,"member":%q`, path), "", 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: withFolder, extra: map[string]string{path: documentBody}}))
+		if findRecord(t, preview, "files", "file-1").Disposition != "inserted" ||
+			findRecord(t, preview, "file_versions", "ver-1").Disposition != "inserted" {
+			t.Fatalf("canonical file with existing folder and inferred member was held: %+v", preview.Findings)
+		}
+	})
 	for _, tc := range []struct{ name, from, to, code string }{
 		{"quarantine key casing", `"quarantined":false`, `"quarantined":true,"Quarantined":false`, "unsupported_field"},
 		{"null member", fmt.Sprintf(`"member":%q`, path), `"member":null`, "malformed_record"},
