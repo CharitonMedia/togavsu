@@ -347,6 +347,7 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 		if err := c.RequireScopes(scopes...); err != nil {
 			return domain.Principal{}, shared(err)
 		}
+		c.Principal.Scopes = append([]string(nil), c.Scopes...)
 	}
 	return u.App.delegate(r, c.Principal)
 }

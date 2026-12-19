@@ -507,6 +507,30 @@ func (h *Handler) finishJSON(w http.ResponseWriter, r *http.Request, p domain.Pr
 		help.WriteErr(w, err)
 		return
 	}
+	h.writeLayoutResult(w, p, status, out)
+}
+
+// moduleReadsLayout reports whether a delegated module may see an arrangement.
+// Staff and other tokens are unchanged. A module needs layouts:read.
+func moduleReadsLayout(p domain.Principal) bool {
+	if p.Source != domain.SourceModule {
+		return true
+	}
+	for _, scope := range p.Scopes {
+		if scope == "layouts:read" {
+			return true
+		}
+	}
+	return false
+}
+
+// writeLayoutResult answers a layout write. A write-only module gets an
+// acknowledgement, including when a stored replay still holds the arrangement.
+func (h *Handler) writeLayoutResult(w http.ResponseWriter, p domain.Principal, status int, out any) {
+	if !moduleReadsLayout(p) {
+		help.WriteJSON(w, http.StatusOK, map[string]bool{"acknowledged": true})
+		return
+	}
 	if status == http.StatusNoContent {
 		w.WriteHeader(status)
 		return
@@ -580,7 +604,7 @@ func (h *Handler) movePanelJSON(w http.ResponseWriter, r *http.Request, p domain
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, status, out)
+	h.writeLayoutResult(w, p, status, out)
 }
 
 func (h *Handler) roleLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

@@ -692,7 +692,19 @@ func cleanName(name string) (string, error) {
 }
 
 // LayoutLimit is the per-user cap on each page, home.max_saved_layouts (default 10).
+// Inside a transaction it reads on that connection, so a pool of one connection
+// can still save a layout.
 func (s *Service) LayoutLimit(ctx context.Context) int {
+	if s.d.Pool != nil {
+		var value string
+		err := audit.Conn(ctx, s.d.Pool).QueryRowContext(ctx, `SELECT value FROM settings WHERE key = $1`, "home.max_saved_layouts").Scan(&value)
+		if err == nil {
+			if n, conv := strconv.Atoi(value); conv == nil {
+				return n
+			}
+		}
+		return registryInt("home.max_saved_layouts")
+	}
 	return s.intSetting(ctx, "home.max_saved_layouts")
 }
 
@@ -899,6 +911,9 @@ func (s *Service) ApplyLayoutOn(ctx context.Context, p domain.Principal, page st
 			page = l.Page
 		}
 	}
+	// Drop widgets the catalog or the page no longer offers before validation, and
+	// keep the order and place of the ones that remain.
+	l.Widgets = s.visibleOn(p, page, l.Widgets)
 	if err := s.commitLayout(ctx, p, layoutChange(p, "layout", "apply", "", string(id), "layout.applied"), "layout.applied", "Opened a saved layout", func(ctx context.Context) error {
 		_, err := s.PutWorkingOn(ctx, p, page, l.Widgets)
 		return err

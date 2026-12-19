@@ -355,12 +355,16 @@ func (h *Handler) write(scope string, fn handlerFunc) http.HandlerFunc {
 			kept := h.idem[id] == prev
 			h.idemMu.Unlock()
 			if kept {
+				status, body := prev.status, prev.body
+				if strings.Contains(r.URL.Path, "/layout-pages/") && !hasScope(c.Scopes, "layouts:read") {
+					status, body = http.StatusOK, []byte("{\"acknowledged\":true}\n")
+				}
 				for k, v := range prev.header {
 					w.Header()[k] = v
 				}
 				w.Header().Set(IdempotentReplayHeader, "true")
-				w.WriteHeader(prev.status)
-				_, _ = w.Write(prev.body)
+				w.WriteHeader(status)
+				_, _ = w.Write(body)
 				return
 			}
 			// The first request failed with a server error and wasn't kept: try again.

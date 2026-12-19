@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/db"
@@ -279,6 +280,57 @@ func TestRoleLayoutRequiresWidgets(t *testing.T) {
 	cleared := e.admin.must(http.StatusOK, "PUT", path, map[string]any{"role": "staff", "page": "matter-files", "widgets": []any{}})
 	if widgets, _ := cleared.json["widgets"].([]any); len(widgets) != 0 {
 		t.Fatalf("empty widgets did not clear: %s", cleared.body)
+	}
+}
+
+// Saving a layout reads the cap on the transaction's own connection, and two
+// saves at once still stop at that cap.
+func TestSaveLayoutOnOneConnection(t *testing.T) {
+	e := newEnv(t)
+	e.matter("Estate of Limit", nil)
+	e.app.Pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { e.app.Pool.SetMaxOpenConns(0) })
+	body := map[string]any{"name": "Only one", "widgets": []map[string]any{{"widget_id": "files", "x": 0, "y": 0, "w": 8, "h": 1}}}
+	done := make(chan resp, 1)
+	go func() {
+		done <- e.staff.do("POST", "/api/v1/me/layouts?page=matter-files", body, "Idempotency-Key", "limit-conn")
+	}()
+	select {
+	case r := <-done:
+		if r.code != http.StatusCreated {
+			t.Fatalf("save on one connection: %d %s", r.code, r.body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("save waited on a second database connection")
+	}
+	e.app.Pool.SetMaxOpenConns(0)
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/home.max_saved_layouts", map[string]any{"value": "2"})
+	results := make(chan int, 2)
+	for _, name := range []string{"Second", "Third"} {
+		go func(name string) {
+			results <- e.staff.do("POST", "/api/v1/me/layouts?page=matter-files", map[string]any{
+				"name": name, "widgets": body["widgets"],
+			}).code
+		}(name)
+	}
+	codes := []int{<-results, <-results}
+	ok, limited := 0, 0
+	for _, code := range codes {
+		switch code {
+		case http.StatusCreated:
+			ok++
+		case http.StatusConflict:
+			limited++
+		default:
+			t.Fatalf("concurrent save %d", code)
+		}
+	}
+	if ok != 1 || limited != 1 {
+		t.Fatalf("concurrent saves %v", codes)
+	}
+	var n int
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM home_layouts WHERE page = 'matter-files'`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("stored %d layouts: %v", n, err)
 	}
 }
 

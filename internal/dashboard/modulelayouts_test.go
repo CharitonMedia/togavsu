@@ -291,3 +291,38 @@ func TestModulePrincipalUsesOnlyItsPages(t *testing.T) {
 		t.Fatalf("staff delete: %v", err)
 	}
 }
+
+// Applying a module page's setup drops a panel the page no longer declares and
+// keeps the place of the panels that remain.
+func TestApplyDropsRemovedModulePanel(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t, nil)
+	if err := svc.AddModulePages("mod-a", []pagelayout.Page{reviewPage("mod-a")}); err != nil {
+		t.Fatal(err)
+	}
+	page := pagelayout.ModulePageID("mod-a", "review")
+	own := asModule(staffP, "mod-a")
+	ws, err := svc.WorkingOn(ctx, own, page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range ws {
+		ws[i].X, ws[i].Y, ws[i].W, ws[i].H = 0, i, 8, 1
+	}
+	saved, err := svc.SaveLayoutOn(ctx, own, page, "Mine", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shorter := reviewPage("mod-a")
+	shorter.Panels = shorter.Panels[:2]
+	if err := svc.AddModulePages("mod-a", []pagelayout.Page{shorter}); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := svc.ApplyLayoutOn(ctx, own, page, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied.Widgets) != 2 || applied.Widgets[0].WidgetID != "intro" || applied.Widgets[0].Y != 0 || applied.Widgets[1].WidgetID != "list" || applied.Widgets[1].Y != 1 {
+		t.Fatalf("removed panel apply: %+v", applied.Widgets)
+	}
+}
