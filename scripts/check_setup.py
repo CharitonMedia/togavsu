@@ -133,7 +133,7 @@ assert set(batch2["held_tasks"]) <= b2.keys()
 for p in ["AGENTS.md","docs/build/AGENTS.md","docs/build/WORKFLOW.md","docs/build/review.schema.json","docs/build/prompts/codex-review.md","PONYTAIL-DEBT.md",
           "togavsu-initial-modules-prd.md","docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md", "togavsu-features-batch3-prd.md",
           "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/build/acceptance-release.json", "docs/build/acceptance-batch3.json",
-          "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json", ".github/workflows/module-checkpoint.yml",
+          "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json", ".github/workflows/module-checkpoint.yml", "scripts/module_review_docs.py",
           "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/decisions/2026-12-08-doc-tender-rebuild.md", "docs/build/batch2-plan.json",
           "docs/decisions/2026-12-09-filed-text-records.md", "docs/build/acceptance-records.json",
           "docs/decisions/2026-12-11-failed-update-after-start.md"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:

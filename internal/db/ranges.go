@@ -57,6 +57,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "carry-over", Min: 2390, Max: 2399},
 		{Task: "module-isolation", Min: 2400, Max: 2409},
 		{Task: "court-calendaring", Min: 2410, Max: 2419},
+		{Task: "d2-core-hooks", Min: 2420, Max: 2429},
 	}
 }
 
