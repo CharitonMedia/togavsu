@@ -144,6 +144,19 @@ type diskStamp struct {
 // and keeps a copy of the 32-byte core field key. The caller owns the
 // durability of that parent. An invalid key fails before creating dir.
 func OpenRepository(dir string, key []byte) (*Repository, error) {
+	return openRepository(dir, key, "")
+}
+
+// OpenRepositoryWithInstallationID uses the destination identity restored with
+// the database. Preview files on the data volume are scoped to that identity.
+func OpenRepositoryWithInstallationID(dir string, key []byte, id string) (*Repository, error) {
+	if parsed, err := parseInstallID([]byte(id)); err != nil || parsed != id {
+		return nil, errors.New("portable import installation identity is invalid")
+	}
+	return openRepository(dir, key, id)
+}
+
+func openRepository(dir string, key []byte, id string) (*Repository, error) {
 	if len(key) != sha256.Size {
 		return nil, ErrKeyUnavailable
 	}
@@ -161,17 +174,18 @@ func OpenRepository(dir string, key []byte) (*Repository, error) {
 		return nil, err
 	}
 	repo := &Repository{root: dir, key: append([]byte(nil), key...), now: time.Now}
-	id, err := loadInstallID(dir)
-	if err != nil {
-		return nil, err
+	if id == "" {
+		var err error
+		id, err = loadInstallID(dir)
+		if err != nil {
+			return nil, err
+		}
 	}
 	repo.installID = id
 	return repo, nil
 }
 
 // InstallationID is the stable destination identity for this repository.
-// It is created once under the repository directory and does not change when
-// a firm display name changes. Two repositories receive different ids.
 func (r *Repository) InstallationID() string {
 	if r == nil {
 		return ""

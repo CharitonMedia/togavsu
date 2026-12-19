@@ -1,32 +1,86 @@
 package core
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
+	"errors"
 	"path/filepath"
 
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
-// portableImportDir is the encrypted preview folder on the core data volume,
-// beside upload staging. MigrationRanges has no portable-import block. The
-// contacts commit reservation uses portable-contacts-commit (2440-2449); this
-// folder still does not take a schema number.
+// portableImportDir is the encrypted preview folder on the core data volume.
 const portableImportDir = "portable-import"
 
 func openPortableStaging(dataDir string, key []byte) (*portableimport.Repository, error) {
+	root, err := portableStagingPath(dataDir, key)
+	if err != nil {
+		return nil, err
+	}
+	return portableimport.OpenRepository(root, key)
+}
+
+func portableStagingPath(dataDir string, key []byte) (string, error) {
 	if len(key) != sha256.Size {
-		return nil, portableimport.ErrKeyUnavailable
+		return "", portableimport.ErrKeyUnavailable
 	}
 	if dataDir == "" || filepath.Clean(dataDir) == DataDir {
 		// The standard data volume is provisioned by the installation.
-		return portableimport.OpenRepository(filepath.Join(DataDir, portableImportDir), key)
+		return filepath.Join(DataDir, portableImportDir), nil
 	}
 	// Record the existing parent, then create and sync only the directories
 	// below it. A retry uses that record when the children are already visible.
 	if err := portableimport.ProvisionDirectory(dataDir); err != nil {
+		return "", err
+	}
+	return filepath.Join(dataDir, portableImportDir), nil
+}
+
+func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir string, key []byte) (*portableimport.Repository, error) {
+	root, err := portableStagingPath(dataDir, key)
+	if err != nil {
 		return nil, err
 	}
-	return portableimport.OpenRepository(filepath.Join(dataDir, portableImportDir), key)
+	const readIdentity = `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`
+	var id string
+	err = pool.QueryRowContext(ctx, readIdentity).Scan(&id)
+	if err == nil {
+		return portableimport.OpenRepositoryWithInstallationID(root, key, id)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	// An older backup may contain provenance but lack the staging volume.
+	// Adopt its namespace before using a fresh repository identity.
+	var first, last sql.NullString
+	if err := pool.QueryRowContext(ctx, `SELECT MIN(installation_id), MAX(installation_id) FROM (
+		SELECT installation_id FROM core.portable_contact_provenance
+		UNION ALL
+		SELECT installation_id FROM core.portable_document_provenance
+	) AS provenance`).Scan(&first, &last); err != nil {
+		return nil, err
+	}
+	if first != last {
+		return nil, errors.New("portable import provenance has multiple legacy installation identities")
+	}
+	if first.Valid {
+		id = first.String
+	} else {
+		legacy, err := openPortableStaging(dataDir, key)
+		if err != nil {
+			return nil, err
+		}
+		id = legacy.InstallationID()
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity (installation_id) VALUES ($1)
+		ON CONFLICT (singleton) DO NOTHING`, id); err != nil {
+		return nil, err
+	}
+	if err := pool.QueryRowContext(ctx, readIdentity).Scan(&id); err != nil {
+		return nil, err
+	}
+	return portableimport.OpenRepositoryWithInstallationID(root, key, id)
 }
 
 // PortableStaging returns the encrypted preview repository opened with the

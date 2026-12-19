@@ -492,9 +492,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	// The field key seals portable-import previews on the data volume. The
 	// review screen can approve eligible new contacts from that repository.
-	// Commit is a separate action for that stored approval. This does not add
-	// a schema migration.
-	staging, err := openPortableStaging(dataDir, cfg.Key)
+	// Commit is a separate action for that stored approval. The database stores
+	// the destination identity so restores keep the same provenance namespace.
+	staging, err := openDatabasePortableStaging(ctx, pool, dataDir, cfg.Key)
 	if err != nil {
 		return fail(err)
 	}

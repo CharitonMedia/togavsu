@@ -51,6 +51,9 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		c.DatabaseURL = destURL
 	})
 	ctx := context.Background()
+	if source.app.PortableStaging().InstallationID() == dest.app.PortableStaging().InstallationID() {
+		t.Fatal("unrelated databases share an installation identity")
+	}
 	sourceAdmin := roundTripAdmin(source.adminID)
 	created := createRoundTripContacts(t, ctx, source.app.Practice, sourceAdmin)
 	for _, saved := range created {
@@ -180,6 +183,25 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if contacts() != 3 || provenance() != 3 || audits() != 1 || matters() != beforeMatters || users() != beforeUsers {
 		t.Fatalf("replay wrote contacts=%d provenance=%d audits=%d", contacts(), provenance(), audits())
 	}
+
+	// A database restore can start with a fresh core data volume. The current
+	// database retains its identity, and an older backup can recover it from provenance.
+	wantInstallID := dest.app.PortableStaging().InstallationID()
+	checkRestoredIdentity := func() {
+		t.Helper()
+		restored, err := openDatabasePortableStaging(ctx, dest.app.Pool, t.TempDir(), dest.cfg.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if restored.InstallationID() != wantInstallID || dest.count(`SELECT COUNT(*) FROM portable_contact_provenance WHERE installation_id = $1`, restored.InstallationID()) != 3 {
+			t.Fatal("a fresh data volume lost access to existing contact provenance")
+		}
+	}
+	checkRestoredIdentity()
+	if _, err := dest.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
+		t.Fatal(err)
+	}
+	checkRestoredIdentity()
 }
 
 type roundTripSaved struct {
