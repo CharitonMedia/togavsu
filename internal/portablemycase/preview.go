@@ -90,8 +90,15 @@ func (r Report) UploadProblem() string {
 			return "The MyCase export contains an unreadable CSV or a row that does not match its header."
 		case kindIDColumnMissing, kindIDMissing, kindIDRepeated:
 			return identityProblem
+		case kindMemberNotCSV:
+			switch finding.Area {
+			case areaContacts, areaCompanies, areaMatters:
+				return "A contacts, companies, or cases member in the MyCase backup is not a CSV."
+			}
 		case kindHeaderAmbiguous, kindCellNotUTF8:
 			switch finding.Field {
+			case fieldSourceID:
+				return identityProblem
 			case fieldGivenName, fieldMiddleName, fieldFamilyName, fieldName:
 				return "A MyCase contact or company name is ambiguous or unreadable."
 			}

@@ -364,18 +364,7 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 	const companyName = "Synthetic Native Organization"
 	contactCSV := []byte("MyCase ID,First Name,Work Phone,Work Phone\nMC-1," + contactName + ",555-0101,555-0102\n")
 	caseCSV := []byte("MyCase ID,Open Date\nMC-2,01/01/2026\n")
-	var backup bytes.Buffer
-	zipWriter := zip.NewWriter(&backup)
-	part, err := zipWriter.Create("companies.csv")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.WriteString(part, "MyCase ID,Company\nMC-3,"+companyName+"\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := zipWriter.Close(); err != nil {
-		t.Fatal(err)
-	}
+	backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company\nMC-3,"+companyName+"\n")
 
 	for _, tc := range []struct {
 		format, entity, sourceID string
@@ -383,7 +372,7 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 	}{
 		{"mycase_contacts", "contacts", "contacts:MC-1", contactCSV},
 		{"mycase_cases", "matters", "matters:MC-2", caseCSV},
-		{"mycase_backup", "contacts", "companies:MC-3", backup.Bytes()},
+		{"mycase_backup", "contacts", "companies:MC-3", backup},
 	} {
 		t.Run(tc.format, func(t *testing.T) {
 			rh := newReviewHarness(t)
@@ -405,6 +394,25 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 			}
 			if len(preview.Records) != 1 || preview.Records[0].Identity.Entity != tc.entity || preview.Records[0].Identity.SourceID != tc.sourceID {
 				t.Fatalf("unexpected staged records: %+v", preview.Records)
+			}
+			snapshot, _, err := rh.repo.OpenSnapshot(context.Background(), scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			archive, err := zip.NewReader(bytes.NewReader(snapshot), int64(len(snapshot)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := archive.Open("manifest.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer manifest.Close()
+			var doc struct {
+				SourceUploadSHA256 string `json:"source_upload_sha256"`
+			}
+			if err := json.NewDecoder(manifest).Decode(&doc); err != nil || doc.SourceUploadSHA256 != fmt.Sprintf("%x", sha256.Sum256(tc.data)) {
+				t.Fatalf("staging did not preserve the native input digest: %+v %v", doc, err)
 			}
 			if treeHas(t, filepath.Join(rh.dir, portableImportDir), contactName) || treeHas(t, filepath.Join(rh.dir, portableImportDir), companyName) {
 				t.Fatal("native data appeared in plaintext staging")
@@ -456,12 +464,47 @@ func TestNativeMyCaseUploadRejectsAmbiguousIdentitiesAndNames(t *testing.T) {
 	}
 }
 
-func TestNativeMyCaseBackupRejectsUnrelatedZIP(t *testing.T) {
-	upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: syntheticArchive(t)}
+func TestNativeMyCaseCasesRejectUnreadableID(t *testing.T) {
+	upload := portableUpload{format: "mycase_cases", datasetID: "synthetic-dataset", body: []byte("MyCase ID,Open Date\nMC-1,01/01/2026\n\xff,01/02/2026\n")}
 	archive, err := upload.canonicalArchive(context.Background(), "job")
-	if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), "no supported MyCase records") {
-		t.Fatalf("unrelated ZIP produced a preview: %d bytes, error %v", len(archive), err)
+	if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), "usable, unique source IDs") {
+		t.Fatalf("unreadable ID produced a preview: %d bytes, error %v", len(archive), err)
 	}
+}
+
+func TestNativeMyCaseBackupRejectsUnrelatedZIP(t *testing.T) {
+	for _, tc := range []struct {
+		name, message string
+		body          []byte
+	}{
+		{"flat", "no supported MyCase records", singleMyCaseZIP(t, "notes.txt", "Unrelated content")},
+		{"nested", dashboard.PortableReviewRejected, singleMyCaseZIP(t, "data/people.csv", "MyCase ID,First Name\nMC-1,Ada\n")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: tc.body}
+			archive, err := upload.canonicalArchive(context.Background(), "job")
+			if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("unrelated ZIP produced a preview: %d bytes, error %v", len(archive), err)
+			}
+		})
+	}
+}
+
+func singleMyCaseZIP(t *testing.T, name, contents string) []byte {
+	t.Helper()
+	var backup bytes.Buffer
+	writer := zip.NewWriter(&backup)
+	part, err := writer.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(part, contents); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return backup.Bytes()
 }
 
 func TestNativeMyCaseUploadRejectsMissingDataset(t *testing.T) {
