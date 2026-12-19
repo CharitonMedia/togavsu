@@ -243,7 +243,11 @@ func (p *Provider) Insert(ctx context.Context, calendarID string, pay calsync.Pa
 
 // Patch replaces the event's fields with the payload.
 func (p *Provider) Patch(ctx context.Context, calendarID, eventID string, pay calsync.Payload) (calsync.Remote, error) {
-	out, err := p.client(calendarID).PatchEvent(ctx, calendarID, eventID, event(pay), "")
+	ev := event(pay)
+	if pay.RestoreVisibility && !pay.Busy {
+		ev.Visibility = "default"
+	}
+	out, err := p.client(calendarID).PatchEvent(ctx, calendarID, eventID, ev, "")
 	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrGone) {
 		return calsync.Remote{}, calsync.ErrNotFound
 	}

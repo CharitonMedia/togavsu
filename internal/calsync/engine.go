@@ -591,7 +591,7 @@ func (e *Engine) reconcile(ctx context.Context, prev, next calendar.Event, skip 
 			}
 		}
 		if paused {
-			if err := e.queue(ctx, w, c, OpUpdate, t.detail == DetailBusy); err != nil {
+			if err := e.queue(ctx, w, c, OpUpdate); err != nil {
 				return nil, err
 			}
 			continue
@@ -605,7 +605,7 @@ func (e *Engine) reconcile(ctx context.Context, prev, next calendar.Event, skip 
 			continue
 		}
 		if paused {
-			if err := e.queue(ctx, w, c, OpDelete, c.Busy); err != nil {
+			if err := e.queue(ctx, w, c, OpDelete); err != nil {
 				return nil, err
 			}
 			continue
@@ -627,7 +627,7 @@ func (e *Engine) newCopy(event, link domain.ID) (Copy, error) {
 
 // queue marks a copy not sent while writes are paused. A copy never sent stays a create;
 // a delete of a copy never sent drops it.
-func (e *Engine) queue(ctx context.Context, w *write, c Copy, op string, busy bool) error {
+func (e *Engine) queue(ctx context.Context, w *write, c Copy, op string) error {
 	switch {
 	case op == OpDelete && c.ExternalID == "":
 		w.drops = append(w.drops, c.ID)
@@ -639,17 +639,16 @@ func (e *Engine) queue(ctx context.Context, w *write, c Copy, op string, busy bo
 	if err != nil {
 		return err
 	}
-	c.State, c.Pending, c.Seq, c.Busy, c.LastError, c.Attempts = StateNotSent, op, seq, busy, "", noTries
+	c.State, c.Pending, c.Seq, c.LastError, c.Attempts = StateNotSent, op, seq, "", noTries
 	w.saves = append(w.saves, c)
 	return nil
 }
 
 // pushOne inserts or patches one copy.
 func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, next calendar.Event) error {
-	busy := t.detail == DetailBusy
 	lk, err := e.open(ctx, t.link)
 	if err != nil {
-		return w.refused(ctx, c, createOrUpdate(c), busy, t.link, next.ID, err)
+		return w.refused(ctx, c, createOrUpdate(c), t.link, next.ID, err)
 	}
 	pay, err := e.render(ctx, next, t.detail)
 	if err != nil {
@@ -666,6 +665,7 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 		op = OpCreate
 		r, err = lk.provider.Insert(ctx, cal, pay)
 	} else {
+		pay.RestoreVisibility = c.Busy && !pay.Busy && !next.IsExternal()
 		r, err = lk.provider.Patch(ctx, cal, c.ExternalID, pay)
 		if errors.Is(err, ErrNotFound) {
 			op = OpCreate
@@ -673,7 +673,7 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 		}
 	}
 	if err != nil {
-		return w.refused(ctx, c, createOrUpdate(c), busy, t.link, next.ID, err)
+		return w.refused(ctx, c, createOrUpdate(c), t.link, next.ID, err)
 	}
 	s := step{op: op, target: lk, copy: c, remote: r, detail: t.detail}
 	if op == OpUpdate && !prev.ID.IsZero() {
@@ -685,6 +685,7 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 			if c.Source && prev.IsExternal() {
 				before.TogavsuID = ""
 			}
+			before.RestoreVisibility = pay.Busy && !before.Busy && !prev.IsExternal()
 			s.prevPay = &before
 		}
 	}
@@ -709,10 +710,10 @@ func (e *Engine) deleteOne(ctx context.Context, w *write, c Copy) error {
 		}
 		lk, err := e.open(ctx, link)
 		if err != nil {
-			return w.refused(ctx, c, OpDelete, c.Busy, link, c.EventID, err)
+			return w.refused(ctx, c, OpDelete, link, c.EventID, err)
 		}
 		if err := lk.provider.Delete(ctx, link.ExternalCalendarID, c.ExternalID); err != nil && !errors.Is(err, ErrNotFound) {
-			return w.refused(ctx, c, OpDelete, c.Busy, link, c.EventID, err)
+			return w.refused(ctx, c, OpDelete, link, c.EventID, err)
 		}
 		w.steps = append(w.steps, step{op: OpDelete, target: lk, copy: c})
 		w.notes = append(w.notes, auditNote{link: link.ID, field: "push", text: fmt.Sprintf("Deleted event %s from %s", c.EventID, lk.label())})
@@ -736,7 +737,7 @@ func createOrUpdate(c Copy) string {
 // waits in the queue with the try counted, is marked failed after
 // calendar.sync_retry_limit tries, and the pull goes on with the rest of the list. Only
 // an error in Togavsu's own store is returned then.
-func (w *write) refused(ctx context.Context, c Copy, op string, busy bool, link Link, event domain.ID, err error) error {
+func (w *write) refused(ctx context.Context, c Copy, op string, link Link, event domain.ID, err error) error {
 	err = w.e.failed(ctx, link, event, err)
 	if w.pull == nil {
 		return err
@@ -748,7 +749,7 @@ func (w *write) refused(ctx context.Context, c Copy, op string, busy bool, link 
 		}
 		c.Seq = seq
 	}
-	c.State, c.Pending, c.Busy, c.LastError = StateNotSent, op, busy, plainError(err)
+	c.State, c.Pending, c.LastError = StateNotSent, op, plainError(err)
 	c.Attempts++
 	if c.Attempts >= w.pull.limit {
 		c.State = StateFailed

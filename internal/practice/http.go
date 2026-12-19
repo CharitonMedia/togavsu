@@ -1149,6 +1149,12 @@ func (h *Handler) widget(w http.ResponseWriter, r *http.Request, load func(domai
 		writeErr(w, err)
 		return
 	}
+	if matter := domain.ID(r.URL.Query().Get("matter_id")); !matter.IsZero() {
+		if err := h.Svc.gateMatter(r.Context(), p, matter, domain.ActionRead); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	widget, err := load(p)
 	if err != nil {
 		writeErr(w, err)

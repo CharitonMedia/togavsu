@@ -152,3 +152,20 @@ func TestProviderEditorLookupAsksAgainAfterARefusal(t *testing.T) {
 		t.Fatalf("after the scope was granted %+v", got)
 	}
 }
+
+func TestProviderRestoresVisibilityWhenReplacingBusyCopy(t *testing.T) {
+	e := newEnv(t)
+	p := connectAs(t, e, "")
+	pay := calsync.Payload{Title: "Busy", Busy: true, Start: start, End: start.Add(time.Hour)}
+	busy, err := p.Insert(ctx, firmCal, pay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pay.Title, pay.Busy, pay.RestoreVisibility = "Matter hearing", false, true
+	if _, err := p.Patch(ctx, firmCal, busy.ID, pay); err != nil {
+		t.Fatal(err)
+	}
+	if event, _ := e.fake.Event(firmCal, busy.ID); event.Visibility != "default" || event.Summary != pay.Title {
+		t.Fatalf("updated Busy copy: %+v", event)
+	}
+}

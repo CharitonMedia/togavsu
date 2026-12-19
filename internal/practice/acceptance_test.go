@@ -87,6 +87,12 @@ func TestAC003EveryFirmUserSeesEveryMatter(t *testing.T) {
 	if status != 200 || !strings.Contains(apiBody, string(second.ID)) {
 		t.Fatalf("api list %d %s", status, apiBody)
 	}
+	for _, widgetID := range []string{"my-open-matters", "pending-conflict-checks"} {
+		path := "/api/v1/widgets/" + widgetID + "?matter_id=" + string(tid(99))
+		if status, body := getAPI(t, svc, staff, path); status != http.StatusNotFound {
+			t.Fatalf("widget %s returned %d for a missing matter: %s", widgetID, status, body)
+		}
+	}
 	// A client who is not a party on the matter keeps client scope.
 	if _, err := svc.GetMatter(ctx, person(tid(9), domain.RoleClient), second.ID); !isCode(err, domain.CodeNotFound) {
 		t.Fatalf("client get: %v", err)

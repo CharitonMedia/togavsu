@@ -138,7 +138,7 @@ func (e *Engine) backfill(ctx context.Context, lk linked, win Window, res *PullR
 				return err
 			}
 			if paused {
-				err = e.queue(ctx, w, c, OpCreate, t.detail == DetailBusy)
+				err = e.queue(ctx, w, c, OpCreate)
 			} else {
 				err = e.pushOne(ctx, w, c, t, calendar.Event{}, row)
 			}
@@ -472,7 +472,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 		return err
 	}
 	if paused {
-		err = e.queue(ctx, w, c, OpCreate, destination.detail == DetailBusy)
+		err = e.queue(ctx, w, c, OpCreate)
 	} else {
 		err = e.pushOne(ctx, w, c, destination, calendar.Event{}, row)
 	}

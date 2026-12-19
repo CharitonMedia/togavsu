@@ -1394,3 +1394,30 @@ func TestTogavsuIDAdoptsTheCopyOnItsOwnCalendar(t *testing.T) {
 		t.Fatalf("copies %v", got)
 	}
 }
+
+func TestPausedDetailUpdateKeepsBusyCopyFieldsPrivate(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingDetail, DetailBusy)
+	event := f.hearing("Original hearing")
+	f.pull(f.firm)
+	remote := f.remote(firmCal, event)
+
+	f.set(SettingPaused, "true")
+	f.set(SettingDetail, DetailTitle)
+	title := "Updated hearing"
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, event.ID, calendar.EventPatch{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Add(time.Minute)
+	moved := event.Start().Add(time.Hour)
+	if err := f.fake.OutsideEdit(firmCal, remote.ID, "riley@example-law.test", func(r *Remote) {
+		r.Start, r.End = moved, moved.Add(time.Hour)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.pull(f.firm)
+	stored, err := f.cal.StoredEvent(f.ctx, event.ID)
+	if err != nil || stored.Title != title || stored.Location != event.Location || !stored.Start().Equal(moved) {
+		t.Fatalf("outside move of a Busy copy replaced details: %+v %v", stored, err)
+	}
+}

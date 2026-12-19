@@ -91,7 +91,7 @@ type Copy struct {
 	// Pending is the operation a not-sent copy waits to send; Seq orders them.
 	Pending string
 	Seq     int64
-	// Busy is set when the copy was sent as busy with no title.
+	// Busy records whether the last successful send omitted the title.
 	Busy bool
 	// Source marks the copy an external event came in from.
 	Source bool
