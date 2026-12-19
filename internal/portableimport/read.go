@@ -217,7 +217,9 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			return parsedArchive{}, err
 		}
 	}
-	parsed.holdExcludedDocumentVersions(members)
+	if err := parsed.holdExcludedDocumentVersions(members); err != nil {
+		return parsedArchive{}, err
+	}
 	parsed.holdInconsistentDocumentVersions()
 	if err := settle(ctx, parsed.open, parsed.held); err != nil {
 		return parsedArchive{}, err
@@ -233,7 +235,22 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	return parsed, nil
 }
 
-func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.File) {
+func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.File) error {
+	for id := range p.excludedVersions {
+		key := recordKey("file_versions", id)
+		if p.open[key] == nil && p.held[key] == nil {
+			return errors.New("document exclusion references a missing file version")
+		}
+	}
+	for _, row := range p.held {
+		if row.entity != "file_versions" || row.holdCode != "missing_dependency" || row.member == "" || members[row.member] != nil {
+			continue
+		}
+		if _, excluded := p.excludedVersions[row.sourceID]; p.excludeDocuments || excluded {
+			row.holdCode = "withheld_required_reference"
+			row.holdMessage = "the manifest excludes this file version"
+		}
+	}
 	for key, row := range p.open {
 		if row.entity != "file_versions" {
 			continue
@@ -241,15 +258,12 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 		if _, excluded := p.excludedVersions[row.sourceID]; !p.excludeDocuments && !excluded {
 			continue
 		}
-		row.holdCode = "withheld_required_reference"
-		row.holdMessage = "the manifest excludes this file version"
-		if members[row.member] != nil {
-			row.holdCode = "malformed_record"
-			row.holdMessage = "the archive contains bytes for an excluded file version"
-		}
+		row.holdCode = "malformed_record"
+		row.holdMessage = "the archive contains bytes for an excluded file version"
 		p.held[key] = row
 		delete(p.open, key)
 	}
+	return nil
 }
 
 func (p *parsedArchive) holdInconsistentDocumentVersions() {

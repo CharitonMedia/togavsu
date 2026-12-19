@@ -339,6 +339,52 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			t.Fatalf("excluded version bytes were accepted: %+v", preview.Findings)
 		}
 	})
+	t.Run("exclusion names a missing version", func(t *testing.T) {
+		raw := buildArchive(t, archiveOptions{
+			streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",
+			exclusions: json.RawMessage(`[{"entity":"file_versions","id":"missing","reason":"quarantine"}]`),
+		})
+		if _, err := stage(t, NewStore(), raw); err == nil || !strings.Contains(err.Error(), "exclusion references a missing file version") {
+			t.Fatalf("dangling exclusion was accepted: %v", err)
+		}
+	})
+	for _, tc := range []struct{ name, exclusions string }{
+		{"excluded version without bytes", `[{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`},
+		{"documents excluded by scope", `[{"entity":"documents","reason":"not_requested"}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+				streams: streams, completeness: "partial", exclusions: json.RawMessage(tc.exclusions),
+			}))
+			if !hasFinding(preview, "withheld_required_reference", "file_versions", "ver-1") || hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
+				t.Fatalf("withheld version was not distinguished from missing data: %+v", preview.Findings)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name, finding string
+		members       map[string]string
+	}{
+		{"quarantined version without bytes", "withheld_required_reference", nil},
+		{"quarantined version with bytes", "malformed_record", map[string]string{path: documentBody}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			quarantined := mapsClone(streams)
+			quarantined["file_versions"] = strings.Replace(version, `"quarantined":false`, `"quarantined":true`, 1)
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: quarantined, extra: tc.members, completeness: "partial"}))
+			if !hasFinding(preview, tc.finding, "file_versions", "ver-1") {
+				t.Fatalf("quarantined version was not held: %+v", preview.Findings)
+			}
+		})
+	}
+	t.Run("current version belongs to another file", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["files"] += strings.Replace(files, "file-1", "file-2", 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "malformed_record", "files", "file-2") || findRecord(t, preview, "files", "file-1").Disposition != "inserted" {
+			t.Fatalf("current version ownership was not enforced: %+v", preview.Findings)
+		}
+	})
 	t.Run("legacy record with canonical null field", func(t *testing.T) {
 		badStreams := mapsClone(streams)
 		badStreams["files"] = jsonl(`{"id":"file-1","name":"retainer.pdf","matter":{"entity":"matters","id":"matter-1"}}`)
