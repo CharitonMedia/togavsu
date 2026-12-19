@@ -43,6 +43,7 @@ type sourceIntake struct {
 // the authenticated installation and this upload. Client flags, digests, and
 // archive metadata are not read.
 func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Principal, job string) error {
+	a = a.forJob(r.Context(), p, job)
 	scope, install, err := a.readySource(r, p, job)
 	if err != nil {
 		return err
@@ -92,6 +93,7 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 // ReviewSourceEvidence records the explicit human review of the stored evidence.
 // The archive digest and payload digest come from the encrypted store.
 func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Principal, job string) error {
+	a = a.forJob(r.Context(), p, job)
 	scope, install, err := a.readySource(r, p, job)
 	if err != nil {
 		return err
@@ -127,6 +129,7 @@ func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Pri
 // ConfirmSourceEvidence binds the reviewed evidence to this exact upload.
 // A successful return is checked again before the notice is shown.
 func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Principal, job string) error {
+	a = a.forJob(r.Context(), p, job)
 	scope, install, err := a.readySource(r, p, job)
 	if err != nil {
 		return err

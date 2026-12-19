@@ -146,13 +146,42 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	unchanged()
 
 	repo := dest.app.PortableStaging()
+	legacyPath := filepath.Join(dest.cfg.DataDir, portableImportDir, "install-id")
+	if err := os.WriteFile(legacyPath, []byte(wantInstallID+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clearIdentity()
+	replacement, err := Open(ctx, dest.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = replacement.Close() })
+	if replacement.PortableStaging().InstallationID() == wantInstallID {
+		t.Fatal("a legacy volume without ownership evidence supplied the replacement identity")
+	}
+	overlapJob, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The earlier core publishes and audits uploads without checking the new singleton.
+	if _, err := repo.Stage(ctx, portableimport.Scope{Owner: wantInstallID, Job: overlapJob}, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	oldReview := &portableReviewAdmin{app: dest.app}
+	if err := oldReview.recordTransition(ctx, roundTripAdmin(dest.adminID), overlapJob, "staged"); err != nil {
+		t.Fatal(err)
+	}
+	originalHandler := dest.handler.Load()
+	replacementHandler := replacement.Handler()
+	dest.handler.Store(&replacementHandler)
+	confirmCommitEvidence(t, dest.admin, overlapJob)
+	dest.handler.Store(originalHandler)
+	clearIdentity()
+	openStaging(dest.cfg.DataDir, wantInstallID)
+
 	cancelledJob := stageRoundTrip(t, dest.admin, archive.Bytes())
 	cancelledScope := portableimport.Scope{Owner: wantInstallID, Job: cancelledJob}
 	if err := repo.Cancel(ctx, cancelledScope); err != nil {
-		t.Fatal(err)
-	}
-	legacyPath := filepath.Join(dest.cfg.DataDir, portableImportDir, "install-id")
-	if err := os.WriteFile(legacyPath, []byte(wantInstallID+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	clearIdentity()
@@ -168,8 +197,14 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if registered.code != http.StatusSeeOther || !strings.Contains(registered.loc, url.QueryEscape("Independent evidence saved.")) {
 		t.Fatalf("evidence registration: %d %s", registered.code, registered.loc)
 	}
-	// Simulate a provisional database identity left by a failed cutover.
-	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1`, "provisional-staging"); err != nil {
+	// An established identity from a restored database outranks older local
+	// staging. Only an identity recorded as provisional may be reconciled.
+	const restoredIdentity = "restored-staging"
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1`, restoredIdentity); err != nil {
+		t.Fatal(err)
+	}
+	openStaging(dest.cfg.DataDir, restoredIdentity)
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET legacy_candidate = $1, provisional = TRUE`, wantInstallID); err != nil {
 		t.Fatal(err)
 	}
 	openStaging(dest.cfg.DataDir, wantInstallID)
@@ -295,6 +330,10 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("an older writer could not reserve a new source ID: %v", err)
 	}
 	openStaging(t.TempDir(), wantInstallID)
+	clearIdentity()
+	if _, err := openDatabasePortableStaging(ctx, dest.app.Pool, t.TempDir(), dest.cfg.Key); err == nil || !strings.Contains(err.Error(), "multiple legacy installation identities") {
+		t.Fatalf("ambiguous legacy backup established an identity: %v", err)
+	}
 	const legacyID = "install-1"
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, legacyID); err != nil {
 		t.Fatal(err)

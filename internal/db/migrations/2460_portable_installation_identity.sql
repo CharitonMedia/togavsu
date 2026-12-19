@@ -2,7 +2,9 @@
 -- Preserve the destination provenance namespace in database backups.
 CREATE TABLE portable_installation_identity (
   singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
-  installation_id TEXT NOT NULL CHECK (octet_length(installation_id) BETWEEN 1 AND 255)
+  installation_id TEXT NOT NULL CHECK (octet_length(installation_id) BETWEEN 1 AND 255),
+  legacy_candidate TEXT NOT NULL DEFAULT '',
+  provisional BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- A carried record or an older core can write under the former destination

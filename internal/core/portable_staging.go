@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // portableImportDir is the encrypted preview folder on the core data volume.
@@ -43,52 +44,72 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	if err != nil {
 		return nil, err
 	}
-	const readIdentity = `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`
-	var id string
-	err = pool.QueryRowContext(ctx, readIdentity).Scan(&id)
+	const readIdentity = `SELECT installation_id, legacy_candidate, provisional FROM core.portable_installation_identity WHERE singleton`
+	var id, candidate string
+	var provisional bool
+	err = pool.QueryRowContext(ctx, readIdentity).Scan(&id, &candidate, &provisional)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	previousID := id
-	id, err = legacyPortableStagingID(ctx, pool, root, key, id)
-	if err != nil {
-		return nil, err
+	if err == nil && !provisional {
+		return portableimport.OpenRepositoryWithInstallationID(root, key, id)
 	}
+	previousID := id
 	if id == "" {
 		// Retain an unambiguous legacy provenance identity when a backup has
 		// no singleton or staging volume. Replay itself is scoped to the database.
-		var previous sql.NullString
-		err := pool.QueryRowContext(ctx, `SELECT MIN(installation_id) FROM (
+		var first, last sql.NullString
+		if err := pool.QueryRowContext(ctx, `SELECT MIN(installation_id), MAX(installation_id) FROM (
 			SELECT installation_id FROM core.portable_contact_provenance
 			UNION ALL
 			SELECT installation_id FROM core.portable_document_provenance
-		) AS provenance HAVING MIN(installation_id) = MAX(installation_id)`).Scan(&previous)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		) AS provenance`).Scan(&first, &last); err != nil {
 			return nil, err
 		}
-		id = previous.String
+		if first != last {
+			return nil, errors.New("portable import provenance has multiple legacy installation identities")
+		}
+		id = first.String
+	}
+	if id == "" || provisional {
+		legacy, err := portableimport.OpenLegacyRepository(root, key)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if legacy != nil && (previousID == "" || candidate == legacy.InstallationID()) {
+			candidate = legacy.InstallationID()
+			id, err = legacyPortableStagingID(ctx, pool, root, key, id, legacy)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	if id == "" {
 		id, err = portableimport.NewInstallationID()
 		if err != nil {
 			return nil, err
 		}
+		provisional = candidate != ""
+	} else if id == candidate {
+		provisional = false
+		candidate = ""
 	}
 	if !portableimport.ValidInstallationID(id) {
 		return nil, errors.New("portable import legacy installation identity is invalid")
 	}
-	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity AS stored (installation_id) VALUES ($1)
-		ON CONFLICT (singleton) DO UPDATE SET installation_id = EXCLUDED.installation_id
-		WHERE stored.installation_id <> EXCLUDED.installation_id AND stored.installation_id = $2`, id, previousID); err != nil {
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity AS stored (installation_id, legacy_candidate, provisional) VALUES ($1, $2, $3)
+		ON CONFLICT (singleton) DO UPDATE SET installation_id = EXCLUDED.installation_id, provisional = FALSE, legacy_candidate = ''
+		WHERE stored.provisional AND stored.installation_id = $4 AND stored.legacy_candidate = EXCLUDED.installation_id`,
+		id, candidate, provisional, previousID); err != nil {
 		return nil, err
 	}
-	if err := pool.QueryRowContext(ctx, readIdentity).Scan(&id); err != nil {
+	if err := pool.QueryRowContext(ctx, readIdentity).Scan(&id, &candidate, &provisional); err != nil {
 		return nil, err
 	}
 	return portableimport.OpenRepositoryWithInstallationID(root, key, id)
 }
 
-func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key []byte, currentID string) (string, error) {
+func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key []byte, currentID string, repo *portableimport.Repository) (string, error) {
 	// A staged preview proves ownership while live. Its audited intake and
 	// retained upload lock prove it after the preview and marker expire.
 	rows, err := pool.QueryContext(ctx, `SELECT entity_id, SUM(CASE WHEN field = 'source_intake' AND new_value = 'recorded' THEN 1 ELSE 0 END) > 0
@@ -100,13 +121,6 @@ func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key
 	defer rows.Close()
 	if !rows.Next() {
 		return currentID, rows.Err()
-	}
-	repo, err := portableimport.OpenLegacyRepository(root, key)
-	if errors.Is(err, os.ErrNotExist) {
-		return currentID, nil
-	}
-	if err != nil {
-		return "", err
 	}
 	if repo.InstallationID() == currentID {
 		return currentID, nil
@@ -167,6 +181,47 @@ func hasAuditedStaging(ctx context.Context, repo *portableimport.Repository, job
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// openPortableOverlap supports uploads published by the previous core after
+// the replacement opened its repository. Only the recorded volume is eligible.
+func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durable, dataDir string, key []byte) (*portableReviewAdmin, error) {
+	var candidate string
+	if err := app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate FROM core.portable_installation_identity WHERE singleton`).Scan(&candidate); err != nil {
+		return nil, err
+	}
+	if candidate == "" {
+		return nil, nil
+	}
+	root, err := portableStagingPath(dataDir, key)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := portableimport.OpenLegacyRepository(root, key)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if repo.InstallationID() != candidate {
+		return nil, nil
+	}
+	source, err := openPortableSource(repo, app.Audit, app.Users)
+	if err != nil {
+		return nil, err
+	}
+	approval, err := openPortableApproval(repo, app.Audit, app.Users)
+	if err != nil {
+		return nil, err
+	}
+	commit, err := openPortableCommit(repo, approval, app.Practice, durable, app.Audit)
+	if err != nil {
+		return nil, err
+	}
+	return &portableReviewAdmin{app: &App{
+		Audit: app.Audit, portableStaging: repo, portableSource: source, portableApproval: approval, portableCommit: commit,
+	}}, nil
 }
 
 // PortableStaging returns the encrypted preview repository opened with the

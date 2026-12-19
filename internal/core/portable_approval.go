@@ -68,6 +68,7 @@ func (a *portableReviewAdmin) ApproveContacts(r *http.Request, p domain.Principa
 }
 
 func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Principal, job, intent string) (dashboard.PortableReviewPage, func(), error) {
+	a = a.forJob(r.Context(), p, job)
 	if err := reviewAdmin(p); err != nil {
 		return dashboard.PortableReviewPage{}, nil, err
 	}

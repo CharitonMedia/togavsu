@@ -38,6 +38,17 @@ type portableReviewAdmin struct {
 	app *App
 }
 
+func (a *portableReviewAdmin) forJob(ctx context.Context, p domain.Principal, job string) *portableReviewAdmin {
+	if a == nil || a.app == nil || a.app.portableOverlap == nil || !validReviewJob(job) {
+		return a
+	}
+	legacy := a.app.portableOverlap
+	if scope, ok := legacy.ownedScope(ctx, p, job); ok && legacy.installOwned(scope) {
+		return legacy
+	}
+	return a
+}
+
 // lockUpload is the shared per-upload exclusion on the staging volume.
 // Acquire it before repository root, evidence, or scope locks. Release it
 // before returning. Do not call it while already holding it or any of those
@@ -55,6 +66,7 @@ func (a *portableReviewAdmin) lockUpload(ctx context.Context, scope portableimpo
 }
 
 func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job string) (dashboard.PortableReviewPage, error) {
+	a = a.forJob(r.Context(), p, job)
 	if err := reviewAdmin(p); err != nil {
 		return dashboard.PortableReviewPage{}, err
 	}
@@ -119,6 +131,16 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	if err != nil {
 		return "", err
 	}
+	if a.app.Pool != nil {
+		result, err := a.app.Pool.ExecContext(r.Context(), `UPDATE core.portable_installation_identity SET provisional = FALSE
+			WHERE singleton AND installation_id = $1`, scope.Owner)
+		if err != nil {
+			return "", reviewUnavailable()
+		}
+		if rows, err := result.RowsAffected(); err != nil || rows != int64(1) {
+			return "", reviewUnavailable()
+		}
+	}
 	if err := a.recordTransition(r.Context(), p, job, "stage_requested"); err != nil {
 		return "", err
 	}
@@ -158,6 +180,7 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 }
 
 func (a *portableReviewAdmin) Reload(r *http.Request, p domain.Principal, job string) error {
+	a = a.forJob(r.Context(), p, job)
 	scope, ok := a.ownedScope(r.Context(), p, job)
 	if !ok {
 		return reviewUnavailable()
@@ -177,6 +200,7 @@ func (a *portableReviewAdmin) Reload(r *http.Request, p domain.Principal, job st
 }
 
 func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job string) error {
+	a = a.forJob(r.Context(), p, job)
 	scope, ok := a.ownedScope(r.Context(), p, job)
 	if !ok {
 		return reviewUnavailable()

@@ -196,6 +196,7 @@ type App struct {
 	// portableCommit writes the stored new-contact approval. Approval stays a
 	// separate step and cannot commit.
 	portableCommit    *portablecommit.Service
+	portableOverlap   *portableReviewAdmin
 	stopAuditRecovery context.CancelFunc
 	auditRecoveryDone chan struct{}
 	stopDocs          context.CancelFunc
@@ -514,6 +515,10 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableCommit = contactCommit
+	app.portableOverlap, err = openPortableOverlap(ctx, app, store, dataDir, cfg.Key)
+	if err != nil {
+		return fail(err)
+	}
 	docs, err := openFiles(ctx, pool, aud, reg, store, app.Practice.Policy.Walls, cfg.Key, dataDir, now, sysMail)
 	if err != nil {
 		return fail(err)

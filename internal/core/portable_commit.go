@@ -52,6 +52,7 @@ func (a *portableReviewAdmin) withContactCommit(page dashboard.PortableReviewPag
 // revision must be that approval's revision. The selection comes from the
 // stored seal, not from the form. Approval remains a separate call.
 func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal, job string) (bool, error) {
+	a = a.forJob(r.Context(), p, job)
 	if err := reviewAdmin(p); err != nil {
 		return false, err
 	}
