@@ -3,14 +3,14 @@ run-name: Module checkpoint ${{ inputs.task }} at ${{ inputs.head }}
 # Batch 3 module repositories have no checkpoint workflow or review secret of
 # their own, so this job reviews a module PR at its exact base and head SHAs
 # (PRD 13.4). Only Patrick's account may dispatch it, only public repositories
-# listed in docs/build/module-tasks-batch3.json can be reviewed, and the PR's
+# listed in docs/build/module-tasks-batch3.json or docs/build/module-tasks-layouts.json can be reviewed, and the PR's
 # current base and head must match the inputs. The integration lead records the
 # verdict as the "Codex checkpoint" status on the module PR's head.
 on:
   workflow_dispatch:
     inputs:
       task:
-        description: Module assignment id from docs/build/module-tasks-batch3.json
+        description: Module assignment id from docs/build/module-tasks-batch3.json or docs/build/module-tasks-layouts.json
         required: true
       pr:
         description: Pull request number in the module repository
@@ -53,7 +53,8 @@ jobs:
           for name in ("BASE_SHA", "HEAD_SHA"):
               if not re.fullmatch(r"[0-9a-f]{40}", env[name]):
                   sys.exit("Rejected dispatch: " + name.lower())
-          tasks = {t["id"]: t for t in json.load(open("docs/build/module-tasks-batch3.json"))["tasks"]}
+          tasks = {t["id"]: t for f in ("docs/build/module-tasks-batch3.json", "docs/build/module-tasks-layouts.json")
+                   for t in json.load(open(f))["tasks"]}
           task = tasks.get(env["TASK"])
           if task is None:
               sys.exit("Rejected dispatch: unknown task")
