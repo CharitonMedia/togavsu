@@ -116,19 +116,26 @@ type TrustEffect struct {
 }
 
 // BillingEffect is a staged billing movement that may pair with a trust effect.
-// Its amount uses the same signed minor-unit direction as the trust effect.
+// Kind is payment for a trust deposit, trust_application or flat_fee_credit for
+// a transfer to operating, refund, or reversal. Amounts use the trust direction.
+// For a refund or reversal, the adapter resolves the original's trust identity
+// from independent source evidence. The paired trust row must name that same
+// original. Other kinds leave these references empty.
 type BillingEffect struct {
-	SourceSystem string `json:"source_system"`
-	Dataset      string `json:"dataset"`
-	SourceID     string `json:"source_id"`
-	Kind         string `json:"kind"`
-	AmountMinor  string `json:"amount_minor"`
-	Currency     string `json:"currency"`
-	AccountID    string `json:"account_id"`
-	ClientID     string `json:"client_id"`
-	MatterID     string `json:"matter_id"`
-	EffectiveOn  string `json:"effective_on"`
-	Replay       bool   `json:"replay,omitempty"`
+	SourceSystem         string `json:"source_system"`
+	Dataset              string `json:"dataset"`
+	SourceID             string `json:"source_id"`
+	Kind                 string `json:"kind"`
+	AmountMinor          string `json:"amount_minor"`
+	Currency             string `json:"currency"`
+	AccountID            string `json:"account_id"`
+	ClientID             string `json:"client_id"`
+	MatterID             string `json:"matter_id"`
+	EffectiveOn          string `json:"effective_on"`
+	ReversesSourceSystem string `json:"reverses_source_system,omitempty"`
+	ReversesDataset      string `json:"reverses_dataset,omitempty"`
+	ReversesSourceID     string `json:"reverses_source_id,omitempty"`
+	Replay               bool   `json:"replay,omitempty"`
 }
 
 // Link is an explicit relationship between one trust effect and one billing
