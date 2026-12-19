@@ -147,8 +147,8 @@ func confirmCommitEvidence(t *testing.T, admin *client, job string) {
 		form         url.Values
 	}{
 		{sourcePath(job), "Independent evidence saved.", intake},
-		{reviewPath(job), "Evidence review recorded.", url.Values{"csrf": {admin.csrf}}},
-		{confirmPath(job), "Source evidence confirmed.", url.Values{"csrf": {admin.csrf}}},
+		{reviewPath(job), "Evidence review recorded.", sourceRevisionForm(admin.csrf, reviewRevision)},
+		{confirmPath(job), "Source evidence confirmed.", sourceRevisionForm(admin.csrf, reviewRevision)},
 	}
 	for _, step := range steps {
 		rec := admin.do("POST", step.path, step.form, "X-CSRF-Token", "")
