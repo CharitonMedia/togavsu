@@ -314,6 +314,9 @@ func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Princi
 		Namespace: profile.Namespace, SourceSystem: profile.SourceSystem, DatasetID: profile.DatasetID,
 		Payload: payload,
 	}
+	if err := a.checkOverlapRegistration(r.Context(), evidence); err != nil {
+		return err
+	}
 	if err := a.source().RegisterEvidence(r.Context(), p, evidence); err != nil {
 		return sourceFailure(err)
 	}
@@ -348,13 +351,16 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 		FirmID: install, ID: in.profile, Namespace: in.namespace,
 		SourceSystem: in.system, DatasetID: in.dataset,
 	}
-	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
-		return sourceFailure(err)
-	}
 	evidence := portableimport.Evidence{
 		FirmID: install, Reference: in.reference, Revision: in.revision,
 		Namespace: in.namespace, SourceSystem: in.system, DatasetID: in.dataset,
 		Payload: in.payload,
+	}
+	if err := a.checkOverlapRegistration(ctx, evidence); err != nil {
+		return err
+	}
+	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
+		return sourceFailure(err)
 	}
 	if err := a.source().RegisterEvidence(ctx, p, evidence); err != nil {
 		return sourceFailure(err)
@@ -418,7 +424,11 @@ func (a *portableReviewAdmin) evidenceStale(ctx context.Context, install string,
 	if err != nil {
 		return false, err
 	}
-	return !ok || current != marker.revision, nil
+	if !ok || current != marker.revision {
+		return true, nil
+	}
+	stale, _, err := a.overlapEvidenceHistory(ctx, marker.reference, marker.revision)
+	return stale, err
 }
 
 func (a *portableReviewAdmin) evidenceText(ctx context.Context, install string, marker sourceIntake) string {

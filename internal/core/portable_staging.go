@@ -208,14 +208,9 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 	if repo.InstallationID() == app.portableStaging.InstallationID() {
 		return nil, nil
 	}
-	if candidate == "" {
-		matched, err := legacyPortableStagingID(ctx, app.Pool, nil, repo)
-		if err != nil || matched == "" {
-			return nil, err
-		}
-		candidate = matched
-	}
-	if repo.InstallationID() != candidate {
+	// The old core can publish its first upload after this process opens.
+	// forJob checks database audit ownership before using this repository.
+	if candidate != "" && repo.InstallationID() != candidate {
 		return nil, nil
 	}
 	source, err := openPortableSource(repo, app.Audit, app.Users)

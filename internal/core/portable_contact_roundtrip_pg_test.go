@@ -186,6 +186,13 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if registeredNew.code != http.StatusSeeOther || !strings.Contains(registeredNew.loc, url.QueryEscape("Independent evidence saved.")) {
 		t.Fatalf("replacement evidence registration: %d %s", registeredNew.code, registeredNew.loc)
 	}
+	replayJob := stageRoundTrip(t, dest.admin, raw)
+	replayEvidence := sourceIntakeForm()
+	replayEvidence.Set("csrf", dest.admin.csrf)
+	replayed := dest.admin.do("POST", sourcePath(replayJob), replayEvidence, "X-CSRF-Token", "")
+	if replayed.code != http.StatusSeeOther || !strings.Contains(replayed.loc, url.QueryEscape(dashboard.PortableSourceStale)) {
+		t.Fatalf("superseded revision was accepted in the replacement namespace: %d %s", replayed.code, replayed.loc)
+	}
 	staleOverlap := dest.admin.do("POST", dashboard.PortableReviewPath+"/"+overlapJob+"/contacts/commit", commitFields(dest.admin.csrf, overlapApproval), "X-CSRF-Token", "")
 	if staleOverlap.code != http.StatusSeeOther || !strings.Contains(staleOverlap.loc, url.QueryEscape("The stored contact approval is no longer current.")) {
 		t.Fatalf("superseded overlap approval: %d %s", staleOverlap.code, staleOverlap.loc)
@@ -378,6 +385,71 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	clearIdentity()
 	openStaging(t.TempDir(), legacyID)
+
+	// The migration established the identity from provenance. This volume
+	// belongs to an old core that has yet to acknowledge its first upload.
+	lateCfg := dest.cfg
+	lateCfg.DataDir = t.TempDir()
+	lateRepo, err := openPortableStaging(lateCfg.DataDir, lateCfg.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lateReplacement, err := Open(ctx, lateCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lateReplacement.Close() })
+	if lateReplacement.PortableStaging().InstallationID() != legacyID {
+		t.Fatal("opening the old volume replaced the restored provenance identity")
+	}
+	lateHandler := lateReplacement.Handler()
+	dest.handler.Store(&lateHandler)
+	lateJob, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lateRepo.Stage(ctx, portableimport.Scope{Owner: lateRepo.InstallationID(), Job: lateJob}, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	lateReviewPath := dashboard.PortableReviewPath + "/" + lateJob
+	unpublished := dest.admin.must(http.StatusOK, "GET", lateReviewPath, nil)
+	if !strings.Contains(unpublished.body, dashboard.PortableReviewUnavailable) {
+		t.Fatal("the replacement exposed a preview without a staged audit")
+	}
+	if err := oldReview.recordTransition(ctx, roundTripAdmin(dest.adminID), lateJob, "staged"); err != nil {
+		t.Fatal(err)
+	}
+	published := dest.admin.must(http.StatusOK, "GET", lateReviewPath, nil)
+	if !strings.Contains(published.body, "Review status") || !strings.Contains(published.body, lateJob) {
+		t.Fatal("the replacement did not discover the late legacy upload")
+	}
+	lateEvidence := sourceIntakeForm()
+	lateEvidence.Set("csrf", dest.admin.csrf)
+	lateEvidence.Set("evidence_reference", "late-overlap-evidence")
+	saved := dest.admin.do("POST", sourcePath(lateJob), lateEvidence, "X-CSRF-Token", "")
+	if saved.code != http.StatusSeeOther || !strings.Contains(saved.loc, url.QueryEscape("Independent evidence saved.")) {
+		t.Fatalf("legacy evidence registration: %d %s", saved.code, saved.loc)
+	}
+	replacementJob := stageRoundTrip(t, dest.admin, raw)
+	lateEvidence.Set("evidence_revision", reviewRevisionNext)
+	lateEvidence.Set("evidence_payload", reviewNewerEvidence)
+	saved = dest.admin.do("POST", sourcePath(replacementJob), lateEvidence, "X-CSRF-Token", "")
+	if saved.code != http.StatusSeeOther || !strings.Contains(saved.loc, url.QueryEscape("Independent evidence saved.")) {
+		t.Fatalf("replacement evidence registration: %d %s", saved.code, saved.loc)
+	}
+	stalePage := dest.admin.must(http.StatusOK, "GET", lateReviewPath, nil)
+	if !strings.Contains(stalePage.body, "Save newer evidence revision") || strings.Contains(stalePage.body, reviewEvidenceSecret) {
+		t.Fatal("the stale legacy preview did not offer to refresh its evidence")
+	}
+	refresh := url.Values{"csrf": {dest.admin.csrf}, "evidence_revision": {reviewRevisionNext}, "evidence_payload": {reviewNewerEvidence}}
+	refreshed := dest.admin.do("POST", sourcePath(lateJob), refresh, "X-CSRF-Token", "")
+	if refreshed.code != http.StatusSeeOther || !strings.Contains(refreshed.loc, url.QueryEscape("Independent evidence saved.")) {
+		t.Fatalf("refresh legacy evidence: %d %s", refreshed.code, refreshed.loc)
+	}
+	refreshedPage := dest.admin.must(http.StatusOK, "GET", lateReviewPath, nil)
+	if !strings.Contains(refreshedPage.body, reviewNewerEvidence) || !strings.Contains(refreshedPage.body, "Record evidence review") {
+		t.Fatal("the refreshed evidence was unavailable for review")
+	}
 }
 
 type roundTripSaved struct {

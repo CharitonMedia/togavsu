@@ -67,49 +67,58 @@ func (a *portableReviewAdmin) lockOverlapEvidence(ctx context.Context) (func(), 
 	return a.lockUpload(ctx, portableimport.Scope{Owner: "portable-import-overlap", Job: "evidence"})
 }
 
-func (a *portableReviewAdmin) checkOverlapEvidence(ctx context.Context, reference, revision string) error {
+// A revision keeps its first publication time when copied into the other
+// namespace. A later revision supersedes it in both namespaces.
+func (a *portableReviewAdmin) overlapEvidenceHistory(ctx context.Context, reference, revision string) (stale, peerPublished bool, err error) {
 	peer := a.overlapPeer()
 	if peer == nil {
+		return false, false, nil
+	}
+	localID := portablesource.EvidenceRegistrationAuditEntityID(a.repo().InstallationID(), reference)
+	peerID := portablesource.EvidenceRegistrationAuditEntityID(peer.InstallationID(), reference)
+	var first, newer sql.NullInt64
+	err = a.app.Pool.QueryRowContext(ctx, `WITH revisions AS (
+		SELECT new_value, MIN(created_at) AS first_published, BOOL_OR(entity_id = $3) AS on_peer
+		FROM core.audit_log
+		WHERE entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $3)
+		GROUP BY new_value
+	)
+	SELECT MAX(first_published) FILTER (WHERE new_value = $2),
+	       MAX(first_published) FILTER (WHERE new_value <> $2),
+	       COALESCE(BOOL_OR(on_peer) FILTER (WHERE new_value = $2), FALSE)
+	FROM revisions`, localID, revision, peerID).Scan(&first, &newer, &peerPublished)
+	return first.Valid && newer.Valid && newer.Int64 >= first.Int64, peerPublished, err
+}
+
+func (a *portableReviewAdmin) checkOverlapEvidence(ctx context.Context, reference, revision string) error {
+	if a.overlapPeer() == nil {
 		return nil
 	}
-	if a.app.portableOverlap != nil {
-		verified, err := legacyPortableStagingID(ctx, a.app.Pool, nil, peer)
-		if err != nil {
-			return sourceUnavailable()
-		}
-		if verified == "" {
-			return nil
-		}
+	evidence, ok, err := a.repo().Evidence(ctx, a.repo().InstallationID(), reference, revision)
+	if err != nil || !ok {
+		return sourceUnavailable()
 	}
-	current, exists, err := peer.CurrentEvidenceRevision(ctx, peer.InstallationID(), reference)
+	return a.checkOverlapRegistration(ctx, evidence)
+}
+
+func (a *portableReviewAdmin) checkOverlapRegistration(ctx context.Context, evidence portableimport.Evidence) error {
+	stale, peerPublished, err := a.overlapEvidenceHistory(ctx, evidence.Reference, evidence.Revision)
 	if err != nil {
 		return sourceUnavailable()
 	}
-	if !exists {
+	if stale {
+		return sourceStale()
+	}
+	if !peerPublished {
 		return nil
 	}
-	if current != revision {
-		localAuditID := portablesource.EvidenceRegistrationAuditEntityID(a.repo().InstallationID(), reference)
-		peerAuditID := portablesource.EvidenceRegistrationAuditEntityID(peer.InstallationID(), reference)
-		var localPublished, peerPublished sql.NullInt64
-		if err := a.app.Pool.QueryRowContext(ctx, `SELECT
-			MAX(CASE WHEN entity_id = $1 AND new_value = $2 THEN created_at END),
-			MAX(CASE WHEN entity_id = $3 AND new_value = $4 THEN created_at END)
-			FROM core.audit_log WHERE entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $3)`,
-			localAuditID, revision, peerAuditID, current).Scan(&localPublished, &peerPublished); err != nil {
-			return sourceUnavailable()
-		}
-		if !localPublished.Valid || !peerPublished.Valid || localPublished.Int64 <= peerPublished.Int64 {
-			return sourceStale()
-		}
-		return nil
-	}
-	left, leftOK, leftErr := a.repo().Evidence(ctx, a.repo().InstallationID(), reference, revision)
-	right, rightOK, rightErr := peer.Evidence(ctx, peer.InstallationID(), reference, revision)
-	if leftErr != nil || rightErr != nil || !leftOK || !rightOK {
+	peer := a.overlapPeer()
+	other, ok, err := peer.Evidence(ctx, peer.InstallationID(), evidence.Reference, evidence.Revision)
+	if err != nil || !ok {
 		return sourceUnavailable()
 	}
-	if left.Namespace != right.Namespace || left.SourceSystem != right.SourceSystem || left.DatasetID != right.DatasetID || !bytes.Equal(left.Payload, right.Payload) {
+	if evidence.Namespace != other.Namespace || evidence.SourceSystem != other.SourceSystem ||
+		evidence.DatasetID != other.DatasetID || !bytes.Equal(evidence.Payload, other.Payload) {
 		return sourceStale()
 	}
 	return nil
