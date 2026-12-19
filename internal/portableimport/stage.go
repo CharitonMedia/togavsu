@@ -12,7 +12,7 @@ import (
 	"sync"
 )
 
-// MaxProjectionBytes bounds the total normalized record bytes for one upload.
+// MaxProjectionBytes bounds the normalized record bytes and per-record export IDs for one upload.
 const MaxProjectionBytes = 32 << 20
 
 const (
