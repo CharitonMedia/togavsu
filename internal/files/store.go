@@ -567,6 +567,25 @@ func (s *store) folders(ctx context.Context, matter domain.ID) ([]Folder, error)
 	return out, rows.Err()
 }
 
+// lockFolder holds a folder's row FOR UPDATE until the transaction ends and
+// reports whether the row is still there. FOR UPDATE conflicts with the FOR NO
+// KEY UPDATE an approved import holds on its destination folder, so a delete
+// either waits for that import to commit and then sees its files, or locks
+// first and the import finds the folder gone. Under READ COMMITTED the reads
+// after this one see whatever the waited-for transaction committed.
+func (s *store) lockFolder(ctx context.Context, id domain.ID) (bool, error) {
+	query := `SELECT id FROM folders WHERE id = ?`
+	if s.dialect == "postgres" {
+		query += " FOR UPDATE"
+	}
+	var got string
+	err := s.row(ctx, query, id).Scan(&got)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *store) folderInUse(ctx context.Context, id domain.ID) (bool, error) {
 	var n int
 	err := s.row(ctx, `SELECT COUNT(*) FROM files WHERE folder = ? AND purged_at = 0`, id).Scan(&n)

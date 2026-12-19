@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 )
 
@@ -40,23 +41,28 @@ func WithTx(ctx context.Context, pool *sql.DB, fn func(ctx context.Context) erro
 // nil, or it is the commit's own error and the outcome is not known, because
 // PostgreSQL may have committed a write whose reply was lost.
 //
-// The transaction itself is begun without ctx's cancellation. Every statement
-// fn runs still uses ctx and stops when ctx ends, and the deferred rollback
-// still ends the transaction. Without this, database/sql could roll the
-// transaction back, or the driver could abandon COMMIT midway, when ctx ends
-// after the check below, and the caller could not tell a rollback from a commit
-// whose reply was lost. A COMMIT once sent waits for the server's reply.
+// The connection is taken from pool with ctx, so a caller that ends while
+// waiting for a free connection returns at once. The transaction itself is
+// begun on that connection without ctx's cancellation. Every statement fn runs
+// still uses ctx and stops when ctx ends, and the deferred rollback still ends
+// the transaction. Without this, database/sql could roll the transaction back,
+// or the driver could abandon COMMIT midway, when ctx ends after the check
+// below, and the caller could not tell a rollback from a commit whose reply was
+// lost. A COMMIT once sent waits for the server's reply. The connection goes
+// back to pool before any OnFinish callback runs, so a callback that needs
+// pool can have it even when pool has one connection.
 func WithTxCommit(ctx context.Context, pool *sql.DB, fn func(ctx context.Context) error) (sent bool, err error) {
 	if Tx(ctx, pool) != nil {
 		return false, fn(ctx)
 	}
-	tx, err := pool.BeginTx(context.WithoutCancel(ctx), nil)
+	conn, tx, err := beginDetached(ctx, pool)
 	if err != nil {
 		return false, err
 	}
 	var done []func(context.Context)
 	defer func() {
 		_ = tx.Rollback()
+		_ = conn.Close()
 		for _, f := range done {
 			f(context.WithoutCancel(ctx))
 		}
@@ -79,6 +85,31 @@ func WithTxCommit(ctx context.Context, pool *sql.DB, fn func(ctx context.Context
 		return false, err
 	}
 	return true, err
+}
+
+// beginDetached takes a connection from pool with ctx and begins a transaction
+// on it without ctx's cancellation. Like pool.BeginTx it tries another
+// connection when the one it took is broken.
+func beginDetached(ctx context.Context, pool *sql.DB) (*sql.Conn, *sql.Tx, error) {
+	for attempt := 0; ; attempt++ {
+		conn, err := pool.Conn(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		// A context that ended while the connection was acquired never begins.
+		if err := ctx.Err(); err != nil {
+			_ = conn.Close()
+			return nil, nil, err
+		}
+		tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
+		if err == nil {
+			return conn, tx, nil
+		}
+		_ = conn.Close()
+		if !errors.Is(err, driver.ErrBadConn) || attempt == 2 {
+			return nil, nil, err
+		}
+	}
 }
 
 // beforeCommit runs in WithTxCommit after fn returned and before the
