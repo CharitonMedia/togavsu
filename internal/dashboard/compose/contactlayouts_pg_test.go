@@ -1,8 +1,10 @@
 package compose
 
 import (
+	"html"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -92,6 +94,37 @@ func TestContactScreensArrangePerUser(t *testing.T) {
 	}
 	side := e.staff.must(http.StatusOK, "GET", page, nil).body
 	has(t, side[strings.Index(side, `class="contact-col contact-side"`):], `data-panel="contact.identity"`)
+
+	// A capture stays reviewable when Contact details is hidden, and Customize
+	// brings it back with the form.
+	card := "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Lovelace;Ada;;;\r\nFN:Ada Lovelace\r\nEMAIL:ada@example.test\r\nEND:VCARD\r\n"
+	captured := e.staff.do("POST", "/practice/contacts/capture", url.Values{"csrf": {e.staff.csrf}, "kind": {"person"}, "text": {card}}, "X-CSRF-Token", "")
+	if captured.code != http.StatusOK || !strings.Contains(captured.body, "Ada Lovelace") || !strings.Contains(captured.body, `id="contact-capture-review"`) || !strings.Contains(captured.body, `id="contact-capture-apply"`) {
+		t.Fatalf("capture review %d", captured.code)
+	}
+	link := regexp.MustCompile(`href="([^"]+)"`).FindStringSubmatch(regexp.MustCompile(`<a [^>]*id="edit-layout"`).FindString(captured.body))
+	if link == nil {
+		t.Fatal("capture has no customize link")
+	}
+	back := html.UnescapeString(link[1])
+	if !strings.Contains(back, "capture=") {
+		t.Fatalf("customize drops the capture: %s", back)
+	}
+	e.staff.must(http.StatusOK, "PUT", "/api/v1/me/layout?page=practice-contact-new", map[string]any{"widgets": widgets(
+		contactMain("capture", 0), contactMain("form", 1), contactSide("tips", 0, false), contactSide("sensitive", 1, false))})
+	e.staff.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/form/hide?page=practice-contact-new", nil)
+	hidden := e.staff.must(http.StatusOK, "GET", back, nil).body
+	if strings.Contains(hidden, `data-panel="form"`) || !strings.Contains(hidden, "Ada Lovelace") || !strings.Contains(hidden, `id="contact-capture-apply"`) || !strings.Contains(hidden, "ada@example.test") {
+		t.Fatal("a hidden contact form hid the capture review")
+	}
+	shown := e.staff.form("/pages/practice-contact-new/panels/form/show", url.Values{"back": {back}})
+	if !strings.Contains(shown.loc, "capture=") {
+		t.Fatalf("showing the form dropped the capture: %s", shown.loc)
+	}
+	restored := e.staff.must(http.StatusOK, "GET", shown.loc, nil).body
+	if !strings.Contains(restored, `data-panel="form"`) || !strings.Contains(restored, "Ada Lovelace") || !strings.Contains(restored, "ada@example.test") {
+		t.Fatal("Customize did not bring the capture back with the form")
+	}
 }
 
 // A client-only user cannot read or change a contact screen's layout.

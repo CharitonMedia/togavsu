@@ -259,6 +259,29 @@ func TestSharedLayoutWritesPublishOnce(t *testing.T) {
 	}
 }
 
+// A role-layout write without widgets is refused and leaves the saved default. An
+// explicit empty list clears it.
+func TestRoleLayoutRequiresWidgets(t *testing.T) {
+	e := newEnv(t)
+	e.matter("Estate of Widgets", nil)
+	path := "/api/v1/role-layouts/staff?page=matter-files"
+	widgets := []map[string]any{{"widget_id": "files", "x": 0, "y": 0, "w": 8, "h": 1}}
+	e.admin.must(http.StatusOK, "PUT", path, map[string]any{"role": "staff", "page": "matter-files", "widgets": widgets})
+	before := e.admin.must(http.StatusOK, "GET", path, nil).body
+	for _, body := range []any{nil, map[string]any{"role": "staff", "page": "matter-files"}, []any{}} {
+		if r := e.admin.do("PUT", path, body); r.code == http.StatusOK {
+			t.Fatalf("missing widgets stored a layout: %d %s", r.code, r.body)
+		}
+		if got := e.admin.must(http.StatusOK, "GET", path, nil).body; got != before {
+			t.Fatalf("refused write changed the role layout: %s", got)
+		}
+	}
+	cleared := e.admin.must(http.StatusOK, "PUT", path, map[string]any{"role": "staff", "page": "matter-files", "widgets": []any{}})
+	if widgets, _ := cleared.json["widgets"].([]any); len(widgets) != 0 {
+		t.Fatalf("empty widgets did not clear: %s", cleared.body)
+	}
+}
+
 // An admin customizes a page and saves the arrangement as the layout staff start from.
 // A new staff user sees it; a staff user cannot set or read role layouts; home's role
 // layouts are unchanged; the setup bar offers the picker to admins only.

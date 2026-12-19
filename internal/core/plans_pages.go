@@ -486,7 +486,7 @@ func (a *App) newPlanPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if found {
 		id := strings.TrimSpace(r.URL.Query().Get("draft"))
-		view.Draft = id
+		view.Draft, view.Key = id, id
 		view.back = "/billing/plans/new?draft=" + url.QueryEscape(id)
 		a.touchPlanDraft(p.UserID, "/billing/plans/new", id)
 	} else {
@@ -526,6 +526,11 @@ func (a *App) fillPlanPreview(ctx context.Context, p domain.Principal, action, c
 	view.Submit = "Send the plan to " + preview.PayerName
 	view.back = a.planDraftBack(p.UserID, action, currentID, in, true)
 	view.Draft = draftID(view.back)
+	// The draft id is the send form's idempotency key, so two tabs of this preview
+	// are one submission.
+	if view.Draft != "" {
+		view.Key = view.Draft
+	}
 }
 
 // draftID is the opaque id in a layout return address.
@@ -578,6 +583,9 @@ func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action
 		view.Submit = "Send the plan to " + preview.PayerName
 		view.back = a.planDraftBack(p.UserID, action, posted, in, true)
 		view.Draft = draftID(view.back)
+		if view.Draft != "" {
+			view.Key = view.Draft
+		}
 		a.renderPlanForm(w, r, title, view)
 		return
 	}
@@ -586,6 +594,10 @@ func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action
 		return
 	}
 	raw, _ := json.Marshal(in)
+	// A draft's id is the idempotency key, including a second tab that rendered its own key.
+	if posted != "" {
+		r.PostForm.Set("idempotency_key", posted)
+	}
 	formKey(r)
 	res, _, err := a.idempotentTx(r.Context(), p, action, r.Header.Get("Idempotency-Key"), raw, func(ctx context.Context) (idemResult, error) {
 		plan, err := save(ctx, p, in)
@@ -659,7 +671,7 @@ func (a *App) editPlanPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if found {
 		id := strings.TrimSpace(r.URL.Query().Get("draft"))
-		view.Draft = id
+		view.Draft, view.Key = id, id
 		view.back = action + "?draft=" + url.QueryEscape(id)
 		a.touchPlanDraft(p.UserID, action, id)
 	}
@@ -857,7 +869,7 @@ var planCard = template.Must(template.New("card").Funcs(planFuncs).Parse(`<link 
 </dl>{{end}}{{end}}
 {{define "amount"}}{{if .Amount}}<p>This charges {{money .Amount}} once. LawPay's schedule for the other installments doesn't change.</p>{{end}}{{end}}
 {{define "authorization"}}{{if .AuthText}}<p{{if .Portal}} class="card"{{end}} id="plan-authorization">{{.AuthText}}</p>{{end}}{{end}}
-{{define "payment"}}{{if not .Portal}}{{template "amount" .}}
+{{define "payment"}}{{if not .Portal}}<div id="plan-pay-terms">{{template "plan" .}}{{template "authorization" .}}</div>{{template "amount" .}}
 {{end}}<form id="plan-form"{{if .Portal}} class="card"{{end}} method="post" action="{{.Action}}" data-hosted-fields="{{.Hosted}}" data-public-key="{{.PublicKey}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="idempotency_key" value="{{.Key}}">
@@ -906,7 +918,7 @@ var planModuleCard = template.Must(template.New("module").Funcs(planFuncs).Parse
 {{if .Note}}<dt>Note from the firm</dt><dd>{{.Note}}</dd>{{end}}
 </dl>{{end}}{{end}}
 {{define "authorization"}}{{if .AuthText}}<p{{if .Portal}} class="card"{{end}} id="plan-authorization">{{.AuthText}}</p>{{end}}{{end}}
-{{define "payment"}}<form id="plan-module-form"{{if .Portal}} class="card"{{end}} method="post" action="{{.Action}}">
+{{define "payment"}}{{if not .Portal}}<div id="plan-pay-terms">{{template "plan" .}}{{template "authorization" .}}</div>{{end}}<form id="plan-module-form"{{if .Portal}} class="card"{{end}} method="post" action="{{.Action}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="idempotency_key" value="{{.Key}}">
 {{if .Authorize}}<p><label><input type="checkbox" name="authorize" value="true" required> {{.Authorize}}</label></p>{{end}}

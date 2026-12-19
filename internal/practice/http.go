@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -48,6 +49,19 @@ type Handler struct {
 	// Source reads dropped files and filed documents for the new contact form.
 	// Nil still accepts pasted text, vCard and email. The core sets it to Doc Tender.
 	Source SourceReader
+
+	captureMu sync.Mutex
+	captures  map[string]keptCapture
+}
+
+// keptCapture is one contact review, so Customize can return to it. The browser
+// only sees its id.
+type keptCapture struct {
+	owner domain.ID
+	kind  string
+	form  url.Values
+	view  *CaptureView
+	at    time.Time
 }
 
 // SetSource wires document reading for contact capture. Nil leaves paste, vCard and email.
@@ -55,6 +69,65 @@ func (h *Handler) SetSource(s SourceReader) {
 	if h != nil {
 		h.Source = s
 	}
+}
+
+// keepCapture stores a contact review for this caller. current, when it is theirs,
+// is updated so Customize keeps one address.
+func (h *Handler) keepCapture(owner domain.ID, current, kind string, form url.Values, view *CaptureView) string {
+	if h == nil || view == nil || owner.IsZero() {
+		return ""
+	}
+	now := time.Now().UTC()
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
+	if h.captures == nil {
+		h.captures = map[string]keptCapture{}
+	}
+	for id, d := range h.captures {
+		if d.at.IsZero() || now.Sub(d.at) > domain.SavedAnswerBackTTL {
+			delete(h.captures, id)
+		}
+	}
+	copied := url.Values{}
+	for k, v := range form {
+		copied[k] = append([]string(nil), v...)
+	}
+	current = strings.TrimSpace(current)
+	if d, ok := h.captures[current]; ok && d.owner == owner {
+		d.kind, d.form, d.view, d.at = kind, copied, view, now
+		h.captures[current] = d
+		return current
+	}
+	nid, err := domain.NewID()
+	if err != nil {
+		return ""
+	}
+	h.captures[string(nid)] = keptCapture{owner: owner, kind: kind, form: copied, view: view, at: now}
+	return string(nid)
+}
+
+// loadCapture reads a review this caller stored. Anyone else's id is not found.
+func (h *Handler) loadCapture(owner domain.ID, id string) (string, url.Values, *CaptureView, bool) {
+	if h == nil || owner.IsZero() || strings.TrimSpace(id) == "" {
+		return "", nil, nil, false
+	}
+	now := time.Now().UTC()
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
+	d, ok := h.captures[id]
+	if !ok || d.owner != owner || d.at.IsZero() || now.Sub(d.at) > domain.SavedAnswerBackTTL {
+		if ok {
+			delete(h.captures, id)
+		}
+		return "", nil, nil, false
+	}
+	d.at = now
+	h.captures[id] = d
+	copied := url.Values{}
+	for k, v := range d.form {
+		copied[k] = append([]string(nil), v...)
+	}
+	return d.kind, copied, d.view, true
 }
 
 // ModulePanel is one module's items on the matter screen.

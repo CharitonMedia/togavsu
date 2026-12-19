@@ -598,14 +598,30 @@ func (h *Handler) putRoleLayoutJSON(w http.ResponseWriter, r *http.Request, p do
 		help.WriteErr(w, domain.Invalid("body", "request body is too large"))
 		return
 	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		help.WriteErr(w, domain.Invalid("widgets", "widgets is required"))
+		return
+	}
+	var probe struct {
+		Role    string          `json:"role"`
+		Page    string          `json:"page"`
+		Widgets json.RawMessage `json:"widgets"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&probe); err != nil {
+		help.WriteErr(w, domain.Invalid("body", "the body is not a role layout"))
+		return
+	}
+	// An omitted widgets field is a mistake. An empty list is a deliberate clear.
+	if len(bytes.TrimSpace(probe.Widgets)) == 0 || string(probe.Widgets) == "null" {
+		help.WriteErr(w, domain.Invalid("widgets", "widgets is required"))
+		return
+	}
 	var in RoleLayout
-	if len(bytes.TrimSpace(raw)) > 0 {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&in); err != nil {
-			help.WriteErr(w, domain.Invalid("body", "the body is not a role layout"))
-			return
-		}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		help.WriteErr(w, domain.Invalid("body", "the body is not a role layout"))
+		return
 	}
 	if in.Role != "" && string(in.Role) != r.PathValue("role") {
 		help.WriteErr(w, domain.Invalid("role", "the body role must match the path"))

@@ -217,6 +217,26 @@ func TestPayScreensDrawPanels(t *testing.T) {
 		t.Fatal("the edit panel redirect dropped the schedule")
 	}
 
+	// Hiding the plan and the authorization wording still leaves both next to the
+	// phone enrollment submit button.
+	phone := screens[3]
+	var phoneLayout struct {
+		Widgets []map[string]any `json:"widgets"`
+	}
+	if err := json.Unmarshal([]byte(f.staff.must(http.StatusOK, "GET", "/api/v1/me/layout?page="+phone.page, nil).body), &phoneLayout); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range phoneLayout.Widgets {
+		if w["widget_id"] == "plan" || w["widget_id"] == "authorization" {
+			w["hidden"] = true
+		}
+	}
+	f.staff.must(http.StatusOK, "PUT", "/api/v1/me/layout?page="+phone.page, map[string]any{"widgets": phoneLayout.Widgets})
+	enroll := f.staff.must(http.StatusOK, "GET", phone.path, nil).body
+	if strings.Contains(enroll, `data-panel="plan"`) || strings.Contains(enroll, `data-panel="authorization"`) || !strings.Contains(enroll, `id="plan-pay-terms"`) || !strings.Contains(enroll, "Read this to the client") || !strings.Contains(enroll, `id="plan-form"`) || !strings.Contains(enroll, "Second v. Sample") {
+		t.Fatal("phone enrollment can be submitted without the wording or the terms")
+	}
+
 	// The client's portal plan page has no panels.
 	taken := strings.Split(strings.Split(screens[4].path, "?")[0], "/")[3]
 	if portal := r.client.must(http.StatusOK, "GET", "/portal/plans/"+taken, nil); strings.Contains(portal.body, "data-panel=") || !strings.Contains(portal.body, "Cancel my payment plan") {

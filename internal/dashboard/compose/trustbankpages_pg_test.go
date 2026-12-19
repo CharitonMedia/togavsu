@@ -3,9 +3,12 @@ package compose
 import (
 	"bytes"
 	"encoding/json"
+	"html"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -99,7 +102,20 @@ func TestTrustBankPagesDrawPanelsAndSetupBar(t *testing.T) {
 	if r.code != http.StatusOK || !strings.Contains(r.body, "Import choices") {
 		t.Fatalf("CSV import asks for columns: %d %.1500s", r.code, r.body)
 	}
-	has(t, r.body, `data-panel="import-choose"`, `data-panel="import-sample"`, "Synthetic bank fee", `href="`+bank+`/import?edit=1"`)
+	has(t, r.body, `data-panel="import-choose"`, `data-panel="import-sample"`, "Synthetic bank fee")
+	var importHref string
+	for _, m := range regexp.MustCompile(`href="([^"]+)"`).FindAllStringSubmatch(r.body, -1) {
+		raw := html.UnescapeString(m[1])
+		if strings.Contains(raw, bank+"/import?") {
+			importHref = raw
+			break
+		}
+	}
+	u, err := url.Parse(importHref)
+	posted := regexp.MustCompile(`name="upload_id" value="([^"]+)"`).FindStringSubmatch(r.body)
+	if err != nil || u.Query().Get("edit") != "1" || u.Query().Get("upload_id") == "" || posted == nil || posted[1] != u.Query().Get("upload_id") {
+		t.Fatalf("import customize href %q upload %v", importHref, posted)
+	}
 	lacks(t, r.body, `data-panel="import-result"`)
 
 	// Every page is listed for agents.

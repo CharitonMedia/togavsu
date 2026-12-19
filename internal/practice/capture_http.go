@@ -52,6 +52,7 @@ type captureJSON struct {
 	Notice     string           `json:"notice"`
 	Error      string           `json:"error"`
 	AINote     string           `json:"ai_note"`
+	CaptureID  string           `json:"capture_id,omitempty"`
 	Candidates []captureWire    `json:"candidates"`
 	Duplicates []captureDupJSON `json:"duplicates"`
 }
@@ -389,7 +390,7 @@ func (h *Handler) renderCapture(w http.ResponseWriter, r *http.Request, p domain
 		return
 	}
 	if wantsCaptureJSON(r) {
-		writeJSON(w, status, captureJSON{Notice: notice, Error: errMsg, AINote: aiNote, Candidates: wires, Duplicates: dupJSON(dups)})
+		writeJSON(w, status, captureJSON{Notice: notice, Error: errMsg, AINote: aiNote, CaptureID: h.keepCapture(p.UserID, r.URL.Query().Get("capture"), kind, form, view), Candidates: wires, Duplicates: dupJSON(dups)})
 		return
 	}
 	h.renderNewContact(w, r, p, kind, form, "", status, view)

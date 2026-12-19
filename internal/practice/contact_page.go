@@ -149,6 +149,12 @@ func (h *Handler) newContactPage(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("kind") == KindOrganization {
 		kind = KindOrganization
 	}
+	if id := strings.TrimSpace(r.URL.Query().Get("capture")); id != "" {
+		if keptKind, form, view, ok := h.loadCapture(p.UserID, id); ok {
+			h.renderNewContact(w, r, p, keptKind, form, "", http.StatusOK, view)
+			return
+		}
+	}
 	h.renderNewContact(w, r, p, kind, url.Values{}, "", http.StatusOK, nil)
 }
 
@@ -195,8 +201,17 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 		scripts = []string{"/ui/static/contact-capture.js"}
 	}
 	back := "/practice/contacts/new"
+	q := url.Values{}
 	if kind == KindOrganization {
-		back += "?kind=" + KindOrganization
+		q.Set("kind", KindOrganization)
+	}
+	if capture != nil {
+		if id := h.keepCapture(p.UserID, r.URL.Query().Get("capture"), kind, form, capture); id != "" {
+			q.Set("capture", id)
+		}
+	}
+	if len(q) > 0 {
+		back += "?" + q.Encode()
 	}
 	// The paste and drop panel is offered only to a person who may create contacts.
 	keep := func(id string) bool { return id != NewContactPanelCapture || screen.CanCapture }

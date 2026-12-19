@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"net/http/httptest"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -88,7 +89,20 @@ func (h *Handler) layoutAnswer(w http.ResponseWriter, r *http.Request, c Caller,
 		writeResult(w, http.StatusOK, map[string]bool{"acknowledged": true}, nil)
 		return
 	}
-	h.layoutGet(w, r, c)
+	// The change is already saved. If reading the arrangement fails, answer with an
+	// acknowledgement the idempotency record can replay, instead of an error that
+	// would run the change again.
+	rec := httptest.NewRecorder()
+	h.layoutGet(rec, r, c)
+	if rec.Code < http.StatusOK || rec.Code >= http.StatusMultipleChoices {
+		writeResult(w, http.StatusOK, map[string]bool{"acknowledged": true}, nil)
+		return
+	}
+	for k, vals := range rec.Header() {
+		w.Header()[k] = vals
+	}
+	w.WriteHeader(rec.Code)
+	_, _ = w.Write(rec.Body.Bytes())
 }
 
 func (h *Handler) layoutGet(w http.ResponseWriter, r *http.Request, c Caller) {

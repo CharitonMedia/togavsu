@@ -44,7 +44,18 @@
         {{if $c.Snippet}}<p>{{$c.Snippet}}</p>{{end}}
         {{if $c.Uncertain}}<p>Check these fields. Anything that wasn't in the material was left blank.</p>{{end}}
         {{range $c.Unmapped}}<p>{{.}}</p>{{end}}
-        {{if eq $i 0}}<p>These values are in the form.</p>{{else}}
+        {{if eq $i 0}}
+        <dl id="contact-capture-review">
+          {{range $name, $vals := $f}}{{if and (ne $name "csrf") (ne $name "idempotency_key") (ne $name "kind") (index $vals 0)}}<div><dt>{{$name}}</dt><dd>{{index $vals 0}}</dd></div>{{end}}{{end}}
+        </dl>
+        <form method="post" action="{{$s.FormAction}}" id="contact-capture-apply">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="kind" value="{{$s.Kind}}">
+          <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
+          {{range $name, $vals := $f}}{{if and (ne $name "csrf") (ne $name "idempotency_key") (ne $name "kind") (index $vals 0)}}<input type="hidden" name="{{$name}}" value="{{index $vals 0}}">{{end}}{{end}}
+          <button type="submit" class="primary">{{$s.FormSubmit}}</button>
+        </form>
+        {{else}}
         <form method="post" action="/practice/contacts/capture">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
           <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
@@ -62,7 +73,13 @@
       <p>This may be <a href="/practice/contacts/{{.ID}}">{{.Name}}</a> ({{.Why}}). That contact was not changed.</p>
       {{if .SameKind}}
       <p>This update saves the contact fields below. It does not attach a matter or save an SSN or EIN.</p>
-      <button type="submit" form="contact-form" formaction="/practice/contacts/{{.ID}}/from-capture" name="update_idempotency_key" value="{{.Key}}">Update {{.Name}}</button>
+      <form method="post" action="/practice/contacts/{{.ID}}/from-capture">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input type="hidden" name="kind" value="{{$s.Kind}}">
+        <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
+        {{range $name, $vals := $f}}{{if and (ne $name "csrf") (ne $name "idempotency_key") (ne $name "kind") (index $vals 0)}}<input type="hidden" name="{{$name}}" value="{{index $vals 0}}">{{end}}{{end}}
+        <button type="submit" name="update_idempotency_key" value="{{.Key}}">Update {{.Name}}</button>
+      </form>
       {{else}}
       <p>This contact is a different kind, so updating it would change that record. It was left unchanged.</p>
       {{end}}
