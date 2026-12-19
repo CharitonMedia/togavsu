@@ -570,14 +570,16 @@ LANE_WORKFLOW = ".github/workflows/lane-agent.yml"
 # GitHub-hosted lane: zen on OpenCode Zen's free models with no key, nvidia on NVIDIA's API with
 # NVIDIA_API_KEY. Each takes an ordered model list from the plan (zen_models, nvidia_models) and uses the first
 # model that answers.
-LANE_WORKERS = ("claude", "cursor", "codex", "zen", "nvidia")
-OPENCODE_WORKERS = {"zen": "zen_models", "nvidia": "nvidia_models"}
+# go runs OpenCode Go on Patrick's Go plan with OPENCODE_API_KEY, openrouter runs OpenRouter with OPENROUTER_API_KEY.
+LANE_WORKERS = ("claude", "cursor", "codex", "zen", "go", "openrouter", "nvidia")
+OPENCODE_WORKERS = {"zen": "zen_models", "go": "go_models", "openrouter": "openrouter_models", "nvidia": "nvidia_models"}
 OPENCODE_MODEL_LIMIT = 8  # Models one OpenCode lane may try, in order.
 LANE_MODEL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,80}"  # Mirrors the Lane agent workflow's dispatch check.
 LANE_MODELS_PATTERN = LANE_MODEL_PATTERN + "(?:," + LANE_MODEL_PATTERN + "){0,%d}" % (OPENCODE_MODEL_LIMIT - 1)
 DEFAULT_LIMIT_RETRY = dt.timedelta(minutes=60)  # A limited worker with no reset time is tried again after this.
 WORKER_NAMES = {"cursor-tag": "Cursor (GitHub app)", "cursor": "Cursor CLI", "claude": "Claude Code",
-                "codex": "Codex", "zen": "OpenCode Zen", "nvidia": "NVIDIA"}
+                "codex": "Codex", "zen": "OpenCode Zen", "go": "OpenCode Go", "openrouter": "OpenRouter",
+                "nvidia": "NVIDIA"}
 # A worker's own message that it is out of usage, rate limited or out of credits. Read only from the worker's error
 # output or from a Cursor reply that is not a finished run, never from the code or a summary of finished work.
 LIMIT_TEXT = re.compile(r"usage limit (?:reached|exceeded|hit)|(?:reached|exceeded|hit) (?:your|the) (?:usage |rate |spend )?limit\b"
@@ -690,7 +692,8 @@ class ActionsRemote(Remote):
     push_url = "https://github.com/" + REPO + ".git"  # Owner credentials via gh's git credential helper.
 
     def __init__(self, state_dir, repo_dir, dry=False, new_on_cursor=False, worker="claude", model=None, base="main",
-                 shares=None, codex_model=None, models=None, rollover=None, limit_retry=None):
+                 shares=None, codex_model=None, models=None, rollover=None, limit_retry=None, worker_retry=None,
+                 lane_limits=None):
         shares = dict(shares or {worker: 1})
         for name, weight in shares.items():
             if name not in WORKERS:
@@ -727,6 +730,15 @@ class ActionsRemote(Remote):
         self.shares = shares
         self.rollover = rollover
         self.limit_retry = limit_retry or DEFAULT_LIMIT_RETRY
+        # Per worker: how long a limit with no reset time holds (OpenRouter's free models allow 20 requests a minute,
+        # so a 429 there means wait a minute, not an hour), and how many lanes it may run at once.
+        self.worker_retry, self.lane_limits = {}, {}
+        for setting, given, target in (("worker_limit_retry", worker_retry, self.worker_retry),
+                                       ("worker_lane_limits", lane_limits, self.lane_limits)):
+            for name, value in (given or {}).items():
+                if name not in WORKERS or isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                    raise ValueError(setting + " takes known lane workers with whole numbers of at least 1: " + str(name))
+                target[name] = value
         self.registry_path = Path(state_dir) / "lane-agents.json"
         self.limits_path = Path(state_dir) / "worker-limits.json"
         self.work_dir = Path(state_dir)
@@ -755,7 +767,8 @@ class ActionsRemote(Remote):
     def mark_limited(self, worker, text, retry_after=None, source=""):
         clock = dt.datetime.now(dt.timezone.utc)
         reset = limit_reset(text, retry_after, clock)
-        record = {"since": clock.isoformat(), "until": (reset or clock + self.limit_retry).isoformat(),
+        retry = dt.timedelta(minutes=self.worker_retry[worker]) if worker in self.worker_retry else self.limit_retry
+        record = {"since": clock.isoformat(), "until": (reset or clock + retry).isoformat(),
                   "reset_given": bool(reset), "detail": " ".join(str(text or "").split())[:300], "source": source}
         if not self.dry:
             limits = self.limits()
@@ -785,15 +798,25 @@ class ActionsRemote(Remote):
         times = [parse_time(r.get("until")) for r in self.limits().values()]
         return min((t for t in times if t and t > clock), default=clock).isoformat()
 
-    def next_worker(self, current, clock=None):
-        # The first GitHub-lane worker after CURRENT in the rollover order that is not at its limit, wrapping
+    def full(self, worker, registry):
+        # The worker already runs as many lanes as worker_lane_limits allows: a lane whose newest run has not
+        # finished (published) or been refused.
+        cap = self.lane_limits.get(worker)
+        if not cap:
+            return False
+        running = [a for a in (registry or {}).values() if a.get("worker") == worker and not a.get("retired")
+                   and a.get("runs") and not a["runs"][-1].get("published") and not a["runs"][-1].get("refused")]
+        return len(running) >= cap
+
+    def next_worker(self, current, clock=None, registry=None):
+        # The first GitHub-lane worker after CURRENT in the rollover order that is not at its limit or full, wrapping
         # around; None when there is none.
         order = [w for w in self.rollover if w != TAG_WORKER]
         if not order:
             return None
         start = self.rollover.index(current) + 1 if current in self.rollover else 0
         ranked = [w for w in self.rollover[start:] + self.rollover[:start] if w in order and w != current]
-        return next((w for w in ranked if not self.limited(w, clock)), None)
+        return next((w for w in ranked if not self.limited(w, clock) and not self.full(w, registry)), None)
 
     def load(self):
         return json.loads(self.registry_path.read_text()) if self.registry_path.exists() else {}
@@ -855,9 +878,10 @@ class ActionsRemote(Remote):
         clock = dt.datetime.now(dt.timezone.utc)
         open_shares = {}
         for name, weight in self.shares.items():
-            if self.limited(name, clock):
+            if self.limited(name, clock) or self.full(name, registry):
                 order = self.rollover[self.rollover.index(name) + 1:] if name in self.rollover else self.rollover
-                name = next((w for w in order if w != name and not self.limited(w, clock)), None)
+                name = next((w for w in order if w != name and not self.limited(w, clock)
+                             and not self.full(w, registry)), None)
                 if name is None:
                     continue
             open_shares[name] = open_shares.get(name, 0) + weight
@@ -956,7 +980,7 @@ class ActionsRemote(Remote):
             if self.tag_unanswered(agent):
                 return None  # A tag still in play keeps the lane where it is; tag_dispatch reports it.
             raise WorkersLimited(self.limits().get(TAG_WORKER, {}).get("until") or self.soonest_reset(), stays=True)
-        target = self.next_worker(current)
+        target = self.next_worker(current, registry=registry)
         if target is None:
             raise WorkersLimited(self.soonest_reset())
         head = None
@@ -3275,7 +3299,8 @@ def select_remote(plan, state, dry=False):
         return ActionsRemote(state, state.resolve().parent, dry, worker=lane, model=plan.get("cursor_model", "auto"),
                              base=base_branch(plan), shares=plan.get("worker_shares"), codex_model=plan.get("codex_model"),
                              models={name: plan.get(setting) for name, setting in OPENCODE_WORKERS.items()},
-                             rollover=plan.get("worker_rollover"), limit_retry=dt.timedelta(minutes=retry))
+                             rollover=plan.get("worker_rollover"), limit_retry=dt.timedelta(minutes=retry),
+                             worker_retry=plan.get("worker_limit_retry"), lane_limits=plan.get("worker_lane_limits"))
     if plan.get("worker_shares") or plan.get("worker_rollover"):
         raise ValueError("worker_shares and worker_rollover need a lane worker_backend (cursor-tag, cursor or claude-actions)")
     if backend != "cursor-cloud":

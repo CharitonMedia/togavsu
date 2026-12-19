@@ -5324,6 +5324,22 @@ class RolloverLaneTests(unittest.TestCase):
         self.remote = FakeLaneRemote(self.state, self.control, self.bare, **backend)
         return self.remote
 
+    def test_a_capped_worker_takes_one_lane_at_a_time_and_its_limit_holds_a_minute(self):
+        remote = self.lanes(models={"openrouter": ["openrouter/free"]}, rollover=["cursor", "openrouter", "claude"],
+                            lane_limits={"openrouter": 1}, worker_retry={"openrouter": 1})
+        remote.mark_limited("cursor", "usage limit reached")
+        self.assertEqual(remote.pick({}), "openrouter")
+        busy = {"bc-x": {"worker": "openrouter", "runs": [{"id": "run-1"}]}}
+        self.assertEqual(remote.pick(busy), "claude")  # One OpenRouter lane is running: the next goes on.
+        busy["bc-x"]["runs"][-1]["published"] = {"head": "a"}
+        self.assertEqual(remote.pick(busy), "openrouter")
+        record = remote.mark_limited("openrouter", "Error: HTTP 429 Too Many Requests")
+        held = build_controller.parse_time(record["until"]) - build_controller.parse_time(record["since"])
+        self.assertEqual(held, dt.timedelta(minutes=1))
+        for bad in ({"openrouter": 0}, {"nobody": 1}, {"openrouter": True}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.lanes(models={"openrouter": ["openrouter/free"]}, rollover=["cursor", "openrouter"], lane_limits=bad)
+
     def test_opencode_workers_need_an_ordered_model_list(self):
         for models in ({}, {"zen": []}, {"zen": ["ok", "ok"]}, {"zen": ["bad model"]}, {"zen": ["m"] * 9}):
             with self.subTest(models=models), self.assertRaises(ValueError):
@@ -5855,7 +5871,12 @@ class RolloverWorkflowTests(unittest.TestCase):
     def test_each_opencode_worker_gets_only_its_own_key_and_a_pinned_cli(self):
         text = self.text()
         run = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
-        self.assertNotIn("OPENCODE_API_KEY", text)  # Zen lanes run free models with no key, so nothing is billed.
+        # Zen lanes run free models with no key, so nothing is billed; Go and OpenRouter lanes each get their own.
+        self.assertIn("OPENCODE_API_KEY: ${{ inputs.worker == 'go' && secrets.OPENCODE_API_KEY || '' }}", run)
+        self.assertIn("OPENROUTER_API_KEY: ${{ inputs.worker == 'openrouter' && secrets.OPENROUTER_API_KEY || '' }}", run)
+        self.assertNotIn("inputs.worker == 'zen' && secrets", text)
+        self.assertIn("SECRET_GO: ${{ inputs.worker == 'go' && secrets.OPENCODE_API_KEY || '' }}", text)
+        self.assertIn("SECRET_OPENROUTER: ${{ inputs.worker == 'openrouter' && secrets.OPENROUTER_API_KEY || '' }}", text)
         self.assertIn("NVIDIA_API_KEY: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}", run)
         install = text[text.index("- name: Install OpenCode CLI"):text.index("- name: Check Codex sign-in")]
         self.assertIn("sha256sum --check --strict", install)

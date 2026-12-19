@@ -9,13 +9,27 @@
   "cursor_model": "auto",
   "worker_rollover": [
     "cursor-tag",
+    "go",
     "zen",
+    "openrouter",
     "claude"
+  ],
+  "go_models": [
+    "glm-5.4"
   ],
   "zen_models": [
     "deepseek-v4.1-flash-free"
   ],
+  "openrouter_models": [
+    "openrouter/free"
+  ],
   "worker_limit_retry_minutes": 60,
+  "worker_limit_retry": {
+    "openrouter": 1
+  },
+  "worker_lane_limits": {
+    "openrouter": 1
+  },
   "held_tasks": [
     "release-module-api"
   ],
