@@ -354,6 +354,9 @@ func (s *Service) ReopenMatter(ctx context.Context, p domain.Principal, id domai
 
 // NeedsCaseNumber lists open matters with a court or a docket-shaped name and no case number.
 func (s *Service) NeedsCaseNumber(ctx context.Context, p domain.Principal) ([]domain.Matter, error) {
+	if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) {
+		return nil, domain.Forbidden(domain.ReasonRole)
+	}
 	patterns := s.listSetting(ctx, "practice.case_number_patterns", []string{domain.DefaultCasePattern})
 	var out []domain.Matter
 	for _, row := range s.db.Matters() {
