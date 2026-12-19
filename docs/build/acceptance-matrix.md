@@ -11,8 +11,8 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | ID | Full phase | Recheck | Implementing domains | Cases | Status |
 | --- | --- | --- | --- | --- | --- |
 | AC-001 | 1 | 7 | contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-first-run | 3 | pending |
-| AC-002 | 7 | none | api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite | 5 | pending |
-| AC-003 | 6 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite | 8 | pending |
+| AC-002 | 7 | none | api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks | 5 | pending |
+| AC-003 | 6 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks | 8 | pending |
 | AC-004 | 7 | none | identity, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 9 | pending |
 | AC-005 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
 | AC-006 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
@@ -127,9 +127,9 @@ Every core feature is reachable through /api/v1 and through /mcp, and the OpenAP
 Phases in scope: 1, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-certification, module-core, intake-consult-fees, intake-portal-invite.
-Implementing domains: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite.
-Pending dependencies: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite, contracts, platform, identity, practice, billing, trust, calendar, files, editor, doc-tender, ui, modules, marketplace.
+Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-certification, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks.
+Implementing domains: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks.
+Pending dependencies: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks, contracts, platform, identity, practice, billing, trust, calendar, files, editor, doc-tender, ui, modules, marketplace.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -206,9 +206,9 @@ A staff user can't see a walled matter anywhere: list, search, widget, report or
 Phases in scope: 1, 2, 3, 5, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification, module-core, intake-consult-fees, intake-portal-invite.
-Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite.
-Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite, billing, trust, ui, files, modules.
+Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks.
+Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks.
+Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks, billing, trust, ui, files, modules.
 Legacy Doc Tender failures: none.
 Status: pending.
 
