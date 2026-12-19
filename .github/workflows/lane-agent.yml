@@ -355,14 +355,19 @@ jobs:
                 break
               fi
               echo "Model $model did not answer its check (exit $probe); trying the next one"
-              { echo "Model $model:"; tail -c 3000 "$RUNNER_TEMP/lane-probe.txt"; echo; } >> "$errors"
+              { echo "Model $model:"; tail -c 3000 "$RUNNER_TEMP/lane-probe.txt"; echo; } >> "$RUNNER_TEMP/lane-probe-errors.txt"
             done
             rm -f "$RUNNER_TEMP/lane-probe.txt"
             if [ -z "$chosen" ]; then
+              # Only when no model answered do the checks' errors count; a model passed over for a limit says nothing
+              # about the worker once another model of it is running the assignment.
+              cat "$RUNNER_TEMP/lane-probe-errors.txt" >> "$errors"
+              rm -f "$RUNNER_TEMP/lane-probe-errors.txt"
               python3 -I -c 'import json; print(json.dumps({"result": "", "is_error": True, "subtype": "no OpenCode model answered"}))' \
                 > "$RUNNER_TEMP/lane-claude.json"
               exit 1
             fi
+            rm -f "$RUNNER_TEMP/lane-probe-errors.txt"
             echo "Running on $provider/$chosen"
             status=0
             opencode run --standalone --auto -m "$provider/$chosen" < "$RUNNER_TEMP/lane-out/prompt.md" \
@@ -511,7 +516,11 @@ jobs:
           limit_text, retry_after = "", None
           if os.environ["CLAUDE_OUTCOME"] != "success":
               errors = (temp / "lane-errors.txt").read_text(errors="replace")[-20000:] if (temp / "lane-errors.txt").is_file() else ""
-              hits = [line.strip()[:400] for line in (errors + "\n" + summary).splitlines() if LIMIT.search(line)]
+              lines = (errors + "\n" + summary).splitlines()
+              # A worker may give its reset time on a line of its own, after the line that names the limit.
+              RESET = re.compile(r"reset|try again|retry[- ]after|available again", re.I)
+              limited = any(LIMIT.search(line) for line in lines)
+              hits = [line.strip()[:400] for line in lines if LIMIT.search(line) or (limited and RESET.search(line))]
               limit_text = "\n".join(dict.fromkeys(hits))[:2000]
               found = re.findall(r"retry[- ]after:?\s*(\d{1,7})\b", errors, re.I)
               retry_after = max(int(f) for f in found) if found and limit_text else None

@@ -5600,6 +5600,50 @@ class RolloverWorkflowTests(unittest.TestCase):
         # The controller's patterns mirror the workflow's.
         self.assertTrue(re.fullmatch(build_controller.LANE_MODELS_PATTERN, ",".join(NVIDIA_MODELS)))
 
+    def test_a_model_passed_over_in_its_check_does_not_mark_the_worker_limited(self):
+        run = self.text()[self.text().index("- name: Run assignment"):self.text().index("- name: Stop Postgres for Codex")]
+        loop = run[run.index('for model in "${models[@]}"'):run.index('echo "Running on $provider/$chosen"')]
+        # Check errors go to their own file and join the worker's error output only when no model answered.
+        self.assertIn('>> "$RUNNER_TEMP/lane-probe-errors.txt"', loop)
+        self.assertNotIn('} >> "$errors"', loop)
+        self.assertLess(loop.index('if [ -z "$chosen" ]'), loop.index('cat "$RUNNER_TEMP/lane-probe-errors.txt" >> "$errors"'))
+        self.assertIn('rm -f "$RUNNER_TEMP/lane-probe-errors.txt"', loop[loop.rindex("fi"):])
+
+    def run_step(self, model, fake):
+        # Runs the Run assignment step for an nvidia lane with a stand-in opencode on PATH.
+        text = self.text()
+        step = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
+        body = step[step.index("run: |\n") + len("run: |\n"):]
+        script = "\n".join(l[10:] for l in body.splitlines())
+        temp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, temp)
+        (temp / "bin").mkdir()
+        (temp / "bin" / "opencode").write_text("#!/bin/bash\n" + fake)
+        (temp / "bin" / "opencode").chmod(0o755)
+        (temp / "lane-out").mkdir()
+        (temp / "lane-out" / "prompt.md").write_text("Build it.")
+        env = dict(os.environ, RUNNER_TEMP=str(temp), LANE_WORKER="nvidia", LANE_MODEL=model, LANE_PROBE_SECONDS="20",
+                   PATH=str(temp / "bin") + os.pathsep + os.environ["PATH"])
+        result = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, cwd=temp)
+        return result, temp
+
+    def test_opencode_lane_uses_the_first_model_that_answers(self):
+        fake = ('m=""; while [ $# -gt 0 ]; do [ "$1" = -m ] && m="$2"; shift; done; input=$(cat)\n'
+                'case "$m" in nvidia/first) echo "Error: Provider request failed with HTTP 429"; exit 1;;\n'
+                '  nvidia/second) if [ "$input" = "Build it." ]; then echo "panic: build broke" >&2; exit 2; fi; echo ready;;\n'
+                'esac\n')
+        result, temp = self.run_step("first,second", fake)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Running on nvidia/second", result.stdout)
+        errors = (temp / "lane-errors.txt").read_text()
+        self.assertIn("panic: build broke", errors)
+        self.assertNotIn("429", errors)  # The passed-over model's limit is not the worker's.
+        self.assertIn("opencode second exit 2", (temp / "lane-claude.json").read_text())
+        none, temp = self.run_step("first", fake)
+        self.assertEqual(none.returncode, 1)
+        self.assertIn("HTTP 429", (temp / "lane-errors.txt").read_text())
+        self.assertIn("no OpenCode model answered", (temp / "lane-claude.json").read_text())
+
     def test_each_opencode_worker_gets_only_its_own_key_and_a_pinned_cli(self):
         text = self.text()
         run = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
@@ -5633,6 +5677,19 @@ class RolloverPackageTests(unittest.TestCase):
         self.assertIn("HTTP 429", limit["text"])
         self.assertNotIn("other noise", limit["text"])
         self.assertEqual(limit["retry_after"], 3959)
+
+    def test_reset_time_on_its_own_line_reaches_the_controller(self):
+        (self.runner / "lane-errors.txt").write_text("Usage limit reached\nYour allowance resets at 2026-12-20T09:00:00Z\n"
+                                                      "Your allowance resets next week\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        text = self.result()["limit"]["text"]
+        self.assertIn("2026-12-20T09:00:00Z", text)
+        self.assertEqual(build_controller.limit_reset(text, None, dt.datetime(2026, 12, 19, tzinfo=dt.timezone.utc)),
+                         dt.datetime(2026, 12, 20, 9, tzinfo=dt.timezone.utc))
+        shutil.rmtree(self.runner / "lane-pack")
+        (self.runner / "lane-errors.txt").write_text("Tests failed\nretry after the fix\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])  # A reset-like line alone is not a limit.
 
     def test_success_or_another_failure_reports_no_limit(self):
         (self.runner / "lane-errors.txt").write_text("usage limit reached\n")
