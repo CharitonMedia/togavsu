@@ -265,8 +265,8 @@ func TestStageFileFailures(t *testing.T) {
 func TestStageCanonicalDocumentRecords(t *testing.T) {
 	const path = "documents/file-1/ver-1/original"
 	sum := sha256.Sum256([]byte(documentBody))
-	files := jsonl(`{"id":"file-1","name":"retainer.pdf","arrived_name":"scan.pdf","matter":{"entity":"matters","id":"matter-1"},"folder":{"withheld":"outside_scope"},"current_version":{"entity":"file_versions","id":"ver-1"}}`)
-	version := jsonl(fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"sha256":"%x","size_bytes":%d,"media_type":"application/pdf","number":1,"saved_at":"2026-01-01T00:00:00Z","quarantined":false,"member":%q}`, sum, len(documentBody), path))
+	files := jsonl(`{"id":"file-1","arrived_name":"scan.txt","matter":{"entity":"matters","id":"matter-1"},"folder":{"withheld":"outside_scope"},"current_version":{"entity":"file_versions","id":"ver-1"}}`)
+	version := jsonl(fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"sha256":"%x","size_bytes":%d,"media_type":"text/plain; charset=utf-8","number":1,"saved_at":"2026-01-01T00:00:00Z","quarantined":false,"member":%q}`, sum, len(documentBody), path))
 	streams := map[string]string{
 		"contacts":      jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":       jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
@@ -282,11 +282,30 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 	if file := string(jobProjection(store, "files", "file-1")); !strings.Contains(file, `"outside_scope"`) || !strings.Contains(file, `"current_version"`) {
 		t.Fatalf("document references were lost: %s", file)
 	}
-	streams["files"] = strings.Replace(files, `"id":"ver-1"`, `"id":"ver-missing"`, 1)
-	preview = mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams, extra: map[string]string{path: documentBody}}))
-	if !hasFinding(preview, "missing_dependency", "files", "file-1") {
-		t.Fatalf("missing current version was not held: %+v", preview.Findings)
+	for _, tc := range []struct{ name, from, to, code string }{
+		{"missing version target", `"id":"ver-1"`, `"id":"ver-missing"`, "missing_dependency"},
+		{"null current version", `{"entity":"file_versions","id":"ver-1"}`, `null`, "malformed_record"},
+		{"omitted current version", `,"current_version":{"entity":"file_versions","id":"ver-1"}`, ``, "malformed_record"},
+		{"missing folder target", `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, "missing_dependency"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badStreams := mapsClone(streams)
+			badStreams["files"] = strings.Replace(files, tc.from, tc.to, 1)
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+			if !hasFinding(preview, tc.code, "files", "file-1") {
+				t.Fatalf("invalid file was not held: %+v", preview.Findings)
+			}
+		})
 	}
+	t.Run("duplicate version number", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["file_versions"] += strings.ReplaceAll(version, "ver-1", "ver-2")
+		members := map[string]string{path: documentBody, "documents/file-1/ver-2/original": documentBody}
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: members}))
+		if !hasFinding(preview, "malformed_record", "file_versions", "ver-1") || !hasFinding(preview, "malformed_record", "file_versions", "ver-2") {
+			t.Fatalf("duplicate version numbers were not held: %+v", preview.Findings)
+		}
+	})
 }
 
 func TestStageModuleMembersAreExcluded(t *testing.T) {

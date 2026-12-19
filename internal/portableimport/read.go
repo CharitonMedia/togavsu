@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"mime"
 	"regexp"
 	"sort"
 	"strconv"
@@ -34,6 +35,7 @@ var supportedOrder = []string{
 	"payment_allocations",
 	"trust_accounts",
 	"trust_ledger",
+	"folders",
 	"files",
 	"file_versions",
 }
@@ -72,6 +74,7 @@ type decoded struct {
 	matterID       string
 	fileID         string
 	currentVersion string
+	versionNumber  *uint64
 	paymentID      string
 	invoiceID      string
 	accountID      string
@@ -211,6 +214,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			return parsedArchive{}, err
 		}
 	}
+	parsed.holdInconsistentDocumentVersions()
 	if err := settle(ctx, parsed.open, parsed.held); err != nil {
 		return parsedArchive{}, err
 	}
@@ -223,6 +227,40 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	}
 	sort.Slice(parsed.coverage, func(i, j int) bool { return coverageLess(parsed.coverage[i], parsed.coverage[j]) })
 	return parsed, nil
+}
+
+func (p *parsedArchive) holdInconsistentDocumentVersions() {
+	type versionKey struct {
+		file   string
+		number uint64
+	}
+	versions := map[versionKey]*decoded{}
+	invalid := map[*decoded]string{}
+	for _, records := range []map[string]*decoded{p.held, p.open} {
+		for _, row := range records {
+			if row.versionNumber == nil || row.fileID == "" {
+				continue
+			}
+			if file := p.open[recordKey("files", row.fileID)]; file != nil && file.currentVersion == "" {
+				invalid[file] = "canonical file requires a current version"
+			}
+			key := versionKey{file: row.fileID, number: *row.versionNumber}
+			if first := versions[key]; first != nil {
+				invalid[first] = "file version number is duplicated"
+				invalid[row] = "file version number is duplicated"
+			} else {
+				versions[key] = row
+			}
+		}
+	}
+	for row, message := range invalid {
+		if row.holdCode == "" {
+			row.holdCode, row.holdMessage = "malformed_record", message
+			key := recordKey(row.entity, row.sourceID)
+			p.held[key] = row
+			delete(p.open, key)
+		}
+	}
 }
 
 func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File) error {
@@ -648,6 +686,15 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeTrustAccount(line)
 	case "trust_ledger":
 		return decodeTrustEntry(line)
+	case "folders":
+		// The import preview uses only the folder ID to check document references.
+		id := probeID(line)
+		if !validID(id) || !pathSegment(id) {
+			return heldRow(entity, id, "malformed_record", "folder identity is invalid"), nil
+		}
+		return accepted(entity, id, struct {
+			ID string `json:"id"`
+		}{ID: id}, nil, false)
 	case "files":
 		return decodeFile(line)
 	case "file_versions":
@@ -1025,7 +1072,7 @@ func decodeFile(line []byte) (*decoded, error) {
 	var row struct {
 		ID          string          `json:"id"`
 		Name        string          `json:"name"`
-		ArrivedName string          `json:"arrived_name"`
+		ArrivedName *string         `json:"arrived_name"`
 		Matter      json.RawMessage `json:"matter"`
 		Contact     json.RawMessage `json:"contact"`
 		Folder      json.RawMessage `json:"folder"`
@@ -1034,10 +1081,20 @@ func decodeFile(line []byte) (*decoded, error) {
 	if field, err := decodeStrict(line, &row); err != nil {
 		return heldDecode("files", line, field, err)
 	}
-	if !validID(row.ID) || !validFileName(row.Name) || (row.ArrivedName != "" && !validFileName(row.ArrivedName)) {
+	canonical := row.Current != nil || row.ArrivedName != nil || row.Folder != nil
+	if !validID(row.ID) || ((!canonical || row.Name != "") && !validFileName(row.Name)) {
 		return heldRow("files", row.ID, "malformed_record", "file fields are invalid"), nil
 	}
-	proj := fileBody{ID: row.ID, Name: row.Name, ArrivedName: row.ArrivedName}
+	if canonical && !presentDocumentRef(row.Current) {
+		return heldRow("files", row.ID, "malformed_record", "canonical file requires a current version"), nil
+	}
+	proj := fileBody{ID: row.ID, Name: row.Name}
+	if row.ArrivedName != nil && *row.ArrivedName != "" {
+		if !validFileName(*row.ArrivedName) {
+			return heldRow("files", row.ID, "malformed_record", "file fields are invalid"), nil
+		}
+		proj.ArrivedName = *row.ArrivedName
+	}
 	var deps []depRef
 	var anchors int
 	holdCode, holdMessage := "", ""
@@ -1071,11 +1128,12 @@ func decodeFile(line []byte) (*decoded, error) {
 		return heldRow("files", row.ID, "malformed_record", "file needs a matter or a contact"), nil
 	}
 	if presentDocumentRef(row.Folder) {
-		folder, _, code, message, _ := documentRef(row.Folder, "folders")
+		folder, folderDeps, code, message, _ := documentRef(row.Folder, "folders")
 		if code == "malformed_record" {
 			return heldRow("files", row.ID, code, message), nil
 		}
 		proj.Folder = &folder
+		deps = append(deps, folderDeps...)
 	}
 	if presentDocumentRef(row.Current) {
 		current, currentDeps, code, message, ok := documentRef(row.Current, "file_versions")
@@ -1119,6 +1177,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		return heldDecode("file_versions", line, field, err)
 	}
 	size, media := row.Size, row.MIME
+	mediaOK := validMIME(media)
 	if row.SizeBytes != nil || row.MediaType != "" || row.Number != nil || row.SavedAt != "" || row.Quarantined != nil || row.Member != "" {
 		stamp, err := time.Parse(time.RFC3339Nano, row.SavedAt)
 		var zeroVersion uint64
@@ -1127,8 +1186,10 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 			return heldRow("file_versions", row.ID, "malformed_record", "file version fields are invalid"), nil
 		}
 		size, media = row.SizeBytes, row.MediaType
+		mediaName, _, err := mime.ParseMediaType(media)
+		mediaOK = err == nil && strings.Contains(mediaName, "/") && validText(media, false)
 	}
-	if !validID(row.ID) || !validSHA256(row.SHA256) || !validMIME(media) || size == nil {
+	if !validID(row.ID) || !validSHA256(row.SHA256) || !mediaOK || size == nil {
 		return heldRow("file_versions", row.ID, "malformed_record", "file version fields are invalid"), nil
 	}
 	file, deps, code, message, ok := documentRef(row.File, "files")
@@ -1146,6 +1207,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		return body, err
 	}
 	body.fileID = file.ID
+	body.versionNumber = row.Number
 	if pathOK {
 		body.member = memberPath
 	}
