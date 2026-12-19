@@ -116,7 +116,7 @@ func (p *Provider) ListChanges(ctx context.Context, calendarID, state string, w 
 // in the firm's zone.
 func (p *Provider) remote(_ context.Context, _ string, ev Event) (calsync.Remote, error) {
 	r := calsync.Remote{ID: ev.ID, ETag: ev.ETag, SeriesID: ev.RecurringEventID, Title: ev.Summary, Description: ev.Description,
-		Location: ev.Location, TogavsuID: ev.TogavsuID(), Deleted: ev.Cancelled()}
+		Location: ev.Location, Visibility: ev.Visibility, TogavsuID: ev.TogavsuID(), Deleted: ev.Cancelled()}
 	// The Events resource names no editor (Event.ChangedBy); ListChanges says how the
 	// history line for a change made in Google names one (PRD 6.5, CAL-05).
 	r.ChangedBy = ev.ChangedBy()
@@ -192,6 +192,10 @@ func event(pay calsync.Payload) Event {
 	ev := Event{Summary: pay.Title, Description: pay.Description, Location: pay.Location, Transparency: "opaque"}
 	if pay.Busy {
 		ev.Visibility = "private"
+	} else if pay.Visibility != "" {
+		ev.Visibility = pay.Visibility
+	} else if pay.RestoreVisibility {
+		ev.Visibility = "default"
 	}
 	if pay.AllDay {
 		loc := time.UTC
@@ -243,11 +247,7 @@ func (p *Provider) Insert(ctx context.Context, calendarID string, pay calsync.Pa
 
 // Patch replaces the event's fields with the payload.
 func (p *Provider) Patch(ctx context.Context, calendarID, eventID string, pay calsync.Payload) (calsync.Remote, error) {
-	ev := event(pay)
-	if pay.RestoreVisibility && !pay.Busy {
-		ev.Visibility = "default"
-	}
-	out, err := p.client(calendarID).PatchEvent(ctx, calendarID, eventID, ev, "")
+	out, err := p.client(calendarID).PatchEvent(ctx, calendarID, eventID, event(pay), "")
 	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrGone) {
 		return calsync.Remote{}, calsync.ErrNotFound
 	}

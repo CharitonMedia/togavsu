@@ -658,14 +658,25 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 		// An outside-only event goes back to its own calendar with no Togavsu id.
 		pay.TogavsuID = ""
 	}
+	pay.RestoreVisibility = c.Busy && !pay.Busy && !next.IsExternal()
 	cal := t.link.ExternalCalendarID
+	var previous *Remote
+	if c.ExternalID != "" && !c.Busy && pay.Busy && !prev.ID.IsZero() {
+		// The current setting cannot tell us whether the old copy included notes.
+		remote, err := lk.provider.Get(ctx, cal, c.ExternalID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return w.refused(ctx, c, createOrUpdate(c), t.link, next.ID, err)
+		}
+		if err == nil {
+			previous = &remote
+		}
+	}
 	var r Remote
 	op := OpUpdate
 	if c.ExternalID == "" {
 		op = OpCreate
 		r, err = lk.provider.Insert(ctx, cal, pay)
 	} else {
-		pay.RestoreVisibility = c.Busy && !pay.Busy && !next.IsExternal()
 		r, err = lk.provider.Patch(ctx, cal, c.ExternalID, pay)
 		if errors.Is(err, ErrNotFound) {
 			op = OpCreate
@@ -680,10 +691,17 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 		was := t.detail
 		if c.Busy {
 			was = DetailBusy
+		} else if pay.Busy {
+			was = DetailTitle
 		}
 		if before, err := e.render(ctx, prev, was); err == nil {
 			if c.Source && prev.IsExternal() {
 				before.TogavsuID = ""
+			}
+			if previous != nil {
+				before.Title, before.Location, before.Description = previous.Title, previous.Location, previous.Description
+				before.Start, before.End = e.times(ctx, *previous)
+				before.AllDay, before.Visibility = previous.AllDay, previous.Visibility
 			}
 			before.RestoreVisibility = pay.Busy && !before.Busy && !prev.IsExternal()
 			s.prevPay = &before

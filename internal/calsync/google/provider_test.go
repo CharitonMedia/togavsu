@@ -169,3 +169,24 @@ func TestProviderRestoresVisibilityWhenReplacingBusyCopy(t *testing.T) {
 		t.Fatalf("updated Busy copy: %+v", event)
 	}
 }
+
+func TestProviderRestoresDeletedBusyCopyWithDefaultVisibility(t *testing.T) {
+	e := newEnv(t)
+	p := connectAs(t, e, "")
+	pay := calsync.Payload{Title: "Busy", Busy: true, TogavsuID: "hearing", Start: start, End: start.Add(time.Hour)}
+	busy, err := p.Insert(ctx, firmCal, pay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.fake.RemoveEvent(firmCal, busy.ID); err != nil {
+		t.Fatal(err)
+	}
+	pay.Title, pay.Busy, pay.RestoreVisibility = "Matter hearing", false, true
+	restored, err := p.Insert(ctx, firmCal, pay)
+	if err != nil || restored.ID != busy.ID {
+		t.Fatalf("restored event: %+v %v", restored, err)
+	}
+	if event, _ := e.fake.Event(firmCal, busy.ID); event.Visibility != "default" || event.Summary != pay.Title {
+		t.Fatalf("restored Busy copy: %+v", event)
+	}
+}

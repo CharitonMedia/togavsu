@@ -587,6 +587,11 @@ func addDays(iso string, n int) (string, error) {
 
 // Queue lists unresolved proposals the caller may read.
 func (s *Service) Queue(ctx context.Context, p domain.Principal, f ListFilter) ([]Proposal, error) {
+	if s.d.SeeMatter != nil && !f.MatterID.IsZero() {
+		if err := s.d.SeeMatter(ctx, p, f.MatterID); err != nil {
+			return nil, err
+		}
+	}
 	f.Unresolved = true
 	rows, err := s.d.Store.List(ctx, f)
 	if err != nil {

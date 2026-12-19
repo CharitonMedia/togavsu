@@ -372,8 +372,16 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 		next.Location = r.Location
 	}
 	c.ETag, c.ExternalUpdated, c.LastPushed = r.ETag, r.Updated, now
-	// Reading an outside edit to a Busy copy does not deliver the queued local details.
-	if !c.Busy || c.Pending != OpUpdate {
+	// Reading outside changes cannot deliver a queued change in disclosure level.
+	keepUpdate := false
+	if c.Pending == OpUpdate {
+		detail, err := e.setting(ctx, SettingDetail)
+		if err != nil {
+			return err
+		}
+		keepUpdate = c.Busy != (detail == DetailBusy)
+	}
+	if !keepUpdate {
 		c.State, c.Pending, c.LastError, c.Attempts = StateSent, "", "", noTries
 	}
 	if sameFields(row, next) {
