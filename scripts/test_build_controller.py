@@ -5871,6 +5871,64 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertTrue(refused.exception.live)
         self.assertNotIn("refused", remote.load()[LANE_AGENT]["runs"][-1])
 
+    def retry(self, remote):
+        remote.limits_path.write_text("{}")
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        return remote.load()[LANE_AGENT]["runs"][-1]
+
+    def test_two_acknowledgements_after_the_retry_tag_hold_both_runs(self):
+        remote = self.silent_refusal()
+        new = self.retry(remote)
+        for n in (1, 2):  # Cursor answers each tag once: one of these is the withdrawn tag's.
+            remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + str(n))["id"] = new["comment_id"] + n
+        with self.assertRaises(build_controller.ObservationError) as stopped:
+            remote.agent(self.record)
+        self.assertEqual(stopped.exception.slots, 2)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertTrue(new.get("stopped"))
+
+    def test_one_acknowledgement_after_the_retry_tag_is_the_retrys(self):
+        remote = self.silent_refusal()
+        new = self.retry(remote)
+        remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")["id"] = new["comment_id"] + 1
+        self.assertEqual(remote.agent(self.record)["status"], "RUNNING")
+        self.assertEqual(remote.load()[LANE_AGENT]["runs"][-2]["refused"]["reason"], build_controller.TAG_SILENT)
+
+    def test_a_reply_to_an_older_withdrawn_tag_holds_it(self):
+        remote = self.silent_refusal()
+        first = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        self.retry(remote)
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        self.assertEqual(remote.agent(self.record)["status"], "ERROR")  # The second tag was silent too.
+        self.retry(remote)
+        late = remote.bot("Taking a look! Request ID: " + first + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9000
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        runs = remote.load()[LANE_AGENT]["runs"]
+        held = next(r for r in runs if r["id"] == first)
+        self.assertNotIn("refused", held)
+        self.assertEqual(held["held_with"], runs[-1]["id"])
+
+    def test_a_reply_carrying_the_withdrawn_id_holds_it_when_the_retry_tag_was_not_found(self):
+        remote = self.silent_refusal()
+        old_id = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        new = self.retry(remote)
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1].pop("comment_id")  # The retry's POST answer was lost.
+        remote.store(registry)
+        tag = next(c for c in remote.comments if c["id"] == new["comment_id"])
+        tag["body"] = tag["body"].split("<!--")[0]  # And its marker can't be found.
+        late = remote.bot("Taking a look! Request ID: " + old_id + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9000
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        self.assertNotIn("refused", remote.load()[LANE_AGENT]["runs"][-2])
+
     def test_the_retry_tag_goes_out_when_cursor_stayed_silent(self):
         remote = self.silent_refusal()
         remote.limits_path.write_text("{}")

@@ -1511,32 +1511,51 @@ class ActionsRemote(Remote):
                 acks.append(c["id"])
 
     def tag_between(self, registry, agent, entry, comments):
-        # The tag before this one was withdrawn as silent and rechecked right before this one went out, but Cursor
-        # may have answered it in between. Comment IDs only grow, so a Cursor comment between the two tags answers
-        # the withdrawn one: both runs may be working, so the withdrawn run gets its hold back and this one stops.
-        if not entry.get("comment_id") or self.dry:
+        # Earlier tags on this lane withdrawn as silent are not in play, but Cursor may still answer one of them after
+        # the next tag went out. Evidence that one did: a Cursor comment carrying its request ID (whenever it came);
+        # for the tag just before this one, a Cursor comment between the two tags (comment IDs only grow); and a
+        # second agent acknowledgement after this tag, since Cursor answers each tag once. Every run so answered gets
+        # its hold back, this run stops, and both count as live.
+        if self.dry or entry not in agent["runs"]:
             return
-        runs = agent["runs"][:agent["runs"].index(entry)] if entry in agent["runs"] else []
+        runs = agent["runs"][:agent["runs"].index(entry)]
+        silent = [r for r in runs if r.get("refused", {}).get("reason") == TAG_SILENT and r.get("comment_id")]
+        if not silent:
+            return
         prev = next((r for r in reversed(runs) if r.get("comment_id") or r.get("tag_posted")), None)
-        if not prev or prev.get("refused", {}).get("reason") != TAG_SILENT or not prev.get("comment_id"):
+        bot = [c for c in comments if c["user"]["login"] == TAG_BOT]
+        ids = lambda c: set(TAG_REQUEST.findall(c.get("body") or ""))
+        tag = entry.get("comment_id")
+        answered = []
+        for run in silent:
+            hits = [c for c in bot if c["id"] > run["comment_id"] and run["id"] in ids(c)]
+            if run is prev and tag:
+                hits += [c for c in bot if run["comment_id"] < c["id"] < tag and c not in hits]
+                # Cursor links its agent from every acknowledgement and answers each tag once: a second one after
+                # this tag, carrying no other request's ID, may be the withdrawn tag's.
+                linked = [c for c in bot if c["id"] > tag and TAG_AGENT_LINK in (c.get("body") or "")
+                          and not ids(c) - {entry["id"]}]
+                if len(linked) > 1:
+                    hits += [c for c in linked if c not in hits and not ids(c)]
+            if hits:
+                answered.append((run, hits))
+        if not answered:
             return
-        # Also any later Cursor comment carrying the withdrawn request's ID: it answers that request whenever it came.
-        between = [c for c in comments if c["user"]["login"] == TAG_BOT and c["id"] > prev["comment_id"]
-                   and (c["id"] < entry["comment_id"] or prev["id"] in TAG_REQUEST.findall(c.get("body") or ""))]
-        if not between:
-            return
-        self.tag_collect_acks(prev, between)
-        mine = [c for c in comments if c["id"] > entry["comment_id"] and c not in between]
-        self.tag_collect_acks(entry, mine)  # The retry's own "Taking a look", if Cursor took it up too.
-        reason = ("Cursor answered request ID " + prev["id"] + " after its tag was withdrawn as silent, just as request ID "
-                  + entry["id"] + " was tagged")
-        prev.pop("refused")
-        prev["lost"] = prev.get("lost") or now()
-        prev["held_with"] = entry["id"]  # Counted as a second live run on this lane.
-        self.tag_stop_note(agent, prev, reason)
+        claimed = [c for _, hits in answered for c in hits]
+        if tag:
+            # The retry's own "Taking a look", if Cursor took it up too. An unattributable one is kept on both.
+            self.tag_collect_acks(entry, [c for c in bot if c["id"] > tag and (c not in claimed or not ids(c))])
+        reason = ("Cursor answered request ID " + ", ".join(r["id"] for r, _ in answered) + " after its tag was withdrawn "
+                  "as silent, after request ID " + entry["id"] + " was tagged")
+        for run, hits in answered:
+            self.tag_collect_acks(run, hits)
+            run.pop("refused")
+            run["lost"] = run.get("lost") or now()
+            run["held_with"] = entry["id"]  # Counted as another live run on this lane.
+            self.tag_stop_note(agent, run, reason)
         entry["lost"] = entry.get("lost") or now()
         self.tag_stop_note(agent, entry, reason)
-        self.store(registry)  # One write: the restored hold and both stops are saved together.
+        self.store(registry)  # One write: the restored holds and the stops are saved together.
         self.tag_stop(agent, entry, reason)
 
     def tag_recheck_silent(self, registry, agent):
