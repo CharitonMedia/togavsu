@@ -342,49 +342,62 @@ func (s *Service) builtinRoleLayout(role domain.Role) []LayoutWidget {
 	return []LayoutWidget{}
 }
 
-// RoleDefault returns the admin's layout for role, or the built-in one.
+// rolePage is the page a role layout belongs to: home when none is named.
+func rolePage(page string) string {
+	if page == "" {
+		return HomePage
+	}
+	return page
+}
+
+// RoleDefault returns the admin's home layout for role, or the built-in one.
 func (s *Service) RoleDefault(ctx context.Context, role domain.Role) (RoleLayout, error) {
-	l, ok, err := s.d.Store.RoleLayout(ctx, role)
-	if err != nil {
-		return RoleLayout{}, err
-	}
-	if !ok {
-		return RoleLayout{Role: role, Widgets: s.builtinRoleLayout(role)}, nil
-	}
-	return l, nil
+	return s.RoleDefaultOn(ctx, role, HomePage)
 }
 
-// standard is the layout a page starts with: the role default on home, the page's own
-// declared arrangement elsewhere.
-func (s *Service) standard(ctx context.Context, p domain.Principal, page string) ([]LayoutWidget, error) {
-	if page == HomePage {
-		rl, err := s.RoleDefault(ctx, PrimaryRole(p))
-		if err != nil {
-			return nil, err
+// RoleDefaultOn is the layout role starts with on page: the admin's, else the built-in
+// home layout on home and the page's declared order anywhere else.
+func (s *Service) RoleDefaultOn(ctx context.Context, role domain.Role, page string) (RoleLayout, error) {
+	page = rolePage(page)
+	var def pageDef
+	if page != HomePage {
+		var ok bool
+		if def, ok = s.pages.get(page); !ok {
+			return RoleLayout{}, domain.Invalid("page", "page "+page+" doesn't keep layouts; GET /api/v1/layout-pages lists the pages that do")
 		}
-		return rl.Widgets, nil
 	}
-	def, ok := s.pages.get(page)
-	if !ok {
-		return nil, domain.Invalid("page", "page "+page+" doesn't keep layouts; GET /api/v1/layout-pages lists the pages that do")
+	l, ok, err := s.d.Store.RoleLayout(ctx, role, page)
+	if err != nil {
+		return RoleLayout{}, err
 	}
-	return def.standard(), nil
+	if ok {
+		l.Page = page
+		return l, nil
+	}
+	if page == HomePage {
+		return RoleLayout{Role: role, Page: page, Widgets: s.builtinRoleLayout(role)}, nil
+	}
+	return RoleLayout{Role: role, Page: page, Widgets: def.standard()}, nil
 }
 
-// GetRoleLayout is the admin read of a role's default layout.
+// standard is the layout a page starts with: the admin's starting layout for the
+// viewer's primary role when one is set, else the built-in role layout on home and the
+// page's declared arrangement elsewhere.
+func (s *Service) standard(ctx context.Context, p domain.Principal, page string) ([]LayoutWidget, error) {
+	rl, err := s.RoleDefaultOn(ctx, PrimaryRole(p), page)
+	if err != nil {
+		return nil, err
+	}
+	return rl.Widgets, nil
+}
+
+// GetRoleLayout is the admin read of a role's home layout.
 func (s *Service) GetRoleLayout(ctx context.Context, p domain.Principal, role string) (RoleLayout, error) {
-	if err := admin(p); err != nil {
-		return RoleLayout{}, err
-	}
-	r, err := domain.ParseRole(role)
-	if err != nil {
-		return RoleLayout{}, domain.Invalid("role", "unknown role")
-	}
-	return s.RoleDefault(ctx, r)
+	return s.GetRoleLayoutOn(ctx, p, role, HomePage)
 }
 
-// SetRoleLayout is the admin write of a role's default layout.
-func (s *Service) SetRoleLayout(ctx context.Context, p domain.Principal, role string, ws []LayoutWidget) (RoleLayout, error) {
+// GetRoleLayoutOn is the admin read of a role's starting layout of page.
+func (s *Service) GetRoleLayoutOn(ctx context.Context, p domain.Principal, role, page string) (RoleLayout, error) {
 	if err := admin(p); err != nil {
 		return RoleLayout{}, err
 	}
@@ -392,10 +405,40 @@ func (s *Service) SetRoleLayout(ctx context.Context, p domain.Principal, role st
 	if err != nil {
 		return RoleLayout{}, domain.Invalid("role", "unknown role")
 	}
-	if err := s.validateWidgets(domain.Principal{UserID: p.UserID, Roles: []domain.Role{r}}, ws); err != nil {
+	return s.RoleDefaultOn(ctx, r, page)
+}
+
+// SetRoleLayout is the admin write of a role's home layout.
+func (s *Service) SetRoleLayout(ctx context.Context, p domain.Principal, role string, ws []LayoutWidget) (RoleLayout, error) {
+	return s.SetRoleLayoutOn(ctx, p, role, HomePage, ws)
+}
+
+// SetRoleLayoutOn is the admin write of the layout role starts with on page. Off home it
+// names the page's panels, checked as a user's own layout of the page is; an admin page
+// takes a starting layout for the admin role only.
+func (s *Service) SetRoleLayoutOn(ctx context.Context, p domain.Principal, role, page string, ws []LayoutWidget) (RoleLayout, error) {
+	if err := admin(p); err != nil {
 		return RoleLayout{}, err
 	}
-	l := RoleLayout{Role: r, Widgets: cloneWidgets(ws), UpdatedAt: s.d.Now().UTC(), UpdatedBy: p.UserID}
+	r, err := domain.ParseRole(role)
+	if err != nil {
+		return RoleLayout{}, domain.Invalid("role", "unknown role")
+	}
+	page = rolePage(page)
+	as := domain.Principal{UserID: p.UserID, Roles: []domain.Role{r}}
+	if page == HomePage {
+		err = s.validateWidgets(as, ws)
+	} else {
+		def, ok := s.pages.get(page)
+		if ok && def.Admin && r != domain.RoleAdmin {
+			return RoleLayout{}, domain.Invalid("role", "only admins open this page, so only the admin role has a starting layout of it")
+		}
+		err = s.validate(as, page, ws)
+	}
+	if err != nil {
+		return RoleLayout{}, err
+	}
+	l := RoleLayout{Role: r, Page: page, Widgets: cloneWidgets(ws), UpdatedAt: s.d.Now().UTC(), UpdatedBy: p.UserID}
 	if l.Widgets == nil {
 		l.Widgets = []LayoutWidget{}
 	}

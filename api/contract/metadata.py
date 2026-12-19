@@ -1144,6 +1144,7 @@ MUTATION_EVENTS = {
     "markNotificationRead": ["notification.read"],
     "markAllNotificationsRead": ["notification.read"],
     "putCurrentLayout": ["layout.updated"],
+    "movePanel": ["layout.updated"],
     "setDefaultLayout": ["layout.default_set"],
     "applyLayout": ["layout.applied"],
     "createModuleHelpPage": ["help.updated"],

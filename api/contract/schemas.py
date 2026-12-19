@@ -3288,7 +3288,8 @@ SCHEMAS = _register(
             ["id", "title", "tabs", "panels"],
             "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 and w 8 for the main column, x 8 and w 4 for the side column, y its order, h 1. Module panels are named module.<module>.<item>.",
         ),
-        "RoleLayout": _obj({"role": _ROLE, "widgets": _arr(_ref("LayoutWidget"))}, ["role", "widgets"], "The admin-set default layout for a role."),
+        "RoleLayout": _obj({"role": _ROLE, "page": {"type": "string", "description": "The page the layout is for: home, or a page id from GET /api/v1/layout-pages."}, "widgets": _arr(_ref("LayoutWidget"))}, ["role", "widgets"], "The admin-set starting layout for a role on one page."),
+        "PanelMove": _obj({"past": {"type": "string", "description": "The id of the shown panel to swap with on up or down."}}, [], "Optional body of a single panel move."),
         "WidgetCatalogItem": _obj(
             {
                 "id": {"type": "string"},
@@ -5032,6 +5033,12 @@ PARAM_SCHEMA = {
     "domain": _enum(["time", "trust", "calendar"]),
     "provider": _enum(["anthropic", "openai", "openai_compatible", "local"]),
     "role": _ROLE,
+    "panel": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,191}$",
+        "description": "A panel id from GET /api/v1/layout-pages, or a module panel named module.<module>.<item>.",
+    },
+    "op": _enum(["hide", "show", "up", "down", "side", "main"]),
     "widget_id": _enum(
         [
             "my-time",

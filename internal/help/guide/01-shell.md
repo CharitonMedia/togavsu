@@ -12,7 +12,7 @@ Click **Edit layout**. Drag a widget to move it, or drag its bottom-right corner
 
 **Reset** lists your default saved layout first, then your other saved layouts, then your role's starting layout. Pick one and Home goes back to it exactly.
 
-The matter screen and many other staff pages are built from panels instead of widgets. Panels move with buttons: click **Customize** above them, then the buttons on each one. Those pages call a saved layout a setup. Each page keeps its own setups. A setup saved on the matter screen covers every matter and leaves Home alone. The [Matter screen](/help/topics/practice-matter) topic explains **Customize**, **Save as**, **Reset**, **Manage setups**, and the **Page setup** picker.
+The matter screen and many other staff pages are built from panels instead of widgets. Panels move with buttons: click **Customize** above them, then the buttons on each one. Those pages call a saved layout a setup. Each page keeps its own setups. A setup saved on the matter screen covers every matter and leaves Home alone. The [Matter screen](/help/topics/practice-matter) topic explains **Customize**, **Save as**, **Reset**, **Manage setups**, and the **Page setup** picker. An admin can choose how a page first looks for each role: arrange it in **Customize**, pick a role under **Use as the starting layout for**, and click **Set starting layout**. People with that role who have not arranged the page see it that way, and **Reset** offers it as **Standard layout**.
 
 ## Sidebar {#sidebar}
 <!-- path: /api/v1/nav/context | where: Every staff screen > left edge | keywords: collapse, sections, badges, report a problem -->

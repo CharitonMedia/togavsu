@@ -31,7 +31,8 @@ posts to .Base and, off home, carries back so it returns to the page it came fro
 </section>{{end}}
 
 {{/* layout-setups is the bar a page other than home draws above its panels: the setup
-picker, Customize (or Done), Save as, Reset and Manage setups. */}}
+picker, Customize (or Done), Save as, Reset and Manage setups. While an admin
+customizes, it also offers the page's current arrangement as a role's starting layout. */}}
 {{define "layout-setups"}}<div class="page-setups" id="page-setups" data-page="{{.Page}}">
   <form method="post" action="{{.Base}}/reset" class="inline setup-picker" id="setup-picker">
     <input type="hidden" name="csrf" value="{{.CSRF}}">{{template "layout-back" .}}
@@ -41,6 +42,12 @@ picker, Customize (or Done), Save as, Reset and Manage setups. */}}
     <span class="muted" id="setup-current">{{with .Current}}Showing {{.}}{{else}}Unsaved changes{{end}}</span>
   </form>
   {{if .Editing}}<a class="button primary" href="{{.DoneURL}}" id="edit-done">Done</a>{{else}}<a class="button" href="{{.EditURL}}" id="edit-layout">Customize</a>{{end}}
+  {{if .RoleTargets}}<form method="post" action="{{.Base}}/role-layout" class="inline setup-picker" id="role-start">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">{{template "layout-back" .}}
+    <label for="role-start-choice">Use as the starting layout for</label>
+    <select id="role-start-choice" name="role">{{range .RoleTargets}}<option value="{{.Role}}">{{.Label}}</option>{{end}}</select>
+    <button type="submit">Set starting layout</button>
+  </form>{{end}}
   {{template "layout-save-as" .}}
   {{template "layout-reset" .}}
   <details class="menu layouts" id="manage-setups"><summary class="button">Manage setups</summary>

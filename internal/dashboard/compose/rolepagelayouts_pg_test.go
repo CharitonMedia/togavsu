@@ -1,0 +1,279 @@
+package compose
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// panelOrder is the working layout's shown panels of the main column in order, then
+// "|" and the side column; a hidden panel reads "-id".
+func panelOrder(t *testing.T, r resp) string {
+	t.Helper()
+	ws, _ := r.json["widgets"].([]any)
+	type row struct {
+		id         string
+		side, hide bool
+		y          float64
+	}
+	var rows []row
+	for _, w := range ws {
+		m := w.(map[string]any)
+		hidden, _ := m["hidden"].(bool)
+		rows = append(rows, row{id: m["widget_id"].(string), side: m["x"].(float64) >= 8, hide: hidden, y: m["y"].(float64)})
+	}
+	sort.SliceStable(rows, func(a, b int) bool { return rows[a].y < rows[b].y })
+	var main, side []string
+	for _, r := range rows {
+		id := r.id
+		if r.hide {
+			id = "-" + id
+		}
+		if r.side {
+			side = append(side, id)
+		} else {
+			main = append(main, id)
+		}
+	}
+	return strings.Join(main, " ") + "|" + strings.Join(side, " ")
+}
+
+// Staff arrange a page other than home through the agent endpoint, one panel at a time,
+// and their named setups of the page work through ?page= as home's do. The change is
+// theirs alone and is drawn on the page.
+func TestAgentMovesPanelsOnAPage(t *testing.T) {
+	e := newEnv(t)
+	id, _, _ := e.matter("Estate of Quill", nil)
+	path := "/practice/matters/" + id + "/files"
+	base := "/api/v1/me/layout/panels/"
+
+	r := e.staff.must(http.StatusOK, "POST", base+"upload/hide?page=matter-files", nil)
+	if got := panelOrder(t, r); got != "-upload folders files|" {
+		t.Fatalf("after hide %q", got)
+	}
+	r = e.staff.must(http.StatusOK, "POST", base+"files/up?page=matter-files", map[string]any{"past": "folders"})
+	if got := panelOrder(t, r); got != "-upload files folders|" {
+		t.Fatalf("after up %q", got)
+	}
+	r = e.staff.must(http.StatusOK, "POST", base+"folders/side?page=matter-files", nil)
+	if got := panelOrder(t, r); got != "-upload files|folders" {
+		t.Fatalf("after side %q", got)
+	}
+	page := e.staff.must(http.StatusOK, "GET", path, nil).body
+	lacks(t, page, `data-panel="upload"`)
+	has(t, page, `<aside class="matter-side"`)
+	before(t, page, `data-panel="files"`, `<aside class="matter-side"`)
+	// The attorney's page is untouched.
+	has(t, e.atty.must(http.StatusOK, "GET", path, nil).body, `data-panel="upload"`, `class="matter-grid one"`)
+	// The working layout the endpoint answers is the one GET reads.
+	if got := panelOrder(t, e.staff.must(http.StatusOK, "GET", "/api/v1/me/layout?page=matter-files", nil)); got != "-upload files|folders" {
+		t.Fatalf("GET working %q", got)
+	}
+	for _, bad := range []struct {
+		path string
+		body any
+	}{
+		{base + "nope/hide?page=matter-files", nil},
+		{base + "files/sideways?page=matter-files", nil},
+		{base + "files/up?page=matter-files", map[string]any{"neighbor": "folders"}},
+		{base + "files/hide", nil},
+	} {
+		if r := e.staff.do("POST", bad.path, bad.body); r.code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", bad.path, r.code, r.body)
+		}
+	}
+	if r := e.staff.do("POST", base+"files/hide?page=no-such-page", nil); r.code != http.StatusNotFound {
+		t.Fatalf("unknown page: %d %s", r.code, r.body)
+	}
+	// An admin page is not a staff user's to arrange.
+	if r := e.staff.do("POST", base+"backends/hide?page=file-storage", nil); r.code != http.StatusNotFound {
+		t.Fatalf("staff arranged an admin page: %d %s", r.code, r.body)
+	}
+
+	// Save as, apply, default and delete with ?page=.
+	saved := e.staff.must(http.StatusCreated, "POST", "/api/v1/me/layouts?page=matter-files", map[string]any{"name": "Sorting",
+		"widgets": e.staff.must(http.StatusOK, "GET", "/api/v1/me/layout?page=matter-files", nil).json["widgets"]})
+	sid := str(t, saved.json, "id")
+	if saved.json["page"] != "matter-files" {
+		t.Fatalf("saved %s", saved.body)
+	}
+	e.staff.must(http.StatusOK, "POST", "/api/v1/me/layouts/"+string(dashboard.RoleOptionID)+"/apply?page=matter-files", nil)
+	if got := panelOrder(t, e.staff.must(http.StatusOK, "GET", "/api/v1/me/layout?page=matter-files", nil)); got != "upload folders files|" {
+		t.Fatalf("standard %q", got)
+	}
+	e.staff.must(http.StatusOK, "POST", "/api/v1/me/layouts/"+sid+"/apply?page=matter-files", nil)
+	if got := panelOrder(t, e.staff.must(http.StatusOK, "GET", "/api/v1/me/layout?page=matter-files", nil)); got != "-upload files|folders" {
+		t.Fatalf("applied %q", got)
+	}
+	if r := e.staff.do("POST", "/api/v1/me/layouts/"+sid+"/apply?page=matter", nil); r.code != http.StatusNotFound {
+		t.Fatalf("applied on another page: %d", r.code)
+	}
+	if d := e.staff.must(http.StatusOK, "POST", "/api/v1/me/layouts/"+sid+"/default?page=matter-files", nil); d.json["default"] != true {
+		t.Fatalf("default %s", d.body)
+	}
+	if ls := items(t, e.staff.must(http.StatusOK, "GET", "/api/v1/me/layouts?page=matter-files", nil)); len(ls) != 1 || ls[0]["default"] != true {
+		t.Fatalf("list %v", ls)
+	}
+	if ls := items(t, e.staff.must(http.StatusOK, "GET", "/api/v1/me/layouts", nil)); len(ls) != 0 {
+		t.Fatalf("home lists the page's setups: %v", ls)
+	}
+	e.staff.must(http.StatusNoContent, "DELETE", "/api/v1/me/layouts/"+sid+"?page=matter-files", nil)
+	if ls := items(t, e.staff.must(http.StatusOK, "GET", "/api/v1/me/layouts?page=matter-files", nil)); len(ls) != 0 {
+		t.Fatalf("after delete %v", ls)
+	}
+
+	// An agent's token takes the contract's scope: layouts:write moves, layouts:read does not.
+	issue := func(scopes ...string) string {
+		r := e.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "agent", "scopes": scopes, "owner_user_id": e.staff.id})
+		if tok, ok := r.json["token"].(string); ok {
+			return tok
+		}
+		return str(t, r.json, "secret")
+	}
+	agent := newClient(t, e.srv.URL)
+	agent.bearer = issue("layouts:read")
+	if r := agent.do("POST", base+"upload/show?page=matter-files", nil); r.code != http.StatusForbidden {
+		t.Fatalf("layouts:read token moved a panel: %d %s", r.code, r.body)
+	}
+	agent.bearer = issue("layouts:write")
+	if got := panelOrder(t, agent.must(http.StatusOK, "POST", base+"upload/show?page=matter-files", nil)); got != "upload files|folders" {
+		t.Fatalf("token move %q", got)
+	}
+}
+
+// An admin customizes a page and saves the arrangement as the layout staff start from.
+// A new staff user sees it; a staff user cannot set or read role layouts; home's role
+// layouts are unchanged; the setup bar offers the picker to admins only.
+func TestAdminSetsRoleStartingLayoutForAPage(t *testing.T) {
+	e := newEnv(t)
+	id, _, _ := e.matter("Estate of Rook", nil)
+	path := "/practice/matters/" + id + "/files"
+	homeRole := []dashboard.LayoutWidget{{WidgetID: "upcoming-deadlines", X: 0, Y: 0, W: 6, H: 4}}
+	e.admin.must(http.StatusOK, "PUT", "/api/v1/role-layouts/staff", map[string]any{"role": "staff", "widgets": homeRole})
+	homeBefore := e.admin.must(http.StatusOK, "GET", "/api/v1/role-layouts/staff", nil).body
+
+	// The picker shows for an admin in Customize, never for staff or outside Customize.
+	edit := e.admin.must(http.StatusOK, "GET", path+"?edit=1", nil).body
+	has(t, edit, `id="role-start"`, `action="/pages/matter-files/role-layout"`, "Use as the starting layout for", `<option value="staff">Staff</option>`, "Set starting layout")
+	lacks(t, e.admin.must(http.StatusOK, "GET", path, nil).body, `id="role-start"`)
+	lacks(t, e.staff.must(http.StatusOK, "GET", path+"?edit=1", nil).body, `id="role-start"`, "Use as the starting layout for")
+	lacks(t, e.atty.must(http.StatusOK, "GET", path+"?edit=1", nil).body, `id="role-start"`)
+
+	// The admin arranges the page, then gives it to staff from the setup bar.
+	v := url.Values{"back": {path}}
+	e.admin.form("/pages/matter-files/panels/upload/hide", v)
+	e.admin.form("/pages/matter-files/panels/folders/side", v)
+	r := e.admin.form("/pages/matter-files/role-layout", url.Values{"back": {path}, "role": {"staff"}})
+	if strings.Contains(r.loc, "error=") || !strings.Contains(r.loc, "edit=1") {
+		t.Fatalf("role layout post went to %s", r.loc)
+	}
+	rl := e.admin.must(http.StatusOK, "GET", "/api/v1/role-layouts/staff?page=matter-files", nil)
+	if rl.json["page"] != "matter-files" || panelOrder(t, rl) != "-upload files|folders" {
+		t.Fatalf("staff role layout %s", rl.body)
+	}
+	// A new staff user starts from it, on the page and in the API.
+	nia := e.enroll("Nia New", "nia@firm.example", domain.RoleStaff)
+	page := nia.must(http.StatusOK, "GET", path, nil).body
+	lacks(t, page, `data-panel="upload"`)
+	has(t, page, `<aside class="matter-side"`)
+	before(t, page, `<aside class="matter-side"`, `data-panel="folders"`)
+	if got := panelOrder(t, nia.must(http.StatusOK, "GET", "/api/v1/me/layout?page=matter-files", nil)); got != "-upload files|folders" {
+		t.Fatalf("new staff starts from %q", got)
+	}
+	// Reset offers it as the standard layout.
+	opts := items(t, nia.must(http.StatusOK, "GET", "/api/v1/me/layout-reset-options?page=matter-files", nil))
+	if len(opts) != 1 || opts[0]["name"] != "Standard layout" {
+		t.Fatalf("reset options %v", opts)
+	}
+	// Other roles keep the page's declared order.
+	has(t, e.atty.must(http.StatusOK, "GET", path, nil).body, `data-panel="upload"`, `class="matter-grid one"`)
+	// A staff user cannot set or read role layouts, of a page or of home.
+	put := map[string]any{"role": "staff", "widgets": []map[string]any{{"widget_id": "upload", "x": 0, "y": 0, "w": 8, "h": 1}}}
+	for _, p := range []string{"/api/v1/role-layouts/staff?page=matter-files", "/api/v1/role-layouts/staff"} {
+		if r := e.staff.do("PUT", p, put); r.code != http.StatusForbidden {
+			t.Fatalf("staff PUT %s: %d %s", p, r.code, r.body)
+		}
+		if r := e.staff.do("GET", p, nil); r.code != http.StatusForbidden {
+			t.Fatalf("staff GET %s: %d", p, r.code)
+		}
+	}
+	if r := e.staff.do("POST", "/pages/matter-files/role-layout", url.Values{"csrf": {e.staff.csrf}, "back": {path}, "role": {"staff"}}); r.code != http.StatusSeeOther || !strings.Contains(r.loc, "error=") {
+		t.Fatalf("staff form: %d %s", r.code, r.loc)
+	}
+	// The admin's API checks the page's panels and the body's page.
+	if r := e.admin.do("PUT", "/api/v1/role-layouts/staff?page=matter-files", map[string]any{"role": "staff", "widgets": []map[string]any{{"widget_id": "nope", "x": 0, "y": 0, "w": 8, "h": 1}}}); r.code != http.StatusBadRequest {
+		t.Fatalf("unknown panel: %d %s", r.code, r.body)
+	}
+	if r := e.admin.do("PUT", "/api/v1/role-layouts/staff?page=matter-files", map[string]any{"role": "staff", "page": "matter", "widgets": []any{}}); r.code != http.StatusBadRequest {
+		t.Fatalf("body page mismatch: %d %s", r.code, r.body)
+	}
+	e.admin.must(http.StatusOK, "PUT", "/api/v1/role-layouts/attorney?page=matter-files", map[string]any{"role": "attorney", "page": "matter-files",
+		"widgets": []map[string]any{{"widget_id": "files", "x": 0, "y": 0, "w": 8, "h": 1}}})
+	before(t, e.atty.must(http.StatusOK, "GET", path, nil).body, `data-panel="files"`, `data-panel="upload"`)
+	// Home's role layout is as it was.
+	if got := e.admin.must(http.StatusOK, "GET", "/api/v1/role-layouts/staff", nil).body; got != homeBefore {
+		t.Fatalf("home role layout changed:\n%s\n%s", homeBefore, got)
+	}
+	if !strings.Contains(homeBefore, `"page":"home"`) || !strings.Contains(homeBefore, "upcoming-deadlines") {
+		t.Fatalf("home role layout %s", homeBefore)
+	}
+
+	// Migration 2051 down keeps home's role layouts and drops the pages'; up again
+	// gives the kept rows page home.
+	ms, err := dashboard.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var up, down string
+	for _, m := range ms {
+		if m.Version == 2051 {
+			parts := strings.SplitN(m.SQL, "-- +goose Down", 2)
+			up, down = strings.TrimPrefix(parts[0], "-- +goose Up"), parts[1]
+		}
+	}
+	if up == "" || down == "" {
+		t.Fatal("migration 2051 has no up and down")
+	}
+	pool, err := db.OpenPostgres(e.dsn, "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	ctx := context.Background()
+	count := func(q string) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRowContext(ctx, q).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return n
+	}
+	if n := count(`SELECT count(*) FROM role_layouts WHERE page = 'matter-files'`); n != 2 {
+		t.Fatalf("page role layouts before down: %d", n)
+	}
+	if _, err := pool.ExecContext(ctx, down); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	if n := count(`SELECT count(*) FROM role_layouts`); n != 1 {
+		t.Fatalf("role layouts after down: %d", n)
+	}
+	if n := count(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'role_layouts' AND column_name = 'page'`); n != 0 {
+		t.Fatal("page column left after down")
+	}
+	if _, err := pool.ExecContext(ctx, up); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	if n := count(`SELECT count(*) FROM role_layouts WHERE role = 'staff' AND page = 'home' AND widgets LIKE '%upcoming-deadlines%'`); n != 1 {
+		t.Fatalf("home row after up: %d", n)
+	}
+	if got := e.admin.must(http.StatusOK, "GET", "/api/v1/role-layouts/staff", nil).body; got != homeBefore {
+		t.Fatalf("home role layout after down and up:\n%s\n%s", homeBefore, got)
+	}
+}

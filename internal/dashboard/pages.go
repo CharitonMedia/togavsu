@@ -447,6 +447,7 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /pages/{page}/layouts/{layout_id}/delete", h.form(h.deleteLayoutPost))
 	m.HandleFunc("POST /pages/{page}/reset", h.form(h.resetPost))
 	m.HandleFunc("POST /pages/{page}/panels/{panel}/{op}", h.form(h.panelPost))
+	m.HandleFunc("POST /pages/{page}/role-layout", h.form(h.roleStartPost))
 	m.HandleFunc("POST /home/widgets", h.form(h.addWidgetPost))
 	m.HandleFunc("POST /home/widgets/{index}/remove", h.form(h.removeWidgetPost))
 	m.HandleFunc("GET /search", h.screen(h.searchPage))

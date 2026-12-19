@@ -19,9 +19,9 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the dashboard migrations (ui range, 900-949, and 2050 in the
-// page-layouts range, 2050-2099, which widened home layouts to every page after the later ranges
-// were applied on installs). They run
+// Migrations returns the dashboard migrations (ui range, 900-949, and 2050 and 2051 in
+// the page-layouts range, 2050-2099, which widened home layouts and role layouts to every
+// page after the later ranges were applied on installs). They run
 // with the core migrations in version order, in schema core, under the core owner.
 func Migrations() ([]db.Migration, error) { return db.LoadFS(migrationFS) }
 
@@ -174,10 +174,10 @@ func notFound(err error) error {
 	return err
 }
 
-func (s PG) RoleLayout(ctx context.Context, role domain.Role) (RoleLayout, bool, error) {
+func (s PG) RoleLayout(ctx context.Context, role domain.Role, page string) (RoleLayout, bool, error) {
 	var raw, by string
 	var at int64
-	err := s.DB.QueryRowContext(ctx, `SELECT widgets, updated_at, updated_by FROM role_layouts WHERE role = $1`, string(role)).Scan(&raw, &at, &by)
+	err := s.DB.QueryRowContext(ctx, `SELECT widgets, updated_at, updated_by FROM role_layouts WHERE role = $1 AND page = $2`, string(role), page).Scan(&raw, &at, &by)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RoleLayout{}, false, nil
 	}
@@ -188,7 +188,7 @@ func (s PG) RoleLayout(ctx context.Context, role domain.Role) (RoleLayout, bool,
 	if err != nil {
 		return RoleLayout{}, false, err
 	}
-	return RoleLayout{Role: role, Widgets: w, UpdatedAt: fromMicro(at), UpdatedBy: domain.ID(by)}, true, nil
+	return RoleLayout{Role: role, Page: page, Widgets: w, UpdatedAt: fromMicro(at), UpdatedBy: domain.ID(by)}, true, nil
 }
 
 func (s PG) PutRoleLayout(ctx context.Context, l RoleLayout) error {
@@ -196,9 +196,9 @@ func (s PG) PutRoleLayout(ctx context.Context, l RoleLayout) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO role_layouts (role, updated_at, updated_by, widgets) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (role) DO UPDATE SET updated_at = excluded.updated_at, updated_by = excluded.updated_by, widgets = excluded.widgets`,
-		string(l.Role), micro(l.UpdatedAt), string(l.UpdatedBy), raw)
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO role_layouts (role, page, updated_at, updated_by, widgets) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (role, page) DO UPDATE SET updated_at = excluded.updated_at, updated_by = excluded.updated_by, widgets = excluded.widgets`,
+		string(l.Role), rolePage(l.Page), micro(l.UpdatedAt), string(l.UpdatedBy), raw)
 	return err
 }
 

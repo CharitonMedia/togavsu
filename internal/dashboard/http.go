@@ -1,8 +1,11 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"html/template"
+	"io"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -111,6 +114,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	api("DELETE /api/v1/me/layouts/{layout_id}", h.deleteLayoutJSON)
 	api("POST /api/v1/me/layouts/{layout_id}/default", h.defaultLayoutJSON)
 	api("POST /api/v1/me/layouts/{layout_id}/apply", h.applyLayoutJSON)
+	api("POST /api/v1/me/layout/panels/{panel}/{op}", h.movePanelJSON)
 	api("GET /api/v1/me/layout-reset-options", h.resetOptionsJSON)
 	api("GET /api/v1/layout-pages", h.layoutPagesJSON)
 	api("GET /api/v1/role-layouts/{role}", h.roleLayoutJSON)
@@ -398,8 +402,41 @@ func (h *Handler) resetOptionsJSON(w http.ResponseWriter, r *http.Request, p dom
 	h.list(w, r, ls)
 }
 
+// movePanelJSON is one Customize step for an agent: hide, show, up, down, side or main
+// on one panel of the page that page= names, with an optional {"past": "<panel id>"}
+// naming the neighbor to swap with. It answers the working layout after the change.
+func (h *Handler) movePanelJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	var in struct {
+		Past string `json:"past"`
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(fixed.PanelMoveBodyMax)))
+	if err != nil {
+		help.WriteErr(w, domain.Invalid("body", "request body is too large"))
+		return
+	}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			help.WriteErr(w, domain.Invalid("body", `the body is optional; when sent it is {"past": "<panel id>"}`))
+			return
+		}
+	}
+	page := pageParam(r)
+	if err := h.Svc.MovePanelPast(r.Context(), p, page, r.PathValue("panel"), r.PathValue("op"), strings.TrimSpace(in.Past)); err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	ws, err := h.Svc.WorkingOn(r.Context(), p, page)
+	if err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	help.WriteJSON(w, http.StatusOK, h.workingLayout(r, p, page, ws))
+}
+
 func (h *Handler) roleLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	l, err := h.Svc.GetRoleLayout(r.Context(), p, r.PathValue("role"))
+	l, err := h.Svc.GetRoleLayoutOn(r.Context(), p, r.PathValue("role"), pageParam(r))
 	if err != nil {
 		help.WriteErr(w, err)
 		return
@@ -417,7 +454,12 @@ func (h *Handler) putRoleLayoutJSON(w http.ResponseWriter, r *http.Request, p do
 		help.WriteErr(w, domain.Invalid("role", "the body role must match the path"))
 		return
 	}
-	l, err := h.Svc.SetRoleLayout(r.Context(), p, r.PathValue("role"), in.Widgets)
+	page := pageParam(r)
+	if in.Page != "" && in.Page != page {
+		help.WriteErr(w, domain.Invalid("page", "the body page must match page="))
+		return
+	}
+	l, err := h.Svc.SetRoleLayoutOn(r.Context(), p, r.PathValue("role"), page, in.Widgets)
 	if err != nil {
 		help.WriteErr(w, err)
 		return

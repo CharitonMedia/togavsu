@@ -102,7 +102,7 @@ Click **Doc Tender rules and folders** at the top of this tab to open the [Doc T
 
 ## Home screen {#admin-home_screen}
 <!-- tab: home_screen | path: /admin?tab=home_screen | where: Administrative > Home screen | keywords: role default layout, saved layouts per user -->
-Each role has a default layout. Users start from it and can always reset to it. Under a role, pick a widget and click **Add**, or click **Remove** beside one; widgets sit in the order listed. Each user can save up to 10 layouts of their own by default.
+Each role has a default layout. Users start from it and can always reset to it. Under a role, pick a widget and click **Add**, or click **Remove** beside one; widgets sit in the order listed. Each user can save up to 10 layouts of their own by default. To set how another page first looks for a role, open that page, click **Customize**, and use **Use as the starting layout for**.
 
 ## Lists and search {#admin-lists_search}
 <!-- tab: lists_search | path: /admin?tab=lists_search | where: Administrative > Lists and search | keywords: search start, delay, hits per scope, feed window, page size -->

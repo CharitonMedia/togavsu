@@ -365,7 +365,14 @@ type layoutBar struct {
 	EditURL string
 	DoneURL string
 	Home    bool
+	// RoleTargets are the roles an admin may give this page's current arrangement as
+	// their starting layout, offered while the admin customizes the page. Empty for
+	// everyone else and on home, whose role layouts are set on the admin page.
+	RoleTargets []roleTarget
 }
+
+// roleTarget is one role in the setup bar's "Use as the starting layout for" picker.
+type roleTarget struct{ Role, Label string }
 
 func (h *Handler) bar(r *http.Request, p domain.Principal, page, back string) (layoutBar, error) {
 	ctx := r.Context()
@@ -394,6 +401,14 @@ func (h *Handler) bar(r *http.Request, p domain.Principal, page, back string) (l
 		Editing: r.URL.Query().Get("edit") == "1", Base: "/pages/" + page}
 	if page == HomePage {
 		b.Base, b.Noun, b.Home = "/home", "layout", true
+	} else if b.Editing && p.HasRole(domain.RoleAdmin) {
+		roles := allStaff
+		if def, _ := h.Svc.pages.get(page); def.Admin {
+			roles = []domain.Role{domain.RoleAdmin}
+		}
+		for _, role := range roles {
+			b.RoleTargets = append(b.RoleTargets, roleTarget{Role: string(role), Label: capitalize(string(role))})
+		}
 	}
 	if h.CSRF != nil {
 		b.CSRF = h.CSRF(r)
@@ -478,6 +493,22 @@ func backFor(r *http.Request, page string) string {
 		return "/"
 	}
 	return pathOnly(r.FormValue("back"))
+}
+
+// roleStartPost saves the admin's current arrangement of a page as the layout a role
+// starts with there. The service refuses anyone but an admin.
+func (h *Handler) roleStartPost(r *http.Request, p domain.Principal) (string, string, error) {
+	page := r.PathValue("page")
+	back := withQuery(backFor(r, page), "edit", "1")
+	ws, err := h.Svc.WorkingOn(r.Context(), p, page)
+	if err != nil {
+		return back, "", err
+	}
+	rl, err := h.Svc.SetRoleLayoutOn(r.Context(), p, r.FormValue("role"), page, ws)
+	if err != nil {
+		return back, "", err
+	}
+	return back, "Saved as the starting layout for " + string(rl.Role) + ". People with that role who have not arranged this page now see it this way.", nil
 }
 
 func (h *Handler) panelPost(r *http.Request, p domain.Principal) (string, string, error) {
