@@ -1629,8 +1629,11 @@ class ActionsRemote(Remote):
         posted = entry.get("comment_id") or entry.get("tag_posted")
         # Measured from the tag itself when the controller found it on the pull request (dispatched_at is recorded
         # before the draft PR and the tag exist), else from the dispatch.
-        tagged = start if since and not rereq and entry.get("comment_id") and since.get("id") == entry["comment_id"] else None
-        late = (tagged or parse_time(entry["dispatched_at"]) or clock) < clock - LANE_DISPATCH_GRACE
+        # (With a rollover plan; without one the old timing from dispatch stands.)
+        tagged = (start if self.rollover and since and not rereq and entry.get("comment_id")
+                  and since.get("id") == entry["comment_id"] else None)
+        sent = max([t for t in (tagged, parse_time(entry["dispatched_at"])) if t] or [clock])  # The later of the two.
+        late = sent < clock - LANE_DISPATCH_GRACE
         if done:
             updated = done[-1].get("updated_at")
             status = "FINISHED"
