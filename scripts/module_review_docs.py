@@ -35,8 +35,8 @@ def entry(repo, sha, path):
         return None
     meta, _, name = r.stdout.rstrip(b"\0").partition(b"\t")
     mode, kind, blob = meta.split()
-    if name.decode() != path or kind != b"blob":
-        raise SystemExit("%s at %s is not a file" % (path, sha))
+    if name.decode() != path or kind != b"blob" or mode not in (b"100644", b"100755"):
+        raise SystemExit("%s at %s is not a regular file" % (path, sha))
     return blob.decode()
 
 

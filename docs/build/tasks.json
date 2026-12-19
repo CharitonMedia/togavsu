@@ -3943,7 +3943,8 @@
         "web/templates/files/partials.html",
         "internal/core/documents.go",
         "internal/db/migrations/2420_module_portal_links.sql",
-        "internal/db/migrations/2421_module_portal_link_opens.sql"
+        "internal/db/migrations/2421_module_portal_link_opens.sql",
+        "internal/db/schema_test.go"
       ],
       "prd_sections": [
         "9"

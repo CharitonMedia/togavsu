@@ -97,6 +97,16 @@ class ModuleReviewDocsTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("empty", r.stderr)
 
+    def test_a_symbolic_link_stops(self):
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "real.md").write_text("other text\n")
+        (self.repo / "docs" / "PRD-2.md").symlink_to("real.md")
+        base = self.commit({"docs/SPEC.md": "approved spec\n"})
+        head = self.commit({"docs/PRD-2.md": None})
+        r = self.prep(base, head)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not a regular file", r.stderr)
+
     def test_bad_arguments_stop(self):
         base = self.commit({"docs/SPEC.md": "s\n"})
         for prd in ("../x.md", "README.md", "docs/a.txt"):
