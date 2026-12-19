@@ -83,6 +83,36 @@ for (const pg of plan.pages) {
       const link = await page.$(".grid-stack a.widget-title");
       if (link) { await link.click(); await new Promise((r) => setTimeout(r, 500)); }
       if (page.url() !== before) problems.push("a widget link opened while editing: " + page.url());
+    } else if (pg.action === "approveall") {
+      const first = "#module-qc-mod-one .permissions";
+      const second = "#module-qc-mod-two .permissions";
+      if (pg.query === "narrow") {
+        await page.$eval(first, form => { form.style.inlineSize = "300px"; });
+      }
+      const before = page.url();
+      await page.click(first + ' input[value="decline"]');
+      await page.click(first + ' [data-approve-all]');
+      const checked = await page.$$eval(first + ' input:checked', radios => radios.map(radio => radio.value));
+      if (checked.length !== 2 || checked.some(value => value !== "approve")) {
+        problems.push("Approve all did not select both pending permissions");
+      }
+      if (page.url() !== before || await page.$(second + " input:checked")) {
+        problems.push("Approve all navigated or changed decisions on another module");
+      }
+      await page.click(first + ' input[value="decline"]');
+      if (!await page.$(first + ' input[value="decline"]:checked')) {
+        problems.push("An individual decision could not be changed after Approve all");
+      }
+      const rows = await page.$$eval(first + " .permission-row", rows => rows.map(row =>
+        [...row.children].map(child => child.getBoundingClientRect().toJSON())));
+      const stacked = pg.query === "narrow" || pg.width === 390;
+      if (rows.length !== 2 || rows.some(([reason, approve, decline]) =>
+        Math.abs(approve.top - decline.top) > 1 ||
+        approve.left !== rows[0][1].left || decline.left !== rows[0][2].left ||
+        (stacked ? reason.bottom > approve.top : reason.right > approve.left))) {
+        problems.push("Permission choices did not align or the description did not fit");
+      }
+      await page.click(first + ' [data-approve-all]');
     } else if (pg.action === "collapse") {
       await page.click("#sidebar-toggle");
       await new Promise((r) => setTimeout(r, 400));
