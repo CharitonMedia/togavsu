@@ -50,6 +50,7 @@ type PreviewMeta struct {
 	ExportID           string
 	ApplicationVersion string
 	CreatedAt          time.Time
+	SourceUploadSHA256 string
 }
 
 // Gap is one mapped value or record this preview did not accept as a canonical
@@ -636,6 +637,7 @@ func previewManifest(meta PreviewMeta, contacts, matters []byte, warnings []prev
 		Completeness       string           `json:"completeness"`
 		SourceSystem       string           `json:"source_system,omitempty"`
 		SourceDatasetID    string           `json:"source_dataset_id,omitempty"`
+		SourceUploadSHA256 string           `json:"source_upload_sha256,omitempty"`
 		Entities           []map[string]any `json:"entities"`
 		Warnings           []previewWarning `json:"warnings"`
 	}{
@@ -645,6 +647,7 @@ func previewManifest(meta PreviewMeta, contacts, matters []byte, warnings []prev
 		Completeness:       completenessPartial,
 		SourceSystem:       meta.System,
 		SourceDatasetID:    meta.DatasetID,
+		SourceUploadSHA256: meta.SourceUploadSHA256,
 		Entities:           entities,
 		Warnings:           warnings,
 	}

@@ -143,8 +143,18 @@
 <section class="card" aria-labelledby="stage-archive"><h2 id="stage-archive">Stage an archive</h2>
 <form method="post" action="/admin/portable-import" enctype="multipart/form-data" class="form-grid" id="stage-archive-form">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
-<label for="archive">Portable archive</label>
-<input id="archive" type="file" name="archive" accept=".zip,application/zip" required>
+<label for="source-format">Source format</label>
+<select id="source-format" name="source_format">
+<option value="portable_zip">Togavsu portable ZIP</option>
+<option value="mycase_contacts">MyCase Contacts CSV</option>
+<option value="mycase_cases">MyCase Cases CSV</option>
+<option value="mycase_backup">MyCase backup ZIP</option>
+</select>
+<label for="source-dataset-id">MyCase source dataset ID</label>
+<input id="source-dataset-id" name="source_dataset_id" maxlength="256" aria-describedby="source-dataset-hint">
+<p id="source-dataset-hint" class="hint">Use the same dataset ID on exports from the same source and when confirming evidence. Leave it blank for a Togavsu ZIP.</p>
+<label for="archive">Export file</label>
+<input id="archive" type="file" name="archive" accept=".zip,.csv,application/zip,text/csv" required>
 <div><button type="submit" class="primary">Stage for review</button></div>
 </form>
 <p class="hint">The upload is stored only as encrypted staging. Staging expires based on the retention setting on the Migration import tab.</p>

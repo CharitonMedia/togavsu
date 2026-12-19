@@ -358,6 +358,82 @@ func TestPortableReviewScreen(t *testing.T) {
 	}
 }
 
+func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
+	const dataset = "synthetic-dataset"
+	const contactName = "Synthetic Native Contact"
+	const companyName = "Synthetic Native Organization"
+	contactCSV := []byte("MyCase ID,First Name,Work Phone,Work Phone\nMC-1," + contactName + ",555-0101,555-0102\n")
+	caseCSV := []byte("MyCase ID,Open Date\nMC-2,01/01/2026\n")
+	var backup bytes.Buffer
+	zipWriter := zip.NewWriter(&backup)
+	part, err := zipWriter.Create("companies.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(part, "MyCase ID,Company\nMC-3,"+companyName+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := zipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		format, entity, sourceID string
+		data                     []byte
+	}{
+		{"mycase_contacts", "contacts", "contacts:MC-1", contactCSV},
+		{"mycase_cases", "matters", "matters:MC-2", caseCSV},
+		{"mycase_backup", "contacts", "companies:MC-3", backup.Bytes()},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			rh := newReviewHarness(t)
+			bindContactApproval(t, rh)
+			req := multipartRequest(t, dashboard.PortableReviewPath, reviewCSRF, tc.data,
+				[2]string{"source_format", tc.format}, [2]string{"source_dataset_id", dataset})
+			req.AddCookie(&http.Cookie{Name: "session", Value: "ok"})
+			req.Header.Set("X-Test-User", reviewOwnerA)
+			req.Header.Set("X-Test-Role", string(domain.RoleAdmin))
+			rec := httptest.NewRecorder()
+			rh.h.ServeHTTP(rec, req)
+			assertSafeRedirect(t, rec, "Archive staged for review.")
+			job := strings.Trim(strings.TrimPrefix(strings.Split(rec.Header().Get("Location"), "?")[0], dashboard.PortableReviewPath), "/")
+			scope := portableimport.Scope{Owner: rh.repo.InstallationID(), Job: job}
+			preview, err := rh.repo.Resume(context.Background(), scope)
+			if err != nil || preview.ClaimedSourceSystem != "mycase" || preview.ClaimedSourceDatasetID != dataset ||
+				preview.SourceBinding != "unverified" || preview.Completeness != "partial" || preview.DomainWrites != 0 || preview.CommitAllowed {
+				t.Fatalf("native preview %+v, error %v", preview, err)
+			}
+			if len(preview.Records) != 1 || preview.Records[0].Identity.Entity != tc.entity || preview.Records[0].Identity.SourceID != tc.sourceID {
+				t.Fatalf("unexpected staged records: %+v", preview.Records)
+			}
+			if treeHas(t, filepath.Join(rh.dir, portableImportDir), contactName) || treeHas(t, filepath.Join(rh.dir, portableImportDir), companyName) {
+				t.Fatal("native data appeared in plaintext staging")
+			}
+			if tc.format == "mycase_contacts" {
+				intake := sourceIntakeForm()
+				intake.Set("source_system", "mycase")
+				intake.Set("dataset_id", dataset)
+				assertSafeRedirect(t, rh.postForm(reviewOwnerA, sourcePath(job), intake), "Independent evidence saved.")
+				fields := sourceRevisionForm(reviewCSRF, reviewRevision)
+				assertSafeRedirect(t, rh.postForm(reviewOwnerA, reviewPath(job), fields), "Evidence review recorded.")
+				confirmed := rh.postForm(reviewOwnerA, confirmPath(job), fields)
+				assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
+				page := rh.follow(reviewOwnerA, confirmed).Body.String()
+				if !strings.Contains(page, "No eligible new contacts") || strings.Contains(page, contactName) {
+					t.Fatal("ambiguous phone columns did not hold the contact for approval")
+				}
+			}
+		})
+	}
+}
+
+func TestNativeMyCaseUploadRejectsMissingDataset(t *testing.T) {
+	upload := portableUpload{format: "mycase_contacts", body: []byte("MyCase ID,First Name\nMC-1,Ada\n")}
+	if archive, err := upload.canonicalArchive(context.Background(), "job"); err == nil || len(archive) != 0 {
+		t.Fatalf("missing dataset created an archive: %d bytes, error %v", len(archive), err)
+	}
+}
+
 func TestPortableUploadCSRFReplaysWithoutSpool(t *testing.T) {
 	raw := []byte("SYNTHETIC-CSRF-ARCHIVE-8841")
 	req := multipartRequest(t, dashboard.PortableReviewPath, reviewCSRF, raw)
@@ -365,9 +441,9 @@ func TestPortableUploadCSRFReplaysWithoutSpool(t *testing.T) {
 	if got := receiptFormCSRF(req); got != reviewCSRF {
 		t.Fatalf("csrf %q", got)
 	}
-	got, err := readBoundedArchive(req, portableArchiveMax)
-	if err != nil || !bytes.Equal(got, raw) {
-		t.Fatalf("replayed archive %q %v", got, err)
+	got, err := readPortableUpload(req, portableArchiveMax)
+	if err != nil || !bytes.Equal(got.body, raw) {
+		t.Fatalf("replayed archive %q %v", got.body, err)
 	}
 	if req.MultipartForm != nil {
 		t.Fatal("multipart form kept a parsed file")
@@ -518,12 +594,17 @@ func (rh *reviewHarness) postForm(user, path string, form url.Values) *httptest.
 	return rh.do(http.MethodPost, path, user, string(domain.RoleAdmin), strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
 }
 
-func multipartRequest(t *testing.T, path, csrf string, raw []byte) *http.Request {
+func multipartRequest(t *testing.T, path, csrf string, raw []byte, controls ...[2]string) *http.Request {
 	t.Helper()
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
 	if csrf != "" {
 		if err := writer.WriteField("csrf", csrf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, field := range controls {
+		if err := writer.WriteField(field[0], field[1]); err != nil {
 			t.Fatal(err)
 		}
 	}

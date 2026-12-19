@@ -15,11 +15,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablemycase"
 )
 
 // portableArchiveMax matches portableimport's default archive ceiling. The
@@ -100,7 +103,7 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	if repo == nil {
 		return "", reviewUnavailable()
 	}
-	archive, err := readBoundedArchive(r, portableArchiveMax)
+	upload, err := readPortableUpload(r, portableArchiveMax)
 	if err != nil {
 		return "", err
 	}
@@ -111,6 +114,10 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	scope, ok := a.installScope(job)
 	if !ok {
 		return "", reviewRejected()
+	}
+	archive, err := upload.canonicalArchive(r.Context(), job)
+	if err != nil {
+		return "", err
 	}
 	if err := a.recordTransition(r.Context(), p, job, "stage_requested"); err != nil {
 		return "", err
@@ -393,43 +400,98 @@ func allow(value string, ok ...string) string {
 	return ""
 }
 
-func readBoundedArchive(r *http.Request, max int64) ([]byte, error) {
+type portableUpload struct {
+	body      []byte
+	format    string
+	datasetID string
+}
+
+func readPortableUpload(r *http.Request, max int64) (portableUpload, error) {
 	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" || r.Body == nil {
-		return nil, reviewRejected()
+		return portableUpload{}, reviewRejected()
 	}
 	reader := multipart.NewReader(r.Body, params["boundary"])
 	var archive []byte
-	found := false
+	fields := make(map[string]string, 2)
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, archiveReadError(err)
+			return portableUpload{}, archiveReadError(err)
 		}
-		if part.FormName() != "archive" {
-			if err := discardPart(part); err != nil {
-				return nil, err
+		name := part.FormName()
+		switch name {
+		case "archive":
+			if archive != nil {
+				return portableUpload{}, reviewRejected()
 			}
-			continue
+			archive, err = io.ReadAll(io.LimitReader(part, max+1))
+			if err != nil {
+				return portableUpload{}, archiveReadError(err)
+			}
+			if int64(len(archive)) > max {
+				return portableUpload{}, reviewTooLarge()
+			}
+		case "source_format", "source_dataset_id":
+			if _, exists := fields[name]; exists || part.FileName() != "" {
+				return portableUpload{}, reviewRejected()
+			}
+			const fieldLimit = 256
+			value, err := io.ReadAll(io.LimitReader(part, fieldLimit+1))
+			if err != nil {
+				return portableUpload{}, archiveReadError(err)
+			}
+			if len(value) > fieldLimit {
+				return portableUpload{}, reviewRejected()
+			}
+			fields[name] = string(value)
+		default:
+			if err := discardPart(part); err != nil {
+				return portableUpload{}, err
+			}
 		}
-		if found {
-			return nil, reviewRejected()
-		}
-		found = true
-		buf, err := io.ReadAll(io.LimitReader(part, max+1))
-		if err != nil {
-			return nil, archiveReadError(err)
-		}
-		if int64(len(buf)) > max {
-			return nil, reviewTooLarge()
-		}
-		archive = buf
 	}
-	if !found || len(archive) == 0 {
+	if len(archive) == 0 {
+		return portableUpload{}, reviewRejected()
+	}
+	return portableUpload{body: archive, format: fields["source_format"], datasetID: fields["source_dataset_id"]}, nil
+}
+
+func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byte, error) {
+	if u.format == "" || u.format == "portable_zip" {
+		return u.body, nil
+	}
+	if !sourceLabel(u.datasetID) || !utf8.ValidString(u.datasetID) || strings.IndexFunc(u.datasetID, unicode.IsControl) >= 0 {
+		return nil, domain.Invalid("source_dataset_id", "Enter a valid source dataset ID for this MyCase upload.")
+	}
+	// These source claims do not establish provenance. Evidence review and
+	// confirmation are still required after the converted archive is staged.
+	sum := sha256.Sum256(u.body)
+	meta := portablemycase.PreviewMeta{
+		System: "mycase", DatasetID: u.datasetID, ExportID: job,
+		ApplicationVersion: Version, CreatedAt: time.Now(), SourceUploadSHA256: hex.EncodeToString(sum[:]),
+	}
+	input := bytes.NewReader(u.body)
+	var archive []byte
+	var err error
+	switch u.format {
+	case "mycase_contacts":
+		archive, _, err = portablemycase.PreviewContactsExport(ctx, input, meta)
+	case "mycase_cases":
+		archive, _, err = portablemycase.PreviewCasesExport(ctx, input, meta)
+	case "mycase_backup":
+		archive, _, err = portablemycase.PreviewBackup(ctx, input, input.Size(), meta)
+	default:
 		return nil, reviewRejected()
+	}
+	if err != nil {
+		return nil, reviewRejected()
+	}
+	if len(archive) > portableArchiveMax {
+		return nil, reviewTooLarge()
 	}
 	return archive, nil
 }
