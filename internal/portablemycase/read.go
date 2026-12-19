@@ -670,10 +670,10 @@ func unresolvedContactHeader(key string) (headerField, bool) {
 	for _, word := range strings.FieldsFunc(key, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
 	}) {
-		switch word {
-		case "archive", "archived", "archival":
+		switch {
+		case strings.Contains(word, "archiv"):
 			return headerField{field: fieldArchived, mode: modeUnresolved}, true
-		case "phone", "telephone", "mobile", "cellphone", "tel":
+		case strings.Contains(word, "phone"), strings.Contains(word, "mobile"), word == "tel":
 			return headerField{field: fieldWorkPhone, mode: modeUnresolved}, true
 		}
 	}
