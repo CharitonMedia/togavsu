@@ -228,6 +228,15 @@ func TestHomeLayoutsUnchangedByPageSetups(t *testing.T) {
 	if _, err := svc.SaveLayoutOn(ctx, attyP, "matter", "Modules", []LayoutWidget{{WidgetID: pagelayout.ModulePanelID("matter-clock", "items"), X: 0, Y: 0, W: 8, H: 1}}); err != nil {
 		t.Fatalf("a module panel was refused: %v", err)
 	}
+	if err := svc.RegisterPage(pagelayout.Page{ID: "notes", Title: "Notes", Panels: []pagelayout.Panel{{ID: "list", Title: "List"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveLayoutOn(ctx, attyP, "notes", "Extra", []LayoutWidget{{WidgetID: pagelayout.ModulePanelID("matter-clock", "items"), X: 0, Y: 0, W: 8, H: 1}}); code(err) != domain.CodeValidation {
+		t.Fatalf("a page without module panels accepted one: %v", err)
+	}
+	if err := svc.MovePanelPast(ctx, attyP, "notes", pagelayout.ModulePanelID("matter-clock", "items"), PanelHide, ""); code(err) != domain.CodeValidation {
+		t.Fatalf("moving an undeclared module panel: %v", err)
+	}
 }
 
 // The cap of saved layouts counts each page on its own: a user can save the full cap on

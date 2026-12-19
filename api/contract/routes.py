@@ -4844,6 +4844,27 @@ def _shell(api: Contract) -> None:
         extra_access=OWN,
     )
     api.add(
+        "post",
+        "/api/v1/me/layout/panels/{panel}/{op}",
+        operation_id="movePanel",
+        summary="Move, hide, or show one panel",
+        description=(
+            "One Customize step on the page that page= names, for a page other than home. op is hide, show, up, down, side, "
+            "or main: hide and show a panel, move it up or down among the shown panels of its tab and column, or move it to "
+            "the side or main column. The body is optional; {\"past\": \"<panel id>\"} names the shown neighbor to swap with "
+            "on up or down, skipping panels between them that are hidden. Any signed-in firm user may arrange a page they can "
+            "open. Returns the working layout after the change. An unknown panel or op returns validation_failed."
+        ),
+        query=["page"],
+        tag="Shell",
+        features=["layouts"],
+        roles=FIRM,
+        scopes=["layouts:write"],
+        body="PanelMove",
+        response="HomeLayout",
+    )
+    api.spec["paths"]["/api/v1/me/layout/panels/{panel}/{op}"]["post"]["requestBody"]["required"] = False
+    api.add(
         "get",
         "/api/v1/layout-pages",
         operation_id="listLayoutPages",
@@ -4876,7 +4897,11 @@ def _shell(api: Contract) -> None:
         "/api/v1/role-layouts/{role}",
         operation_id="getRoleLayout",
         summary="Get a role default layout",
-        description="The layout the admin set for the role.",
+        description=(
+            "The layout the role starts with on one page: home, or the page that page= names. Away from home, a role with "
+            "no layout set gets the page's standard panel order."
+        ),
+        query=["page"],
         tag="Shell",
         features=["role-layouts"],
         roles=ADMIN,
@@ -4888,7 +4913,12 @@ def _shell(api: Contract) -> None:
         "/api/v1/role-layouts/{role}",
         operation_id="putRoleLayout",
         summary="Set a role default layout",
-        description="An admin sets the default widgets for a role.",
+        description=(
+            "An admin sets the layout a role starts with on one page: home's widgets, or, with page=, the panels of a page "
+            "that GET /api/v1/layout-pages lists. Users of that role who have not arranged the page start from it. A body "
+            "page must match page=. An admin page takes a layout for the admin role only."
+        ),
+        query=["page"],
         tag="Shell",
         features=["role-layouts"],
         roles=ADMIN,

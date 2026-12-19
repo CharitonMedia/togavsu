@@ -423,6 +423,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | layouts | `DELETE` | `/api/v1/me/layouts/{layout_id}` | `deleteHomeLayout` | required:deleteHomeLayout | admin, attorney, staff, accountant | layouts:write |
 | layouts | `POST` | `/api/v1/me/layouts/{layout_id}/default` | `setDefaultLayout` | required:setDefaultLayout | admin, attorney, staff, accountant | layouts:write |
 | layouts | `POST` | `/api/v1/me/layouts/{layout_id}/apply` | `applyLayout` | required:applyLayout | admin, attorney, staff, accountant | layouts:write |
+| layouts | `POST` | `/api/v1/me/layout/panels/{panel}/{op}` | `movePanel` | required:movePanel | admin, attorney, staff, accountant | layouts:write |
 | layouts | `GET` | `/api/v1/layout-pages` | `listLayoutPages` | required:listLayoutPages | admin, attorney, staff, accountant | layouts:read |
 | layouts, role-layouts | `GET` | `/api/v1/me/layout-reset-options` | `listLayoutResetOptions` | required:listLayoutResetOptions | admin, attorney, staff, accountant | layouts:read |
 | role-layouts | `GET` | `/api/v1/role-layouts/{role}` | `getRoleLayout` | required:getRoleLayout | admin | layouts:read |
@@ -568,4 +569,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 562.
+Operations: 563.

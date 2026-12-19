@@ -102,5 +102,6 @@ func TrustMatter() Page {
 
 // TrustPages lists every trust page, for the core to register at start.
 func TrustPages() []Page {
-	return []Page{TrustLedger(), TrustBalances(), TrustReplenishment(), TrustFlags(), TrustFlag(), TrustReconciliation(), TrustMatter()}
+	pages := []Page{TrustLedger(), TrustBalances(), TrustReplenishment(), TrustFlags(), TrustFlag(), TrustReconciliation(), TrustMatter()}
+	return append(pages, TrustBankPages()...)
 }

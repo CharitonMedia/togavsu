@@ -41,6 +41,17 @@ type APIError struct {
 	Field   string `json:"field,omitempty"`
 }
 
+// IdemRefusal carries the recorded refusal of an idempotent layout write: the change
+// rolled back inside the key's transaction, but the refusal itself is persisted under
+// that key, with the key's lock still held, so a retry replays the refusal instead of
+// re-running the refused change.
+type IdemRefusal struct {
+	Status int
+	Body   []byte
+}
+
+func (e *IdemRefusal) Error() string { return "idempotent refusal" }
+
 func (e *APIError) Error() string {
 	if e == nil {
 		return ""

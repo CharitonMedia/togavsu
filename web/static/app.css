@@ -244,6 +244,18 @@ tr.changed td:first-child{border-left:3px solid var(--accent)}
 img.avatar.large{width:96px;height:96px;border-radius:50%;object-fit:cover}
 .form-grid fieldset{grid-column:1/-1;border:1px solid var(--line,#ccc);border-radius:6px;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px 18px}
 .form-grid fieldset.scope-list{flex-direction:column;flex-wrap:nowrap;max-height:320px;overflow:auto}
+.permissions{container:module-permissions / inline-size;grid-template-columns:minmax(0,1fr)}
+.permissions [data-approve-all][hidden]{display:none}
+.permissions fieldset{display:block;min-width:0;overflow-wrap:anywhere}
+.permission-row{display:grid;grid-template-columns:minmax(0,1fr) max-content max-content;gap:6px 18px;align-items:center}
+.permission-row p{margin:0}
+@container module-permissions (max-width:28rem){
+  .permission-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .permission-row p{grid-column:1/-1}
+}
+@container module-permissions (max-width:13rem){
+  .permission-row{grid-template-columns:minmax(0,1fr)}
+}
 label.check{display:inline-flex;gap:6px;align-items:baseline}
 code.secret{word-break:break-all;font-size:1.05em;padding:4px 6px;background:rgba(127,127,127,.15);border-radius:4px}
 .card.issued{border-left:4px solid var(--accent)}
@@ -323,6 +335,8 @@ td.nowrap{white-space:nowrap}
 .contact-kind a{padding:6px 16px;text-decoration:none}
 .contact-kind a[aria-current]{background:var(--sidebar);color:var(--sidebar-text);font-weight:600}
 .contact-form-layout{display:grid;grid-template-columns:minmax(0,1fr) 16rem;gap:16px;align-items:start;max-width:72rem}
+.contact-form-layout.one,.contact-hub.one{grid-template-columns:minmax(0,1fr)}
+.contact-form-main,.contact-form-rail{min-width:0}
 .area-practice .contact-form{max-width:none;margin:0}
 .contact-form fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:14px 0 6px;min-width:0}
 .contact-form fieldset:first-of-type{border-top:0;padding-top:0}
@@ -394,6 +408,9 @@ td.nowrap{white-space:nowrap}
 .area-billing .card form h3{width:100%;margin:.2rem 0;font-size:1rem}
 /* Billing screens on the page layout (billing/partials.html): panels fill their column, and Customize buttons, inline row forms and the generate form keep their own flow inside a panel. */
 .area-billing .billing-grid .card{max-width:none}
+/* The time page's panels (time-grid) keep the entries table's phone layout below; the Timers and Log time pages stay narrow in one column, as they were. */
+.area-billing .time-grid .card{max-width:none}
+.area-billing .popout-grid.one{max-width:40rem}
 .area-billing .card form.inline,.area-billing .panel-head form,.area-billing .saved-layouts form{display:inline-flex;margin:0}
 .area-billing .card form.block{display:block}
 .area-billing .panel.fold>summary{cursor:pointer;font-weight:600}

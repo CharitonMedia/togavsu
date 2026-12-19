@@ -21,14 +21,14 @@
     {{end}}
   </div>
 </header>
-<div class="contact-hub">
+{{template "contact-layout-head" .}}
+{{$l := $s.Layout}}{{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
+<div class="contact-hub{{if not $side}} one{{end}}">
   <div class="contact-col">
-    {{template "contact_panel_identity" .}}
-    {{template "contact_panel_info" .}}
-    {{template "contact_panel_custom_fields" .}}
+    {{range $i, $p := $main}}{{template "contact-panel" ($.ContactCell $p $i $main)}}{{else}}{{if not $side}}{{template "contact-all-hidden" $}}{{end}}{{end}}
   </div>
-  <div class="contact-col">
-    {{template "contact_panel_matters" .}}
-    {{template "contact_panel_history" .}}
-  </div>
+  {{if $side}}<div class="contact-col contact-side">
+    {{range $i, $p := $side}}{{template "contact-panel" ($.ContactCell $p $i $side)}}{{end}}
+  </div>{{end}}
 </div>
+{{template "contact-hidden-panels" .}}

@@ -8,9 +8,9 @@ Texting may request `payments:read`, approved by the firm at install, to send th
 
 ## Implementation and existing access
 
-- PRD 8.13 includes `payments:read`. The existing texting manifest already requests that scope and subscribes to `payments.plan_offered` and `payments.plan_occurrence_failed`. Event delivery also requires `events:read`, the corresponding subscription, and the existing wall checks.
-- PR 207 adds the module's own-token read of one plan: `GET /api/v1/payment-plans/{plan_id}` returns only `id`, `matter_id`, `payer_contact_id`, and `status`. A service token outside a wall cannot read that plan. Plan and occurrence lists still require a viewer. REST and MCP use the same access rules.
-- With a delegated viewer, `payments:read` permits the same payment records that viewer may read, including full plans, installment history, payments, refunds, and exports. Existing role, scope and wall checks apply. This is the ordinary module permission model, not a separate texting permission.
+- PRD 8.13 includes `payments:read`. The existing texting manifest already requests that scope and subscribes to `payments.plan_offered` and `payments.plan_occurrence_failed`. Event delivery also requires `events:read` and the corresponding subscription.
+- PR 207 adds the module's own-token read of one plan: `GET /api/v1/payment-plans/{plan_id}` returns only `id`, `matter_id`, `payer_contact_id`, and `status`. Plan and occurrence lists still require a viewer. REST and MCP use the same access rules.
+- With a delegated viewer, `payments:read` permits the same payment records that viewer may read, including full plans, installment history, payments, refunds, and exports. Existing role and scope checks apply. This is the ordinary module permission model, not a separate texting permission.
 - Existing service-token reads include Hosted Fields public configuration and consultation fee amounts under `payments:read`, and the consultation fee endpoint under `settings:read`. Neither returns card, bank or secret credentials. PR 207 adds the four-field plan read; it does not change these other endpoints.
 - PR 216 closes the existing event-read bypass: payment entries require `payments:read`, trust entries require `trust:read`, and a module acting without a viewer cannot retrieve historical plan amounts or installments through the timeline. The two approved webhook subscriptions and the four-field own-token plan read are unchanged. No broader timeline authorization is inferred from the recorded answers below.
 

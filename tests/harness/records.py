@@ -13,7 +13,6 @@ SECTION5_RECORDS = (
     "contact_tags",
     "matters",
     "matter_parties",
-    "matter_walls",
     "practice_areas",
     "counties",
     "referral_sources",

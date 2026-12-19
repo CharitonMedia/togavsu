@@ -83,6 +83,43 @@ for (const pg of plan.pages) {
       const link = await page.$(".grid-stack a.widget-title");
       if (link) { await link.click(); await new Promise((r) => setTimeout(r, 500)); }
       if (page.url() !== before) problems.push("a widget link opened while editing: " + page.url());
+    } else if (pg.action === "approveall") {
+      const first = "#module-qc-mod-one .permissions";
+      const second = "#module-qc-mod-two .permissions";
+      const compact = pg.query === "compact";
+      const panelWidth = { compact: "134px", intermediate: "210px", narrow: "300px" }[pg.query];
+      if (panelWidth) {
+        await page.$eval(first, (form, width) => { form.style.inlineSize = width; }, panelWidth);
+      }
+      const before = page.url();
+      await page.click(first + ' input[value="decline"]');
+      await page.click(first + ' [data-approve-all]');
+      const checked = await page.$$eval(first + ' input:checked', radios => radios.map(radio => radio.value));
+      if (checked.length !== 2 || checked.some(value => value !== "approve")) {
+        problems.push("Approve all did not select both pending permissions");
+      }
+      if (page.url() !== before || await page.$(second + " input:checked")) {
+        problems.push("Approve all navigated or changed decisions on another module");
+      }
+      await page.click(first + ' input[value="decline"]');
+      if (!await page.$(first + ' input[value="decline"]:checked')) {
+        problems.push("An individual decision could not be changed after Approve all");
+      }
+      const rows = await page.$$eval(first + " .permission-row", rows => rows.map(row =>
+        [row, ...row.children].map(element => element.getBoundingClientRect().toJSON())));
+      const stacked = panelWidth || pg.width === 390;
+      if (rows.length !== 2 || rows.some(([row, reason, approve, decline]) =>
+        approve.left < row.left || decline.left < row.left ||
+        approve.right > row.right + 1 || decline.right > row.right + 1 ||
+        Math.abs(approve.left - rows[0][2].left) > 1 || Math.abs(decline.left - rows[0][3].left) > 1 ||
+        (compact ? approve.bottom > decline.top : Math.abs(approve.top - decline.top) > 1) ||
+        (stacked ? reason.bottom > approve.top : reason.right > approve.left))) {
+        problems.push("Permission choices did not align or fit inside their row");
+      }
+      const overflow = await page.$$eval(first + " .permission-row label", labels =>
+        labels.some(label => label.scrollWidth > label.clientWidth + 1));
+      if (overflow) problems.push("A permission label overflows its column");
+      await page.click(first + ' [data-approve-all]');
     } else if (pg.action === "collapse") {
       await page.click("#sidebar-toggle");
       await new Promise((r) => setTimeout(r, 400));

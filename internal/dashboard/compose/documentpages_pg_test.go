@@ -129,10 +129,10 @@ func TestDocumentPagesArrangeAndNamedSetups(t *testing.T) {
 
 	// Agents read the pages' panels through the API. The storage page is admin-only,
 	// so only an admin is offered it.
-	pages := e.atty.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	pages := layoutPages(t, e.atty)
 	has(t, pages, `"id":"matter-files"`, `"id":"upload"`)
 	lacks(t, pages, `"id":"file-storage"`)
-	pages = e.admin.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	pages = layoutPages(t, e.admin)
 	has(t, pages, `"id":"matter-files"`, `"id":"file-storage"`, `"id":"upload"`, `"id":"alerts"`)
 }
 

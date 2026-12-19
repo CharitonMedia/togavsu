@@ -47,7 +47,7 @@ func TestTrustPagesDrawPanelsAndSetupBar(t *testing.T) {
 	has(t, matter, `data-panel="summary"`, `data-panel="matter-ledger"`)
 	lacks(t, matter, `data-panel="evergreen"`, `data-panel="post-entry"`, `data-panel="apply-fee"`)
 	// The layout API lists the trust pages for agents.
-	has(t, e.atty.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body, `"id":"trust-ledger"`, `"id":"trust-matter"`, `"id":"entries"`)
+	has(t, layoutPages(t, e.atty), `"id":"trust-ledger"`, `"id":"trust-matter"`, `"id":"entries"`)
 }
 
 // The trust ledger's arrangement is kept per user; named setups save, open, rename,

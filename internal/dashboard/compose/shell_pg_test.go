@@ -215,6 +215,7 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 	staffScreens["/trust/bank"] = "/trust/bank"
 	staffScreens["/trust/bank/{trust_account_id}"] = "/trust/bank/" + e.account
 	staffScreens["/trust/bank/{trust_account_id}/worksheet"] = "/trust/bank/" + e.account + "/worksheet"
+	staffScreens["/trust/bank/{trust_account_id}/import"] = "/trust/bank/" + e.account + "/import"
 	// Reconciliation sign-off (PRD batch 3 sections 7.7 and 7.8).
 	staffScreens["/trust/reconciliations/{reconciliation_id}"] = "/trust/reconciliations/" + missing
 	for _, route := range staffRoutes(t) {

@@ -54,6 +54,8 @@ The [Doc Tender settings](/admin/doc-tender) page (admins only) holds the naming
 
 [Administrative > Doc Tender](/admin?tab=doc_tender) has the **Doc Tender on** switch and sets the category model's address and confidence, the court email domains, how long photos wait before grouping, the retry schedule, who gets the daily email, and when it goes out. Doc Tender's models are on the AI tab. A matter's files page, under Documents > Open files, shows each file's Doc Tender status.
 
+Click **Customize** to move or hide the panels on the review queue, the guide, and the Doc Tender settings page. Each page keeps its setups; the [Matter screen](/help/topics/practice-matter) topic covers how they work.
+
 ## Doc Tender review item {#doc-tender-item}
 <!-- template: doctender/item.html | path: /doc-tender/review/{exception_id} | where: Sidebar > Documents > Doc Tender > Review | keywords: accept, correct, assign matter, retry, keep as is, best answer, prompt injection -->
 One item from the review queue. It shows the file and what's wrong, plus any other flags on it. Doc Tender's best answer is below. To clear it:
@@ -61,7 +63,7 @@ One item from the review queue. It shows the file and what's wrong, plus any oth
 2. Add a note if you want one.
 3. Click **Save decision**.
 
-The file stays downloadable the whole time. If a file holds text written to give orders to an AI model, that text is quoted on this page only. Nothing in it is followed. See [Doc Tender](/help/topics/doc-tender) for what each problem means.
+The file stays downloadable the whole time. If a file holds text written to give orders to an AI model, that text is quoted on this page only. Nothing in it is followed. Click **Customize** to move or hide this page's panels; the Decide form works the same wherever it sits. See [Doc Tender](/help/topics/doc-tender) for what each problem means.
 
 ## Retraining the category model {#doc-tender-category-model}
 <!-- path: /admin/doc-tender | where: Administrative > Doc Tender > Categories | keywords: category model, laya, retrain, training file, training set, ai agent, prompt, graphics card, gpu, report, roll back -->

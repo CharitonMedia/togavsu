@@ -1,5 +1,7 @@
 <p class="page-actions"><a class="button primary" href="/practice/matters/new">New matter</a></p>
-<table>
+{{template "practice-arranged" .Arranged}}
+
+{{define "pp-practice-matters-list"}}<table>
   <thead><tr><th>Number</th><th>Name</th><th>Status</th></tr></thead>
   <tbody>
   {{range .Matters}}
@@ -13,5 +15,6 @@
   {{end}}
   </tbody>
 </table>
-{{if .MattersNext}}<p><a href="{{.MattersNext}}">Next page</a></p>{{end}}
-<p><a href="/practice/matters/needs-case-number">Matters missing a case number</a></p>
+{{if .MattersNext}}<p><a href="{{.MattersNext}}">Next page</a></p>{{end}}{{end}}
+
+{{define "pp-practice-matters-case-numbers"}}<p><a href="/practice/matters/needs-case-number">Matters missing a case number</a></p>{{end}}
