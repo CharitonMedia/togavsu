@@ -159,7 +159,8 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	if err := ctx.Err(); err != nil {
 		return parsedArchive{}, err
 	}
-	if _, err := portabledata.VerifyCoreSchemas(ctx, archive, size); err != nil {
+	header, err := portabledata.VerifyCoreSchemas(ctx, archive, size)
+	if err != nil {
 		return parsedArchive{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -170,7 +171,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 		return parsedArchive{}, err
 	}
 	parsed := parsedArchive{open: map[string]*decoded{}, held: map[string]*decoded{}}
-	if err := parsed.readManifest(ctx, members["manifest.json"]); err != nil {
+	if err := parsed.readManifest(ctx, members["manifest.json"], header); err != nil {
 		return parsedArchive{}, err
 	}
 	checksums, err := readChecksums(ctx, members["checksums.sha256"])
@@ -314,7 +315,7 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 	}
 }
 
-func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File) error {
+func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File, header portabledata.ManifestHeader) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -328,47 +329,44 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File) erro
 	if err != nil {
 		return err
 	}
-	var doc struct {
-		ExportID        string `json:"export_id"`
-		Completeness    string `json:"completeness"`
-		SourceSystem    string `json:"source_system"`
-		SourceDatasetID string `json:"source_dataset_id"`
-		Entities        []struct {
-			Name  string `json:"name"`
-			Count uint64 `json:"count"`
-		} `json:"entities"`
-	}
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return errors.New("read manifest")
-	}
-	if doc.Entities == nil {
-		return errors.New("manifest entities must be an array")
-	}
-	p.exportID = doc.ExportID
-	encodedID, _ := json.Marshal(doc.ExportID)
-	p.exportIDBytes = len(encodedID)
-	p.completeness = doc.Completeness
 	fields, err := portabledata.ReadJSONObject(body, "manifest")
 	if err != nil {
 		return err
 	}
+	p.exportID = header.ExportID
+	encodedID, _ := json.Marshal(header.ExportID)
+	p.exportIDBytes = len(encodedID)
+	p.completeness = header.Completeness
 	if err := p.readDocumentExclusions(fields["exclusions"]); err != nil {
 		return err
 	}
-	p.coverage = make([]EntityCoverage, len(doc.Entities))
-	seen := map[string]struct{}{}
-	for i, entity := range doc.Entities {
-		if _, ok := seen[entity.Name]; ok {
-			return errors.New("duplicate core entity")
+	var entities []map[string]json.RawMessage
+	if err := json.Unmarshal(fields["entities"], &entities); err != nil {
+		return errors.New("manifest entities must be an array")
+	}
+	p.coverage = make([]EntityCoverage, len(entities))
+	for i, entity := range entities {
+		var coverage EntityCoverage
+		if err := json.Unmarshal(entity["name"], &coverage.Entity); err != nil {
+			return errors.New("invalid core entity name")
 		}
-		seen[entity.Name] = struct{}{}
-		p.coverage[i] = EntityCoverage{Entity: entity.Name, Declared: entity.Count}
+		if err := json.Unmarshal(entity["count"], &coverage.Declared); err != nil {
+			return errors.New("invalid core entity count")
+		}
+		p.coverage[i] = coverage
 	}
-	if validProvenance(doc.SourceSystem) {
-		p.system = doc.SourceSystem
+	var system, dataset string
+	if raw := fields["source_system"]; raw != nil && json.Unmarshal(raw, &system) != nil {
+		return errors.New("invalid manifest source system")
 	}
-	if validProvenance(doc.SourceDatasetID) {
-		p.dataset = doc.SourceDatasetID
+	if raw := fields["source_dataset_id"]; raw != nil && json.Unmarshal(raw, &dataset) != nil {
+		return errors.New("invalid manifest source dataset")
+	}
+	if validProvenance(system) {
+		p.system = system
+	}
+	if validProvenance(dataset) {
+		p.dataset = dataset
 	}
 	return nil
 }

@@ -262,6 +262,17 @@ func TestStageFileFailures(t *testing.T) {
 	})
 }
 
+func TestStageUsesVerifiedManifestCompletenessForDocumentExclusions(t *testing.T) {
+	const manifest = `{"format":"togavsu-portable-data","format_version":1,"export_id":"export-1","application_version":"dev","created_at":"2026-12-16T15:30:00Z","completeness":"complete","Completeness":"partial","entities":[{"name":"contacts","count":1,"schema":"schemas/contacts.schema.json"}],"exclusions":[{"entity":"documents","reason":"not_requested"}]}`
+	raw := buildArchive(t, archiveOptions{
+		streams: map[string]string{"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`)},
+		extra:   map[string]string{"manifest.json": manifest},
+	})
+	if _, err := stage(t, NewStore(), raw); err == nil || !strings.Contains(err.Error(), "exclusions require partial archive coverage") {
+		t.Fatalf("case-variant completeness changed the verified manifest: %v", err)
+	}
+}
+
 func TestStageCanonicalDocumentRecords(t *testing.T) {
 	const path = "documents/file-1/ver-1/original"
 	sum := sha256.Sum256([]byte(documentBody))
