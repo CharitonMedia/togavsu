@@ -898,6 +898,9 @@ func (e *Engine) retryFailed(ctx context.Context, link domain.ID) error {
 			continue
 		}
 		c.State, c.Attempts = StateNotSent, noTries
+		if c.Pending == "" {
+			c.State = StateSent
+		}
 		if err := e.d.Store.PutCopy(ctx, c); err != nil {
 			return err
 		}

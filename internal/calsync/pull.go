@@ -153,9 +153,15 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, win Window, r
 			}
 			if err != nil {
 				lk.run.lastError = plainError(e.failed(ctx, lk.link, c.EventID, err))
+				// A refresh has no pending operation. SyncNow resets its retry budget
+				// for the next pull, leaving it outside the pre-pull write queue.
+				if err := e.markFailed(ctx, c, lk.run.limit, err); err != nil {
+					return err
+				}
 				break
 			}
 			c.ExternalID, c.ETag, c.ExternalUpdated, c.LastPushed, c.Busy = remote.ID, remote.ETag, remote.Updated, e.now(), false
+			c.LastError, c.Attempts = "", noTries
 			if err := e.d.Store.PutCopy(ctx, c); err != nil {
 				return err
 			}

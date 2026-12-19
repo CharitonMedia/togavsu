@@ -185,6 +185,9 @@ func (s *Service) gateNote(ctx context.Context, p domain.Principal, matter, cont
 		if err := s.mailFiling(ctx, p, matter); err != nil {
 			return err
 		}
+		if _, err := s.Policy.Matters.View(ctx, p, matter); err != nil {
+			return err
+		}
 		if !contact.IsZero() {
 			if err := s.readableContact(ctx, p, contact); err != nil {
 				return err

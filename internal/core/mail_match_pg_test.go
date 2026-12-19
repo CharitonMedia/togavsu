@@ -176,6 +176,12 @@ func TestPGMailMatchAndFilingGrant(t *testing.T) {
 		t.Fatalf("note without grant (CORE-30): %d %s", r.code, r.body)
 	}
 
+	if r := bot.do("POST", "/api/v1/notes", map[string]any{
+		"matter_id": string(mustID(t)), "title": "Service note", "body": "unknown matter",
+	}); r.code != http.StatusNotFound || r.json["code"] != "not_found" {
+		t.Fatalf("note without grant on a missing matter: %d %s", r.code, r.body)
+	}
+
 	// Wrong matter on grant → not_found.
 	other, _ := x.matter("Other Estate", "other@client.example", nil)
 	if r := bot.do("POST", "/api/v1/notes", map[string]any{

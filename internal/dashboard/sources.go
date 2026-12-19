@@ -146,12 +146,12 @@ func money(v any) string {
 func (c CoreServices) Sources() map[string]Source {
 	src := map[string]Source{}
 	if c.Practice != nil {
-		src["my-open-matters"] = func(ctx context.Context, p domain.Principal, _ map[string]string) (Widget, error) {
-			w, err := c.Practice.OpenMattersWidgetTop(ctx, p, fixed.WidgetRows)
+		src["my-open-matters"] = func(ctx context.Context, p domain.Principal, filters map[string]string) (Widget, error) {
+			w, err := c.Practice.OpenMattersWidgetTop(ctx, p, domain.ID(filters["matter_id"]), fixed.WidgetRows)
 			return practiceWidget(w), err
 		}
-		src["pending-conflict-checks"] = func(ctx context.Context, p domain.Principal, _ map[string]string) (Widget, error) {
-			w, err := c.Practice.ConflictWidgetTop(ctx, p, fixed.WidgetRows)
+		src["pending-conflict-checks"] = func(ctx context.Context, p domain.Principal, filters map[string]string) (Widget, error) {
+			w, err := c.Practice.ConflictWidgetTop(ctx, p, domain.ID(filters["matter_id"]), fixed.WidgetRows)
 			return practiceWidget(w), err
 		}
 		src["recent-activity"] = func(ctx context.Context, p domain.Principal, filters map[string]string) (Widget, error) {

@@ -145,6 +145,16 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 	open, _ := x.matter("Estate of Harlow", "", nil)
 	second, _ := x.matter("Estate of Quist", "", nil)
 
+	// The dashboard catalog, unlike the dedicated practice HTTP routes, loads
+	// these widgets through the home-layout sources.
+	attorney := domain.Principal{UserID: domain.ID(x.attyID), Roles: []domain.Role{domain.RoleAttorney}}
+	for _, id := range []string{"my-open-matters", "pending-conflict-checks"} {
+		widget, err := x.app.UI.Catalog.Load(ctx, attorney, id, map[string]string{"matter_id": open})
+		if err != nil || len(widget.Rows) != 1 || widget.Rows[0].ID != open || widget.Target.Query["matter_id"] != open {
+			t.Fatalf("filtered %s: %+v %v", id, widget, err)
+		}
+	}
+
 	// AC-013: unsigned, tampered and untrusted packages are refused before anything runs.
 	signed := x.build(nil)
 	if r := x.admin.upload("/api/v1/modules", nil, signed); r.code != http.StatusUnprocessableEntity {

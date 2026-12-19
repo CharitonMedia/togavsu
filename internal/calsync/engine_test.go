@@ -808,6 +808,33 @@ func TestSyncRefreshesAnExistingBusyCopy(t *testing.T) {
 	}
 }
 
+func TestSyncBusyRefreshStopsAtRetryLimit(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingRetryLimit, "2")
+	f.set(SettingDetail, DetailBusy)
+	event := f.hearing("Hearing calendar refresh")
+	f.pull(f.firm)
+	f.set(SettingDetail, DetailTitle)
+	for i := 0; i < 2; i++ {
+		f.fake.FailNext("patch", calfake.Errorf("provider refused refresh"))
+		f.pull(f.firm)
+	}
+	copies, err := f.mem.Copies(f.ctx, event.ID)
+	if err != nil || len(copies) != 1 || copies[0].State != StateFailed || copies[0].Pending != "" || copies[0].Attempts != 2 {
+		t.Fatalf("refresh state: %+v %v", copies, err)
+	}
+	f.pull(f.firm)
+	if copy := f.remote(firmCal, event); copy.Title != calendar.BusyTitle {
+		t.Fatalf("automatic pull retried a failed refresh: %+v", copy)
+	}
+	if _, err := f.sync.SyncNow(f.ctx, f.jordan, f.firm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if copy := f.remote(firmCal, event); copy.Title != event.Title {
+		t.Fatalf("manual sync did not retry the refresh: %+v", copy)
+	}
+}
+
 func TestSyncRefreshesBusyCopyOfLinkedExternalEvent(t *testing.T) {
 	f := newFixture(t)
 	start := f.at(16, 15)
