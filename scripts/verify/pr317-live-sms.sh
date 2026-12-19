@@ -12,7 +12,7 @@ checkout() {
 checkout baseline https://github.com/CharitonMedia/togavsu.git 88fc32c9648b3ce21bc5af9089325073651a30ff
 checkout texting https://github.com/CharitonMedia/togavsu-texting.git 5667658baade44c747ebe6df294d0ec2c9041970
 checkout signing https://github.com/CharitonMedia/togavsu-lawpay-docuseal.git a6bae47ef5a76c8b8e227d7ad7bebbfa1058a6fe
-checkout candidate-source https://github.com/CharitonMedia/togavsu.git 6f9f96d1df84687e3664031b4c51760feb1ffad9
+checkout candidate-source https://github.com/CharitonMedia/togavsu.git 2911144609eb9b219e08b2933d37db6995fc461c
 mkdir -p "$build/candidate-source/cmd/pr317-sms-upgrade"
 cp "$root/cmd/pr317-sms-upgrade/main.go" "$build/candidate-source/cmd/pr317-sms-upgrade/main.go"
 (cd "$build/candidate-source" && go build -o "$build/candidate" ./cmd/pr317-sms-upgrade)
