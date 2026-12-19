@@ -1,13 +1,13 @@
 {{template "subnav" .}}
 {{$b := .Bank}}
-<p><a href="/trust/bank">Bank statements</a> · <a href="/trust/bank/{{$b.Account.ID}}/worksheet">Worksheet</a></p>
-<section class="card">
-<h2>{{$b.AccountLabel}}</h2>
-<p class="hint">A bank line matches a ledger entry on its own when exactly one entry has the same amount within {{$b.Days}} days. When more than one fits, pick it below. Matching never changes the ledger.</p>
-</section>
+<p><strong>{{$b.AccountLabel}}</strong> · <a href="/trust/bank">Bank statements</a> · <a href="/trust/bank/{{$b.Account.ID}}/worksheet">Worksheet</a></p>
+{{template "trust-layout" .}}
 
-<section class="card" id="suggestions">
-<h2>Suggested matches</h2>
+{{define "panel-match-help"}}{{$b := .Bank}}
+<p class="hint">A bank line matches a ledger entry automatically when exactly one entry has the same amount within {{$b.Days}} days. When more than one fits, pick it below. Matching never changes the ledger.</p>
+{{end}}
+
+{{define "panel-suggestions"}}{{$b := .Bank}}
 <p class="hint">One bank deposit that equals several card or ACH deposits, as when a processor settles a day's payments together.</p>
 {{range $b.Suggestions}}
 <div class="suggestion">
@@ -22,10 +22,9 @@
   </form>{{end}}
 </div>
 {{else}}<p class="muted">No suggested matches.</p>{{end}}
-</section>
+{{end}}
 
-<section class="card" id="unmatched-lines">
-<h2>Unmatched bank lines</h2>
+{{define "panel-unmatched-lines"}}{{$b := .Bank}}
 <div class="table-wrap"><table>
 <thead><tr><th>Bank date</th><th>Description</th><th>Check number</th><th class="num">Amount</th><th>Ledger entries that fit</th>{{if $b.CanMatch}}<th></th>{{end}}</tr></thead>
 <tbody>
@@ -45,11 +44,9 @@
 {{else}}<tr><td colspan="6">Every imported bank line is matched.</td></tr>{{end}}
 </tbody>
 </table></div>
-</section>
+{{end}}
 
-{{if $b.CanMatch}}
-<section class="card" id="match-by-hand">
-<h2>Match by hand</h2>
+{{define "panel-match-by-hand"}}{{$b := .Bank}}
 <p class="hint">Tick bank lines and ledger entries whose totals are equal, then match them.</p>
 <form method="post" action="/trust/bank/{{$b.Account.ID}}/match" class="grid">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -62,11 +59,9 @@
   </fieldset>
   <button type="submit">Match</button>
 </form>
-</section>
 {{end}}
 
-<section class="card" id="matched">
-<h2>Matched</h2>
+{{define "panel-matched"}}{{$b := .Bank}}
 {{with $b.SignedThrough}}<p class="hint">The reconciliation for {{.}} is signed, so matches with a bank line on or before that date can't change. An admin can reopen it from its page on the Reconciliation tab.</p>{{end}}
 <div class="table-wrap"><table>
 <thead><tr><th>Bank lines</th><th>Ledger entries</th><th class="num">Amount</th><th>How</th>{{if $b.CanMatch}}<th></th>{{end}}</tr></thead>
@@ -83,10 +78,9 @@
 {{else}}<tr><td colspan="5">Nothing matched yet.</td></tr>{{end}}
 </tbody>
 </table></div>
-</section>
+{{end}}
 
-<section class="card" id="imports">
-<h2>Imported statements</h2>
+{{define "panel-imports"}}{{$b := .Bank}}
 <div class="table-wrap"><table>
 <thead><tr><th>Imported</th><th>File</th><th>Format</th><th class="num">Lines</th><th class="num">New</th><th class="num">Skipped</th><th>Statement end</th><th class="num">Statement balance</th></tr></thead>
 <tbody>
@@ -96,4 +90,4 @@
 {{else}}<tr><td colspan="8">No statements imported yet.</td></tr>{{end}}
 </tbody>
 </table></div>
-</section>
+{{end}}

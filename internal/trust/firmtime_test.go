@@ -48,7 +48,7 @@ func TestTrustDatesShowInFirmZone(t *testing.T) {
 		}
 		return buf.String()
 	}
-	for _, name := range []string{"entries", "notifications.html"} {
+	for _, name := range []string{"entries", "panel-notes-list"} {
 		if got := draw(name, nil); !strings.Contains(got, "2026-03-04") {
 			t.Fatalf("%s with no zone should show the UTC date: %s", name, got)
 		}

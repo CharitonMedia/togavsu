@@ -1,8 +1,10 @@
 {{template "subnav" .}}
 {{$b := .Bank}}
+<p><strong>{{$b.AccountLabel}}</strong> · <a href="/trust/bank">Back to bank statements</a></p>
+{{template "trust-layout" .}}
+
+{{define "panel-import-result"}}{{$b := .Bank}}
 {{with $b.Result}}
-<section class="card">
-<h2>Statement imported</h2>
 <p>{{$b.AccountLabel}}: {{.Import.FileName}}</p>
 <dl class="facts">
   <dt>New bank lines</dt><dd>{{.Imported}}</dd>
@@ -15,11 +17,16 @@
   {{if .Import.StatementBalanceCents}}<dt>Statement balance</dt><dd>{{money (derefc .Import.StatementBalanceCents)}}</dd>{{end}}
 </dl>
 {{if .MappingSaved}}<p class="hint">The CSV columns you picked are saved for this account. Later CSV files use them without asking.</p>{{end}}
-<p><a href="/trust/bank/{{$b.Account.ID}}">Bank lines and matching</a> · <a href="/trust/bank/{{$b.Account.ID}}/worksheet{{if .Import.StatementEndOn}}?end={{.Import.StatementEndOn}}{{end}}">Worksheet</a> · <a href="/trust/bank">Bank statements</a></p>
-</section>
-{{else}}{{with $b.Preview}}
-<section class="card">
-<h2>Import {{$b.FileName}} to {{$b.AccountLabel}}</h2>
+{{else}}<p class="muted">What an import did shows here. To import a statement, pick its file on Bank statements and click Import.</p>{{end}}
+{{end}}
+
+{{define "panel-import-next"}}{{$b := .Bank}}
+<p><a href="/trust/bank/{{$b.Account.ID}}">Bank lines and matching</a> · <a href="/trust/bank/{{$b.Account.ID}}/worksheet{{with $b.Result}}{{if .Import.StatementEndOn}}?end={{.Import.StatementEndOn}}{{end}}{{end}}">Worksheet</a> · <a href="/trust/bank">Bank statements</a></p>
+{{end}}
+
+{{define "panel-import-choose"}}{{$b := .Bank}}
+{{with $b.Preview}}
+<p><strong>Import {{$b.FileName}} to {{$b.AccountLabel}}</strong></p>
 <form method="post" action="/trust/bank/{{$b.Account.ID}}/import" class="grid">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="idempotency_key" value="{{$b.Key}}">
@@ -39,9 +46,6 @@
   <label>Column separator <input name="delimiter" maxlength="1" value="{{$b.Mapping.Delimiter}}" placeholder=","></label>
   <label><input type="checkbox" name="no_header"{{if $b.Mapping.NoHeader}} checked{{end}}> The file has no header row</label>
   <label><input type="checkbox" name="decimal_comma"{{if $b.Mapping.DecimalComma}} checked{{end}}> Amounts use a decimal comma, such as 1.500,00</label>
-  {{if $p.Sample}}<div class="table-wrap wide"><table><caption>First rows of the file</caption>
-  <thead><tr>{{range $p.Headers}}<th>{{.}}</th>{{end}}</tr></thead>
-  <tbody>{{range $p.Sample}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>{{end}}
   {{else}}
   <p class="hint wide">The file holds statements for more than one account. Pick the one for this trust account.</p>
   <fieldset class="wide"><legend>Statement</legend>
@@ -50,6 +54,12 @@
   {{end}}
   <button type="submit">Import</button>
 </form>
-<p><a href="/trust/bank">Back to bank statements</a></p>
-</section>
-{{end}}{{end}}
+{{else}}<p class="muted">When a file needs a choice before it imports, such as which CSV column holds the date, you make it here.</p>{{end}}
+{{end}}
+
+{{define "panel-import-sample"}}{{$b := .Bank}}
+{{with $b.Preview}}{{with .Proposal}}{{if .Sample}}<div class="table-wrap"><table>
+  <thead><tr>{{range .Headers}}<th>{{.}}</th>{{end}}</tr></thead>
+  <tbody>{{range .Sample}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>{{end}}{{end}}
+{{else}}<p class="muted">A CSV file's first rows show here while you pick its columns.</p>{{end}}
+{{end}}

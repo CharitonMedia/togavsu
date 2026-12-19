@@ -1,5 +1,11 @@
 {{template "subnav" .}}
+{{template "trust-layout" .}}
+
+{{define "panel-notes-actions"}}
 <form method="post" action="/trust/notifications/read-all"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Mark all read</button></form>
+{{end}}
+
+{{define "panel-notes-list"}}
 <ul class="notes">
 {{range .Notes}}
 <li class="{{if .ReadAt}}read{{else}}unread{{end}}">
@@ -9,3 +15,4 @@
 </li>
 {{else}}<li>No notifications.</li>{{end}}
 </ul>
+{{end}}

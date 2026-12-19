@@ -191,7 +191,7 @@ An entry that takes a balance below zero still posts. It raises a trust flag and
 
 The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, Bank statements, and Trust notifications.
 
-Seven trust pages can be rearranged: the ledger, Balances, Replenishment, Flags, a single flag, Reconciliation, and a matter's trust page. Click **Customize** and use the buttons on each panel to move it or hide it. Each page keeps its own setups; the [Matter screen](/help/topics/practice-matter) topic covers how they work. Arranging a page never changes the ledger or its totals.
+Every trust page can be rearranged: the ledger, Balances, Replenishment, Flags, a single flag, Reconciliation, a matter's trust page, Bank statements, an account's bank lines, a statement import, the worksheet, a saved reconciliation, and Trust notifications. Click **Customize** and use the buttons on each panel to move it or hide it. Each page keeps its setups; the [Matter screen](/help/topics/practice-matter) topic covers how they work. Arranging a page never changes the ledger, its totals, or any match.
 
 ## Trust Balances {#trust-balances}
 <!-- template: trust/balances.html | path: /trust/balances | where: Money > Trust > Trust Balances | keywords: client balance, matter balance, account -->
@@ -242,11 +242,15 @@ To match by hand, tick the bank lines and ledger entries that go together and cl
 
 A bank line with no ledger entry has a **Create ledger entry** link. It opens the new entry form on the ledger, filled in from the bank line. Post the entry and Togavsu matches it to the line.
 
+You can arrange Bank statements, an account's bank lines, and the import page with **Customize**. To arrange the import page, click **Customize** after an import.
+
 ## Reconciliation worksheet {#trust-bank-worksheet}
 <!-- template: trust/worksheet.html | path: /trust/bank/{trust_account_id}/worksheet | where: Money > Trust > Bank statements > Worksheet | keywords: three-way, outstanding checks, deposits in transit, adjusted bank balance -->
 The worksheet compares the bank balance, the ledger, and the sum of client balances on one date. Type the end date, and the statement balance if no imported statement ends that day, and click **Show worksheet**.
 
 It lists outstanding checks, deposits in transit, and bank lines with no ledger entry, then the adjusted bank balance, the ledger balance, and each client's balance. Any difference shows at the bottom. The account is balanced when all three agree.
+
+You can arrange the worksheet with **Customize**.
 
 ## Sign off a reconciliation {#trust-signoff}
 <!-- template: trust/signoff.html, trust/worksheet.html | path: /trust/reconciliations/{reconciliation_id}, /trust/bank/{trust_account_id}/worksheet | where: Money > Trust > Bank statements > Worksheet > Sign off | keywords: sign off, signed, reopen, report, PDF, CSV, explanation, version -->
@@ -258,6 +262,8 @@ Each signed reconciliation has its own page. It shows who signed and when, a lin
 
 An admin can click **Reopen** on that page and write a reason. The signed version and its report stay. Togavsu starts a new version for the same date, and matches can change again until someone signs it.
 
+You can arrange a reconciliation's page with **Customize**.
+
 ## Trust notifications {#trust-notifications}
 <!-- template: trust/notifications.html | path: /trust/notifications | where: Header > Bell > All notifications | keywords: unread, mark read -->
-This page lists your own notifications with the date and kind. Click one to open its item and mark it read. **Mark all read** clears the count on the bell in the header.
+This page lists your notifications with the date and kind. Click one to open its item and mark it read. **Mark all read** clears the count on the bell in the header. You can arrange this page with **Customize**.
