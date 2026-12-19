@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// ErrPortableConflict means this source original was already imported with
-// different bytes, placement, or name. The existing file is left unchanged.
+// ErrPortableConflict means this source document was already imported with
+// different bytes, versions, placement, or name. The existing file is left unchanged.
 var ErrPortableConflict = errors.New("files: portable original conflict")
 
 // ErrPortableAuthorization means the file transaction is not open, so the

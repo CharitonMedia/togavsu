@@ -17,7 +17,14 @@ func TestImportRejectsClosedShapes(t *testing.T) {
 	one := planCase(t, planFile("file-1", "ver-1", "matter-1", "", ""), versionLine("ver-1", "file-1", 1, originalBody, false, false), "", map[string]string{
 		"documents/file-1/ver-1/original": originalBody,
 	})
-	twoVersions := planCase(t, planFile("file-1", "ver-2", "matter-1", "", ""), strings.Join([]string{
+	gap := planCase(t, planFile("file-1", "ver-3", "matter-1", "", ""), strings.Join([]string{
+		versionLine("ver-1", "file-1", 1, originalBody, false, false),
+		versionLine("ver-3", "file-1", 3, secondBody, false, false),
+	}, "\n"), "", map[string]string{
+		"documents/file-1/ver-1/original": originalBody,
+		"documents/file-1/ver-3/original": secondBody,
+	})
+	notLast := planCase(t, planFile("file-1", "ver-1", "matter-1", "", ""), strings.Join([]string{
 		versionLine("ver-1", "file-1", 1, originalBody, false, false),
 		versionLine("ver-2", "file-1", 2, secondBody, false, false),
 	}, "\n"), "", map[string]string{
@@ -61,7 +68,8 @@ func TestImportRejectsClosedShapes(t *testing.T) {
 		{name: "missing name", body: one, mappings: mapped, review: Review{Confirmed: true, MatterID: matter}, identity: id, caller: staff},
 		{name: "unconfirmed", body: one, mappings: mapped, review: Review{DisplayName: "Letter.pdf", MatterID: matter}, identity: id, caller: staff},
 		{name: "held", body: held, mappings: mapped, review: review, identity: id, caller: staff},
-		{name: "two versions", body: twoVersions, mappings: mapped, review: review, identity: id, caller: staff},
+		{name: "gap", body: gap, mappings: mapped, review: review, identity: id, caller: staff},
+		{name: "current not last", body: notLast, mappings: mapped, review: review, identity: id, caller: staff},
 		{name: "version two", body: numberTwo, mappings: mapped, review: review, identity: id, caller: staff},
 		{name: "two files", body: readyPair(t), mappings: mapped, review: review, identity: id, caller: staff},
 		{name: "contradictory mapping", body: one, mappings: Mappings{Matters: []Mapping{{"matter-1", matter}, {"matter-1", other}}}, review: review, identity: id, caller: staff},
@@ -124,6 +132,53 @@ func TestImportRejectsClosedShapes(t *testing.T) {
 			t.Fatalf("err %v", err)
 		}
 	})
+}
+
+func TestImportSelectsContiguousHistory(t *testing.T) {
+	matter := destID(t, 1)
+	body := planCase(t, planFile("file-1", "ver-2", "matter-1", "", ""), strings.Join([]string{
+		versionLine("ver-2", "file-1", 2, secondBody, false, false),
+		versionLine("ver-1", "file-1", 1, originalBody, false, false),
+	}, "\n"), "", map[string]string{
+		"documents/file-1/ver-1/original": originalBody,
+		"documents/file-1/ver-2/original": secondBody,
+	})
+	review := Review{Confirmed: true, DisplayName: "Letter.pdf", MatterID: matter}
+	handoff, err := Plan(context.Background(), bytes.NewReader(body), int64(len(body)), Mappings{Matters: []Mapping{{"matter-1", matter}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, versions, err := selectedOriginals(handoff, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.CurrentVersion != "ver-2" || len(versions) != 2 || versions[0].SourceID != "ver-1" || versions[1].SourceID != "ver-2" {
+		t.Fatalf("selected %+v", versions)
+	}
+	if versions[0].Number != 1 || versions[1].Number != 2 || versions[0].SHA256 != digest(originalBody) || versions[1].SHA256 != digest(secondBody) {
+		t.Fatalf("versions %+v", versions)
+	}
+	if versions[0].MediaType != "application/pdf" || versions[1].SizeBytes != uint64(len(secondBody)) {
+		t.Fatalf("metadata %+v", versions)
+	}
+	prep, err := Prepare(context.Background(), bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sameHistory(prep, document, versions); err != nil {
+		t.Fatal(err)
+	}
+	one := planCase(t, planFile("file-1", "ver-1", "matter-1", "", ""), versionLine("ver-1", "file-1", 1, originalBody, false, false), "", map[string]string{
+		"documents/file-1/ver-1/original": originalBody,
+	})
+	single, err := Plan(context.Background(), bytes.NewReader(one), int64(len(one)), Mappings{Matters: []Mapping{{"matter-1", matter}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, only, err := selectedOriginals(single, review)
+	if err != nil || len(only) != 1 || only[0].SourceID != "ver-1" || only[0].Number != 1 {
+		t.Fatalf("single %+v %v", only, err)
+	}
 }
 
 func isForbidden(err error) bool {

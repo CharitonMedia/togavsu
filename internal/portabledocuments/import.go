@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"math"
 	"mime"
 	"strings"
 	"unicode"
@@ -47,9 +48,9 @@ type Review struct {
 }
 
 // ImportRequest is one immutable archive and the reviewed destination for its
-// single original. BeforeCommit, when set, runs inside the file transaction
-// after the provenance row is staged and before that transaction commits. A
-// returned error rolls the file, provenance, and audit back.
+// originals. BeforeCommit is supported for a single original and runs inside
+// the file transaction after the provenance row is staged. A returned error
+// rolls the file, provenance, and audit back.
 type ImportRequest struct {
 	Archive      io.ReaderAt
 	Size         int64
@@ -59,7 +60,19 @@ type ImportRequest struct {
 	BeforeCommit func(context.Context) error
 }
 
+// ImportedVersion is one stored original in source order.
+type ImportedVersion struct {
+	VersionID       domain.ID
+	SourceVersionID string
+	Number          uint64
+	MediaType       string
+	SHA256          string
+	SizeBytes       int64
+}
+
 // Imported is the new matter file, or the same file when the call is a replay.
+// VersionID is the archive's current version. Versions lists every original
+// when the file has a history. A one-version import leaves Versions nil.
 type Imported struct {
 	FileID          domain.ID
 	VersionID       domain.ID
@@ -68,15 +81,19 @@ type Imported struct {
 	SHA256          string
 	SizeBytes       int64
 	Repeated        bool
+	Versions        []ImportedVersion
 }
 
-// Import writes one reviewed original through the file service.
+// Import writes one reviewed document through the file service.
 //
-// The archive must stay unchanged for the call. Plan selects the original.
-// Prepare opens that same archive again, and the file service hashes the
-// bytes once more as it stores them. A held document, any other version
-// shape, a link, a rendition, a missing name, or a destination that does not
-// match the review is refused. An existing file is not modified.
+// The archive must stay unchanged for the call. Plan selects the originals.
+// Prepare opens that same archive again, and the file service hashes each
+// original once more as it stores it. A one-version document uses the
+// original write. A longer contiguous history is stored and published
+// together, so a later failure leaves no file. A held document, a gap, a
+// current version that is not last, a link, a rendition, a missing name, or
+// a destination that does not match the review is refused. An existing file
+// is not modified.
 func Import(ctx context.Context, svc *files.Service, p domain.Principal, req ImportRequest) (Imported, error) {
 	if err := ctx.Err(); err != nil {
 		return Imported{}, err
@@ -94,7 +111,7 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 	if err != nil {
 		return Imported{}, err
 	}
-	document, version, err := oneOriginal(handoff, req.Review)
+	document, versions, err := selectedOriginals(handoff, req.Review)
 	if err != nil {
 		return Imported{}, err
 	}
@@ -102,7 +119,7 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 	if err != nil {
 		return Imported{}, err
 	}
-	if err := sameOriginal(prep, document, version); err != nil {
+	if err := sameHistory(prep, document, versions); err != nil {
 		return Imported{}, err
 	}
 	if svc == nil {
@@ -112,27 +129,47 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 	if err != nil {
 		return Imported{}, err
 	}
-	size := int64(version.SizeBytes)
-	stored, err := svc.ImportPortableOriginal(ctx, p, files.PortableOriginal{
-		Name: req.Review.DisplayName, MatterID: domain.ID(document.Matter.DestinationID), FolderID: domain.ID(document.Folder.DestinationID),
-		MediaType: version.MediaType, Size: size, SHA256: version.SHA256,
-		InstallationID: req.Identity.InstallationID, SourceSystem: req.Identity.SourceSystem, DatasetID: req.Identity.DatasetID,
-		SourceFileID: document.SourceID, SourceVersionID: version.SourceID, ArchiveSHA256: sum,
-		BeforeCommit: req.BeforeCommit,
-	}, &originalStream{open: func() (io.ReadCloser, error) {
-		return prep.OpenOriginal(ctx, version.SourceID)
-	}})
+	if len(versions) == one {
+		version := versions[0]
+		size, ok := fitSize(version.SizeBytes)
+		if !ok {
+			return Imported{}, ErrRejected
+		}
+		stored, err := svc.ImportPortableOriginal(ctx, p, files.PortableOriginal{
+			Name: req.Review.DisplayName, MatterID: domain.ID(document.Matter.DestinationID), FolderID: domain.ID(document.Folder.DestinationID),
+			MediaType: version.MediaType, Size: size, SHA256: version.SHA256,
+			InstallationID: req.Identity.InstallationID, SourceSystem: req.Identity.SourceSystem, DatasetID: req.Identity.DatasetID,
+			SourceFileID: document.SourceID, SourceVersionID: version.SourceID, ArchiveSHA256: sum,
+			BeforeCommit: req.BeforeCommit,
+		}, &originalStream{open: func() (io.ReadCloser, error) {
+			return prep.OpenOriginal(ctx, version.SourceID)
+		}})
+		if err != nil {
+			return Imported{}, err
+		}
+		if stored.File.ID == "" || stored.File.CurrentVersionID == nil {
+			return Imported{}, ErrRejected
+		}
+		return Imported{
+			FileID: stored.File.ID, VersionID: *stored.File.CurrentVersionID,
+			SourceFileID: document.SourceID, SourceVersionID: version.SourceID,
+			SHA256: version.SHA256, SizeBytes: size, Repeated: stored.Repeated,
+		}, nil
+	}
+	if req.BeforeCommit != nil {
+		return Imported{}, ErrRejected
+	}
+	history, err := historyInput(document, versions, req, sum)
 	if err != nil {
 		return Imported{}, err
 	}
-	if stored.File.ID == "" || stored.File.CurrentVersionID == nil {
-		return Imported{}, ErrRejected
+	stored, err := svc.ImportPortableHistory(ctx, p, history, func(id string) (io.ReadCloser, error) {
+		return prep.OpenOriginal(ctx, id)
+	})
+	if err != nil {
+		return Imported{}, err
 	}
-	return Imported{
-		FileID: stored.File.ID, VersionID: *stored.File.CurrentVersionID,
-		SourceFileID: document.SourceID, SourceVersionID: version.SourceID,
-		SHA256: version.SHA256, SizeBytes: size, Repeated: stored.Repeated,
-	}, nil
+	return importedHistory(document.SourceID, stored)
 }
 
 func actingUser(p domain.Principal) error {
@@ -241,51 +278,75 @@ func spaces(value string) bool {
 // SupportedOriginal reports the single verified source version 1 original
 // this slice can approve. It does not write a file, a row, or a byte.
 func SupportedOriginal(handoff *Handoff, review Review) (DocumentPlan, VersionPlan, error) {
-	return oneOriginal(handoff, review)
+	document, versions, err := selectedOriginals(handoff, review)
+	if err != nil || len(versions) != one {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	return document, versions[0], nil
 }
 
-func oneOriginal(handoff *Handoff, review Review) (DocumentPlan, VersionPlan, error) {
+func selectedOriginals(handoff *Handoff, review Review) (DocumentPlan, []VersionPlan, error) {
 	if handoff == nil || handoff.CommitAllowed || !handoff.ReviewBlocked || handoff.DomainWrites != none {
-		return DocumentPlan{}, VersionPlan{}, ErrRejected
+		return DocumentPlan{}, nil, ErrRejected
 	}
 	if len(handoff.Documents) != one || len(handoff.LinkIntents) != none || len(handoff.HeldLinks) != none || handoff.Renditions != none || len(handoff.Findings) != none {
-		return DocumentPlan{}, VersionPlan{}, ErrRejected
+		return DocumentPlan{}, nil, ErrRejected
 	}
 	document := handoff.Documents[0]
-	if document.Disposition != DispositionInserted || document.Code != "" || len(document.Versions) != one {
-		return DocumentPlan{}, VersionPlan{}, ErrRejected
-	}
-	version := document.Versions[0]
-	if version.Number != one || version.Original != OriginalVerified || document.CurrentVersion != version.SourceID || version.SourceID == "" {
-		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	if document.Disposition != DispositionInserted || document.Code != "" || !contiguousOriginals(document) {
+		return DocumentPlan{}, nil, ErrRejected
 	}
 	if document.Matter.DestinationID == "" || document.Matter.Code != "" || document.Contact.SourceID != "" || document.Contact.DestinationID != "" || document.Contact.Code != "" || document.Contact.Withheld != "" {
-		return DocumentPlan{}, VersionPlan{}, ErrRejected
+		return DocumentPlan{}, nil, ErrRejected
 	}
 	if document.Folder.Code != "" || document.Folder.Withheld != "" {
-		return DocumentPlan{}, VersionPlan{}, ErrRejected
+		return DocumentPlan{}, nil, ErrRejected
 	}
 	if document.Folder.SourceID == "" && document.Folder.DestinationID != "" {
-		return DocumentPlan{}, VersionPlan{}, ErrRejected
+		return DocumentPlan{}, nil, ErrRejected
 	}
 	if document.Folder.SourceID != "" && document.Folder.DestinationID == "" {
-		return DocumentPlan{}, VersionPlan{}, ErrRejected
+		return DocumentPlan{}, nil, ErrRejected
 	}
 	matter, err := destinationID(review.MatterID, true)
 	if err != nil || matter != document.Matter.DestinationID {
-		return DocumentPlan{}, VersionPlan{}, ErrRejected
+		return DocumentPlan{}, nil, ErrRejected
 	}
 	folder, err := destinationID(review.FolderID, false)
 	if err != nil || folder != document.Folder.DestinationID {
-		return DocumentPlan{}, VersionPlan{}, ErrRejected
+		return DocumentPlan{}, nil, ErrRejected
 	}
-	if version.SHA256 == "" || !declaredMedia(version.MediaType) {
-		return DocumentPlan{}, VersionPlan{}, ErrRejected
-	}
-	return document, version, nil
+	return document, append([]VersionPlan(nil), document.Versions...), nil
 }
 
-func sameOriginal(prep *Preparation, document DocumentPlan, version VersionPlan) error {
+func contiguousOriginals(document DocumentPlan) bool {
+	versions := document.Versions
+	if len(versions) < one || document.CurrentVersion == "" || versions[len(versions)-1].SourceID != document.CurrentVersion {
+		return false
+	}
+	seen := map[string]struct{}{}
+	for i, version := range versions {
+		if version.Number != uint64(i)+uint64(one) || version.SourceID == "" || version.Original != OriginalVerified {
+			return false
+		}
+		if _, dup := seen[version.SourceID]; dup {
+			return false
+		}
+		seen[version.SourceID] = struct{}{}
+		if version.SHA256 == "" || !declaredMedia(version.MediaType) {
+			return false
+		}
+		if _, ok := fitSize(version.SizeBytes); !ok {
+			return false
+		}
+		if _, ok := fitNumber(version.Number); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func sameHistory(prep *Preparation, document DocumentPlan, versions []VersionPlan) error {
 	if prep == nil {
 		return ErrRejected
 	}
@@ -296,14 +357,74 @@ func sameOriginal(prep *Preparation, document DocumentPlan, version VersionPlan)
 			break
 		}
 	}
-	if file == nil || !file.Approved || file.CurrentVersion != version.SourceID || len(file.Versions) != one {
+	if file == nil || !file.Approved || file.CurrentVersion != document.CurrentVersion || len(file.Versions) != len(versions) {
 		return ErrRejected
 	}
-	got := file.Versions[0]
-	if got.ID != version.SourceID || got.Number != one || got.Original != OriginalVerified || got.SHA256 != version.SHA256 || got.SizeBytes != version.SizeBytes || got.MediaType != version.MediaType {
-		return ErrRejected
+	for i, version := range versions {
+		got := file.Versions[i]
+		if got.ID != version.SourceID || got.Number != version.Number || got.Original != OriginalVerified || got.SHA256 != version.SHA256 || got.SizeBytes != version.SizeBytes || got.MediaType != version.MediaType {
+			return ErrRejected
+		}
 	}
 	return nil
+}
+
+func historyInput(document DocumentPlan, versions []VersionPlan, req ImportRequest, sum string) (files.PortableHistory, error) {
+	parts := make([]files.PortableHistoryVersion, len(versions))
+	for i, version := range versions {
+		size, ok := fitSize(version.SizeBytes)
+		number, numbered := fitNumber(version.Number)
+		if !ok || !numbered {
+			return files.PortableHistory{}, ErrRejected
+		}
+		parts[i] = files.PortableHistoryVersion{
+			MediaType: version.MediaType, Size: size, SHA256: version.SHA256,
+			SourceVersionID: version.SourceID, SourceVersionNumber: number,
+		}
+	}
+	return files.PortableHistory{
+		Name: req.Review.DisplayName, MatterID: domain.ID(document.Matter.DestinationID), FolderID: domain.ID(document.Folder.DestinationID),
+		InstallationID: req.Identity.InstallationID, SourceSystem: req.Identity.SourceSystem, DatasetID: req.Identity.DatasetID,
+		SourceFileID: document.SourceID, ArchiveSHA256: sum, Versions: parts,
+	}, nil
+}
+
+func importedHistory(sourceFile string, stored files.PortableHistoryImported) (Imported, error) {
+	if stored.File.ID == "" || stored.File.CurrentVersionID == nil || len(stored.Versions) < one+one {
+		return Imported{}, ErrRejected
+	}
+	last := stored.Versions[len(stored.Versions)-1]
+	if last.VersionID != *stored.File.CurrentVersionID || last.VersionID == "" {
+		return Imported{}, ErrRejected
+	}
+	versions := make([]ImportedVersion, len(stored.Versions))
+	for i, version := range stored.Versions {
+		if version.VersionID == "" || version.SourceVersionID == "" || version.Number != i+one || version.SHA256 == "" {
+			return Imported{}, ErrRejected
+		}
+		versions[i] = ImportedVersion{
+			VersionID: version.VersionID, SourceVersionID: version.SourceVersionID, Number: uint64(version.Number),
+			MediaType: version.MediaType, SHA256: version.SHA256, SizeBytes: version.SizeBytes,
+		}
+	}
+	return Imported{
+		FileID: stored.File.ID, VersionID: last.VersionID, SourceFileID: sourceFile, SourceVersionID: last.SourceVersionID,
+		SHA256: last.SHA256, SizeBytes: last.SizeBytes, Repeated: stored.Repeated, Versions: versions,
+	}, nil
+}
+
+func fitSize(n uint64) (int64, bool) {
+	if n > uint64(math.MaxInt64) {
+		return none, false
+	}
+	return int64(n), true
+}
+
+func fitNumber(n uint64) (int64, bool) {
+	if n == uint64(none) || n > uint64(math.MaxInt32) {
+		return none, false
+	}
+	return int64(n), true
 }
 
 func archiveDigest(input io.ReaderAt, size int64) (string, error) {

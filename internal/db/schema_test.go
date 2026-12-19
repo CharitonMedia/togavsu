@@ -126,7 +126,7 @@ var laterRangeTables = map[string]bool{"practice_records": true, "core_file_shar
 	"invoice_autopay": true, "invoice_autopay_charges": true, "invoice_autopay_module_calls": true,
 	"invoice_autopay_module_events": true, "invoice_autopay_sync": true, "invoice_autopay_deposits": true,
 	"invoice_autopay_grant_payments": true, "invoice_autopay_transaction_payments": true,
-	"portable_contact_provenance": true, "portable_document_provenance": true}
+	"portable_contact_provenance": true, "portable_document_provenance": true, "portable_document_version_provenance": true}
 
 func TestSchemaContract(t *testing.T) {
 	sqlText, err := SchemaSQL()
@@ -487,7 +487,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2420: "portable-contacts-commit", 2430: "portable-document-write"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2420: "portable-contacts-commit", 2430: "portable-document-write", 2431: "portable-document-write"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -498,7 +498,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 22 {
+	if len(want) != 0 || len(ms) != 23 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -1029,7 +1029,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2420, 2430}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2420, 2430, 2431}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {
@@ -1150,5 +1150,102 @@ func TestContactProvenanceMigrationAllocationAndUpgrade(t *testing.T) {
 	}
 	if module != "" || workflow != "" {
 		t.Fatal("historic contact was attributed to a workflow")
+	}
+}
+
+func TestPortableDocumentVersionMigrationPreserves2430Rows(t *testing.T) {
+	ctx := context.Background()
+	plain := openPostgres(t, "")
+	migrations, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prior []Migration
+	for _, migration := range migrations {
+		if migration.Version == 2431 {
+			continue
+		}
+		prior = append(prior, migration)
+	}
+	if len(prior) != len(migrations)-1 {
+		t.Fatal("2431 missing")
+	}
+	if err := Apply(ctx, plain, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: prior}); err != nil {
+		t.Fatal(err)
+	}
+	if err := plain.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db := openPostgresNamed(t, dbName(t), "core")
+	if err := ApplySynthetic(ctx, db, "postgres"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.QueryContext(ctx, `SELECT f.id, v.id, f.matter_id, f.created_by, v.size_bytes, v.sha256, v.media_type
+		FROM files f JOIN file_versions v ON v.id = f.current_version_id ORDER BY f.id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type seeded struct {
+		file, version, matter, user, sha, media string
+		size                                    int64
+	}
+	var seededRows []seeded
+	for rows.Next() {
+		var row seeded
+		if err := rows.Scan(&row.file, &row.version, &row.matter, &row.user, &row.size, &row.sha, &row.media); err != nil {
+			t.Fatal(err)
+		}
+		seededRows = append(seededRows, row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+	if len(seededRows) < 2 {
+		t.Fatal("synthetic files missing")
+	}
+	kept, other := seededRows[0], seededRows[1]
+	var user string
+	if err := db.QueryRowContext(ctx, `SELECT id FROM users ORDER BY id LIMIT 1`).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	kept.user, other.user = user, user
+	archive := strings.Repeat("c", 64)
+	insert := `INSERT INTO portable_document_provenance (
+		installation_id, source_system, dataset_id, source_file_id, source_version_id, source_version_number,
+		file_id, version_id, size_bytes, sha256, media_type, matter_id, folder_id, display_name, archive_sha256, created_at, created_by
+	) VALUES ($1,'synthetic','dataset-kept',$2,$3,$4,$5,$6,$7,$8,$9,$10,'',$11,$12,1,$13)`
+	if _, err := db.ExecContext(ctx, insert, "install-kept", "file-kept", "ver-kept", 1, kept.file, kept.version, kept.size, kept.sha, kept.media, kept.matter, "Kept.txt", archive, kept.user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, insert, "install-kept", "file-later", "ver-later", 2, other.file, other.version, other.size, other.sha, other.media, other.matter, "Later.txt", archive, other.user); err == nil {
+		t.Fatal("2430 accepted a version number other than 1")
+	}
+	if err := Apply(ctx, db, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: migrations}); err != nil {
+		t.Fatal(err)
+	}
+	var number int64
+	var version, sha, name, fileID string
+	if err := db.QueryRowContext(ctx, `SELECT source_version_number, version_id, sha256, display_name, file_id FROM portable_document_provenance WHERE source_file_id = 'file-kept'`).Scan(&number, &version, &sha, &name, &fileID); err != nil {
+		t.Fatal(err)
+	}
+	if number != 1 || version != kept.version || sha != kept.sha || name != "Kept.txt" || fileID != kept.file {
+		t.Fatalf("2430 row changed: %d %s %s %s %s", number, version, sha, name, fileID)
+	}
+	var history int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM portable_document_version_provenance WHERE source_file_id = 'file-kept'`).Scan(&history); err != nil || history != 0 {
+		t.Fatalf("2430 row gained history %d %v", history, err)
+	}
+	if _, err := db.ExecContext(ctx, insert, "install-kept", "file-zero", "ver-zero", 0, other.file, other.version, other.size, other.sha, other.media, other.matter, "Zero.txt", archive, other.user); err == nil {
+		t.Fatal("a zero source version number was stored")
+	}
+	if _, err := db.ExecContext(ctx, insert, "install-kept", "file-later", "ver-later", 2, other.file, other.version, other.size, other.sha, other.media, other.matter, "Later.txt", archive, other.user); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT source_version_number, version_id, display_name FROM portable_document_provenance WHERE source_file_id = 'file-kept'`).Scan(&number, &version, &name); err != nil {
+		t.Fatal(err)
+	}
+	if number != 1 || version != kept.version || name != "Kept.txt" {
+		t.Fatal("a later insert rewrote the 2430 row")
 	}
 }
