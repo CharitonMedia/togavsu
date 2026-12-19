@@ -427,6 +427,17 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 	}
 }
 
+func TestNativeMyCaseUploadRejectsRowsLostInConversion(t *testing.T) {
+	for _, badRow := range []string{"MC-2\n", "\"Unclosed CSV\n"} {
+		raw := "MyCase ID,First Name\nMC-1,Ada\n" + badRow
+		upload := portableUpload{format: "mycase_contacts", datasetID: "synthetic-dataset", body: []byte(raw)}
+		archive, err := upload.canonicalArchive(context.Background(), "job")
+		if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), "does not match its header") {
+			t.Fatalf("damaged CSV produced a preview: %d bytes, error %v", len(archive), err)
+		}
+	}
+}
+
 func TestNativeMyCaseUploadRejectsMissingDataset(t *testing.T) {
 	upload := portableUpload{format: "mycase_contacts", body: []byte("MyCase ID,First Name\nMC-1,Ada\n")}
 	if archive, err := upload.canonicalArchive(context.Background(), "job"); err == nil || len(archive) != 0 {

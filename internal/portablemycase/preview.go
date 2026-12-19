@@ -80,6 +80,18 @@ type Report struct {
 	Unresolved []Unresolved `json:"unresolved"`
 }
 
+// HasCSVParseFailure reports whether any CSV member could not be fully parsed.
+// A partial diagnostic preview may still contain records from those members.
+func (r Report) HasCSVParseFailure() bool {
+	for _, finding := range r.Findings {
+		switch finding.Kind {
+		case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped:
+			return true
+		}
+	}
+	return false
+}
+
 type canonicalContact struct {
 	ID                     string   `json:"id"`
 	Kind                   string   `json:"kind"`

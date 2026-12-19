@@ -413,7 +413,7 @@ func readPortableUpload(r *http.Request, max int64) (portableUpload, error) {
 	}
 	reader := multipart.NewReader(r.Body, params["boundary"])
 	var archive []byte
-	fields := make(map[string]string, 2)
+	fields := make(map[string]string)
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
@@ -439,12 +439,11 @@ func readPortableUpload(r *http.Request, max int64) (portableUpload, error) {
 			if _, exists := fields[name]; exists || part.FileName() != "" {
 				return portableUpload{}, reviewRejected()
 			}
-			const fieldLimit = 256
-			value, err := io.ReadAll(io.LimitReader(part, fieldLimit+1))
+			value, err := io.ReadAll(io.LimitReader(part, sourceLabelMax+1))
 			if err != nil {
 				return portableUpload{}, archiveReadError(err)
 			}
-			if len(value) > fieldLimit {
+			if len(value) > sourceLabelMax {
 				return portableUpload{}, reviewRejected()
 			}
 			fields[name] = string(value)
@@ -464,7 +463,7 @@ func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byt
 	if u.format == "" || u.format == "portable_zip" {
 		return u.body, nil
 	}
-	if !sourceLabel(u.datasetID) || !utf8.ValidString(u.datasetID) || strings.IndexFunc(u.datasetID, unicode.IsControl) >= 0 {
+	if !sourceLabel(u.datasetID) || !utf8.ValidString(u.datasetID) || strings.ContainsFunc(u.datasetID, unicode.IsControl) {
 		return nil, domain.Invalid("source_dataset_id", "Enter a valid source dataset ID for this MyCase upload.")
 	}
 	// These source claims do not establish provenance. Evidence review and
@@ -476,19 +475,23 @@ func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byt
 	}
 	input := bytes.NewReader(u.body)
 	var archive []byte
+	var report portablemycase.Report
 	var err error
 	switch u.format {
 	case "mycase_contacts":
-		archive, _, err = portablemycase.PreviewContactsExport(ctx, input, meta)
+		archive, report, err = portablemycase.PreviewContactsExport(ctx, input, meta)
 	case "mycase_cases":
-		archive, _, err = portablemycase.PreviewCasesExport(ctx, input, meta)
+		archive, report, err = portablemycase.PreviewCasesExport(ctx, input, meta)
 	case "mycase_backup":
-		archive, _, err = portablemycase.PreviewBackup(ctx, input, input.Size(), meta)
+		archive, report, err = portablemycase.PreviewBackup(ctx, input, input.Size(), meta)
 	default:
 		return nil, reviewRejected()
 	}
 	if err != nil {
 		return nil, reviewRejected()
+	}
+	if report.HasCSVParseFailure() {
+		return nil, domain.Invalid("archive", "The MyCase export contains an unreadable CSV or a row that does not match its header. Correct the export and try again.")
 	}
 	if len(archive) > portableArchiveMax {
 		return nil, reviewTooLarge()
