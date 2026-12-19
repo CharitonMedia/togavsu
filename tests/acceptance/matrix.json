@@ -131,7 +131,8 @@
       "release-certification",
       "module-core",
       "intake-consult-fees",
-      "intake-portal-invite"
+      "intake-portal-invite",
+      "d2-core-hooks"
     ],
     "implementing_domains": [
       "api",
@@ -142,7 +143,8 @@
       "release-api-coverage",
       "module-core",
       "intake-consult-fees",
-      "intake-portal-invite"
+      "intake-portal-invite",
+      "d2-core-hooks"
     ],
     "pending_dependencies": [
       "api",
@@ -154,6 +156,7 @@
       "module-core",
       "intake-consult-fees",
       "intake-portal-invite",
+      "d2-core-hooks",
       "contracts",
       "platform",
       "identity",
@@ -300,7 +303,8 @@
       "release-certification",
       "module-core",
       "intake-consult-fees",
-      "intake-portal-invite"
+      "intake-portal-invite",
+      "d2-core-hooks"
     ],
     "implementing_domains": [
       "identity",
@@ -311,7 +315,8 @@
       "integrate-extensions",
       "module-core",
       "intake-consult-fees",
-      "intake-portal-invite"
+      "intake-portal-invite",
+      "d2-core-hooks"
     ],
     "pending_dependencies": [
       "identity",
@@ -323,6 +328,7 @@
       "module-core",
       "intake-consult-fees",
       "intake-portal-invite",
+      "d2-core-hooks",
       "billing",
       "trust",
       "ui",
