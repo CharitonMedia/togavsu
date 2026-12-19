@@ -119,14 +119,7 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 		return PortableImported{}, err
 	}
 	if found {
-		if !samePortableOriginal(existing, in) {
-			return PortableImported{}, ErrPortableConflict
-		}
-		view, err := s.replayPortableOriginal(ctx, p, existing)
-		if err != nil {
-			return PortableImported{}, err
-		}
-		return PortableImported{File: view, Repeated: true}, nil
+		return s.finishReplay(ctx, p, in, existing)
 	}
 	if r == nil {
 		return PortableImported{}, domain.Invalid("body", "the original is required")
@@ -162,18 +155,17 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 	})
 	if err != nil {
 		if portableUnique(err) {
+			// The competing import has committed and this transaction is over.
+			// A replay has to authorize again in a new transaction. The principal
+			// and the checks from before the wait are not reused.
 			again, found, loadErr := s.loadPortableOriginal(ctx, in)
 			if loadErr != nil {
 				return PortableImported{}, loadErr
 			}
-			if found && samePortableOriginal(again, in) {
-				replay, replayErr := s.replayPortableOriginal(ctx, p, again)
-				if replayErr != nil {
-					return PortableImported{}, replayErr
-				}
-				return PortableImported{File: replay, Repeated: true}, nil
+			if !found {
+				return PortableImported{}, ErrPortableConflict
 			}
-			return PortableImported{}, ErrPortableConflict
+			return s.finishReplay(ctx, p, in, again)
 		}
 		return PortableImported{}, err
 	}
@@ -305,6 +297,36 @@ func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal)
 		return storedOriginal{}, false, err
 	}
 	return row, true, nil
+}
+
+// finishReplay returns the stored original after a current authorization
+// decision when this import carries one. Both replay exits use it, including
+// the unique-conflict fallback. With no callback, the stored file is returned
+// as before.
+func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in PortableOriginal, row storedOriginal) (PortableImported, error) {
+	if !samePortableOriginal(row, in) {
+		return PortableImported{}, ErrPortableConflict
+	}
+	if in.BeforeCommit == nil {
+		view, err := s.replayPortableOriginal(ctx, p, row)
+		if err != nil {
+			return PortableImported{}, err
+		}
+		return PortableImported{File: view, Repeated: true}, nil
+	}
+	var view FileView
+	err := s.tx(ctx, func(ctx context.Context) error {
+		if err := in.BeforeCommit(ctx); err != nil {
+			return err
+		}
+		var err error
+		view, err = s.replayPortableOriginal(ctx, p, row)
+		return err
+	})
+	if err != nil {
+		return PortableImported{}, err
+	}
+	return PortableImported{File: view, Repeated: true}, nil
 }
 
 func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal, row storedOriginal) (FileView, error) {

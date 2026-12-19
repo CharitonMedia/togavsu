@@ -266,6 +266,140 @@ func TestCommitCallbackCancellationLeavesNoBytes(t *testing.T) {
 	}
 }
 
+func TestCommitAuthorizedReplayWritesNothing(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	req := w.approve(t)
+	first, err := w.commit.Commit(ctx, w.admin, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filesBefore := count(t, w.pool, `SELECT count(*) FROM files`)
+	provenanceBefore := count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`)
+	auditsBefore := count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`)
+	objectsBefore := len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local")))
+	again, err := w.commit.Commit(ctx, w.admin, req)
+	if err != nil || !again.Repeated || again.FileID != first.FileID || again.VersionID != first.VersionID || again.SHA256 != first.SHA256 {
+		t.Fatalf("replay %+v %v", again, err)
+	}
+	if count(t, w.pool, `SELECT count(*) FROM files`) != filesBefore || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != provenanceBefore || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != auditsBefore {
+		t.Fatal("authorized replay wrote a file, provenance row, or file audit")
+	}
+	if len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local"))) != objectsBefore {
+		t.Fatal("authorized replay stored more bytes")
+	}
+	if committedVersion(t, w, w.admin, again.FileID, again.VersionID) != originalBody {
+		t.Fatal("authorized replay changed the original bytes")
+	}
+}
+
+func TestCommitRevokedCallerReplayRefused(t *testing.T) {
+	ctx := context.Background()
+	t.Run("stored provenance", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		first, err := w.commit.Commit(ctx, w.admin, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := insertAdmin(t, w.pool, w.admin.UserID)
+		filesBefore := count(t, w.pool, `SELECT count(*) FROM files`)
+		provenanceBefore := count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`)
+		auditsBefore := count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`)
+		objectsBefore := len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local")))
+		tx, err := w.pool.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, string(other.UserID)); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := w.commit.Commit(context.Background(), other, req)
+			done <- err
+		}()
+		waitForLock(t, w.pool, "%portable_auth_user%")
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(other.UserID)); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
+			t.Fatalf("revoked replay: %v", err)
+		}
+		if count(t, w.pool, `SELECT count(*) FROM files`) != filesBefore || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != provenanceBefore || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != auditsBefore {
+			t.Fatal("revoked replay wrote a file, provenance row, or file audit")
+		}
+		if len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local"))) != objectsBefore {
+			t.Fatal("revoked replay stored more bytes")
+		}
+		if committedVersion(t, w, w.admin, first.FileID, first.VersionID) != originalBody {
+			t.Fatal("revoked replay changed the original bytes")
+		}
+	})
+	t.Run("concurrent fallback", func(t *testing.T) {
+		w := newWorld(t)
+		if req := w.approve(t); req.Revision == "" {
+			t.Fatal("approval missing")
+		}
+		other := insertAdmin(t, w.pool, w.admin.UserID)
+		release := make(chan struct{})
+		started := make(chan struct{})
+		var once sync.Once
+		files.SetPortableImportFault(func() error {
+			once.Do(func() { close(started) })
+			select {
+			case <-release:
+				return nil
+			case <-time.After(5 * time.Second):
+				return errors.New("the competing import did not reach the provenance lock")
+			}
+		})
+		t.Cleanup(func() { files.SetPortableImportFault(nil) })
+		type outcome struct {
+			imported files.PortableImported
+			err      error
+		}
+		adminDone := make(chan outcome, 1)
+		otherDone := make(chan outcome, 1)
+		go func() {
+			imported, err := w.env.Service().ImportPortableOriginal(context.Background(), w.admin, w.replayOriginal(w.admin), bytes.NewReader([]byte(originalBody)))
+			adminDone <- outcome{imported, err}
+		}()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the first import did not reach its inserted row")
+		}
+		go func() {
+			imported, err := w.env.Service().ImportPortableOriginal(context.Background(), other, w.replayOriginal(other), bytes.NewReader([]byte(originalBody)))
+			otherDone <- outcome{imported, err}
+		}()
+		waitForLock(t, w.pool, "%INSERT INTO portable_document_provenance%")
+		if _, err := w.pool.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(other.UserID)); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		admin := <-adminDone
+		if admin.err != nil || admin.imported.Repeated || admin.imported.File.ID == "" {
+			t.Fatalf("authorized import: %+v %v", admin.imported, admin.err)
+		}
+		loser := <-otherDone
+		if !errors.Is(loser.err, portabledocumentapproval.ErrUnavailable) || loser.imported.File.ID != "" {
+			t.Fatalf("revoked concurrent replay: %+v %v", loser.imported, loser.err)
+		}
+		if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file' AND field = 'version'`) != 1 {
+			t.Fatal("concurrent replay wrote a second file, provenance row, or file audit")
+		}
+		if committedVersion(t, w, w.admin, admin.imported.File.ID, *admin.imported.File.CurrentVersionID) != originalBody {
+			t.Fatal("concurrent replay changed the original bytes")
+		}
+	})
+}
+
 func TestCommitHoldsExclusionThroughWrite(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -781,6 +915,37 @@ func (w *world) approveJob(t *testing.T, job, reference, name string) portabledo
 		t.Fatal(err)
 	}
 	return portabledocumentcommit.Request{FirmID: w.install, JobID: job, Revision: revision}
+}
+
+func (w *world) replayOriginal(caller domain.Principal) files.PortableOriginal {
+	archive := sha256.Sum256(w.archive)
+	body := sha256.Sum256([]byte(originalBody))
+	approver := w.admin.UserID
+	matter := w.env.OpenMatter()
+	folder := w.folder
+	svc := w.env.Service()
+	return files.PortableOriginal{
+		Name: displayName, MatterID: matter, FolderID: folder, MediaType: "application/pdf",
+		Size: int64(len(originalBody)), SHA256: hex.EncodeToString(body[:]),
+		InstallationID: w.install, SourceSystem: verifiedSys, DatasetID: verifiedSet,
+		SourceFileID: sourceFile, SourceVersionID: sourceVer, ArchiveSHA256: hex.EncodeToString(archive[:]),
+		BeforeCommit: func(ctx context.Context) error {
+			auth, err := svc.LockPortableAuthorization(ctx, caller.UserID, approver, matter, folder)
+			if err != nil {
+				return err
+			}
+			if !auth.CallerAllowed {
+				return portabledocumentapproval.ErrUnavailable
+			}
+			if !auth.ApproverAllowed {
+				return portabledocumentapproval.ErrStale
+			}
+			if !auth.DestinationOK {
+				return portabledocumentapproval.Denial{Reason: portabledocumentapproval.ReasonRejected}
+			}
+			return nil
+		},
+	}
 }
 
 func approvalFrom(w *world, req portabledocumentcommit.Request) portabledocumentapproval.Request {
