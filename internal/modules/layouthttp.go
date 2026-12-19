@@ -93,7 +93,19 @@ func (h *Handler) layoutGet(w http.ResponseWriter, r *http.Request, c Caller) {
 		return
 	}
 	a, err := pages.ModuleArrange(r.Context(), c.Principal, module, page)
-	writeResult(w, http.StatusOK, a, err)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	// A delegated read is audited under the module. The answer after a write is that
+	// write's own record; this row is only the read.
+	if r.Method == http.MethodGet {
+		if err := h.Svc.audit(r.Context(), c.Principal, module, "layout.read", "", page, "module.layout.read"); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	writeResult(w, http.StatusOK, a, nil)
 }
 
 func (h *Handler) layoutPanel(w http.ResponseWriter, r *http.Request, c Caller) {

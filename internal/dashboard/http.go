@@ -476,10 +476,19 @@ func (h *Handler) roleLayoutJSON(w http.ResponseWriter, r *http.Request, p domai
 }
 
 func (h *Handler) putRoleLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	var in RoleLayout
-	if err := help.Decode(r, &in); err != nil {
-		help.WriteErr(w, err)
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		help.WriteErr(w, domain.Invalid("body", "request body is too large"))
 		return
+	}
+	var in RoleLayout
+	if len(bytes.TrimSpace(raw)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			help.WriteErr(w, domain.Invalid("body", "the body is not a role layout"))
+			return
+		}
 	}
 	if in.Role != "" && string(in.Role) != r.PathValue("role") {
 		help.WriteErr(w, domain.Invalid("role", "the body role must match the path"))
@@ -490,12 +499,39 @@ func (h *Handler) putRoleLayoutJSON(w http.ResponseWriter, r *http.Request, p do
 		help.WriteErr(w, domain.Invalid("page", "the body page must match page="))
 		return
 	}
-	l, err := h.Svc.SetRoleLayoutOn(r.Context(), p, r.PathValue("role"), page, in.Widgets)
+	body := raw
+	if len(bytes.TrimSpace(body)) == 0 {
+		body = []byte("null")
+	}
+	canon, err := json.Marshal(struct {
+		Role string          `json:"role"`
+		Page string          `json:"page"`
+		Body json.RawMessage `json:"body"`
+	}{r.PathValue("role"), page, body})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, l)
+	role := r.PathValue("role")
+	run := func(ctx context.Context) (int, any, error) {
+		l, err := h.Svc.SetRoleLayoutOn(ctx, p, role, page, in.Widgets)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, l, nil
+	}
+	var status int
+	var out any
+	if h.Idem != nil {
+		status, out, _, err = h.Idem(r.Context(), p, "putRoleLayout", r.Header.Get("Idempotency-Key"), canon, run)
+	} else {
+		status, out, err = run(r.Context())
+	}
+	if err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	help.WriteJSON(w, status, out)
 }
 
 func (h *Handler) appearanceJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

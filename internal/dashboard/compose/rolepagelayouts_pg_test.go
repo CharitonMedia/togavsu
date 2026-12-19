@@ -183,6 +183,41 @@ func TestMovePanelReplaysStoredResponse(t *testing.T) {
 	}
 }
 
+// A role-layout write replays its stored answer. The same key does not write or
+// publish again, and a different body is a conflict.
+func TestRoleLayoutPutReplaysStoredResponse(t *testing.T) {
+	e := newEnv(t)
+	e.matter("Estate of Role", nil)
+	widgets := []map[string]any{
+		{"widget_id": "files", "x": 0, "y": 0, "w": 8, "h": 1},
+		{"widget_id": "folders", "x": 0, "y": 1, "w": 8, "h": 1, "hidden": true},
+	}
+	path := "/api/v1/role-layouts/staff?page=matter-files"
+	body := map[string]any{"role": "staff", "page": "matter-files", "widgets": widgets}
+	first := e.admin.do("PUT", path, body, "Idempotency-Key", "role-1")
+	if first.code != http.StatusOK || !strings.Contains(first.body, `"hidden":true`) {
+		t.Fatalf("role layout: %d %s", first.code, first.body)
+	}
+	again := e.admin.do("PUT", path, body, "Idempotency-Key", "role-1")
+	if again.code != http.StatusOK || again.body != first.body {
+		t.Fatalf("replay %d %s", again.code, again.body)
+	}
+	var events, audits int
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM events WHERE action = 'setting.updated' AND summary = 'Starting layout for staff on matter-files'`).Scan(&events); err != nil || events != 1 {
+		t.Fatalf("setting.updated events %d %v", events, err)
+	}
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity = 'role_layout' AND field = 'staff/matter-files'`).Scan(&audits); err != nil || audits != 1 {
+		t.Fatalf("role audit rows %d %v", audits, err)
+	}
+	other := map[string]any{"role": "staff", "page": "matter-files", "widgets": []map[string]any{{"widget_id": "upload", "x": 0, "y": 0, "w": 8, "h": 1}}}
+	if conflict := e.admin.do("PUT", path, other, "Idempotency-Key", "role-1"); conflict.code != http.StatusConflict || !strings.Contains(conflict.body, "idempotency_conflict") {
+		t.Fatalf("changed body: %d %s", conflict.code, conflict.body)
+	}
+	if got := e.admin.must(http.StatusOK, "GET", path, nil).body; !strings.Contains(got, `"widget_id":"folders"`) || strings.Contains(got, `"widget_id":"upload"`) {
+		t.Fatalf("conflict replaced the role layout: %s", got)
+	}
+}
+
 // An admin customizes a page and saves the arrangement as the layout staff start from.
 // A new staff user sees it; a staff user cannot set or read role layouts; home's role
 // layouts are unchanged; the setup bar offers the picker to admins only.

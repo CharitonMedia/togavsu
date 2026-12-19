@@ -3,6 +3,7 @@
 <p class="crumbs">{{if $.MatterID}}<a href="/practice/matters/{{$.MatterID}}">Matter {{$.MatterNumber}}</a> · <a href="/practice/matters/{{$.MatterID}}/files">Files</a>{{if eq $.MatterStatus "closed"}} · <span class="tag">closed</span>{{end}}{{else}}Files{{end}}</p>
 <section class="file-view" aria-labelledby="file-name">
   <h2 id="file-name"><a class="file-link" href="/api/v1/files/{{.ID}}/versions/{{.VersionID}}/download?disposition=inline{{if .Quarantined}}&amp;confirm=true{{end}}"{{if .Quarantined}} data-confirm="A scanner quarantined this version. Open it anyway?"{{end}} data-file-id="{{.ID}}"{{if .Summary}} data-summary="{{.Summary}}"{{end}}>{{.Name}}</a></h2>
+  {{with $.Viewer}}{{range .Attention}}<p class="attention-line" role="status"><span class="tag attention flag flag-{{.Kind}}">Needs attention: {{.Label}}</span>{{if .Detail}} <span class="flag-detail">{{.Detail}}</span>{{end}}</p>{{end}}{{end}}
   {{$.Layout.Tools}}
   {{template "doc-grid" $}}
 </section>
@@ -11,8 +12,7 @@
 
 {{/* The file page's panels (pagelayout.FileLayout), drawn by doc-panel. */}}
 {{define "file-panel-summary"}}{{with .File}}
-  {{with $.Viewer}}{{if or .Attention .Action}}<div class="dt-viewer">
-    {{range .Attention}}<p class="attention-line" role="status"><span class="tag attention flag flag-{{.Kind}}">Needs attention: {{.Label}}</span>{{if .Detail}} <span class="flag-detail">{{.Detail}}</span>{{end}}</p>{{end}}
+  {{with $.Viewer}}{{if .Action}}<div class="dt-viewer">
     {{if .Action}}<form method="post" action="/doc-tender/files/{{$.File.ID}}/run" class="inline dt-run">
       <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{.Action}}">
       <button type="submit">{{.ActionLabel}}</button>

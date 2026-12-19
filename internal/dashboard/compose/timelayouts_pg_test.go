@@ -71,9 +71,11 @@ func TestTimeScreensDrawPanels(t *testing.T) {
 	lacks(t, page, "billing-grid")
 	// The layout pages list the time screens for agents.
 	pages := layoutPages(t, e.staff)
-	for _, id := range []string{"billing-time", "billing-time-log", "billing-timers", "billing-time-entry", "billing-types", "billing-expense"} {
+	for _, id := range []string{"billing-time", "billing-time-log", "billing-timers", "billing-time-entry", "billing-expense"} {
 		has(t, pages, `"id":"`+id+`"`)
 	}
+	lacks(t, pages, `"id":"billing-types"`)
+	has(t, layoutPages(t, e.admin), `"id":"billing-types"`)
 }
 
 // An agent sets a user's arrangement of each time screen through the API: the first
@@ -111,7 +113,20 @@ func TestTimeScreenLayoutAPIIsPerUser(t *testing.T) {
 		}
 		has(t, s.who.must(http.StatusOK, "GET", s.path+"?edit=1", nil).body, `action="/pages/`+s.page+`/panels/`+s.panels[0]+`/show"`)
 
-		// Another user's arrangement is untouched.
+		// Another user's arrangement is untouched. Activity types are an admin screen,
+		// so another role is not offered the page or its layout.
+		if s.page == "billing-types" {
+			if r := other.do("GET", "/api/v1/me/layout?page="+s.page, nil); r.code != http.StatusNotFound {
+				t.Fatalf("non-admin read the types layout: %d %s", r.code, r.body)
+			}
+			if r := e.staff.do("PUT", "/api/v1/me/layout?page="+s.page, map[string]any{"widgets": ws}); r.code != http.StatusNotFound {
+				t.Fatalf("staff wrote the types layout: %d %s", r.code, r.body)
+			}
+			if r := e.admin.do("PUT", "/api/v1/role-layouts/staff?page="+s.page, map[string]any{"role": "staff", "page": s.page, "widgets": ws}); r.code != http.StatusBadRequest {
+				t.Fatalf("staff role default for an admin page: %d %s", r.code, r.body)
+			}
+			continue
+		}
 		if o := other.must(http.StatusOK, "GET", "/api/v1/me/layout?page="+s.page, nil).body; strings.Contains(o, `"hidden":true`) {
 			t.Fatalf("%s: another user's layout changed: %s", s.page, o)
 		}

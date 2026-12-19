@@ -199,7 +199,7 @@ type planFormView struct {
 // planForm is the plan form's panels: the matter, the terms form, and after Show the
 // schedule, the schedule and the form that sends it (billing.LayoutPlanNew).
 var planForm = template.Must(template.New("form").Funcs(planFuncs).Parse(`{{define "matter"}}<p>{{.MatterLabel}}</p>{{end}}
-{{define "terms"}}<form method="post" action="{{.Action}}">
+{{define "terms"}}<form method="post" action="{{.Action}}" id="plan-terms">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="matter_id" value="{{.Matter}}">
 <input type="hidden" name="step" value="preview">
@@ -214,15 +214,16 @@ var planForm = template.Must(template.New("form").Funcs(planFuncs).Parse(`{{defi
 <p><label>Note to the client (optional)<br><textarea name="note">{{.In.Note}}</textarea></label></p>
 {{if .Editing}}<input type="hidden" name="edit" value="1">{{end}}
 <button type="submit">Show the schedule</button>
-</form>{{end}}
-{{define "schedule"}}{{with .Preview}}<div id="plan-schedule">
-<p>{{.PayerName}} pays {{money .TotalCents}} in all.{{if .DownPaymentCents}} The down payment of {{money .DownPaymentCents}} is charged when they authorize the plan.{{end}}</p>
+</form>
+<script src="/ui/static/plan-terms.js" defer></script>{{end}}
+{{define "plan-preview"}}<p>{{.PayerName}} pays {{money .TotalCents}} in all.{{if .DownPaymentCents}} The down payment of {{money .DownPaymentCents}} is charged when they authorize the plan.{{end}}</p>
 <table><thead><tr><th>Installment</th><th>Date</th><th class="num">Amount</th></tr></thead><tbody>
 {{range .Installments}}<tr><td>{{.Number}}</td><td>{{day .DueOn}}</td><td class="num">{{money .AmountCents}}</td></tr>{{end}}
 </tbody></table>
-<p>{{where .}}</p>
-</div>{{else}}<p id="plan-schedule">Show the schedule to see the installments here.</p>{{end}}{{end}}
-{{define "send"}}{{with .Preview}}<form method="post" action="{{$.Action}}">
+<p>{{where .}}</p>{{end}}
+{{define "schedule"}}{{with .Preview}}<div id="plan-schedule">{{template "plan-preview" .}}</div>{{else}}<p id="plan-schedule">Show the schedule to see the installments here.</p>{{end}}{{end}}
+{{define "send"}}{{with .Preview}}<div id="plan-send-schedule">{{template "plan-preview" .}}</div>
+<form method="post" action="{{$.Action}}" id="plan-send-form">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="idempotency_key" value="{{$.Key}}">
 <input type="hidden" name="step" value="save">
@@ -237,7 +238,8 @@ var planForm = template.Must(template.New("form").Funcs(planFuncs).Parse(`{{defi
 {{range $.PreviewIDs}}<input type="hidden" name="invoice_ids" value="{{.}}">
 {{end}}<input type="hidden" name="note" value="{{.Note}}">
 <button type="submit">{{$.Submit}}</button>
-</form>{{else}}<p id="plan-send">Show the schedule, then send the plan from here.</p>{{end}}{{end}}`))
+</form>
+<p id="plan-send-stale" hidden>The terms changed. Show the schedule again before sending.</p>{{else}}<p id="plan-send">Show the schedule, then send the plan from here.</p>{{end}}{{end}}`))
 
 // planFormProblem is the plan form's error, above its panels.
 var planFormProblem = template.Must(template.New("problem").Parse(`{{if .}}<p role="alert">{{.}}</p>
@@ -578,17 +580,14 @@ func (a *App) editPlanPage(w http.ResponseWriter, r *http.Request) {
 	saved := billing.PlanInput{MatterID: plan.MatterID, PayerContactID: plan.PayerContactID, TotalCents: plan.TotalCents, DownPaymentCents: plan.DownPaymentCents,
 		InstallmentCount: plan.InstallmentCount, Interval: plan.Interval, FirstOn: plan.FirstOn, Destination: plan.Destination, InvoiceIDs: plan.InvoiceIDs, Note: plan.Note}
 	action := "/billing/plans/" + string(plan.ID) + "/edit"
-	in, showPreview, found := a.planFromRequest(r, p, action, saved)
-	if !found {
-		showPreview = true
-	}
+	in, showPreview, _ := a.planFromRequest(r, p, action, saved)
 	view, err := a.planFormView(r.Context(), r, p, action, in, true)
 	if err != nil {
 		planFail(w, r, false, err)
 		return
 	}
-	// The saved plan is a complete draft, so Schedule and Send stay available while the
-	// page is customized. Layout navigation carries only the opaque draft id.
+	// Send stays off until this visit shows the schedule. A draft from that preview,
+	// including one Customize returns to, is the only way the send form is drawn.
 	if showPreview {
 		a.fillPlanPreview(r.Context(), p, action, draftID(view.back), in, &view)
 	}

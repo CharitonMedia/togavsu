@@ -42,7 +42,7 @@ func payScreenRig(t *testing.T) (*autopayRig, []payScreenCase) {
 	return r, []payScreenCase{
 		{"/billing/plans/new?matter_id=" + other, billing.LayoutPlanNew, []string{"matter", "terms", "schedule", "send"}, []string{"Second v. Sample", "Show the schedule", "Show the schedule to see the installments here", "Show the schedule, then send the plan from here"}},
 		{"/billing/plans/" + offered, billing.LayoutPlan, []string{"details", "installments", "offered"}, []string{"Withdraw the plan", "Change the plan"}},
-		{"/billing/plans/" + offered + "/edit", billing.LayoutPlanEdit, []string{"matter", "terms", "schedule", "send"}, []string{`action="/billing/plans/` + offered + `/edit"`, "Installment", "Send the plan"}},
+		{"/billing/plans/" + offered + "/edit", billing.LayoutPlanEdit, []string{"matter", "terms", "schedule", "send"}, []string{`action="/billing/plans/` + offered + `/edit"`, "Show the schedule", "Show the schedule, then send the plan from here"}},
 		{"/billing/plans/" + offered + "/phone", billing.LayoutPlanPhone, []string{"plan", "authorization", "payment"}, []string{"Read this to the client", `id="plan-form"`, `id="card-number"`}},
 		{"/billing/plans/" + taken + "/take?occurrence_id=" + url.QueryEscape(occ), billing.LayoutPlanTake, []string{"plan", "payment"}, []string{"This charges", `name="occurrence_id"`, `id="card-cvv"`}},
 		{"/billing/autopay", billing.LayoutAutopayList, []string{"about", "list"}, []string{"/billing/autopay/" + r.autopayID, "Back to payments"}},
@@ -153,9 +153,19 @@ func TestPayScreensDrawPanels(t *testing.T) {
 	if done := planSubmit(f.staff, "/billing/plans/new", forms[len(forms)-1]); done.code != http.StatusOK || !strings.Contains(done.body, "The plan is offered to") {
 		t.Fatalf("send %d %s", done.code, done.body)
 	}
-	// Editing an offered plan keeps the same rule: Customize and a panel move return
-	// through a draft id, and the saved terms stay on the page.
+	// Opening an offered plan does not turn Send on. A fresh preview does, and the
+	// schedule, including a down payment, stays in the send panel when Schedule is hidden.
 	edit := f.staff.must(http.StatusOK, "GET", screens[2].path, nil)
+	if strings.Contains(edit.body, `id="plan-send-form"`) || strings.Contains(edit.body, `step" value="save"`) {
+		t.Fatal("opening an offered plan enabled Send")
+	}
+	editForm := planPageForms(t, edit.body, screens[2].path)[0]
+	editForm.Set("down_payment", "100.00")
+	editPreview := planSubmit(f.staff, screens[2].path, editForm)
+	if editPreview.code != http.StatusOK || !strings.Contains(editPreview.body, `id="plan-send-form"`) || !strings.Contains(editPreview.body, `id="plan-send-schedule"`) || !strings.Contains(editPreview.body, "The down payment of") || !strings.Contains(editPreview.body, "Installment") {
+		t.Fatalf("edit preview %d", editPreview.code)
+	}
+	edit = editPreview
 	editLink := regexp.MustCompile(`<a [^>]*id="edit-layout"`).FindString(edit.body)
 	editHref := regexp.MustCompile(`href="([^"]+)"`).FindStringSubmatch(editLink)
 	if editHref == nil {
@@ -173,16 +183,17 @@ func TestPayScreensDrawPanels(t *testing.T) {
 	if refused := planSubmit(f.staff, "/billing/plans/new", bad); refused.code != http.StatusUnprocessableEntity || strings.Contains(refused.body, "draft=") {
 		t.Fatalf("invalid plan stored a draft: %d", refused.code)
 	}
+	f.staff.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/schedule/hide?page="+billing.LayoutPlanEdit, nil)
 	editCustom := f.staff.must(http.StatusOK, "GET", html.UnescapeString(editHref[1]), nil).body
-	if !strings.Contains(editCustom, "Installment") || !strings.Contains(editCustom, "Send the plan") || !strings.Contains(editCustom, `data-panel="schedule"`) || !strings.Contains(editCustom, `data-panel="send"`) {
-		t.Fatal("Customize dropped the saved plan's schedule")
+	if strings.Contains(editCustom, `data-panel="schedule"`) || !strings.Contains(editCustom, `id="plan-send-schedule"`) || !strings.Contains(editCustom, "The down payment of") || !strings.Contains(editCustom, `id="plan-send-form"`) {
+		t.Fatal("hiding Schedule hid the preview Send needs")
 	}
 	editMoved := f.staff.do("POST", "/pages/"+billing.LayoutPlanEdit+"/panels/send/side", url.Values{"csrf": {f.staff.csrf}, "back": {html.UnescapeString(planBackField(t, editCustom))}})
 	if editMoved.code != http.StatusSeeOther {
 		t.Fatalf("edit panel move %d %s", editMoved.code, editMoved.body)
 	}
 	planReturnIsDraft(t, "edit panel redirect", editMoved.loc)
-	if again := f.staff.must(http.StatusOK, "GET", editMoved.loc, nil).body; !strings.Contains(again, "Installment") || !strings.Contains(again, `data-panel="schedule"`) {
+	if again := f.staff.must(http.StatusOK, "GET", editMoved.loc, nil).body; !strings.Contains(again, `id="plan-send-schedule"`) || !strings.Contains(again, "The down payment of") {
 		t.Fatal("the edit panel redirect dropped the schedule")
 	}
 

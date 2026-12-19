@@ -1,7 +1,9 @@
 package trust
 
 import (
+	"encoding/base64"
 	"net/http"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
@@ -60,6 +62,13 @@ func (h *Handler) renderWorksheet(w http.ResponseWriter, r *http.Request, p doma
 
 // writeImport arranges and draws the import screen for the step it is on.
 func (h *Handler) writeImport(w http.ResponseWriter, r *http.Request, p domain.Principal, status int, v *view) {
+	// A file waiting for a column choice or a statement pick stays on the layout return
+	// address, so Customize and a panel move come back to the same preview.
+	if v.Bank != nil && !v.Bank.UploadID.IsZero() {
+		q := r.URL.Query()
+		q.Set("upload_id", string(v.Bank.UploadID))
+		r.URL.RawQuery = q.Encode()
+	}
 	if !h.arrange(w, r, p, v, pagelayout.TrustBankImport(), importDrops(v.Bank)...) {
 		return
 	}
@@ -81,5 +90,15 @@ func (h *Handler) importPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.Bank.Account, v.Bank.AccountLabel = b.account, accountLabel(b.account)
+	if id := domain.ID(strings.TrimSpace(r.URL.Query().Get("upload_id"))); !id.IsZero() {
+		name, data, err := h.Svc.stagedUpload(r.Context(), p, b.account.ID, id)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		// The first mapping ask: the form, not an error, for the file already staged.
+		h.importAsk(w, r, p, b.account.ID, ImportInput{FileName: name, ContentBase64: base64.StdEncoding.EncodeToString(data)}, data, id, &domain.APIError{Code: "validation", Field: "mapping"})
+		return
+	}
 	h.writeImport(w, r, p, http.StatusOK, v)
 }

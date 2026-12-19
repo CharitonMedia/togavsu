@@ -359,6 +359,13 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 	staffTok := c.ContextFor(coretest.Staff, modA, "")
 	savePath := "/api/v1/modules/" + modA + "/layout-pages/review/setups"
 	botA := c.ModuleClient(modA)
+	beforeRead := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'module:` + modA + `' AND field = 'layout.read'`)
+	if _, err := clientA.Arrangement(ctx, staffTok, "review"); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'module:` + modA + `' AND field = 'layout.read'`); n != beforeRead+1 {
+		t.Fatalf("layout read audit rows %d, before %d", n, beforeRead)
+	}
 	saved := botA.Do(http.MethodPost, savePath, map[string]any{"name": "Replay queue", "default": false}, coretest.ContextHeader, staffTok, "Idempotency-Key", "layout-replay-1")
 	if saved.Code != http.StatusOK || !strings.Contains(saved.Body, "Replay queue") {
 		t.Fatalf("save setup: %d %s", saved.Code, saved.Body)
