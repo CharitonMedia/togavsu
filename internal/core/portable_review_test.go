@@ -417,7 +417,7 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 			if treeHas(t, filepath.Join(rh.dir, portableImportDir), contactName) || treeHas(t, filepath.Join(rh.dir, portableImportDir), companyName) {
 				t.Fatal("native data appeared in plaintext staging")
 			}
-			if tc.format == "mycase_contacts" {
+			if tc.entity == "contacts" {
 				intake := sourceIntakeForm()
 				intake.Set("source_system", "mycase")
 				intake.Set("dataset_id", dataset)
@@ -427,8 +427,11 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 				confirmed := rh.postForm(reviewOwnerA, confirmPath(job), fields)
 				assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
 				page := rh.follow(reviewOwnerA, confirmed).Body.String()
-				if !strings.Contains(page, "No eligible new contacts") || strings.Contains(page, contactName) {
+				if tc.format == "mycase_contacts" && (!strings.Contains(page, "No eligible new contacts") || strings.Contains(page, contactName)) {
 					t.Fatal("ambiguous phone columns did not hold the contact for approval")
+				}
+				if tc.format == "mycase_backup" && (!strings.Contains(page, companyName) || !strings.Contains(page, "Approve every eligible contact")) {
+					t.Fatal("valid company missing from contact approval after evidence confirmation")
 				}
 			}
 		})
@@ -453,6 +456,9 @@ func TestNativeMyCaseUploadRejectsAmbiguousIdentitiesAndNames(t *testing.T) {
 		{"missing ID column", "First Name,Last Name\nAda,Synthetic\n", "usable, unique source IDs"},
 		{"duplicate name header", "MyCase ID,First Name,Last Name,Last Name\nMC-1,Ada,One,Two\n", "name is ambiguous or unreadable"},
 		{"invalid name", "MyCase ID,First Name,Last Name\nMC-1,Ada,\xff\n", "name is ambiguous or unreadable"},
+		{"blank name", "MyCase ID,First Name\nMC-1,\nMC-2,Valid\n", "must have a nonblank name"},
+		{"whitespace name", "MyCase ID,First Name,Last Name\nMC-1, ,\t\n", "must have a nonblank name"},
+		{"missing name column", "MyCase ID\nMC-1\n", "must have a nonblank name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upload := portableUpload{format: "mycase_contacts", datasetID: "synthetic-dataset", body: []byte(tc.csv)}
@@ -461,6 +467,15 @@ func TestNativeMyCaseUploadRejectsAmbiguousIdentitiesAndNames(t *testing.T) {
 				t.Fatalf("invalid CSV produced a preview: %d bytes, error %v", len(archive), err)
 			}
 		})
+	}
+}
+
+func TestNativeMyCaseBackupRejectsBlankCompanyName(t *testing.T) {
+	backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company\nMC-1,\nMC-2,Valid Ltd\n")
+	upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: backup}
+	archive, err := upload.canonicalArchive(context.Background(), "job")
+	if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), "must have a nonblank name") {
+		t.Fatalf("blank company name produced a preview: %d bytes, error %v", len(archive), err)
 	}
 }
 

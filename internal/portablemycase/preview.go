@@ -108,6 +108,8 @@ func (r Report) UploadProblem() string {
 		switch gap.Code {
 		case gapCollision, gapMalformed, gapUnusable:
 			return identityProblem
+		case gapName:
+			return "MyCase contacts and companies must have a nonblank name."
 		}
 	}
 	if len(r.Records) == 0 {
@@ -297,13 +299,11 @@ func draftPerson(row Contact) previewDraft {
 	if row.WorkPhone != nil || row.HomePhone != nil || row.MobilePhone != nil || row.phonesUnmapped {
 		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "phones")
 	}
-	full, mapped := personFullName(row)
 	record.GivenName = row.GivenName
 	record.MiddleName = row.MiddleName
 	record.FamilyName = row.FamilyName
-	if mapped {
-		record.FullName = full
-	} else {
+	record.FullName = personFullName(row)
+	if record.FullName == nil {
 		draft.gaps = append(draft.gaps, Gap{Code: gapName, Area: areaContacts, Row: row.Row, SourceID: row.SourceID})
 	}
 	draft.record = record
@@ -324,7 +324,7 @@ func draftCompany(row Company) previewDraft {
 		draft.gaps = append(draft.gaps, Gap{Code: identityCode(row.SourceID), Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
 		return draft
 	}
-	if row.Name == nil {
+	if row.Name == nil || strings.TrimSpace(*row.Name) == "" {
 		draft.gaps = append(draft.gaps, Gap{Code: gapName, Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
 	} else {
 		record.FullName = row.Name
@@ -362,23 +362,18 @@ func identityCode(sourceID string) string {
 	return gapMalformed
 }
 
-func personFullName(row Contact) (*string, bool) {
+func personFullName(row Contact) *string {
 	var parts []string
-	mapped := false
 	for _, value := range []*string{row.GivenName, row.MiddleName, row.FamilyName} {
-		if value == nil {
-			continue
-		}
-		mapped = true
-		if *value != "" {
+		if value != nil && *value != "" {
 			parts = append(parts, *value)
 		}
 	}
-	if !mapped {
-		return nil, false
-	}
 	joined := strings.Join(parts, " ")
-	return &joined, true
+	if strings.TrimSpace(joined) == "" {
+		return nil
+	}
+	return &joined
 }
 
 func canonicalID(area, sourceID string) string {
@@ -709,8 +704,7 @@ const previewReadme = `Partial preview from a MyCase export.
 The archive format identifier is togavsu-portable-data. That identifier names the portable archive format. It is not a claim that the source system is Togavsu.
 Source system and dataset fields in manifest.json are caller-supplied claims and are not verified.
 A canonical contact id is the MyCase area, a colon, and the MyCase ID, so a person and a company can share a MyCase ID.
-A person's full name joins the nonempty mapped given, middle, and family parts with one space. It is omitted when no name column was mapped or the MyCase ID cannot be used as a contact identity.
-A company full name is the mapped company cell. Phone text and archived text are not copied.
+A person's full name joins the nonempty mapped given, middle, and family parts with one space. A company full name is the mapped company cell. A missing or blank full name is omitted. Phone text and archived text are not copied.
 A canonical matter id is matters, a colon, and the MyCase ID. The confirmed cases export maps that id only. Open date, practice area, and attorney headers stay unresolved, so this archive does not establish a party link and does not add a client role, date, destination status, access grant, or matter wall.
 A kept matter names a missing title, a missing client, and an unestablished party link as separate warnings. Each warning is one fixed reason and does not repeat a source cell.
 Records outside contacts, companies, and matters are not canonical records.
