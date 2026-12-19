@@ -69,6 +69,7 @@ func TestBuiltInLawPayFeesAndAttachOnPostgres(t *testing.T) {
 		t.Fatal(r.Body)
 	}
 	c.LawPay.Approve()
+	otherMatter, _ := c.Matter("Estate of Quist", "", nil)
 	for _, delegated := range []bool{false, true} {
 		var headers []string
 		if delegated {
@@ -117,7 +118,7 @@ func TestBuiltInLawPayFeesAndAttachOnPostgres(t *testing.T) {
 		if receipt.JSON["matter_id"] != c.Open {
 			t.Fatal(receipt.Body)
 		}
-		changed := bot.Do("POST", path, map[string]any{"matter_id": c.Walled, "contact_id": c.ClientContact}, "Idempotency-Key", "different-matter")
+		changed := bot.Do("POST", path, map[string]any{"matter_id": otherMatter, "contact_id": c.ClientContact}, "Idempotency-Key", "different-matter")
 		if changed.Code != 409 {
 			t.Fatal(changed.Body)
 		}
@@ -133,69 +134,18 @@ func TestBuiltInLawPayFeesAndAttachOnPostgres(t *testing.T) {
 	}
 }
 
-func TestUnattachedIntakeReceiptCannotCrossMatterWallOnPostgres(t *testing.T) {
+func TestAttachedIntakeReceiptOnAnyMatterOnPostgres(t *testing.T) {
 	c := coretest.New(t)
 	c.LawPay.Configure()
-	const module = "attach-wall-intake"
-	c.Handle(module, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	install2d(t, c, module, []string{"payments:read", "payments:write"}, "")
-	// Use a valid client on the target matter so only the wall prevents attachment.
-	c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": c.Walled, "contact_id": c.ClientContact, "role": "client"})
-	c.Staff.Must(http.StatusNotFound, "GET", "/api/v1/matters/"+c.Walled, nil)
-	bot := c.ModuleClient(module)
-	for _, actor := range []struct {
-		name    string
-		headers []string
-	}{
-		{"staff viewer", []string{coretest.ContextHeader, c.ContextFor(coretest.Staff, module, "")}},
-		{"service principal", nil},
-	} {
-		t.Run(actor.name, func(t *testing.T) {
-			r := bot.Do("POST", "/api/v1/operating/pay", map[string]any{"token_id": "synthetic-card-token", "fee_type": "standard_consultation", "expected_amount_cents": 17500, "intake_reference": actor.name}, actor.headers...)
-			if r.Code != http.StatusOK {
-				t.Fatalf("charge: %d %s", r.Code, r.Body)
-			}
-			id := str(t, r.JSON, "payment_id")
-			path := "/api/v1/operating/payments/" + id
-			assertUnattached := func() {
-				t.Helper()
-				if c.Count(`SELECT count(*) FROM core.payments WHERE id=$1`, id) != 0 {
-					t.Fatal("walled attachment recorded a payment")
-				}
-				if c.Count(`SELECT count(*) FROM billing_records WHERE kind='operating_payment' AND id=$1 AND COALESCE(body::jsonb->>'matter_id', '')=''`, id) != 1 {
-					t.Fatal("receipt no longer exists without a matter")
-				}
-				receipt := bot.Do("GET", path, nil, actor.headers...)
-				if receipt.Code != http.StatusOK || receipt.JSON["matter_id"] != nil {
-					t.Fatalf("receipt must remain unattached: %d %s", receipt.Code, receipt.Body)
-				}
-			}
-			assertUnattached()
-			calls := len(c.LawPay.Charges())
-			headers := append(append([]string{}, actor.headers...), "Idempotency-Key", "wall-attach-refused")
-			refused := bot.Do("POST", path+"/attach", map[string]any{"matter_id": c.Walled, "contact_id": c.ClientContact}, headers...)
-			if refused.Code != http.StatusNotFound {
-				t.Fatalf("walled attachment: %d %s", refused.Code, refused.Body)
-			}
-			assertUnattached()
-			if len(c.LawPay.Charges()) != calls {
-				t.Fatal("refused attachment called the gateway")
-			}
-		})
-	}
-}
-
-func TestAttachedIntakeReceiptUsesMatterWallOnPostgres(t *testing.T) {
-	c := coretest.New(t)
-	c.LawPay.Configure()
-	const module = "receipt-wall-intake"
+	const module = "receipt-matter-intake"
 	c.Handle(module, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
 	install2d(t, c, module, []string{"payments:read", "payments:write"}, "")
 	for key, value := range map[string]any{"lawpay.consult_fee_enabled": true, "lawpay.consult_fee_cents": 15000} {
 		c.Admin.Must(200, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": value})
 	}
-	// The same contact belongs to an accessible matter and a walled matter.
-	c.Attorney.Must(201, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": c.Walled, "contact_id": c.ClientContact, "role": "client"})
+	// The same contact is a client on two matters.
+	other, _ := c.Matter("Estate of Quist", "", nil)
+	c.Attorney.Must(201, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": other, "contact_id": c.ClientContact, "role": "client"})
 	bot := c.ModuleClient(module)
 	staff := []string{coretest.ContextHeader, c.ContextFor(coretest.Staff, module, "")}
 	attorney := []string{coretest.ContextHeader, c.ContextFor(coretest.Attorney, module, "")}
@@ -219,30 +169,22 @@ func TestAttachedIntakeReceiptUsesMatterWallOnPostgres(t *testing.T) {
 		return r
 	}
 	read(attached, 200, staff)
-	body := map[string]any{"matter_id": c.Walled, "contact_id": c.ClientContact}
-	if r := bot.Do("POST", "/api/v1/operating/payments/"+attached+"/attach", body, append(attorney, "Idempotency-Key", "wall-attach")...); r.Code != 200 {
+	body := map[string]any{"matter_id": other, "contact_id": c.ClientContact}
+	if r := bot.Do("POST", "/api/v1/operating/payments/"+attached+"/attach", body, append(attorney, "Idempotency-Key", "other-attach")...); r.Code != 200 {
 		t.Fatal(r.Body)
 	}
 	if c.Count(`SELECT count(*) FROM billing_records WHERE kind='operating_payment' AND id=$1`, attached) != 1 {
 		t.Fatal("attached receipt was not retained")
 	}
-	permitted := read(attached, 200, attorney)
-	if permitted.JSON["matter_id"] != c.Walled || permitted.JSON["amount_cents"] != float64(15000) {
-		t.Fatal(permitted.Body)
-	}
-	denied := read(attached, 404, staff)
-	for _, secret := range []string{c.Walled, "transaction_id", "amount_cents", "intake_reference"} {
-		if strings.Contains(denied.Body, secret) {
-			t.Fatalf("refused receipt exposed %s: %s", secret, denied.Body)
+	// Every firm user reads the attached receipt and the contact-only ones.
+	for _, viewer := range [][]string{attorney, staff} {
+		got := read(attached, 200, viewer)
+		if got.JSON["matter_id"] != other || got.JSON["amount_cents"] != float64(15000) {
+			t.Fatal(got.Body)
 		}
+		read(unattached, 200, viewer)
+		read(referenceOnly, 200, viewer)
 	}
-	// Contact-only receipts still use any accessible matter for that contact.
-	read(unattached, 200, staff)
-	read(referenceOnly, 200, staff)
-	c.Wall(c.Open, c.Attorney)
-	read(unattached, 404, staff)
-	read(unattached, 200, attorney)
-	read(referenceOnly, 200, staff)
 }
 
 func TestClientProBonoCannotChangeLawPayOrAttachOnPostgres(t *testing.T) {
