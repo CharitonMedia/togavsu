@@ -1640,7 +1640,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-020
 
-Search finds a matter by number, a person by phone and an invoice by number in each scope and in All, and a client user's search returns only their own matters' shared items.
+Search finds a matter by number, a person by phone and an invoice by number in each scope and in All. The core search API refuses client users.
 
 Phases in scope: 2, 3, 5, 7.
 Full behavior phase: 5.
@@ -1651,7 +1651,7 @@ Pending dependencies: practice, integrate-practice, integrate-finance, integrate
 Legacy Doc Tender failures: none.
 Status: pending.
 
-Matter number, E.164 phone, and invoice number hit their own scope and All. Staff find every matter. A client user's search returns only their own matters' shared items. Attorney-only values are not searched for users without access.
+Matter number, E.164 phone, and invoice number hit their own scope and All. Staff find every matter. The core search API refuses client users. Attorney-only values are not searched for users without access.
 
 ### Positive
 
@@ -1705,27 +1705,27 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ### Failure
 
-#### AC-020-F1 Client search reaches another client's matter
+#### AC-020-F1 Core search accepts a client user
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Client user who is the client party on one matter. Another client's matter has a party phone and an invoice.
+Arrange: Signed-in client user, their own matter with a shared item, and another client's matter.
 
-Action: As that client user, search each value of the other matter in its scope and in All.
+Action: As that client user, call GET /api/v1/search for each matter in the Matters and All scopes.
 
-Expect: A refused search or an empty result passes.; Any hit from the other matter fails the criterion.
+Expect: Every search returns forbidden.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-020-F2 Staff search returns an attorney-only value
+#### AC-020-F2 Search matches an encrypted SSN
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Contact with an encrypted SSN. Staff user.
+Arrange: Contact with an encrypted SSN. Staff and attorney users.
 
-Action: Search a fragment of that SSN.
+Action: As each user, search a fragment of the SSN in People.
 
-Expect: No hit is produced from the attorney-only value.
+Expect: Neither search returns the contact.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -7881,7 +7881,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-039
 
-A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a client user can't list, preview, download or search a file that isn't shared on their own matter; every save adds a version and no version changes.
+A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a client user can't list, preview or download a file that isn't shared on their own matter; every save adds a version and no version changes.
 
 Phases in scope: 4, 7.
 Full behavior phase: 4.
@@ -7892,7 +7892,7 @@ Pending dependencies: integrate-practice, files, integrate-finance, integrate-do
 Legacy Doc Tender failures: none.
 Status: pending.
 
-A 1 GB upload resumes after a dropped connection and the SHA-256 matches. A client user can't list, preview, download, or search a file that isn't shared on their own matter. Every save adds a version and no version's bytes change.
+A 1 GB upload resumes after a dropped connection and the SHA-256 matches. A client user can't list, preview, or download a file that isn't shared on their own matter. Every save adds a version and no version's bytes change.
 
 ### Positive
 
@@ -7928,9 +7928,9 @@ Phase 4. Kind: security. Status: pending. Expected exit code: 0.
 
 Arrange: File on another client's matter, and an unshared file on the client user's own matter.
 
-Action: As that client user, list, preview, download, and search.
+Action: As that client user, list files and try to preview and download both files.
 
-Expect: Either file appearing on any of those four fails the criterion.
+Expect: Either file appearing in the list or opening by preview or download fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -8761,9 +8761,9 @@ Phase 4. Kind: security. Status: pending. Expected exit code: 0.
 
 Arrange: Client user who is not the client party on that matter.
 
-Action: List, download, and search the Markdown.
+Action: List files and try to download the Markdown.
 
-Expect: Any hit or download fails the criterion.
+Expect: A list entry or successful download fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 

@@ -356,7 +356,7 @@ Every staff screen uses one shell, carried over from Nolan PMS Unified: a sideba
   - Files: file name and the full text of its saved Markdown copy (section 8.21), with a 120-character excerpt around the first match. Open matters first, then newest.
 - All shows up to 5 hits per scope, grouped under scope headings; one scope shows up to 8.
 - Each hit shows a title and a short subtitle (status, kind, city or matter) and opens its record. Arrow keys move through the hits, Enter opens one, Escape closes the list. With no hits: "No matches for {query} in {scope}."
-- Search honors roles in every scope: staff, attorneys and admins find every matter with its invoices and documents, a client user finds only their own matters' shared items, and attorney-only fields are never searched for users without access.
+- Search honors roles in every scope: staff, attorneys and admins find every matter with its invoices and documents. Search excludes attorney-only fields for users without access.
 - Portable SQL: lower-cased LIKE on indexed lower-case columns; no full-text or trigram features in the core.
 - API: GET /api/v1/search?q=&scope=, also through /mcp. Module scopes are answered by the module and merged by the core. Staff only; client users get no search.
 
@@ -825,7 +825,7 @@ The build is done when a tagged release with signed images installs on a clean D
 - p95 page and API response under 300 ms on seed data of 50 users, 20,000 matters and 1,000,000 time entries.
 - Audit log records every write with actor and source. A backup downloads to the admin's computer, copies to an S3-compatible destination and a network path, and restores to a working system with matching record counts.
 - The sidebar shows only the entries a user's role and installed modules allow, with live counts; a collapsed subgroup or sidebar stays collapsed for that user on another computer.
-- Search finds a matter by number, a person by phone and an invoice by number in each scope and in All, and a client user's search returns only their own matters' shared items.
+- Search finds a matter by number, a person by phone and an invoice by number in each scope and in All. The core search API refuses client users.
 - A new trust flag raises the responsible attorney's notification count; Mark all read clears it.
 - /help shows the user guide in HTML and PDF for the running version and the firm's sections; an admin adds a help item from the dashboard; a client user gets a 404 on /help/guide.
 - Reopening a closed matter requires a reason, restores its earlier status and shows in the case timeline; a zero-fee matter carries its marker and stays out of AR aging.
@@ -844,7 +844,7 @@ The build is done when a tagged release with signed images installs on a clean D
 - The sample module's migration creates matter\_targets in its own schema, linked to matters; the matter screen shows its target through include=; its login can't read core contacts; a client user gets none of its rows for a matter that isn't theirs; a second module reads its published view only after the admin approves the scope.
 - A module package whose migration creates its own contacts table, writes outside its schema or adds a trigger is refused at install; a changed migration that already ran is refused on update; a failing migration rolls back and the old version keeps running.
 - Uninstall with Delete data drops the schema only after a backup and the typed confirmation; a core record that module rows point to can't be hard-deleted.
-- A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a client user can't list, preview, download or search a file that isn't shared on their own matter; every save adds a version and no version changes.
+- A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a client user can't list, preview or download a file that isn't shared on their own matter; every save adds a version and no version changes.
 - Moving all files from local disk to S3-compatible storage and then to Dropbox keeps every file readable during the move, checks every SHA-256 and deletes old copies only after the admin confirms; a changed byte on a backend fails the read and emails the admins; a restored backup brings back files from every backend with matching SHA-256s.
 - A DOCX opens in the editor, saves as a new version and opens in Word with no repair prompt; a second user sees the edit lock, which frees 5 minutes after the editor closes without saving; New Pleading fills its caption from the matter; the Document editor tab shows commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94.
 - An editor run fills a document's merge fields and saves a new version; a run that tries to read a local file is refused; a conversion to PDF makes a new file linked to its source.

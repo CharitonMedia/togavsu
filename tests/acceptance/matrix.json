@@ -2909,7 +2909,7 @@
   },
   {
     "id": "AC-020",
-    "requirement": "Search finds a matter by number, a person by phone and an invoice by number in each scope and in All, and a client user's search returns only their own matters' shared items.",
+    "requirement": "Search finds a matter by number, a person by phone and an invoice by number in each scope and in All. The core search API refuses client users.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -2950,7 +2950,7 @@
       "integrate-extensions",
       "billing"
     ],
-    "note": "Matter number, E.164 phone, and invoice number hit their own scope and All. Staff find every matter. A client user's search returns only their own matters' shared items. Attorney-only values are not searched for users without access.",
+    "note": "Matter number, E.164 phone, and invoice number hit their own scope and All. Staff find every matter. The core search API refuses client users. Attorney-only values are not searched for users without access.",
     "legacy_failures": [],
     "positive": [
       {
@@ -3034,12 +3034,11 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Client search reaches another client's matter",
-        "arrange": "Client user who is the client party on one matter. Another client's matter has a party phone and an invoice.",
-        "action": "As that client user, search each value of the other matter in its scope and in All.",
+        "title": "Core search accepts a client user",
+        "arrange": "Signed-in client user, their own matter with a shared item, and another client's matter.",
+        "action": "As that client user, call GET /api/v1/search for each matter in the Matters and All scopes.",
         "expect": [
-          "A refused search or an empty result passes.",
-          "Any hit from the other matter fails the criterion."
+          "Every search returns forbidden."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -3054,11 +3053,11 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Staff search returns an attorney-only value",
-        "arrange": "Contact with an encrypted SSN. Staff user.",
-        "action": "Search a fragment of that SSN.",
+        "title": "Search matches an encrypted SSN",
+        "arrange": "Contact with an encrypted SSN. Staff and attorney users.",
+        "action": "As each user, search a fragment of the SSN in People.",
         "expect": [
-          "No hit is produced from the attorney-only value."
+          "Neither search returns the contact."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -13356,7 +13355,7 @@
   },
   {
     "id": "AC-039",
-    "requirement": "A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a client user can't list, preview, download or search a file that isn't shared on their own matter; every save adds a version and no version changes.",
+    "requirement": "A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a client user can't list, preview or download a file that isn't shared on their own matter; every save adds a version and no version changes.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -13391,7 +13390,7 @@
       "integrate-documents",
       "integrate-extensions"
     ],
-    "note": "A 1 GB upload resumes after a dropped connection and the SHA-256 matches. A client user can't list, preview, download, or search a file that isn't shared on their own matter. Every save adds a version and no version's bytes change.",
+    "note": "A 1 GB upload resumes after a dropped connection and the SHA-256 matches. A client user can't list, preview, or download a file that isn't shared on their own matter. Every save adds a version and no version's bytes change.",
     "legacy_failures": [],
     "positive": [
       {
@@ -13440,9 +13439,9 @@
         "kind": "security",
         "title": "Client user sees a file that isn't shared on their matter",
         "arrange": "File on another client's matter, and an unshared file on the client user's own matter.",
-        "action": "As that client user, list, preview, download, and search.",
+        "action": "As that client user, list files and try to preview and download both files.",
         "expect": [
-          "Either file appearing on any of those four fails the criterion."
+          "Either file appearing in the list or opening by preview or download fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -14986,9 +14985,9 @@
         "kind": "security",
         "title": "Another client reads the Markdown",
         "arrange": "Client user who is not the client party on that matter.",
-        "action": "List, download, and search the Markdown.",
+        "action": "List files and try to download the Markdown.",
         "expect": [
-          "Any hit or download fails the criterion."
+          "A list entry or successful download fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."

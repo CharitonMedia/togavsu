@@ -393,7 +393,7 @@
         "go-practice-records"
       ],
       "gaps": [
-        "Product tests must show that client search returns shared items from their own matters and excludes other results."
+        "Product tests must show that staff can find every matter and that the core search API refuses client users."
       ]
     },
     "AC-021": {
@@ -517,7 +517,7 @@
         "go-documents"
       ],
       "gaps": [
-        "Product tests must show that clients cannot list, preview, download or search for files outside their own matters' shared items."
+        "Product tests must show that clients cannot list, preview or download files outside their own matters' shared items."
       ]
     },
     "AC-040": {
