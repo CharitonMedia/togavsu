@@ -101,6 +101,48 @@ func TestMissingSourceLink(t *testing.T) {
 	}
 }
 
+func TestVerifiedLinkRequiresCompatibleKinds(t *testing.T) {
+	for _, kind := range []string{"flat_fee_credit", "unknown"} {
+		t.Run(kind, func(t *testing.T) {
+			req := load(t, "match.json")
+			req.Billing[0].Kind = kind
+			res := run(t, req)
+			expectBlocked(t, res, CodeConflictingLink)
+			if contains(res.Buckets[0].CountedTrustIDs, "tr-deposit-1") || contains(res.Buckets[0].PairedBillingIDs, "bill-pay-1") {
+				t.Fatalf("incompatible pair was counted: %+v", res.Buckets[0])
+			}
+		})
+	}
+}
+
+func TestVerifiedRefundLinkRequiresSameOriginal(t *testing.T) {
+	for _, original := range []string{"tr-deposit-1", "tr-other", ""} {
+		req := load(t, "match.json")
+		refund := req.Effects[0]
+		refund.SourceID, refund.Kind, refund.AmountMinor = "tr-refund", "refund", "-1000"
+		refund.EffectiveOn = "2026-01-06"
+		refund.ReversesSourceSystem, refund.ReversesDataset, refund.ReversesSourceID = refund.SourceSystem, refund.Dataset, "tr-deposit-1"
+		req.Effects = append(req.Effects, refund)
+		bill := req.Billing[0]
+		bill.SourceID, bill.Kind, bill.AmountMinor, bill.EffectiveOn = "bill-refund", "refund", refund.AmountMinor, refund.EffectiveOn
+		bill.ReversesSourceSystem, bill.ReversesDataset, bill.ReversesSourceID = refund.SourceSystem, refund.Dataset, original
+		req.Billing = append(req.Billing, bill)
+		req.Links = append(req.Links, Link{TrustSourceID: refund.SourceID, BillingSourceID: bill.SourceID, Proof: ProofVerified})
+		req.Statements[0].BalanceMinor, req.Controls[0].AmountMinor = "124000", "124000"
+		res := run(t, req)
+		if original == refund.ReversesSourceID {
+			if res.Status != StatusReconciled || !contains(res.Buckets[0].PairedBillingIDs, bill.SourceID) {
+				t.Fatalf("matching original did not reconcile: %+v", res)
+			}
+			continue
+		}
+		expectBlocked(t, res, CodeConflictingLink)
+		if contains(res.Buckets[0].CountedTrustIDs, refund.SourceID) || contains(res.Buckets[0].PairedBillingIDs, bill.SourceID) {
+			t.Fatalf("unverified original %q counted: %+v", original, res.Buckets[0])
+		}
+	}
+}
+
 func TestConflictingSourceLink(t *testing.T) {
 	req := load(t, "match.json")
 	req.Links[0].Proof = ProofConflict
@@ -397,6 +439,7 @@ func TestBrokenPairDoesNotSpoilSiblingRefund(t *testing.T) {
 		SourceSystem: "synthetic-source", Dataset: "billing-fixture", SourceID: "bill-bad",
 		Kind: "refund", AmountMinor: "-60", Currency: "USD", AccountID: "acct-trust-1",
 		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06", Replay: true,
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-deposit-1",
 	}}
 	req.Links = []Link{{TrustSourceID: "tr-refund-bad", BillingSourceID: "bill-bad", Proof: ProofVerified}}
 	req.Statements[0].BalanceMinor = "40"
@@ -427,10 +470,12 @@ func TestPropagatedRefundReleasesItsBillingPair(t *testing.T) {
 		SourceSystem: "synthetic-source", Dataset: "billing-fixture", SourceID: "bill-refund",
 		Kind: "refund", AmountMinor: "-200", Currency: "USD", AccountID: "acct-trust-1",
 		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-deposit-1",
 	}, {
 		SourceSystem: "synthetic-source", Dataset: "billing-fixture", SourceID: "bill-reversal",
 		Kind: "reversal", AmountMinor: "200", Currency: "USD", AccountID: "acct-trust-1",
 		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-07",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "a-refund",
 	}}
 	req.Links = []Link{
 		{TrustSourceID: "a-refund", BillingSourceID: "bill-refund", Proof: ProofVerified},
@@ -466,6 +511,7 @@ func TestDepositReplayStagesRefundBillingPair(t *testing.T) {
 		SourceSystem: "synthetic-source", Dataset: "billing-fixture", SourceID: "bill-refund",
 		Kind: "refund", AmountMinor: "-40", Currency: "USD", AccountID: "acct-trust-1",
 		ClientID: "client-1", MatterID: "matter-1", EffectiveOn: "2026-01-06",
+		ReversesSourceSystem: "synthetic-source", ReversesDataset: "trust-fixture", ReversesSourceID: "tr-deposit-1",
 	}}
 	req.Links = []Link{
 		{TrustSourceID: "tr-deposit-1", BillingSourceID: "bill-deposit", Proof: ProofVerified},

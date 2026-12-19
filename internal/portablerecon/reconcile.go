@@ -197,7 +197,8 @@ func buildRows(req Request, rep *report) []*row {
 		item := &row{
 			system: e.SourceSystem, dataset: e.Dataset, sourceID: e.SourceID, kind: e.Kind,
 			currency: e.Currency, account: e.AccountID, client: e.ClientID, matter: e.MatterID,
-			effective: e.EffectiveOn, replay: e.Replay, trust: false,
+			effective: e.EffectiveOn, reversesSystem: e.ReversesSourceSystem, reversesDataset: e.ReversesDataset,
+			reverses: e.ReversesSourceID, replay: e.Replay, trust: false,
 		}
 		prepare(item, e.AmountMinor, false, rep)
 		rows = append(rows, item)
@@ -243,7 +244,7 @@ func prepare(item *row, raw string, trustRow bool, rep *report) {
 		item.amountOK = true
 	}
 	if !trustRow {
-		if blank(item.kind) {
+		if billingTrustKind(item.kind) == "" {
 			rep.stage(CodeUnknownKind, item)
 		}
 		return
@@ -606,6 +607,10 @@ func applyProof(trustItem, bill *row, proof string, rep *report) {
 
 func sameEconomics(trustItem, bill *row) bool {
 	return trustItem.amountOK && bill.amountOK &&
+		trustItem.kind == billingTrustKind(bill.kind) &&
+		trustItem.reversesSystem == bill.reversesSystem &&
+		trustItem.reversesDataset == bill.reversesDataset &&
+		trustItem.reverses == bill.reverses &&
 		trustItem.amount == bill.amount &&
 		trustItem.currency == bill.currency &&
 		trustItem.account == bill.account &&

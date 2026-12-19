@@ -65,7 +65,11 @@ ponytail: since 2026-12-18 OpenCode lanes run in the same lane job. A `go` lane 
 2. `internal/practice/service.go` — `New` without a key seals SSN and EIN with a process-local AES-256-GCM key. Ceiling: only tests and `NewWithSettings` use it; the core calls `NewWithKey` with the installer field key, so sealed values survive restarts there. Upgrade path: remove the keyless constructors. Trigger: a production caller other than the core constructs `practice.Service`.
 3. `internal/practice/contact_hub.go` `MatterChoices` — the contact page and the new contact form suggest at most `api.max_page_size` (200 by default) open matters the user can write, newest opened first, and only to a user who may write contacts. Ceiling: an older matter is not in the suggestions; `MatchMatter` still finds it on submit when its full number or name is typed. Upgrade path: a writable filter on `LookupMatters` (`GET /api/v1/matters/lookup`) and the shared `web/static/matter-pick.js` search behind this picker, as the other matter pickers have. Trigger: a firm reports a matter it cannot find in the picker, or the contact page's p95 passes 300 ms with the cap in place.
 
-Debt count: 73.
+## internal/practice/contacts_archive.go
+
+ponytail: Contacts ZIP downloads use a memory buffer with a per-download ceiling of 32 MiB. Upgrade path: retain the verified ZIP in core-managed encrypted scratch storage. Trigger: a supported contact export reaches the buffer limit.
+
+Debt count: 75.
 
 ## Integration ceilings
 

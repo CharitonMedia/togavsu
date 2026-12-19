@@ -1,15 +1,32 @@
 package practice
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strconv"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
 )
+
+// ponytail: keep up to 32 MiB of ZIP bytes in memory per download.
+// Upgrade to core-managed encrypted scratch storage.
+// Trigger: a supported export reaches the limit.
+const maxContactsZIPBytes = 32 << 20
+
+type contactsZIPBuffer struct {
+	data  bytes.Buffer
+	limit int
+}
+
+func (b *contactsZIPBuffer) Write(p []byte) (int, error) {
+	if len(p) > b.limit-b.data.Len() {
+		return 0, &domain.APIError{Code: "too_large", Message: "Contacts ZIP is too large. Narrow the contact filters and try again."}
+	}
+	return b.data.Write(p)
+}
 
 func canDownloadContactsArchive(p domain.Principal) bool {
 	return !p.UserID.IsZero() && p.ModuleID == "" && !p.MustChangePassword && p.HasRole(domain.RoleAdmin) &&
@@ -29,14 +46,6 @@ func (h *Handler) contactsArchive(w http.ResponseWriter, r *http.Request, p doma
 		writeErr(w, err)
 		return
 	}
-	file, err := os.CreateTemp("", "togavsu-contacts-*.zip")
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	defer os.Remove(file.Name())
-	defer file.Close()
-
 	records := make([]portabledata.ContactRecord, len(rows))
 	for i, row := range rows {
 		records[i] = portableContact(row)
@@ -45,17 +54,14 @@ func (h *Handler) contactsArchive(w http.ResponseWriter, r *http.Request, p doma
 	if version == "" {
 		version = "dev"
 	}
-	if err := portabledata.WriteContactsArchive(ctx, file, string(exportID), version, h.Svc.clock(), records); err != nil {
+	archive := contactsZIPBuffer{limit: maxContactsZIPBytes}
+	if err := portabledata.WriteContactsArchive(ctx, &archive, string(exportID), version, h.Svc.clock(), records); err != nil {
 		writeErr(w, err)
 		return
 	}
-	info, err := file.Stat()
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	size := info.Size()
-	if _, err := portabledata.VerifyCoreSchemas(ctx, file, size); err != nil {
+	reader := bytes.NewReader(archive.data.Bytes())
+	size := reader.Size()
+	if _, err := portabledata.VerifyCoreSchemas(ctx, reader, size); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -100,5 +106,5 @@ func (h *Handler) contactsArchive(w http.ResponseWriter, r *http.Request, p doma
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="contacts.zip"`)
 	w.Header().Set("Content-Length", fmt.Sprint(size))
-	_, _ = io.Copy(w, io.NewSectionReader(file, int64(0), size))
+	_, _ = io.Copy(w, reader)
 }

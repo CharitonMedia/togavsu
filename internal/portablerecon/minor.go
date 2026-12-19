@@ -110,6 +110,21 @@ func kindSignOK(kind string, amount domain.Cents) bool {
 	}
 }
 
+func billingTrustKind(kind string) string {
+	switch kind {
+	case "payment":
+		return trust.TypeDeposit
+	case "trust_application", "flat_fee_credit":
+		return trust.TypeTransfer
+	case "refund":
+		return trust.TypeRefund
+	case "reversal":
+		return trust.TypeReversal
+	default:
+		return ""
+	}
+}
+
 func knownTrustKind(kind string) bool {
 	switch kind {
 	case trust.TypeDeposit, trust.TypeWithdrawal, trust.TypeTransfer, trust.TypeRefund, trust.TypeAdjustment, trust.TypeReversal:
