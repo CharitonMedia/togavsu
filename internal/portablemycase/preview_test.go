@@ -35,6 +35,10 @@ func TestPreviewContactsExportStagesAcceptedRowsAndReplays(t *testing.T) {
 	assertAcceptedContact(t, archive, "contacts:MC-7301", "person", "Ida Kept", map[string]string{
 		"given_name": "Ida", "family_name": "Kept",
 	})
+	fields, ok := contactLine(t, archive, "contacts:MC-7301")["unresolved_source_fields"].([]any)
+	if !ok || len(fields) != 2 || fields[0] != "archived" || fields[1] != "phones" {
+		t.Fatalf("unresolved fields: %v", fields)
+	}
 	assertArchiveHides(t, archive, "555-0177", "Harbor Link", "togavsu")
 	assertManifestSource(t, archive, "mycase", "synthetic-mycase-preview-1")
 	if !hasGap(report, "phone_not_staged", "MC-7301") || !hasGap(report, "archived_not_staged", "MC-7301") {

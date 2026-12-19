@@ -731,6 +731,9 @@ func classifyProjection(raw []byte) (sensitive, unmapped bool, err error) {
 			return sensitive, true, nil
 		}
 	}
+	if _, ok := body["unresolved_source_fields"]; ok {
+		return sensitive, true, nil
+	}
 	if _, ok := body["history"]; ok {
 		// Withheld history means the channel lists are not the retained rows.
 		return sensitive, true, nil

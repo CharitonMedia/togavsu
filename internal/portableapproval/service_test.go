@@ -318,6 +318,21 @@ func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
 	}
 }
 
+func TestContactWithUnresolvedSourceFieldsCannotBeApproved(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1",
+		`{"id":"c-unresolved","kind":"person","full_name":"Synthetic Contact","unresolved_source_fields":["archived","phones"]}`,
+		contactLine("c-ready", secretName, ""),
+	))
+	offer, err := fx.approval.Offer(ctx, fx.admin, fx.selection())
+	if err != nil || len(offer.Eligible) != 1 || offer.Eligible[0] != "c-ready" {
+		t.Fatalf("offer %+v %v", offer, err)
+	}
+	if _, err := fx.approval.Revision(ctx, fx.admin, fx.selection("c-unresolved")); denial(t, err).Reason != ReasonUnmapped {
+		t.Fatalf("unresolved contact approval: %v", err)
+	}
+}
+
 func TestDenyHeldRejectedAndUnmapped(t *testing.T) {
 	ctx := context.Background()
 	raw := archive(t, "export-1",
