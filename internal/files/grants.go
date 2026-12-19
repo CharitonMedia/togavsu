@@ -612,3 +612,30 @@ func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation
 }
+
+var errContactHidden = errors.New("contact hidden by walls")
+
+// contactReadable reports errContactHidden when p can read none of the contact's
+// matters. A contact on no matter is readable by the firm.
+func (s *Service) contactReadable(ctx context.Context, p domain.Principal, contact domain.ID, walls map[domain.ID]domain.WallView) error {
+	matters, err := s.contactMatters(ctx, contact)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return errContactHidden
+		}
+		return err
+	}
+	if len(matters) == int(zero) {
+		return nil
+	}
+	for _, m := range matters {
+		d, err := s.decide(ctx, p, fileRow{File: domain.File{MatterID: m}}, domain.ActionRead, walls)
+		if err != nil {
+			return err
+		}
+		if d.Allow {
+			return nil
+		}
+	}
+	return errContactHidden
+}

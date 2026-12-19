@@ -209,3 +209,33 @@ func (e *env) server(who func(*http.Request) (domain.Principal, error)) *httptes
 	e.t.Cleanup(srv.Close)
 	return srv
 }
+
+// A file with only a contact follows that contact's access: when every matter the
+// contact is on sits behind a wall, someone outside the wall can't read the file,
+// firm-only or not, while the people on the wall still can.
+func TestPGContactOnlyFileFollowsTheContactsMatters(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	contact := id(t)
+	at := domain.UnixMicroUTC(e.clock.t)
+	if err := e.svc.st.exec(ctx, `INSERT INTO contacts (id, created_at, updated_at, created_by, kind, given_name, middle_name, family_name, prefix, suffix, full_name,
+preferred_name, also_known_as, date_of_birth, date_of_death, ssn_ein_ciphertext, entity_type, formation_state, formation_date, archived, source)
+VALUES (?,?,?,?,'person','Walled','','Party','','','Walled Party','','','','','','','','',0,'test')`, contact, at, at, string(domain.SystemUserID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.st.exec(ctx, `INSERT INTO matter_parties (id, created_at, updated_at, created_by, matter_id, contact_id, role, is_primary, role_attributes, service_address, notes)
+VALUES (?,?,?,?,?,?,'client',1,'{}','','')`, id(t), at, at, string(domain.SystemUserID), e.walled, contact); err != nil {
+		t.Fatal(err)
+	}
+	for _, firmOnly := range []bool{true, false} {
+		f := e.create(e.attorney, NewFile{Name: "contact-only.pdf", ContactID: contact, AttorneyOnly: firmOnly}, "contact bytes")
+		if _, err := e.svc.Get(ctx, e.outsider, f.ID); !isCode(err, domain.CodeNotFound) {
+			t.Fatalf("outsider read a contact-only file (firm only %v): %v", firmOnly, err)
+		}
+		for _, who := range []domain.Principal{e.attorney, e.staff, e.admin} {
+			if _, err := e.svc.Get(ctx, who, f.ID); err != nil {
+				t.Fatalf("inside the wall (firm only %v): %v", firmOnly, err)
+			}
+		}
+	}
+}

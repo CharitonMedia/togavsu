@@ -35,7 +35,9 @@ type JobTiming struct {
 func releaseText(row Proposal, restricted, hideTime bool, to audience) Proposal {
 	out := row
 	if hideTime {
-		out.Time, out.EndTime, out.TimeFrom = "", "", ""
+		// The attachment may also have lent the courtroom; a caller who can't read
+		// it gets neither its clock nor its place.
+		out.Time, out.EndTime, out.TimeFrom, out.Location = "", "", "", ""
 		out.Fingerprint = fingerprint(out)
 	}
 	switch to {

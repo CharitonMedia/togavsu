@@ -235,7 +235,23 @@ func (s *Service) fileEventAllows(ctx context.Context, p domain.Principal, row d
 	if row.RecordType == "file_upload" {
 		return row.UploadOwner(p)
 	}
-	if row.RecordType != "file" || domain.FirmPerson(p) {
+	if row.RecordType != "file" {
+		return true
+	}
+	// A file that moved behind a wall takes its earlier events with it: check
+	// where the file sits now as well as the matter the event was written on.
+	if placed, ok := s.db.(interface {
+		FileMatter(context.Context, domain.ID) (domain.ID, error)
+	}); ok {
+		now, err := placed.FileMatter(ctx, row.RecordID)
+		if err != nil {
+			return false
+		}
+		if !now.IsZero() && now != row.MatterID && !s.visibleMatter(ctx, p, now) {
+			return false
+		}
+	}
+	if domain.FirmPerson(p) {
 		return true
 	}
 	reader, ok := s.db.(interface {

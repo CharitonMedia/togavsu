@@ -218,13 +218,13 @@ func TestFirmOnlyAttachmentLendsItsTime(t *testing.T) {
 	if _, err := l.svc.Ingest(l.ctx, l.src(notice, "Status conference is set for March 3, 2026.")); err != nil {
 		t.Fatal(err)
 	}
-	secret := l.src(attach, "Status conference is set for March 3, 2026 at 9:00 AM to 10:30 AM.")
+	secret := l.src(attach, "Status conference is set for March 3, 2026 at 9:00 AM to 10:30 AM in Courtroom 2.")
 	secret.AttorneyOnly = true
 	if _, err := l.svc.Ingest(l.ctx, secret); err != nil {
 		t.Fatal(err)
 	}
 	rows := mustQueue(t, l)
-	if len(rows) != 1 || rows[0].Time != "9:00 AM" || rows[0].EndTime == "" {
+	if len(rows) != 1 || rows[0].Time != "9:00 AM" || rows[0].EndTime == "" || rows[0].Location == "" {
 		t.Fatalf("firm-only time or end time not used: %+v", rows)
 	}
 	shown, err := l.svc.Get(l.ctx, l.staff, rows[0].ID)

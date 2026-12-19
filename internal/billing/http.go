@@ -1325,7 +1325,19 @@ func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain
 func (h *Handler) reversePayment(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body reasonBody
 	h.write(w, r, p, &body, func() (int, any, error) {
-		row, err := h.Svc.ReversePayment(r.Context(), p, domain.ID(r.PathValue("payment_id")), body.Reason)
+		payID := domain.ID(r.PathValue("payment_id"))
+		pay, err := h.Svc.Payment(r.Context(), p, payID)
+		if err != nil {
+			return 0, nil, err
+		}
+		// Reversing a trust-linked payment takes money back out of trust, so a
+		// token needs trust:withdraw as well, before anything changes.
+		if !pay.TrustEntryID.IsZero() || pay.Destination == DestTrust {
+			if err := h.scopes(r, "trust:withdraw"); err != nil {
+				return 0, nil, err
+			}
+		}
+		row, err := h.Svc.ReversePayment(r.Context(), p, payID, body.Reason)
 		return http.StatusOK, paymentView(row), err
 	})
 }

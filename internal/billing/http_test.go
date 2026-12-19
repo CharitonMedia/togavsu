@@ -595,3 +595,35 @@ func TestPagesRenderAndPost(t *testing.T) {
 		t.Fatal("unknown report")
 	}
 }
+
+// Reversing a trust payment takes money out of trust, so a token without
+// trust:withdraw is refused before anything changes, staff key or not.
+func TestReverseTrustPaymentNeedsTrustWithdrawScope(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	m, client := f.matter("Reverse Scope Estate", billingHourly, 0, 0)
+	pay, err := f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{MatterID: m.ID, ContactID: client, Destination: DestTrust, TrustAccountID: f.account, Method: "check", AmountCents: 100_00, ReferenceNumber: "77"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.handler.Scopes = func(_ *http.Request, need ...string) error {
+		for _, s := range need {
+			if s == "trust:withdraw" {
+				return &domain.APIError{Code: "scope_denied", Message: "token lacks trust:withdraw"}
+			}
+		}
+		return nil
+	}
+	code, body, _ := a.do(f.staff, "POST", "/api/v1/payments/"+string(pay.ID)+"/reverse", map[string]any{"reason": "bounced"})
+	if code != http.StatusForbidden {
+		t.Fatalf("reverse without trust:withdraw %d %s", code, body)
+	}
+	row, err := f.svc.payment(f.ctx, pay.ID)
+	if err != nil || row.Status != PayCompleted || !row.ReversalEntry.IsZero() {
+		t.Fatalf("payment changed: %v %+v", err, row)
+	}
+	a.handler.Scopes = nil
+	if code, body, _ := a.do(f.staff, "POST", "/api/v1/payments/"+string(pay.ID)+"/reverse", map[string]any{"reason": "bounced"}); code != 200 {
+		t.Fatalf("staff reverse with the scope %d %s", code, body)
+	}
+}

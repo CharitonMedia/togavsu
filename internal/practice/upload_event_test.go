@@ -42,3 +42,38 @@ func TestUploadEventsShowOnlyToTheirOwner(t *testing.T) {
 		}
 	}
 }
+
+type movedFileStore struct {
+	Store
+	now domain.ID
+}
+
+func (m movedFileStore) FileMatter(context.Context, domain.ID) (domain.ID, error) { return m.now, nil }
+
+// A file that moves onto a walled matter takes its earlier events with it: staff
+// outside the wall stop seeing them on the matter where they were written.
+func TestFileEventsFollowTheFilesCurrentMatter(t *testing.T) {
+	svc, db := newSvc(t)
+	ctx := context.Background()
+	admin := person(tid(1), domain.RoleAdmin)
+	staff := person(tid(3), domain.RoleStaff)
+	putUser(t, db, admin, "Admin")
+	area := makeArea(t, svc, admin, "Probate")
+	open := makeMatter(t, svc, staff, area, "Open matter", "")
+	walled := makeMatter(t, svc, staff, area, "Walled matter", "")
+	if err := svc.SetWall(ctx, admin, walled.ID, []domain.ID{admin.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	ev := domain.Event{Action: "file.created", RecordType: "file", RecordID: tid(90), MatterID: open.ID}
+	svc.db = movedFileStore{Store: svc.db, now: open.ID}
+	if !svc.fileEventAllows(ctx, staff, ev) {
+		t.Fatal("staff lost an event for a file still on an open matter")
+	}
+	svc.db = movedFileStore{Store: svc.db.(movedFileStore).Store, now: walled.ID}
+	if svc.fileEventAllows(ctx, staff, ev) {
+		t.Fatal("staff outside the wall still see an event for a file that moved behind it")
+	}
+	if !svc.fileEventAllows(ctx, admin, ev) {
+		t.Fatal("an admin lost the event")
+	}
+}
