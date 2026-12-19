@@ -371,6 +371,19 @@ func (s *Service) buildContact(ctx context.Context, p domain.Principal, prev dom
 		return domain.Contact{}, domain.Invalid("name", "enter the person's name")
 	}
 	ssn := prev.SSNEINCiphertext
+	if masked := strings.TrimSpace(in.SSNEIN); masked != "" && isMaskedIdentifier(masked) {
+		// Lists and write responses send the number masked. A client that sends the
+		// same mask back keeps the stored number; any other mask is refused, so a
+		// mask never replaces a real number.
+		current := ""
+		if prev.SSNEINCiphertext != "" {
+			current, _ = openIdentifier(s.key, prev.SSNEINCiphertext)
+		}
+		if current == "" || MaskIdentifier(kind, current) != masked {
+			return domain.Contact{}, domain.Invalid("ssn_ein", "enter the full SSN or EIN; the masked number can't be saved")
+		}
+		in.SSNEIN = ""
+	}
 	if in.SSNEIN != "" {
 		if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResSensitiveContact, Action: domain.ActionWrite}); err != nil {
 			return domain.Contact{}, err

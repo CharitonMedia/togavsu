@@ -85471,35 +85471,13 @@
             ]
           },
           "identifier": {
-            "description": "SSN or EIN. For attorneys, staff and admins, getContact returns the full number and writes a view to the contact's history; lists and write responses show it masked to its last four digits. Redacted for clients, accountants and a module reading as itself.",
             "anyOf": [
               {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "redacted"
-                ]
+                "type": "string",
+                "description": "SSN or EIN. For attorneys, staff and admins, getContact returns the full number and writes a view to the contact's history; lists and write responses show it masked to its last four digits. Null when none is on file, and for clients, accountants and a module reading as itself."
               },
               {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": false
-                  },
-                  "value": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "redacted",
-                  "value"
-                ]
+                "type": "null"
               }
             ]
           },
@@ -103652,37 +103630,8 @@
             ]
           },
           "reason": {
-            "description": "Attorney-only reason. Shown to attorneys, staff and admins.",
-            "anyOf": [
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "redacted"
-                ]
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": false
-                  },
-                  "value": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "redacted",
-                  "value"
-                ]
-              }
-            ]
+            "type": "string",
+            "description": "Attorney-only reason. Shown to attorneys, staff and admins. Clients, accountants and a module reading as itself get the text [redacted]."
           },
           "matter_id": {
             "anyOf": [
@@ -103898,37 +103847,8 @@
             ]
           },
           "reason": {
-            "description": "Attorney-only decision reason. Shown to attorneys, staff and admins.",
-            "anyOf": [
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "redacted"
-                ]
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": false
-                  },
-                  "value": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "redacted",
-                  "value"
-                ]
-              }
-            ]
+            "type": "string",
+            "description": "Attorney-only decision reason. Shown to attorneys, staff and admins. Clients, accountants and a module reading as itself get the text [redacted]."
           },
           "included": {
             "$ref": "#/components/schemas/Included"

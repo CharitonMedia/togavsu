@@ -1480,6 +1480,29 @@ func TestWalledConflictHitIsHiddenOnRead(t *testing.T) {
 	if err != nil || hitMatches(staffRows, secretParty.ID) {
 		t.Fatal(err, staffRows)
 	}
+	// Staff can't decide the hidden hit either, even holding its id.
+	for _, run := range adminRows {
+		for _, hit := range run.Hits {
+			if hit.MatchedID != secretParty.ID {
+				continue
+			}
+			if _, err := svc.DecideConflict(ctx, staff, hit.ID, DecisionClear, "seen it"); err == nil {
+				t.Fatal("staff decided a hit behind a wall")
+			}
+			if _, err := svc.DecideConflict(ctx, admin, hit.ID, DecisionClear, "cleared"); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := svc.History(ctx, admin, "matter", open.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, h := range rows {
+				if h.Field == "conflict_reason" && h.Old != "" && h.Old != Redacted {
+					t.Fatalf("first decision kept the matched record's reason as its old value: %q", h.Old)
+				}
+			}
+		}
+	}
 	status, body := getAPI(t, svc, staff, "/api/v1/matters/"+string(open.ID)+"/conflict-checks")
 	if status != 200 || strings.Contains(body, string(secretParty.ID)) || strings.Contains(body, "MatterID") || !strings.Contains(body, `"matter_id"`) || !strings.Contains(body, `"hits"`) {
 		t.Fatalf("staff checks %d %s", status, body)

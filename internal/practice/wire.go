@@ -413,7 +413,12 @@ func (h *Handler) contactDocumentFull(ctx context.Context, p domain.Principal, r
 		return nil, err
 	}
 	if row.SSNEINCiphertext != "" {
-		if err := h.Svc.logIdentifierView(ctx, p, row); err != nil {
+		view := func(ctx context.Context) error { return h.Svc.logIdentifierView(ctx, p, row) }
+		if after := domain.AfterResponseFrom(ctx); after != nil {
+			// The include= reader may still refuse this read; log the view only
+			// once the number is sure to go out.
+			after.Add(view)
+		} else if err := view(ctx); err != nil {
 			return nil, err
 		}
 	}

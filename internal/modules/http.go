@@ -1304,6 +1304,14 @@ func (h *Handler) Include(next http.Handler) http.Handler {
 		for _, n := range names {
 			all = append(all, strings.Split(n, ",")...)
 		}
+		// The core handler may queue work (an SSN view to log) that should happen
+		// only if this wrapper sends its response; it runs just before writeJSON.
+		var after *domain.AfterResponse
+		if domain.AfterResponseFrom(r.Context()) == nil {
+			var ctx context.Context
+			ctx, after = domain.WithAfterResponse(r.Context())
+			r = r.WithContext(ctx)
+		}
 		inner := r.Clone(r.Context())
 		q := inner.URL.Query()
 		q.Del("include")
@@ -1352,6 +1360,12 @@ func (h *Handler) Include(next http.Handler) http.Handler {
 				inc = map[string][]Row{}
 			}
 			it["included"] = inc
+		}
+		if after != nil {
+			if err := after.Run(r.Context()); err != nil {
+				writeErr(w, err)
+				return
+			}
 		}
 		for k, v := range rec.Header() {
 			if k != "Content-Length" {

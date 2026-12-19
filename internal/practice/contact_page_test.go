@@ -1206,4 +1206,60 @@ func TestContactAPIMasksListsAndLogsFullReads(t *testing.T) {
 	if got := views(); got != 1 {
 		t.Fatalf("views after one read: %d", got)
 	}
+	h := testHandler(t, f.svc)
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, authReq(http.MethodGet, "/api/v1/contacts/"+string(c.ID), nil, f.staff))
+	if cc := res.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("full read Cache-Control %q", cc)
+	}
+	res = httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, authReq(http.MethodHead, "/api/v1/contacts/"+string(c.ID), nil, f.staff))
+	if got := views(); got != 2 {
+		t.Fatalf("HEAD logged a view: %d views", got)
+	}
+	// Sending the mask back keeps the number; another mask is refused.
+	if status, body := patchJSON(t, f.svc, f.staff, "/api/v1/contacts/"+string(c.ID), map[string]any{"identifier": "***-**-6789"}); status != 200 {
+		t.Fatalf("same mask %d %s", status, body)
+	}
+	if got, err := f.svc.RevealIdentifier(ctx, f.staff, c.ID); err != nil || got != "123-45-6789" {
+		t.Fatalf("after mask round trip: %q %v", got, err)
+	}
+	if status, body := patchJSON(t, f.svc, f.staff, "/api/v1/contacts/"+string(c.ID), map[string]any{"identifier": "***-**-1111"}); status != 422 && status != 400 {
+		t.Fatalf("other mask %d %s", status, body)
+	}
+	if got, _ := f.svc.RevealIdentifier(ctx, f.staff, c.ID); got != "123-45-6789" {
+		t.Fatalf("a mask replaced the number: %q", got)
+	}
+}
+
+func TestAfterResponseHoldsTheIdentifierView(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	c, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Ada", FamilyName: "Reed", SSNEIN: "123-45-6789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := testHandler(t, f.svc)
+	wctx, after := domain.WithAfterResponse(ctx)
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, authReq(http.MethodGet, "/api/v1/contacts/"+string(c.ID), nil, f.staff).WithContext(wctx))
+	count := func() int {
+		rows, err := f.svc.History(ctx, f.attorney, "contact", c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, h := range rows {
+			if h.Field == "ssn_ein_viewed" {
+				n++
+			}
+		}
+		return n
+	}
+	if res.Code != 200 || count() != 0 {
+		t.Fatalf("view logged before the wrapper answered: %d, %d", res.Code, count())
+	}
+	if err := after.Run(ctx); err != nil || count() != 1 {
+		t.Fatalf("queued view: %v, %d", err, count())
+	}
 }

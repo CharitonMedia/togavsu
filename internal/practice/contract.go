@@ -125,10 +125,19 @@ func (h *Handler) contactJSON(w http.ResponseWriter, r *http.Request, p domain.P
 		writeErr(w, err)
 		return
 	}
+	if r.Method == http.MethodHead {
+		// HEAD sends no body, so it shows no number and logs no view.
+		doc, err := h.contactDocument(r.Context(), p, row)
+		writeDoc(w, http.StatusOK, doc, err, func(d map[string]any) map[string]any { return d })
+		return
+	}
 	doc, err := h.contactDocumentFull(r.Context(), p, row)
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if row.SSNEINCiphertext != "" {
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	writeJSON(w, http.StatusOK, doc)
 }

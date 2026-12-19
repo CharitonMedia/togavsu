@@ -1219,7 +1219,7 @@ func (s *Service) refresh(ctx context.Context, old Proposal, src Source, incomin
 			return p, nil, nil
 		}
 		if safe.Time != "" && p.Time == "" {
-			p.Time = safe.Time
+			p.Time, p.EndTime = safe.Time, safe.EndTime
 			p.TimeFrom = src.FileID
 			p.Fingerprint = fingerprint(p)
 		}
@@ -1747,7 +1747,7 @@ func (s *Service) NoteLinked(ctx context.Context, a, b domain.ID) error {
 				winner, loser := keep[i], keep[j]
 				_, merged, err := s.d.Store.Combine(ctx, winner.ID, loser.ID, func(_ context.Context, p Proposal) (Proposal, error) {
 					if p.Time == "" && loser.Time != "" {
-						p.Time = loser.Time
+						p.Time, p.EndTime = loser.Time, loser.EndTime
 						p.TimeFrom = loser.FileID
 						p.Fingerprint = fingerprint(p)
 					}

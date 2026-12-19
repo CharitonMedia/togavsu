@@ -611,6 +611,15 @@ func (s *Service) IdentifierStatus(ctx context.Context, p domain.Principal, id d
 
 // MaskIdentifier shows an SSN or EIN with all but its last four digits hidden:
 // ***-**-6789 for a person, **-***6789 for an organization.
+// identifierOnFile stands in for a stored number too short to mask.
+const identifierOnFile = "On file"
+
+// isMaskedIdentifier reports whether v is a masked SSN or EIN as MaskIdentifier
+// writes it, not a number someone typed.
+func isMaskedIdentifier(v string) bool {
+	return strings.Contains(v, "*") || v == identifierOnFile
+}
+
 func MaskIdentifier(kind, plain string) string {
 	var digits []rune
 	for _, r := range plain {
@@ -619,7 +628,7 @@ func MaskIdentifier(kind, plain string) string {
 		}
 	}
 	if len(digits) < 4 {
-		return "On file"
+		return identifierOnFile
 	}
 	last := string(digits[len(digits)-4:])
 	if kind == KindOrganization {

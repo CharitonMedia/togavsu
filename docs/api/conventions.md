@@ -60,10 +60,10 @@ A bulk write checks every record it names first. One inaccessible matter fails t
 
 An attorney-only field (SSN, EIN, a contact identifier, a conflict reason) stays on the record, and the caller's access decides what it shows. Attorneys, staff and admins read it in the clear, signed in or through an agent or module acting for them. Clients, accountants and a module reading as itself get it redacted:
 
-| Caller | Field value |
-|---|---|
-| Can read the field | `{ "redacted": false, "value": "..." }` |
-| Can't | `{ "redacted": true }` |
+| Field | Can read it | Can't |
+|---|---|---|
+| Contact `identifier` (SSN or EIN) | the number as a string: full on `getContact`, masked to its last four digits in lists and write responses | `null` |
+| Conflict `reason` | the text | the string `[redacted]` |
 
 Search doesn't match a field the caller would see redacted. Attorney-only audit values and summaries are redacted the same way. History rows and file summaries show withheld text as `{ "redacted": true }`, the OpenAPI `RedactedText` object.
 

@@ -268,6 +268,11 @@ func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID 
 	}); err != nil {
 		return Hit{}, err
 	}
+	// A hit the caller can't see (its matched record sits behind a wall) can't be
+	// decided either, even with an id read before the wall went up.
+	if !s.visibleHit(ctx, p, hit) {
+		return Hit{}, domain.NotFound("conflict hit")
+	}
 	meta, err := s.meta(p)
 	if err != nil {
 		return Hit{}, err
@@ -282,7 +287,13 @@ func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID 
 	if err := s.db.InsertReview(ctx, review); err != nil {
 		return Hit{}, err
 	}
-	prevReason := hit.Reason
+	// The first decision's old value would be the matched record's reason, which
+	// belongs to another matter and may sit behind its wall; history keeps only
+	// reasons typed on this matter.
+	prevReason := ""
+	if !hit.ReviewID.IsZero() {
+		prevReason = hit.Reason
+	}
 	hit.Decision = decision
 	hit.Reason = review.Reason
 	hit.ReviewID = review.ID
