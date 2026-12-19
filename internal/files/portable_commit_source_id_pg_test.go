@@ -22,8 +22,9 @@ import (
 // the 255-byte bound, and ids that use every allowed character, are staged,
 // approved, committed with provenance stored byte for byte, and replayed. An
 // id one byte longer, an id the old approval bound of 1024 bytes allowed, or
-// an id with a character outside the rule is refused when the approval is
-// asked for, and no approval, file, or byte is published.
+// an id with a character outside the rule is refused before an approval is
+// published: an id outside the member path syntax at staging, a long one when
+// the approval is asked for. No approval, file, or byte is published.
 func TestCommitSourceIDDomainEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -91,7 +92,8 @@ func TestCommitSourceIDDomainEndToEnd(t *testing.T) {
 					}
 				}
 			}
-			if _, ok, err := w.repo.DocumentApproval(ctx, scope); err != nil || ok {
+			// A staging refusal leaves nothing published to hold an approval.
+			if _, ok, err := w.repo.DocumentApproval(ctx, scope); ok || (err != nil && !errors.Is(err, portableimport.ErrNotPublished)) {
 				t.Fatalf("an approval was published: ok=%v %v", ok, err)
 			}
 			if count(t, w.pool, `SELECT count(*) FROM files`) != before {
@@ -284,7 +286,7 @@ func TestCommitMediaTypeDomainEndToEnd(t *testing.T) {
 					}
 				}
 			}
-			if _, ok, err := w.repo.DocumentApproval(ctx, scope); err != nil || ok {
+			if _, ok, err := w.repo.DocumentApproval(ctx, scope); ok || (err != nil && !errors.Is(err, portableimport.ErrNotPublished)) {
 				t.Fatalf("an approval was published: ok=%v %v", ok, err)
 			}
 			assertNoFile(t, w)
