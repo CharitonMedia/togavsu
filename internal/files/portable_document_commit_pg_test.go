@@ -1196,9 +1196,9 @@ func (d pgDirectory) Get(ctx context.Context, id domain.ID) (domain.User, error)
 	var row domain.User
 	var got, createdBy string
 	var created, updated int64
-	var active int
-	err := audit.Conn(ctx, d.pool).QueryRowContext(ctx, `SELECT id, created_at, updated_at, created_by, name, email, roles, active, default_hourly_rate_cents FROM users WHERE id = $1`, string(id)).
-		Scan(&got, &created, &updated, &createdBy, &row.Name, &row.Email, &row.Roles, &active, &row.DefaultHourlyRateCents)
+	var active, mustChange int
+	err := audit.Conn(ctx, d.pool).QueryRowContext(ctx, `SELECT id, created_at, updated_at, created_by, name, email, roles, active, must_change_password, default_hourly_rate_cents FROM users WHERE id = $1`, string(id)).
+		Scan(&got, &created, &updated, &createdBy, &row.Name, &row.Email, &row.Roles, &active, &mustChange, &row.DefaultHourlyRateCents)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.User{}, repository.ErrNotFound
 	}
@@ -1208,6 +1208,7 @@ func (d pgDirectory) Get(ctx context.Context, id domain.ID) (domain.User, error)
 	row.ID = domain.ID(got)
 	row.CreatedBy = domain.ID(createdBy)
 	row.Active = active == 1
+	row.MustChangePassword = mustChange == 1
 	return row, nil
 }
 
