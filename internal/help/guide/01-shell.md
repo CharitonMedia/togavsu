@@ -30,25 +30,31 @@ The menu next to the box sets the scope: All, Matters, People, Invoices, or File
 
 Matters match by name, number, or case number. People match by name, email, or phone, and invoices by number. Use the arrow keys to move through the hits, Enter to open one, and Escape to close the list. You won't see a hit from a matter you're walled off from, in any scope.
 
+**Customize** above the search box moves or hides the Search and Results panels; see the [Matter screen](/help/topics/practice-matter) topic for setups.
+
 ## Notifications {#notifications}
 <!-- template: dashboard/notifications.html | path: /notifications | where: Header > Bell | keywords: unread, mark all read, trust flag -->
 The bell in the header shows how many notifications you haven't read. Click it to see the recent ones. Clicking a notification opens its item and marks it read. **Mark all read** clears the count.
 
 You see only your own notifications. They cover trust flags, deadline reminders, replenishment requests, and matter assignment. Admins also get update failures, module alerts, and blocked module connections. Pick which ones reach you, and how, on My settings.
 
+**Customize** moves or hides the Recent notifications and Mark as read panels on this page; see the [Matter screen](/help/topics/practice-matter) topic for setups.
+
 ## Timers {#timers}
 <!-- template: dashboard/timers.html | path: /timers | where: Header > Timers | keywords: start, pause, stop, running timer -->
 **Timers** in the header opens the Timers panel on the right side of the screen. The [Timers panel](/help/topics/billing-timers) topic covers it.
 
-This page lists your running and paused timers, each with its matter and minutes so far. Click **Pause** or **Resume** next to a timer. **Stop and save** pauses it and opens the save review. **Open timers** opens the Timers panel. A timer becomes a time entry only when you save it.
+This page lists your running and paused timers, each with its matter and minutes so far. Click **Pause** or **Resume** next to a timer. **Stop and save** pauses it and opens the save review. **Open timers** opens the Timers panel. A timer becomes a time entry only when you save it. **Customize** moves or hides the Shortcuts and Your timers panels; see the [Matter screen](/help/topics/practice-matter) topic for setups.
 
 ## My settings {#my-settings}
 <!-- template: dashboard/me_settings.html | path: /me/settings | where: Header > User chip > My settings | keywords: dark mode, text size, reminders, time zone, idle, notification preferences -->
 Click your user chip in the header, then **My settings**.
 
-Display sets light or dark mode, the text size, and the time zone Togavsu shows you; light or dark can also follow your device. The two Reminders boxes take whole days before an event and before a deadline. Put a comma between days to get more than one reminder, as in 5, 1. Until you set your own, each box shows the firm's days and follows the firm's setting, so a change there reaches you. Enter other days to set your own; enter the firm's days to follow it again. A blank box means no reminders. The idle sign-out box takes minutes, up to the firm's limit printed next to it. Click **Save settings**.
+Display sets light or dark mode, the text size, and the time zone Togavsu shows you; light or dark can also follow your device. The two Reminders boxes take whole days before an event and before a deadline. Put a comma between days to get more than one reminder, as in 5, 1. Until you set your own, each box shows the firm's days and follows the firm's setting, so a change there reaches you. Enter other days to set your own; enter the firm's days to follow it again. A blank box means no reminders. Click **Save display** or **Save reminders** under each. The idle sign-out box takes minutes, up to the firm's limit printed next to it; click **Save sign-out**. Each button saves only its panel.
 
 The Notifications grid sets which kinds reach you in the app and by email. Then click **Save notification preferences**. The email for a trust balance below zero is always on.
+
+**Customize** moves or hides the Display, Reminders, Connected calendar, Sign-out, and Notifications panels; see the [Matter screen](/help/topics/practice-matter) topic for setups.
 
 ## My profile {#profile}
 <!-- template: dashboard/profile.html | path: /me/profile | where: Header > User chip > My profile | keywords: name, initials, email, phone, picture, password, two-factor, recovery codes, api tokens -->
@@ -64,6 +70,8 @@ To replace your unused recovery codes, enter your password under New recovery co
 
 My API tokens lists the tokens you own. Click **Revoke** to stop one. Admins can issue a token for themselves here, and the page shows its secret only once. Everyone else gets tokens from an admin on Administrative > Agents and API.
 
+**Customize** moves or hides the profile panels. A new token, new recovery codes, or a two-factor setup always shows at the top of the page, since Togavsu shows each only once. See the [Matter screen](/help/topics/practice-matter) topic for setups.
+
 ## Quick create {#quick-create}
 <!-- template: dashboard/quick_create.html | path: /quick-create | where: Header > Quick create | keywords: new matter, new person, log time -->
-Click **New** in the header on any screen. It lists New matter, New person, and Log time, minus any your role can't open. New matter and New person open a blank form. Log time opens the Log time panel on the right side of the screen.
+Click **New** in the header on any screen. It lists New matter, New person, and Log time, minus any your role can't open. New matter and New person open a blank form. Log time opens the Log time panel on the right side of the screen. **Customize** moves or hides the panels on this page; see the [Matter screen](/help/topics/practice-matter) topic for setups.

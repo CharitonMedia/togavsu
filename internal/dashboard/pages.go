@@ -335,6 +335,13 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 			help.WriteErr(w, err)
 			return
 		}
+		// A screen the viewer arranges draws its panels as they keep them (screenlayouts.go).
+		if d, ok := screenDecls[name]; ok {
+			if page, err = h.arrangeScreen(r, p, c, d, page); err != nil {
+				help.WriteErr(w, err)
+				return
+			}
+		}
 		h.render(w, r, http.StatusOK, name, view{Chrome: c, Page: page})
 	}
 }
@@ -969,29 +976,45 @@ func dayList(s string) (*[]int, error) {
 }
 
 func (h *Handler) meSettingsPost(r *http.Request, p domain.Principal) (string, string, error) {
+	// My settings posts one panel's form at a time (Display, Reminders, Sign-out), so
+	// only the fields the form sent change; the rest stay as they are.
+	if err := r.ParseForm(); err != nil {
+		return "/me/settings", "", domain.Invalid("form", "Togavsu couldn't read that form. Reload the page and try again.")
+	}
+	sent := r.PostForm.Has
 	in := MeSettingsPatch{}
 	var err error
-	if in.EventReminderDays, err = dayList(r.FormValue("event_reminders")); err != nil {
-		return "/me/settings", "", err
+	if sent("event_reminders") {
+		if in.EventReminderDays, err = dayList(r.FormValue("event_reminders")); err != nil {
+			return "/me/settings", "", err
+		}
 	}
-	if in.DeadlineReminderDays, err = dayList(r.FormValue("deadline_reminders")); err != nil {
-		return "/me/settings", "", err
+	if sent("deadline_reminders") {
+		if in.DeadlineReminderDays, err = dayList(r.FormValue("deadline_reminders")); err != nil {
+			return "/me/settings", "", err
+		}
 	}
 	// The boxes start at the firm's days for someone who follows the firm. Days
 	// that match the firm's keep (or go back to) following it, so a later firm
 	// change still reaches this person.
-	rem, err := h.Svc.Reminders(r.Context(), p)
-	if err != nil {
-		return "/me/settings", "", err
+	if in.EventReminderDays != nil || in.DeadlineReminderDays != nil {
+		rem, err := h.Svc.Reminders(r.Context(), p)
+		if err != nil {
+			return "/me/settings", "", err
+		}
+		if in.EventReminderDays != nil && sameDays(*in.EventReminderDays, rem.FirmEventDays) {
+			in.EventReminderDays, in.EventFollowFirm = nil, true
+		}
+		if in.DeadlineReminderDays != nil && sameDays(*in.DeadlineReminderDays, rem.FirmDeadlineDays) {
+			in.DeadlineReminderDays, in.DeadlineFollowFirm = nil, true
+		}
 	}
-	if sameDays(*in.EventReminderDays, rem.FirmEventDays) {
-		in.EventReminderDays, in.EventFollowFirm = nil, true
+	for key, field := range map[string]**string{"time_zone": &in.TimeZone, "mode": &in.Mode, "text_size": &in.TextSize} {
+		if sent(key) {
+			v := r.FormValue(key)
+			*field = &v
+		}
 	}
-	if sameDays(*in.DeadlineReminderDays, rem.FirmDeadlineDays) {
-		in.DeadlineReminderDays, in.DeadlineFollowFirm = nil, true
-	}
-	tz, mode, size := r.FormValue("time_zone"), r.FormValue("mode"), r.FormValue("text_size")
-	in.TimeZone, in.Mode, in.TextSize = &tz, &mode, &size
 	if mins := r.FormValue("idle_minutes"); mins != "" {
 		n, err := strconv.Atoi(mins)
 		if err != nil {

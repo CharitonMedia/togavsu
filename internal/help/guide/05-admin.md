@@ -230,11 +230,11 @@ The audit log is here, with the active seat count. Problem reports users send wi
 
 ## Help & Training {#help-center}
 <!-- template: dashboard/help.html | path: /help | where: System > Help & Training, or Header > Help | keywords: guide, pdf, getting started, firm help -->
-Open the user guide as a web page in a new tab, or as a PDF. Each role has its own getting-started tutorial here, and you can search the guide. Your firm's own help sections and items show below the guides.
+Open the user guide as a web page in a new tab, or as a PDF. Each role has its own getting-started tutorial here, and you can search the guide. Your firm's own help sections and items show below the guides. **Customize** moves or hides the panels on this page; see the [Matter screen](/help/topics/practice-matter) topic for setups.
 
 ## Guide topic {#help-topic}
 <!-- template: dashboard/help_topic.html | path: /help/topics/{topic_id} | where: Any screen > ? icon | keywords: topic, help page -->
-One topic of this guide, opened from a screen's **?** icon. It explains the screen and where to find it, with links to **Open this screen** and to the same topic **In the full guide**.
+One topic of this guide, opened from a screen's **?** icon. It explains the screen and where to find it, with links to **Open this screen** and to the same topic **In the full guide**. **Customize** moves or hides the topic and its links.
 
 ## Administrative page {#admin}
 <!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default, panels, customize, page setups -->

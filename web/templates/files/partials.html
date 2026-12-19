@@ -31,5 +31,8 @@
   {{else if eq $id "backends"}}{{template "storage-backends" $d}}
   {{else if eq $id "moves"}}{{template "storage-moves" $d}}
   {{else if eq $id "alerts"}}{{template "storage-alerts" $d}}
+  {{else if eq $id "file-summary"}}{{template "file-panel-summary" $d}}
+  {{else if eq $id "file-details"}}{{template "file-panel-details" $d}}
+  {{else if eq $id "file-actions"}}{{template "file-panel-actions" $d}}
   {{end}}
 </section>{{end}}
