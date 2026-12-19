@@ -108,6 +108,9 @@ func (s *Service) RunReminders(ctx context.Context) (ReminderRun, error) {
 		return run, err
 	}
 	for _, e := range events {
+		if e.Superseded() {
+			continue
+		}
 		over := e.End()
 		if over.Before(e.Start()) {
 			over = e.Start()

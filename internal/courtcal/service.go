@@ -801,9 +801,6 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, id domain.ID, 
 				if err != nil {
 					return Proposal{}, nil, err
 				}
-				if err := s.supersedeOlder(ctx, p, next); err != nil {
-					return Proposal{}, nil, err
-				}
 			default:
 				return Proposal{}, nil, domain.Invalid("action", "action must be accept, decline, or defer")
 			}
@@ -1061,9 +1058,14 @@ func (s *Service) writeCalendar(ctx context.Context, p domain.Principal, row Pro
 			return Proposal{}, err
 		}
 		title, loc := safe.Title, safe.Location
+		// The new entry keeps the people who were on the old one.
+		who := append([]domain.ID(nil), ev.Attendees...)
+		if len(who) == 0 {
+			who = []domain.ID{s.attendee(ctx, p, row)}
+		}
 		created, err := s.d.Cal.CreateEvent(ctx, p, calendar.EventInput{
 			Title: title, Kind: calendar.KindCourtDate, StartsAt: start, EndsAt: end, AllDay: allDay,
-			MatterID: row.MatterID, Location: loc, Notes: s.notes(row), Attendees: []domain.ID{s.attendee(ctx, p, row)},
+			MatterID: row.MatterID, Location: loc, Notes: s.notes(row), Attendees: who,
 		})
 		if err != nil {
 			return Proposal{}, err
@@ -1503,46 +1505,6 @@ func (s *Service) acceptedSibling(ctx context.Context, row Proposal) (domain.ID,
 	return "", false
 }
 
-// supersededPrefix starts the line added to a court date's calendar entry when a
-// newer court date for the same hearing on the same matter replaces it.
-const supersededPrefix = "Superseded: "
-
-// supersedeOlder marks the calendar entries of earlier accepted court dates for the
-// same hearing on the same matter as superseded once row, a newer date for that
-// hearing, is on the calendar. A court date sits on its matter; it changes or it
-// doesn't. When it changes, the new entry goes on the calendar and the old entry stays,
-// with one line naming the new date and a link to the matter. A date that didn't
-// change never gets here: acceptedSibling folds it into the entry already there.
-func (s *Service) supersedeOlder(ctx context.Context, p domain.Principal, row Proposal) error {
-	if !isSetting(row.Kind) || row.ResultEventID.IsZero() || row.MatterID.IsZero() {
-		return nil
-	}
-	rows, err := s.d.Store.List(ctx, ListFilter{MatterID: row.MatterID})
-	if err != nil {
-		return err
-	}
-	for _, other := range rows {
-		if other.ID == row.ID || other.Status != StatusAccepted || other.ResultEventID.IsZero() || other.ResultEventID == row.ResultEventID || !isSetting(other.Kind) {
-			continue
-		}
-		if other.Date == row.Date && other.Time == row.Time && other.Location == row.Location {
-			continue
-		}
-		if !s.sharesFiling(ctx, row, other) && !titleAgrees(row.Title, other.Title) {
-			continue
-		}
-		ev, err := s.d.Cal.GetEvent(ctx, p, other.ResultEventID)
-		if err != nil {
-			// An entry someone deleted, or one this person can't open, gets no line.
-			continue
-		}
-		if err := s.markSuperseded(ctx, p, ev, row); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // markSuperseded adds one line to ev's notes naming row's date and linking to the
 // matter. The entry itself, its date, time and place, stays as it was.
 func (s *Service) markSuperseded(ctx context.Context, p domain.Principal, ev calendar.Event, row Proposal) error {
@@ -1550,7 +1512,7 @@ func (s *Service) markSuperseded(ctx context.Context, p domain.Principal, ev cal
 	if row.Time != "" {
 		when += " at " + row.Time
 	}
-	line := supersededPrefix + "this hearing is now set for " + when + ". See the matter: /practice/matters/" + string(row.MatterID)
+	line := calendar.SupersededPrefix + "this hearing is now set for " + when + ". See the matter: /practice/matters/" + string(row.MatterID)
 	if strings.Contains(ev.Notes, line) {
 		return nil
 	}

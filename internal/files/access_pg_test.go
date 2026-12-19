@@ -309,3 +309,51 @@ func TestPGFileHistoryHidesItsTimeBehindAWall(t *testing.T) {
 		t.Fatalf("inside the wall history %d rows vs outsider %d: %v", len(inside), len(rows), err)
 	}
 }
+
+// A file filed only under a contact whose matters are all walled keeps that stretch
+// out of the history people outside the wall read once it moves to an open contact.
+func TestPGContactOnlyFileHistoryHidesItsWalledContact(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	at := domain.UnixMicroUTC(e.clock.t)
+	addContact := func(name string, matter domain.ID) domain.ID {
+		c := id(t)
+		if err := e.svc.st.exec(ctx, `INSERT INTO contacts (id, created_at, updated_at, created_by, kind, given_name, middle_name, family_name, prefix, suffix, full_name,
+preferred_name, also_known_as, date_of_birth, date_of_death, ssn_ein_ciphertext, entity_type, formation_state, formation_date, archived, source)
+VALUES (?,?,?,?,'person',?,'','Party','','',?,'','','','','','','','',0,'test')`, c, at, at, string(domain.SystemUserID), name, name+" Party"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.svc.st.exec(ctx, `INSERT INTO matter_parties (id, created_at, updated_at, created_by, matter_id, contact_id, role, is_primary, role_attributes, service_address, notes)
+VALUES (?,?,?,?,?,?,'client',1,'{}','','')`, id(t), at, at, string(domain.SystemUserID), matter, c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	walledContact := addContact("Walled", e.walled)
+	openContact := addContact("Open", e.open)
+	f := e.create(e.attorney, NewFile{Name: "walled-draft.pdf", ContactID: walledContact, AttorneyOnly: true}, "bytes")
+	if _, err := e.svc.Rename(ctx, e.attorney, f.ID, "settlement-terms.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.UpdateMetadata(ctx, e.admin, f.ID, Metadata{ContactID: &openContact}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Rename(ctx, e.attorney, f.ID, "intake.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.svc.History(ctx, e.outsider, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range rows {
+		for _, v := range []string{h.OldValue, h.NewValue} {
+			if strings.Contains(v, "walled-draft") || v == "settlement-terms.pdf" || v == string(walledContact) {
+				t.Fatalf("outsider history shows the walled contact's stretch: %+v", h)
+			}
+		}
+	}
+	inside, err := e.svc.History(ctx, e.attorney, f.ID)
+	if err != nil || len(inside) <= len(rows) {
+		t.Fatalf("inside the wall history %d rows vs outsider %d: %v", len(inside), len(rows), err)
+	}
+}

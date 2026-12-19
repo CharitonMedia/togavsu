@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // postPage posts a form and returns the status, the redirect target and the body.
@@ -1293,6 +1294,51 @@ func TestShowWithAFailedPageLogsNoView(t *testing.T) {
 	for _, row := range rows {
 		if row.Field == "ssn_ein_viewed" {
 			t.Fatal("a page that never loaded logged a view")
+		}
+	}
+}
+
+// hideIdentity arranges every page as declared, with the contact identity panel hidden.
+type hideIdentity struct{}
+
+func (hideIdentity) Arrange(_ *http.Request, _ domain.Principal, pg pagelayout.Page, back string) (pagelayout.Arrangement, error) {
+	a := pagelayout.Default(pg, back)
+	for i := range a.Panels {
+		if a.Panels[i].ID == ContactPanelIdentity {
+			a.Panels[i].Hidden = true
+		}
+	}
+	return a, nil
+}
+
+// A Show sent from an older tab after the viewer hid the identity panel draws the
+// page without the number and logs no view.
+func TestShowWithTheIdentityPanelHiddenLogsNoView(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	c, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Ada", FamilyName: "Reed", SSNEIN: "123-45-6789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := csrf(t, f.svc, f.staff, "/practice/contacts")
+	form := url.Values{"csrf": {token}}
+	h := testHandler(t, f.svc)
+	h.Layouts = hideIdentity{}
+	req := authReq(http.MethodPost, "/practice/contacts/"+string(c.ID)+"/identifier/show", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || strings.Contains(res.Body.String(), "123-45-6789") {
+		t.Fatalf("hidden panel page %d showed the number", res.Code)
+	}
+	rows, err := f.svc.History(ctx, f.attorney, "contact", c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Field == "ssn_ein_viewed" {
+			t.Fatal("a page that drew no number logged a view")
 		}
 	}
 }

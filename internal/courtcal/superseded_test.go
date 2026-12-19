@@ -3,6 +3,8 @@ package courtcal
 import (
 	"strings"
 	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/calendar"
 )
 
 // A court date changes or it doesn't. When a newer version of the notice sets the same
@@ -55,8 +57,8 @@ func TestNewerDateSupersedesTheOldEntry(t *testing.T) {
 		if ev.StartsAt != old.StartsAt {
 			t.Fatal("the old entry moved")
 		}
-		line := supersededPrefix + "this hearing is now set for 2026-03-10 at 9:00 AM. See the matter: /practice/matters/" + string(next.MatterID)
-		if strings.Count(ev.Notes, line) != 1 {
+		line := calendar.SupersededPrefix + "this hearing is now set for 2026-03-10 at 9:00 AM. See the matter: /practice/matters/" + string(next.MatterID)
+		if strings.Count(ev.Notes, line) != 1 || !ev.Superseded() {
 			t.Fatalf("old entry notes %q", ev.Notes)
 		}
 	}
@@ -90,7 +92,36 @@ func TestSameDateAddsNothing(t *testing.T) {
 			}
 		}
 	}
-	if len(l.cal.events) != 1 || strings.Contains(l.cal.events[0].Notes, supersededPrefix) {
+	if len(l.cal.events) != 1 || strings.Contains(l.cal.events[0].Notes, calendar.SupersededPrefix) {
 		t.Fatalf("an unchanged date changed the calendar: %+v", l.cal.events)
+	}
+}
+
+// Two hearings set in one order are two court dates. Accepting the second leaves the
+// first live: only a reschedule marks an entry superseded.
+func TestTwoHearingsInOneOrderStayLive(t *testing.T) {
+	l := newLab(t)
+	file := tid(143)
+	l.permit(l.attorney, file)
+	rows, err := l.svc.Ingest(l.ctx, l.src(file, "The motion hearing is set for March 3, 2026 at 9:00 AM in Courtroom 2. The pretrial conference is set for March 10, 2026 at 9:00 AM in Courtroom 2."))
+	if err != nil || len(rows) != 2 {
+		t.Fatal(err, rows)
+	}
+	for _, row := range rows {
+		cur, err := l.svc.d.Store.Get(l.ctx, row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.svc.Accept(l.ctx, l.attorney, cur.ID, seen(cur, Edits{})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(l.cal.events) != 2 {
+		t.Fatalf("events %d", len(l.cal.events))
+	}
+	for _, ev := range l.cal.events {
+		if ev.Superseded() {
+			t.Fatalf("a hearing set in the same order was marked superseded: %q", ev.Notes)
+		}
 	}
 }

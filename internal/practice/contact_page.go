@@ -425,8 +425,10 @@ func (h *Handler) contactIdentifierShowPost(w http.ResponseWriter, r *http.Reque
 	// Draw the page first and log the view only once it is ready, so a page that
 	// fails to load records no view; a view that fails to log shows no number.
 	page := httptest.NewRecorder()
-	h.drawContact(page, r, p, value)
-	if page.Code == http.StatusOK {
+	shown := h.drawContact(page, r, p, value)
+	// A Show from an older tab, after the viewer hid the identity panel, draws the
+	// page without the number and logs no view.
+	if page.Code == http.StatusOK && shown {
 		if err := after.Run(ctx); err != nil {
 			h.contactBack(w, r, id, "identity", "", err)
 			return
@@ -440,13 +442,15 @@ func (h *Handler) contactIdentifierShowPost(w http.ResponseWriter, r *http.Reque
 	_, _ = w.Write(page.Body.Bytes())
 }
 
-func (h *Handler) drawContact(w http.ResponseWriter, r *http.Request, p domain.Principal, shownID string) {
+// drawContact draws the contact page. shownID, when set, is the full SSN or EIN a Show
+// press asked for; drawContact reports whether the page drew it.
+func (h *Handler) drawContact(w http.ResponseWriter, r *http.Request, p domain.Principal, shownID string) bool {
 	ctx := r.Context()
 	id := domain.ID(r.PathValue("contact_id"))
 	row, err := h.Svc.GetContact(ctx, p, id)
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	// The page draws the SSN or EIN masked to its last four digits. The full number
 	// shows only after a Show press, which logs the view.
@@ -454,7 +458,7 @@ func (h *Handler) drawContact(w http.ResponseWriter, r *http.Request, p domain.P
 	history, err := h.Svc.History(ctx, p, "contact", id)
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	loc := h.firmZone(ctx)
 	for i := range history {
@@ -463,7 +467,7 @@ func (h *Handler) drawContact(w http.ResponseWriter, r *http.Request, p domain.P
 	fields, err := h.Svc.CustomFields(ctx, p, RecordContact, id, domain.ID(""))
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	screen := ContactScreen{Kind: row.Kind, CanSetID: h.Svc.CanSetIdentifier(ctx, p)}
 	choices(&screen)
@@ -475,7 +479,7 @@ func (h *Handler) drawContact(w http.ResponseWriter, r *http.Request, p domain.P
 		phoneRows, err = h.PhoneItems(r, p, id)
 		if err != nil {
 			writeErr(w, err)
-			return
+			return false
 		}
 		for _, pr := range phoneRows {
 			items[pr.Phone.ID] = pr.Items
@@ -484,19 +488,19 @@ func (h *Handler) drawContact(w http.ResponseWriter, r *http.Request, p domain.P
 	phones, err := h.Svc.CurrentPhones(ctx, p, id)
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	for _, ph := range phones {
 		screen.Phones = append(screen.Phones, PhoneLine{ContactPhone: ph, Items: items[ph.ID]})
 	}
 	if screen.Emails, err = h.Svc.CurrentEmails(ctx, p, id); err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	addresses, err := h.Svc.CurrentAddresses(ctx, p, id)
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	for _, a := range addresses {
 		screen.Addresses = append(screen.Addresses, AddressLine{ContactAddress: a})
@@ -504,7 +508,7 @@ func (h *Handler) drawContact(w http.ResponseWriter, r *http.Request, p domain.P
 	matters, err := h.Svc.ContactMatters(ctx, p, id)
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	for _, m := range matters {
 		if m.Role == "client" {
@@ -526,12 +530,16 @@ func (h *Handler) drawContact(w http.ResponseWriter, r *http.Request, p domain.P
 	screen.Subline = contactSubline(row, city, h.Svc.clock())
 	if err := h.arrangeContact(r, p, &screen, ContactPageID, "/practice/contacts/"+string(id), nil); err != nil {
 		writeErr(w, err)
-		return
+		return false
+	}
+	if !screen.Layout.Visible(ContactPanelIdentity) {
+		screen.IdentifierValue = ""
 	}
 	h.render(w, r, "contact.html", page{
 		Title: row.FullName, CSRF: h.csrf(w, r), Contact: row, History: history, ContactFields: fields,
 		PhoneRows: phoneRows, ContactScreen: screen,
 	})
+	return screen.IdentifierValue != ""
 }
 
 func initials(c domain.Contact) string {

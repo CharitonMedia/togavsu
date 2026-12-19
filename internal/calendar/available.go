@@ -143,7 +143,8 @@ func (s *Service) AvailableDates(ctx context.Context, p domain.Principal, in Ava
 	for _, e := range events {
 		// CORE-45: an event imported from the user's outside calendar is busy time too.
 		mine := hasID(e.Attendees, in.UserID) || e.ExternalOwner == in.UserID
-		if mine && (e.Kind == KindCourtDate || e.Kind == KindBlock || e.AllDay || e.IsExternal()) {
+		// A superseded court date stays as the record but holds no time.
+		if mine && !e.Superseded() && (e.Kind == KindCourtDate || e.Kind == KindBlock || e.AllDay || e.IsExternal()) {
 			busy = append(busy, e)
 		}
 	}
