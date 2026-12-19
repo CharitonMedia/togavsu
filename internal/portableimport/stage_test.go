@@ -262,6 +262,33 @@ func TestStageFileFailures(t *testing.T) {
 	})
 }
 
+func TestStageCanonicalDocumentRecords(t *testing.T) {
+	const path = "documents/file-1/ver-1/original"
+	sum := sha256.Sum256([]byte(documentBody))
+	files := jsonl(`{"id":"file-1","name":"retainer.pdf","arrived_name":"scan.pdf","matter":{"entity":"matters","id":"matter-1"},"folder":{"withheld":"outside_scope"},"current_version":{"entity":"file_versions","id":"ver-1"}}`)
+	version := jsonl(fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"sha256":"%x","size_bytes":%d,"media_type":"application/pdf","number":1,"saved_at":"2026-01-01T00:00:00Z","quarantined":false,"member":%q}`, sum, len(documentBody), path))
+	streams := map[string]string{
+		"contacts":      jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":       jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"files":         files,
+		"file_versions": version,
+	}
+	store := NewStore()
+	preview := mustStage(t, store, buildArchive(t, archiveOptions{streams: streams, extra: map[string]string{path: documentBody}}))
+	if findRecord(t, preview, "files", "file-1").Disposition != "inserted" ||
+		findRecord(t, preview, "file_versions", "ver-1").Disposition != "inserted" {
+		t.Fatalf("canonical document records were held: %+v", preview.Findings)
+	}
+	if file := string(jobProjection(store, "files", "file-1")); !strings.Contains(file, `"outside_scope"`) || !strings.Contains(file, `"current_version"`) {
+		t.Fatalf("document references were lost: %s", file)
+	}
+	streams["files"] = strings.Replace(files, `"id":"ver-1"`, `"id":"ver-missing"`, 1)
+	preview = mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams, extra: map[string]string{path: documentBody}}))
+	if !hasFinding(preview, "missing_dependency", "files", "file-1") {
+		t.Fatalf("missing current version was not held: %+v", preview.Findings)
+	}
+}
+
 func TestStageModuleMembersAreExcluded(t *testing.T) {
 	store := NewStore()
 	preview := mustStage(t, store, buildArchive(t, archiveOptions{

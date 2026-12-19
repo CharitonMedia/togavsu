@@ -70,6 +70,8 @@ type decoded struct {
 	postingReason  string
 	reconciliation string
 	matterID       string
+	fileID         string
+	currentVersion string
 	paymentID      string
 	invoiceID      string
 	accountID      string
@@ -498,8 +500,12 @@ func holdSorted(ctx context.Context, open, held map[string]*decoded, allocs paym
 
 func dependencyReason(_ context.Context, row *decoded, open, _ map[string]*decoded, _ paymentAllocations) string {
 	for _, dep := range row.deps {
-		if _, ok := open[recordKey(dep.entity, dep.id)]; !ok {
+		target, ok := open[recordKey(dep.entity, dep.id)]
+		if !ok {
 			return "missing_dependency"
+		}
+		if dep.entity == "file_versions" && dep.id == row.currentVersion && target.fileID != row.sourceID {
+			return "malformed_record"
 		}
 	}
 	return ""
@@ -1017,23 +1023,26 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 
 func decodeFile(line []byte) (*decoded, error) {
 	var row struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		Matter  *ref   `json:"matter"`
-		Contact *ref   `json:"contact"`
+		ID          string          `json:"id"`
+		Name        string          `json:"name"`
+		ArrivedName string          `json:"arrived_name"`
+		Matter      json.RawMessage `json:"matter"`
+		Contact     json.RawMessage `json:"contact"`
+		Folder      json.RawMessage `json:"folder"`
+		Current     json.RawMessage `json:"current_version"`
 	}
 	if field, err := decodeStrict(line, &row); err != nil {
 		return heldDecode("files", line, field, err)
 	}
-	if !validID(row.ID) || !validFileName(row.Name) {
+	if !validID(row.ID) || !validFileName(row.Name) || (row.ArrivedName != "" && !validFileName(row.ArrivedName)) {
 		return heldRow("files", row.ID, "malformed_record", "file fields are invalid"), nil
 	}
-	proj := fileBody{ID: row.ID, Name: row.Name}
+	proj := fileBody{ID: row.ID, Name: row.Name, ArrivedName: row.ArrivedName}
 	var deps []depRef
 	var anchors int
 	holdCode, holdMessage := "", ""
-	if row.Matter != nil {
-		matter, matterDeps, code, message, ok := requiredRef(*row.Matter, "matters")
+	if presentDocumentRef(row.Matter) {
+		matter, matterDeps, code, message, ok := documentRef(row.Matter, "matters")
 		if !ok && code == "malformed_record" {
 			return heldRow("files", row.ID, code, message), nil
 		}
@@ -1045,8 +1054,8 @@ func decodeFile(line []byte) (*decoded, error) {
 			holdCode, holdMessage = code, message
 		}
 	}
-	if row.Contact != nil {
-		contact, contactDeps, code, message, ok := requiredRef(*row.Contact, "contacts")
+	if presentDocumentRef(row.Contact) {
+		contact, contactDeps, code, message, ok := documentRef(row.Contact, "contacts")
 		if !ok && code == "malformed_record" {
 			return heldRow("files", row.ID, code, message), nil
 		}
@@ -1061,9 +1070,27 @@ func decodeFile(line []byte) (*decoded, error) {
 	if anchors == int(0) && holdCode == "" {
 		return heldRow("files", row.ID, "malformed_record", "file needs a matter or a contact"), nil
 	}
+	if presentDocumentRef(row.Folder) {
+		folder, _, code, message, _ := documentRef(row.Folder, "folders")
+		if code == "malformed_record" {
+			return heldRow("files", row.ID, code, message), nil
+		}
+		proj.Folder = &folder
+	}
+	if presentDocumentRef(row.Current) {
+		current, currentDeps, code, message, ok := documentRef(row.Current, "file_versions")
+		if !ok {
+			return heldRow("files", row.ID, code, message), nil
+		}
+		proj.Current = &current
+		deps = append(deps, currentDeps...)
+	}
 	body, err := accepted("files", row.ID, proj, deps, false)
 	if err != nil || body == nil {
 		return body, err
+	}
+	if proj.Current != nil {
+		body.currentVersion = proj.Current.ID
 	}
 	if proj.Matter != nil && proj.Matter.ID != "" {
 		body.matterID = proj.Matter.ID
@@ -1076,28 +1103,48 @@ func decodeFile(line []byte) (*decoded, error) {
 
 func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[string]string) (*decoded, error) {
 	var row struct {
-		ID     string `json:"id"`
-		File   ref    `json:"file"`
-		SHA256 string `json:"sha256"`
-		Size   uint64 `json:"size"`
-		MIME   string `json:"mime"`
+		ID          string          `json:"id"`
+		File        json.RawMessage `json:"file"`
+		SHA256      string          `json:"sha256"`
+		Size        *uint64         `json:"size"`
+		MIME        string          `json:"mime"`
+		SizeBytes   *uint64         `json:"size_bytes"`
+		MediaType   string          `json:"media_type"`
+		Number      uint64          `json:"number"`
+		SavedAt     string          `json:"saved_at"`
+		Quarantined *bool           `json:"quarantined"`
+		Member      string          `json:"member"`
 	}
 	if field, err := decodeStrict(line, &row); err != nil {
 		return heldDecode("file_versions", line, field, err)
 	}
-	if !validID(row.ID) || !validSHA256(row.SHA256) || !validMIME(row.MIME) {
+	size, media := row.Size, row.MIME
+	if row.SizeBytes != nil || row.MediaType != "" || row.Number != 0 || row.SavedAt != "" || row.Quarantined != nil || row.Member != "" {
+		stamp, err := time.Parse(time.RFC3339Nano, row.SavedAt)
+		if row.Size != nil || row.MIME != "" || row.Number == 0 || err != nil || stamp.IsZero() ||
+			!strings.HasSuffix(row.SavedAt, "Z") || row.Quarantined == nil {
+			return heldRow("file_versions", row.ID, "malformed_record", "file version fields are invalid"), nil
+		}
+		size, media = row.SizeBytes, row.MediaType
+	}
+	if !validID(row.ID) || !validSHA256(row.SHA256) || !validMIME(media) || size == nil {
 		return heldRow("file_versions", row.ID, "malformed_record", "file version fields are invalid"), nil
 	}
-	file, deps, code, message, ok := requiredRef(row.File, "files")
+	file, deps, code, message, ok := documentRef(row.File, "files")
 	if !ok && code == "malformed_record" {
 		return heldRow("file_versions", row.ID, code, message), nil
 	}
 	memberPath, pathOK := documentPath(file.ID, row.ID)
-	proj := fileVersionBody{ID: row.ID, File: file, SHA256: row.SHA256, Size: row.Size, MIME: row.MIME, Member: memberPath}
+	if row.Member != "" && (!pathOK || row.Member != memberPath) {
+		return heldRow("file_versions", row.ID, "malformed_record", "file version path is invalid"), nil
+	}
+	proj := fileVersionBody{ID: row.ID, File: file, SHA256: row.SHA256, Size: *size, MIME: media, Member: memberPath,
+		Number: row.Number, SavedAt: row.SavedAt, Quarantined: row.Quarantined}
 	body, err := accepted("file_versions", row.ID, proj, deps, false)
 	if err != nil || body == nil {
 		return body, err
 	}
+	body.fileID = file.ID
 	if pathOK {
 		body.member = memberPath
 	}
@@ -1111,6 +1158,15 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		return body, nil
 	}
 	member := members[memberPath]
+	if row.Quarantined != nil && *row.Quarantined {
+		body.holdCode = "withheld_required_reference"
+		body.holdMessage = "the file version is quarantined"
+		if member != nil {
+			body.holdCode = "malformed_record"
+			body.holdMessage = "the archive contains bytes for a quarantined file version"
+		}
+		return body, nil
+	}
 	if member == nil {
 		body.holdCode = "missing_dependency"
 		body.holdMessage = "a required dependency is missing"
@@ -1121,11 +1177,29 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		body.holdMessage = "file version checksum does not match the archive member"
 		return body, nil
 	}
-	if member.UncompressedSize64 != row.Size {
+	if member.UncompressedSize64 != *size {
 		body.holdCode = "size_mismatch"
 		body.holdMessage = "file version size does not match the archive member"
 	}
 	return body, nil
+}
+
+func presentDocumentRef(raw json.RawMessage) bool {
+	return len(raw) != 0 && string(raw) != "null"
+}
+
+func documentRef(raw json.RawMessage, expected string) (refProjection, []depRef, string, string, bool) {
+	var withheld struct {
+		Reason string `json:"withheld"`
+	}
+	if _, err := decodeStrict(raw, &withheld); err == nil && withheld.Reason != "" {
+		return requiredRef(ref{Entity: expected, Withheld: true, Reason: withheld.Reason}, expected)
+	}
+	var value ref
+	if _, err := decodeStrict(raw, &value); err != nil {
+		return refProjection{}, nil, "malformed_record", "reference is invalid", false
+	}
+	return requiredRef(value, expected)
 }
 
 type matterBody struct {
@@ -1201,19 +1275,25 @@ type trustEntryBody struct {
 }
 
 type fileBody struct {
-	ID      string         `json:"id"`
-	Name    string         `json:"name"`
-	Matter  *refProjection `json:"matter,omitempty"`
-	Contact *refProjection `json:"contact,omitempty"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	ArrivedName string         `json:"arrived_name,omitempty"`
+	Matter      *refProjection `json:"matter,omitempty"`
+	Contact     *refProjection `json:"contact,omitempty"`
+	Folder      *refProjection `json:"folder,omitempty"`
+	Current     *refProjection `json:"current_version,omitempty"`
 }
 
 type fileVersionBody struct {
-	ID     string        `json:"id"`
-	File   refProjection `json:"file"`
-	SHA256 string        `json:"sha256"`
-	Size   uint64        `json:"size"`
-	MIME   string        `json:"mime"`
-	Member string        `json:"member,omitempty"`
+	ID          string        `json:"id"`
+	File        refProjection `json:"file"`
+	SHA256      string        `json:"sha256"`
+	Size        uint64        `json:"size"`
+	MIME        string        `json:"mime"`
+	Member      string        `json:"member,omitempty"`
+	Number      uint64        `json:"number,omitempty"`
+	SavedAt     string        `json:"saved_at,omitempty"`
+	Quarantined *bool         `json:"quarantined,omitempty"`
 }
 
 func accepted(entity, id string, body any, deps []depRef, partial bool) (*decoded, error) {
