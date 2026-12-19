@@ -17,11 +17,13 @@ jobs:
         env:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: test "$HEAD_REPO" = "$REPO" && test "$BASE_REF" = main
+        run: test "$HEAD_REPO" = "$REPO"
+      # The trusted workspace (review scripts, prompt, schema, tasks.json) always
+      # comes from main, whatever branch the PR targets. The PR's own base SHA is
+      # used only for the diff, from the candidate checkout's full history.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: main
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -50,12 +52,15 @@ jobs:
           if task_labels and task_id not in known:
               raise SystemExit("The togavsu-task label names no task in main's tasks.json: "+repr(task_id))
           pathlib.Path("review-context.json").write_text(json.dumps({
-            "base":os.environ["BASE_SHA"],"head":os.environ["HEAD_SHA"],
+            "base":os.environ["BASE_SHA"],"base_ref":event["pull_request"]["base"]["ref"],"head":os.environ["HEAD_SHA"],
             "pr":event["pull_request"]["number"],"task_id":task_id,
             "title":event["pull_request"].get("title",""),
             "body":event["pull_request"].get("body","")
           }))
           PY
+          # Owner decision (Dec 18): a PR into any branch is reviewed against its merge
+          # base, the same as a PR into main. It does not have to contain the target's
+          # latest commit, because several sessions build on one branch at once.
           git -C candidate diff "$BASE_SHA...$HEAD_SHA" > review.diff
           # The review gate, the controller and their workflows change only under the control task.
           # The protected list comes from main's controller, not the candidate.
@@ -229,7 +234,7 @@ jobs:
           pr=json.load(urllib.request.urlopen(req))
           if pr["head"]["sha"]!=os.environ["HEAD_SHA"]:
               raise SystemExit("The PR head moved after this review started")
-          if pr["base"]["sha"]!=os.environ["BASE_SHA"] or pr["base"]["ref"]!="main":
+          if pr["base"]["sha"]!=os.environ["BASE_SHA"] or pr["base"]["ref"]!=context["base_ref"]:
               raise SystemExit("The PR base moved after this review started")
           task_labels=[x["name"].split(":",1)[1] for x in pr.get("labels",[]) if x["name"].startswith("togavsu-task:")]
           live="unassigned" if not task_labels else task_labels[0] if len(task_labels)==1 and task_labels[0]!="unassigned" else None
