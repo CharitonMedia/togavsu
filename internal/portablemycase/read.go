@@ -130,6 +130,7 @@ type Company struct {
 	Row      int     `json:"row"`
 
 	archivedUnmapped bool
+	phonesUnmapped   bool
 }
 
 // Matter is a case row with a unique MyCase ID. No other case column is mapped.
@@ -231,9 +232,13 @@ var peopleFields = map[string]headerField{
 }
 
 var companyFields = map[string]headerField{
-	"MyCase ID": {field: fieldSourceID, mode: modeMap},
-	"Company":   {field: fieldName, mode: modeMap},
-	"Archived":  {field: fieldArchived, mode: modeMap},
+	"MyCase ID":    {field: fieldSourceID, mode: modeMap},
+	"Company":      {field: fieldName, mode: modeMap},
+	"Archived":     {field: fieldArchived, mode: modeMap},
+	"Phone":        {field: fieldWorkPhone, mode: modeUnresolved},
+	"Work Phone":   {field: fieldWorkPhone, mode: modeUnresolved},
+	"Home Phone":   {field: fieldHomePhone, mode: modeUnresolved},
+	"Mobile Phone": {field: fieldMobile, mode: modeUnresolved},
 }
 
 var caseFields = map[string]headerField{
@@ -741,6 +746,9 @@ func applyRow(ctx context.Context, result *Result, spec memberSpec, row int, col
 				company.archivedUnmapped = true
 			case fieldWorkPhone, fieldHomePhone, fieldMobile:
 				contact.phonesUnmapped = true
+				if strings.TrimSpace(value) != "" {
+					company.phonesUnmapped = true
+				}
 			}
 		}
 		if !validText {

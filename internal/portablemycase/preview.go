@@ -320,6 +320,10 @@ func draftCompany(row Company) previewDraft {
 		record.UnresolvedSourceFields = []string{"archived"}
 		draft.gaps = append(draft.gaps, Gap{Code: gapArchived, Area: areaCompanies, Row: row.Row, Field: fieldArchived, SourceID: row.SourceID})
 	}
+	if row.phonesUnmapped {
+		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "phones")
+		draft.gaps = append(draft.gaps, Gap{Code: gapPhone, Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
+	}
 	if !stageableSourceID(areaCompanies, row.SourceID) {
 		draft.gaps = append(draft.gaps, Gap{Code: identityCode(row.SourceID), Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
 		return draft
