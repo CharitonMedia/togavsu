@@ -198,6 +198,13 @@ func TestCommitUnauthorizedIsUniform(t *testing.T) {
 			t.Fatalf("unauthorized before approval: %v", err)
 		}
 	}
+	workflow := w.admin
+	workflow.PublicWorkflowID = "public-step"
+	for _, ask := range []portabledocumentcommit.Request{absent, stale} {
+		if _, err := w.commit.Commit(ctx, workflow, ask); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || errors.Is(err, portabledocumentapproval.ErrStale) {
+			t.Fatalf("public workflow before approval: %v", err)
+		}
+	}
 	req := w.approve(t)
 	if _, err := w.commit.Commit(ctx, staff, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || errors.Is(err, portabledocumentapproval.ErrStale) {
 		t.Fatalf("unauthorized with approval: %v", err)
@@ -206,6 +213,16 @@ func TestCommitUnauthorizedIsUniform(t *testing.T) {
 	wrong.Revision = commitSHA([]byte("other-revision"))
 	if _, err := w.commit.Commit(ctx, staff, wrong); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || errors.Is(err, portabledocumentapproval.ErrStale) {
 		t.Fatalf("unauthorized stale revision: %v", err)
+	}
+	workflow = w.admin
+	workflow.PublicWorkflowID = "public-step"
+	if _, err := w.commit.Commit(ctx, workflow, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || errors.Is(err, portabledocumentapproval.ErrStale) {
+		t.Fatalf("public workflow with approval: %v", err)
+	}
+	workflowStale := req
+	workflowStale.Revision = commitSHA([]byte("other-revision"))
+	if _, err := w.commit.Commit(ctx, workflow, workflowStale); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || errors.Is(err, portabledocumentapproval.ErrStale) {
+		t.Fatalf("public workflow stale revision: %v", err)
 	}
 	if _, err := w.pool.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID)); err != nil {
 		t.Fatal(err)
@@ -364,6 +381,105 @@ func TestCommitRevokedCallerReplayRefused(t *testing.T) {
 			t.Fatal("concurrent replay changed the original bytes")
 		}
 	})
+	t.Run("concurrent different provenance", func(t *testing.T) {
+		w := newWorld(t)
+		if req := w.approve(t); req.Revision == "" {
+			t.Fatal("approval missing")
+		}
+		other := insertAdmin(t, w.pool, w.admin.UserID)
+		release := make(chan struct{})
+		started := make(chan struct{})
+		var once sync.Once
+		files.SetPortableImportFault(func() error {
+			once.Do(func() { close(started) })
+			select {
+			case <-release:
+				return nil
+			case <-time.After(5 * time.Second):
+				return errors.New("the competing import did not reach the provenance lock")
+			}
+		})
+		t.Cleanup(func() { files.SetPortableImportFault(nil) })
+		type outcome struct {
+			imported files.PortableImported
+			err      error
+		}
+		adminDone := make(chan outcome, 1)
+		otherDone := make(chan outcome, 1)
+		go func() {
+			imported, err := w.env.Service().ImportPortableOriginal(context.Background(), w.admin, w.replayOriginal(w.admin), bytes.NewReader([]byte(originalBody)))
+			adminDone <- outcome{imported, err}
+		}()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the first import did not reach its inserted row")
+		}
+		otherBody := "different-synthetic-bytes-9f3c2a7b"
+		go func() {
+			imported, err := w.env.Service().ImportPortableOriginal(context.Background(), other, w.replayBody(other, otherBody), bytes.NewReader([]byte(otherBody)))
+			otherDone <- outcome{imported, err}
+		}()
+		waitForLock(t, w.pool, "%INSERT INTO portable_document_provenance%")
+		if _, err := w.pool.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(other.UserID)); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		admin := <-adminDone
+		if admin.err != nil || admin.imported.Repeated || admin.imported.File.ID == "" {
+			t.Fatalf("authorized import: %+v %v", admin.imported, admin.err)
+		}
+		loser := <-otherDone
+		if !errors.Is(loser.err, portabledocumentapproval.ErrUnavailable) || errors.Is(loser.err, files.ErrPortableConflict) || loser.imported.File.ID != "" {
+			t.Fatalf("revoked different provenance: %+v %v", loser.imported, loser.err)
+		}
+		if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+			t.Fatal("different provenance wrote a second file")
+		}
+		if committedVersion(t, w, w.admin, admin.imported.File.ID, *admin.imported.File.CurrentVersionID) != originalBody {
+			t.Fatal("different provenance changed the stored original")
+		}
+	})
+}
+
+func TestCommitReplayAlertWaitsForTheLock(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		hurt func(t *testing.T, root string, object domain.ID)
+	}{
+		{name: "missing", hurt: removeStoredObject},
+		{name: "corrupt", hurt: corruptStoredObject},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			req := w.approve(t)
+			first, err := w.commit.Commit(ctx, w.admin, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.hurt(t, w.env.Root(), first.VersionID)
+			w.pool.SetMaxOpenConns(1)
+			t.Cleanup(func() { w.pool.SetMaxOpenConns(0) })
+			limited, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			started := time.Now()
+			_, err = w.commit.Commit(limited, w.admin, req)
+			if time.Since(started) > 4*time.Second || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("replay stalled: %v after %s", err, time.Since(started))
+			}
+			if !errors.Is(err, portabledocumentcommit.ErrConflict) {
+				t.Fatalf("replay: %v", err)
+			}
+			alerts, alertErr := w.env.Service().Alerts(ctx, w.admin)
+			if alertErr != nil {
+				t.Fatal(alertErr)
+			}
+			if len(alerts) != 1 || alerts[0].FileID != first.FileID || alerts[0].ObjectID != first.VersionID {
+				t.Fatalf("alerts %+v", alerts)
+			}
+		})
+	}
 }
 
 func TestCommitHoldsExclusionThroughWrite(t *testing.T) {
@@ -883,6 +999,14 @@ func (w *world) approveJob(t *testing.T, job, reference, name string) portabledo
 	return portabledocumentcommit.Request{FirmID: w.install, JobID: job, Revision: revision}
 }
 
+func (w *world) replayBody(caller domain.Principal, body string) files.PortableOriginal {
+	in := w.replayOriginal(caller)
+	sum := sha256.Sum256([]byte(body))
+	in.Size = int64(len(body))
+	in.SHA256 = hex.EncodeToString(sum[:])
+	return in
+}
+
 func (w *world) replayOriginal(caller domain.Principal) files.PortableOriginal {
 	archive := sha256.Sum256(w.archive)
 	body := sha256.Sum256([]byte(originalBody))
@@ -930,7 +1054,7 @@ func (d pgDirectory) Get(ctx context.Context, id domain.ID) (domain.User, error)
 	var got, createdBy string
 	var created, updated int64
 	var active int
-	err := d.pool.QueryRowContext(ctx, `SELECT id, created_at, updated_at, created_by, name, email, roles, active, default_hourly_rate_cents FROM users WHERE id = $1`, string(id)).
+	err := audit.Conn(ctx, d.pool).QueryRowContext(ctx, `SELECT id, created_at, updated_at, created_by, name, email, roles, active, default_hourly_rate_cents FROM users WHERE id = $1`, string(id)).
 		Scan(&got, &created, &updated, &createdBy, &row.Name, &row.Email, &row.Roles, &active, &row.DefaultHourlyRateCents)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.User{}, repository.ErrNotFound
@@ -1074,6 +1198,47 @@ func mustCommitErr(t *testing.T, _ portabledocumentcommit.Result, err error) err
 		t.Fatal("expected an error")
 	}
 	return err
+}
+
+func storedObjectPath(t *testing.T, root string, object domain.ID) string {
+	t.Helper()
+	var path string
+	err := filepath.WalkDir(filepath.Join(root, "local"), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == string(object) {
+			path = p
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path == "" {
+		t.Fatalf("object %s is not stored", object)
+	}
+	return path
+}
+
+func removeStoredObject(t *testing.T, root string, object domain.ID) {
+	t.Helper()
+	if err := os.Remove(storedObjectPath(t, root, object)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func corruptStoredObject(t *testing.T, root string, object domain.ID) {
+	t.Helper()
+	path := storedObjectPath(t, root, object)
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) == 0 {
+		t.Fatal("stored object is empty")
+	}
+	body[0] ^= 0xff
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func storedObjects(t *testing.T, root string) int {

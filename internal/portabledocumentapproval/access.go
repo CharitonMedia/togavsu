@@ -21,7 +21,7 @@ type DestinationAuthorizer interface {
 }
 
 func administrator(principal domain.Principal) bool {
-	return !principal.UserID.IsZero() && principal.ModuleID == "" && !principal.MustChangePassword && principal.HasRole(domain.RoleAdmin) &&
+	return !principal.UserID.IsZero() && principal.ModuleID == "" && principal.PublicWorkflowID == "" && !principal.MustChangePassword && principal.HasRole(domain.RoleAdmin) &&
 		(principal.Source == domain.SourceUI || principal.Source == domain.SourceAPIToken)
 }
 

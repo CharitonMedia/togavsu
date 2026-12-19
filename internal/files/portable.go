@@ -304,25 +304,33 @@ func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal)
 // the unique-conflict fallback. With no callback, the stored file is returned
 // as before.
 func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in PortableOriginal, row storedOriginal) (PortableImported, error) {
-	if !samePortableOriginal(row, in) {
-		return PortableImported{}, ErrPortableConflict
-	}
 	if in.BeforeCommit == nil {
+		if !samePortableOriginal(row, in) {
+			return PortableImported{}, ErrPortableConflict
+		}
 		view, err := s.replayPortableOriginal(ctx, p, row)
 		if err != nil {
 			return PortableImported{}, err
 		}
 		return PortableImported{File: view, Repeated: true}, nil
 	}
+	// The authorization lock runs before either a conflict or a stored file is
+	// returned. A storage alert raised while that transaction holds the
+	// connection waits until the connection and the lock are released.
+	held, send := HoldAlerts(ctx)
 	var view FileView
-	err := s.tx(ctx, func(ctx context.Context) error {
+	err := s.tx(held, func(ctx context.Context) error {
 		if err := in.BeforeCommit(ctx); err != nil {
 			return err
+		}
+		if !samePortableOriginal(row, in) {
+			return ErrPortableConflict
 		}
 		var err error
 		view, err = s.replayPortableOriginal(ctx, p, row)
 		return err
 	})
+	send()
 	if err != nil {
 		return PortableImported{}, err
 	}
