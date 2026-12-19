@@ -762,7 +762,7 @@ func trustDrain(t *testing.T, w *world) *trust.Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := trust.New(trust.Deps{DB: w.db, Audit: au, Settings: reg, Practice: noPractice{}, Users: users{w.adminA, w.staffU, w.adminB}, Walls: noWalls{}})
+	s, err := trust.New(trust.Deps{DB: w.db, Audit: au, Settings: reg, Practice: noPractice{}, Users: users{w.adminA, w.staffU, w.adminB}, Matters: noMatters{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -780,10 +780,10 @@ func (noPractice) Contact(context.Context, domain.ID) (domain.Contact, error) {
 func (noPractice) Parties(domain.ID, domain.ID) []domain.MatterParty { return nil }
 func (noPractice) Emails(domain.ID) []domain.ContactEmail            { return nil }
 
-type noWalls struct{}
+type noMatters struct{}
 
-func (noWalls) View(context.Context, domain.Principal, domain.ID) (domain.WallView, error) {
-	return domain.WallView{}, nil
+func (noMatters) View(context.Context, domain.Principal, domain.ID) (domain.MatterView, error) {
+	return domain.MatterView{}, nil
 }
 
 // TestComposeMarketplaceHTTPTrust: plain http to togavsu-marketplace reaches the
