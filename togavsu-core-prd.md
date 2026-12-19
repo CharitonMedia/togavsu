@@ -46,15 +46,15 @@ A user holds one or more roles. Patrick, for example, is admin and attorney. Acc
 | Role | Can do |
 | --- | --- |
 | Admin | Everything, including firm settings, users, roles, matter walls, modules, updates, backups, API tokens, audit log |
-| Attorney | All practice work; approve and send invoices; trust withdrawals and transfers; conflict decisions; see attorney-only fields. No firm settings, users, roles or access changes |
-| Staff | Everything an attorney does: all practice work, billing, trust, conflict decisions, approvals, and attorney-only fields and files. No firm settings, users, roles or access changes (decision of Dec 18, 2026) |
+| Attorney | All practice work; approve and send invoices; trust withdrawals and transfers; conflict decisions; see attorney-only fields |
+| Staff | Contacts, matters, notes, files and the editor, calendar, deadlines, time, expenses, draft invoices, record payments and trust deposits; no trust withdrawals, no conflict decisions, no attorney-only fields |
 | Accountant | Read-only: invoices, payments, trust ledgers, reconciliations, billing reports, exports. No notes, no files beyond receipts and invoice PDFs, no conflict reasons, no sensitive contact fields |
 | Client | API access to their own matters' shared items only, plus the section 8.23 LawPay pay routes for their own matters; no other payment or trust writes. The client portal module supplies the client UI |
 
 Rules:
 
 - All staff, attorneys and admins see every matter unless a matter has a wall. An admin can wall a matter to named users; every other attorney, staff member, accountant and client loses it from lists, search, widgets and the API. No wall keeps an admin out: every admin keeps every walled matter, named on the wall or not, and any admin can change a wall (decision of Dec 11, 2026, docs/decisions/2026-12-11-admins-pass-walls.md).
-- Attorney-only fields (conflict reasons, encrypted identifiers such as SSN and EIN) and attorney-only files are shown to attorneys, staff and admins and kept from clients, accountants and a module reading as itself. The contact page shows an SSN or EIN masked to its last four digits; Show brings up the full number and writes a history row for each view.
+- Attorney-only fields (conflict reasons, encrypted identifiers such as SSN and EIN) return redacted for any role without access.
 - Permissions are checked in the service layer on every read and write, so the API, the UI, widgets and modules get identical answers.
 
 ## 5. Core records
