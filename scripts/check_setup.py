@@ -58,7 +58,7 @@ for t in module3:
     if t.get("module_prd"):
         # A module rebuilt under its own approved PRD (Discovery 2) names that file in the module repository
         # and that PRD's criteria instead of batch 3 sections.
-        assert t["module_prd"].startswith("docs/") and t["module_prd"].endswith(".md") and not t["batch3_sections"], t["id"]
+        assert re.fullmatch(r"docs/[A-Za-z0-9._/-]+\.md", t["module_prd"]) and ".." not in t["module_prd"] and not t["batch3_sections"], t["id"]
         assert t["acceptance_ids"] and all(re.fullmatch(r"MOD-[A-Z]+-\d\d", a) for a in t["acceptance_ids"]), t["id"]
         continue
     assert t["batch3_sections"] and set(t["batch3_sections"]) <= heads3, t["id"]
