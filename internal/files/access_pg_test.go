@@ -243,6 +243,11 @@ VALUES (?,?,?,?,?,?,'client',1,'{}','','')`, id(t), at, at, string(domain.System
 				t.Fatalf("inside the wall (firm only %v): %v", firmOnly, err)
 			}
 		}
+		// Doc Tender reads as the system, with no role and no place on the wall.
+		system := domain.Principal{Source: domain.SourceSystem, UserID: domain.SystemUserID}
+		if _, err := e.svc.Get(ctx, system, f.ID); err != nil {
+			t.Fatalf("the system lost a contact-only file (firm only %v): %v", firmOnly, err)
+		}
 	}
 }
 

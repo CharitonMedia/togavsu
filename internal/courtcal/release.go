@@ -31,17 +31,11 @@ type JobTiming struct {
 // releaseText is the only copy of source text onto a calendar record, a
 // notification, or an API response. restricted is the source's restriction read
 // now. A stored flag is not an input, and confirming the calendar text does not
-// lift it. hideTime drops a clock or a courtroom borrowed from a file the caller
-// cannot use. A time or courtroom the notice itself states stays.
+// lift it. hideTime drops a clock borrowed from a file the caller cannot use.
 func releaseText(row Proposal, restricted, hideTime bool, to audience) Proposal {
 	out := row
 	if hideTime {
-		if !out.TimeFrom.IsZero() {
-			out.Time, out.EndTime, out.TimeFrom = "", "", ""
-		}
-		if !out.LocationFrom.IsZero() {
-			out.Location, out.LocationFrom = "", ""
-		}
+		out.Time, out.EndTime, out.TimeFrom = "", "", ""
 		out.Fingerprint = fingerprint(out)
 	}
 	switch to {
@@ -92,20 +86,13 @@ func (s *Service) rowRestricted(ctx context.Context, row Proposal) bool {
 	return false
 }
 
-// hideBorrowedTime reports whether the caller is missing a file that lent this
-// row its clock or its courtroom.
 func (s *Service) hideBorrowedTime(ctx context.Context, caller domain.Principal, row Proposal) bool {
-	if s.d.CanRead == nil || caller.UserID.IsZero() {
+	if row.TimeFrom.IsZero() {
 		return false
 	}
-	// A firm-only attachment lends its clock and place to the firm; a caller who
-	// can't read the attachment doesn't get them.
-	for _, from := range []domain.ID{row.TimeFrom, row.LocationFrom} {
-		if !from.IsZero() && s.d.CanRead(ctx, caller, from) != nil {
-			return true
-		}
-	}
-	return false
+	// A firm-only attachment lends its clock to the firm; a caller who can't read
+	// the attachment doesn't get it.
+	return s.d.CanRead != nil && !caller.UserID.IsZero() && s.d.CanRead(ctx, caller, row.TimeFrom) != nil
 }
 
 // matchCalendarEvent is the only comparison of a proposal to an existing event.

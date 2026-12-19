@@ -371,7 +371,9 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, f fileRow, act
 		// A file with only a contact follows that contact's access: anyone at the
 		// firm (a person holding a client role too included) who can read none of
 		// the contact's matters can't read its files.
-		if !domain.ClientOnly(p) {
+		// The system (Doc Tender and other core jobs) keeps the access rule it always
+		// had, which domain.Decide applies below.
+		if !domain.ClientOnly(p) && p.Source != domain.SourceSystem {
 			if err := s.contactReadable(ctx, p, f.ContactID, walls); err != nil {
 				if errors.Is(err, errContactHidden) {
 					return domain.Decision{Allow: false, Reason: domain.ReasonMatterWall}, nil

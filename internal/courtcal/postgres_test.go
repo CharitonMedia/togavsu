@@ -112,7 +112,7 @@ func TestPostgresEnqueueConflictKeepsTheTransaction(t *testing.T) {
 	propID := domain.ID("prop-1")
 	if _, _, err := store.Insert(ctx, Proposal{
 		ID: propID, FileID: file, VersionID: version, Fingerprint: "fp-1", Kind: KindHearing, Title: "Hearing",
-		Status: StatusPending, Date: "2026-03-03", LocationFrom: domain.ID("file-loc"), Supersedes: domain.ID("prop-old"),
+		Status: StatusPending, Date: "2026-03-03",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -121,11 +121,9 @@ func TestPostgresEnqueueConflictKeepsTheTransaction(t *testing.T) {
 		p.RenditionID = domain.ID("rend-new")
 		p.Excerpt = "cited passage"
 		p.Page = "2"
-		p.LocationFrom = domain.ID("file-loc-2")
 		return p, []Decision{{ProposalID: propID, Action: "defer", Detail: "later"}}, nil
 	})
-	if err != nil || updated.VersionID != "ver-new" || updated.RenditionID != "rend-new" || updated.Excerpt != "cited passage" || updated.Page != "2" ||
-		updated.LocationFrom != "file-loc-2" || updated.Supersedes != "prop-old" {
+	if err != nil || updated.VersionID != "ver-new" || updated.RenditionID != "rend-new" || updated.Excerpt != "cited passage" || updated.Page != "2" {
 		t.Fatalf("stored version: %v %+v", err, updated)
 	}
 	err = audit.WithTx(ctx, pool, func(ctx context.Context) error {
@@ -177,11 +175,10 @@ func TestPostgresEnqueueConflictKeepsTheTransaction(t *testing.T) {
 	winner, merged, err := store.Combine(ctx, notice.ID, attachment.ID, func(_ context.Context, p Proposal) (Proposal, error) {
 		p.Time = attachment.Time
 		p.TimeFrom = attachment.FileID
-		p.LocationFrom = attachment.FileID
 		p.Fingerprint = attachment.Fingerprint
 		return p, nil
 	})
-	if err != nil || !merged || winner.Fingerprint != attachment.Fingerprint || winner.Time != "9:00 AM" || winner.LocationFrom != attachment.FileID {
+	if err != nil || !merged || winner.Fingerprint != attachment.Fingerprint || winner.Time != "9:00 AM" {
 		t.Fatalf("combine: merged=%v err=%v %+v", merged, err, winner)
 	}
 	loser, err := store.Get(ctx, attachment.ID)
