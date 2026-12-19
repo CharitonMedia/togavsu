@@ -3,7 +3,6 @@ package files_test
 import (
 	"context"
 	"errors"
-	"math"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -280,10 +279,11 @@ func TestCommitUnknownOutcomeRetainsBytes(t *testing.T) {
 	}
 }
 
-// A notice another delivery has claimed within its lease is left to it. A
-// claim that lapsed without being marked delivered (the process stopped) is
-// taken over by the next replay, which sends the notice once.
-func TestCommitArrivalClaimLapseIsRecovered(t *testing.T) {
+// A notice another delivery is sending (its row is locked) is left to it, and
+// the replay does not wait. When that delivery stops before marking it (its
+// process ended, so its transaction rolled back), the next replay sends the
+// notice once.
+func TestCommitArrivalInterruptedDeliveryIsRecovered(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
 	req := w.approve(t)
@@ -296,26 +296,36 @@ func TestCommitArrivalClaimLapseIsRecovered(t *testing.T) {
 	}
 	files.SetReconcileFault(nil)
 
-	// Another delivery holds the claim: a replay leaves it alone.
-	// The service clock is synthetic, so the held claim ends at the largest time.
-	if _, err := w.pool.ExecContext(ctx, `UPDATE portable_document_arrivals SET claimed_until = $1`, int64(math.MaxInt64)); err != nil {
+	// Another delivery holds the owed row.
+	other, err := w.pool.BeginTx(ctx, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := w.commit.Commit(ctx, w.admin, req)
-	if err != nil || !got.Repeated {
-		t.Fatalf("replay during a held claim %+v %v", got, err)
+	defer func() { _ = other.Rollback() }()
+	var held string
+	if err := other.QueryRowContext(ctx, `SELECT version_id FROM portable_document_arrivals WHERE delivered_at = 0 FOR UPDATE`).Scan(&held); err != nil {
+		t.Fatal(err)
+	}
+	limited, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	got, err := w.commit.Commit(limited, w.admin, req)
+	if err != nil || !got.Repeated || string(got.VersionID) != held {
+		t.Fatalf("replay during another delivery %+v %v", got, err)
 	}
 	if w.env.Notified() != before {
-		t.Fatal("a replay sent a notice another delivery had claimed")
+		t.Fatal("a replay sent a notice another delivery was sending")
 	}
 
-	// That delivery stopped before marking it: its claim lapses.
-	if _, err := w.pool.ExecContext(ctx, `UPDATE portable_document_arrivals SET claimed_until = 1`); err != nil {
+	// That delivery stops before marking it delivered.
+	if err := other.Rollback(); err != nil {
 		t.Fatal(err)
+	}
+	if owed, delivered := pendingArrivals(t, w); owed != 1 || delivered != 0 {
+		t.Fatalf("after the stopped delivery owed=%d delivered=%d", owed, delivered)
 	}
 	got, err = w.commit.Commit(ctx, w.admin, req)
 	if err != nil || !got.Repeated {
-		t.Fatalf("replay after a lapsed claim %+v %v", got, err)
+		t.Fatalf("replay after a stopped delivery %+v %v", got, err)
 	}
 	assertOneArrival(t, w, before, got)
 	if _, err := w.commit.Commit(ctx, w.admin, req); err != nil || w.env.Notified() != before+1 {

@@ -2,18 +2,11 @@ package files
 
 import (
 	"context"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
-
-// arrivalLease is how long one delivery holds a pending arrival notice. A
-// delivery that stops after its claim (the process ended, or the mark failed)
-// leaves the notice to the next replay once the lease has lapsed. The
-// subscriber is Doc Tender's enqueue, a single insert, so a live delivery
-// finishes well inside it.
-const arrivalLease = 5 * time.Minute
 
 // owePortableArrival records, inside the import transaction, that this new
 // original owes its arrival notice. The row commits or rolls back with the
@@ -25,30 +18,39 @@ func (s *store) owePortableArrival(ctx context.Context, f fileRow, v domain.File
 }
 
 // deliverPortableArrival sends the arrival notice an approved original still
-// owes, once its import has committed or a replay has confirmed it. The claim
-// is one conditional update, so of several concurrent callers one sends and
-// the rest find it claimed or delivered. A notice already delivered, claimed
-// within its lease, or never owed (a lower-level import) sends nothing.
+// owes, once its import has committed or a replay has confirmed it. A notice
+// already delivered, or never owed (a lower-level import), sends nothing.
+//
+// The delivery holds the owed row locked in its own transaction while the
+// subscriber runs, and marks it delivered in that transaction. A concurrent
+// delivery skips the locked row instead of waiting, so of several concurrent
+// replays one sends. A delivery that stops part way (the process ended, or
+// the mark failed) releases the lock with the row still owed, and the next
+// replay sends it. The subscriber and the file reads use other pool
+// connections while the lock's connection stays open.
 //
 // Delivery is at least once and not exactly once: the subscriber runs outside
-// any transaction, so a delivery that ends between running it and marking it
-// delivered is sent again by a replay after the lease. While the version's
-// Doc Tender job is still open, its one-open-job-per-version index absorbs
-// that repeat; once the job has published, the repeat queues an edit review.
+// that transaction, so a delivery that ends after running it and before its
+// mark commits is sent again by the next replay. While the version's Doc
+// Tender job is still open, its one-open-job-per-version index absorbs that
+// repeat; once the job has published, the repeat queues an edit review.
 //
 // It ignores the caller's cancellation and transaction, as the after-commit
 // subscriber does: the import or replay it follows has already ended.
 func (s *Service) deliverPortableArrival(ctx context.Context, fileID, versionID domain.ID) {
 	ctx = audit.Detach(context.WithoutCancel(ctx))
-	now := s.now()
-	claim := us(now.Add(arrivalLease))
-	var claimed string
-	err := s.st.row(ctx, `UPDATE portable_document_arrivals SET claimed_until = ?
-		WHERE version_id = ? AND file_id = ? AND delivered_at = 0 AND claimed_until < ?
-		RETURNING version_id`, claim, versionID, fileID, us(now)).Scan(&claimed)
+	tx, err := s.st.pool.BeginTx(ctx, nil)
 	if err != nil {
-		// No row: delivered, claimed by another delivery, or never owed. Any
-		// other error leaves the notice pending for the next replay.
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	var owed string
+	err = tx.QueryRowContext(ctx, db.Rebind(`SELECT version_id FROM portable_document_arrivals
+		WHERE version_id = ? AND file_id = ? AND delivered_at = 0
+		FOR UPDATE SKIP LOCKED`, s.st.dialect), string(versionID), string(fileID)).Scan(&owed)
+	if err != nil {
+		// No row: delivered, being delivered, or never owed. Any other error
+		// leaves the notice owed for the next replay.
 		return
 	}
 	f, err := s.loadFile(ctx, fileID)
@@ -60,6 +62,9 @@ func (s *Service) deliverPortableArrival(ctx context.Context, fileID, versionID 
 		return
 	}
 	s.versionCreated(ctx, f, v)
-	_ = s.st.exec(ctx, `UPDATE portable_document_arrivals SET delivered_at = ?
-		WHERE version_id = ? AND claimed_until = ? AND delivered_at = 0`, us(s.now()), versionID, claim)
+	if _, err := tx.ExecContext(ctx, db.Rebind(`UPDATE portable_document_arrivals SET delivered_at = ? WHERE version_id = ?`, s.st.dialect),
+		us(s.now()), string(versionID)); err != nil {
+		return
+	}
+	_ = tx.Commit()
 }
