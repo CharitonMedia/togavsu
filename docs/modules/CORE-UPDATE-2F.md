@@ -4,14 +4,13 @@ This update extends CORE-23, CORE-29, CORE-30, CORE-31 and CORE-36 without a
 release/version bump. `Accepts().core_items` already includes these five items;
 `runtime_criteria` now identifies the individual behaviors below. Existing module
 bearers need no signed-in user. All service calls retain approved scopes, live
-limits, matter walls and module/source audit attribution.
+limits and module/source audit attribution.
 
 | Gap | Core behavior | Regression evidence |
 | --- | --- | --- |
 | Permission reasons | API permissions include signed manifest reasons; Modules shows escaped reasons beside pending, approved and declined decisions, including candidate updates | `TestCoreUpdate2FPermissionReasons` |
 | Form proxy | CSRF parsing preserves exact urlencoded bytes and its existing size ceiling; cookie writes honor session CSRF failures | `TestCoreUpdate2FProxyRestoresFormAfterCSRF` |
 | Trashed files | `file.trashed` queues for subscribed modules with approved derived read scopes, through normal sender-bound core delivery | `TestCoreUpdate2FFileTrashDelivery` |
-| Busy across walls | `calendar-events?view=busy` returns occupancy only; ordinary reads still omit/refuse hidden events | `TestCoreUpdate2FBusyAcrossWalls` |
 | Additional named people | Conflict checks accept and retain `names`; service conflict records name the module as author/source service | `TestCoreUpdate2FNamedConflictService`, `TestCoreUpdate2FAdditionalConflictNames` |
 | Counties | `getCounty` accepts settings:read service principals | `TestCoreUpdate2FCountyService` |
 | Background files | Scoped services mark their own published files; publication accepts status and independently validated optional human authorship | `TestCoreUpdate2FPublicationAuthorAndStatus` |
@@ -28,7 +27,7 @@ books-reader `contact.updated` delivery keeps its books visibility rules
 a file requires approved `events:read`, a matching subscription, approved
 `files:read` and the module service principal's read access to the file's current
 placement at enqueue. This includes `file.updated`, `file.downloaded`,
-`file.trashed` and `file.purged`. Matter walls, attorney-only restrictions and
+`file.trashed` and `file.purged`. Attorney-only restrictions and
 contact-only/library placement checks apply. After purge the retained row is
 checked with only its purge marker ignored, so visible purge and older pending
 events can still deliver; ordinary purged-file reads remain `not_found`.
@@ -36,7 +35,7 @@ Targeted file authorization grants retain their existing policy.
 
 **Behavior change for existing subscribers:** a subscriber without approved
 `files:read` stops receiving `file.updated` and `file.downloaded`. A subscriber
-also stops receiving those events for walled, attorney-only or non-matter files
+also stops receiving those events for attorney-only or non-matter files
 that its service principal cannot read, even if a delegated viewer can read them.
 See the [batch 1 subscription inventory](MODULE-KIT.md#which-first-party-modules-subscribe-to-file-events)
 for the specified subscriptions and permissions; real-package compatibility

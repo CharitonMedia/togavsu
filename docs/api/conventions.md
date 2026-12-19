@@ -32,24 +32,21 @@ A `tools/call` resolves to its HTTP operation and runs that operation's authoriz
 
 Two-factor reset returns a single-use enrollment token. The old secret stays active until that token's code is confirmed.
 
-## Roles and matter walls
+## Roles and matter access
 
 Roles are admin, attorney, staff, accountant, and client. The service layer checks them on every call, HTTP and MCP alike.
 
-A matter wall hides the matter from anyone off the wall except an admin. No wall keeps an admin out, on the wall or not ([decision](../decisions/2026-12-11-admins-pass-walls.md)). A module's own token has no user and stays outside every wall. Walls are checked one matter at a time. For an off-wall caller who isn't an admin:
+Every signed-in admin, attorney, and staff user sees every matter. An accountant has read-only access to financial records. A client sees only what the client portal gives them: shared items on their own matters, within the client access window after a matter closes. A module's own token has no user and reaches what its approved scopes allow. Only admins change firm settings, users, roles, and access. For a caller whose role or client scope doesn't reach a record:
 
 - A direct read returns `not_found`, the same body as a missing row.
-- Lists, search, widgets, reports, notifications, and sidebar badge counts leave the matter out. Badge counts drop it before counting. Module event delivery is under [Events](#events).
-- The audit log, activity feed, AI call log, file history, and report exports leave out any row whose record is walled or outside the caller's read scope.
-- A write that names the matter returns `not_found` before anything happens. That includes an AI call (no provider call, no log row) and a matter-scoped storage move (no bytes copied).
-- A conflict record with no matter isn't walled and stays visible.
-
-Replacing a wall's membership is admin-only, and any admin may do it, on the wall or not. An open matter with no wall can get its first one.
+- Lists, search, widgets, reports, notifications, and sidebar badge counts leave the record out. Badge counts drop it before counting. Module event delivery is under [Events](#events).
+- The audit log, activity feed, AI call log, file history, and report exports leave out any row whose record is outside the caller's read scope.
+- A write that names the record returns `not_found` before anything happens. That includes an AI call (no provider call, no log row) and a matter-scoped storage move (no bytes copied).
 
 `x-togavsu-access.access_inherits` marks the operations that take their access from another record, and names it:
 
-- `matter` hides a record whose matter is walled.
-- `file` hides a record whose file sits on a walled matter, and also hides an attorney-only file from staff. Every file read and write uses `file`, including rename, move, status, trash, versions, locks, editor runs, and conversions.
+- `matter` hides a record whose matter the caller can't read.
+- `file` hides a record whose file sits on a matter the caller can't read, and also hides an attorney-only file from staff. Every file read and write uses `file`, including rename, move, status, trash, versions, locks, editor runs, and conversions.
 - `underlying_record` is on `getNavContext`: each sidebar badge counts only records the viewer can read.
 
 A bulk write checks every record it names first. One inaccessible matter fails the whole request with `not_found` before any row is written.
@@ -75,7 +72,7 @@ An accountant reads billing, trust, and reports, plus file records that are rece
 
 Clients reach shared items on their own matters and get `not_found` for the user guide.
 
-Reading an invoice as a client (`listInvoice`, `getInvoice`, `historyInvoice`, `getInvoicePdf`) needs the invoice's matter in the client's trusted matter list. An omitted, empty, foreign, or malformed list returns `not_found`, even when the matter has no wall or the request says the invoice is shared. Client invoices in JSON, CSV, and MCP carry only the `InvoiceClient` fields; dispute notes, adjustment reasons, write-offs, and internal notes are left out.
+Reading an invoice as a client (`listInvoice`, `getInvoice`, `historyInvoice`, `getInvoicePdf`) needs the invoice's matter in the client's trusted matter list. An omitted, empty, foreign, or malformed list returns `not_found`, even when the request says the invoice is shared. Client invoices in JSON, CSV, and MCP carry only the `InvoiceClient` fields; dispute notes, adjustment reasons, write-offs, and internal notes are left out.
 
 ### Trust flags
 
@@ -87,13 +84,13 @@ When a person sets a file's name, category, or matter, Doc Tender never changes 
 
 ## Module tokens and grants
 
-A module token calls a core operation only when the operation has `module_delegation` and the module's approved scopes cover it. On interactive calls the module sends `X-Togavsu-Context-Token` for the viewer. The module then gets the overlap of its approved scopes and the viewer's access: role, matter wall, ownership, sharing, attorney-only flag, and field limits. A scope can't open a walled matter or an attorney-only file the viewer can't see, or make the module an admin.
+A module token calls a core operation only when the operation has `module_delegation` and the module's approved scopes cover it. On interactive calls the module sends `X-Togavsu-Context-Token` for the viewer. The module then gets the overlap of its approved scopes and the viewer's access: role, client scope, ownership, sharing, attorney-only flag, and field limits. A scope can't open a matter or an attorney-only file the viewer can't see, or make the module an admin.
 
 A module token with no context token runs as the module's service principal. [The module API](modules.md#service-principals) lists what it can reach.
 
 `createModuleContextToken` creates a context token for a module. `matter_id` in the body is optional; when it's set, the caller must be able to see that matter.
 
-A client context token covers the client's own shared matter. It allows the upload sequence (including `getFileUpload` for that client's upload) and every published client read: shared files, their downloads, and the client's own invoices. Another client's records, an unshared file, a walled matter, or an attorney-only file return `not_found`. The module still needs the operation's scopes, and the token grants no firm role.
+A client context token covers the client's own shared matter. It allows the upload sequence (including `getFileUpload` for that client's upload) and every published client read: shared files, their downloads, and the client's own invoices. Another client's records, an unshared file, or an attorney-only file return `not_found`. The module still needs the operation's scopes, and the token grants no firm role.
 
 ### Task grants
 
@@ -109,7 +106,7 @@ The grant binds module, initialization, payment, matter, contact, invoice, amoun
 
 `createPayment` binds the reserved id once. A second create for the same initialization replays the first payment when the body matches and returns `conflict` when it doesn't, whatever the idempotency key.
 
-Those checks are the grant's own and always apply. The standing of a client who started the payment on the pay page is checked apart from them: still an active user, still linked to the bound contact, and the matter still shared with them as its client and inside any wall. When the client loses that standing after the payment started (their account is turned off, they are taken off the matter, or they are walled out), the grant records no new pending or failed payment (`forbidden`, nothing written), and a new pay page submission for them is refused. A completed payment, or a pending one the grant recorded earlier that the module now completes, is money already collected: the core records it once where the module sent it (a trust deposit in the payer's name, even if they are no longer the matter's client), applies it to no invoice or replenishment request, turns on no autopay, marks the initialization `set_aside_at`, and emails and notifies staff on the matter. A grant a staff member started still carries that staff member's current access, and is refused once they are turned off.
+Those checks are the grant's own and always apply. The standing of a client who started the payment on the pay page is checked apart from them: still an active user, still linked to the bound contact, and the matter still shared with them as its client. When the client loses that standing after the payment started (their account is turned off, or they are taken off the matter), the grant records no new pending or failed payment (`forbidden`, nothing written), and a new pay page submission for them is refused. A completed payment, or a pending one the grant recorded earlier that the module now completes, is money already collected: the core records it once where the module sent it (a trust deposit in the payer's name, even if they are no longer the matter's client), applies it to no invoice or replenishment request, turns on no autopay, marks the initialization `set_aside_at`, and emails and notifies staff on the matter. A grant a staff member started still carries that staff member's current access, and is refused once they are turned off.
 
 ### Background file publication
 
@@ -220,7 +217,7 @@ Storage keys never appear in the API. Every download checks the SHA-256; a misma
 
 Every core response that returns file bytes writes `file.downloaded` to the audit log and the case timeline. That covers version bytes, renditions (Markdown, PDF preview, grouped PDF), zip archives, and the invoice PDF, whatever the path. A client download is highlighted on the timeline. Backup archives and the user guide aren't matter-file downloads.
 
-A quarantined version needs confirmation: `confirm=true` on the query for a version download or rendition, or `confirm_quarantine` in an archive body. Without it the download returns 409, code `quarantine_confirmation_required`. The quarantine flag comes from the stored version row being served; a rendition uses its source version's row, and confirming doesn't open a wall, an unshared file, or an attorney-only file.
+A quarantined version needs confirmation: `confirm=true` on the query for a version download or rendition, or `confirm_quarantine` in an archive body. Without it the download returns 409, code `quarantine_confirmation_required`. The quarantine flag comes from the stored version row being served; a rendition uses its source version's row, and confirming doesn't open an unshared file or an attorney-only file.
 
 ### Backups
 
@@ -238,7 +235,7 @@ A 502 `restore_outcome_unknown` means the supervisor may already have started th
 
 ### Invoice drafts
 
-A draft takes exactly one selector: `matter_id`, `matter_ids`, or `from_date` with `to_date`. A date range covers only the matters the caller may bill; a walled matter is left out unless the caller is on its wall or is an admin. Naming a matter the caller can't see returns `not_found` and drafts nothing. No selector, two selectors, or a reversed range returns `validation`.
+A draft takes exactly one selector: `matter_id`, `matter_ids`, or `from_date` with `to_date`. A date range covers only the matters the caller may bill. Naming a matter the caller can't see returns `not_found` and drafts nothing. No selector, two selectors, or a reversed range returns `validation`.
 
 `updateInvoiceDraft` changes lines, fee-item selection, line descriptions, line amounts, and the adjustment. The invoice must be `draft`.
 
@@ -264,7 +261,7 @@ Correct a settled payment with `reversePayment`; setting status `failed` isn't a
 
 ### Below-zero flag
 
-A trust entry that leaves a matter, client, or account balance below zero still posts, and `trust.flag_raised` fires once the row commits. That covers a single post, each bulk item in order, a deposit reversal, a trust transfer, a flat-fee apply, and processor compensation. The flag is a warning. Every active admin and the matter's responsible attorney get an email and an in-app notice. Someone walled off from the matter gets no in-app notice, and their email doesn't say which matter or how much. Rollback, denial, and replay emit neither the post nor the flag. A module gets `trust.flag_raised` through [Events](#events) and needs `trust:read` for it. The body adds `client_id`, `trust_account_id`, `balance_cents`, `trust_entry_id`, and `balance_scope` (which balance went negative), read from the flag row when the webhook goes out. A client or account balance there counts only matters outside every wall at send time, so a matter walled after the event was queued drops out of the total. A flag a trust module raised has no core row and goes out without those fields.
+A trust entry that leaves a matter, client, or account balance below zero still posts, and `trust.flag_raised` fires once the row commits. That covers a single post, each bulk item in order, a deposit reversal, a trust transfer, a flat-fee apply, and processor compensation. The flag is a warning. Every active admin and the matter's responsible attorney get an email and an in-app notice. Rollback, denial, and replay emit neither the post nor the flag. A module gets `trust.flag_raised` through [Events](#events) and needs `trust:read` for it. The body adds `client_id`, `trust_account_id`, `balance_cents`, `trust_entry_id`, and `balance_scope` (which balance went negative), read from the flag row when the webhook goes out. A flag a trust module raised has no core row and goes out without those fields.
 
 ### Replaceable domains
 
@@ -289,7 +286,7 @@ Two-factor is off for every role by default. `security.totp_required.<role>` tur
 ## Search links
 
 - An invoice hit opens `/billing/invoices/{invoice_id}`, for billing readers such as accountants too.
-- The Files and All scopes search file names and saved Markdown through the files service, with its matter walls, attorney-only checks, and trash exclusion.
+- The Files and All scopes search file names and saved Markdown through the files service, with its role and scope checks, attorney-only checks, and trash exclusion.
 - A matter file hit opens `/practice/matters/{matter_id}/files?q=` plus the URL-escaped file name.
 - A file with no matter opens its current version at `/api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline`, the same read as the Files page's Open link. If that version is missing or quarantined, the hit is left out.
 
@@ -303,21 +300,19 @@ Modules subscribe in their manifest, by exact name or a `prefix.*` pattern, and 
 
 - An action whose entry lists no scope (`auth.*`, `mail.sent`) goes to no module. Neither does a core action with no entry, meaning an emitted core action or anything under `core.` or `calendar.`; no other action's or root's scope stands in for it.
 - A `custom_field.*` event takes the read scope of the record the value is on: `contacts:read`, `matters:read`, `time:read`, or `expenses:read`. A definition event, or a value on any other record type, goes to no module.
-- A module's service principal sits outside every matter wall, so an event about a walled matter goes to no module.
-- A contact event (the contact, its address, email, phone, or tag, or any `contact.*` action) goes only to a module whose own `getContact` or child read would return that record. A contact who's a party only to walled matters reaches no module.
+- A contact event (the contact, its address, email, phone, or tag, or any `contact.*` action) goes only to a module whose own `getContact` or child read would return that record.
 - A `file.*` event also needs approved `files:read` and the module's service read access to the file where it sits now.
-- A payment, refund, or processor-initialization event follows the payment's matter wall. A payment with no matter follows the walls on its contact's matters.
-- A `books:read` module doesn't get invoice, payment, expense, or trust events on a matter whose wall shuts it out, or `contact.updated` for a contact it can't read.
+- A `books:read` module doesn't get `contact.updated` for a contact it can't read.
 - A grant goes only to the module it names. `file.background_authorized` carries `background_file_authorization`; `payment.processor_authorized` and `payment.refund_authorized` carry `processor_authorization` and `refund_authorization`.
 - Module lifecycle events (record type `module`) go to no module.
 
-A timeline action someone appends is never a core action. Under a shared root, such as `payment.future_event` on a fee agreement, or under a module's own root, it needs `events:read` and the subscription, the same as reading it from `listEvents`, plus the wall and money-record checks above.
+A timeline action someone appends is never a core action. Under a shared root, such as `payment.future_event` on a fee agreement, or under a module's own root, it needs `events:read` and the subscription, the same as reading it from `listEvents`, plus the money-record checks above.
 
-The core checks scope and walls again when a queued event comes due. If the module can't read it anymore, say because a wall went up after it was queued, the core doesn't send it and marks the delivery `failed` with `last_error` `withheld: the module may no longer read this event`.
+The core checks scope again when a queued event comes due. If the module can't read it anymore, the core doesn't send it and marks the delivery `failed` with `last_error` `withheld: the module may no longer read this event`.
 
 The body carries `id`, `action`, `record_type`, `record_id`, `matter_id` when there is one, `occurred_at`, and `module`; read the record through the API, where access applies. `trust.flag_raised` adds the balance fields under [Below-zero flag](#below-zero-flag). The OpenAPI document also says an attorney-only conflict record holds a delivery back; the running core makes no such check.
 
-Delivery history, `GET /api/v1/webhook-deliveries`, is admin-only and pages newest first. It leaves out a delivery about a matter the admin can't read (a missing one; no wall keeps an admin out) and any core event the module couldn't read now.
+Delivery history, `GET /api/v1/webhook-deliveries`, is admin-only and pages newest first. It leaves out a delivery about a matter that is missing and any core event the module couldn't read now.
 
 Failed deliveries retry on `api.webhook_attempts` over `api.webhook_window_hours` (8 attempts over 24 hours by default).
 

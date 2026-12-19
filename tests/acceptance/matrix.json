@@ -276,7 +276,7 @@
   },
   {
     "id": "AC-003",
-    "requirement": "A staff user can't see a walled matter anywhere: list, search, widget, report or API.",
+    "requirement": "Every signed-in staff, attorney and admin user sees every matter on every surface: list, search, widget, report and API; a client user sees only their own matters' shared items.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -335,17 +335,18 @@
       "files",
       "modules"
     ],
-    "note": "A wall names the users who keep the matter. Everyone else loses it except an admin: no wall keeps an admin out, named or not (Patrick, Dec 11, 2026). List, search, widget, report, and API are the AC-003 surfaces. Module rows are the same rule.",
+    "note": "Every signed-in staff, attorney, and admin user sees every matter on every surface. Togavsu has no rule that hides a matter from firm users (Patrick's decision, Dec 19, 2026). List, search, widget, report, and API are the AC-003 surfaces. Module include rows follow the same rule. A client user sees only the shared items on their own matters.",
     "legacy_failures": [],
     "positive": [
       {
         "phase": 1,
         "kind": "security",
-        "title": "Walled matter absent from the API",
-        "arrange": "Synthetic matter walled to one attorney. Staff user is not named.",
+        "title": "Every matter appears in the staff API",
+        "arrange": "Synthetic firm with several matters, each with a different responsible attorney. Staff user assigned to none of them.",
         "action": "Staff calls the matter list and the matter read on /api/v1.",
         "expect": [
-          "The matter id is absent from both responses."
+          "Every matter id is in the list.",
+          "Each matter read returns its matter."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -360,11 +361,11 @@
       {
         "phase": 2,
         "kind": "security",
-        "title": "Walled matter absent from the matter list",
-        "arrange": "Same wall and staff user.",
+        "title": "Every matter appears in the matter list",
+        "arrange": "Same matters and staff user.",
         "action": "Open the matter list in the UI and through the practice service.",
         "expect": [
-          "The matter id is absent."
+          "Every matter id is present."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -379,11 +380,11 @@
       {
         "phase": 3,
         "kind": "security",
-        "title": "Walled matter absent from billing and trust reports",
-        "arrange": "Walled matter with a synthetic invoice and trust balance.",
+        "title": "Every matter appears in billing and trust reports",
+        "arrange": "Each matter has a synthetic invoice and trust balance. Same staff user.",
         "action": "Staff opens billing and trust reports.",
         "expect": [
-          "The matter id is absent from both reports."
+          "Every matter id is in both reports."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -398,11 +399,12 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Walled matter absent from search and widgets",
-        "arrange": "Same wall. Staff user.",
-        "action": "Search the matter number and load home-screen widgets.",
+        "title": "Every matter appears in search and widgets",
+        "arrange": "Same matters. Staff user and attorney user, neither assigned to them.",
+        "action": "Search each matter number and load home-screen widgets as each user.",
         "expect": [
-          "Search and widgets omit the matter."
+          "Search returns each matter.",
+          "Firm-wide widgets include every matter."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -417,11 +419,11 @@
       {
         "phase": 6,
         "kind": "security",
-        "title": "Walled matter absent from module include rows",
-        "arrange": "Sample module row pointing at the walled matter. Staff user outside the wall.",
-        "action": "GET the matter with include= for the module.",
+        "title": "Every matter keeps its module include rows",
+        "arrange": "Sample module rows pointing at each matter. Staff user assigned to none of them.",
+        "action": "GET each matter with include= for the module.",
         "expect": [
-          "The response has no module row for that matter."
+          "Each response has the module row for its matter."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -438,11 +440,11 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Any of the five surfaces leaks the matter",
-        "arrange": "Staff user outside the wall.",
-        "action": "Check list, search, widget, report, and API.",
+        "title": "Any of the five surfaces hides a matter from a firm user",
+        "arrange": "Staff, attorney, and admin users, none assigned to the matters.",
+        "action": "Check list, search, widget, report, and API as each user.",
         "expect": [
-          "The matter id on any one of those five surfaces fails the criterion."
+          "A matter id missing from any one of those five surfaces fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -457,11 +459,12 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Unnamed admin retains access",
-        "arrange": "Wall names one attorney. Admin user is not on it.",
-        "action": "Admin checks list, search, widget, report, and API.",
+        "title": "A client user sees a matter that is not theirs",
+        "arrange": "Client user who is the client party on one matter. A second matter has another client.",
+        "action": "As that client user, call GET /api/v1/matters and GET /api/v1/matters/{id} for the second matter.",
         "expect": [
-          "The matter id missing from any one of the five fails the criterion."
+          "The list includes the client's own matter and excludes the second matter.",
+          "A read of the second matter that answers anything but not found fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -476,9 +479,9 @@
       {
         "phase": 6,
         "kind": "security",
-        "title": "Module row leaks a walled matter",
-        "arrange": "Staff user outside the wall.",
-        "action": "Read the module extension through include= and through the module token.",
+        "title": "Module row reaches a client user on another matter",
+        "arrange": "Sample module row on a matter where the client user is not the client party.",
+        "action": "Read the module extension through include= as that client user.",
         "expect": [
           "Any returned row for that matter fails the criterion."
         ],
@@ -1688,7 +1691,7 @@
   },
   {
     "id": "AC-011",
-    "requirement": "Clicking the upcoming deadlines widget opens the deadlines page with the same date range, and clicking one deadline opens it; a staff user's click never reaches a walled matter; the sample module's widget opens the tab its manifest names; a manifest with a widget that has no click-through target is refused at install.",
+    "requirement": "Clicking the upcoming deadlines widget opens the deadlines page with the same date range, and clicking one deadline opens it; the sample module's widget opens the tab its manifest names; a manifest with a widget that has no click-through target is refused at install.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -1729,7 +1732,7 @@
       "integrate-extensions",
       "modules"
     ],
-    "note": "The deadlines widget keeps its date range. A walled matter is not reachable from the click. A module widget needs a click-through target or install refuses it.",
+    "note": "The deadlines widget keeps its date range. A click never shows more than its viewer can read, and staff can read every matter. A module widget needs a click-through target or install refuses it.",
     "legacy_failures": [],
     "positive": [
       {
@@ -1795,12 +1798,12 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Staff click on a walled deadline",
-        "arrange": "Deadline on a matter the staff user cannot see.",
+        "title": "Staff click on another attorney's deadline is refused",
+        "arrange": "Deadline on a matter where the staff user is not assigned.",
         "action": "Click it from the widget.",
         "expect": [
-          "The deadline page does not open.",
-          "The matter id is not shown."
+          "A deadline page that does not open fails the criterion.",
+          "A missing matter id fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -2867,11 +2870,11 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Count includes a walled matter",
-        "arrange": "Staff user outside a wall. One active matter behind the wall.",
+        "title": "Count leaves out a matter",
+        "arrange": "Staff user assigned to no matter. Every active matter belongs to another attorney.",
         "action": "Read the Matters count.",
         "expect": [
-          "A count that includes that matter fails the criterion."
+          "A count below the number of active matters fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -2906,7 +2909,7 @@
   },
   {
     "id": "AC-020",
-    "requirement": "Search finds a matter by number, a person by phone and an invoice by number in each scope and in All, and returns nothing from a walled matter to a user outside the wall.",
+    "requirement": "Search finds a matter by number, a person by phone and an invoice by number in each scope and in All. The core search API refuses client users.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -2947,7 +2950,7 @@
       "integrate-extensions",
       "billing"
     ],
-    "note": "Matter number, E.164 phone, and invoice number hit their own scope and All. A walled matter and its invoice stay out. Attorney-only values are not searched for staff.",
+    "note": "Matter number, E.164 phone, and invoice number hit their own scope and All. Staff find every matter. The core search API refuses client users. Attorney-only values are not searched for users without access.",
     "legacy_failures": [],
     "positive": [
       {
@@ -3031,11 +3034,11 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Walled matter, person, and invoice",
-        "arrange": "Staff user outside the wall. The matter, a party phone, and an invoice sit on that matter.",
-        "action": "Search each value in its scope and in All.",
+        "title": "Core search accepts a client user",
+        "arrange": "Signed-in client user, their own matter with a shared item, and another client's matter.",
+        "action": "As that client user, call GET /api/v1/search for each matter in the Matters and All scopes.",
         "expect": [
-          "Every search returns nothing for those records."
+          "Every search returns forbidden."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -3050,11 +3053,11 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Staff search returns an attorney-only value",
-        "arrange": "Contact with an encrypted SSN. Staff user.",
-        "action": "Search a fragment of that SSN.",
+        "title": "Search matches an encrypted SSN",
+        "arrange": "Contact with an encrypted SSN. Staff and attorney users.",
+        "action": "As each user, search a fragment of the SSN in People.",
         "expect": [
-          "No hit is produced from the attorney-only value."
+          "Neither search returns the contact."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -11978,10 +11981,10 @@
         "phase": 5,
         "kind": "security",
         "title": "Module invites stay within their intake workflow",
-        "arrange": "Synthetic contacts without portal accounts were created by another module, by staff outside the workflow, and by the same module in another public-step workflow. Include a missing contact and a matter-walled contact.",
+        "arrange": "Synthetic contacts without portal accounts were created by another module, by staff outside the workflow, and by the same module in another public-step workflow. Include a missing contact.",
         "action": "Through API and MCP, use the service token for contacts not created by its intake in a verified public-step workflow, and use a core-signed public step for every contact outside its workflow; submit known ids and claimed module/workflow ids.",
         "expect": [
-          "Calls outside the permitted provenance or matter access return not_found without exposing contact data, creating or changing an account, changing a password or session, or sending an invitation.",
+          "Calls outside the permitted provenance return not_found without exposing contact data, creating or changing an account, changing a password or session, or sending an invitation.",
           "A public step cannot invite a contact from another workflow of the same module.",
           "Core-recorded creation provenance is required even with a service token; submitted ids or module assertions cannot establish it."
         ],
@@ -12909,7 +12912,7 @@
   },
   {
     "id": "AC-036",
-    "requirement": "The sample module's migration creates matter\\_targets in its own schema, linked to matters; the matter screen shows its target through include=; its login can't read core contacts; a staff user outside a wall gets none of its rows for a walled matter; a second module reads its published view only after the admin approves the scope.",
+    "requirement": "The sample module's migration creates matter\\_targets in its own schema, linked to matters; the matter screen shows its target through include=; its login can't read core contacts; a client user gets none of its rows for a matter that isn't theirs; a second module reads its published view only after the admin approves the scope.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -12944,7 +12947,7 @@
       "modules",
       "integrate-extensions"
     ],
-    "note": "matter_targets lives in the sample module schema and points at matters. include= shows it. The module login cannot read core contacts. A second module reads the published view only after the admin approves the scope. Walls still apply.",
+    "note": "matter_targets lives in the sample module schema and points at matters. include= shows it. The module login cannot read core contacts. A second module reads the published view only after the admin approves the scope. Role and client-scope rules apply to include= rows.",
     "legacy_failures": [],
     "positive": [
       {
@@ -13029,11 +13032,11 @@
       {
         "phase": 6,
         "kind": "security",
-        "title": "Staff outside the wall gets module rows",
-        "arrange": "Target row on a walled matter. Staff user not named.",
-        "action": "Read include= and the module's own user-facing list.",
+        "title": "Client user gets module rows for a matter that isn't theirs",
+        "arrange": "Target row on a matter where the client user is not the client party.",
+        "action": "As that client user, read include= and the module's own user-facing list.",
         "expect": [
-          "No target row is returned."
+          "Any returned target row fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -13352,7 +13355,7 @@
   },
   {
     "id": "AC-039",
-    "requirement": "A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a file on a walled matter can't be listed, previewed, downloaded or searched from outside the wall; every save adds a version and no version changes.",
+    "requirement": "A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a client user can't list, preview or download a file that isn't shared on their own matter; every save adds a version and no version changes.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -13387,7 +13390,7 @@
       "integrate-documents",
       "integrate-extensions"
     ],
-    "note": "A 1 GB upload resumes after a dropped connection and the SHA-256 matches. A walled file is hidden from list, preview, download, and search. Every save adds a version and no version's bytes change.",
+    "note": "A 1 GB upload resumes after a dropped connection and the SHA-256 matches. A client user can't list, preview, or download a file that isn't shared on their own matter. Every save adds a version and no version's bytes change.",
     "legacy_failures": [],
     "positive": [
       {
@@ -13434,11 +13437,11 @@
       {
         "phase": 4,
         "kind": "security",
-        "title": "Walled file is visible outside the wall",
-        "arrange": "File on a walled matter. Staff user not named.",
-        "action": "List, preview, download, and search.",
+        "title": "Client user sees a file that isn't shared on their matter",
+        "arrange": "File on another client's matter, and an unshared file on the client user's own matter.",
+        "action": "As that client user, list files and try to preview and download both files.",
         "expect": [
-          "The file appearing on any of those four fails the criterion."
+          "Either file appearing in the list or opening by preview or download fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -14872,7 +14875,7 @@
   },
   {
     "id": "AC-050",
-    "requirement": "The Markdown copy has the original's base name with .md, follows the original's walls, is in backups and is what Files search matches.",
+    "requirement": "The Markdown copy has the original's base name with .md, follows the original's access, is in backups and is what Files search matches.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -14912,19 +14915,18 @@
       "alpha-doc-tender",
       "platform"
     ],
-    "note": "The Markdown copy uses the original base name plus .md. It follows the original's walls. Files search matches it. Phase 7 checks that the backup contains it. The arrival name is not the search name.",
+    "note": "The Markdown copy uses the original base name plus .md. It follows the original's access. Files search matches it. Phase 7 checks that the backup contains it. The arrival name is not the search name.",
     "legacy_failures": [],
     "positive": [
       {
         "phase": 4,
         "kind": "integration",
-        "title": "Markdown name and wall",
-        "arrange": "Processed file example-2026-0001-motion-to-withdraw-2026-10-15.txt on a walled matter.",
-        "action": "Read the Markdown rendition as a user on the wall and as a user outside it.",
+        "title": "Markdown name and access",
+        "arrange": "Processed file example-2026-0001-motion-to-withdraw-2026-10-15.txt on a synthetic matter. Staff user assigned to no matter and a client on that matter. The original file is shared with that client.",
+        "action": "Read the Markdown rendition as both users.",
         "expect": [
           "The Markdown name is example-2026-0001-motion-to-withdraw-2026-10-15.md.",
-          "The user on the wall can read it.",
-          "The user outside the wall cannot."
+          "The staff user and the client on the matter can both read it."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -14980,11 +14982,12 @@
       {
         "phase": 4,
         "kind": "security",
-        "title": "Outside user reads the Markdown",
-        "arrange": "User outside the wall.",
-        "action": "List, download, and search the Markdown.",
+        "title": "Markdown access outlasts file sharing",
+        "arrange": "An unshared original on a synthetic matter with a client on the matter and a client on another matter.",
+        "action": "Try to read the Markdown as the matter's client. Share the original and confirm access, then withdraw sharing and retry the same rendition. As the other client, try the rendition while the original is shared.",
         "expect": [
-          "Any hit or download fails the criterion."
+          "The matter's client can read the rendition only while the original is shared.",
+          "The other client cannot read the rendition."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."

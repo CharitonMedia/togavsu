@@ -29,7 +29,7 @@ The modules need core additions the released core doesn't have. Those ship first
 - **License:** "Same as Togavsu", the core's source-available license (core PRD section 3).
 - **Version:** each module starts at 1.0.0.
 - **No module reads core tables.** Each module has its own schema (mod_<id> with hyphens as underscores), links to core records by id with ON DELETE RESTRICT foreign keys, and copies no core record. Every file is a core file record; no module keeps file bytes.
-- **Access comes from the core.** Walls, roles and attorney-only rules are decided in the core's service layer for every module call. A module shows a row only for a core record the API returns to that viewer. No service principal crosses a wall.
+- **Access comes from the core.** Roles, client scope and attorney-only rules are decided in the core's service layer for every module call. A module shows a row only for a core record the API returns to that viewer.
 - **Money stays in the core.** Payments, refunds and trust entries are core records written through the core API. The trust ledger stays append-only; a correction is a reversal. A below-zero trust entry posts, flags and emails, through a module exactly as through the core.
 - **No restarts.** Installing, configuring, updating, disabling and removing a module never restarts the core. The core update applies itself overnight in the firm's update window.
 - **Endpoints for agents.** Every action on a module screen is also a JSON endpoint under /m/<id>/api/, authenticated by a context token an agent gets with its bearer token from POST /api/v1/modules/<id>/context-tokens. Each module serves its own OpenAPI document at /m/<id>/api/openapi.json and lists its endpoints in its help guide.
@@ -49,7 +49,7 @@ The modules need core additions the released core doesn't have. Those ship first
 
 The module API update is one core update, built by one module-core lane, released as a signed core image and applied by the supervisor in each firm's overnight update window. It follows every core rule:
 
-- **Walls, roles and attorney-only redaction** are applied in the service layer, so the UI, the API, /mcp, widgets, include= reads, published views and module extensions get identical answers. A service call (no viewer) runs as the calling module's service principal, which sits outside every matter wall: a walled matter's records are left out of its lists, `not_found` on its gets, and missing from its totals and events.
+- **Roles, client scope and attorney-only redaction** are applied in the service layer, so the UI, the API, /mcp, widgets, include= reads, published views and module extensions get identical answers. A service call (no viewer) runs as the calling module's service principal and reads what its approved scopes allow.
 - **Trust:** the ledger stays append-only. A payment refund on a trust payment posts a ledger row of type refund under the below-zero rule; nothing edits or deletes a ledger row.
 - **Audit:** every write, and every service call, goes to the audit log with the module id and source (`service` for a service call). Secrets and temporary passwords never reach logs, the audit log or events.
 - **API and MCP parity:** every new operation is in the OpenAPI spec, on /mcp, with its scope text in api/contract/scopes.py and internal/identity/scopes.go.
@@ -65,8 +65,8 @@ Each item is built as CORE-CHANGES.md defines it.
 | Item | What the core adds | Needed by |
 | --- | --- | --- |
 | CORE-01 Service calls | `module_delegation` value `delegated_viewer_or_service_principal`: a module call with no context token runs as the module's service principal, only on operations marked for it, each with its own limits; every other operation and every unmarked write answers `scope_denied`. | quickbooks, lawpay-docuseal, email, client-portal |
-| CORE-02 Books reads | Scope `books:read` (module tokens only) and the books reader: invoice, payment, expense, trust account, trust ledger and trust balance reads with no viewer, with the accountant's field set, firm-wide except walled matters. A walled matter's records never reach the module: left out of lists, `not_found` on gets, absent from totals, their events dropped; they come back on the next read after the wall lifts, with no catch-up events. Plus GET /api/v1/books/profile, /books/matters/{id} and /books/contacts/{id} (billing details only). No writes. | quickbooks, lawpay-docuseal |
-| CORE-03 Notification kinds | Manifest `notifications` (kinds named `{module_id}.{kind}` in each user's preferences grid) and the POST /api/v1/notifications route, with recipients by `user_id`, by `audience` on a matter, or by `recipient_roles` (admin, accountant) on a service call; walls drop excluded recipients; email per each user's preference. | client-portal, email, lawpay-docuseal, quickbooks |
+| CORE-02 Books reads | Scope `books:read` (module tokens only) and the books reader: invoice, payment, expense, trust account, trust ledger and trust balance reads with no viewer, with the accountant's field set, firm-wide. Plus GET /api/v1/books/profile, /books/matters/{id} and /books/contacts/{id} (billing details only). No writes. | quickbooks, lawpay-docuseal |
+| CORE-03 Notification kinds | Manifest `notifications` (kinds named `{module_id}.{kind}` in each user's preferences grid) and the POST /api/v1/notifications route, with recipients by `user_id`, by `audience` on a matter, or by `recipient_roles` (admin, accountant) on a service call; email per each user's preference. | client-portal, email, lawpay-docuseal, quickbooks |
 | CORE-04 Module mail | Scope `mail:send` and POST /api/v1/mail/messages to users, or to parties on a matter, through system mail; the core resolves addresses and never returns one; a `mail.sent` timeline row with the subject, never the text. | client-portal, lawpay-docuseal |
 | CORE-05 System mail routing | Manifest `container.system_mail`, scope `mail:system`, one systemMailer behind every core mail sender; when the admin routes system mail through the email module, the core posts each message to it signed and idempotent, and falls back to SMTP when the module answers `not_configured` or isn't running. | email, client-portal, lawpay-docuseal |
 | CORE-06 Module secret store | Scope `module_secrets:write` and PUT, GET, DELETE /api/v1/modules/{id}/secrets/{name}, callable only by that module's own token; sealed with the core key; names only in the audit log; kept or removed with the module's data at uninstall. | email, quickbooks |
@@ -89,8 +89,8 @@ Each item is built as CORE-CHANGES.md defines it.
 | CORE-23 Payment processors | Manifest `payment_processor`; processor initialization, delivery of the processor grant, and its use on createPayment and updatePaymentStatus; client-initiated payments limited to the client's own matter and invoice; pending grants valid for `payments.processor_pending_grant_days` (default 30); a payment that names a replenishment request satisfies it. | lawpay-docuseal |
 | CORE-24 Payment refunds | Core record `payment_refunds`, POST, status and list endpoints (admin and attorney; trust refunds also need trust:withdraw), `refunded_cents` and `refund_state` on Payment, a refund grant for the processor module, and completion in one transaction: a trust refund ledger row under the below-zero rule, or a lower amount paid on an operating invoice. | lawpay-docuseal |
 | CORE-25 Fee agreement signature callback | `fee_agreements.signature_module_id`; the module that sent an agreement may move it to signed and mark that one file executed, and nothing else. | lawpay-docuseal |
-| CORE-26 Mail matching | POST /api/v1/mail/matches: contacts by address and candidate matters by number, case number, name or known id; a service call omits walled matters and returns a 15-minute match token. | email |
-| CORE-27 Mail filing grant | POST /api/v1/mail/filing-grants: a 15-minute task authorization for one module, one unwalled matter and one message, accepted on note and file writes for that matter, plus `mail_matching` AI calls. | email |
+| CORE-26 Mail matching | POST /api/v1/mail/matches: contacts by address and candidate matters by number, case number, name or known id; a service call returns a 15-minute match token. | email |
+| CORE-27 Mail filing grant | POST /api/v1/mail/filing-grants: a 15-minute task authorization for one module, one matter and one message, accepted on note and file writes for that matter, plus `mail_matching` AI calls. | email |
 | CORE-28 Device grants | Manifest `device_connect`, the /modules/{id}/device-connect page, device grant list and revoke, and exchange for a 10-minute context token; grants lapse after 90 days unused or when the user is deactivated. | email |
 | CORE-29 Acceptance harness | The module test harness serves every core route the module suites call, so each module's Postgres acceptance suite runs its module in process with no other harness change. | all five |
 
@@ -109,7 +109,7 @@ Order, because later items use earlier ones: CORE-29 and CORE-01; then CORE-22, 
 Each item carries its own core tests beside the code it changes. The update is done when these pass in automated tests:
 
 - **CU-01** Every CORE item's tests pass against Postgres, and each new operation is in openapi.json, on /mcp, and refused without its scope.
-- **CU-02** No service call, books read, mail match, notification or event delivery returns any text, count or total from a walled matter; lifting the wall returns its records on the next read.
+- **CU-02** A service call, books read, mail match, notification and event delivery each reach every matter the module's approved scopes cover, with no matter held back.
 - **CU-03** A trust payment refund posts one ledger row of type refund; one that takes a client below zero posts, raises a flag and emails the admins and the responsible attorney; no path edits or deletes a ledger row.
 - **CU-04** matter-clock installs, runs and uninstalls on the updated core with no change to its package.
 - **CU-05** The update applies overnight through the supervisor with no failed requests during the core's update load test, and a fresh install of the updated core reaches first-run setup with no module installed.
@@ -203,7 +203,7 @@ All on synthetic data: firm Example Law LLC, attorney Jordan Testwell (bar MO 00
 - **MOD-DOC-23** A package of three whose third template maps a slot to a component holding a picture returns 422 naming that template and "picture" and publishes nothing; fixed, it publishes three drafts in one bulkFile call.
 - **MOD-DOC-24** A package over the template limit can't be saved.
 - **MOD-DOC-25** Mark final sets the status and drops the file from the default list; Mark draft returns it.
-- **MOD-DOC-26** A staff user off a walled matter's wall sees none of its drafts in the tab or widget, and its module pages return 404.
+- **MOD-DOC-26** A staff user who isn't assigned to a matter sees its drafts in the tab and widget like any other matter's, and its module pages open.
 - **MOD-DOC-27** The widget's click-through opens the drafts tab with the matter's id, showing only that matter's drafts.
 - **MOD-DOC-28** A whole-matter zip by staff of six files (four in two folders, one unfiled, one trashed) plus one attorney-only file holds exactly the five visible current versions under Pleadings/, Correspondence/ and Unfiled/; manifest rows match the zip's paths, versions and SHA-256s; the core logged five downloads; one documents.bulk_downloaded event exists.
 - **MOD-DOC-29** Folder scope, a selection and a status filter of final each produce exactly their files.
@@ -254,7 +254,7 @@ One module runs the firm's whole mail system (core PRD 9.6). It connects Gmail (
 
 - **Accounts:** the admin connects filing, court and firm personal accounts; any admin, attorney or staff user connects their own personal account. OAuth opens the provider's consent page in its own window with PKCE and a state bound to the user; IMAP takes host, ports, security and login. Defaults: personal labels after filing and can send; filing deletes after filing with plus addressing on; court moves to Filed and can't send. Database checks refuse delete on anything but a filing account and an ownerless personal account. The admin sees every account's status but personal mail only on their own account.
 - **Sync** every `poll_minutes` per account under an advisory lock; the first sync reads `backfill_days` back. Personal accounts read Inbox and Sent; filing and court accounts read Inbox and subfolders minus the skip list, never Sent. Fetching never marks mail read. Failures retry after 5 minutes, 30 minutes, 2 hours and 12 hours, then show as errors with Retry.
-- **Matching order,** first decisive step wins: duplicate Message-ID; plus token; thread; court rules (court accounts); address (filing and personal accounts). A background match never returns a walled matter, so that mail waits in the queue for someone on the wall.
+- **Matching order,** first decisive step wins: duplicate Message-ID; plus token; thread; court rules (court accounts); address (filing and personal accounts).
 - **Filing:** a match token and filing grant in the background, or the viewer's context token by hand; the raw message is a temporary working copy checked against its SHA-256 and deleted when done; the HTML copy and each attachment become core files linked by attachment links, plus one note (title `Email: <subject>`, the header lines and text body, tags email and email-in, email-out or court-notice). Origin received for inbound and court mail, firm for outbound. An attorney-only filing makes the files attorney-only and writes a note that says only that. Every write carries an idempotency key, so an interrupted filing resumes without duplicates.
 - **Compose:** To, Cc, Bcc, subject, body, optional matter, attachments from the matter's readable files up to 20 MB; replies keep In-Reply-To and References and send from the account the message came in on when the user may send as it.
 - **System mail:** POST /system-mail checks the signature and idempotency key and sends through the account marked for system mail; 503 `not_configured` with none; a system mail row keeps no body once sent, because system mail carries password reset links.
@@ -295,7 +295,7 @@ All on synthetic data: firm domain firm.example.test, client Pat Doe at pat@clie
 - **MOD-EML-16** A court notice matching a closed matter by exact case number files; client mail never auto-files to a closed matter.
 - **MOD-EML-17** With the AI pick on, a fake answer naming a candidate files by AI; one naming a non-candidate files nothing; a "none" isn't asked again on re-match.
 - **MOD-EML-18** A reply in a thread filed to 2026-0042 files there even from an address with no contact.
-- **MOD-EML-19** Mail whose only candidate is a walled matter queues, and its row shows no matter name to a user off the wall.
+- **MOD-EML-19** Mail whose only candidate is a matter the viewing staff user isn't assigned to shows that matter's name in its queue row, like any other match.
 - **MOD-EML-20** One message in a personal and a filing account files once; the second copy is a duplicate.
 - **MOD-EML-21** A message with two attachments and one inline image makes three core files, two attachment links from the HTML copy, and one note tagged email and email-in.
 - **MOD-EML-22** The HTML copy has no script, no event-handler attribute and no remote src, and keeps every link.
@@ -303,7 +303,7 @@ All on synthetic data: firm domain firm.example.test, client Pat Doe at pat@clie
 - **MOD-EML-24** A filing account's message is deleted at the provider only after the note is written; a court account's is marked read and moved to Filed, never deleted; a personal account's gets the Filed label and stays.
 - **MOD-EML-25** When the raw message is gone at filing time, the row stays queued with message_not_in_mailbox and offers File without attachments, which files the stored body and names the missing attachments in the note.
 - **MOD-EML-26** An outbound message filed from a personal Sent folder makes files with origin firm and a note tagged email-out.
-- **MOD-EML-27** include=email.mail on a matter returns its filed count and last mail time to a viewer on the matter and not found to a viewer off its wall.
+- **MOD-EML-27** include=email.mail on a matter returns its filed count and last mail time to every staff, attorney and admin viewer, whether or not they're assigned to the matter.
 - **MOD-EML-28** Filing from the queue as staff writes the files and note under that user and drops the row from the queue and badge.
 - **MOD-EML-29** Dismiss without a reason is refused; dismissing a court row never deletes it at the provider.
 - **MOD-EML-30** A deferred message stays deferred across three syncs and returns on Restore.
@@ -312,17 +312,17 @@ All on synthetic data: firm domain firm.example.test, client Pat Doe at pat@clie
 - **MOD-EML-33** A matter.updated event giving a matter case number 26AB-CV00123 files the waiting notice within one re-match pass; the hourly sweep does the same with no event.
 - **MOD-EML-34** Quick email to an invalid address returns 400 and sends nothing.
 - **MOD-EML-35** Quick email on 2026-0042 with one matter file attached sends once, files one HTML copy and one note, and the sent attachment matches the file version's SHA-256.
-- **MOD-EML-36** Quick email naming a matter the viewer is walled off from returns not found and sends nothing.
+- **MOD-EML-36** Quick email naming a matter that doesn't exist returns not found and sends nothing.
 - **MOD-EML-37** A failed provider send records failed with the reason, writes no note and answers 502.
 - **MOD-EML-38** A reply carries the original's Message-ID in In-Reply-To, and its sent copy files to the same matter by thread.
 - **MOD-EML-39** An add-in request with a revoked device grant gets 401 and files nothing.
 - **MOD-EML-40** Filing one item twice from the add-in makes one filing.
-- **MOD-EML-41** The add-in suggests a walled matter only to a user on its wall.
+- **MOD-EML-41** The add-in suggests every matching matter to every staff, attorney and admin user, assigned or not.
 - **MOD-EML-42** A signed system mail sends once; a replay returns the same id and sends nothing more.
 - **MOD-EML-43** A system mail with a bad signature returns 401 and sends nothing.
 - **MOD-EML-44** With no system mail account the module answers 503 not_configured, and the core then sends that mail by SMTP to a test listener.
 - **MOD-EML-45** A sent system mail's row holds no body text.
-- **MOD-EML-46** Email search as staff returns nothing filed to a matter walled off from them and no other user's personal mail.
+- **MOD-EML-46** Email search as staff returns mail filed to every matter and no other user's personal mail.
 - **MOD-EML-47** Two syncs inside one summary interval that file three messages send one summary listing three; a quiet interval sends none.
 - **MOD-EML-48** The Inbox widget opens the Mail tab on its folder; the Unfiled email widget opens the queue filtered to its account.
 - **MOD-EML-49** Install with mail:system, ai:use and modules:read declined succeeds and reports those three features unavailable; declining notes:write cancels the install.
@@ -375,7 +375,7 @@ Schema `mod_client_portal`: message_threads (matter, client contact, subject, st
 
 ### 8.7 Acceptance
 
-Synthetic fixtures: Ann Admin, Avery Attorney (responsible on every matter), Sam Staff (assigned to M1), Cal Accountant; contacts Casey Client, Drew Other and Jordan Coclient, each with a client user; M1 open with Casey, M2 open with Drew, M3 open with Casey and Jordan, M4 walled to Avery with Casey.
+Synthetic fixtures: Ann Admin, Avery Attorney (responsible on every matter), Sam Staff (assigned to M1), Cal Accountant; contacts Casey Client, Drew Other and Jordan Coclient, each with a client user; M1 open with Casey, M2 open with Drew, M3 open with Casey and Jordan, M4 open with Casey, with only Avery assigned.
 
 - **MOD-POR-01** Casey's portal lists M1, M3 and M4, never M2; every page and endpoint naming M2 or anything on it, or a guessed id, answers 404 to Casey.
 - **MOD-POR-02** On M3, Casey can't read, post to or attach to Jordan's thread, and Jordan can't reach Casey's.
@@ -384,7 +384,7 @@ Synthetic fixtures: Ann Admin, Avery Attorney (responsible on every matter), Sam
 - **MOD-POR-05** Fifteen days after M1 closes, M1 leaves Casey's portal and the core answers 404 on it; with no readable matter left, the dashboard shows the access-ended page with the firm's name, phone and email; reopening restores M1.
 - **MOD-POR-06** Staff, attorney, admin and accountant users get 404 on client pages; a client gets 404 on every staff page and endpoint.
 - **MOD-POR-07** A context token issued for another module is refused; an expired one answers 401, and the page gets a fresh one from its parent frame and retries once.
-- **MOD-POR-08** M4's threads appear in no inbox, badge, widget or search result for Sam.
+- **MOD-POR-08** M4's threads appear in Sam's inbox, badges, widgets and search results like any other matter's, though Sam isn't assigned to M4.
 - **MOD-POR-09** Send portal access for a contact with no client user creates one, emails a temporary password and shows "Sent to {email}"; when mail fails it shows "Not sent" and keeps the button.
 - **MOD-POR-10** Temporary password shows once to Sam; Casey's next sign-in lands on /portal/security and nothing else opens until a new password is set.
 - **MOD-POR-11** Turn off stops Casey signing in and Turn on restores it, changing neither the contact nor the matters.
@@ -405,7 +405,7 @@ Synthetic fixtures: Ann Admin, Avery Attorney (responsible on every matter), Sam
 - **MOD-POR-26** Casey opening a thread marks Sam's messages read and writes one client-visible viewed row; Sam opening it marks Casey's read and lowers the badge.
 - **MOD-POR-27** A closed thread refuses new messages from either side with 409; an archived one leaves the staff inbox and stays readable.
 - **MOD-POR-28** Sam retracts Sam's own message and Casey sees "Message removed"; Sam can't retract Casey's or Avery's.
-- **MOD-POR-29** A word from an M1 thread finds it for Sam; a word from an M4 thread finds nothing for Sam.
+- **MOD-POR-29** A word from an M1 thread finds it for Sam; a word from an M4 thread finds it for Sam too.
 - **MOD-POR-30** With lawpay-docuseal absent or its scopes declined, core trust deposit and replenishment controls remain available through core PRD section 8.23; Sign stays dependent on the optional signing integration and every page loads.
 - **MOD-POR-31** Trust deposit and replenishment controls open the core pay dialog for the selected matter and any named replenishment request, or call core pay init and pay using core PRD section 8.23's trust deposit flow. Direct invoice payment is refused with 422; the deposit leaves the invoice balance unchanged until staff apply trust.
 - **MOD-POR-32** A signature_requests row with Casey as signer awaiting signature shows Sign; Jordan's row on the same shared file shows nothing to Casey.
@@ -528,7 +528,7 @@ Each criterion runs against Postgres and the fake adapters with synthetic record
 - **MOD-PAY-48** invoice_payability reads payable after invoice.sent; in_progress with the amount during a pending ACH charge; in_progress (funded) after a full trust charge until staff reopen online payment or the core balance reaches zero (zero_balance); not_configured with a LawPay setting empty; no row after invoice.voided; nothing for another client's invoice.
 - **MOD-PAY-49** signature_requests reads awaiting_client, client_signed, then completed, and void while voiding or voided; an unshared file gives a client no row; the sign tab opens DocuSeal in a new window for the signer and 404 for another client.
 - **MOD-PAY-50** Reading a view without its approved view scope is refused.
-- **MOD-PAY-51** The awaiting-signature widget counts sent and client-signed agreements on matters the viewer can see, leaves out walled matters, and opens the agreements tab filtered by state.
+- **MOD-PAY-51** The awaiting-signature widget counts sent and client-signed agreements on every matter, and opens the agreements tab filtered by state.
 - **MOD-PAY-52** matter_payability enables deposits after a matter's first replenishment request with the minimum equal to the smallest charge; it's off after staff turn deposits off and while the trust account check fails; a matter with no row gets no Make a deposit.
 - **MOD-PAY-53** A client decline moves the signing to declined, opens signing_error and notifies the responsible attorney; with a 30-day expiry the submission carries it and a verified expiry moves it to expired; with 0 there's no expiry.
 
@@ -542,9 +542,9 @@ Pre-matter consult fees and the no-go client notice (intake), chargeback dispute
 
 One-way push from Togavsu, the system of record, to QuickBooks Online for the firm's accountant: billed contacts as Customers, sent invoices as Invoices, write-offs as CreditMemos, completed operating payments as Payments, reversals as voids, every trust ledger entry as a JournalEntry between a mapped trust bank account and the client trust liability account, and expenses as Purchases when the admin picks that. Trust is never income. Pushes run on core events within seconds, plus a nightly reconcile. The module never writes a Togavsu money record; its only core writes are notifications and its own sealed secrets.
 
-### 10.2 Walls
+### 10.2 Access
 
-The books reader honors matter walls (CORE-02). A walled matter's invoices, payments, expenses and trust entries, the matter itself and its client linkage never reach the module and are never pushed to QuickBooks; a contact whose every matter is walled gets no Customer. A record synced before its matter was walled stays as it is in QuickBooks, moves to hidden at the next read, leaves every count, and gets no call while the wall stands. When the wall lifts, the records sync on the next nightly reconcile or Sync now; an unchanged record returns to synced with no QuickBooks call. No screen, widget, count or alert shows anything about a walled matter to any viewer.
+The books reader (CORE-02) gives the module every matter's invoices, payments, expenses and trust entries, read with the accountant's field set. Every matter and every billed contact pushes to QuickBooks.
 
 ### 10.3 Screens
 
@@ -607,11 +607,11 @@ All against the fake and synthetic records: firm Sample Law Co, client Jane Samp
 - **MOD-QBO-25** The nightly reconcile pushes a record whose event never arrived; a second run with no changes writes nothing to QuickBooks.
 - **MOD-QBO-26** An invoice edited in QuickBooks by the accountant becomes drift with an exception; Re-push restores Togavsu's version; Acknowledge silences it until the Togavsu invoice changes.
 - **MOD-QBO-27** The first push creates the customer; a same-named customer with no other marker is adopted; a name taken by a vendor gets the id suffix; contact.updated updates name and address.
-- **MOD-QBO-28** Matter 2026-0043, walled to one attorney with a client on no other matter: its sent invoice, operating payment and trust deposit never reach the module (left out of lists, not_found on gets and on the books matter and contact reads, absent from trust balances, no event delivered, no module row) and after a reconcile the fake holds no entity and recorded no call for them; no screen, widget or alert shows them to an admin, the accountant or the attorney on the wall. An invoice on 2026-0042 synced before an admin walls that matter moves to hidden at the next reconcile, leaves every count, and gets no call when it changes. Lifting both walls and pressing Sync now pushes the 2026-0043 customer, invoice, payment and deposit whole and updates the 2026-0042 invoice.
+- **MOD-QBO-28** Matter 2026-0043, with one attorney assigned and a client on no other matter: its sent invoice, completed operating payment and trust deposit reach the module like any other matter's. After a nightly reconcile, fake QuickBooks holds its customer, invoice, payment and deposit. Admins and accountants see the sync results in the books tab and widget. Admins, attorneys and staff see the record states on the matter tab. New exceptions notify admins and accountants on the configured alert interval.
 - **MOD-QBO-29** Purchases mode posts each expense once as a Purchase to the client costs account; invoice-lines mode posts none.
 - **MOD-QBO-30** In sandbox the adapter uses the sandbox address and every page shows the banner.
 - **MOD-QBO-31** A different company is refused until Reset sync with RESET, which clears the sync tables and keeps the log.
-- **MOD-QBO-32** include=quickbooks.invoice_sync returns the sync state to an accountant and not_found on a walled matter the viewer is off.
+- **MOD-QBO-32** include=quickbooks.invoice_sync returns the sync state to an accountant and not_found to a client user.
 - **MOD-QBO-33** A JournalEntry altered in the fake raises a totals exception naming the trust account and the difference.
 - **MOD-QBO-34** The retry schedule and alert interval are module settings on the admin page with the defaults above; changing the retry schedule changes the next retry's time with no restart.
 
@@ -669,7 +669,7 @@ The build controller in this repository runs steps 1 and 2. Steps 3 to 5 run out
 ### 12.3 Tests
 
 - Every test is Go and runs in the module repository's CI against real Postgres, with generated synthetic data only. No client data is used anywhere.
-- Each module has unit tests and one Postgres acceptance suite in its repository. Until the module API update is released the suite runs against a fake core serving the contract plus the CORE items the module uses; after it, on `pkg/modulekit/coretest` at the released core revision. The suite builds and signs the package with the module kit and a generated test key, trusts it, installs it on the composed core, approves its scopes and drives every MOD criterion with users of every role, a walled matter, and context, device and agent tokens. Failure paths are part of each criterion.
+- Each module has unit tests and one Postgres acceptance suite in its repository. Until the module API update is released the suite runs against a fake core serving the contract plus the CORE items the module uses; after it, on `pkg/modulekit/coretest` at the released core revision. The suite builds and signs the package with the module kit and a generated test key, trusts it, installs it on the composed core, approves its scopes and drives every MOD criterion with users of every role and context, device and agent tokens. Failure paths are part of each criterion.
 - Outside services: fake adapters and local test servers only. LawPay and DocuSeal use in-memory fakes; QuickBooks uses its fake and an httptest server; Gmail and Graph use httptest stand-ins of their wire formats; IMAP and SMTP use the go-imap v2 in-memory server and a local SMTP listener on 127.0.0.1. Test helpers refuse any other host, live adapters are built only from settings at runtime, and no test or CI job reaches a real service.
 - Keys and sign-ins are entered by the firm admin at runtime. The build creates no service credential; tests use generated keys and placeholder tokens that work only against the fakes.
 
@@ -699,7 +699,7 @@ Shared criteria, run once all five are merged:
 - **MOD-ALL-02** Every action on every module screen has a JSON endpoint under /m/<id>/api/ that an agent reaches with a context token from its bearer token, and each module serves its OpenAPI document.
 - **MOD-ALL-03** Every module's guide pages appear under its own heading in /help and in search after install, open from the module's ? icons, and disappear after uninstall.
 - **MOD-ALL-04** No module table, log line, page, event or response holds a password, OAuth token, API key or client secret in any test run.
-- **MOD-ALL-05** A staff user outside a wall gets nothing from a walled matter from any module: no row, count, badge, search hit, widget line or notification.
+- **MOD-ALL-05** A client user gets nothing from any module about a matter that isn't theirs, or beyond what is shared on their own matters: no row, count, badge, search hit, widget line or notification.
 
 Cross-module criteria, with the real modules in place of test fixtures:
 

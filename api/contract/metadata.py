@@ -321,9 +321,8 @@ CORE_EXTENSION_EXCLUSIONS = {
     ),
     "MatterWall": (
         "matter_walls",
-        'access control on the matter. PRD 5: "matter_walls: matter and the users allowed in." getMatterWall publishes the '
-        "matter's member list with no row id, and the same schema is the putMatterWall body. A module keys its rows to "
-        "the matter, which walls already protect.",
+        'legacy access control. PRD 4 states "Togavsu has no matter walls". The existing getMatterWall response '
+        'and putMatterWall request carry a member list keyed by matter, with no separate row id. Modules extend Matter.',
     ),
     "TrustBalanceRow": (
         "trust balances",

@@ -54,11 +54,11 @@ class CatalogTests(unittest.TestCase):
     def test_domains_come_from_tasks(self):
         by_id = {task["id"]: task for task in self.tasks}
         self.assertEqual(by_id["qa"]["acceptance_ids"].__len__(), 52)
-        walls = next(item for item in self.matrix if item["id"] == "AC-003")
-        self.assertIn("identity", walls["implementing_domains"])
-        self.assertIn("practice", walls["implementing_domains"])
-        self.assertIn("qa", walls["responsible_domains"])
-        self.assertIn("release", walls["responsible_domains"])
+        every_matter = next(item for item in self.matrix if item["id"] == "AC-003")
+        self.assertIn("identity", every_matter["implementing_domains"])
+        self.assertIn("practice", every_matter["implementing_domains"])
+        self.assertIn("qa", every_matter["responsible_domains"])
+        self.assertIn("release", every_matter["responsible_domains"])
         perf = next(item for item in self.matrix if item["id"] == "AC-017")
         integration = [
             "integrate-practice",

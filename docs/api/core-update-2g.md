@@ -7,7 +7,7 @@ This update finishes their remaining batch 2 behaviors without a version bump.
 | --- | --- | --- |
 | Binding event returns 400 | Every contract accepts contract/event/event_id/occurred_at/data. Original fields fan out through the durable signed queue to all enabled, approved linked consumers. Core namespaces, malformed UUID/time/data and mixed envelopes fail. Targeted 2f envelopes retain their rules and delivery. | `TestCoreUpdate2GBindingEnvelope`, retained 2d/2e/2f contract tests |
 | Client frame cannot render session CSRF | Authenticated /m/ GET passes module-bound `X-Togavsu-Session-CSRF`; hidden `csrf` works with a browser cookie jar. Responses are no-store; missing and other-session tokens still fail before POST reaches the module. | `TestCoreUpdate2GFrameSessionCSRF`, retained body-restoration test |
-| Firm occupancy for service callers | Service-only calendar `view=occupancy` under approved calendar:read returns starts_at/ends_at/all_day only (2i) for visible assigned/unassigned events; walled events with active assigned attendees are omitted until their wall is lifted. Core update 2h includes unassigned walled events as identical bare intervals. Per-user busy retains its requested-user attendee filter; unassigned walled events appear only in service occupancy; detail reads retain their walls. | `TestCoreUpdate2GFirmOccupancy`, retained CU2-02 and busy tests |
+| Firm occupancy for service callers | Service-only calendar `view=occupancy` under approved calendar:read returns starts_at/ends_at/all_day only (2i) for the firm's events. Per-user busy retains its requested-user attendee filter; detail reads keep their role and scope rules. | `TestCoreUpdate2GFirmOccupancy`, retained CU2-02 and busy tests |
 | Approved public charge cannot be recorded without a viewer | Consumer `processor.payment.v1/record` binds its stored approval once to its newly created matter/contact. Stored money fields alone record one completed operating card payment. Atomic binding/payment/audit/events and same-payment replay never call the provider. | `TestCoreUpdate2GProcessorRecording`, `TestCoreUpdate2GProcessorContactAndRefusals`, `TestCoreUpdate2GLegacyReceiptApprovalOrder` |
 
 New runtime criteria: `contract.binding_events`, `module.frame_session_csrf`,
@@ -38,9 +38,7 @@ cannot carry. Inserts also check provider-created legacy raw keys, preserving
 deduplication for delivered or pending rows from before the upgrade.
 
 Contact-only payment reads, reports, feed/events API, MCP event reads, module
-pump and receipt replay use billing's current payment wall policy. A contact
-joining a walled matter hides its existing payment and refund events immediately. Allowed
-users retain visibility; viewerless modules remain outside every wall.
+pump and receipt replay use billing's current payment read policy.
 
 `AuditEntry.actor_id` widened from UUID to **string for every module service-principal
 audit row**, not only processor rows; background rows identify the module actor.
@@ -67,13 +65,9 @@ intent, payment, matter (when set) and contact IDs; it no longer repeats an
   before. Replays insert no delivery and audit `consumers=0`, using RowsAffected.
   Duplicate top-level JSON keys in either envelope return HTTP 400.
 - Firm occupancy uses approved `calendar:read` on REST and MCP. Both stores
-  filter exact interval overlap before pagination. Core update 2h includes
-  unassigned walled events as bare intervals; 2i adds only all_day and counts
-  only active attendees as assigned. Active assigned walled events stay out
-  until the wall is removed, without revealing wall membership.
+  filter exact interval overlap before pagination. 2i adds only all_day.
 
-Regression evidence: `TestCoreUpdate2GContactPaymentPumpWalls`,
-`TestCoreUpdate2GFrameSessionCSRF`, `TestFrameCSRFSessionRotation`,
+Regression evidence: `TestCoreUpdate2GFrameSessionCSRF`, `TestFrameCSRFSessionRotation`,
 `TestCoreUpdate2GBindingEnvelope`, `TestCoreEventRegistryCoversEmitSites`,
 `TestCoreUpdate2GEventDedupeNamespaces`, `TestCoreUpdate2GOccupancyScopeRefusal`,
 `TestCoreUpdate2GFirmOccupancy`, `TestCoreUpdate2GOccupancyMemoryWindow`,
@@ -90,7 +84,7 @@ for the exact tested code revision, actual check results and pending criteria.
 
 ## Fix pass 2
 
-Occupancy follows service-call walls under calendar:read. Refund visibility resolves
+Occupancy follows service-call scope rules under calendar:read. Refund visibility resolves
 its parent payment for Activities, REST/MCP event reads and module subscriptions.
 The fix-pass-2 root-wide append guard is superseded by fix pass 3 below.
 The registry scans action assignments, changedFields calls and constant declarations.
@@ -135,10 +129,7 @@ an external signing provider.
 
 Payment-keyed module extensions and published views now reuse billing's live
 payment read check when the payment has no matter. They follow the contact's
-current parties and walls without duplicating that policy in the module runtime.
-`TestCoreUpdate2GContactPaymentExtensionWalls` covers Include (extensions and
-published views), scoped ReadView, the HTTP view and payment include endpoint,
-allowed users and the next read after the wall is lifted, on real Postgres.
+current parties without duplicating that policy in the module runtime.
 
 Money-event classification uses the exact record types `payment`,
 `payment_refund` and `processor_initialization`, independently of action names.
@@ -146,6 +137,6 @@ An appended `payment.future_event` on a fee agreement therefore follows ordinary
 matter visibility and reaches subscribed modules. Real money records retain the
 same billing gates, including when their action uses a different root.
 `TestCoreUpdate2GNonMoneyPaymentMilestoneReadable` proves Activities, REST,
-MCP and signed subscription delivery, non-money matter walls, and continued
-hiding of a walled payment's `payment.created` and differently named money event.
+MCP and signed subscription delivery, with real money records still behind
+billing's gates.
 Both fix-pass-4 regressions fail against the unchanged `a00d981` implementation.

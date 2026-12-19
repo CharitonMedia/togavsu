@@ -13,7 +13,7 @@ Use the Go standard library and existing dependencies before adding abstractions
 
 ## Code Review Rules
 - Verify assigned requirements and acceptance cases against the actual diff and evidence. Report missing required behavior and tests as actionable findings; separate unfinished scope from regressions.
-- Matter walls, roles and attorney-only redaction must apply in services across UI, API, MCP, search, reports, file access and module extensions. UI checks alone do not satisfy access control.
+- Roles, client scope and attorney-only redaction must apply in services across UI, API, MCP, search, reports, file access and module extensions. UI checks alone do not satisfy access control. Togavsu has no matter walls (decision of Dec 19, 2026): reviewers must not ask for wall checks, and code must not add them.
 - Preserve append-only trust/audit ledgers and immutable file versions; use reversals, typed file relationships and page/timestamp citations. Respect person-locked Doc Tender fields on reprocessing.
 
 Review a named base SHA and head SHA. A pass applies only to those SHAs. Changes require another review. Hold the merge for unavailable or invalid reviews, concrete defects, or required verification that cannot be established. Treat wording, duplicate records, and optional improvements as advisory when the result can already be established. The implementation agent must not write its own passing review. Codex review complements executable tests, visual QC and final clean-install acceptance.
