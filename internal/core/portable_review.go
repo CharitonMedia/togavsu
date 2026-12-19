@@ -5,11 +5,11 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io"
 	"log"
+	"slices"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -46,9 +46,7 @@ func (a *portableReviewAdmin) forJob(ctx context.Context, p domain.Principal, jo
 	}
 	legacy := a.app.portableOverlap
 	if scope, ok := legacy.ownedScope(ctx, p, job); ok && legacy.installOwned(scope) {
-		if err := rememberLegacyStaging(ctx, a.app.Pool, scope.Owner); err == nil {
-			return legacy
-		}
+		return legacy
 	}
 	return a
 }
@@ -79,31 +77,95 @@ func (a *portableReviewAdmin) evidenceAuditNamespaces(ctx context.Context) (loca
 	return local, peer, candidate, err
 }
 
-// A revision keeps its first publication time when copied into the other
-// namespace. A later revision supersedes it in both namespaces.
-func (a *portableReviewAdmin) overlapEvidenceHistory(ctx context.Context, reference, revision string) (stale, peerPublished bool, err error) {
+// Evidence history is a graph of publication predecessors. Multiple heads
+// indicate independent writers. A known revision is current only if it is the
+// unique head and reaches every publication in the database.
+type evidenceHistory struct {
+	previous map[string][]string
+	onPeer   map[string]bool
+}
+
+func (h evidenceHistory) heads() []string {
+	superseded := make(map[string]bool)
+	for _, predecessors := range h.previous {
+		for _, revision := range predecessors {
+			superseded[revision] = true
+		}
+	}
+	var heads []string
+	for revision := range h.previous {
+		if !superseded[revision] {
+			heads = append(heads, revision)
+		}
+	}
+	slices.Sort(heads)
+	return heads
+}
+
+func (h evidenceHistory) stale(revision string) bool {
+	if _, published := h.previous[revision]; !published {
+		return false
+	}
+	heads := h.heads()
+	if len(heads) != 1 || heads[0] != revision {
+		return true
+	}
+	reachable := make(map[string]bool)
+	queue := []string{revision}
+	for len(queue) != 0 {
+		next := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if _, published := h.previous[next]; reachable[next] || !published {
+			continue
+		}
+		reachable[next] = true
+		queue = append(queue, h.previous[next]...)
+	}
+	return len(reachable) != len(h.previous)
+}
+
+func (a *portableReviewAdmin) readEvidenceHistory(ctx context.Context, reference string) (evidenceHistory, error) {
+	history := evidenceHistory{previous: make(map[string][]string), onPeer: make(map[string]bool)}
 	if a.app.Pool == nil {
-		return false, false, nil
+		return history, nil
 	}
 	local, peer, candidate, err := a.evidenceAuditNamespaces(ctx)
 	if err != nil {
-		return false, false, err
+		return evidenceHistory{}, err
 	}
 	localID := portablesource.EvidenceRegistrationAuditEntityID(local, reference)
 	peerID := portablesource.EvidenceRegistrationAuditEntityID(peer, reference)
 	candidateID := portablesource.EvidenceRegistrationAuditEntityID(candidate, reference)
-	var first, newer sql.NullInt64
-	err = a.app.Pool.QueryRowContext(ctx, `WITH revisions AS (
-		SELECT new_value, MIN(created_at) AS first_published, MAX(CASE WHEN entity_id = $3 THEN 1 ELSE 0 END) AS on_peer
-		FROM core.audit_log
-		WHERE entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $3, $4)
-		GROUP BY new_value
-	)
-	SELECT MAX(first_published) FILTER (WHERE new_value = $2),
-	       MAX(first_published) FILTER (WHERE new_value <> $2),
-	       COALESCE(MAX(on_peer) FILTER (WHERE new_value = $2), 0) = 1
-	FROM revisions`, localID, revision, peerID, candidateID).Scan(&first, &newer, &peerPublished)
-	return first.Valid && newer.Valid && newer.Int64 >= first.Int64, peerPublished, err
+	rows, err := a.app.Pool.QueryContext(ctx, `SELECT new_value, old_value, entity_id FROM core.audit_log
+		WHERE entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $2, $3)`,
+		localID, peerID, candidateID)
+	if err != nil {
+		return evidenceHistory{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var revision, previous, entityID string
+		if err := rows.Scan(&revision, &previous, &entityID); err != nil {
+			return evidenceHistory{}, err
+		}
+		predecessors := history.previous[revision]
+		if previous != "" {
+			predecessors = append(predecessors, strings.Split(previous, "\n")...)
+		}
+		history.previous[revision] = predecessors
+		if entityID == string(peerID) {
+			history.onPeer[revision] = true
+		}
+	}
+	return history, rows.Err()
+}
+
+func (a *portableReviewAdmin) overlapEvidenceHistory(ctx context.Context, reference, revision string) (stale, peerPublished bool, err error) {
+	history, err := a.readEvidenceHistory(ctx, reference)
+	if err != nil {
+		return false, false, err
+	}
+	return history.stale(revision), history.onPeer[revision], nil
 }
 
 func (a *portableReviewAdmin) checkOverlapEvidence(ctx context.Context, reference, revision string) error {

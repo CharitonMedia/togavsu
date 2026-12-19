@@ -159,6 +159,14 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if replacement.PortableStaging().InstallationID() == wantInstallID {
 		t.Fatal("a legacy volume without ownership evidence supplied the replacement identity")
 	}
+	damagedVolume := t.TempDir()
+	if _, err := openPortableStaging(damagedVolume, dest.cfg.Key); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(damagedVolume, portableImportDir, "install-id"), []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	openStaging(damagedVolume, replacement.PortableStaging().InstallationID())
 	overlapJob, err := newOpaqueJob()
 	if err != nil {
 		t.Fatal(err)
@@ -440,16 +448,16 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err := oldReview.recordTransition(ctx, roundTripAdmin(dest.adminID), lateJob, "staged"); err != nil {
 		t.Fatal(err)
 	}
-	published := dest.admin.must(http.StatusOK, "GET", lateReviewPath, nil)
-	if !strings.Contains(published.body, "Review status") || !strings.Contains(published.body, lateJob) {
-		t.Fatal("the replacement did not discover the late legacy upload")
-	}
 	var remembered string
 	if err := dest.app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate FROM portable_installation_identity WHERE singleton`).Scan(&remembered); err != nil {
 		t.Fatal(err)
 	}
 	if remembered != lateRepo.InstallationID() {
-		t.Fatal("review did not retain the audited namespace from the previous core")
+		t.Fatal("startup did not retain the namespace needed by backups before the first review")
+	}
+	published := dest.admin.must(http.StatusOK, "GET", lateReviewPath, nil)
+	if !strings.Contains(published.body, "Review status") || !strings.Contains(published.body, lateJob) {
+		t.Fatal("the replacement did not discover the late legacy upload")
 	}
 	lateEvidence := sourceIntakeForm()
 	lateEvidence.Set("csrf", dest.admin.csrf)

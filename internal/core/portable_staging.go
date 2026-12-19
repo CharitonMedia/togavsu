@@ -76,7 +76,7 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	}
 	if id == "" || provisional {
 		legacy, err := portableimport.OpenLegacyRepository(root, key)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, portableimport.ErrInvalidLegacyInstallationID) {
 			return nil, err
 		}
 		if legacy != nil && (previousID == "" || candidate == legacy.InstallationID()) {
@@ -219,15 +219,12 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 	if candidate != "" && repo.InstallationID() != candidate {
 		return nil, nil
 	}
+	// Retain the namespace before old writers can publish during cutover.
+	// The candidate only locates audit rows. Routing still requires an audited
+	// upload owned by the requesting administrator.
 	if candidate == "" {
-		verified, err := legacyPortableStagingID(ctx, app.Pool, nil, repo)
-		if err != nil {
+		if err := rememberLegacyStaging(ctx, app.Pool, repo.InstallationID()); err != nil {
 			return nil, err
-		}
-		if verified != "" {
-			if err := rememberLegacyStaging(ctx, app.Pool, verified); err != nil {
-				return nil, err
-			}
 		}
 	}
 	source, err := openPortableSource(repo, app.Audit, app.Users)

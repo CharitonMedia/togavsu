@@ -142,6 +142,12 @@ func (s *Service) RegisterProfile(ctx context.Context, principal domain.Principa
 // check. The payload remains in the sealed store. A newer revision does not
 // change an association that already names an older revision.
 func (s *Service) RegisterEvidence(ctx context.Context, principal domain.Principal, evidence portableimport.Evidence) error {
+	return s.RegisterEvidenceAfter(ctx, principal, evidence, nil)
+}
+
+// RegisterEvidenceAfter records the predecessor revisions known in the firm
+// database, together with the predecessor from the local staging pointer.
+func (s *Service) RegisterEvidenceAfter(ctx context.Context, principal domain.Principal, evidence portableimport.Evidence, predecessors []string) error {
 	if err := s.authorize(ctx, principal, evidence.FirmID); err != nil {
 		return err
 	}
@@ -150,6 +156,19 @@ func (s *Service) RegisterEvidence(ctx context.Context, principal domain.Princip
 	}
 	fingerprint := evidenceFingerprint(evidence)
 	err := s.store.SaveEvidenceWithAudit(ctx, evidence, func(published bool, previous string) error {
+		var known []string
+		if previous != "" {
+			known = append(known, previous)
+		}
+		for _, revision := range predecessors {
+			if !acceptable(revision) || strings.ContainsAny(revision, "\r\n") || revision == evidence.Revision {
+				return ErrUnavailable
+			}
+			if revision != previous {
+				known = append(known, revision)
+			}
+		}
+		previous = strings.Join(known, "\n")
 		return s.auditRegistration(ctx, principal, published, "portable_import_evidence", evidence.FirmID, evidence.Reference, previous, evidence.Revision, fingerprint)
 	})
 	if err != nil {

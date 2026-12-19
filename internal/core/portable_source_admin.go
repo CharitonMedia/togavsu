@@ -317,7 +317,7 @@ func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Princi
 	if err := a.checkOverlapRegistration(r.Context(), evidence); err != nil {
 		return err
 	}
-	if err := a.source().RegisterEvidence(r.Context(), p, evidence); err != nil {
+	if err := a.registerEvidence(r.Context(), p, evidence); err != nil {
 		return sourceFailure(err)
 	}
 	if scope.Job != r.PathValue("job") {
@@ -365,10 +365,25 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
 		return sourceFailure(err)
 	}
-	if err := a.source().RegisterEvidence(ctx, p, evidence); err != nil {
+	if err := a.registerEvidence(ctx, p, evidence); err != nil {
 		return sourceFailure(err)
 	}
 	return nil
+}
+
+func (a *portableReviewAdmin) registerEvidence(ctx context.Context, p domain.Principal, evidence portableimport.Evidence) error {
+	history, err := a.readEvidenceHistory(ctx, evidence.Reference)
+	if err != nil {
+		return portablesource.ErrUnavailable
+	}
+	if history.stale(evidence.Revision) {
+		return portablesource.ErrSuperseded
+	}
+	var predecessors []string
+	if _, published := history.previous[evidence.Revision]; !published {
+		predecessors = history.heads()
+	}
+	return a.source().RegisterEvidenceAfter(ctx, p, evidence, predecessors)
 }
 
 func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profile portableimport.Profile) error {
