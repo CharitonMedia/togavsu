@@ -548,6 +548,9 @@ func (s *Service) boundPreview(ctx context.Context, sel Selection) (boundPreview
 // fields. A sensitive contact is omitted when the caller cannot write it.
 // The projection value of an identifier is not copied out.
 func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal, bound boundPreviewResult) ([]ShownContact, error) {
+	if archiveIntegrityBlocked(bound.preview) {
+		return nil, nil
+	}
 	stored, err := s.storedPrincipal(ctx, principal.UserID)
 	if err != nil {
 		return nil, ErrUnavailable
@@ -641,7 +644,22 @@ func subsetIDs(ids, eligible []string) bool {
 	return true
 }
 
+// Archive integrity failures prevent approval of every record in the upload.
+// An unsupported projection can still leave an independent contact eligible.
+func archiveIntegrityBlocked(preview portableimport.Preview) bool {
+	for _, finding := range preview.Findings {
+		switch finding.Code {
+		case "checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document":
+			return true
+		}
+	}
+	return false
+}
+
 func readyContacts(preview portableimport.Preview, projections map[string][]byte, ids []string) ([]portableimport.ApprovedContact, bool, error) {
+	if archiveIntegrityBlocked(preview) {
+		return nil, false, Denial{Reason: ReasonRejected}
+	}
 	staged := map[string]portableimport.StagedRecord{}
 	for _, record := range preview.Records {
 		if record.Identity.Entity == entityContacts {
