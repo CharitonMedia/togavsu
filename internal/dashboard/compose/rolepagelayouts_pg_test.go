@@ -218,6 +218,47 @@ func TestRoleLayoutPutReplaysStoredResponse(t *testing.T) {
 	}
 }
 
+// A shared setup write and a working-layout write each audit and publish once. A
+// replay does not publish again, and the event summary does not carry the setup name.
+func TestSharedLayoutWritesPublishOnce(t *testing.T) {
+	e := newEnv(t)
+	e.matter("Estate of Shared", nil)
+	widgets := []map[string]any{{"widget_id": "files", "x": 0, "y": 0, "w": 8, "h": 1}}
+	body := map[string]any{"name": "Private sorting", "widgets": widgets}
+	first := e.staff.do("POST", "/api/v1/me/layouts?page=matter-files", body, "Idempotency-Key", "save-1")
+	if first.code != http.StatusCreated || !strings.Contains(first.body, "Private sorting") {
+		t.Fatalf("save: %d %s", first.code, first.body)
+	}
+	again := e.staff.do("POST", "/api/v1/me/layouts?page=matter-files", body, "Idempotency-Key", "save-1")
+	if again.code != first.code || again.body != first.body {
+		t.Fatalf("replay %d %s", again.code, again.body)
+	}
+	var created, named, audits int
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM events WHERE action = 'layout.created' AND summary = 'Saved a layout setup' AND actor_id = $1`, e.staff.id).Scan(&created); err != nil || created != 1 {
+		t.Fatalf("layout.created %d %v", created, err)
+	}
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM events WHERE summary LIKE '%Private sorting%' AND actor_id = $1`, e.staff.id).Scan(&named); err != nil || named != 0 {
+		t.Fatalf("named summaries %d %v", named, err)
+	}
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity = 'layout' AND field = 'save' AND actor_id = $1`, e.staff.id).Scan(&audits); err != nil || audits != 1 {
+		t.Fatalf("save audit %d %v", audits, err)
+	}
+	if conflict := e.staff.do("POST", "/api/v1/me/layouts?page=matter-files", map[string]any{"name": "Other", "widgets": widgets}, "Idempotency-Key", "save-1"); conflict.code != http.StatusConflict {
+		t.Fatalf("changed body: %d %s", conflict.code, conflict.body)
+	}
+	work := e.staff.do("PUT", "/api/v1/me/layout?page=matter-files", map[string]any{"widgets": widgets}, "Idempotency-Key", "work-1")
+	if work.code != http.StatusOK {
+		t.Fatalf("working layout: %d %s", work.code, work.body)
+	}
+	if replay := e.staff.do("PUT", "/api/v1/me/layout?page=matter-files", map[string]any{"widgets": widgets}, "Idempotency-Key", "work-1"); replay.code != http.StatusOK || replay.body != work.body {
+		t.Fatalf("working replay %d %s", replay.code, replay.body)
+	}
+	var updated int
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM events WHERE action = 'layout.updated' AND summary = 'Updated the working layout' AND actor_id = $1`, e.staff.id).Scan(&updated); err != nil || updated != 1 {
+		t.Fatalf("working events %d %v", updated, err)
+	}
+}
+
 // An admin customizes a page and saves the arrangement as the layout staff start from.
 // A new staff user sees it; a staff user cannot set or read role layouts; home's role
 // layouts are unchanged; the setup bar offers the picker to admins only.

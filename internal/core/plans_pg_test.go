@@ -179,6 +179,12 @@ func TestPLN01OfferPlanFromBillingTab(t *testing.T) {
 	if planEvents(f, "payments.plan_offered", id) != 1 {
 		t.Fatal("payments.plan_offered not emitted")
 	}
+	sentDraft := planPageForms(t, preview.body, "/billing/plans/new")
+	if kept := sentDraft[len(sentDraft)-1].Get("draft"); kept == "" {
+		t.Fatal("the send form lost the draft id")
+	} else if gone := f.staff.must(200, "GET", "/billing/plans/new?matter_id="+matter+"&draft="+url.QueryEscape(kept), nil); strings.Contains(gone.body, "Synthetic note") {
+		t.Fatal("a sent plan kept its draft")
+	}
 	// The same form sent twice saves one plan.
 	if f.count(`SELECT count(*) FROM core.payment_plans`) != 1 {
 		t.Fatal("plan count")

@@ -156,6 +156,52 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 			t.Fatalf("unapproved layout call %s %s: %d %s", call.method, call.path, r.Code, r.Body)
 		}
 	}
+	// layouts:read can read and cannot write. layouts:write can change the page and
+	// its answer does not include the arrangement or a setup name. Both scopes, used
+	// by layout-a below, return the arrangement.
+	installScope := func(id, drop string) {
+		t.Helper()
+		src := strings.ReplaceAll(string(layoutManifest(id, "1.0.0", "")), drop, "")
+		signed, err := modulekit.Build(priv, map[string][]byte{modulekit.ManifestFile: []byte(src)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Serve(id, layoutScreen(id))
+		c.Install(signed)
+		c.ApproveAll(id)
+	}
+	installScope("layout-r", "  - scope: layouts:write\n    reason: Change the viewer's arrangement of this module's screens.\n")
+	installScope("layout-w", "  - scope: layouts:read\n    reason: Read the viewer's arrangement of this module's screens.\n")
+	readTok := c.ContextFor(coretest.Staff, "layout-r", "")
+	readBot := c.ModuleClient("layout-r")
+	if got := readBot.Do(http.MethodGet, "/api/v1/modules/layout-r/layout-pages/review", nil, coretest.ContextHeader, readTok); got.Code != http.StatusOK || !strings.Contains(got.Body, "intro") {
+		t.Fatalf("read-only arrangement: %d %s", got.Code, got.Body)
+	}
+	if denied := readBot.Do(http.MethodPost, "/api/v1/modules/layout-r/layout-pages/review/panels/intro/hide", map[string]any{}, coretest.ContextHeader, readTok); denied.Code != http.StatusForbidden {
+		t.Fatalf("read-only write: %d %s", denied.Code, denied.Body)
+	}
+	writeTok := c.ContextFor(coretest.Staff, "layout-w", "")
+	writeBot := c.ModuleClient("layout-w")
+	if denied := writeBot.Do(http.MethodGet, "/api/v1/modules/layout-w/layout-pages/review", nil, coretest.ContextHeader, writeTok); denied.Code != http.StatusForbidden {
+		t.Fatalf("write-only read: %d %s", denied.Code, denied.Body)
+	}
+	ack := writeBot.Do(http.MethodPost, "/api/v1/modules/layout-w/layout-pages/review/panels/intro/hide", map[string]any{}, coretest.ContextHeader, writeTok)
+	if ack.Code != http.StatusOK || !strings.Contains(ack.Body, `"acknowledged":true`) || strings.Contains(ack.Body, "intro") || strings.Contains(ack.Body, "setups") {
+		t.Fatalf("write-only acknowledgement: %d %s", ack.Code, ack.Body)
+	}
+	if working := c.As(coretest.Staff).Must(http.StatusOK, "GET", "/api/v1/me/layout?page=m.layout-w.review", nil); !strings.Contains(working.Body, `"hidden":true`) {
+		t.Fatalf("write-only hide did not stick: %s", working.Body)
+	}
+	quiet := writeBot.Do(http.MethodPost, "/api/v1/modules/layout-w/layout-pages/review/setups", map[string]any{"name": "Quiet name", "default": false}, coretest.ContextHeader, writeTok)
+	if quiet.Code != http.StatusOK || strings.Contains(quiet.Body, "Quiet name") || strings.Contains(quiet.Body, "panels") {
+		t.Fatalf("write-only save: %d %s", quiet.Code, quiet.Body)
+	}
+	if c.Count(`SELECT count(*) FROM home_layouts WHERE name = 'Quiet name'`) != 1 {
+		t.Fatal("write-only save did not store the setup")
+	}
+	if c.Count(`SELECT count(*) FROM events WHERE summary LIKE '%Quiet name%'`) != 0 {
+		t.Fatal("write-only save published the setup name")
+	}
 	pageA := modulekit.LayoutPageID(modA, "review")
 	pagesListed := func(who string) string {
 		t.Helper()
@@ -366,20 +412,22 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 	if n := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'module:` + modA + `' AND field = 'layout.read'`); n != beforeRead+1 {
 		t.Fatalf("layout read audit rows %d, before %d", n, beforeRead)
 	}
+	beforeCreated := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.created' AND summary = 'Saved a layout setup'`)
 	saved := botA.Do(http.MethodPost, savePath, map[string]any{"name": "Replay queue", "default": false}, coretest.ContextHeader, staffTok, "Idempotency-Key", "layout-replay-1")
 	if saved.Code != http.StatusOK || !strings.Contains(saved.Body, "Replay queue") {
 		t.Fatalf("save setup: %d %s", saved.Code, saved.Body)
 	}
-	savedN := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.saved' AND summary LIKE '%Replay queue%'`)
+	savedN := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.created' AND summary = 'Saved a layout setup'`)
 	rows := c.Count(`SELECT count(*) FROM home_layouts WHERE name = 'Replay queue'`)
-	if savedN != 1 || rows != 1 {
-		t.Fatalf("save published %d events and stored %d setups", savedN, rows)
+	named := c.Count(`SELECT count(*) FROM events WHERE summary LIKE '%Replay queue%' OR summary LIKE '%My queue%'`)
+	if savedN != beforeCreated+1 || rows != 1 || named != 0 {
+		t.Fatalf("save published %d events (%d before), stored %d setups, and %d summaries named a setup", savedN, beforeCreated, rows, named)
 	}
 	replay := botA.Do(http.MethodPost, savePath, map[string]any{"name": "Replay queue", "default": false}, coretest.ContextHeader, staffTok, "Idempotency-Key", "layout-replay-1")
 	if replay.Code != saved.Code || replay.Body != saved.Body {
 		t.Fatalf("replay: %d %s", replay.Code, replay.Body)
 	}
-	if n, rows := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.saved' AND summary LIKE '%Replay queue%'`), c.Count(`SELECT count(*) FROM home_layouts WHERE name = 'Replay queue'`); n != 1 || rows != 1 {
+	if n, rows := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.created' AND summary = 'Saved a layout setup'`), c.Count(`SELECT count(*) FROM home_layouts WHERE name = 'Replay queue'`); n != savedN || rows != 1 {
 		t.Fatalf("replay published %d events and stored %d setups", n, rows)
 	}
 	if conflict := botA.Do(http.MethodPost, savePath, map[string]any{"name": "Other queue", "default": false}, coretest.ContextHeader, staffTok, "Idempotency-Key", "layout-replay-1"); conflict.Code != http.StatusConflict {

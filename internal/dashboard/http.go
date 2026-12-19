@@ -299,8 +299,12 @@ type layoutWrite struct {
 }
 
 func (h *Handler) putWorkingJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	raw, ok := readJSON(w, r)
+	if !ok {
+		return
+	}
 	var in layoutWrite
-	if err := help.Decode(r, &in); err != nil {
+	if err := decodeJSON(raw, &in); err != nil {
 		help.WriteErr(w, err)
 		return
 	}
@@ -309,12 +313,21 @@ func (h *Handler) putWorkingJSON(w http.ResponseWriter, r *http.Request, p domai
 		return
 	}
 	page := pageParam(r)
-	ws, err := h.Svc.PutWorkingOn(r.Context(), p, page, *in.Widgets)
+	canon, err := json.Marshal(struct {
+		Page string          `json:"page"`
+		Body json.RawMessage `json:"body"`
+	}{page, raw})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, h.workingLayout(r, p, page, ws))
+	h.finishJSON(w, r, p, "putWorking", canon, func(ctx context.Context) (int, any, error) {
+		ws, err := h.Svc.PutWorkingOn(ctx, p, page, *in.Widgets)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, h.workingLayout(r, p, page, ws), nil
+	})
 }
 
 func (h *Handler) layoutsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -327,8 +340,12 @@ func (h *Handler) layoutsJSON(w http.ResponseWriter, r *http.Request, p domain.P
 }
 
 func (h *Handler) createLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	raw, ok := readJSON(w, r)
+	if !ok {
+		return
+	}
 	var in layoutWrite
-	if err := help.Decode(r, &in); err != nil {
+	if err := decodeJSON(raw, &in); err != nil {
 		help.WriteErr(w, err)
 		return
 	}
@@ -336,12 +353,22 @@ func (h *Handler) createLayoutJSON(w http.ResponseWriter, r *http.Request, p dom
 		help.WriteErr(w, domain.Invalid("body", "name and widgets are required"))
 		return
 	}
-	l, err := h.Svc.SaveLayoutOn(r.Context(), p, pageParam(r), *in.Name, *in.Widgets)
+	page := pageParam(r)
+	canon, err := json.Marshal(struct {
+		Page string          `json:"page"`
+		Body json.RawMessage `json:"body"`
+	}{page, raw})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusCreated, l)
+	h.finishJSON(w, r, p, "createLayout", canon, func(ctx context.Context) (int, any, error) {
+		l, err := h.Svc.SaveLayoutOn(ctx, p, page, *in.Name, *in.Widgets)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusCreated, l, nil
+	})
 }
 
 func (h *Handler) layoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -354,47 +381,137 @@ func (h *Handler) layoutJSON(w http.ResponseWriter, r *http.Request, p domain.Pr
 }
 
 func (h *Handler) patchLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	raw, ok := readJSON(w, r)
+	if !ok {
+		return
+	}
 	var in layoutWrite
-	if err := help.Decode(r, &in); err != nil {
+	if err := decodeJSON(raw, &in); err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	l, err := h.Svc.UpdateLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")), in.Name, in.Widgets)
+	id := r.PathValue("layout_id")
+	canon, err := json.Marshal(struct {
+		ID   string          `json:"id"`
+		Body json.RawMessage `json:"body"`
+	}{id, raw})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, l)
+	h.finishJSON(w, r, p, "patchLayout", canon, func(ctx context.Context) (int, any, error) {
+		l, err := h.Svc.UpdateLayout(ctx, p, domain.ID(id), in.Name, in.Widgets)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, l, nil
+	})
 }
 
 func (h *Handler) deleteLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	if err := h.Svc.DeleteLayout(r.Context(), p, domain.ID(r.PathValue("layout_id"))); err != nil {
+	id := r.PathValue("layout_id")
+	page := strings.TrimSpace(r.URL.Query().Get("page"))
+	canon, err := json.Marshal(struct {
+		ID   string `json:"id"`
+		Page string `json:"page"`
+	}{id, page})
+	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	h.finishJSON(w, r, p, "deleteLayout", canon, func(ctx context.Context) (int, any, error) {
+		if err := h.Svc.DeleteLayout(ctx, p, domain.ID(id)); err != nil {
+			return 0, nil, err
+		}
+		return http.StatusNoContent, nil, nil
+	})
 }
 
 func (h *Handler) defaultLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	// page= names the page the layout must be of; without it the id alone decides.
 	page := strings.TrimSpace(r.URL.Query().Get("page"))
-	l, err := h.Svc.SetDefaultLayoutOn(r.Context(), p, page, domain.ID(r.PathValue("layout_id")))
+	id := r.PathValue("layout_id")
+	canon, err := json.Marshal(struct {
+		ID   string `json:"id"`
+		Page string `json:"page"`
+	}{id, page})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, l)
+	h.finishJSON(w, r, p, "defaultLayout", canon, func(ctx context.Context) (int, any, error) {
+		l, err := h.Svc.SetDefaultLayoutOn(ctx, p, page, domain.ID(id))
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, l, nil
+	})
 }
 
 func (h *Handler) applyLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	// page= names the page the layout must be of; without it the id alone decides.
 	page := strings.TrimSpace(r.URL.Query().Get("page"))
-	l, err := h.Svc.ApplyLayoutOn(r.Context(), p, page, domain.ID(r.PathValue("layout_id")))
+	id := r.PathValue("layout_id")
+	canon, err := json.Marshal(struct {
+		ID   string `json:"id"`
+		Page string `json:"page"`
+	}{id, page})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, l)
+	h.finishJSON(w, r, p, "applyLayout", canon, func(ctx context.Context) (int, any, error) {
+		l, err := h.Svc.ApplyLayoutOn(ctx, p, page, domain.ID(id))
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, l, nil
+	})
+}
+
+// readJSON reads a request body up to 1 MB. A too-large body is already answered.
+func readJSON(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		help.WriteErr(w, domain.Invalid("body", "request body is too large"))
+		return nil, false
+	}
+	return raw, true
+}
+
+// decodeJSON decodes raw with the same rules as help.Decode.
+func decodeJSON(raw []byte, dst any) error {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return domain.Invalid("body", "request body must be a JSON object with the documented fields")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return domain.Invalid("body", "request body must be a JSON object with the documented fields")
+	}
+	return nil
+}
+
+// finishJSON runs a layout write once per Idempotency-Key. The same key and body replay
+// the stored answer and do not audit or publish again. A different body conflicts.
+func (h *Handler) finishJSON(w http.ResponseWriter, r *http.Request, p domain.Principal, op string, canon []byte, run func(context.Context) (int, any, error)) {
+	var status int
+	var out any
+	var err error
+	if h.Idem != nil {
+		status, out, _, err = h.Idem(r.Context(), p, op, r.Header.Get("Idempotency-Key"), canon, run)
+	} else {
+		status, out, err = run(r.Context())
+	}
+	if err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	if status == http.StatusNoContent {
+		w.WriteHeader(status)
+		return
+	}
+	help.WriteJSON(w, status, out)
 }
 
 func (h *Handler) resetOptionsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

@@ -76,6 +76,16 @@ func TestPayScreensDrawPanels(t *testing.T) {
 	f := r.f
 	for _, s := range screens {
 		body := f.staff.must(http.StatusOK, "GET", s.path, nil).body
+		if s.page == billing.LayoutPlanNew || s.page == billing.LayoutPlanEdit {
+			link := regexp.MustCompile(`<a [^>]*id="edit-layout"[^>]*>`).FindString(body)
+			href := regexp.MustCompile(`href="([^"]+)"`).FindStringSubmatch(link)
+			if href == nil || strings.Contains(href[1], "draft=") || strings.Contains(href[1], "total=") {
+				t.Fatalf("%s customize allocated a draft: %s", s.path, link)
+			}
+			if s.page == billing.LayoutPlanNew && !strings.Contains(html.UnescapeString(href[1]), "matter_id=") {
+				t.Fatalf("new plan customize lost the matter: %s", href[1])
+			}
+		}
 		for _, want := range append([]string{`id="page-setups"`, `data-page="` + s.page + `"`, `id="edit-layout"`, `matter-grid billing-grid one`}, s.wants...) {
 			if !strings.Contains(body, want) {
 				t.Fatalf("%s lacks %q", s.path, want)
@@ -180,8 +190,18 @@ func TestPayScreensDrawPanels(t *testing.T) {
 	}
 	bad := planPageForms(t, f.staff.must(http.StatusOK, "GET", screens[0].path, nil).body, "/billing/plans/new")[0]
 	bad.Set("total", "not-money")
-	if refused := planSubmit(f.staff, "/billing/plans/new", bad); refused.code != http.StatusUnprocessableEntity || strings.Contains(refused.body, "draft=") {
-		t.Fatalf("invalid plan stored a draft: %d", refused.code)
+	refused := planSubmit(f.staff, "/billing/plans/new", bad)
+	refusedLink := regexp.MustCompile(`href="([^"]+)"`).FindStringSubmatch(regexp.MustCompile(`<a [^>]*id="edit-layout"`).FindString(refused.body))
+	if refused.code != http.StatusUnprocessableEntity || strings.Contains(refused.body, "draft=") || refusedLink == nil || !strings.Contains(html.UnescapeString(refusedLink[1]), "matter_id=") || strings.Contains(refusedLink[1], "not-money") || strings.Contains(refusedLink[1], "total=") {
+		t.Fatalf("invalid plan stored a draft: %d %s", refused.code, refusedLink)
+	}
+	over := planPageForms(t, f.staff.must(http.StatusOK, "GET", screens[0].path, nil).body, "/billing/plans/new")[0]
+	over.Set("total", "300.00")
+	over.Set("down_payment", "500.00")
+	over.Set("installment_count", "2")
+	over.Set("first_on", planDay(3))
+	if failed := planSubmit(f.staff, "/billing/plans/new", over); failed.code == http.StatusOK || strings.Contains(failed.body, "draft=") {
+		t.Fatalf("failed preview stored a draft: %d", failed.code)
 	}
 	f.staff.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/schedule/hide?page="+billing.LayoutPlanEdit, nil)
 	editCustom := f.staff.must(http.StatusOK, "GET", html.UnescapeString(editHref[1]), nil).body

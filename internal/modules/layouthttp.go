@@ -13,8 +13,12 @@ import (
 // context token (X-Togavsu-Context-Token): the call then runs as the viewer, and the
 // dashboard keeps the arrangement under the viewer's account, the same layout
 // /api/v1/me/layout?page=m.<module>.<page> reads. A module reaches only the pages it declares,
-// and only for the viewer its context token names. Every call answers the arrangement
-// as it stands after the call, so the module can draw it straight away.
+// and only for the viewer its context token names.
+//
+// layouts:read returns the arrangement. layouts:write changes it. A token with both
+// gets the arrangement after the change. A token with only layouts:write still makes
+// the change, and the answer is an acknowledgement with no panels, setups, or names.
+// Drawing the screen needs layouts:read.
 //
 //	GET    /api/v1/modules/{module_id}/layout-pages/{page}
 //	POST   /api/v1/modules/{module_id}/layout-pages/{page}/panels/{panel}/{op}  {"past": "<panel>"}
@@ -72,10 +76,16 @@ func layoutCall(r *http.Request, c Caller) (module, page string, err error) {
 	return module, page, nil
 }
 
-// layoutAnswer writes the arrangement after a change, or the change's error.
+// layoutAnswer writes the arrangement after a change, or the change's error. A write
+// without layouts:read gets only an acknowledgement, so the answer stays inside the
+// token's approved read scope.
 func (h *Handler) layoutAnswer(w http.ResponseWriter, r *http.Request, c Caller, err error) {
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if c.Bearer && !hasScope(c.Scopes, "layouts:read") {
+		writeResult(w, http.StatusOK, map[string]bool{"acknowledged": true}, nil)
 		return
 	}
 	h.layoutGet(w, r, c)

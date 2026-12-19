@@ -220,3 +220,74 @@ func TestModuleResetUsesTheDefaultOrTheStandard(t *testing.T) {
 		t.Fatalf("reset opened %q, want the saved default", a.Current)
 	}
 }
+
+// A module principal is held to its own pages at the shared layout methods, including
+// a list and an id lookup. Staff keep the access they had.
+func TestModulePrincipalUsesOnlyItsPages(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t, nil)
+	if err := svc.RegisterPage(testPage()); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"mod-a", "mod-b"} {
+		if err := svc.AddModulePages(m, []pagelayout.Page{reviewPage(m)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pageA := pagelayout.ModulePageID("mod-a", "review")
+	pageB := pagelayout.ModulePageID("mod-b", "review")
+	own := asModule(staffP, "mod-a")
+	other := asModule(staffP, "mod-b")
+	ws, err := svc.WorkingOn(ctx, own, pageA)
+	if err != nil || len(ws) == 0 {
+		t.Fatalf("own working layout: %v %v", ws, err)
+	}
+	saved, err := svc.SaveLayoutOn(ctx, own, pageA, "Mine", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Layout(ctx, own, saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ls, err := svc.LayoutsOn(ctx, own, pageA); err != nil || len(ls) != 1 {
+		t.Fatalf("own list: %v %v", ls, err)
+	}
+	if _, err := svc.UpdateLayout(ctx, own, saved.ID, nil, &ws); err != nil {
+		t.Fatal(err)
+	}
+	adminOwn := asModule(adminP, "mod-a")
+	if _, err := svc.SetRoleLayoutOn(ctx, adminOwn, "staff", pageA, ws); err != nil {
+		t.Fatalf("own role layout: %v", err)
+	}
+	if _, err := svc.GetRoleLayoutOn(ctx, adminOwn, "staff", pageA); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []struct {
+		name, want string
+		err        error
+	}{
+		{"working", domain.CodeForbidden, func() error { _, err := svc.WorkingOn(ctx, other, pageA); return err }()},
+		{"list", domain.CodeForbidden, func() error { _, err := svc.LayoutsOn(ctx, other, pageA); return err }()},
+		{"save", domain.CodeForbidden, func() error { _, err := svc.SaveLayoutOn(ctx, other, pageA, "Nope", ws); return err }()},
+		{"read", domain.CodeNotFound, func() error { _, err := svc.Layout(ctx, other, saved.ID); return err }()},
+		{"update", domain.CodeNotFound, func() error { _, err := svc.UpdateLayout(ctx, other, saved.ID, nil, &ws); return err }()},
+		{"delete", domain.CodeNotFound, svc.DeleteLayout(ctx, other, saved.ID)},
+		{"core", domain.CodeForbidden, func() error { _, err := svc.WorkingOn(ctx, own, "matter"); return err }()},
+		{"home", domain.CodeForbidden, func() error { _, err := svc.LayoutsOn(ctx, own, HomePage); return err }()},
+		{"other role", domain.CodeForbidden, func() error { _, err := svc.GetRoleLayoutOn(ctx, adminOwn, "staff", pageB); return err }()},
+		{"core role", domain.CodeForbidden, func() error { _, err := svc.SetRoleLayoutOn(ctx, adminOwn, "staff", "matter", ws); return err }()},
+	} {
+		if code(call.err) != call.want {
+			t.Fatalf("%s: got %v, want %s", call.name, call.err, call.want)
+		}
+	}
+	if _, err := svc.WorkingOn(ctx, staffP, "matter"); err != nil {
+		t.Fatalf("staff matter: %v", err)
+	}
+	if _, err := svc.WorkingOn(ctx, staffP, pageA); err != nil {
+		t.Fatalf("staff module page: %v", err)
+	}
+	if err := svc.DeleteLayout(ctx, staffP, saved.ID); err != nil {
+		t.Fatalf("staff delete: %v", err)
+	}
+}

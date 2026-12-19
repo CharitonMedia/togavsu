@@ -131,6 +131,15 @@ the manifest doesn't list answers `not_found`, a call with no context token answ
 `validation`, and a full set of saved setups answers `layout_limit`. Match on
 `modulekit.Code(err)`, never on the message.
 
+Declare `layouts:read` to read an arrangement and `layouts:write` to change one,
+including a role's starting layout. A token needs both to receive the arrangement
+after a change. A token with only `layouts:write` can still make the change; the
+answer is `{"acknowledged": true}` and does not include panels, saved setups, or
+their names. A token with only `layouts:read` can read and cannot change. A token
+with neither is refused. The same ownership rule applies when the module calls the
+shared layout API: it can read and write only `m.<its id>.<page>`, not another
+module's page, a core page, or home.
+
 The arrangement (`LayoutArrangement`) holds:
 
 - `panels`: every panel in display order, main column first, then side, hidden ones in

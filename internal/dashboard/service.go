@@ -359,10 +359,19 @@ func rolePage(page string) string {
 	return page
 }
 
+// layoutCommitCtx marks a commitLayout already in progress. A shared write called from
+// a module method joins that commit, so the change is audited and published once.
+type layoutCommitCtx struct{}
+
 // commitLayout runs write, then records change and, when action is set, publishes that
 // event. With a pool they share one transaction, so a failed audit rolls the write
-// back and a replay that skips write publishes nothing.
+// back and a replay that skips write publishes nothing. A call already inside
+// commitLayout only runs write.
 func (s *Service) commitLayout(ctx context.Context, p domain.Principal, change audit.Change, action, summary string, write func(context.Context) error) error {
+	if ctx.Value(layoutCommitCtx{}) != nil {
+		return write(ctx)
+	}
+	ctx = context.WithValue(ctx, layoutCommitCtx{}, struct{}{})
 	run := func(ctx context.Context) error {
 		if err := write(ctx); err != nil {
 			return err
@@ -445,6 +454,9 @@ func (s *Service) GetRoleLayout(ctx context.Context, p domain.Principal, role st
 
 // GetRoleLayoutOn is the admin read of a role's starting layout of page.
 func (s *Service) GetRoleLayoutOn(ctx context.Context, p domain.Principal, role, page string) (RoleLayout, error) {
+	if err := s.moduleOwns(p, rolePage(page)); err != nil {
+		return RoleLayout{}, err
+	}
 	if err := admin(p); err != nil {
 		return RoleLayout{}, err
 	}
@@ -464,6 +476,10 @@ func (s *Service) SetRoleLayout(ctx context.Context, p domain.Principal, role st
 // names the page's panels, checked as a user's own layout of the page is; an admin page
 // takes a starting layout for the admin role only.
 func (s *Service) SetRoleLayoutOn(ctx context.Context, p domain.Principal, role, page string, ws []LayoutWidget) (RoleLayout, error) {
+	page = rolePage(page)
+	if err := s.moduleOwns(p, page); err != nil {
+		return RoleLayout{}, err
+	}
 	if err := admin(p); err != nil {
 		return RoleLayout{}, err
 	}
@@ -471,7 +487,6 @@ func (s *Service) SetRoleLayoutOn(ctx context.Context, p domain.Principal, role,
 	if err != nil {
 		return RoleLayout{}, domain.Invalid("role", "unknown role")
 	}
-	page = rolePage(page)
 	as := domain.Principal{UserID: p.UserID, Roles: []domain.Role{r}}
 	if page == HomePage {
 		err = s.validateWidgets(as, ws)
@@ -510,9 +525,25 @@ func (s *Service) SetRoleLayoutOn(ctx context.Context, p domain.Principal, role,
 	return l, nil
 }
 
-// pageOK is the staff check plus a known page id.
+// moduleOwns refuses a module principal on any page it did not declare, including
+// another module's page, a core page, and home. A staff session has no module id.
+func (s *Service) moduleOwns(p domain.Principal, page string) error {
+	if p.ModuleID == "" {
+		return nil
+	}
+	mod, _, ok := pagelayout.SplitModulePage(page)
+	if !ok || mod != p.ModuleID {
+		return domain.Forbidden("a module arranges only the pages it declares")
+	}
+	return nil
+}
+
+// pageOK is the staff check, the module's own pages, and a known page id.
 func (s *Service) pageOK(p domain.Principal, page string) error {
 	if err := staff(p); err != nil {
+		return err
+	}
+	if err := s.moduleOwns(p, page); err != nil {
 		return err
 	}
 	if page == HomePage {
@@ -576,7 +607,22 @@ func (s *Service) PutWorkingOn(ctx context.Context, p domain.Principal, page str
 	if ws == nil {
 		ws = []LayoutWidget{}
 	}
-	if err := s.d.Store.PutWorking(ctx, p.UserID, page, ws, s.d.Now().UTC()); err != nil {
+	prev, _, err := s.d.Store.Working(ctx, p.UserID, page)
+	if err != nil {
+		return nil, err
+	}
+	oldRaw, err := encodeWidgets(prev)
+	if err != nil {
+		return nil, err
+	}
+	newRaw, err := encodeWidgets(ws)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.commitLayout(ctx, p, layoutChange(p, "layout", "working", oldRaw, newRaw, "layout.updated"),
+		"layout.updated", "Updated the working layout", func(ctx context.Context) error {
+			return s.d.Store.PutWorking(ctx, p.UserID, page, ws, s.d.Now().UTC())
+		}); err != nil {
 		return nil, err
 	}
 	return cloneWidgets(ws), nil
@@ -696,7 +742,9 @@ func (s *Service) SaveLayoutOn(ctx context.Context, p domain.Principal, page, na
 			return Layout{}, &domain.APIError{Code: CodeLayoutLimit, Message: fmt.Sprintf("You can save up to %d layouts on each page, and this page is full. Delete or overwrite one of its layouts first.", limit)}
 		}
 		l := Layout{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: p.UserID, UserID: p.UserID, Page: page, Name: name, Slot: slot, Widgets: cloneWidgets(ws)}
-		err = s.d.Store.InsertLayout(ctx, l)
+		err = s.commitLayout(ctx, p, layoutChange(p, "layout", "save", "", name, "layout.created"), "layout.created", "Saved a layout setup", func(ctx context.Context) error {
+			return s.d.Store.InsertLayout(ctx, l)
+		})
 		if errors.Is(err, ErrSlotTaken) {
 			continue
 		}
@@ -750,29 +798,35 @@ func (s *Service) UpdateLayout(ctx context.Context, p domain.Principal, id domai
 		}
 	}
 	l.UpdatedAt = s.d.Now().UTC()
-	if err := s.d.Store.UpdateLayout(ctx, l); err != nil {
+	if err := s.commitLayout(ctx, p, layoutChange(p, "layout", "update", "", string(id), "layout.updated"), "layout.updated", "Updated a saved layout", func(ctx context.Context) error {
+		err := s.d.Store.UpdateLayout(ctx, l)
 		if errors.Is(err, ErrNotFound) {
-			return Layout{}, domain.NotFound("layout")
+			return domain.NotFound("layout")
 		}
+		return err
+	}); err != nil {
 		return Layout{}, err
 	}
 	return l, nil
 }
 
-// DeleteLayout removes a saved layout. It checks no page, so a user can still clear
-// away a setup of a page they can no longer arrange; deleting reads and changes nothing
-// else.
+// DeleteLayout removes a saved layout. A staff user can still clear a setup of a page
+// they can no longer arrange. A module can delete only a setup of a page it declares.
 func (s *Service) DeleteLayout(ctx context.Context, p domain.Principal, id domain.ID) error {
-	if err := staff(p); err != nil {
+	if p.ModuleID != "" {
+		if _, err := s.raw(ctx, p, id); err != nil {
+			return err
+		}
+	} else if err := staff(p); err != nil {
 		return err
 	}
-	if err := s.d.Store.DeleteLayout(ctx, p.UserID, id); err != nil {
+	return s.commitLayout(ctx, p, layoutChange(p, "layout", "delete", "", string(id), "layout.deleted"), "layout.deleted", "Deleted a saved layout", func(ctx context.Context) error {
+		err := s.d.Store.DeleteLayout(ctx, p.UserID, id)
 		if errors.Is(err, ErrNotFound) {
 			return domain.NotFound("layout")
 		}
 		return err
-	}
-	return nil
+	})
 }
 
 // SetDefaultLayout marks one saved layout as the user's default for its page: the
@@ -791,10 +845,13 @@ func (s *Service) SetDefaultLayoutOn(ctx context.Context, p domain.Principal, pa
 	if page != "" && l.Page != page {
 		return Layout{}, domain.NotFound("layout")
 	}
-	if err := s.d.Store.SetDefault(ctx, p.UserID, l.Page, id, s.d.Now().UTC()); err != nil {
+	if err := s.commitLayout(ctx, p, layoutChange(p, "layout", "default", "", string(id), "layout.default_set"), "layout.default_set", "Set the default layout", func(ctx context.Context) error {
+		err := s.d.Store.SetDefault(ctx, p.UserID, l.Page, id, s.d.Now().UTC())
 		if errors.Is(err, ErrNotFound) {
-			return Layout{}, domain.NotFound("layout")
+			return domain.NotFound("layout")
 		}
+		return err
+	}); err != nil {
 		return Layout{}, err
 	}
 	return s.Layout(ctx, p, id)
@@ -842,7 +899,10 @@ func (s *Service) ApplyLayoutOn(ctx context.Context, p domain.Principal, page st
 			page = l.Page
 		}
 	}
-	if err := s.d.Store.PutWorking(ctx, p.UserID, page, l.Widgets, s.d.Now().UTC()); err != nil {
+	if err := s.commitLayout(ctx, p, layoutChange(p, "layout", "apply", "", string(id), "layout.applied"), "layout.applied", "Opened a saved layout", func(ctx context.Context) error {
+		_, err := s.PutWorkingOn(ctx, p, page, l.Widgets)
+		return err
+	}); err != nil {
 		return Layout{}, err
 	}
 	l.Widgets = s.visibleOn(p, page, l.Widgets)

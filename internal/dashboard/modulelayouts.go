@@ -207,7 +207,7 @@ func (s *Service) ModuleSaveSetup(ctx context.Context, p domain.Principal, modul
 		return Layout{}, err
 	}
 	var l Layout
-	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "save", "", name, "layout.saved"), "layout.saved", "Saved setup "+name+" on "+id, func(ctx context.Context) error {
+	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "save", "", name, "layout.created"), "layout.created", "Saved a layout setup", func(ctx context.Context) error {
 		var err error
 		l, err = s.SaveLayoutOn(ctx, p, id, name, ws)
 		if err != nil || !makeDefault {
