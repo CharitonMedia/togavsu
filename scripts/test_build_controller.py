@@ -5272,7 +5272,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-ZEN_MODELS = ["gemini-4-hydrogen", "deepseek-v4.1-flash-free"]
+ZEN_MODELS = ["deepseek-v4.1-flash-free", "big-pickle"]
 NVIDIA_MODELS = ["moonshotai/kimi-k3.1-pro", "z-ai/glm-5.3-flash", "nvidia/nemotron-3-ultra-550b-a55b"]
 ROLLOVER = ["cursor-tag", "cursor", "zen", "nvidia", "claude"]
 

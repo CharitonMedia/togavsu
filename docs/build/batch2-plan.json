@@ -9,14 +9,8 @@
   "cursor_model": "auto",
   "worker_rollover": [
     "cursor-tag",
-    "zen",
     "nvidia",
     "claude"
-  ],
-  "zen_models": [
-    "deepseek-v4.1-flash-free",
-    "big-pickle",
-    "mimo-v2.6-flash-free"
   ],
   "nvidia_models": [
     "moonshotai/kimi-k3.1-pro",
