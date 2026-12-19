@@ -238,7 +238,7 @@ func TestPortableReviewScreen(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatal(body)
 	}
-	for _, want := range []string{"Review status", "not_evaluated", "Record-level findings, counts, and source identifiers are hidden", "validate the export", "Commit is not available", "Cancel review", "Reload", reviewCSRF} {
+	for _, want := range []string{"Review status", "not_evaluated", "This summary omits record details", "validate the export", "Commit is not available", "Cancel review", "Reload", reviewCSRF} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q\n%s", want, body)
 		}

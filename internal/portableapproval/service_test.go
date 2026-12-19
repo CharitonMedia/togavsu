@@ -264,6 +264,9 @@ func TestOfferListsOnlyEligibleNewContacts(t *testing.T) {
 	if len(offer.Eligible) != 2 || offer.Eligible[0] != "c-next" || offer.Eligible[1] != "c-ready" {
 		t.Fatalf("eligible %+v", offer.Eligible)
 	}
+	if offer.UnmappedContacts != 1 {
+		t.Fatalf("unmapped contacts: %d", offer.UnmappedContacts)
+	}
 	one, err := fx.approval.Revision(ctx, fx.admin, fx.selection("c-ready", "c-next"))
 	if err != nil || offer.Revision != one || len(offer.SourceIDs) != 2 {
 		t.Fatalf("revision %s offer %s err %v", one, offer.Revision, err)
@@ -298,16 +301,16 @@ func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shown, err := fx.approval.eligibleShown(ctx, fx.admin, bound)
-	if err != nil || len(shown) != 1 {
+	shown, unmapped, err := fx.approval.eligibleShown(ctx, fx.admin, bound)
+	if err != nil || len(shown) != 1 || unmapped != 0 {
 		t.Fatalf("baseline shown %v err %v", shown, err)
 	}
 	for _, code := range []string{"checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document"} {
 		t.Run(code, func(t *testing.T) {
 			blocked := bound
 			blocked.preview.Findings = []portableimport.Finding{{Code: code, Entity: "files", SourceID: "unrelated"}}
-			shown, err := fx.approval.eligibleShown(ctx, fx.admin, blocked)
-			if err != nil || len(shown) != 0 {
+			shown, unmapped, err := fx.approval.eligibleShown(ctx, fx.admin, blocked)
+			if err != nil || len(shown) != 0 || unmapped != 0 {
 				t.Fatalf("shown %v err %v", shown, err)
 			}
 			_, err = fx.approval.deriveFrom(ctx, selection, blocked)
