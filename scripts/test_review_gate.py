@@ -120,7 +120,7 @@ class ReviewContextTests(unittest.TestCase):
 
     def context(self, *names):
         event = self.cwd / "event.json"
-        event.write_text(json.dumps({"pull_request": {"number": 7, "title": "T", "body": "B", "labels": labels(*names)}}))
+        event.write_text(json.dumps({"pull_request": {"number": 7, "title": "T", "body": "B", "base": {"ref": "main"}, "labels": labels(*names)}}))
         env = dict(os.environ, GITHUB_EVENT_PATH=str(event), BASE_SHA="a" * 40, HEAD_SHA="b" * 40)
         run = subprocess.run([sys.executable, "-c", step_script("Prepare exact revision context")],
                              cwd=self.cwd, env=env, capture_output=True, text=True)
@@ -142,7 +142,7 @@ class ReviewContextTests(unittest.TestCase):
         self.assertIsNone(self.context("togavsu-task:no-such-task"))
         self.assertEqual(self.context("togavsu-task:b3-cu3")["task_id"], "b3-cu3")
 
-    def live(self, task_id, head, *names, title="T", text="B", base="a" * 40, ref="main"):
+    def live(self, task_id, head, *names, title="T", text="B", base="a" * 40, ref="main", reviewed_ref="main"):
         body = json.dumps({"head": {"sha": head}, "base": {"sha": base, "ref": ref},
                            "labels": labels(*names), "title": title, "body": text}).encode()
 
@@ -158,7 +158,7 @@ class ReviewContextTests(unittest.TestCase):
         server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
-        (self.cwd / "review-context.json").write_text(json.dumps({"pr": 7, "task_id": task_id, "title": "T", "body": "B"}))
+        (self.cwd / "review-context.json").write_text(json.dumps({"pr": 7, "task_id": task_id, "base_ref": reviewed_ref, "title": "T", "body": "B"}))
         env = dict(os.environ, API_URL=f"http://127.0.0.1:{server.server_port}", REPO="o/r",
                    GH_TOKEN="t", HEAD_SHA="b" * 40, BASE_SHA="a" * 40)
         env.pop("HTTP_PROXY", None); env.pop("http_proxy", None)
@@ -180,6 +180,9 @@ class ReviewContextTests(unittest.TestCase):
     def test_live_base_must_be_the_reviewed_base(self):
         self.assertNotEqual(self.live("unassigned", "b" * 40, base="c" * 40), 0)
         self.assertNotEqual(self.live("unassigned", "b" * 40, ref="release"), 0)
+        # A PR into any branch passes while its target is the one that was reviewed.
+        self.assertEqual(self.live("unassigned", "b" * 40, ref="integration/x", reviewed_ref="integration/x"), 0)
+        self.assertNotEqual(self.live("unassigned", "b" * 40, ref="main", reviewed_ref="integration/x"), 0)
 
     def test_live_title_and_description_must_be_the_reviewed_ones(self):
         self.assertNotEqual(self.live("unassigned", "b" * 40, title="Other"), 0)
