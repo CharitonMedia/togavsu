@@ -5685,6 +5685,7 @@ class RolloverTagLaneTests(unittest.TestCase):
         run = remote.load()[LANE_AGENT]["runs"][-1]
         self.assertNotIn("refused", run)
         self.assertTrue(run.get("stopped"))
+        self.assertIn(9999, run["acks"])
 
     def test_an_answer_after_a_silence_refusal_restores_the_operator_hold(self):
         remote = self.tag_lanes()
@@ -5701,6 +5702,97 @@ class RolloverTagLaneTests(unittest.TestCase):
         run = remote.load()[LANE_AGENT]["runs"][-1]
         self.assertNotIn("refused", run)
         self.assertTrue(run.get("stopped"))
+        self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 1)  # No new tag while it may run.
+        self.assertIn(9999, run["acks"])  # The late "Taking a look" is kept for the operator and a later finish.
+
+    def silent_refusal(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        self.assertEqual(remote.agent(self.record)["status"], "ERROR")
+        return remote
+
+    def test_a_late_answer_found_right_before_the_next_tag_holds_the_lane(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")  # Cursor's limit has passed: the lane may be tagged again.
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999  # Cursor answered after the last tick and before the retry.
+        posted = len(remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.halt)
+        self.assertEqual(len(remote.comments), posted)  # No second tag while Cursor may be working.
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
+        self.assertIn(9999, run["acks"])
+
+    def test_the_retry_tag_goes_out_when_cursor_stayed_silent(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        posted = len(remote.comments)
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertEqual(len(remote.comments), posted + 1)
+
+    def test_a_lost_delete_response_still_finishes_the_withdrawal(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        tag = run["comment_id"]
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        real = remote.gh
+
+        def lost(path, method="GET", payload=None, binary=False):
+            answer = real(path, method, payload, binary)
+            if method == "DELETE":
+                raise RuntimeError("gh: Bad Gateway (HTTP 502)")  # GitHub deleted the tag; the answer was lost.
+            return answer
+        remote.gh = lost
+        with self.assertRaises(Exception):
+            remote.agent(self.record)
+        remote.gh = real
+        self.assertNotIn(tag, [c["id"] for c in remote.comments])
+        self.assertIn("withdrawing", remote.load()[LANE_AGENT]["runs"][-1])
+        snapshot = remote.agent(self.record)  # The tag is gone now; the saved withdrawal finishes it.
+        self.assertEqual((snapshot["status"], snapshot["limit"]["worker"]), ("ERROR", "cursor-tag"))
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertEqual(run["refused"]["reason"], build_controller.TAG_SILENT)
+        self.assertNotIn("withdrawing", run)
+        self.assertNotIn("lost", run)
+
+    def test_a_lost_delete_response_then_an_answer_keeps_the_operator_hold(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        real = remote.gh
+
+        def lost(path, method="GET", payload=None, binary=False):
+            answer = real(path, method, payload, binary)
+            if method == "DELETE":
+                raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+            return answer
+        remote.gh = lost
+        with self.assertRaises(Exception):
+            remote.agent(self.record)
+        remote.gh = real
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999
+        try:
+            status = remote.agent(self.record)["status"]
+        except build_controller.ObservationError:
+            status = "STOPPED"  # The operator stop for a tag Cursor answered late.
+        self.assertIn(status, ("RUNNING", "STOPPED"))  # Either way the run keeps its slot.
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertFalse(remote.limited("cursor-tag"))
         self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 1)  # No new tag while it may run.
 
     def test_silence_keeps_an_older_tags_instruction_before_deleting_it(self):

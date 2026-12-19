@@ -606,6 +606,7 @@ TAG_AUTHOR = "pattalkslaw-del"  # The account the controller posts its tags as; 
 TAG_COMMENT_LIMIT = 65_000  # GitHub caps a comment body at 65,536 characters.
 TAG_AGENT_LINK = "https://cursor.com/agents/"  # Cursor links its agent from every acknowledgement it posts.
 TAG_WORKING = "Taking a look"  # Cursor's acknowledgement while its agent works.
+TAG_SILENT = "Cursor did not answer within 15 minutes"  # The refusal of a tag withdrawn as silent.
 # Cursor's replies carry no reference to the tag they answer, and every tag on a pull request answers with the same
 # agent link, so the controller stamps each tag with its run ID and credits work to a run by that ID alone.
 TAG_REQUEST = re.compile(r"Request ID:\s*`?(run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9A-Za-z-])")
@@ -1290,6 +1291,7 @@ class ActionsRemote(Remote):
     def tag_dispatch(self, registry, agent_id, prompt):
         agent = registry[agent_id]
         run_id = "run-" + str(uuid.uuid4())
+        self.tag_recheck_silent(registry, agent)
         # A tag whose run the controller has not seen finish may still be in play, and a late answer to it would
         # carry its own ID, not this one's; one tag at a time keeps every push on the branch to one request.
         unanswered = [r["id"] for r in self.tag_unanswered(agent)]
@@ -1457,6 +1459,40 @@ class ActionsRemote(Remote):
             entry["prompt_z"] = base64.b64encode(zlib.compress(text.encode(), 9)).decode()
             self.store(registry)  # Saved before the tag is deleted, so a stop in between loses nothing.
 
+    def tag_late_answer(self, agent, entry, comments, gone=False):
+        # Whether Cursor answered or pushed after a tag it was taken to have left unanswered. Any "Taking a look" among
+        # the late replies is saved, so the operator and a later finish see the agent Cursor started. GONE counts a
+        # deleted branch as moved.
+        tag = entry.get("comment_id") or 0
+        late = [c for c in comments if c["user"]["login"] == TAG_BOT and c["id"] > tag]
+        acks = entry.setdefault("acks", [])
+        for c in late:
+            if TAG_WORKING in (c.get("body") or "") and c["id"] not in acks:
+                acks.append(c["id"])
+        head = self.branch_head(agent["branch"]) if entry.get("base") else entry.get("base")
+        moved = head != entry.get("base") and (gone or head is not None)
+        return bool(late or moved)
+
+    def tag_recheck_silent(self, registry, agent):
+        # The newest tag withdrawn as silent is not in play, so it does not hold back a new tag. Cursor may still
+        # have answered it since the last tick: checked once more right before a new tag is posted.
+        last = next((r for r in reversed(agent["runs"]) if r.get("comment_id") or r.get("tag_posted")), None)
+        if not last or last.get("refused", {}).get("reason") != TAG_SILENT or not agent.get("pr") or self.dry:
+            return
+        try:
+            answered = self.tag_late_answer(agent, last, self.tag_comments(agent["pr"]))
+        except (RuntimeError, subprocess.TimeoutExpired, ObservationError) as error:
+            raise DispatchRefused("Could not recheck the withdrawn tag of request ID " + last["id"] + " on pull request #"
+                                  + str(agent["pr"]) + ", nothing was sent: " + str(error)[-200:]) from error
+        if answered:
+            message = ("Cursor answered request ID " + last["id"] + " after its tag was withdrawn as silent (pull request #"
+                       + str(agent["pr"]) + "); nothing was sent; close that pull request, then retire the lane with --rehome")
+            last.pop("refused")
+            last["lost"] = last.get("lost") or now()
+            last["stopped"] = last.get("stopped") or {"reason": message, "time": now()}
+            self.store(registry)
+            raise DispatchRefused(message, halt=True)
+
     def tag_rerequest(self, registry, agent, entry, why):
         # The one re-request a run gets when Cursor's finish or its commits lack this run's ID. Recorded before the
         # POST, so a lost response is found by its marker; a second miss stops for the operator.
@@ -1605,9 +1641,8 @@ class ActionsRemote(Remote):
                 entry["refused"] = {"reason": "Cursor answered with its usage limit", "time": now(),
                                     "comment_id": refusal["id"]}
                 self.store(registry)
-        if (entry.get("refused", {}).get("reason") == "Cursor did not answer within 15 minutes" and not self.dry
-                and (any(c["user"]["login"] == TAG_BOT and c["id"] > (entry.get("comment_id") or 0) for c in comments)
-                     or (entry.get("base") and self.branch_head(agent["branch"]) not in (None, entry["base"])))):
+        if (entry.get("refused", {}).get("reason") == TAG_SILENT and not self.dry
+                and self.tag_late_answer(agent, entry, comments)):
             # Cursor answered (or pushed) after all, after the tag was withdrawn as silent: an agent may be running,
             # so the run is no longer refused; it holds its slot and stops for the integration lead.
             entry.pop("refused")
@@ -1641,6 +1676,10 @@ class ActionsRemote(Remote):
         # (With a rollover plan; without one the old timing from dispatch stands.)
         tagged = (start if self.rollover and not rereq and entry.get("comment_id")
                   and any(c["id"] == entry["comment_id"] for c in comments) else None)  # Seen on the PR, not inferred.
+        if not tagged and self.rollover and not rereq and entry.get("withdrawing"):
+            # The tag was being withdrawn as silent when the last tick stopped: its DELETE may have gone through, so
+            # it is no longer on the pull request. Its time was seen and saved before the DELETE.
+            tagged = parse_time(entry["withdrawing"].get("tag_time"))
         sent = max([t for t in (tagged, parse_time(entry["dispatched_at"])) if t] or [clock])  # The later of the two.
         late = sent < clock - LANE_DISPATCH_GRACE
         if done:
@@ -1681,6 +1720,11 @@ class ActionsRemote(Remote):
             # again, as for a limit reply. Only a tag the controller found (its comment ID known) and no Cursor reply
             # at all since it, counted from the tag's own time; a lost POST or any reply keeps the operator hold.
             self.tag_keep_prompt(registry, agent, entry)
+            if not entry.get("withdrawing"):
+                # Saved before the DELETE: if its response is lost or the controller stops before the refusal is
+                # saved, the next tick finds the tag gone and finishes the withdrawal from this record.
+                entry["withdrawing"] = {"time": now(), "tag_time": since["created_at"]}
+                self.store(registry)
             try:
                 self.gh("issues/comments/" + str(entry["comment_id"]), "DELETE")
             except RuntimeError as error:
@@ -1688,14 +1732,14 @@ class ActionsRemote(Remote):
                     raise
             # Cursor may have answered between the read above and the delete: an agent may be running, so the run
             # keeps the operator hold rather than counting as refused.
-            if (any(c["user"]["login"] == TAG_BOT and c["id"] > entry["comment_id"] for c in self.tag_comments(agent["pr"]))
-                    or self.branch_head(agent["branch"]) != entry["base"]):
+            if self.tag_late_answer(agent, entry, self.tag_comments(agent["pr"]), gone=True):
                 entry["lost"] = now()
                 self.store(registry)
                 self.tag_stop(agent, entry, "Cursor answered the tag for request ID " + rid + " just as it was withdrawn")
             entry["limit"] = {"text": "Cursor did not answer the tag within 15 minutes, so it is treated as out of usage",
                               "retry_after": None}
-            entry["refused"] = {"reason": "Cursor did not answer within 15 minutes", "time": now()}
+            entry["refused"] = {"reason": TAG_SILENT, "time": now()}
+            entry.pop("withdrawing", None)
             self.store(registry)
             return self.limit_snapshot(registry, agent, entry, {"status": "ERROR", "run_id": rid,
                 "git": {"branches": [branch]}, "updated_at": None, "created_at": entry["dispatched_at"]})
