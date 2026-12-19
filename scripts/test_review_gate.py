@@ -109,11 +109,11 @@ class ReviewConcurrencyTests(unittest.TestCase):
 
 
 class ReviewTargetTests(unittest.TestCase):
-    def test_trusted_workspace_is_main_and_branch_targets_need_the_current_tip(self):
+    def test_trusted_workspace_is_main_and_branch_targets_are_not_held_to_the_tip(self):
         steps = WORKFLOW.split("- name: Prepare exact revision context", 1)
         self.assertIn("ref: main\n", steps[0])
-        self.assertIn('if [ "$BASE_REF" != main ] && ! git -C candidate merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then', steps[1])
-        self.assertLess(steps[1].index("merge-base --is-ancestor"), steps[1].index('diff "$BASE_SHA...$HEAD_SHA" > review.diff'))
+        self.assertNotIn("merge-base --is-ancestor", steps[1])
+        self.assertIn('diff "$BASE_SHA...$HEAD_SHA" > review.diff', steps[1])
 
 
 class ReviewContextTests(unittest.TestCase):
