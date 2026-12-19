@@ -102866,6 +102866,90 @@
         ],
         "description": "One field of the module's settings form."
       },
+      "ManifestLayoutPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "maxLength": 32
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "tabs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*$",
+                  "maxLength": 32
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              "required": [
+                "id",
+                "title"
+              ]
+            },
+            "maxItems": 12
+          },
+          "panels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*$",
+                  "maxLength": 32
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "tab": {
+                  "type": "string",
+                  "description": "One of the page's tabs; empty on a page with tabs means the first tab."
+                },
+                "side": {
+                  "type": "boolean",
+                  "description": "Starts in the side column."
+                },
+                "hidden": {
+                  "type": "boolean",
+                  "description": "Starts hidden."
+                }
+              },
+              "required": [
+                "id",
+                "title"
+              ]
+            },
+            "description": "Panels in the order the screen draws them before anyone arranges it.",
+            "minItems": 1,
+            "maxItems": 40
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "panels"
+        ],
+        "description": "A module screen whose panels each user arranges. The core keeps each user's arrangement and saved setups under the page id m.{module_id}.{id}, lists it in GET /api/v1/layout-pages while the module is enabled, and serves it to the module with its token and the frame's context token."
+      },
       "ManifestAiTask": {
         "type": "object",
         "additionalProperties": false,
@@ -103161,6 +103245,14 @@
               "height"
             ],
             "description": "A slot above every staff page. Needs banner:show."
+          },
+          "layout_pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestLayoutPage"
+            },
+            "description": "Module screens each user arranges, with unique ids.",
+            "maxItems": 20
           }
         },
         "required": [

@@ -121,6 +121,9 @@ func demoModuleRoute(method, path string) bool {
 	case strings.HasPrefix(sub, "secrets/"):
 		// module_secrets:write is a module-only scope, and a module reads only its own.
 		return true
+	case strings.HasPrefix(sub, "layout-pages/"):
+		// A demo module's screen layout for the viewer; a module reaches only its own pages.
+		return true
 	}
 	return false
 }
