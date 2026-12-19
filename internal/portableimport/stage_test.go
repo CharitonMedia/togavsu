@@ -297,6 +297,37 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct{ name, from, to, code string }{
+		{"quarantine key casing", `"quarantined":false`, `"quarantined":true,"Quarantined":false`, "unsupported_field"},
+		{"null member", fmt.Sprintf(`"member":%q`, path), `"member":null`, "malformed_record"},
+		{"empty member", fmt.Sprintf(`"member":%q`, path), `"member":""`, "malformed_record"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badStreams := mapsClone(streams)
+			badStreams["file_versions"] = strings.Replace(version, tc.from, tc.to, 1)
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+			if !hasFinding(preview, tc.code, "file_versions", "ver-1") {
+				t.Fatalf("invalid version was not held: %+v", preview.Findings)
+			}
+		})
+	}
+	t.Run("legacy version of canonical file", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["file_versions"] = jsonl(fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"sha256":"%x","size":%d,"mime":"application/pdf"}`, sum, len(documentBody)))
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "malformed_record", "files", "file-1") || !hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+			t.Fatalf("mixed file and version shapes were not held: %+v", preview.Findings)
+		}
+	})
+	t.Run("unsupported folder metadata", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["files"] = strings.Replace(files, `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, 1)
+		badStreams["folders"] = jsonl(`{"id":"folder-1","matter":{"entity":"matters","id":"matter-missing"}}`)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "unsupported_field", "folders", "folder-1") || !hasFinding(preview, "missing_dependency", "files", "file-1") {
+			t.Fatalf("unsupported folder and dependent file were not held: %+v", preview.Findings)
+		}
+	})
 	t.Run("duplicate version number", func(t *testing.T) {
 		badStreams := mapsClone(streams)
 		badStreams["file_versions"] += strings.ReplaceAll(version, "ver-1", "ver-2")

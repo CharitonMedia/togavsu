@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"mime"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -238,11 +239,20 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 	invalid := map[*decoded]string{}
 	for _, records := range []map[string]*decoded{p.held, p.open} {
 		for _, row := range records {
-			if row.versionNumber == nil || row.fileID == "" {
+			if row.fileID == "" {
 				continue
 			}
-			if file := p.open[recordKey("files", row.fileID)]; file != nil && file.currentVersion == "" {
-				invalid[file] = "canonical file requires a current version"
+			if file := p.open[recordKey("files", row.fileID)]; file != nil {
+				if row.versionNumber != nil && file.currentVersion == "" {
+					invalid[file] = "canonical file requires a current version"
+				}
+				if row.versionNumber == nil && file.currentVersion != "" {
+					invalid[row] = "canonical file requires canonical version metadata"
+					invalid[file] = "canonical file requires canonical version metadata"
+				}
+			}
+			if row.versionNumber == nil {
+				continue
 			}
 			key := versionKey{file: row.fileID, number: *row.versionNumber}
 			if first := versions[key]; first != nil {
@@ -688,13 +698,16 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeTrustEntry(line)
 	case "folders":
 		// The import preview uses only the folder ID to check document references.
-		id := probeID(line)
-		if !validID(id) || !pathSegment(id) {
-			return heldRow(entity, id, "malformed_record", "folder identity is invalid"), nil
-		}
-		return accepted(entity, id, struct {
+		var folder struct {
 			ID string `json:"id"`
-		}{ID: id}, nil, false)
+		}
+		if field, err := decodeDocumentRecord(line, &folder, "id"); err != nil {
+			return heldDecode(entity, line, field, err)
+		}
+		if !validID(folder.ID) || !pathSegment(folder.ID) {
+			return heldRow(entity, folder.ID, "malformed_record", "folder identity is invalid"), nil
+		}
+		return accepted(entity, folder.ID, folder, nil, false)
 	case "files":
 		return decodeFile(line)
 	case "file_versions":
@@ -1078,7 +1091,7 @@ func decodeFile(line []byte) (*decoded, error) {
 		Folder      json.RawMessage `json:"folder"`
 		Current     json.RawMessage `json:"current_version"`
 	}
-	if field, err := decodeStrict(line, &row); err != nil {
+	if field, err := decodeDocumentRecord(line, &row, "id", "name", "arrived_name", "matter", "contact", "folder", "current_version"); err != nil {
 		return heldDecode("files", line, field, err)
 	}
 	canonical := row.Current != nil || row.ArrivedName != nil || row.Folder != nil
@@ -1171,14 +1184,14 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		Number      *uint64         `json:"number"`
 		SavedAt     string          `json:"saved_at"`
 		Quarantined *bool           `json:"quarantined"`
-		Member      string          `json:"member"`
+		Member      json.RawMessage `json:"member"`
 	}
-	if field, err := decodeStrict(line, &row); err != nil {
+	if field, err := decodeDocumentRecord(line, &row, "id", "file", "sha256", "size", "mime", "size_bytes", "media_type", "number", "saved_at", "quarantined", "member"); err != nil {
 		return heldDecode("file_versions", line, field, err)
 	}
 	size, media := row.Size, row.MIME
 	mediaOK := validMIME(media)
-	if row.SizeBytes != nil || row.MediaType != "" || row.Number != nil || row.SavedAt != "" || row.Quarantined != nil || row.Member != "" {
+	if row.SizeBytes != nil || row.MediaType != "" || row.Number != nil || row.SavedAt != "" || row.Quarantined != nil || row.Member != nil {
 		stamp, err := time.Parse(time.RFC3339Nano, row.SavedAt)
 		var zeroVersion uint64
 		if row.Size != nil || row.MIME != "" || row.Number == nil || *row.Number == zeroVersion || err != nil || stamp.IsZero() ||
@@ -1197,8 +1210,11 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		return heldRow("file_versions", row.ID, code, message), nil
 	}
 	memberPath, pathOK := documentPath(file.ID, row.ID)
-	if row.Member != "" && (!pathOK || row.Member != memberPath) {
-		return heldRow("file_versions", row.ID, "malformed_record", "file version path is invalid"), nil
+	if row.Member != nil {
+		var declared string
+		if err := json.Unmarshal(row.Member, &declared); err != nil || !pathOK || declared != memberPath {
+			return heldRow("file_versions", row.ID, "malformed_record", "file version path is invalid"), nil
+		}
 	}
 	proj := fileVersionBody{ID: row.ID, File: file, SHA256: row.SHA256, Size: *size, MIME: media, Member: memberPath,
 		Number: row.Number, SavedAt: row.SavedAt, Quarantined: row.Quarantined}
@@ -1255,14 +1271,32 @@ func documentRef(raw json.RawMessage, expected string) (refProjection, []depRef,
 	var withheld struct {
 		Reason string `json:"withheld"`
 	}
-	if _, err := decodeStrict(raw, &withheld); err == nil && withheld.Reason != "" {
+	if _, err := decodeDocumentRecord(raw, &withheld, "withheld"); err == nil && withheld.Reason != "" {
 		return requiredRef(ref{Entity: expected, Withheld: true, Reason: withheld.Reason}, expected)
 	}
 	var value ref
-	if _, err := decodeStrict(raw, &value); err != nil {
+	if _, err := decodeDocumentRecord(raw, &value, "entity", "id", "withheld", "reason"); err != nil {
 		return refProjection{}, nil, "malformed_record", "reference is invalid", false
 	}
 	return requiredRef(value, expected)
+}
+
+// JSON struct decoding matches fields case-insensitively. Document archives use exact keys.
+func decodeDocumentRecord(line []byte, dest any, allowed ...string) (string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(line, &fields); err != nil {
+		return "", err
+	}
+	unknown := ""
+	for field := range fields {
+		if !slices.Contains(allowed, field) && (unknown == "" || field < unknown) {
+			unknown = field
+		}
+	}
+	if unknown != "" {
+		return unknown, errors.New("unknown document field")
+	}
+	return decodeStrict(line, dest)
 }
 
 type matterBody struct {
