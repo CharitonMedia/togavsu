@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"os"
 	"path/filepath"
 	"strings"
@@ -523,7 +524,7 @@ func (r *Repository) readDocumentApproval(scope Scope, digest, name string) (Doc
 		return DocumentApproval{}, false, nil
 	}
 	var approval DocumentApproval
-	if json.Unmarshal(raw, &approval) != nil || !validDocumentApproval(scope, approval) || approval.ArchiveDigest != digest {
+	if json.Unmarshal(raw, &approval) != nil || !storedDocumentApproval(scope, approval) || approval.ArchiveDigest != digest {
 		return DocumentApproval{}, false, ErrCorrupt
 	}
 	return approval, true, nil
@@ -578,14 +579,40 @@ func documentApprovalAAD(scope Scope, digest string) []byte {
 	return boundAAD("document-approval", scope.Owner, scope.Job, digest)
 }
 
+// validDocumentApproval is the rule for a new approval: the stored structure
+// and every field the commit writes under the file writers' current rules.
+// PublishDocumentApproval refuses an approval that fails it, so every seal it
+// writes from now on can be committed.
 func validDocumentApproval(scope Scope, approval DocumentApproval) bool {
+	return storedDocumentApproval(scope, approval) && CommittableDocumentApproval(approval)
+}
+
+// CommittableDocumentApproval reports whether a decoded approval names a source
+// system, dataset, source file and version id, and media type that the file
+// writers accept today. A seal written before those rules were tightened can
+// still be read, abandoned, cancelled, expired and audited, but it is never
+// committed: the commit and its revalidation refuse it as stale.
+func CommittableDocumentApproval(approval DocumentApproval) bool {
+	return domain.PortableSourceLabel(approval.SourceSystem) && domain.PortableSourceLabel(approval.DatasetID) &&
+		domain.PortableSourceID(approval.SourceFileID) && domain.PortableSourceID(approval.SourceVersionID) &&
+		validMediaLabel(approval.MediaType)
+}
+
+// storedDocumentApproval is the structural rule a sealed approval must meet
+// to be decoded at all. It is the rule approvals were written under before the
+// source name, source id, and media type rules were tightened, so a pending or
+// published seal written then stays readable for its lifecycle: abandonment,
+// cancellation, expiry cleanup, and recovery of its publication audit. It is
+// deliberately not tightened; CommittableDocumentApproval carries the current
+// write contract.
+func storedDocumentApproval(scope Scope, approval DocumentApproval) bool {
 	if approval.FirmID != scope.Owner || approval.JobID != scope.Job {
 		return false
 	}
 	if !validLabel(approval.Revision) || len(approval.Revision) != digestHexLen() || !validLabel(approval.ArchiveDigest) || len(approval.ArchiveDigest) != digestHexLen() {
 		return false
 	}
-	if !validLabel(approval.ProfileID) || !validLabel(approval.Namespace) || !domain.PortableSourceLabel(approval.SourceSystem) || !domain.PortableSourceLabel(approval.DatasetID) {
+	if !validLabel(approval.ProfileID) || !validLabel(approval.Namespace) || !validLabel(approval.SourceSystem) || !validLabel(approval.DatasetID) {
 		return false
 	}
 	if !validLabel(approval.EvidenceReference) || !validLabel(approval.EvidenceRevision) || !validLabel(approval.AdministratorID) {
@@ -594,10 +621,10 @@ func validDocumentApproval(scope Scope, approval DocumentApproval) bool {
 	if !validLabel(approval.OperationID) || !validLabel(approval.IntentAuditID) || !validLabel(approval.OutcomeAuditID) {
 		return false
 	}
-	if !domain.PortableSourceID(approval.SourceFileID) || !domain.PortableSourceID(approval.SourceVersionID) {
+	if !storedSourceToken(approval.SourceFileID) || !storedSourceToken(approval.SourceVersionID) {
 		return false
 	}
-	if !validLabel(approval.OriginalSHA256) || len(approval.OriginalSHA256) != digestHexLen() || !validMediaLabel(approval.MediaType) {
+	if !validLabel(approval.OriginalSHA256) || len(approval.OriginalSHA256) != digestHexLen() || !storedMediaLabel(approval.MediaType) {
 		return false
 	}
 	if !validLabel(approval.MatterID) || !validDisplayName(approval.DisplayName) {
@@ -607,6 +634,30 @@ func validDocumentApproval(scope Scope, approval DocumentApproval) bool {
 		return false
 	}
 	return true
+}
+
+// storedSourceToken is the source file and version id rule seals were written
+// under before domain.PortableSourceID: up to 1024 bytes of UTF-8 with no outer
+// white space, slash, backslash, or NUL.
+func storedSourceToken(value string) bool {
+	if value == "" || len(value) > 1<<10 || value != strings.TrimSpace(value) || strings.ContainsAny(value, "/\\\x00") {
+		return false
+	}
+	return utf8.ValidString(value)
+}
+
+// storedMediaLabel is the media type rule seals were written under before
+// domain.PortableMediaType: a label that parses as one type and one subtype.
+func storedMediaLabel(value string) bool {
+	if !validLabel(value) {
+		return false
+	}
+	parsed, _, err := mime.ParseMediaType(value)
+	if err != nil {
+		return false
+	}
+	kind, subtype, ok := strings.Cut(parsed, "/")
+	return ok && kind != "" && subtype != "" && !strings.Contains(subtype, "/")
 }
 
 // validMediaLabel is domain.PortableMediaType, the file writers' rule, with

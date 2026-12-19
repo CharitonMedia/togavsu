@@ -17,10 +17,22 @@
 // caller's is refused, and a revocation that arrives later waits for the
 // commit.
 //
+// A signed-in caller is decided from the browser session it authenticated
+// with, under identity's rule for a signed-in request: the session must exist,
+// belong to the caller, not be signed out or deleted, and not be past its
+// absolute or idle expiry. That is checked before the upload or approval is
+// read, and again inside the file transaction on the first write and on both
+// replay exits, where the session row is read FOR SHARE before the user and
+// folder rows. A sign-out or session deletion that arrives later waits for the
+// commit.
+//
 // Source file and version ids and the declared media type follow one rule at
 // planning, staging, approval, both file writers, and replay
 // (domain.PortableSourceID, domain.PortableMediaType), so nothing is approved
-// that cannot be committed.
+// that cannot be committed. A seal written before that rule, under the looser
+// earlier one, stays readable so its abandonment, cancellation, expiry and
+// publication audit can finish, but it is refused as stale here and by
+// revalidation (portableimport.CommittableDocumentApproval).
 //
 // The same approved original is replayed without another file, provenance row,
 // or audit row. A different original for that source identity fails closed.

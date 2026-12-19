@@ -399,9 +399,9 @@ func portableUnique(err error) bool {
 }
 
 // PortableAuthorization is the administrator and destination decision read
-// while the token, user, and folder rows are locked. The open file
-// transaction holds those locks until it commits or rolls back, so a token
-// revocation, a user update, or a folder change waits for that decision or is
+// while the token or session, user, and folder rows are locked. The open file
+// transaction holds those locks until it commits or rolls back, so a token or
+// session revocation, a user update, or a folder change waits for that decision or is
 // already visible in it.
 type PortableAuthorization struct {
 	CallerAllowed   bool
@@ -413,11 +413,23 @@ type PortableAuthorization struct {
 	CallerScopes []string
 }
 
-// LockPortableAuthorization reads the caller's API token, the caller, the
-// original approver, and the destination folder under row locks. The caller
-// must already be inside this service's file transaction. The locks stay
-// until that transaction ends. The token is locked first, then user ids in id
-// order, then the folder.
+// LockPortableAuthorization reads the caller's credential (API token or
+// browser session), the caller, the original approver, and the destination
+// folder under row locks. The caller must already be inside this service's
+// file transaction. The locks stay until that transaction ends. The
+// credential is locked first, then user ids in id order, then the folder.
+//
+// A signed-in caller is allowed only while the browser session named by
+// caller.SessionID is live under the identity service's rule for a signed-in
+// request: the row exists, is a browser session, still belongs to
+// caller.UserID, is not revoked, and has not passed its absolute or idle
+// expiry at this service's clock. A signed-in caller without a session id is
+// refused. Sign-out, session deletion and a password change all revoke by an
+// UPDATE of that row; the FOR SHARE lock below makes such a revocation wait
+// until this transaction ends, or this read already sees it. The identity
+// service never holds a user row while it revokes a session, so locking the
+// session before the users cannot cycle with it. A request that slides the
+// session's idle time waits the same way.
 //
 // A bearer caller is allowed only while the token named by caller.TokenID is
 // live under the identity token store's rule: the row exists, is not revoked,
@@ -455,6 +467,11 @@ func (s *Service) LockPortableAuthorization(ctx context.Context, caller domain.P
 	var scopes []string
 	switch caller.Source {
 	case domain.SourceUI:
+		var err error
+		callerOK, err = s.st.portableSessionLive(ctx, caller, s.now(), true)
+		if err != nil {
+			return PortableAuthorization{}, err
+		}
 	case domain.SourceAPIToken:
 		var err error
 		callerOK, scopes, err = s.st.portableTokenScopes(ctx, caller, true)
@@ -496,18 +513,20 @@ func (s *Service) LockPortableAuthorization(ctx context.Context, caller domain.P
 	}, nil
 }
 
-// PortableTokenScopes reads, without a lock, whether caller's API token is
-// live under the same rule LockPortableAuthorization applies, and returns its
-// stored scopes. A signed-in session reports true with no scopes. It lets a
-// commit refuse a revoked token before it reads staged data or writes bytes;
-// the locked read inside the file transaction still decides.
+// PortableTokenScopes reads, without a lock, whether caller's credential is
+// live under the same rule LockPortableAuthorization applies, and returns the
+// stored scopes of an API token. A live signed-in session reports true with no
+// scopes; a revoked, expired, foreign or missing session reports false. It lets
+// a commit refuse a revoked token or session before it reads staged data or
+// writes bytes; the locked read inside the file transaction still decides.
 func (s *Service) PortableTokenScopes(ctx context.Context, caller domain.Principal) (bool, []string, error) {
 	if s == nil || s.st == nil {
 		return false, nil, ErrPortableAuthorization
 	}
 	switch caller.Source {
 	case domain.SourceUI:
-		return true, nil, nil
+		live, err := s.st.portableSessionLive(ctx, caller, s.now(), false)
+		return live, nil, err
 	case domain.SourceAPIToken:
 		return s.st.portableTokenScopes(ctx, caller, false)
 	default:

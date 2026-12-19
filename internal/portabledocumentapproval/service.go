@@ -219,6 +219,12 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, re
 	if !ok {
 		return Grant{}, Denial{Reason: ReasonUnverified}
 	}
+	// A seal written under the earlier, looser source id, source name, or
+	// media type rules was readable above so its publication audit could be
+	// recovered. It is not a grant to write.
+	if !portableimport.CommittableDocumentApproval(stored) {
+		return Grant{}, ErrStale
+	}
 	derived, err := s.derive(ctx, principal, req)
 	if err != nil {
 		return Grant{}, err

@@ -25,6 +25,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/portabledocumentapproval"
 	"github.com/CharitonMedia/togavsu/internal/portabledocumentcommit"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
@@ -116,7 +117,23 @@ func newReplacementWorld(t *testing.T) *replacementWorld {
 	adminID := replacementLabel(t)
 	exec(`INSERT INTO users (id, created_at, updated_at, created_by, name, email, roles, active, default_hourly_rate_cents, bar_number, bar_state)
 VALUES (?,?,?,?,?,?,?,1,0,'','')`, adminID, at, at, sys, "Admin", adminID+"@example.invalid", `["admin","attorney"]`)
-	admin := domain.Principal{UserID: domain.ID(adminID), Roles: []domain.Role{domain.RoleAdmin, domain.RoleAttorney}, Source: domain.SourceUI}
+	// The administrator is signed in: a real browser session row, written
+	// through the identity session store and live at the file service's
+	// clock, as a request from the browser carries.
+	sessionID := replacementLabel(t)
+	cookie := make([]byte, 32)
+	if _, err := rand.Read(cookie); err != nil {
+		t.Fatal(err)
+	}
+	cookieSum := sha256.Sum256([]byte(hex.EncodeToString(cookie)))
+	if err := identity.NewPG(pool).Sessions().Insert(ctx, domain.Session{
+		Meta:   domain.Meta{ID: domain.ID(sessionID), CreatedAt: now, UpdatedAt: now, CreatedBy: domain.ID(adminID)},
+		UserID: domain.ID(adminID), TokenHash: "s:" + hex.EncodeToString(cookieSum[:]),
+		ExpiresAt: now.Add(8 * time.Hour), IdleExpiresAt: now.Add(8 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	admin := domain.Principal{UserID: domain.ID(adminID), Roles: []domain.Role{domain.RoleAdmin, domain.RoleAttorney}, Source: domain.SourceUI, SessionID: domain.ID(sessionID)}
 	area := replacementLabel(t)
 	exec(`INSERT INTO practice_areas (id, created_at, updated_at, created_by, name, matter_types, stages, active) VALUES (?,?,?,?,'Family','[]','[]',1)`, area, at, at, sys)
 	matter := replacementLabel(t)

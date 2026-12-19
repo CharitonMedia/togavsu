@@ -210,7 +210,7 @@ func TestCommitBearerTokenNeedsFilesWrite(t *testing.T) {
 func TestCommitDecidesFromTheStoredToken(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
-	other := insertAdmin(t, w.pool, w.admin.UserID)
+	other := w.insertAdmin(t)
 	missing, err := domain.NewID()
 	if err != nil {
 		t.Fatal(err)

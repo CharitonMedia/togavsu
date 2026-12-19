@@ -78,7 +78,8 @@ func New(repo *portableimport.Repository, approval *portabledocumentapproval.Ser
 // Order:
 //  1. Check this installation and the caller's current authority, including
 //     files:write for a bearer token, both as it authenticated and as its
-//     stored token reads now. An unauthorized caller gets the uniform
+//     stored token reads now, and for a signed-in caller that its browser
+//     session is still live (not signed out, deleted, or expired). An unauthorized caller gets the uniform
 //     unavailable response and no revision-specific result. This step does
 //     not read the upload.
 //  2. Revalidate on a detached context. A missing approval audit commits in
@@ -88,8 +89,8 @@ func New(repo *portableimport.Repository, approval *portabledocumentapproval.Ser
 //  4. Recheck authority, the evidence pointer, the approval, the held
 //     operation, and its publication audit without writing.
 //  5. Import through the file service while the exclusion is held. The file
-//     transaction locks the caller's API token, the caller, the approver, and
-//     the folder, decides from those rows, and rechecks the held operation
+//     transaction locks the caller's API token or browser session, the
+//     caller, the approver, and the folder, decides from those rows, and rechecks the held operation
 //     once more before it commits. Both replay exits make the same decision in
 //     their own transaction before they return a stored file.
 func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Request) (Result, error) {
@@ -154,6 +155,11 @@ func (s *Service) storedApproval(ctx context.Context, scope portableimport.Scope
 	if !ok {
 		return portableimport.DocumentApproval{}, portabledocumentapproval.Denial{Reason: portabledocumentapproval.ReasonUnverified}
 	}
+	// A seal from before the current source id, source name, and media type
+	// rules stays readable for its lifecycle and audit, but is never written.
+	if !portableimport.CommittableDocumentApproval(stored) {
+		return portableimport.DocumentApproval{}, portabledocumentapproval.ErrStale
+	}
 	return stored, nil
 }
 
@@ -209,9 +215,10 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 }
 
 // currentToken refuses a bearer caller whose stored API token is no longer
-// live or no longer holds files:write, before any staged data is read or any
-// byte is written. It does not lock; holdAuthorization makes the decision
-// that counts, under the token row lock.
+// live or no longer holds files:write, and a signed-in caller whose browser
+// session was signed out, deleted, or has expired, before any staged data is
+// read or any byte is written. It does not lock; holdAuthorization makes the
+// decision that counts, under the token or session row lock.
 func (s *Service) currentToken(ctx context.Context, principal domain.Principal) error {
 	live, scopes, err := s.documents.PortableTokenScopes(ctx, principal)
 	if err != nil {
@@ -225,10 +232,10 @@ func (s *Service) currentToken(ctx context.Context, principal domain.Principal) 
 	return portabledocumentapproval.RequireCommitScope(stored)
 }
 
-// holdAuthorization locks the caller's API token, the caller, the original
-// approver, and the destination folder for the rest of the open file
-// transaction, and decides from those locked rows. A later token revocation,
-// user update, or folder change waits until this transaction commits, or it
+// holdAuthorization locks the caller's API token or browser session, the
+// caller, the original approver, and the destination folder for the rest of
+// the open file transaction, and decides from those locked rows. A later token
+// or session revocation, user update, or folder change waits until this transaction commits, or it
 // has already committed and this decision sees it. The approver id comes from
 // the staged approval, which this call already holds against replacement.
 func (s *Service) holdAuthorization(ctx context.Context, principal domain.Principal, req Request, grant portabledocumentapproval.Grant) error {
@@ -289,6 +296,9 @@ func (s *Service) recheck(ctx context.Context, principal domain.Principal, req R
 	}
 	if held.Cancelled || !held.ApprovalOK || !held.AssociationOK || len(held.Snapshot) == none {
 		return portabledocuments.Mappings{}, nil, ErrUnavailable
+	}
+	if !portableimport.CommittableDocumentApproval(held.Approval) {
+		return portabledocuments.Mappings{}, nil, portabledocumentapproval.ErrStale
 	}
 	if !held.CurrentOK || held.CurrentRevision != grant.EvidenceRevision || held.Approval.Revision != grant.Revision || held.Approval.EvidenceRevision != grant.EvidenceRevision || held.SnapshotDigest != grant.ArchiveDigest {
 		return portabledocuments.Mappings{}, nil, portabledocumentapproval.ErrStale

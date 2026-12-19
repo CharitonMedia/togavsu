@@ -3,6 +3,7 @@ package files
 import (
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -32,6 +33,14 @@ func (x *TestEnv) Accountant() domain.Principal {
 	return x.e.accountant
 }
 func (x *TestEnv) OpenMatter() domain.ID   { return x.e.open }
+
+// Now reads the file service's clock, the clock a portable commit checks a
+// signed-in caller's session expiry against. Each read moves it on by one
+// millisecond, as every read of the service's clock does.
+func (x *TestEnv) Now() time.Time { return x.e.clock.now() }
+
+// Advance moves the file service's clock forward by d.
+func (x *TestEnv) Advance(d time.Duration) { x.e.clock.advance(d) }
 func (x *TestEnv) WalledMatter() domain.ID { return x.e.walled }
 func (x *TestEnv) Notified() int {
 	x.e.versionMu.Lock()

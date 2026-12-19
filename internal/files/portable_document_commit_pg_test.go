@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -23,11 +24,13 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/portabledocumentapproval"
 	"github.com/CharitonMedia/togavsu/internal/portabledocumentcommit"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/repository"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 const (
@@ -127,7 +130,7 @@ func TestCommitRefusesWithoutAWrite(t *testing.T) {
 	t.Run("lost authority", func(t *testing.T) {
 		w := newWorld(t)
 		req := w.approve(t)
-		other := insertAdmin(t, w.pool, w.admin.UserID)
+		other := w.insertAdmin(t)
 		if _, err := w.pool.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID)); err != nil {
 			t.Fatal(err)
 		}
@@ -286,7 +289,7 @@ func TestCommitRevokedCallerReplayRefused(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		other := insertAdmin(t, w.pool, w.admin.UserID)
+		other := w.insertAdmin(t)
 		filesBefore := count(t, w.pool, `SELECT count(*) FROM files`)
 		provenanceBefore := count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`)
 		auditsBefore := count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`)
@@ -329,7 +332,7 @@ func TestCommitRevokedCallerReplayRefused(t *testing.T) {
 		if req := w.approve(t); req.Revision == "" {
 			t.Fatal("approval missing")
 		}
-		other := insertAdmin(t, w.pool, w.admin.UserID)
+		other := w.insertAdmin(t)
 		release := make(chan struct{})
 		started := make(chan struct{})
 		var once sync.Once
@@ -387,7 +390,7 @@ func TestCommitRevokedCallerReplayRefused(t *testing.T) {
 		if req := w.approve(t); req.Revision == "" {
 			t.Fatal("approval missing")
 		}
-		other := insertAdmin(t, w.pool, w.admin.UserID)
+		other := w.insertAdmin(t)
 		release := make(chan struct{})
 		started := make(chan struct{})
 		var once sync.Once
@@ -552,7 +555,7 @@ func TestCommitRevocationDuringWriteRollsBack(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
 	req := w.approve(t)
-	other := insertAdmin(t, w.pool, w.admin.UserID)
+	other := w.insertAdmin(t)
 	files.SetPortableImportFault(func() error {
 		_, err := w.pool.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID))
 		return err
@@ -572,7 +575,7 @@ func TestCommitAuthorizationLockSerializesRevocation(t *testing.T) {
 	t.Run("waits until the file commit", func(t *testing.T) {
 		w := newWorld(t)
 		req := w.approve(t)
-		other := insertAdmin(t, w.pool, w.admin.UserID)
+		other := w.insertAdmin(t)
 		finished := make(chan error, 1)
 		portabledocumentcommit.SetAuthorizationBarrier(func() {
 			go func() {
@@ -611,7 +614,7 @@ func TestCommitAuthorizationLockSerializesRevocation(t *testing.T) {
 	t.Run("wins and rolls the file back", func(t *testing.T) {
 		w := newWorld(t)
 		req := w.approve(t)
-		other := insertAdmin(t, w.pool, w.admin.UserID)
+		other := w.insertAdmin(t)
 		tx, err := w.pool.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -872,6 +875,7 @@ type world struct {
 	approval *portabledocumentapproval.Service
 	commit   *portabledocumentcommit.Service
 	source   *portablesource.Service
+	ids      *identity.Service
 	admin    domain.Principal
 	install  string
 	system   string
@@ -929,10 +933,25 @@ func newSourceWorld(t *testing.T, system, dataset string, extra ...db.Migration)
 		t.Fatal(err)
 	}
 	raw := sourceArchiveFor(t, system, dataset, sourceFile, sourceVer, originalBody)
-	w := &world{
-		t: t, env: env, pool: env.Pool(), repo: repo, approval: approval, commit: writer, source: source,
-		admin: env.Admin(), install: repo.InstallationID(), system: system, dataset: dataset, dir: dir, folder: folder.ID, archive: raw,
+	reg, err := settings.New(settings.NewMemory(), quietSettings{})
+	if err != nil {
+		t.Fatal(err)
 	}
+	ids, err := identity.New(identity.Deps{
+		Users: identity.NewPG(env.Pool()).Users(), Sessions: identity.NewPG(env.Pool()).Sessions(), Passwords: identity.NewPG(env.Pool()).Passwords(),
+		TOTP: identity.NewPG(env.Pool()).TOTP(), Recovery: identity.NewPG(env.Pool()).Recovery(), Tokens: identity.NewPG(env.Pool()).Tokens(),
+		Audit: rec, Settings: reg, Key: key, Now: env.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &world{
+		t: t, env: env, pool: env.Pool(), repo: repo, approval: approval, commit: writer, source: source, ids: ids,
+		install: repo.InstallationID(), system: system, dataset: dataset, dir: dir, folder: folder.ID, archive: raw,
+	}
+	// The administrator signs in: every signed-in caller in these tests holds
+	// a real browser session row, as a request from the browser does.
+	w.admin = w.signIn(t, env.Admin())
 	if err := source.RegisterProfile(ctx, w.admin, portableimport.Profile{FirmID: w.install, ID: profileID, Namespace: namespaceOK, SourceSystem: system, DatasetID: dataset}); err != nil {
 		t.Fatal(err)
 	}
@@ -1103,19 +1122,70 @@ func (g destinationGate) AuthorizeDestination(ctx context.Context, principal dom
 	return g.files.AuthorizePortableDestination(ctx, principal, matterID, folderID)
 }
 
-func insertAdmin(t *testing.T, pool *sql.DB, like domain.ID) domain.Principal {
+// insertAdmin adds another active administrator and signs them in.
+func (w *world) insertAdmin(t *testing.T) domain.Principal {
 	t.Helper()
 	id, err := domain.NewID()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = pool.ExecContext(context.Background(), `INSERT INTO users (id, created_at, updated_at, created_by, name, email, roles, active, default_hourly_rate_cents, bar_number, bar_state)
-		SELECT $1, created_at, updated_at, created_by, 'Other Admin', $2, roles, 1, default_hourly_rate_cents, '', '' FROM users WHERE id = $3`, string(id), string(id)+"@example.invalid", string(like))
+	_, err = w.pool.ExecContext(context.Background(), `INSERT INTO users (id, created_at, updated_at, created_by, name, email, roles, active, default_hourly_rate_cents, bar_number, bar_state)
+		SELECT $1, created_at, updated_at, created_by, 'Other Admin', $2, roles, 1, default_hourly_rate_cents, '', '' FROM users WHERE id = $3`, string(id), string(id)+"@example.invalid", string(w.admin.UserID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+	return w.signIn(t, domain.Principal{UserID: id})
 }
+
+// signIn stores a browser session for user through the identity session
+// store, as sign-in does, with the default eight hour lifetime measured on
+// the file service's clock, and returns the principal identity's own session
+// check gives for that cookie: the user's stored roles, the session id, and
+// SourceUI.
+func (w *world) signIn(t *testing.T, user domain.Principal) domain.Principal {
+	t.Helper()
+	p, _ := w.signInFor(t, user, 8*time.Hour, 8*time.Hour)
+	return p
+}
+
+// signInFor is signIn with an explicit absolute and idle lifetime. It also
+// returns the raw cookie value, so a test can ask identity whether the
+// session is still live.
+func (w *world) signInFor(t *testing.T, user domain.Principal, absolute, idle time.Duration) (domain.Principal, string) {
+	t.Helper()
+	ctx := context.Background()
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		t.Fatal(err)
+	}
+	raw := hex.EncodeToString(secret)
+	sum := sha256.Sum256([]byte(raw))
+	id, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := w.env.Now().UTC()
+	row := domain.Session{
+		Meta:   domain.Meta{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: user.UserID},
+		UserID: user.UserID, TokenHash: "s:" + hex.EncodeToString(sum[:]),
+		ExpiresAt: now.Add(absolute), IdleExpiresAt: now.Add(idle),
+	}
+	if err := identity.NewPG(w.pool).Sessions().Insert(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	caller, err := w.ids.Recheck(ctx, identity.Presented{SessionToken: raw})
+	if err != nil {
+		t.Fatalf("the new session does not authenticate: %v", err)
+	}
+	if caller.Principal.SessionID != id || caller.Principal.UserID != user.UserID || caller.Principal.Source != domain.SourceUI {
+		t.Fatalf("session principal %+v", caller.Principal)
+	}
+	return caller.Principal, raw
+}
+
+type quietSettings struct{}
+
+func (quietSettings) SettingChanged(context.Context, settings.Change) error { return nil }
 
 func evidenceAt(firm, revision string) portableimport.Evidence {
 	return sourceEvidenceAt(firm, revision, verifiedSys, verifiedSet)

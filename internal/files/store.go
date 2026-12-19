@@ -946,3 +946,41 @@ func (s *store) portableTokenScopes(ctx context.Context, caller domain.Principal
 	}
 	return true, scopes, nil
 }
+
+// browserSessionPrefix marks a browser sign-in session row. The identity
+// service stores password-reset and sign-in challenges in the same table under
+// other prefixes; only a browser session authenticates a signed-in caller.
+const browserSessionPrefix = "s:"
+
+// portableSessionLive reads caller's browser session, FOR SHARE when lock is
+// set, and reports whether it is live under the identity service's rule for a
+// signed-in request: the row exists, is a browser session, still belongs to
+// caller.UserID, revoked_at is empty, and neither expires_at nor
+// idle_expires_at has passed at now. Sign-out and session deletion set
+// revoked_at; a password change revokes the user's other sessions the same
+// way. A caller without a session id is refused. The row is read on the
+// transaction's connection when one is open.
+func (s *store) portableSessionLive(ctx context.Context, caller domain.Principal, now time.Time, lock bool) (bool, error) {
+	if caller.SessionID.IsZero() || caller.UserID.IsZero() || !caller.TokenID.IsZero() || caller.ModuleID != "" {
+		return false, nil
+	}
+	query := `SELECT user_id, token_hash, expires_at, idle_expires_at, revoked_at FROM sessions AS portable_auth_session WHERE id = ?`
+	if lock {
+		query = s.lockFor(query, lockShare)
+	}
+	var user, hash string
+	var expires, idle int64
+	var revoked sql.NullInt64
+	err := s.row(ctx, query, string(caller.SessionID)).Scan(&user, &hash, &expires, &idle, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if revoked.Valid || domain.ID(user) != caller.UserID || !strings.HasPrefix(hash, browserSessionPrefix) {
+		return false, nil
+	}
+	at := domain.UnixMicroUTC(now)
+	return expires > at && idle > at, nil
+}
