@@ -1192,26 +1192,39 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 
 func decodeFile(line []byte) (*decoded, error) {
 	var row struct {
-		ID          string          `json:"id"`
-		Name        string          `json:"name"`
-		ArrivedName *string         `json:"arrived_name"`
-		Matter      json.RawMessage `json:"matter"`
-		Contact     json.RawMessage `json:"contact"`
-		Folder      json.RawMessage `json:"folder"`
-		Current     json.RawMessage `json:"current_version"`
+		ID               string          `json:"id"`
+		Name             string          `json:"name"`
+		ArrivedName      *string         `json:"arrived_name"`
+		Matter           json.RawMessage `json:"matter"`
+		Contact          json.RawMessage `json:"contact"`
+		Folder           json.RawMessage `json:"folder"`
+		Current          json.RawMessage `json:"current_version"`
+		AttorneyOnly     json.RawMessage `json:"attorney_only"`
+		SharedWithClient json.RawMessage `json:"shared_with_client"`
+		Library          json.RawMessage `json:"library"`
 	}
-	fields, field, err := decodeDocumentRecord(line, &row, "id", "name", "arrived_name", "matter", "contact", "folder", "current_version")
+	fields, field, err := decodeDocumentRecord(line, &row, "id", "name", "arrived_name", "matter", "contact", "folder", "current_version",
+		"attorney_only", "shared_with_client", "library")
 	if err != nil {
 		return heldDocumentDecode("files", fields, field)
 	}
 	_, matterWithheld := documentWithholding(row.Matter)
 	_, contactWithheld := documentWithholding(row.Contact)
-	canonical := hasDocumentField(fields, "current_version", "arrived_name", "folder") || matterWithheld || contactWithheld
+	canonical := hasDocumentField(fields, "current_version", "arrived_name", "folder", "attorney_only", "shared_with_client", "library") || matterWithheld || contactWithheld
 	if !validID(row.ID) || ((!canonical || row.Name != "") && !validFileName(row.Name)) {
 		return heldRow("files", row.ID, "malformed_record", "file fields are invalid"), nil
 	}
 	if canonical && !presentDocumentRef(row.Current) {
 		return heldRow("files", row.ID, "malformed_record", "canonical file requires a current version"), nil
+	}
+	for _, flag := range []json.RawMessage{row.AttorneyOnly, row.SharedWithClient, row.Library} {
+		switch string(flag) {
+		case "", "false":
+		case "true":
+			return heldRow("files", row.ID, "unsupported_field", "file access cannot be preserved"), nil
+		default:
+			return heldRow("files", row.ID, "malformed_record", "file access flag is invalid"), nil
+		}
 	}
 	proj := fileBody{ID: row.ID, Name: row.Name}
 	if row.ArrivedName != nil && *row.ArrivedName != "" {

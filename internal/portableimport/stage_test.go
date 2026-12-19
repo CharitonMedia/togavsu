@@ -276,7 +276,7 @@ func TestStageUsesVerifiedManifestCompletenessForDocumentExclusions(t *testing.T
 func TestStageCanonicalDocumentRecords(t *testing.T) {
 	const path = "documents/file-1/ver-1/original"
 	sum := sha256.Sum256([]byte(documentBody))
-	files := jsonl(`{"id":"file-1","arrived_name":"scan.txt","matter":{"entity":"matters","id":"matter-1"},"folder":{"withheld":"outside_scope"},"current_version":{"entity":"file_versions","id":"ver-1"}}`)
+	files := jsonl(`{"id":"file-1","arrived_name":"scan.txt","matter":{"entity":"matters","id":"matter-1"},"folder":{"withheld":"outside_scope"},"current_version":{"entity":"file_versions","id":"ver-1"},"attorney_only":false,"shared_with_client":false,"library":false}`)
 	version := jsonl(fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"sha256":"%x","size_bytes":%d,"media_type":"text/plain; charset=utf-8","number":1,"saved_at":"2026-01-01T00:00:00Z","quarantined":false,"member":%q}`, sum, len(documentBody), path))
 	streams := map[string]string{
 		"contacts":      jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
@@ -307,6 +307,11 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		{"mixed reference styles", `"id":"ver-1"`, `"id":"ver-1","withheld":null`, "malformed_record"},
 		{"missing folder target", `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, "missing_dependency"},
 		{"invalid withheld reason", `"withheld":"outside_scope"`, `"withheld":"outside scope"`, "malformed_record"},
+		{"attorney-only file", `"attorney_only":false`, `"attorney_only":true`, "unsupported_field"},
+		{"client-shared file", `"shared_with_client":false`, `"shared_with_client":true`, "unsupported_field"},
+		{"library file", `"library":false`, `"library":true`, "unsupported_field"},
+		{"null access flag", `"attorney_only":false`, `"attorney_only":null`, "malformed_record"},
+		{"string access flag", `"library":false`, `"library":"false"`, "malformed_record"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			badStreams := mapsClone(streams)
