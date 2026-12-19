@@ -243,6 +243,8 @@ type page struct {
 	Panels         []ModulePanel
 	Screen         *MatterScreen
 	ContactScreen  ContactScreen
+	// Arranged is the viewer's arrangement of a list screen's panels (practicelayouts.go).
+	Arranged *Arranged
 	// Error is a refusal to show under the title; Status, when set, is the HTTP status.
 	Error  string
 	Status int
@@ -318,7 +320,7 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 		next.Set("cursor", pageInfo(limit, from+len(rows), true)["next_cursor"].(string))
 		pg.MattersNext = "/practice/matters?" + next.Encode()
 	}
-	h.render(w, r, "matters.html", pg)
+	h.renderArranged(w, r, p, "matters.html", pg)
 }
 
 // newMatterPage is the create form the Matters list's New button and the shell's New menu
@@ -334,7 +336,7 @@ func (h *Handler) newMatterPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "matter_new.html", page{Title: "New matter", CSRF: h.csrf(w, r), Areas: areas})
+	h.renderArranged(w, r, p, "matter_new.html", page{Title: "New matter", CSRF: h.csrf(w, r), Areas: areas})
 }
 
 func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {
@@ -354,7 +356,7 @@ func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "close.html", page{Title: "Close " + row.Number, CSRF: h.csrf(w, r), Matter: view, Warnings: warnings})
+	h.renderArranged(w, r, p, "close.html", page{Title: "Close " + row.Number, CSRF: h.csrf(w, r), Matter: view, Warnings: warnings})
 }
 
 func (h *Handler) matterForm(w http.ResponseWriter, r *http.Request) (domain.Principal, domain.ID, bool) {
@@ -464,7 +466,7 @@ func (h *Handler) searchPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "search.html", page{Title: "Search", CSRF: h.csrf(w, r), Query: q, Scope: scope, Search: result})
+	h.renderArranged(w, r, p, "search.html", page{Title: "Search", CSRF: h.csrf(w, r), Query: q, Scope: scope, Search: result})
 }
 
 func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
@@ -490,7 +492,7 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 	if lists, err := h.Svc.PickerMatters(r.Context(), p); err == nil {
 		data.NoteMatters, data.NoteMatterPick = lists.Readable, true
 	}
-	h.render(w, r, "notes.html", data)
+	h.renderArranged(w, r, p, "notes.html", data)
 }
 
 // noteAuthors is the Author filter's list. The staff list holds active users only, so a
@@ -546,7 +548,7 @@ func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
 			g.Rows[i].At = g.Rows[i].At.In(loc)
 		}
 	}
-	h.render(w, r, "activity.html", page{Title: "Activities Feed", CSRF: h.csrf(w, r), Feed: feed, Activity: feed.Groups})
+	h.renderArranged(w, r, p, "activity.html", page{Title: "Activities Feed", CSRF: h.csrf(w, r), Feed: feed, Activity: feed.Groups})
 }
 
 // firmZone is the firm's time zone for times a page shows. Unreadable is UTC.
@@ -568,7 +570,7 @@ func (h *Handler) needsCasePage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "needs_case_number.html", page{Title: "Matters missing a case number", CSRF: h.csrf(w, r), Needs: rows})
+	h.renderArranged(w, r, p, "needs_case_number.html", page{Title: "Matters missing a case number", CSRF: h.csrf(w, r), Needs: rows})
 }
 
 func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
