@@ -73,7 +73,7 @@ jobs:
           rules = {"LANE_AGENT": r"bc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                    "LANE_RUN": r"run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                    "LANE_TASK": r"[a-z0-9][a-z0-9-]{0,40}",
-                   # cursor/: a Cursor tag lane the controller moved to this workflow when Cursor hit its usage limit.
+                   # cursor/: a Cursor CLI lane (worker "cursor"); Cursor tag lanes never run here.
                    "LANE_BRANCH": r"(?:claude|cursor)/togavsu-[a-z0-9-]{1,60}",
                    "LANE_BASE": r"[0-9a-f]{40}", "LANE_WORKER": r"claude|cursor|codex|zen|go|openrouter|nvidia"}
           model = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,80}"

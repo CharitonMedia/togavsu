@@ -5340,6 +5340,25 @@ class RolloverLaneTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.lanes(models={"openrouter": ["openrouter/free"]}, rollover=["cursor", "openrouter"], lane_limits=bad)
 
+    def test_limits_and_lane_caps_are_shared_with_the_other_controller(self):
+        shared = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, shared)
+        main_state, batch2_state = shared / ".build-state", shared / ".build-state-batch2"
+        main_state.mkdir()
+        batch2_state.mkdir()
+        options = dict(worker="cursor", model="auto", shares={"cursor": 1}, rollover=["cursor", "openrouter", "claude"],
+                       models={"openrouter": ["openrouter/free"]}, lane_limits={"openrouter": 1}, shared_dir=shared)
+        main = build_controller.ActionsRemote(main_state, self.control, **options)
+        batch2 = build_controller.ActionsRemote(batch2_state, self.control, **options)
+        main.mark_limited("cursor", "usage limit reached")
+        self.assertTrue(batch2.limited("cursor"))  # One Cursor account, one limit.
+        (batch2_state / "lane-agents.json").write_text(json.dumps({"bc-y": {"worker": "openrouter", "runs": [{"id": "r"}]}}))
+        self.assertEqual(main.pick({}), "claude")  # The other controller holds OpenRouter's one lane.
+        self.assertFalse(main.worker_status()["openrouter"]["available"])
+        lane = {"bc-z": {"worker": "openrouter", "runs": [{"id": "r2", "published": {"head": "a"}}]}}
+        with self.assertRaises(build_controller.WorkersLimited):  # Its correction waits for the slot, unsent.
+            main.reroute(lane, "bc-z")
+
     def test_a_limited_share_wraps_around_the_rollover_order(self):
         remote = self.lanes(worker="claude", shares={"claude": 1}, rollover=["zen", "claude"], model=None)
         remote.mark_limited("claude", "usage limit reached")

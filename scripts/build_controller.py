@@ -693,7 +693,7 @@ class ActionsRemote(Remote):
 
     def __init__(self, state_dir, repo_dir, dry=False, new_on_cursor=False, worker="claude", model=None, base="main",
                  shares=None, codex_model=None, models=None, rollover=None, limit_retry=None, worker_retry=None,
-                 lane_limits=None):
+                 lane_limits=None, shared_dir=None):
         shares = dict(shares or {worker: 1})
         for name, weight in shares.items():
             if name not in WORKERS:
@@ -702,8 +702,8 @@ class ActionsRemote(Remote):
                 raise ValueError("Lane worker share must be a whole number of at least 1: " + str(name))
         if worker not in shares:
             raise ValueError("The primary lane worker needs a share: " + str(worker))
-        # worker_rollover: the order lanes move through when a worker reports its usage limit. A lane moves only to
-        # the GitHub-lane workers in it (a Cursor tag lane can move onto one; nothing moves onto a tag lane).
+        # worker_rollover: the order lanes move through when a worker reports its usage limit. A GitHub lane moves only
+        # to the GitHub-lane workers in it; a Cursor tag lane never moves, and nothing moves onto one.
         rollover = list(rollover or [])
         if len(set(rollover)) != len(rollover) or any(name not in WORKERS for name in rollover):
             raise ValueError("worker_rollover must list known lane workers once each: " + str(rollover))
@@ -740,7 +740,10 @@ class ActionsRemote(Remote):
                     raise ValueError(setting + " takes known lane workers with whole numbers of at least 1: " + str(name))
                 target[name] = value
         self.registry_path = Path(state_dir) / "lane-agents.json"
-        self.limits_path = Path(state_dir) / "worker-limits.json"
+        # Worker limits and lane caps are about provider accounts, which the main and batch2 controllers share: limits
+        # live in SHARED_DIR (the folder holding both state folders), and a cap counts the lanes of both registries.
+        self.shared_dir = Path(shared_dir or state_dir)
+        self.limits_path = self.shared_dir / "worker-limits.json"
         self.work_dir = Path(state_dir)
         self.repo_dir = Path(repo_dir)
         self.dry = dry
@@ -787,7 +790,7 @@ class ActionsRemote(Remote):
             limit = self.limited(name, clock)
             status[name] = {"name": WORKER_NAMES.get(name, name), "share": self.shares.get(name, 0),
                             "rollover_position": self.rollover.index(name) + 1 if name in self.rollover else None,
-                            "model": self.worker_model(name), "available": not limit}
+                            "model": self.worker_model(name), "available": not limit and not self.full(name, self.load())}
             if limit:
                 status[name].update(limited_until=limit["until"], reset_given=limit.get("reset_given", False),
                                     limit_detail=limit.get("detail", ""))
@@ -804,7 +807,14 @@ class ActionsRemote(Remote):
         cap = self.lane_limits.get(worker)
         if not cap:
             return False
-        running = [a for a in (registry or {}).values() if a.get("worker") == worker and not a.get("retired")
+        lanes = dict(registry or {})
+        for path in sorted(self.shared_dir.glob(".build-state*/lane-agents.json")):
+            if path.resolve() != self.registry_path.resolve():
+                try:
+                    lanes.update({path.parent.name + ":" + k: v for k, v in json.loads(path.read_text()).items()})
+                except (OSError, ValueError):
+                    return True  # Another controller's lanes can't be read: assume the slot is taken.
+        running = [a for a in lanes.values() if a.get("worker") == worker and not a.get("retired")
                    and a.get("runs") and not a["runs"][-1].get("published") and not a["runs"][-1].get("refused")]
         return len(running) >= cap
 
@@ -973,6 +983,9 @@ class ActionsRemote(Remote):
         agent = registry[agent_id]
         current = agent.get("worker", "claude")  # Lanes from before the field ran Claude.
         if not self.limited(current):
+            if self.full(current, {k: v for k, v in registry.items() if k != agent_id}):
+                # Another lane holds the worker's only slot (OpenRouter's one lane, say): wait a minute for it.
+                raise WorkersLimited((dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=1)).isoformat())
             return None
         if current == TAG_WORKER:
             # A Cursor tag lane never moves: Cursor's app can still push to its branch (a late agent, a retried tag),
@@ -3309,7 +3322,8 @@ def select_remote(plan, state, dry=False):
                              base=base_branch(plan), shares=plan.get("worker_shares"), codex_model=plan.get("codex_model"),
                              models={name: plan.get(setting) for name, setting in OPENCODE_WORKERS.items()},
                              rollover=plan.get("worker_rollover"), limit_retry=dt.timedelta(minutes=retry),
-                             worker_retry=plan.get("worker_limit_retry"), lane_limits=plan.get("worker_lane_limits"))
+                             worker_retry=plan.get("worker_limit_retry"), lane_limits=plan.get("worker_lane_limits"),
+                             shared_dir=state.resolve().parent)
     if plan.get("worker_shares") or plan.get("worker_rollover"):
         raise ValueError("worker_shares and worker_rollover need a lane worker_backend (cursor-tag, cursor or claude-actions)")
     if backend != "cursor-cloud":
