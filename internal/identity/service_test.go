@@ -631,7 +631,7 @@ func TestAuthenticatedStaffReachesEveryMatter(t *testing.T) {
 		t.Fatal(err)
 	}
 	const matter = domain.ID("matter-any")
-	gate := access.New(access.Reader{})
+	gate := access.New(identityTestMatterReader{matter: matter})
 	if err := gate.VisibleMatter(ctx, caller.Principal, matter); err != nil {
 		t.Fatalf("firm staff must reach every matter: %v", err)
 	}
@@ -640,6 +640,15 @@ func TestAuthenticatedStaffReachesEveryMatter(t *testing.T) {
 	}); !access.IsForbidden(err) {
 		t.Fatal(err)
 	}
+}
+
+type identityTestMatterReader struct{ matter domain.ID }
+
+func (r identityTestMatterReader) View(_ context.Context, _ domain.Principal, id domain.ID) (domain.MatterView, error) {
+	if id != r.matter {
+		return domain.MatterView{}, domain.NotFound("matter")
+	}
+	return domain.MatterView{}, nil
 }
 
 func TestModuleTokenCannotReadMatters(t *testing.T) {

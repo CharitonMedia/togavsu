@@ -83,20 +83,20 @@ func (s *Service) ActivityFeed(ctx context.Context, p domain.Principal, actorKin
 // The Agents tab is API tokens and modules together.
 func (s *Service) Activity(ctx context.Context, p domain.Principal, q ActivityQuery) (ActivityView, error) {
 	ctx = withSettingsMemo(ctx)
-	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead}); err != nil {
+	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: q.MatterID}); err != nil {
 		return ActivityView{}, err
 	}
 	window := s.intSetting(ctx, "activity.window_days", domain.ActivityWindowDays)
 	limit := s.intSetting(ctx, "activity.page_size", domain.ActivityPageSize)
 	cutoff := s.clock().AddDate(0, 0, -window)
-	events, err := s.sharedEvents(ctx, "", cutoff)
+	events, err := s.sharedEvents(ctx, q.MatterID, cutoff)
 	if err != nil {
 		return ActivityView{}, err
 	}
 	var all []TimelineEntry
 	for i := len(events) - 1; i >= 0; i-- {
 		row := events[i]
-		if row.CreatedAt.Before(cutoff) {
+		if row.CreatedAt.Before(cutoff) || (!q.MatterID.IsZero() && row.MatterID != q.MatterID) {
 			continue
 		}
 		if !s.feedAllows(ctx, p, row) {
@@ -104,7 +104,7 @@ func (s *Service) Activity(ctx context.Context, p domain.Principal, q ActivityQu
 		}
 		all = append(all, s.timelineRow(ctx, row))
 	}
-	view := ActivityView{Tab: q.Tab, UserID: string(q.UserID), People: []ActivityChip{}}
+	view := ActivityView{MatterID: q.MatterID, Tab: q.Tab, UserID: string(q.UserID), People: []ActivityChip{}}
 	people := map[domain.ID]int{}
 	for _, row := range all {
 		view.All++

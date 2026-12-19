@@ -537,8 +537,17 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 	// The screen shows a page of matters, as the notes and invoices screens do, with a link
 	// to the next; the list shows number, name and status, so its rows need no parties.
 	q := r.URL.Query()
+	matter := domain.ID(q.Get("matter_id"))
+	if !matter.IsZero() {
+		if err := h.Svc.gateMatter(r.Context(), p, matter, domain.ActionRead); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	rows, more, err := h.Svc.ListMattersPage(r.Context(), p, MatterQuery{Status: q.Get("status"), Bare: true, Offset: from, Max: limit,
-		Keep: func(m domain.Matter) bool { return keep(m.Archived) }})
+		Keep: func(m domain.Matter) bool {
+			return (matter.IsZero() || m.ID == matter) && keep(m.Archived) && (q.Get("conflicts") != "unchecked" || h.Svc.unchecked(m.ID))
+		}})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -546,7 +555,7 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 	pg := page{Title: "Matters", CSRF: h.csrf(w, r), Matters: rows}
 	if more {
 		next := url.Values{}
-		for _, k := range []string{"status", "archived", "limit"} {
+		for _, k := range []string{"status", "archived", "conflicts", "matter_id", "limit"} {
 			if v := q.Get(k); v != "" {
 				next.Set(k, v)
 			}
@@ -775,7 +784,7 @@ func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	feed, err := h.Svc.Activity(r.Context(), p, ActivityQuery{
-		Tab: q.Get("tab"), UserID: domain.ID(q.Get("user")), Cursor: q.Get("cursor"),
+		Tab: q.Get("tab"), UserID: domain.ID(q.Get("user")), MatterID: domain.ID(q.Get("matter_id")), Cursor: q.Get("cursor"),
 	})
 	if err != nil {
 		writeErr(w, err)

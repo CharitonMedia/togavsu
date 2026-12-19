@@ -91,6 +91,9 @@ func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error)
 			return res, e.failed(ctx, link, "", err)
 		}
 	}
+	if err := e.refreshBusyCopies(ctx, lk, &res); err != nil {
+		return res, e.failed(ctx, link, "", err)
+	}
 	if link, err = e.d.Store.Link(ctx, id); err != nil {
 		return res, err
 	}
@@ -100,6 +103,60 @@ func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error)
 	}
 	return res, e.auditNote(ctx, auditNote{link: link.ID, field: "pull", text: fmt.Sprintf("Read %s: %d added, %d changed, %d removed, %d put back",
 		lk.label(), res.Added, res.Changed, res.Removed, res.PutBack)})
+}
+
+// refreshBusyCopies replaces stale Busy placeholders on still-eligible links.
+func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, res *PullResult) error {
+	detail, err := e.setting(ctx, SettingDetail)
+	if err != nil || detail == DetailBusy {
+		return err
+	}
+	copies, err := e.d.Store.LinkCopies(ctx, lk.link.ID)
+	if err != nil {
+		return err
+	}
+	paused, err := e.Paused(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range copies {
+		if !c.Busy || c.Source || c.State != StateSent || c.Pending != "" {
+			continue
+		}
+		row, err := e.cal.StoredEvent(ctx, c.EventID)
+		if isMissing(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		targets, err := e.targets(ctx, row, nil)
+		if err != nil {
+			return err
+		}
+		for _, t := range targets {
+			if t.link.ID != lk.link.ID || t.detail == DetailBusy {
+				continue
+			}
+			w := &write{e: e, pull: lk.run}
+			if paused {
+				err = e.queue(ctx, w, c, OpUpdate, false)
+			} else {
+				err = e.pushOne(ctx, w, c, t, calendar.Event{}, row)
+			}
+			if err != nil {
+				return err
+			}
+			if err := w.Save(ctx); err != nil {
+				return err
+			}
+			if paused || len(w.steps) > 0 {
+				res.Sent++
+			}
+			break
+		}
+	}
+	return nil
 }
 
 // backfill sends Togavsu's events in the window to a calendar linked for the first time.

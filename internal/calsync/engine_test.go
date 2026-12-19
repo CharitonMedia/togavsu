@@ -771,6 +771,23 @@ func TestDeactivatedCalendarOwnerReceivesNoQueuedOrNewUpdates(t *testing.T) {
 	}
 }
 
+func TestSyncRefreshesAnExistingBusyCopy(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingDetail, DetailBusy)
+	event := f.hearing("Calendar upgrade hearing")
+	f.pull(f.firm)
+	previous := f.remote(firmCal, event)
+	if previous.Title != calendar.BusyTitle {
+		t.Fatalf("expected Busy placeholder: %+v", previous)
+	}
+	f.set(SettingDetail, DetailTitle)
+	f.pull(f.firm)
+	current := f.remote(firmCal, event)
+	if current.ID != previous.ID || current.Title != event.Title {
+		t.Fatalf("copy after refresh: %+v", current)
+	}
+}
+
 // CAL-10: title_and_matter sends no notes, busy_only no title, full the notes.
 func TestCAL10DetailLevels(t *testing.T) {
 	f := newFixture(t)

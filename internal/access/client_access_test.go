@@ -52,6 +52,12 @@ func TestClientMatterAccessWindow(t *testing.T) {
 	}
 	g := New(reader)
 	ctx := context.Background()
+	if err := g.VisibleMatter(ctx, staff(), "no-such-matter"); !IsNotFound(err) {
+		t.Fatalf("missing matter: %v", err)
+	}
+	if err := New(Reader{}).VisibleMatter(ctx, client(), openMatter); err != domain.ErrMatterReader {
+		t.Fatalf("unconfigured matter reader: %v", err)
+	}
 
 	if err := g.Allow(ctx, client(), domain.ResourceRef{
 		Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: openMatter, SharedWithClient: true,

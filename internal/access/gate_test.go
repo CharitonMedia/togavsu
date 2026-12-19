@@ -121,7 +121,11 @@ func newGate(t *testing.T) (Gate, *fake) {
 	t.Helper()
 	f := &fake{}
 	f.seed()
-	g := New(Reader{Parties: partyFake{f}, Users: userFake{f}})
+	matters := matterFake{rows: map[domain.ID]domain.Matter{
+		openMatter:  {Meta: domain.Meta{ID: openMatter}, Status: "open"},
+		otherMatter: {Meta: domain.Meta{ID: otherMatter}, Status: "open"},
+	}}
+	g := New(Reader{Parties: partyFake{f}, Users: userFake{f}, Matters: matters})
 	return g, f
 }
 

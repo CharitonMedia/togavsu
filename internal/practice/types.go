@@ -428,20 +428,22 @@ type ActivityChip struct {
 
 // ActivityQuery selects a tab, a person, and a page.
 type ActivityQuery struct {
-	Tab    string
-	UserID domain.ID
-	Cursor string
+	Tab      string
+	UserID   domain.ID
+	MatterID domain.ID
+	Cursor   string
 }
 
 // ActivityView is the firm activity feed with tab counts and paging.
 type ActivityView struct {
-	Groups  []ActivityGroup
-	All     int
-	Clients int
-	Staff   int
-	Agents  int
-	People  []ActivityChip
-	Next    string
-	Tab     string
-	UserID  string
+	MatterID domain.ID
+	Groups   []ActivityGroup
+	All      int
+	Clients  int
+	Staff    int
+	Agents   int
+	People   []ActivityChip
+	Next     string
+	Tab      string
+	UserID   string
 }
