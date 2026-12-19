@@ -47,6 +47,17 @@ func (e *env) portableArrival(source string) files.PortableOriginal {
 	}
 }
 
+// newArrivalEnv is newEnv with the users column the portable authorization lock
+// reads (core migration 1303), which Doc Tender's own test schema leaves out.
+func newArrivalEnv(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t)
+	if _, err := e.pool.ExecContext(e.ctx, `ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password INTEGER NOT NULL DEFAULT 0`); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
 func (e *env) importArrival(in files.PortableOriginal) (files.PortableImported, error) {
 	ctx, cancel := context.WithTimeout(e.ctx, arrivalDeadline)
 	defer cancel()
@@ -106,7 +117,7 @@ func TestQueueArrivalRequiresTheFileTransaction(t *testing.T) {
 //   - concurrent replays, and a replay after the job published, queue nothing
 //     more: no second arrival and no edit review.
 func TestPortableArrivalQueuesWithTheFileOnOneConnection(t *testing.T) {
-	e := newEnv(t)
+	e := newArrivalEnv(t)
 	e.oneConnection()
 	in := e.portableArrival("src-1")
 
@@ -194,7 +205,7 @@ func TestPortableArrivalQueuesWithTheFileOnOneConnection(t *testing.T) {
 func TestPortableArrivalConcurrentImportsQueueOneJob(t *testing.T) {
 	for _, conns := range []int{1, 4} {
 		t.Run(fmt.Sprintf("conns=%d", conns), func(t *testing.T) {
-			e := newEnv(t)
+			e := newArrivalEnv(t)
 			e.pool.SetMaxOpenConns(conns)
 			t.Cleanup(func() { e.pool.SetMaxOpenConns(0) })
 			const imports = 4
