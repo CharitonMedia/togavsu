@@ -279,8 +279,8 @@ func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal)
 	var row storedOriginal
 	err := s.st.row(ctx, `SELECT file_id, version_id, sha256, size_bytes, media_type, matter_id, folder_id, display_name, archive_sha256, source_version_id, created_by
 		FROM portable_document_provenance
-		WHERE installation_id = ? AND source_system = ? AND dataset_id = ? AND source_file_id = ?`,
-		in.InstallationID, in.SourceSystem, in.DatasetID, in.SourceFileID,
+		WHERE source_system = ? AND dataset_id = ? AND source_file_id = ?`,
+		in.SourceSystem, in.DatasetID, in.SourceFileID,
 	).Scan(&row.FileID, &row.VersionID, &row.SHA, &row.Size, &row.Media, &row.Matter, &row.Folder, &row.Name, &row.Archive, &row.SourceVersion, &row.CreatedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedOriginal{}, false, nil

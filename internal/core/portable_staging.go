@@ -50,31 +50,28 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		return nil, err
 	}
 	previousID := id
-	// Restored provenance and writes made by the prior core after a failed
-	// cutover take precedence over an empty namespace assigned at startup.
-	var first, last sql.NullString
-	if err := pool.QueryRowContext(ctx, `SELECT MIN(first_id), MAX(last_id) FROM (
-		SELECT MIN(installation_id) AS first_id, MAX(installation_id) AS last_id FROM core.portable_contact_provenance
-		UNION ALL
-		SELECT MIN(installation_id), MAX(installation_id) FROM core.portable_document_provenance
-	) AS provenance`).Scan(&first, &last); err != nil {
+	id, err = legacyPortableStagingID(ctx, pool, root, key, id)
+	if err != nil {
 		return nil, err
 	}
-	if first != last {
-		return nil, errors.New("portable import provenance has multiple legacy installation identities")
-	}
-	if first.Valid {
-		id = first.String
-	} else {
-		id, err = legacyPortableStagingID(ctx, pool, root, key, id)
-		if err != nil {
+	if id == "" {
+		// Retain an unambiguous legacy provenance identity when a backup has
+		// no singleton or staging volume. Replay itself is scoped to the database.
+		var previous sql.NullString
+		err := pool.QueryRowContext(ctx, `SELECT MIN(installation_id) FROM (
+			SELECT installation_id FROM core.portable_contact_provenance
+			UNION ALL
+			SELECT installation_id FROM core.portable_document_provenance
+		) AS provenance HAVING MIN(installation_id) = MAX(installation_id)`).Scan(&previous)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
-		if id == "" {
-			id, err = portableimport.NewInstallationID()
-			if err != nil {
-				return nil, err
-			}
+		id = previous.String
+	}
+	if id == "" {
+		id, err = portableimport.NewInstallationID()
+		if err != nil {
+			return nil, err
 		}
 	}
 	if !portableimport.ValidInstallationID(id) {
@@ -82,7 +79,7 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	}
 	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity AS stored (installation_id) VALUES ($1)
 		ON CONFLICT (singleton) DO UPDATE SET installation_id = EXCLUDED.installation_id
-		WHERE stored.installation_id <> EXCLUDED.installation_id AND ($2 OR stored.installation_id = $3)`, id, first.Valid, previousID); err != nil {
+		WHERE stored.installation_id <> EXCLUDED.installation_id AND stored.installation_id = $2`, id, previousID); err != nil {
 		return nil, err
 	}
 	if err := pool.QueryRowContext(ctx, readIdentity).Scan(&id); err != nil {

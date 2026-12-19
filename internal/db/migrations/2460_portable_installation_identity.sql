@@ -21,37 +21,7 @@ SELECT MIN(installation_id) FROM (
 ) AS existing_provenance
 HAVING MIN(installation_id) = MAX(installation_id);
 
--- +goose StatementBegin
-CREATE FUNCTION require_portable_installation_identity() RETURNS trigger
-LANGUAGE plpgsql AS $$
-DECLARE
-  expected TEXT;
-BEGIN
-  SELECT installation_id INTO expected FROM core.portable_installation_identity WHERE singleton FOR SHARE;
-  IF NOT FOUND THEN
-    INSERT INTO core.portable_installation_identity (installation_id) VALUES (NEW.installation_id)
-      ON CONFLICT (singleton) DO NOTHING;
-    SELECT installation_id INTO expected FROM core.portable_installation_identity WHERE singleton FOR SHARE;
-  END IF;
-  IF expected IS DISTINCT FROM NEW.installation_id THEN
-    RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'portable import provenance belongs to a different installation';
-  END IF;
-  RETURN NEW;
-END;
-$$;
--- +goose StatementEnd
-
-CREATE TRIGGER portable_contact_provenance_installation
-  BEFORE INSERT OR UPDATE OF installation_id ON portable_contact_provenance
-  FOR EACH ROW EXECUTE FUNCTION require_portable_installation_identity();
-CREATE TRIGGER portable_document_provenance_installation
-  BEFORE INSERT OR UPDATE OF installation_id ON portable_document_provenance
-  FOR EACH ROW EXECUTE FUNCTION require_portable_installation_identity();
-
 -- +goose Down
-DROP TRIGGER portable_document_provenance_installation ON portable_document_provenance;
-DROP TRIGGER portable_contact_provenance_installation ON portable_contact_provenance;
-DROP FUNCTION require_portable_installation_identity();
 DROP INDEX portable_document_provenance_dataset_source;
 DROP INDEX portable_contact_provenance_dataset_source;
 DROP TABLE portable_installation_identity;

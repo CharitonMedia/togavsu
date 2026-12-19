@@ -24,12 +24,14 @@ func (s *Service) reserve(ctx context.Context, principal domain.Principal, grant
 	}
 	conn := audit.Conn(ctx, s.durable.Pool())
 	var marker int
+	// The firm database owns replay identity. Keep the installation ID on each
+	// row for provenance, including rows brought back from a previous installation.
 	err := conn.QueryRowContext(ctx, `INSERT INTO portable_contact_provenance (
 		installation_id, source_system, dataset_id, entity, source_id, contact_id, projection_sha256, revision,
 		job_id, profile_id, namespace, evidence_reference, evidence_revision, archive_digest, binding_audit_id,
 		format_version, schema_sha256, table_version, source_created_at, source_updated_at, created_at, created_by
 	) VALUES ($1,$2,$3,$4,$5,'',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
-	ON CONFLICT (installation_id, source_system, dataset_id, entity, source_id) DO NOTHING
+	ON CONFLICT (source_system, dataset_id, entity, source_id) DO NOTHING
 	RETURNING 1`,
 		grant.FirmID, grant.SourceSystem, grant.DatasetID, entityContacts, item.sourceID, item.hash, grant.Revision,
 		grant.JobID, grant.ProfileID, grant.Namespace, grant.EvidenceReference, grant.EvidenceRevision, grant.ArchiveDigest, binding,
@@ -53,8 +55,8 @@ func (s *Service) loadReservation(ctx context.Context, grant portableapproval.Gr
 	var row reservation
 	err := audit.Conn(ctx, s.durable.Pool()).QueryRowContext(ctx, `SELECT contact_id, projection_sha256, created_by
 		FROM portable_contact_provenance
-		WHERE installation_id = $1 AND source_system = $2 AND dataset_id = $3 AND entity = $4 AND source_id = $5`,
-		grant.FirmID, grant.SourceSystem, grant.DatasetID, entityContacts, sourceID,
+		WHERE source_system = $1 AND dataset_id = $2 AND entity = $3 AND source_id = $4`,
+		grant.SourceSystem, grant.DatasetID, entityContacts, sourceID,
 	).Scan(&row.ContactID, &row.ProjectionSHA256, &row.CreatedBy)
 	if err != nil {
 		return reservation{}, ErrUnavailable

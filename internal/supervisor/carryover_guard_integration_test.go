@@ -44,7 +44,7 @@ func carryGuardDB(t *testing.T, name string, roles ...string) (PsqlCarry, func(s
 	return PsqlCarry{Bin: c.Bin, URL: url}, exec
 }
 
-func TestCarryRejectsConflictingPortableProvenance(t *testing.T) {
+func TestCarryPreservesRestoredIdentityWithHistoricalProvenance(t *testing.T) {
 	db, exec := carryGuardDB(t, "carry_test_portable_identity", "carry_test_portable_app")
 	exec(`CREATE ROLE carry_test_portable_app LOGIN NOSUPERUSER PASSWORD 'carry-test-portable';
 CREATE SCHEMA core AUTHORIZATION carry_test_portable_app;
@@ -60,22 +60,14 @@ RESET ROLE;`)
 	item := CarryItem{Key: "saved-document", Table: "core.portable_document_provenance", RecordID: "old-document", Op: CarryAdded,
 		KeyColumns: []string{"source_id"}, SavedColumns: []string{"source_id", "installation_id"}, Saved: []string{"old-document", "old-installation"}}
 	job := carryTestJobID()
-	if err := db.Apply(t.Context(), job, []CarryItem{item}, nil); err == nil || !strings.Contains(err.Error(), "different installation") {
-		t.Fatalf("carry-over accepted provenance for a different installation: %v", err)
+	if err := db.Apply(t.Context(), job, []CarryItem{item}, nil); err != nil {
+		t.Fatal(err)
 	}
-	if got := carryQuery(t, db, "SELECT source_id FROM core.portable_document_provenance"); len(got) != 0 {
-		t.Fatalf("failed carry-over left a provenance row: %v", got)
-	}
-	exec(`DELETE FROM core.portable_contact_provenance`)
-	if err := db.Apply(t.Context(), carryTestJobID(), []CarryItem{item}, nil); err == nil || !strings.Contains(err.Error(), "different installation") {
-		t.Fatalf("carry-over ignored the restored identity with no provenance: %v", err)
+	if got := carryQuery(t, db, "SELECT installation_id FROM core.portable_document_provenance"); len(got) != 1 || got[0] != "old-installation" {
+		t.Fatalf("carry-over did not preserve the recorded provenance: %v", got)
 	}
 	if got := carryQuery(t, db, "SELECT installation_id FROM core.portable_installation_identity"); len(got) != 1 || got[0] != "new-installation" {
 		t.Fatalf("carry-over changed the restored identity: %v", got)
-	}
-	exec(`DELETE FROM core.portable_installation_identity`)
-	if err := db.Apply(t.Context(), carryTestJobID(), []CarryItem{item}, nil); err != nil {
-		t.Fatalf("carry-over into an empty provenance namespace was refused: %v", err)
 	}
 }
 

@@ -268,6 +268,10 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		assertRoundTripProvenance(t, dest, want.row, got.row.ID)
 	}
 
+	// A carried reservation can retain a different historical installation ID.
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1 WHERE source_id = $2`, "carried-install", string(created[0].row.ID)); err != nil {
+		t.Fatal(err)
+	}
 	again := dest.admin.do("POST", commitPath, commitFields(dest.admin.csrf, revision), "X-CSRF-Token", "")
 	if again.code != http.StatusSeeOther || !strings.Contains(again.loc, url.QueryEscape("Those approved contacts were already committed.")) {
 		t.Fatalf("replay: %d %s", again.code, again.loc)
@@ -279,36 +283,24 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	// A database restore can start with a fresh core data volume. The current
 	// database retains its identity, and an older backup can recover it from provenance.
 	openStaging(t.TempDir(), wantInstallID)
-	clearIdentity()
-	openStaging(t.TempDir(), wantInstallID)
-	// A provisional identity can outlive a failed cutover, while the previous
-	// core still commits under its original namespace. Startup must recover it.
-	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1`, "provisional-install"); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_contact_provenance
 		SELECT (jsonb_populate_record(p, jsonb_build_object('installation_id', $1::text, 'contact_id', ''))).*
-		FROM portable_contact_provenance p LIMIT 1`, "provisional-install"); err == nil || !strings.Contains(err.Error(), "portable_contact_provenance_dataset_source") {
+		FROM portable_contact_provenance p LIMIT 1`, "other-install"); err == nil || !strings.Contains(err.Error(), "portable_contact_provenance_dataset_source") {
 		t.Fatalf("duplicate source ID under another namespace was not refused: %v", err)
 	}
-	openStaging(t.TempDir(), wantInstallID)
+	// An older core left serving after a failed cutover can still reserve an unseen source ID.
 	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_contact_provenance
 		SELECT (jsonb_populate_record(p, jsonb_build_object('installation_id', 'other-install', 'source_id', 'unseen-source', 'contact_id', ''))).*
-		FROM portable_contact_provenance p LIMIT 1`); err == nil || !strings.Contains(err.Error(), "provenance belongs to a different installation") {
-		t.Fatalf("a new source ID under another namespace was not refused: %v", err)
+		FROM portable_contact_provenance p LIMIT 1`); err != nil {
+		t.Fatalf("an older writer could not reserve a new source ID: %v", err)
 	}
+	openStaging(t.TempDir(), wantInstallID)
 	const legacyID = "install-1"
-	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1`, legacyID); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, legacyID); err != nil {
 		t.Fatal(err)
 	}
 	clearIdentity()
 	openStaging(t.TempDir(), legacyID)
-	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1 WHERE source_id = $2`, "other-install", string(created[0].row.ID)); err == nil || !strings.Contains(err.Error(), "provenance belongs to a different installation") {
-		t.Fatalf("a change to another provenance namespace was not refused: %v", err)
-	}
 }
 
 type roundTripSaved struct {
