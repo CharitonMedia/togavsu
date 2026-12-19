@@ -203,6 +203,62 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 	if c.Count(`SELECT count(*) FROM events WHERE summary LIKE '%Quiet name%'`) != 0 {
 		t.Fatal("write-only save published the setup name")
 	}
+	// A layout move is replayed from the durable store: the same key does not move or
+	// publish again, a different body conflicts, a refusal is replayed, and a key past
+	// the retention window runs again.
+	hidePath := "/api/v1/modules/layout-w/layout-pages/review/panels/list/hide"
+	beforeMoves := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.updated' AND summary LIKE '%m.layout-w.review'`)
+	moved := writeBot.Do(http.MethodPost, hidePath, map[string]any{}, coretest.ContextHeader, writeTok, "Idempotency-Key", "panel-keep-1")
+	if moved.Code != http.StatusOK || strings.Contains(moved.Body, "panels") {
+		t.Fatalf("write-only move: %d %s", moved.Code, moved.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.updated' AND summary LIKE '%m.layout-w.review'`); n != beforeMoves+1 {
+		t.Fatalf("move events %d, before %d", n, beforeMoves)
+	}
+	if n := c.Count(`SELECT count(*) FROM core_idempotency WHERE idem_key = 'panel-keep-1'`); n != 1 {
+		t.Fatalf("durable replay rows %d", n)
+	}
+	replayed := writeBot.Do(http.MethodPost, hidePath, map[string]any{}, coretest.ContextHeader, writeTok, "Idempotency-Key", "panel-keep-1")
+	if replayed.Code != moved.Code || strings.TrimSpace(replayed.Body) != strings.TrimSpace(moved.Body) {
+		t.Fatalf("replay %d %s", replayed.Code, replayed.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.updated' AND summary LIKE '%m.layout-w.review'`); n != beforeMoves+1 {
+		t.Fatalf("replay published again: %d", n)
+	}
+	if conflict := writeBot.Do(http.MethodPost, hidePath, map[string]any{"past": "intro"}, coretest.ContextHeader, writeTok, "Idempotency-Key", "panel-keep-1"); conflict.Code != http.StatusConflict {
+		t.Fatalf("changed replay: %d %s", conflict.Code, conflict.Body)
+	}
+	nope := "/api/v1/modules/layout-w/layout-pages/review/panels/missing/hide"
+	missing := writeBot.Do(http.MethodPost, nope, map[string]any{}, coretest.ContextHeader, writeTok, "Idempotency-Key", "panel-nope")
+	if missing.Code < 400 || missing.Code >= 500 {
+		t.Fatalf("missing panel: %d %s", missing.Code, missing.Body)
+	}
+	againMissing := writeBot.Do(http.MethodPost, nope, map[string]any{}, coretest.ContextHeader, writeTok, "Idempotency-Key", "panel-nope")
+	if againMissing.Code != missing.Code || strings.TrimSpace(againMissing.Body) != strings.TrimSpace(missing.Body) {
+		t.Fatalf("refused replay %d %s", againMissing.Code, againMissing.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.updated' AND summary LIKE '%missing%'`); n != 0 {
+		t.Fatal("a refused move was published")
+	}
+	dbKeep, err := sql.Open("pgx", c.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { dbKeep.Close() })
+	keepCtx := context.Background()
+	if _, err := dbKeep.ExecContext(keepCtx, `SET search_path TO core`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dbKeep.ExecContext(keepCtx, `UPDATE core_idempotency SET created_at = 1 WHERE idem_key = 'panel-keep-1'`); err != nil {
+		t.Fatal(err)
+	}
+	expired := writeBot.Do(http.MethodPost, hidePath, map[string]any{}, coretest.ContextHeader, writeTok, "Idempotency-Key", "panel-keep-1")
+	if expired.Code != http.StatusOK {
+		t.Fatalf("expired key: %d %s", expired.Code, expired.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.updated' AND summary LIKE '%m.layout-w.review'`); n != beforeMoves+2 {
+		t.Fatalf("expired key did not run again: %d", n)
+	}
 	pageA := modulekit.LayoutPageID(modA, "review")
 	pagesListed := func(who string) string {
 		t.Helper()
@@ -475,6 +531,12 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 	var setupID string
 	if err := db.QueryRowContext(ctx, `SELECT id FROM home_layouts WHERE name = 'Replay queue'`).Scan(&setupID); err != nil {
 		t.Fatal(err)
+	}
+	if n := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'layout' AND entity_id = $1 AND field = 'save' AND reason LIKE $2`, setupID, "%module="+modA+"%"); n != 1 {
+		t.Fatalf("create audit rows for the setup %d", n)
+	}
+	if n := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.created' AND record_id = $1 AND module_id = $2 AND summary = 'Saved a layout setup'`, setupID, modA); n != 1 {
+		t.Fatalf("create events for the setup %d", n)
 	}
 	renamed := botA.Do(http.MethodPost, savePath+"/"+setupID+"/rename", map[string]any{"name": "Renamed privately"}, coretest.ContextHeader, staffTok)
 	if renamed.Code != http.StatusOK {
