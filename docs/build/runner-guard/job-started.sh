@@ -42,7 +42,7 @@ path=${path%%@*}
 
 case "${GITHUB_EVENT_NAME:-}:$path" in
   pull_request:.github/workflows/codex-checkpoint.yml)
-    [ "${GITHUB_BASE_REF:-}" = main ] || deny "pull request is not into main" ;;
+    : ;; # Pull requests into any branch are reviewed; the workflow file must still match main.
   workflow_dispatch:.github/workflows/module-checkpoint.yml)
     [ "${GITHUB_REF:-}" = refs/heads/main ] || deny "dispatch is not on main" ;;
   *)

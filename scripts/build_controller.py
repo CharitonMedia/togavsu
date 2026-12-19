@@ -328,6 +328,9 @@ def validate_review(report, context, pr, main, expected_task=None):
         raise ReviewSuperseded("PR task identity changed after review")
     if context.get("head") != pr["head"]["sha"] or context.get("base") != main:
         raise ValueError("Stale review context")
+    # Reviews made before the target branch was recorded were all for main.
+    if context.get("base_ref", "main") != pr.get("base", {}).get("ref", "main"):
+        raise ReviewSuperseded("PR target branch changed after review")
     if context.get("pr") != pr["number"]:
         raise ValueError("Review belongs to another PR")
     if report.get("reviewed_head") != context["head"] or report.get("reviewed_base") != main:

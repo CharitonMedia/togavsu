@@ -372,6 +372,7 @@ class ControllerTests(unittest.TestCase):
                             method, payload, binary)
         remote.gh = on_batch2
         remote.pr["base"]["ref"] = "batch2"
+        remote.context["base_ref"] = "batch2"
         self.controller = Controller(remote, {"tasks": [SPEC], "max_repairs": 3, "max_implementation_agents": 4,
                                               "base_branch": "batch2"}, self.temp.name)
         self.controller.tasks["one"] = self.record
@@ -3326,6 +3327,15 @@ class ReviewDataTests(unittest.TestCase):
         for context in [dict(r.context, head=NEW), dict(r.context, base=NEW), dict(r.context, pr=8)]:
             with self.assertRaises(ValueError):
                 validate_review(r.report, context, r.pr, BASE)
+
+    def test_review_for_another_target_branch_is_superseded(self):
+        r = FakeRemote()
+        validate_review(r.report, dict(r.context, base_ref="main"), r.pr, BASE)
+        retargeted = dict(r.pr, base=dict(r.pr.get("base", {}), ref="release"))
+        with self.assertRaises(ReviewSuperseded):
+            validate_review(r.report, dict(r.context, base_ref="main"), retargeted, BASE)
+        with self.assertRaises(ReviewSuperseded):
+            validate_review(r.report, dict(r.context, base_ref="integration/x"), r.pr, BASE)
 
     def test_failed_or_foreign_check_cannot_spoof_actions_success(self):
         trusted = check("Codex checkpoint", "failure", 10)
