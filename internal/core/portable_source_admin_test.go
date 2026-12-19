@@ -55,7 +55,7 @@ func TestPortableSourceConfirmation(t *testing.T) {
 	assertSafeRedirect(t, saved, "Independent evidence saved.")
 	page := rh.follow(reviewOwnerA, saved)
 	body := page.Body.String()
-	if !strings.Contains(body, "Record evidence review") || !strings.Contains(body, reviewEvidenceSecret) || !strings.Contains(body, "unverified") {
+	if !strings.Contains(body, `name="evidence_revision" value="`+reviewRevision+`"`) || !strings.Contains(body, "Record evidence review") || !strings.Contains(body, reviewEvidenceSecret) || !strings.Contains(body, "unverified") {
 		t.Fatalf("stored evidence: %s", body)
 	}
 	if strings.Contains(body, "Confirm source evidence") || strings.Contains(body, ">Approve<") || strings.Contains(body, "is confirmed") {
@@ -73,7 +73,7 @@ func TestPortableSourceConfirmation(t *testing.T) {
 		t.Fatalf("installation profile missing: ok=%v err=%v", ok, err)
 	}
 
-	early := rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+	early := rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision))
 	assertSafeRedirect(t, early, dashboard.PortableSourceUnavailable)
 	if strings.Contains(rh.follow(reviewOwnerA, early).Body.String(), "is confirmed") {
 		t.Fatal("confirmation without review showed a confirmed upload")
@@ -84,7 +84,9 @@ func TestPortableSourceConfirmation(t *testing.T) {
 		t.Fatalf("csrf: %d %s %s", noCSRF.Code, noCSRF.Header().Get("Location"), noCSRF.Body.String())
 	}
 
-	reviewed := rh.postForm(reviewOwnerA, reviewPath(job), url.Values{"csrf": {reviewCSRF}, "verified": {"true"}})
+	reviewForm := sourceRevisionForm(reviewCSRF, reviewRevision)
+	reviewForm.Set("verified", "true")
+	reviewed := rh.postForm(reviewOwnerA, reviewPath(job), reviewForm)
 	assertSafeRedirect(t, reviewed, "Evidence review recorded.")
 	reviewedPage := rh.follow(reviewOwnerA, reviewed).Body.String()
 	if !strings.Contains(reviewedPage, "Confirm source evidence") || !strings.Contains(reviewedPage, reviewEvidenceSecret) || strings.Contains(reviewedPage, "is confirmed") {
@@ -95,7 +97,7 @@ func TestPortableSourceConfirmation(t *testing.T) {
 	if !strings.Contains(other.Body.String(), dashboard.PortableReviewUnavailable) || strings.Contains(other.Body.String(), reviewEvidenceSecret) || strings.Contains(other.Body.String(), "Record evidence review") {
 		t.Fatal("another administrator saw the evidence")
 	}
-	denied := rh.postForm(reviewOwnerB, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+	denied := rh.postForm(reviewOwnerB, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision))
 	assertSafeRedirect(t, denied, dashboard.PortableReviewUnavailable)
 
 	rh.users.mu.Lock()
@@ -103,7 +105,7 @@ func TestPortableSourceConfirmation(t *testing.T) {
 	inactive.Active = false
 	rh.users.users[reviewOwnerA] = inactive
 	rh.users.mu.Unlock()
-	blocked := rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+	blocked := rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision))
 	assertSafeRedirect(t, blocked, dashboard.PortableSourceUnavailable)
 	rh.users.mu.Lock()
 	inactive.Active = true
@@ -129,7 +131,7 @@ func TestPortableSourceConfirmation(t *testing.T) {
 	if !strings.Contains(stalePage, "no longer current") || strings.Contains(stalePage, reviewEvidenceSecret) || strings.Contains(stalePage, reviewNewerEvidence) || strings.Contains(stalePage, "is confirmed") {
 		t.Fatalf("stale page: %s", stalePage)
 	}
-	staleConfirm := rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+	staleConfirm := rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision))
 	assertSafeRedirect(t, staleConfirm, dashboard.PortableSourceStale)
 	if strings.Contains(staleConfirm.Header().Get("Location"), reviewRevision) || strings.Contains(staleConfirm.Header().Get("Location"), reviewRevisionNext) {
 		t.Fatal("stale redirect contained a revision")
@@ -141,9 +143,13 @@ func TestPortableSourceConfirmation(t *testing.T) {
 	if !strings.Contains(replacedPage, reviewNewerEvidence) || strings.Contains(replacedPage, reviewEvidenceSecret) || strings.Contains(replacedPage, "is confirmed") || !strings.Contains(replacedPage, "Record evidence review") {
 		t.Fatalf("replaced evidence: %s", replacedPage)
 	}
-	recorded := rh.postForm(reviewOwnerA, reviewPath(job), url.Values{"csrf": {reviewCSRF}})
+	oldForm := sourceRevisionForm(reviewCSRF, reviewRevision)
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, reviewPath(job), oldForm), dashboard.PortableSourceStale)
+	newForm := sourceRevisionForm(reviewCSRF, reviewRevisionNext)
+	recorded := rh.postForm(reviewOwnerA, reviewPath(job), newForm)
 	assertSafeRedirect(t, recorded, "Evidence review recorded.")
-	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), oldForm), dashboard.PortableSourceStale)
+	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), newForm)
 	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
 	finalPage := rh.follow(reviewOwnerA, confirmed).Body.String()
 	for _, want := range []string{"is confirmed", "associated", "not_evaluated", "Commit is not available", reviewNewerEvidence} {
@@ -167,10 +173,10 @@ func TestPortableSourceConfirmation(t *testing.T) {
 	if rec := rh.postForm(reviewOwnerA, sourcePath(second), mismatched); rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "notice=") {
 		t.Fatalf("mismatched intake: %s", rec.Header().Get("Location"))
 	}
-	if rec := rh.postForm(reviewOwnerA, reviewPath(second), url.Values{"csrf": {reviewCSRF}}); !strings.Contains(rec.Header().Get("Location"), "notice=") {
+	if rec := rh.postForm(reviewOwnerA, reviewPath(second), sourceRevisionForm(reviewCSRF, reviewRevision)); !strings.Contains(rec.Header().Get("Location"), "notice=") {
 		t.Fatalf("mismatched review: %s", rec.Header().Get("Location"))
 	}
-	mismatch := rh.postForm(reviewOwnerA, confirmPath(second), url.Values{"csrf": {reviewCSRF}})
+	mismatch := rh.postForm(reviewOwnerA, confirmPath(second), sourceRevisionForm(reviewCSRF, reviewRevision))
 	assertSafeRedirect(t, mismatch, dashboard.PortableSourceMismatch)
 	if strings.Contains(mismatch.Header().Get("Location"), reviewOtherDataset) || strings.Contains(rh.follow(reviewOwnerA, mismatch).Body.String(), "is confirmed") {
 		t.Fatal("archive identity mismatch was confirmed or disclosed")
@@ -211,8 +217,7 @@ func TestPortableAdminSourceConfirmationFeedsContactApproval(t *testing.T) {
 	if revision, err := approvals.Revision(ctx, admin, sel); !errors.Is(err, portableapproval.ErrDenied) || revision != "" {
 		t.Fatalf("review without source confirmation yielded an approval revision: %v", err)
 	}
-	csrf := url.Values{"csrf": {reviewCSRF}}
-	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), csrf), "Source evidence confirmed.")
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision)), "Source evidence confirmed.")
 	sel.Revision, err = approvals.Revision(ctx, admin, sel)
 	if err != nil || sel.Revision == "" {
 		var denial portableapproval.Denial
@@ -279,15 +284,15 @@ func TestPortableSourceRejectsUndisplayableEvidence(t *testing.T) {
 	if strings.Contains(page.Body.String(), "Record evidence review") {
 		t.Fatal("review action offered for evidence the page cannot show")
 	}
-	assertSafeRedirect(t, rh.postForm(reviewOwnerA, reviewPath(job), url.Values{"csrf": {reviewCSRF}}), dashboard.PortableSourceUnavailable)
-	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}}), dashboard.PortableSourceUnavailable)
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, reviewPath(job), sourceRevisionForm(reviewCSRF, reviewRevision)), dashboard.PortableSourceUnavailable)
+	assertSafeRedirect(t, rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision)), dashboard.PortableSourceUnavailable)
 }
 
 func TestPortableSourcePartialAuditRetry(t *testing.T) {
 	store := &failOnceAudit{Memory: audit.NewMemory(), field: "source_association_published"}
 	rh := newReviewHarnessStore(t, store)
 	job := confirmReady(t, rh, syntheticArchive(t))
-	first := rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+	first := rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision))
 	assertSafeRedirect(t, first, dashboard.PortableSourceAudit)
 	if strings.Contains(first.Header().Get("Location"), "notice=") || strings.Contains(first.Header().Get("Location"), reviewEvidenceSecret) {
 		t.Fatalf("partial audit acknowledged confirmation: %s", first.Header().Get("Location"))
@@ -307,7 +312,7 @@ func TestPortableSourceRaceAndRetention(t *testing.T) {
 		wg.Add(1)
 		go func(user string) {
 			defer wg.Done()
-			results <- rh.postForm(user, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+			results <- rh.postForm(user, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision))
 		}(user)
 	}
 	wg.Wait()
@@ -426,7 +431,7 @@ func TestConfirmedUploadKeepsOriginalRevision(t *testing.T) {
 	job := confirmReady(t, rh, syntheticArchive(t))
 	admin := reviewPrincipal(reviewOwnerA)
 	install := rh.repo.InstallationID()
-	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), url.Values{"csrf": {reviewCSRF}})
+	confirmed := rh.postForm(reviewOwnerA, confirmPath(job), sourceRevisionForm(reviewCSRF, reviewRevision))
 	assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
 	if err := rh.source.RegisterEvidence(ctx, admin, portableimport.Evidence{
 		FirmID: install, Reference: reviewEvidenceRef, Revision: reviewRevisionNext,
@@ -517,6 +522,7 @@ func TestIntakePublicationSerializesWithConfirmation(t *testing.T) {
 	confirmDone := make(chan error, 1)
 	go func() {
 		req := httptest.NewRequest(http.MethodPost, confirmPath(job), nil)
+		req.PostForm = sourceRevisionForm(reviewCSRF, reviewRevision)
 		req.SetPathValue("job", job)
 		confirmDone <- confirmer.ConfirmSourceEvidence(req, who, job)
 	}()
@@ -607,7 +613,7 @@ func confirmReady(t *testing.T, rh *reviewHarness, archive []byte) string {
 	job := rh.stageJob(reviewOwnerA, archive)
 	saved := rh.postForm(reviewOwnerA, sourcePath(job), sourceIntakeForm())
 	assertSafeRedirect(t, saved, "Independent evidence saved.")
-	reviewed := rh.postForm(reviewOwnerA, reviewPath(job), url.Values{"csrf": {reviewCSRF}})
+	reviewed := rh.postForm(reviewOwnerA, reviewPath(job), sourceRevisionForm(reviewCSRF, reviewRevision))
 	assertSafeRedirect(t, reviewed, "Evidence review recorded.")
 	return job
 }
@@ -628,6 +634,10 @@ func (rh *reviewHarness) stageJob(user string, archive []byte) string {
 func (rh *reviewHarness) follow(user string, rec *httptest.ResponseRecorder) *httptest.ResponseRecorder {
 	rh.t.Helper()
 	return rh.do(http.MethodGet, rec.Header().Get("Location"), user, string(domain.RoleAdmin), nil, "")
+}
+
+func sourceRevisionForm(csrf, revision string) url.Values {
+	return url.Values{"csrf": {csrf}, "evidence_revision": {revision}}
 }
 
 func sourceIntakeForm() url.Values {
