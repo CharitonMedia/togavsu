@@ -757,7 +757,7 @@ Expect: A send with no system-mail record fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-008-F3 Accountant or client approves an invoice
+#### AC-008-F3-accountant-client Accountant or client approves an invoice
 
 Phase 3. Kind: security. Status: pending. Expected exit code: 0.
 
@@ -765,7 +765,7 @@ Arrange: Draft invoice. Accountant user and client user.
 
 Action: Each calls approve.
 
-Expect: Approve is denied.; The invoice stays draft.
+Expect: The accountant's approve is denied.; The client's approve is denied.; The invoice stays draft.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -1973,7 +1973,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ### Failure
 
-#### AC-024-F1 Accountant or client reads matter history
+#### AC-024-F1-accountant-client Accountant or client reads matter history
 
 Phase 1. Kind: security. Status: pending. Expected exit code: 0.
 
@@ -1985,7 +1985,7 @@ Expect: Both reads are refused; neither caller gets a history row.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-024-F2 Staff card hides the value
+#### AC-024-F2-staff-sees Staff card hides the value
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
