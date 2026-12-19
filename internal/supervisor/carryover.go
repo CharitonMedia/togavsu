@@ -411,6 +411,9 @@ var carrySkip = map[string]bool{
 	"module_deliveries":           true,
 	"calendar_reminders_sent":     true,
 	"marketplace_checks":          true,
+
+	// Contact and document provenance in the restored backup uses this identity.
+	"portable_installation_identity": true,
 }
 
 // CarrySkipped reports whether a schema-qualified table is never carried over. Only core

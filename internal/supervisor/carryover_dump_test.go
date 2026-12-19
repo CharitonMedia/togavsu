@@ -59,6 +59,10 @@ COPY core.sessions (id) FROM stdin;
 s1
 \.
 
+COPY core.portable_installation_identity (singleton, installation_id) FROM stdin;
+t	installation-a
+\.
+
 
 ALTER TABLE ONLY core.practice_records
     ADD CONSTRAINT practice_records_pkey PRIMARY KEY (kind, id);
@@ -80,6 +84,9 @@ func TestParseDumpReadsCopyAndKeys(t *testing.T) {
 	}
 	if _, ok := data["core.sessions"]; ok {
 		t.Fatal("kept a skipped table")
+	}
+	if _, ok := data["core.portable_installation_identity"]; ok {
+		t.Fatal("carried work could replace the restored installation identity")
 	}
 	pr := data["core.practice_records"]
 	if pr == nil {

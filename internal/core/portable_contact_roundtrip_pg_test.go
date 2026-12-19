@@ -15,6 +15,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
@@ -144,18 +145,37 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	unchanged()
 
-	job := stageRoundTrip(t, dest.admin, archive.Bytes())
-	// Recreate the legacy identity file. The matched audit entry and preview
-	// establish that this database owned the volume before the upgrade.
+	expiredJob := stageRoundTrip(t, dest.admin, archive.Bytes())
+	intake := sourceIntakeForm()
+	intake.Set("csrf", dest.admin.csrf)
+	registered := dest.admin.do("POST", sourcePath(expiredJob), intake, "X-CSRF-Token", "")
+	if registered.code != http.StatusSeeOther || !strings.Contains(registered.loc, url.QueryEscape("Independent evidence saved.")) {
+		t.Fatalf("evidence registration: %d %s", registered.code, registered.loc)
+	}
+	repo := dest.app.PortableStaging()
+	if result, err := repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil || result.RemovedJobs < 1 {
+		t.Fatalf("cleanup did not expire the staged preview: %+v %v", result, err)
+	}
+	// Recreate the legacy identity file after the preview has expired. The
+	// database audit and retained scope lock must still establish ownership.
 	legacyPath := filepath.Join(dest.cfg.DataDir, portableImportDir, "install-id")
 	if err := os.WriteFile(legacyPath, []byte(wantInstallID+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	clearIdentity()
 	openStaging(dest.cfg.DataDir, wantInstallID)
+	if _, err := repo.Resume(ctx, portableimport.Scope{Owner: wantInstallID, Job: expiredJob}); !errors.Is(err, portableimport.ErrNotPublished) {
+		t.Fatalf("expired preview was still published: %v", err)
+	}
+	if _, ok, err := repo.Profile(ctx, wantInstallID, reviewProfileID); err != nil || !ok {
+		t.Fatalf("expired staging lost its registered profile: %v", err)
+	}
+	if revision, ok, err := repo.CurrentEvidenceRevision(ctx, wantInstallID, reviewEvidenceRef); err != nil || !ok || revision != reviewRevision {
+		t.Fatalf("expired staging lost its evidence revision: %v", err)
+	}
 
 	// Even a database with its own staged-job audit history cannot adopt a
-	// different firm's local identity without a matching staged preview.
+	// different firm's local identity without matching retained scope history.
 	unrelatedJob, err := newOpaqueJob()
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +194,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if unrelated.InstallationID() == wantInstallID {
 		t.Fatal("an unrelated database adopted the legacy volume identity")
 	}
+	job := stageRoundTrip(t, dest.admin, archive.Bytes())
 	unchanged()
 	confirmCommitEvidence(t, dest.admin, job)
 	unchanged()

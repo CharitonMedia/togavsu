@@ -93,8 +93,8 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 }
 
 func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key []byte) (string, error) {
-	// A reused volume is not evidence of ownership. A published preview must
-	// match an opaque job recorded as staged in this database.
+	// Match a job this database recorded as staged to the volume's retained
+	// scope lock. The lock outlives the preview and its short retention period.
 	rows, err := pool.QueryContext(ctx, `SELECT DISTINCT entity_id FROM core.audit_log
 		WHERE entity = 'portable_import_stage' AND field = 'state' AND new_value = 'staged'`)
 	if err != nil {
@@ -117,13 +117,12 @@ func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key
 			return "", err
 		}
 		if validReviewJob(job) {
-			_, err := repo.Resume(ctx, portableimport.Scope{Owner: repo.InstallationID(), Job: job})
-			switch {
-			case err == nil:
-				return repo.InstallationID(), nil
-			case errors.Is(err, portableimport.ErrNotPublished), errors.Is(err, portableimport.ErrCancelled):
-			default:
+			found, err := repo.HasScopeHistory(portableimport.Scope{Owner: repo.InstallationID(), Job: job})
+			if err != nil {
 				return "", err
+			}
+			if found {
+				return repo.InstallationID(), nil
 			}
 		}
 		if !rows.Next() {

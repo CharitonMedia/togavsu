@@ -732,6 +732,26 @@ func (r *Repository) scopeLockPath(scope Scope) string {
 	return filepath.Join(r.root, scopeLockDir, scopeDigest(scope))
 }
 
+// HasScopeHistory checks for a scope lock retained after preview cleanup.
+// Use it with a matching database audit record. This does not open the preview
+// or create a lock when the recorded job is absent from the data volume.
+func (r *Repository) HasScopeHistory(scope Scope) (bool, error) {
+	if err := r.available(); err != nil {
+		return false, err
+	}
+	if err := checkScope(scope); err != nil {
+		return false, err
+	}
+	info, err := os.Lstat(r.scopeLockPath(scope))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().IsRegular(), nil
+}
+
 // ExclusionBusy reports whether the scope exclusion is already held. A busy
 // result does not take the lock. Callers use it to see that a commit still
 // holds the exclusion.
