@@ -56,7 +56,8 @@ func (x *TestEnv) Create(p domain.Principal, name string, matter domain.ID, body
 func SetPortableImportFault(fn func() error) { portableImportFault = fn }
 
 // SetPortableReplayVerified installs the hook that runs after a replay has
-// verified the stored original. A nil function clears it.
+// checked the stored original, whatever the check found. A nil function
+// clears it.
 func SetPortableReplayVerified(fn func()) { portableReplayVerified = fn }
 
 // NotifiedVersions copies the after-commit version notices seen so far.

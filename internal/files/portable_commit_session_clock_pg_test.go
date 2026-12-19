@@ -377,3 +377,225 @@ func TestReplaySessionExpiryMeasuredAfterVerification(t *testing.T) {
 		})
 	}
 }
+
+// hurtOriginal damages a stored original so its replay check fails.
+type hurtOriginal struct {
+	name string
+	hurt func(t *testing.T, root string, object domain.ID)
+}
+
+var hurtOriginals = []hurtOriginal{
+	{name: "missing original", hurt: removeStoredObject},
+	{name: "corrupt original", hurt: corruptStoredObject},
+}
+
+func alertsFor(t *testing.T, w *world, object domain.ID) int {
+	t.Helper()
+	return count(t, w.pool, `SELECT count(*) FROM storage_alerts WHERE object_id = $1`, string(object))
+}
+
+// A replay whose check of the stored original fails takes as long to find
+// that as a good replay takes to pass it. A session that expires during the
+// read gets the same refusal as one that expires during a passing read,
+// through the commit and through the file service directly, and the storage
+// alert is still raised. A live session gets the conflict, as before.
+func TestReplaySessionExpiryMeasuredAfterFailedVerification(t *testing.T) {
+	ctx := context.Background()
+	for _, hurt := range hurtOriginals {
+		for _, tc := range sessionClockCases {
+			t.Run(hurt.name+"/"+tc.name, func(t *testing.T) {
+				w := newWorld(t)
+				req := w.approve(t)
+				first, err := w.commit.Commit(ctx, w.admin, req)
+				if err != nil || first.Repeated {
+					t.Fatalf("first commit: %+v %v", first, err)
+				}
+				hurt.hurt(t, w.env.Root(), first.VersionID)
+				objects := len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local")))
+				fileAudits := count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`)
+				caller, _ := w.signInFor(t, w.env.Admin(), tc.absolute, tc.idle)
+				verified := 0
+				files.SetPortableReplayVerified(func() {
+					verified++
+					w.env.Advance(2 * time.Hour)
+				})
+				t.Cleanup(func() { files.SetPortableReplayVerified(nil) })
+
+				got, err := w.commit.Commit(ctx, caller, req)
+				if tc.expired {
+					if !errors.Is(err, portabledocumentapproval.ErrUnavailable) || errors.Is(err, portabledocumentcommit.ErrConflict) || got != (portabledocumentcommit.Result{}) {
+						t.Fatalf("commit replay expired during a failed check: %+v %v", got, err)
+					}
+				} else if !errors.Is(err, portabledocumentcommit.ErrConflict) || got != (portabledocumentcommit.Result{}) {
+					t.Fatalf("commit replay with a live session and a failed check: %+v %v", got, err)
+				}
+				if verified != 1 {
+					t.Fatalf("the commit replay reached the fresh session check %d times, want 1", verified)
+				}
+				if n := alertsFor(t, w, first.VersionID); n != 1 {
+					t.Fatalf("the commit replay raised %d storage alerts, want 1", n)
+				}
+
+				direct, _ := w.signInFor(t, w.env.Admin(), tc.absolute, tc.idle)
+				imported, err := w.env.Service().ImportPortableOriginal(ctx, direct, w.replayOriginal(direct), bytes.NewReader([]byte(originalBody)))
+				files.SetPortableReplayVerified(nil)
+				if tc.expired {
+					if !errors.Is(err, files.ErrPortableSessionEnded) || errors.Is(err, files.ErrPortableConflict) || imported.File.ID != "" {
+						t.Fatalf("direct replay expired during a failed check: %+v %v", imported, err)
+					}
+				} else if !errors.Is(err, files.ErrPortableConflict) || imported.File.ID != "" || imported.Repeated {
+					t.Fatalf("direct replay with a live session and a failed check: %+v %v", imported, err)
+				}
+				if verified != 2 {
+					t.Fatalf("the direct replay reached the fresh session check %d times in all, want 2", verified)
+				}
+				if n := alertsFor(t, w, first.VersionID); n != 2 {
+					t.Fatalf("the two replays raised %d storage alerts, want 2", n)
+				}
+				if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 ||
+					count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != fileAudits || len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local"))) != objects {
+					t.Fatal("the failed replay wrote a file, provenance row, file audit, or stored object")
+				}
+			})
+		}
+	}
+}
+
+// The other conflict exit of the same decision: a replay whose provenance
+// does not match the stored original. A session that ends before that answer
+// leaves gets the session refusal, and a live one the conflict.
+func TestReplaySessionExpiryMeasuredBeforeProvenanceConflict(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range sessionClockCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			req := w.approve(t)
+			first, err := w.commit.Commit(ctx, w.admin, req)
+			if err != nil || first.Repeated {
+				t.Fatalf("first commit: %+v %v", first, err)
+			}
+			caller, _ := w.signInFor(t, w.env.Admin(), tc.absolute, tc.idle)
+			verified := 0
+			files.SetPortableReplayVerified(func() {
+				verified++
+				w.env.Advance(2 * time.Hour)
+			})
+			t.Cleanup(func() { files.SetPortableReplayVerified(nil) })
+			otherBody := "different-synthetic-bytes-5d1e8c40"
+			imported, err := w.env.Service().ImportPortableOriginal(ctx, caller, w.replayBody(caller, otherBody), bytes.NewReader([]byte(otherBody)))
+			files.SetPortableReplayVerified(nil)
+			if tc.expired {
+				if !errors.Is(err, files.ErrPortableSessionEnded) || errors.Is(err, files.ErrPortableConflict) || imported.File.ID != "" {
+					t.Fatalf("different provenance after expiry: %+v %v", imported, err)
+				}
+			} else if !errors.Is(err, files.ErrPortableConflict) || imported.File.ID != "" {
+				t.Fatalf("different provenance with a live session: %+v %v", imported, err)
+			}
+			if verified != 1 {
+				t.Fatalf("the different provenance reached the fresh session check %d times, want 1", verified)
+			}
+			if alertsFor(t, w, first.VersionID) != 0 {
+				t.Fatal("a provenance conflict raised a storage alert")
+			}
+			if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+				t.Fatal("different provenance wrote a second file")
+			}
+			if committedVersion(t, w, w.admin, first.FileID, first.VersionID) != originalBody {
+				t.Fatal("different provenance changed the stored original")
+			}
+		})
+	}
+}
+
+// The replay after losing a concurrent insert, when the winner's original
+// fails its check: the losing import's replay decision waits on its session
+// row while the original is damaged, and its session expires during the
+// read. It gets the session refusal and the alert is raised; a live session
+// gets the conflict.
+func TestConcurrentReplaySessionExpiryMeasuredAfterFailedVerification(t *testing.T) {
+	for _, hurt := range hurtOriginals {
+		for _, tc := range sessionClockCases {
+			t.Run(hurt.name+"/"+tc.name, func(t *testing.T) {
+				w := newWorld(t)
+				if req := w.approve(t); req.Revision == "" {
+					t.Fatal("approval missing")
+				}
+				caller, _ := w.signInFor(t, w.env.Admin(), tc.absolute, tc.idle)
+				release := make(chan struct{})
+				started := make(chan struct{})
+				var once sync.Once
+				files.SetPortableImportFault(func() error {
+					once.Do(func() { close(started) })
+					select {
+					case <-release:
+						return nil
+					case <-time.After(10 * time.Second):
+						return errors.New("the competing import did not reach the provenance lock")
+					}
+				})
+				t.Cleanup(func() { files.SetPortableImportFault(nil) })
+				type outcome struct {
+					imported files.PortableImported
+					err      error
+				}
+				winnerDone := make(chan outcome, 1)
+				loserDone := make(chan outcome, 1)
+				go func() {
+					imported, err := w.env.Service().ImportPortableOriginal(context.Background(), w.admin, w.replayOriginal(w.admin), bytes.NewReader([]byte(originalBody)))
+					winnerDone <- outcome{imported, err}
+				}()
+				select {
+				case <-started:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the first import did not reach its inserted row")
+				}
+				go func() {
+					imported, err := w.env.Service().ImportPortableOriginal(context.Background(), caller, w.replayOriginal(caller), bytes.NewReader([]byte(originalBody)))
+					loserDone <- outcome{imported, err}
+				}()
+				waitForLock(t, w.pool, "%INSERT INTO portable_document_provenance%")
+				releaseSession := holdRowUpdate(t, w, `UPDATE sessions SET updated_at = updated_at WHERE id = $1`, string(caller.SessionID))
+				close(release)
+				winner := <-winnerDone
+				if winner.err != nil || winner.imported.Repeated || winner.imported.File.ID == "" || winner.imported.File.CurrentVersionID == nil {
+					t.Fatalf("live session import: %+v %v", winner.imported, winner.err)
+				}
+				version := *winner.imported.File.CurrentVersionID
+				// The loser is now in the replay exit's own transaction, waiting
+				// on its session row, and has not read the original yet.
+				waitForLock(t, w.pool, "%portable_auth_session%")
+				hurt.hurt(t, w.env.Root(), version)
+				verified := 0
+				files.SetPortableReplayVerified(func() {
+					verified++
+					w.env.Advance(2 * time.Hour)
+				})
+				t.Cleanup(func() { files.SetPortableReplayVerified(nil) })
+				releaseSession()
+				var loser outcome
+				select {
+				case loser = <-loserDone:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the losing import did not finish")
+				}
+				files.SetPortableReplayVerified(nil)
+				if tc.expired {
+					if !errors.Is(loser.err, files.ErrPortableSessionEnded) || errors.Is(loser.err, files.ErrPortableConflict) || loser.imported.File.ID != "" {
+						t.Fatalf("expired concurrent replay with a failed check: %+v %v", loser.imported, loser.err)
+					}
+				} else if !errors.Is(loser.err, files.ErrPortableConflict) || loser.imported.File.ID != "" {
+					t.Fatalf("live concurrent replay with a failed check: %+v %v", loser.imported, loser.err)
+				}
+				if verified != 1 {
+					t.Fatalf("the concurrent replay reached the fresh session check %d times, want 1", verified)
+				}
+				if n := alertsFor(t, w, version); n != 1 {
+					t.Fatalf("the concurrent replay raised %d storage alerts, want 1", n)
+				}
+				if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+					t.Fatal("the concurrent replay wrote a second file")
+				}
+			})
+		}
+	}
+}

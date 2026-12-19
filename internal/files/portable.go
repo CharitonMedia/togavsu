@@ -43,8 +43,9 @@ var ErrPortableSessionEnded = errors.New("files: the signed-in session expired b
 var portableImportFault func() error
 
 // portableReplayVerified runs inside a replay's transaction after the stored
-// original is verified and before the caller's session is measured again.
-// Tests move the clock from it. Production leaves it nil.
+// original has been checked, whether the check passed or failed or the
+// provenance did not match, and before the caller's session is measured
+// again. Tests move the clock from it. Production leaves it nil.
 var portableReplayVerified func()
 
 // PortableOriginal is one verified source original to store as a new matter
@@ -344,22 +345,31 @@ func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in Porta
 		if err := in.BeforeCommit(ctx); err != nil {
 			return err
 		}
-		if !samePortableOriginal(row, in) {
-			return ErrPortableConflict
-		}
-		var err error
-		view, err = s.replayPortableOriginal(ctx, p, row)
-		if err != nil {
-			return err
+		replayErr := ErrPortableConflict
+		if samePortableOriginal(row, in) {
+			view, replayErr = s.replayPortableOriginal(ctx, p, row)
 		}
 		// Verifying the stored original reads it back from storage, which can
-		// take a while after the callback decided. Only time can end a
+		// take a while after the callback decided, and a missing or corrupt
+		// original takes as long to find as a good one. Only time can end a
 		// signed-in session the callback holds, so its expiry is measured again
-		// at a fresh clock before the file is returned.
+		// at a fresh clock before any answer leaves this decision: the file, a
+		// conflict, or a failed check. An ended session gets the same refusal
+		// whatever the check found. Any storage alert the check raised is held
+		// by HoldAlerts and still sent after the transaction ends.
 		if portableReplayVerified != nil {
 			portableReplayVerified()
 		}
-		return s.portableSessionCurrent(ctx, p)
+		sessionErr := s.portableSessionCurrent(ctx, p)
+		if errors.Is(sessionErr, ErrPortableSessionEnded) {
+			return sessionErr
+		}
+		if replayErr != nil {
+			// The check's own answer: a failed read of the session row here can
+			// follow from the same broken connection, so it does not replace it.
+			return replayErr
+		}
+		return sessionErr
 	})
 	send()
 	if err != nil {
