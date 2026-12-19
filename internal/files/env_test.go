@@ -224,7 +224,7 @@ type env struct {
 	// versionMu guards versions and versionErrs: concurrent writes can each
 	// run the version callback.
 	versionMu sync.Mutex
-	versions  []VersionCreated
+	versions []VersionCreated
 	// versionErrs are queries a version callback could not run on its context.
 	versionErrs []error
 
