@@ -626,11 +626,13 @@ ROLLOVER_MARK = "\n\n## The instruction the stopped run was working on\n\n"
 
 
 class WorkersLimited(RuntimeError):
-    """Every worker a lane could move to is at its usage limit. Nothing was sent; try again after `until`."""
+    """Every worker a lane could move to is at its usage limit, or (stays) the lane is a Cursor tag lane that waits for
+    Cursor. Nothing was sent; try again after `until`."""
 
-    def __init__(self, until):
-        super().__init__("Every lane worker is at its usage limit until " + until)
-        self.until = until
+    def __init__(self, until, stays=False):
+        super().__init__(("Cursor's GitHub app is at its usage limit until " if stays
+                          else "Every lane worker is at its usage limit until ") + until)
+        self.until, self.stays = until, stays
 
 
 _UNITS = {"second": 1, "sec": 1, "s": 1, "minute": 60, "min": 60, "m": 60, "hour": 3600, "hr": 3600, "h": 3600,
@@ -943,14 +945,17 @@ class ActionsRemote(Remote):
         current = agent.get("worker", "claude")  # Lanes from before the field ran Claude.
         if not self.limited(current):
             return None
-        if current == TAG_WORKER and self.tag_unanswered(agent):
-            return None  # A tag still in play keeps the lane where it is; tag_dispatch reports it.
+        if current == TAG_WORKER:
+            # A Cursor tag lane never moves: Cursor's app can still push to its branch (a late agent, a retried tag),
+            # and no other worker can tell those commits from its own. It waits for Cursor's reset on its branch,
+            # while new assignments go to the next free worker in the rollover order.
+            if self.tag_unanswered(agent):
+                return None  # A tag still in play keeps the lane where it is; tag_dispatch reports it.
+            raise WorkersLimited(self.limits().get(TAG_WORKER, {}).get("until") or self.soonest_reset(), stays=True)
         target = self.next_worker(current)
         if target is None:
             raise WorkersLimited(self.soonest_reset())
-        # A Cursor tag lane hands over only what its request ID checks covered, on an open pull request: the same
-        # checks a new tag would get. The head checked here is the replacement run's base.
-        head = self.tag_branch_check(agent, handoff=True) if current == TAG_WORKER else None
+        head = None
         undo = {"worker": agent.get("worker"), "model": agent.get("model")}
         agent.setdefault("rollovers", []).append({"from": current, "to": target, "time": now(),
                                                   "limit": self.limits().get(current, {}), "undo": undo})
@@ -973,11 +978,6 @@ class ActionsRemote(Remote):
         if not agent["rollovers"]:
             agent.pop("rollovers")
         self.store(registry)
-
-    @staticmethod
-    def tag_origin(agent):
-        # The lane ran on Cursor's GitHub app before it moved to the worker it is on now.
-        return agent.get("worker") != TAG_WORKER and any(m.get("from") == TAG_WORKER for m in agent.get("rollovers", []))
 
     def run_prompt(self, agent_id, run_id):
         # The instruction a run was sent, as kept with it; None for runs from before it was kept.
@@ -1012,13 +1012,7 @@ class ActionsRemote(Remote):
             # Checked before any run is recorded or dispatched: a known refusal, not an uncertain delivery.
             raise DispatchRefused("Lane prompt exceeds the workflow dispatch limit, nothing was sent; shorten the "
                                   "instruction", halt=True)
-        if self.tag_origin(agent):
-            # A lane that came off Cursor's GitHub app may still get a late push from a Cursor agent. Every run on it,
-            # not only the first after the move, starts from a branch read that the request ID checks just covered;
-            # a branch absent at that one read starts from the starting revision, never from a second read.
-            base = self.tag_branch_check(agent, handoff=True) or agent["starting_sha"]
-        else:
-            base = checked_head or self.branch_head(agent["branch"]) or agent["starting_sha"]
+        base = checked_head or self.branch_head(agent["branch"]) or agent["starting_sha"]
         run_id = "run-" + str(uuid.uuid4())
         # Persist before the non-idempotent POST: a lost response leaves a findable run ID. The instruction is kept
         # with the run, so a worker that takes over after a limit gets the instruction the run was working on.
@@ -1162,10 +1156,6 @@ class ActionsRemote(Remote):
         if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
             raise LaneRejected("Lane result head is malformed")
         published = {"head": head, "time": now()}
-        if head == entry["base"] and self.tag_origin(agent) and self.branch_head(agent["branch"]) not in (None, head):
-            # No commits from the run, but something else pushed meanwhile (a late Cursor agent, say): nothing a
-            # request ID check covered, so it can't go on to review as this run's result.
-            raise LaneRejected("Branch moved during the lane run; commits on it came from outside this run")
         if head != entry["base"]:
             if bundle is None:
                 raise LaneRejected("Lane reported new commits without a bundle")
@@ -1276,9 +1266,9 @@ class ActionsRemote(Remote):
         lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
         return self.tag_post(registry, agent_id, prompt, head, run_id, lead, split, instruction)
 
-    def tag_branch_check(self, agent, handoff=False):
-        # Before a tag lane takes another instruction, on Cursor or on a worker it hands over to: its pull request is
-        # open and its branch holds only commits a request ID check covered. Returns the checked head.
+    def tag_branch_check(self, agent):
+        # Before a tag lane takes another instruction: its pull request is open and its branch holds only commits a
+        # request ID check covered. Returns the checked head.
         published = next((r for r in reversed(agent["runs"]) if r.get("published")), None)
         try:  # Checked before any run is recorded or posted, so a failure here sends nothing.
             # One read of the branch serves both the check and the next run's base, so a push landing between two
@@ -1294,15 +1284,6 @@ class ActionsRemote(Remote):
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             raise DispatchRefused("Could not check lane branch " + agent["branch"] + " before tagging, nothing was sent: "
                                   + str(error)[-200:]) from error
-        if handoff and not agent.get("pr"):
-            # A first tag refused before its pull request opened: the branch, if it exists, may hold only the
-            # controller's empty start commit, the one base no request ID check needs to cover.
-            try:
-                head = self.branch_head(agent["branch"])
-                unstarted = head is not None and not self.tag_start_ok(agent, head)
-            except (RuntimeError, subprocess.TimeoutExpired) as error:
-                raise DispatchRefused("Could not check lane branch " + agent["branch"] + " before the handoff, nothing "
-                                      "was sent: " + str(error)[-200:]) from error
         if closed:
             raise DispatchRefused("Pull request #" + str(agent["pr"]) + " of lane " + agent["branch"] + " is closed, nothing "
                                   "was sent; retire the lane with --rehome", halt=True)
@@ -1554,6 +1535,7 @@ class ActionsRemote(Remote):
                     text = ""
                 if text:
                     entry["prompt_z"] = base64.b64encode(zlib.compress(text.encode(), 9)).decode()
+                    self.store(registry)  # Saved before the tag is deleted, so a stop in between loses nothing.
             if refusal:
                 for comment in (entry.get("comment_id"), (rereq or {}).get("comment_id")):
                     if comment:
@@ -1912,7 +1894,9 @@ class Controller:
             # Nothing was recorded or sent: every worker this lane could move to is at its limit. Wait, unstalled.
             record.pop("intent", None)
             self.occupied -= 1
-            record["waiting"] = "Every build worker is at its usage limit; next try after " + error.until
+            record["waiting"] = ("Cursor's GitHub app is at its usage limit; this lane stays with Cursor on its branch "
+                                 "and resumes after " if error.stays
+                                 else "Every build worker is at its usage limit; next try after ") + error.until
             self.save()
             return
         except Exception:
@@ -2653,6 +2637,8 @@ class Controller:
             return
         self.occupied += 1
         record = self.tasks.setdefault(task, {"agent_id": "bc-" + str(uuid.uuid4()), "starting_sha": main, "repair_count": 0})
+        # This attempt may reach a worker even if its answer is lost, so it is no longer known unsent.
+        record.pop("launch_unsent", None)
         self.save()
         prompt = ("Implement Togavsu assignment " + task + ". Read docs/build/AGENTS.md, the full togavsu-core-prd.md, "
             "docs/build/WORKFLOW.md and docs/build/AUTOMATION.md. "
@@ -3009,13 +2995,14 @@ class Controller:
             + (ROLLOVER_MARK + previous if previous else ""), repair=False)
         if key in record.get("delivered", []):
             return  # Sent: notice_reroutes, run after the dispatch, announced the switch.
-        if not str(record.get("waiting", "")).startswith("Every build worker"):
+        if not str(record.get("waiting", "")).startswith(("Every build worker", "Cursor's GitHub app")):
             return  # Queued for a worker slot: the switch is announced once it is sent.
         notices = self.state.setdefault("rollover_notices", [])
         if any(n.get("run_id") == run_id for n in notices):
             return
         self.add_notice(task, record, {"run_id": run_id, "from": limit["worker"], "to": None, "until": limit["until"],
-                                       "reset_given": limit.get("reset_given"), "detail": limit.get("detail", "")})
+                                       "reset_given": limit.get("reset_given"), "detail": limit.get("detail", ""),
+                                       "stays": str(record.get("waiting", "")).startswith("Cursor's GitHub app")})
 
     def notice_reroutes(self, task, record):
         # Every move of this task's lane to another worker, whatever dispatch made it, joins the next rollover email
@@ -3070,7 +3057,9 @@ class Controller:
         name, target = WORKER_NAMES.get(notice["from"], notice["from"]), notice.get("to")
         text = ("Build worker switch: " + name + " reached its usage limit on this assignment. "
                 + ("The work continues on " + WORKER_NAMES.get(target, target) + ", on this branch and pull request. "
-                   if target else "Every other build worker is at its limit too, so the work waits on this branch. ")
+                   if target else "Its app can still push to this branch, so the work stays with it here; new "
+                   "assignments go to the next free worker. " if notice.get("stays")
+                   else "Every other build worker is at its limit too, so the work waits on this branch. ")
                 + name + " gets new work again " + self.retry_words(notice) + ".")
         try:
             self.remote.gh("issues/" + str(notice["pr"]) + "/comments", "POST", {"body": text})
@@ -3098,7 +3087,8 @@ class Controller:
                 name = WORKER_NAMES.get(n["from"], n["from"])
                 body += (n["task"] + (" (PR #" + str(n["pr"]) + ")" if n.get("pr") else "") + ": " + name
                          + " hit its limit; " + ("now on " + WORKER_NAMES.get(n["to"], n["to"]) if n.get("to")
-                         else "waiting for the next free worker") + ".\n")
+                         else "staying with Cursor on its branch until the reset; new assignments go to the next free "
+                         "worker" if n.get("stays") else "waiting for the next free worker") + ".\n")
                 body += ("  " + name + " is tried again " + ("at its reset time, " + n["until"] if n.get("reset_given")
                          else "after " + n["until"] + " (it gave no reset time)") + ".\n")
                 if n.get("detail"):

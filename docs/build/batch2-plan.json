@@ -13,9 +13,7 @@
     "claude"
   ],
   "zen_models": [
-    "deepseek-v4.1-flash-free",
-    "big-pickle",
-    "mimo-v2.6-flash-free"
+    "deepseek-v4.1-flash-free"
   ],
   "worker_limit_retry_minutes": 60,
   "held_tasks": [

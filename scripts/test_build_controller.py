@@ -5505,7 +5505,7 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.remote.gh = gh
         return self.remote
 
-    def test_cursor_limit_reply_deletes_the_tag_and_the_lane_moves_to_the_github_lane(self):
+    def test_cursor_limit_reply_deletes_the_tag_and_the_lane_waits_for_cursor(self):
         remote = self.tag_lanes()
         self.launch()
         tag = remote.comments[0]["id"]
@@ -5516,62 +5516,28 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertNotIn(tag, [c["id"] for c in remote.comments])  # A late start after the reset can't happen.
         run = remote.load()[LANE_AGENT]["runs"][-1]
         self.assertEqual(run["refused"]["reason"], "Cursor answered with its usage limit")
-        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        # Cursor's app can still push to the branch, so the lane never moves: it waits for Cursor's reset.
+        with self.assertRaises(build_controller.WorkersLimited) as limited:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(limited.exception.stays)
+        self.assertEqual(limited.exception.until, remote.limits()["cursor-tag"]["until"])
         agent = remote.load()[LANE_AGENT]
-        self.assertEqual((agent["worker"], agent["branch"]), ("cursor", "cursor/togavsu-one-12345678"))
-        self.assertEqual((remote.dispatched[-1]["worker"], remote.dispatched[-1]["branch"]),
-                         ("cursor", "cursor/togavsu-one-12345678"))
-        self.assertEqual(len(remote.pulls), 1)  # Same pull request.
+        self.assertEqual((agent["worker"], agent.get("rollovers")), ("cursor-tag", None))
+        self.assertEqual(remote.dispatched, [])
+        self.assertEqual(remote.pick({}), "cursor")  # New assignments go to the next free worker.
 
     def limit_reply(self, remote):
         self.launch()
         remote.bot("You've hit your usage limit for Background Agents. Your limit resets in 4 hours.")
         return remote.agent(self.record)
 
-    def test_handoff_refuses_a_branch_with_commits_no_request_id_covered(self):
+    def test_a_tag_lane_with_a_tag_still_in_play_keeps_its_report(self):
         remote = self.tag_lanes()
-        self.limit_reply(remote)
-        remote.push("Unchecked change")  # Pushed after the refusal, without this run's request ID.
-        with self.assertRaises(build_controller.DispatchRefused) as refused:
-            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
-        self.assertTrue(refused.exception.halt)
-        agent = remote.load()[LANE_AGENT]
-        self.assertEqual((agent["worker"], agent.get("rollovers")), ("cursor-tag", None))
-        self.assertEqual(remote.dispatched, [])
-
-    def test_handoff_of_a_lane_whose_pr_never_opened_checks_its_start_commit(self):
-        remote = self.tag_lanes()
-        remote.comment_error = "gh: Forbidden (HTTP 403)"
-        real = remote.gh
-
-        def no_pr(path, method="GET", payload=None, binary=False):
-            if path == "pulls" and method == "POST":
-                raise RuntimeError("gh: Validation Failed (HTTP 422)")
-            return real(path, method, payload, binary)
-        remote.gh = no_pr
-        with self.assertRaises(build_controller.DispatchRefused):
-            self.launch()
-        lane = remote.load()[LANE_AGENT]
-        self.assertEqual((lane.get("pr"), lane["runs"]), (None, []))
-        remote.gh = real
+        self.launch()
         remote.mark_limited("cursor-tag", "usage limit reached")
-        remote.push("Unchecked", branch=lane["branch"])  # Something other than the empty start commit.
-        with self.assertRaises(build_controller.DispatchRefused) as refused:
+        with self.assertRaises(build_controller.DispatchRefused) as refused:  # The unanswered tag, not a limit.
             remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
         self.assertTrue(refused.exception.halt)
-        self.assertEqual(remote.load()[LANE_AGENT]["worker"], "cursor-tag")
-        self.assertEqual(remote.dispatched, [])
-
-    def test_every_run_after_the_handoff_checks_the_branch_again(self):
-        remote = self.tag_lanes()
-        self.limit_reply(remote)
-        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
-        self.assertEqual(len(remote.dispatched), 1)
-        remote.push("Late Cursor push")  # Lands after the move, with no request ID check over it.
-        with self.assertRaises(build_controller.DispatchRefused) as refused:
-            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "correction"}})
-        self.assertTrue(refused.exception.halt)
-        self.assertEqual(len(remote.dispatched), 1)
 
     def test_a_tag_from_an_older_controller_keeps_its_instruction_for_the_takeover(self):
         remote = self.tag_lanes()
@@ -5585,23 +5551,6 @@ class RolloverTagLaneTests(unittest.TestCase):
         remote.agent(self.record)
         self.assertNotIn(run["comment_id"], [c["id"] for c in remote.comments])
         self.assertEqual(remote.run_prompt(LANE_AGENT, run["id"]), text)
-
-    def test_refused_handoff_dispatch_puts_the_lane_back_on_cursor(self):
-        remote = self.tag_lanes()
-        self.limit_reply(remote)
-        real = remote.gh
-
-        def refuse(path, method="GET", payload=None, binary=False):
-            if path.endswith("/dispatches"):
-                raise RuntimeError("gh: Validation Failed (HTTP 422)")
-            return real(path, method, payload, binary)
-        remote.gh = refuse
-        with self.assertRaises(build_controller.DispatchRefused):
-            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
-        agent = remote.load()[LANE_AGENT]
-        self.assertEqual((agent["worker"], agent.get("rollovers"), len(agent["runs"])), ("cursor-tag", None, 1))
-        # The kept run is still observed as the Cursor tag it is.
-        self.assertEqual(remote.agent(self.record)["status"], "ERROR")
 
     def test_a_review_or_edited_cursor_comment_is_never_a_limit_refusal(self):
         for body, edited in (("Bugbot: this handler ignores the provider's rate limit exceeded response", True),
@@ -5762,6 +5711,20 @@ class RolloverControllerTests(unittest.TestCase):
         self.assertEqual(len(self.controller.state["rollover_notices"]), 1)  # Once per stopped run.
         self.controller.send_rollover_notices()
         self.assertIn("waiting for the next free worker", self.mailer.sent[0][2])
+
+    def test_a_cursor_tag_lane_at_its_limit_stays_with_cursor_and_says_so(self):
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00", stays=True)
+        self.remote.cursor = limited
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        self.assertTrue(self.record["waiting"].startswith("Cursor's GitHub app is at its usage limit"))
+        self.assertNotIn("intent", self.record)
+        self.assertNotIn("halted", self.record)
+        notice = self.controller.state["rollover_notices"][0]
+        self.assertEqual((notice["to"], notice["stays"]), (None, True))
+        self.assertIn("the work stays with it here", self.comments()[0][2]["body"])
+        self.controller.send_rollover_notices()
+        self.assertIn("staying with Cursor on its branch", self.mailer.sent[0][2])
 
     def test_a_launch_that_finds_every_worker_limited_is_known_unsent(self):
         del self.controller.tasks["one"]

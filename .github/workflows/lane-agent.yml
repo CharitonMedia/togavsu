@@ -373,8 +373,10 @@ jobs:
               > "$RUNNER_TEMP/lane-opencode.txt" 2> >(tee -a "$errors" >&2) || status=$?
             python3 -I -c 'import json, pathlib, sys; t = pathlib.Path(sys.argv[1]); print(json.dumps({"result": t.read_text(errors="replace")[-8000:] if t.exists() else "", "is_error": sys.argv[2] != "0", "subtype": "opencode " + sys.argv[3] + " exit " + sys.argv[2]}))' \
               "$RUNNER_TEMP/lane-opencode.txt" "$status" "$chosen" > "$RUNNER_TEMP/lane-claude.json"
-            # OpenCode prints its own error last; only those lines, not the work output before them, are read for a limit.
-            [ "$status" = 0 ] || tail -n 3 "$RUNNER_TEMP/lane-opencode.txt" | grep "^Error: " >> "$errors" || true
+            # OpenCode prints its own error last; only those lines and a reset line with them, not the work output
+            # before them, are read for a limit.
+            [ "$status" = 0 ] || tail -n 3 "$RUNNER_TEMP/lane-opencode.txt" \
+              | grep -E "^Error: |^(Retry-After|retry-after)|^(Try again|Resets?) " >> "$errors" || true
             rm -f "$RUNNER_TEMP/lane-opencode.txt"
             exit "$status"
           elif [ "$LANE_WORKER" = codex ]; then
