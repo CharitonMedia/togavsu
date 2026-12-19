@@ -14,10 +14,13 @@
 // approval value does not include the display name, the original digest, or
 // the archive bytes. CommitAllowed stays false and DomainWrites stays zero.
 // There is no HTTP route and no destination file write. The document commit
-// service is the writer. It authorizes its caller once, when the request
-// starts (AuthorizeCaller, then AuthorizeCallerDestination for the approved
+// service is the writer. It authorizes the request once, in its preflight
+// (AuthorizeCaller, then AuthorizeCallerDestination for the approved
+// destination, then AuthorizeApprover for the original approver at that
 // destination), and carries that Committer through the request. It then calls
-// RevalidateFor, and ConfirmApprover while it holds the staging exclusion,
-// which check the approved operation and its approver but not the caller
-// again, and it stores the original only through the file service.
+// RevalidateFor, and ConfirmDestination while it holds the staging exclusion,
+// which check what is written (approval, evidence, approver identity,
+// destination placement and matter walls) but read neither person's user
+// row, role, or credential again, and it stores the original only through the
+// file service.
 package portabledocumentapproval

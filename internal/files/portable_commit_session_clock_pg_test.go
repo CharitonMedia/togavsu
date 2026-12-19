@@ -15,12 +15,12 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/portabledocumentcommit"
 )
 
-// A signed-in caller is authorized once, when its commit request starts, and
-// that decision holds until the request returns. A session that passes its
-// absolute or idle expiry while the request waits on the approver or folder
-// row, or while it rechecks the staged original, or while a replay reads the
-// stored original back, does not stop that request: it commits or replays as
-// a live session would. The next request with that session is refused before
+// A signed-in caller is authorized once, in its commit request's preflight,
+// and that decision holds until the request returns. A session that passes
+// its absolute or idle expiry while the request waits on the folder row, or
+// while it rechecks the staged original, or while a replay reads the stored
+// original back, does not stop that request: it commits or replays as a live
+// session would. The next request with that session is refused before
 // anything is read.
 
 // sessionClockCase is one caller lifetime. expired says whether two hours
@@ -37,10 +37,11 @@ var sessionClockCases = []sessionClockCase{
 	{name: "still live", absolute: 8 * time.Hour, idle: 8 * time.Hour},
 }
 
-// approvalRow is a row the in-transaction decision about the approved
-// operation locks and so waits for, and the update that holds it without
-// changing anything the decision reads. The caller signs in as the original
-// approver, so the user row is both. The caller's session row is not locked.
+// approvalRow is a row the in-transaction decision about what is written
+// locks and so waits for, and the update that holds it without changing
+// anything the decision reads. Only the destination folder is locked: the
+// caller signs in as the original approver, and neither the caller's session
+// nor that user row is read or locked after preflight.
 type approvalRow struct {
 	name   string
 	lock   string
@@ -48,9 +49,6 @@ type approvalRow struct {
 }
 
 var approvalRows = []approvalRow{
-	{name: "approver row", lock: "%portable_auth_user%", update: func(w *world, caller domain.Principal) (string, []any) {
-		return `UPDATE users SET updated_at = updated_at WHERE id = $1`, []any{string(w.admin.UserID)}
-	}},
 	{name: "folder row", lock: "%portable_auth_folder%", update: func(w *world, caller domain.Principal) (string, []any) {
 		return `UPDATE folders SET updated_at = updated_at WHERE id = $1`, []any{string(w.folder)}
 	}},
@@ -142,8 +140,7 @@ func refusedAfter(t *testing.T, w *world, caller domain.Principal, req portabled
 }
 
 // The first write: a session that expires while the in-transaction decision
-// waits on the approver or folder row lock still commits the approved
-// original. The next request with that session is refused.
+// waits on the folder row lock still commits the approved original. The next request with that session is refused.
 func TestCommitSessionExpiryDuringTheLockWaitFinishes(t *testing.T) {
 	for _, row := range approvalRows {
 		for _, tc := range sessionClockCases {

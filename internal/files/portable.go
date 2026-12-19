@@ -309,10 +309,11 @@ func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal)
 // exits use it, including the unique-conflict fallback. With no callback, the
 // stored file is returned as before.
 //
-// The callback checks the approved operation, not the caller: a commit
-// authorizes its caller once, when its request starts, and a replay inside that
-// request returns the stored file to that same authorization. Nothing here
-// rereads the caller's session or token.
+// The callback checks what is written, not who asked: a commit authorizes its
+// caller and the original approver once, in its request's preflight, and a
+// replay inside that request returns the stored file to that same
+// authorization. Nothing here rereads either person's user row, session, or
+// token.
 func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in PortableOriginal, row storedOriginal) (PortableImported, error) {
 	if in.BeforeCommit == nil {
 		if !samePortableOriginal(row, in) {
@@ -406,56 +407,33 @@ func portableUnique(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation
 }
 
-// PortableApproval is the approved operation's authority, read while the
-// original approver's user row and the destination folder row are locked. The
-// open file transaction holds those locks until it commits or rolls back, so
-// an update of the approver or a change of the folder waits for that decision
-// or is already visible in it.
+// LockPortableDestination reads the destination folder under a row lock and
+// reports whether it still belongs to matterID. The caller must already be
+// inside this service's file transaction. The lock stays until that
+// transaction ends, so a folder move or deletion waits for this decision or
+// is already visible in it. An empty folder is a matter-root original and has
+// no folder row to hold; it reports true.
 //
-// It says nothing about the caller. A commit authorizes its caller once, when
-// its request starts, and carries that decision to the end of the request;
-// the caller's session, token, and user row are not locked or read again here.
-type PortableApproval struct {
-	ApproverAllowed bool
-	DestinationOK   bool
-}
-
-// LockPortableApproval reads the original approver and the destination folder
-// under row locks. The caller must already be inside this service's file
-// transaction. The locks stay until that transaction ends. The approver is
-// locked first, then the folder.
+// It reads no user row. A commit decides its caller and the original approver
+// once, in its preflight, and carries that decision to the end of the
+// request; neither person's session, token, or user row is locked or read
+// again here.
 //
-// The locks are FOR NO KEY UPDATE. The file and provenance inserts earlier in
-// this transaction already hold FOR KEY SHARE on the user who saves the file
-// through saved_by and created_by. FOR UPDATE conflicts with another
-// transaction's key-share lock, so two valid commits would deadlock. FOR NO
-// KEY UPDATE does not. It still conflicts with UPDATE and DELETE, so a
-// deactivation of the approver or a folder move or deletion waits until this
-// transaction ends, or it has already committed and this read sees it. An
-// empty folder is a matter-root original and has no folder row to hold.
-//
-// Every read runs on the transaction's own connection. The locking clauses
-// are PostgreSQL's; on any other store dialect nothing is read and the
-// decision fails closed.
-func (s *Service) LockPortableApproval(ctx context.Context, approverID, matterID, folderID domain.ID) (PortableApproval, error) {
+// The lock is FOR NO KEY UPDATE: it conflicts with UPDATE and DELETE of the
+// folder but not with the key-share locks other file inserts take. It runs on
+// the transaction's own connection. The locking clause is PostgreSQL's; on
+// any other store dialect nothing is read and the decision fails closed.
+func (s *Service) LockPortableDestination(ctx context.Context, matterID, folderID domain.ID) (bool, error) {
 	if s == nil || s.st == nil || !s.st.rowLocks() || audit.Tx(ctx, s.st.pool) == nil {
-		return PortableApproval{}, ErrPortableAuthorization
+		return false, ErrPortableAuthorization
 	}
-	if approverID == "" || matterID == "" {
-		return PortableApproval{}, ErrPortableAuthorization
+	if matterID == "" {
+		return false, ErrPortableAuthorization
 	}
-	approverOK, err := s.lockedAdministrator(ctx, approverID)
-	if err != nil {
-		return PortableApproval{}, err
+	if folderID == "" {
+		return true, nil
 	}
-	destinationOK := true
-	if folderID != "" {
-		destinationOK, err = s.lockedFolder(ctx, folderID, matterID)
-		if err != nil {
-			return PortableApproval{}, err
-		}
-	}
-	return PortableApproval{ApproverAllowed: approverOK, DestinationOK: destinationOK}, nil
+	return s.lockedFolder(ctx, folderID, matterID)
 }
 
 // PortableCallerCredential reads, without a lock, whether caller's credential
@@ -481,23 +459,6 @@ func (s *Service) PortableCallerCredential(ctx context.Context, caller domain.Pr
 	default:
 		return false, nil, nil
 	}
-}
-
-func (s *Service) lockedAdministrator(ctx context.Context, id domain.ID) (bool, error) {
-	var roles string
-	var active, mustChange int64
-	err := s.st.row(ctx, s.st.lockFor(`SELECT roles, active, must_change_password FROM users AS portable_auth_user WHERE id = ?`, lockNoKeyUpdate), string(id)).Scan(&roles, &active, &mustChange)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	parsed, err := domain.ParseRoles(roles)
-	if err != nil {
-		return false, nil
-	}
-	return active == zero+1 && mustChange == zero && domain.Principal{UserID: id, Roles: parsed}.HasRole(domain.RoleAdmin), nil
 }
 
 func (s *Service) lockedFolder(ctx context.Context, id, matter domain.ID) (bool, error) {

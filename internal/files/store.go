@@ -894,7 +894,7 @@ func (s *store) categoryExists(ctx context.Context, name string) (bool, error) {
 	return n != int(zero), err
 }
 
-// lockNoKeyUpdate is the row lock strength for a portable approval decision.
+// lockNoKeyUpdate is the row lock strength for a portable destination decision.
 // It is PostgreSQL's locking clause and is added only through lockFor.
 const lockNoKeyUpdate = "FOR NO KEY UPDATE"
 

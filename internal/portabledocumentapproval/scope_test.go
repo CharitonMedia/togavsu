@@ -64,12 +64,12 @@ func revalidateErr(ctx context.Context, svc *Service, p domain.Principal) error 
 	return err
 }
 
-// A commit request's caller authorization is made only by AuthorizeCaller and
-// bound to a destination only by AuthorizeCallerDestination. A zero, or a
-// caller-only, Committer, or one bound to another destination, revalidates
-// nothing, so revalidation cannot be reached without the request-start
-// decision. This service has no store, gate, or directory, so a check that
-// read one would panic.
+// A commit request's authorization is made only by AuthorizeCaller, bound to
+// a destination only by AuthorizeCallerDestination, and given its approver
+// only by AuthorizeApprover. A zero, caller-only, or approver-less Committer,
+// or one bound to another destination, revalidates nothing, so revalidation
+// cannot be reached without the preflight decision. This service has no
+// store, gate, or directory, so a check that read one would panic.
 func TestRevalidateForNeedsTheRequestStartAuthorization(t *testing.T) {
 	ctx := context.Background()
 	svc := &Service{installID: "synthetic-install"}
@@ -78,9 +78,10 @@ func TestRevalidateForNeedsTheRequestStartAuthorization(t *testing.T) {
 	for name, c := range map[string]Committer{
 		"zero":             {},
 		"caller only":      {principal: admin, authorized: true},
-		"other matter":     {principal: admin, authorized: true, destination: true, matterID: "other", folderID: "folder"},
-		"other folder":     {principal: admin, authorized: true, destination: true, matterID: "matter", folderID: ""},
-		"destination only": {principal: admin, destination: true, matterID: "matter", folderID: "folder"},
+		"no approver":      {principal: admin, authorized: true, destination: true, matterID: "matter", folderID: "folder"},
+		"other matter":     {principal: admin, authorized: true, destination: true, matterID: "other", folderID: "folder", approver: "synthetic-admin"},
+		"other folder":     {principal: admin, authorized: true, destination: true, matterID: "matter", folderID: "", approver: "synthetic-admin"},
+		"destination only": {principal: admin, destination: true, matterID: "matter", folderID: "folder", approver: "synthetic-admin"},
 	} {
 		if _, err := svc.RevalidateFor(ctx, c, req); !errors.Is(err, ErrUnavailable) {
 			t.Errorf("%s: RevalidateFor = %v", name, err)
@@ -88,5 +89,40 @@ func TestRevalidateForNeedsTheRequestStartAuthorization(t *testing.T) {
 	}
 	if _, err := svc.AuthorizeCallerDestination(ctx, Committer{}, "matter", "folder"); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("AuthorizeCallerDestination without a caller decision = %v", err)
+	}
+	for name, c := range map[string]Committer{
+		"zero":        {},
+		"caller only": {principal: admin, authorized: true},
+	} {
+		if _, err := svc.AuthorizeApprover(ctx, c, "synthetic-admin"); !errors.Is(err, ErrUnavailable) {
+			t.Errorf("%s: AuthorizeApprover = %v", name, err)
+		}
+	}
+}
+
+// ConfirmDestination reads no user row: it refuses, as stale, a held approval
+// whose approver is not the one preflight decided, or a destination other
+// than the one preflight was bound to, before it reads anything. This service
+// has no store, gate, directory, or destination check, so a read would panic.
+func TestConfirmDestinationNeedsThePreflightApprover(t *testing.T) {
+	ctx := context.Background()
+	svc := &Service{installID: "synthetic-install"}
+	admin := with(domain.Principal{UserID: "synthetic-admin", Roles: []domain.Role{domain.RoleAdmin}}, domain.SourceUI)
+	c := Committer{principal: admin, authorized: true, destination: true, matterID: "matter", folderID: "folder", approver: "synthetic-approver"}
+	for name, tc := range map[string]struct {
+		approver       domain.ID
+		matter, folder string
+	}{
+		"other approver": {"synthetic-other", "matter", "folder"},
+		"no approver":    {"", "matter", "folder"},
+		"other matter":   {"synthetic-approver", "other", "folder"},
+		"other folder":   {"synthetic-approver", "matter", ""},
+	} {
+		if err := svc.ConfirmDestination(ctx, c, tc.approver, tc.matter, tc.folder); !errors.Is(err, ErrStale) {
+			t.Errorf("%s: ConfirmDestination = %v", name, err)
+		}
+	}
+	if err := svc.ConfirmDestination(ctx, Committer{}, "synthetic-approver", "matter", "folder"); !errors.Is(err, ErrStale) {
+		t.Errorf("zero Committer: ConfirmDestination = %v", err)
 	}
 }

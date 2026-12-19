@@ -205,30 +205,34 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, re
 	if err := s.authorizeCommitter(ctx, principal); err != nil {
 		return Grant{}, err
 	}
-	return s.revalidate(ctx, principal, req, true)
+	return s.revalidate(ctx, principal, req, nil)
 }
 
-// RevalidateFor is the commit's check for a caller already authorized at the
-// start of this request. It does not decide the caller again: c carries that
-// decision, including the caller's permission for the approved destination,
-// and req must name exactly that destination. Everything about the approved
-// operation is still checked now: the stored approval against a freshly
-// derived revision, the evidence, the original approver's current authority
-// and destination permission, and the destination's placement.
+// RevalidateFor is the commit's check for a request already authorized in
+// its preflight. It decides neither person again: c carries the caller's
+// authority and destination permission and the original approver's
+// authority and destination permission, and req must name exactly that
+// destination. The stored approval must still name that same approver. What
+// is written is still checked now: the stored approval against a freshly
+// derived revision, the evidence, and the destination's placement.
 func (s *Service) RevalidateFor(ctx context.Context, c Committer, req Request) (Grant, error) {
 	if err := ctx.Err(); err != nil {
 		return Grant{}, err
 	}
-	if s == nil || !c.covers(req.MatterID, req.FolderID) {
+	if s == nil || !c.authorized || !c.destination || c.approver.IsZero() || c.matterID != req.MatterID || c.folderID != req.FolderID {
 		return Grant{}, ErrUnavailable
 	}
-	return s.revalidate(ctx, c.principal, req, false)
+	return s.revalidate(ctx, c.principal, req, &c)
 }
 
-// revalidate checks the approved operation. checkCaller adds the caller's own
-// destination permission; a request authorized at its start has already
-// decided it.
-func (s *Service) revalidate(ctx context.Context, principal domain.Principal, req Request, checkCaller bool) (Grant, error) {
+// revalidate checks the approved operation. With no preflight decision
+// (Revalidate), it also checks the caller's own destination permission and
+// the original approver's current authority and destination permission. With
+// one (RevalidateFor), it reads neither person again: it requires the stored
+// approval to name the approver that preflight decided, and checks the
+// destination's placement under the file service's rule for the caller as it
+// authenticated, which applies matter walls without rereading a user row.
+func (s *Service) revalidate(ctx context.Context, principal domain.Principal, req Request, decided *Committer) (Grant, error) {
 	if req.FirmID != s.installID {
 		return Grant{}, ErrUnavailable
 	}
@@ -250,22 +254,19 @@ func (s *Service) revalidate(ctx context.Context, principal domain.Principal, re
 	if !portableimport.CommittableDocumentApproval(stored) {
 		return Grant{}, ErrStale
 	}
-	derived, err := s.derive(ctx, principal, req, checkCaller)
+	derived, err := s.derive(ctx, principal, req, decided == nil)
 	if err != nil {
 		return Grant{}, err
 	}
 	if req.Revision != derived.revision || stored.Revision != derived.revision || !sameFacts(stored, derived.approval) {
 		return Grant{}, ErrStale
 	}
-	if err := s.authorizeStored(ctx, domain.ID(stored.AdministratorID)); err != nil {
-		return Grant{}, ErrStale
-	}
-	approver, err := s.storedPrincipal(ctx, domain.ID(stored.AdministratorID))
-	if err != nil {
-		return Grant{}, ErrStale
-	}
-	if err := s.authorizeDestination(ctx, approver, derived.approval.MatterID, derived.approval.FolderID); err != nil {
-		return Grant{}, ErrStale
+	if decided != nil {
+		if err := s.confirmDestination(ctx, *decided, domain.ID(stored.AdministratorID), derived.approval.MatterID, derived.approval.FolderID); err != nil {
+			return Grant{}, err
+		}
+	} else if err := s.confirmApproverAuthority(ctx, domain.ID(stored.AdministratorID), derived.approval.MatterID, derived.approval.FolderID); err != nil {
+		return Grant{}, err
 	}
 	// The derived facts omit the operation. The grant keeps the seal whose
 	// publication audit this call just recovered.
@@ -315,20 +316,46 @@ func (s *Service) ConfirmHeldPublication(ctx context.Context, grant Grant, held 
 	return nil
 }
 
-// ConfirmApprover rechecks the approved operation's authority while the
-// commit holds the staging exclusion: the original approver must still be a
-// current trusted administrator of this installation with permission,
-// including matter walls, to add a file at the approved matter and folder,
-// and that folder must still belong to that matter. It does not check the
-// caller, whose authorization was decided once at the start of the request
-// (Committer), and it does not read the staged archive or write a file. Any
-// refusal is stale: the approval no longer stands as approved.
-func (s *Service) ConfirmApprover(ctx context.Context, approver domain.ID, matterID, folderID string) error {
+// ConfirmDestination rechecks what is written while the commit holds the
+// staging exclusion, and again inside the file transaction on the first write
+// and on both replay exits: the held approval must name the original approver
+// whose authority this request decided in its preflight, the destination must
+// be the one that preflight was bound to, the matter must still exist, the
+// folder must still belong to it, and the file service's matter-wall rule
+// must still let the caller, as it authenticated, add a file there. It reads
+// no user row, role, account state, session, token, or scope of the caller or
+// the approver: both were decided once, in preflight (Committer), and a
+// change to either person lets this request finish. It does not read the
+// staged archive or write a file. A refusal is stale.
+func (s *Service) ConfirmDestination(ctx context.Context, c Committer, approver domain.ID, matterID, folderID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if s == nil || approver.IsZero() || s.installID == "" {
+	if s == nil || s.installID == "" {
 		return ErrUnavailable
+	}
+	return s.confirmDestination(ctx, c, approver, matterID, folderID)
+}
+
+func (s *Service) confirmDestination(ctx context.Context, c Committer, approver domain.ID, matterID, folderID string) error {
+	if !c.covers(matterID, folderID, approver) {
+		return ErrStale
+	}
+	if err := s.authorizeDestination(ctx, c.principal, matterID, folderID); err != nil {
+		return ErrStale
+	}
+	return nil
+}
+
+// confirmApproverAuthority is the standalone Revalidate's approver check: the
+// original approver must be a current trusted administrator of this
+// installation with permission, including matter walls, to add a file at the
+// approved matter and folder, and that folder must still belong to that
+// matter. A commit decides the same thing once, in its preflight
+// (AuthorizeApprover), and never calls this. Any refusal is stale.
+func (s *Service) confirmApproverAuthority(ctx context.Context, approver domain.ID, matterID, folderID string) error {
+	if approver.IsZero() || s.installID == "" {
+		return ErrStale
 	}
 	if err := s.authorizeStored(ctx, approver); err != nil {
 		return ErrStale
@@ -395,8 +422,8 @@ func (s *Service) canAbandonPending(ctx context.Context, pending portableimport.
 }
 
 // derive reads the staged upload and derives the approval for req. checkCaller
-// adds principal's destination permission; a commit request authorized at its
-// start passes false, because that decision is already made.
+// adds principal's destination permission; a commit request authorized in its
+// preflight passes false, because that decision is already made.
 func (s *Service) derive(ctx context.Context, principal domain.Principal, req Request, checkCaller bool) (material, error) {
 	if err := ctx.Err(); err != nil {
 		return material{}, err

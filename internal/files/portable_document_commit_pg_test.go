@@ -549,67 +549,167 @@ func TestCommitHoldsExclusionThroughWrite(t *testing.T) {
 	}
 }
 
-func TestCommitRevocationDuringWriteRollsBack(t *testing.T) {
+// authorityChange is one change to a person's account or role that a
+// request already authorized in its preflight does not read again.
+type authorityChange struct {
+	name  string
+	query string
+}
+
+var authorityChanges = []authorityChange{
+	{name: "deactivated", query: `UPDATE users SET active = 0 WHERE id = $1`},
+	{name: "admin role removed", query: `UPDATE users SET roles = '["staff"]' WHERE id = $1`},
+	{name: "password change required", query: `UPDATE users SET must_change_password = 1 WHERE id = $1`},
+}
+
+func changeAuthority(w *world, change authorityChange, id domain.ID) error {
+	_, err := w.pool.ExecContext(context.Background(), change.query, string(id))
+	return err
+}
+
+// The caller and the original approver are both decided once, in the
+// request's preflight. A change to the original approver's account or role
+// that lands while the request runs, whether the approver is the caller or
+// someone else, lets that request finish: before the write, inside the file
+// transaction, and on a stored replay. Nothing waits on the approver's user
+// row. A request that starts after the change is refused in preflight with
+// nothing written: stale when the approver is someone else, the uniform
+// unavailable answer when the approver is the caller.
+func TestCommitApproverAuthorityChangedMidRequestFinishes(t *testing.T) {
 	ctx := context.Background()
-	w := newWorld(t)
-	req := w.approve(t)
-	other := w.insertAdmin(t)
-	files.SetPortableImportFault(func() error {
-		_, err := w.pool.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID))
-		return err
-	})
-	t.Cleanup(func() { files.SetPortableImportFault(nil) })
-	if _, err := w.commit.Commit(ctx, other, req); !errors.Is(err, portabledocumentapproval.ErrStale) {
-		t.Fatalf("revocation during write: %v", err)
-	}
-	assertNoFile(t, w)
-	if len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local"))) != 0 {
-		t.Fatal("revocation left stored bytes")
+	for _, change := range authorityChanges {
+		for _, same := range []bool{false, true} {
+			who := "other caller"
+			if same {
+				who = "approver is the caller"
+			}
+			refusedNext := func(t *testing.T, w *world, caller domain.Principal, req portabledocumentcommit.Request) {
+				t.Helper()
+				stored := count(t, w.pool, `SELECT count(*) FROM files`)
+				fileAudits := count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`)
+				got, err := w.commit.Commit(ctx, caller, req)
+				want := portabledocumentapproval.ErrStale
+				if same {
+					want = portabledocumentapproval.ErrUnavailable
+				}
+				if !errors.Is(err, want) || got != (portabledocumentcommit.Result{}) {
+					t.Fatalf("a new request after the approver changed: %+v %v", got, err)
+				}
+				if count(t, w.pool, `SELECT count(*) FROM files`) != stored || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != fileAudits {
+					t.Fatal("the new request wrote a file or a file audit")
+				}
+			}
+			callerFor := func(t *testing.T, w *world) domain.Principal {
+				t.Helper()
+				if same {
+					return w.admin
+				}
+				return w.insertAdmin(t)
+			}
+			t.Run(who+"/"+change.name+"/before the write", func(t *testing.T) {
+				w := newWorld(t)
+				req := w.approve(t)
+				caller := callerFor(t, w)
+				portabledocumentcommit.SetBeforeWrite(func() error { return changeAuthority(w, change, w.admin.UserID) })
+				t.Cleanup(func() { portabledocumentcommit.SetBeforeWrite(nil) })
+				got, err := w.commit.Commit(ctx, caller, req)
+				portabledocumentcommit.SetBeforeWrite(nil)
+				if err != nil || got.Repeated || got.FileID == "" {
+					t.Fatalf("commit authorized in its preflight: %+v %v", got, err)
+				}
+				if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+					t.Fatal("the commit did not store exactly one original")
+				}
+				refusedNext(t, w, caller, req)
+			})
+			t.Run(who+"/"+change.name+"/inside the file transaction", func(t *testing.T) {
+				w := newWorld(t)
+				req := w.approve(t)
+				caller := callerFor(t, w)
+				var once sync.Once
+				files.SetPortableImportFault(func() error {
+					var err error
+					once.Do(func() { err = changeAuthority(w, change, w.admin.UserID) })
+					return err
+				})
+				t.Cleanup(func() { files.SetPortableImportFault(nil) })
+				got, err := w.commit.Commit(ctx, caller, req)
+				files.SetPortableImportFault(nil)
+				if err != nil || got.Repeated || got.FileID == "" {
+					t.Fatalf("commit authorized in its preflight: %+v %v", got, err)
+				}
+				if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+					t.Fatal("the commit did not store exactly one original")
+				}
+				refusedNext(t, w, caller, req)
+			})
+			t.Run(who+"/"+change.name+"/stored replay", func(t *testing.T) {
+				w := newWorld(t)
+				req := w.approve(t)
+				first, err := w.commit.Commit(ctx, w.admin, req)
+				if err != nil || first.Repeated {
+					t.Fatalf("first commit: %+v %v", first, err)
+				}
+				caller := callerFor(t, w)
+				stored := count(t, w.pool, `SELECT count(*) FROM files`)
+				provenance := count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`)
+				fileAudits := count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`)
+				portabledocumentcommit.SetAuthorizationBarrier(func() {
+					if err := changeAuthority(w, change, w.admin.UserID); err != nil {
+						t.Error(err)
+					}
+				})
+				t.Cleanup(func() { portabledocumentcommit.SetAuthorizationBarrier(nil) })
+				again, err := w.commit.Commit(ctx, caller, req)
+				portabledocumentcommit.SetAuthorizationBarrier(nil)
+				if err != nil || !again.Repeated || again.FileID != first.FileID || again.VersionID != first.VersionID {
+					t.Fatalf("replay authorized in its preflight: %+v %v", again, err)
+				}
+				if count(t, w.pool, `SELECT count(*) FROM files`) != stored || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != provenance ||
+					count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != fileAudits {
+					t.Fatal("the replay wrote a file, provenance row, or file audit")
+				}
+				refusedNext(t, w, caller, req)
+			})
+		}
 	}
 }
 
-func TestCommitAuthorizationLockSerializesRevocation(t *testing.T) {
+// The file transaction does not lock the original approver's user row, so a
+// change to it does not wait for the commit, and the commit does not wait for
+// a change that holds that row.
+func TestCommitDoesNotHoldTheApproverRow(t *testing.T) {
 	ctx := context.Background()
-	t.Run("waits until the file commit", func(t *testing.T) {
+	t.Run("a change does not wait for the commit", func(t *testing.T) {
 		w := newWorld(t)
 		req := w.approve(t)
 		other := w.insertAdmin(t)
-		finished := make(chan error, 1)
 		portabledocumentcommit.SetAuthorizationBarrier(func() {
+			done := make(chan error, 1)
 			go func() {
 				_, err := w.pool.ExecContext(context.Background(), `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID))
-				finished <- err
+				done <- err
 			}()
-			waitForLock(t, w.pool, "UPDATE users SET active%")
-			if count(t, w.pool, `SELECT count(*) FROM files`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 0 || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != 0 {
-				t.Fatal("the file transaction was visible while revocation waited")
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("the approver's deactivation waited for the open commit")
 			}
 		})
 		t.Cleanup(func() { portabledocumentcommit.SetAuthorizationBarrier(nil) })
 		got, err := w.commit.Commit(ctx, other, req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case err := <-finished:
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("revocation did not finish after the file commit")
+		portabledocumentcommit.SetAuthorizationBarrier(nil)
+		if err != nil || got.Repeated {
+			t.Fatalf("commit authorized in its preflight: %+v %v", got, err)
 		}
 		if committedVersion(t, w, other, got.FileID, got.VersionID) != originalBody {
 			t.Fatal("the authorized commit did not keep the original bytes")
 		}
-		var active int
-		if err := w.pool.QueryRowContext(ctx, `SELECT active FROM users WHERE id = $1`, string(w.admin.UserID)).Scan(&active); err != nil {
-			t.Fatal(err)
-		}
-		if active != 0 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
-			t.Fatal("revocation did not apply after the authorized commit")
-		}
 	})
-	t.Run("wins and rolls the file back", func(t *testing.T) {
+	t.Run("the commit does not wait for a held row", func(t *testing.T) {
 		w := newWorld(t)
 		req := w.approve(t)
 		other := w.insertAdmin(t)
@@ -618,25 +718,31 @@ func TestCommitAuthorizationLockSerializesRevocation(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, string(w.admin.UserID)); err != nil {
-			t.Fatal(err)
-		}
+		portabledocumentcommit.SetBeforeWrite(func() error {
+			_, err := tx.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID))
+			return err
+		})
+		t.Cleanup(func() { portabledocumentcommit.SetBeforeWrite(nil) })
 		done := make(chan error, 1)
 		go func() {
 			_, err := w.commit.Commit(context.Background(), other, req)
 			done <- err
 		}()
-		waitForLock(t, w.pool, "%portable_auth_user%")
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID)); err != nil {
-			t.Fatal(err)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("commit with the approver row held: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the commit waited on the approver's held row")
 		}
+		portabledocumentcommit.SetBeforeWrite(nil)
 		if err := tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
-		if err := <-done; !errors.Is(err, portabledocumentapproval.ErrStale) {
-			t.Fatalf("revocation that committed first: %v", err)
+		if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+			t.Fatal("the commit did not store exactly one original")
 		}
-		assertNoFile(t, w)
 	})
 }
 
@@ -1047,14 +1153,13 @@ func (w *world) replayBody(caller domain.Principal, body string) files.PortableO
 }
 
 // replayOriginal is the approved original as the commit hands it to the file
-// service, with a BeforeCommit that decides the approved operation the way the
-// commit does: the approver's and the folder's rows locked and read. The
-// caller is the principal the import runs as; like the commit, the callback
-// does not decide it again.
+// service, with a BeforeCommit that decides the destination's placement the
+// way the commit does: the folder's row locked and read. The caller is the
+// principal the import runs as; like the commit, the callback reads neither
+// the caller's nor the approver's user row.
 func (w *world) replayOriginal(_ domain.Principal) files.PortableOriginal {
 	archive := sha256.Sum256(w.archive)
 	body := sha256.Sum256([]byte(originalBody))
-	approver := w.admin.UserID
 	matter := w.env.OpenMatter()
 	folder := w.folder
 	svc := w.env.Service()
@@ -1064,14 +1169,11 @@ func (w *world) replayOriginal(_ domain.Principal) files.PortableOriginal {
 		InstallationID: w.install, SourceSystem: w.system, DatasetID: w.dataset,
 		SourceFileID: sourceFile, SourceVersionID: sourceVer, ArchiveSHA256: hex.EncodeToString(archive[:]),
 		BeforeCommit: func(ctx context.Context) error {
-			locked, err := svc.LockPortableApproval(ctx, approver, matter, folder)
+			placed, err := svc.LockPortableDestination(ctx, matter, folder)
 			if err != nil {
 				return err
 			}
-			if !locked.ApproverAllowed {
-				return portabledocumentapproval.ErrStale
-			}
-			if !locked.DestinationOK {
+			if !placed {
 				return portabledocumentapproval.Denial{Reason: portabledocumentapproval.ReasonRejected}
 			}
 			return nil
