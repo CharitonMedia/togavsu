@@ -332,7 +332,7 @@ jobs:
           NVIDIA_API_KEY: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}
           GH_TOKEN: ${{ inputs.worker != 'codex' && github.token || '' }}  # Codex fetches nothing itself.
           # How long an OpenCode model gets to answer a one-line check before the lane tries the next model.
-          LANE_PROBE_SECONDS: "120"
+          LANE_PROBE_SECONDS: "60"  # Patrick set one minute on Dec 18, 2026.
         run: |
           # Each worker's error output also goes to lane-errors.txt, which Package result reads to tell a usage
           # limit apart from any other failure; the job log keeps it as before.
