@@ -5619,6 +5619,21 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertEqual(len(remote.comments), posted)
         self.assertNotIn("rerequested", entry)
 
+    def test_no_answer_in_fifteen_minutes_means_cursor_is_out(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        tag = run["comment_id"]
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        snapshot = remote.agent(self.record)
+        self.assertEqual((snapshot["status"], snapshot["limit"]["worker"]), ("ERROR", "cursor-tag"))
+        self.assertTrue(remote.limited("cursor-tag"))
+        self.assertNotIn(tag, [c["id"] for c in remote.comments])  # A late start can't pick it up.
+        self.assertEqual(remote.load()[LANE_AGENT]["runs"][-1]["refused"]["reason"],
+                         "Cursor did not answer within 15 minutes")
+
     def test_a_review_or_edited_cursor_comment_is_never_a_limit_refusal(self):
         for body, edited in (("Bugbot: this handler ignores the provider's rate limit exceeded response", True),
                              ("Bugbot: HTTP 429 responses are mishandled", False),

@@ -1651,6 +1651,25 @@ class ActionsRemote(Remote):
             self.tag_stop(agent, entry, "Cursor never answered the re-request for request ID " + rid)
         elif entry.get("answered") or rereq:
             status = "RUNNING"
+        elif (posted and late and self.rollover and not acks and not entry.get("lost") and not self.dry
+              and entry.get("base") and self.branch_head(agent["branch"]) == entry["base"]):
+            # Cursor sends no message when it is out of usage; it just never answers. Patrick (Dec 18, 2026): no answer
+            # to a tag in 15 minutes means Cursor is out. Nothing was pushed since the tag, so the tag is deleted (a
+            # late start can't pick it up), the run counts as refused, and Cursor is marked limited until it is tried
+            # again, as for a limit reply.
+            for comment in (entry.get("comment_id"),):
+                if comment:
+                    try:
+                        self.gh("issues/comments/" + str(comment), "DELETE")
+                    except RuntimeError as error:
+                        if "HTTP 404" not in str(error):
+                            raise
+            entry["limit"] = {"text": "Cursor did not answer the tag within 15 minutes, so it is treated as out of usage",
+                              "retry_after": None}
+            entry["refused"] = {"reason": "Cursor did not answer within 15 minutes", "time": now()}
+            self.store(registry)
+            return self.limit_snapshot(registry, agent, entry, {"status": "ERROR", "run_id": rid,
+                "git": {"branches": [branch]}, "updated_at": None, "created_at": entry["dispatched_at"]})
         elif posted and (late or entry.get("lost")):
             # The tag may be on the pull request, so a late answer could still start an agent: hold the slot.
             if not entry.get("lost") and not self.dry:
