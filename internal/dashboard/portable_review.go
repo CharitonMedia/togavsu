@@ -178,6 +178,7 @@ type PortableReviewPage struct {
 	ApprovalOfferRevision  string
 	ApprovalAll            bool
 	ApprovalContacts       []PortableApprovalContact
+	ApprovalUnmappedCount  int
 	ApprovalStored         string
 	ApprovalStoredRevision string
 	ApprovalStoredIDs      []string
