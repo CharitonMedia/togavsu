@@ -89,7 +89,7 @@ func TestCarryoverHTTP(t *testing.T) {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 
-	// An older core still sends the matters and wall versions it checked; they are
+	// An older core still sends the matters and versions it checked; they are
 	// accepted and not read, so stale values refuse nothing.
 	res, body = authJSON(t, srv.URL, http.MethodPost, base+"/bring-back", `{"items":["pending"],"by":"u1","expect":{"pending":"m9"},"expect_walls":{"m9":"stale"}}`)
 	if res.StatusCode != http.StatusAccepted {
