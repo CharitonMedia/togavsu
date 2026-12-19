@@ -240,17 +240,24 @@
     }
   }
 
+  function withCapture(href, id) {
+    if (href == null) href = "";
+    var url = new URL(href || window.location.href, window.location.href);
+    url.searchParams.set("capture", id);
+    return url.pathname + url.search;
+  }
+
   function remember(id) {
     if (!id) return;
     document.querySelectorAll('input[name="capture"]').forEach(function (el) { el.value = id; });
-    var next = "/practice/contacts/new?capture=" + encodeURIComponent(id);
-    document.querySelectorAll('input[name="back"]').forEach(function (el) { el.value = next; });
-    var edit = document.getElementById("edit-layout");
-    if (edit && edit.href) {
-      var url = new URL(edit.href, window.location.href);
-      url.searchParams.set("capture", id);
-      edit.href = url.pathname + url.search;
-    }
+    document.querySelectorAll('input[name="back"]').forEach(function (el) {
+      el.value = withCapture(el.value, id);
+    });
+    ["edit-layout", "edit-done"].forEach(function (name) {
+      var link = document.getElementById(name);
+      if (link && link.href) link.href = withCapture(link.href, id);
+    });
+    var next = withCapture(window.location.pathname + window.location.search, id);
     if (window.history && history.replaceState) history.replaceState(null, "", next);
   }
 

@@ -732,7 +732,7 @@ func TestContactCaptureScriptReplacesDraftAndAcceptsImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`, "captureSeq", "captureFields()", `seq !== captureSeq`, `getData("text/plain")`, `el.name === "ssn_ein"`, `el.value = ""`, "box.open = true", "does not save an SSN", "contact-capture-more"} {
+	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`, "captureSeq", "captureFields()", `seq !== captureSeq`, `getData("text/plain")`, `el.name === "ssn_ein"`, `el.value = ""`, "box.open = true", "does not save an SSN", "contact-capture-more", "edit-done", "withCapture"} {
 		if !strings.Contains(src, want) {
 			t.Fatalf("script missing %s", want)
 		}

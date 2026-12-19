@@ -72,6 +72,13 @@ got = await live(page);
 if (got.given !== "Fetch Corrected" || got.email !== "" || got.snapshot || !got.capture) {
   problems.push("fetch review " + JSON.stringify(got));
 } else {
+  const editCapture = await page.evaluate(() => {
+    const edit = document.getElementById("edit-layout");
+    return edit ? new URL(edit.href, location.href).searchParams.get("capture") : null;
+  });
+  if (!got.capture || editCapture !== got.capture) {
+    problems.push("fetch customize link " + JSON.stringify({ capture: got.capture, editCapture }));
+  }
   await Promise.all([
     page.waitForNavigation({ waitUntil: "networkidle0", timeout: 30000 }),
     page.click("#contact-form button.primary"),
@@ -82,6 +89,54 @@ if (got.given !== "Fetch Corrected" || got.email !== "" || got.snapshot || !got.
   }
 }
 
+await page.goto(plan.base + "/practice/contacts/new?edit=1", { waitUntil: "networkidle0", timeout: 30000 });
+await page.type("#contact-capture-text", "Customize Person\ncustomize.person@example.test\n");
+await page.click("#contact-capture-form button[type=submit]");
+await page.waitForFunction(() => {
+  const el = document.querySelector('#contact-form input[name="given_name"]');
+  return el && el.value === "Customize Person";
+}, { timeout: 8000 });
+const customize = await page.evaluate(() => {
+  const capEl = document.querySelector('#contact-form input[name="capture"]');
+  const capture = capEl ? capEl.value : "";
+  const done = document.getElementById("edit-done");
+  const backs = Array.from(document.querySelectorAll('input[name="back"]'));
+  const backOK = backs.length > 0 && backs.every((el) => {
+    try {
+      return new URL(el.value, location.href).searchParams.get("capture") === capture;
+    } catch (e) {
+      return false;
+    }
+  });
+  return {
+    capture,
+    editing: !!done,
+    doneCapture: done ? new URL(done.href, location.href).searchParams.get("capture") : null,
+    donePath: done ? new URL(done.href, location.href).pathname : null,
+    backOK,
+  };
+});
+if (!customize.capture || !customize.editing || customize.doneCapture !== customize.capture || !customize.backOK) {
+  problems.push("customize fetch links " + JSON.stringify(customize));
+} else {
+  await Promise.all([
+    page.waitForNavigation({ waitUntil: "networkidle0", timeout: 30000 }),
+    page.click("#edit-done"),
+  ]);
+  got = await live(page);
+  const review = await page.evaluate(() => {
+    const el = document.getElementById("contact-capture-review");
+    return {
+      review: el ? el.innerText : "",
+      editing: !!document.getElementById("edit-done"),
+    };
+  });
+  if (got.capture !== customize.capture || got.given !== "Customize Person" || review.editing ||
+      !review.review.includes("Customize Person") || !review.review.includes("customize.person@example.test")) {
+    problems.push("done lost the customize fetch review " + JSON.stringify({ got, review }));
+  }
+}
+
 await browser.close();
 if (problems.length) {
   console.error(problems.join("\n"));
@@ -89,3 +144,4 @@ if (problems.length) {
 }
 console.log("ok server-rendered");
 console.log("ok fetch");
+console.log("ok customize-done");
