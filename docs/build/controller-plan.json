@@ -3974,7 +3974,13 @@
         "internal/modules/portal_links.go",
         "pkg/modulekit/events.go",
         "pkg/modulekit/portal_links.go",
-        "docs/modules/contracts/sms.send.v1.md"
+        "docs/modules/contracts/sms.send.v1.md",
+        "api/contract/routes.py",
+        "api/contract/schemas.py",
+        "api/openapi/v1/mcp-tools.json",
+        "docs/api/coverage.md",
+        "docs/api/stage1-inventory.json",
+        "docs/api/scenario-manifest.json"
       ],
       "prd_sections": [
         "9"

@@ -95,8 +95,19 @@ jobs:
           module_prd=$(python3 -c 'import json; c=json.load(open("review-context.json")); t={t["id"]: t for t in json.load(open("docs/build/module-tasks-batch3.json"))["tasks"]}[c["task_id"]]; print(t.get("module_prd", ""))')
           if [ -n "$module_prd" ]; then
             case "$module_prd" in docs/*.md) ;; *) echo "Bad module_prd"; exit 1;; esac
-            git -C candidate show "$BASE_SHA:$module_prd" > approved-module-prd.md 2>/dev/null || : > approved-module-prd.md
-            git -C candidate show "$BASE_SHA:docs/SPEC.md" > approved-module-spec.md 2>/dev/null || : > approved-module-spec.md
+            # Copy each document as it stands at the base. A document missing at the base is
+            # accepted only when this pull request adds it; any other failure stops the review.
+            for pair in "$module_prd:approved-module-prd.md" docs/SPEC.md:approved-module-spec.md; do
+              doc=${pair%%:*}; out=${pair#*:}
+              if git -C candidate cat-file -e "$BASE_SHA:$doc" 2>/dev/null; then
+                git -C candidate show "$BASE_SHA:$doc" > "$out"
+                test -s "$out" || { echo "Approved $doc is empty at the base"; exit 1; }
+              elif git -C candidate diff --name-only --diff-filter=A "$BASE_SHA...$HEAD_SHA" -- "$doc" | grep -qx "$doc"; then
+                printf 'NEW IN THIS CHANGE: %s does not exist at the base and this pull request adds it.\n' "$doc" > "$out"
+              else
+                echo "Approved $doc is missing at the base and this pull request doesn't add it"; exit 1
+              fi
+            done
           fi
       - name: Prepare review output
         run: mkdir -p "$RUNNER_TEMP/codex-review-output"
