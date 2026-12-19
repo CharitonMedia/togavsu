@@ -15,17 +15,21 @@ const smsSendContract = "sms.send.v1"
 // approved contract grants this check without granting general core API reads.
 func (s *Service) authorizeAutomatedSMS(ctx context.Context, consumer domain.Principal, body []byte) []byte {
 	var envelope map[string]json.RawMessage
-	if uniqueEventKeys(body) != nil || json.Unmarshal(body, &envelope) != nil ||
-		len(envelope) != 2 || envelope["request_id"] == nil || envelope["input"] == nil {
+	if uniqueEventKeys(body) != nil || json.Unmarshal(body, &envelope) != nil {
+		return smsRefusal("invalid_input", "The body must be exactly request_id and input.")
+	}
+	request, raw := envelope["request_id"], envelope["input"]
+	delete(envelope, "request_id")
+	delete(envelope, "input")
+	if request == nil || raw == nil || len(envelope) != 0 {
 		return smsRefusal("invalid_input", "The body must be exactly request_id and input.")
 	}
 	var requestID string
-	if json.Unmarshal(envelope["request_id"], &requestID) != nil || requestID == "" {
+	if json.Unmarshal(request, &requestID) != nil || requestID == "" {
 		return smsRefusal("invalid_input", "A request_id is required.")
 	}
 
 	var input map[string]json.RawMessage
-	raw := envelope["input"]
 	if uniqueEventKeys(raw) != nil || json.Unmarshal(raw, &input) != nil {
 		return smsRefusal("invalid_input", "The input must be a single object with unique fields.")
 	}
