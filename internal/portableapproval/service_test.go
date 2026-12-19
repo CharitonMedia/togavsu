@@ -290,6 +290,34 @@ func TestOfferListsOnlyEligibleNewContacts(t *testing.T) {
 	}
 }
 
+func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	selection := fx.selection("c-ready")
+	bound, err := fx.approval.boundPreview(ctx, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, err := fx.approval.eligibleShown(ctx, fx.admin, bound)
+	if err != nil || len(shown) != 1 {
+		t.Fatalf("baseline shown %v err %v", shown, err)
+	}
+	for _, code := range []string{"checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document"} {
+		t.Run(code, func(t *testing.T) {
+			blocked := bound
+			blocked.preview.Findings = []portableimport.Finding{{Code: code, Entity: "files", SourceID: "unrelated"}}
+			shown, err := fx.approval.eligibleShown(ctx, fx.admin, blocked)
+			if err != nil || len(shown) != 0 {
+				t.Fatalf("shown %v err %v", shown, err)
+			}
+			_, err = fx.approval.deriveFrom(ctx, selection, blocked)
+			if !errors.Is(err, ErrDenied) {
+				t.Fatalf("expected approval denial, got %v", err)
+			}
+		})
+	}
+}
+
 func TestDenyHeldRejectedAndUnmapped(t *testing.T) {
 	ctx := context.Background()
 	raw := archive(t, "export-1",
