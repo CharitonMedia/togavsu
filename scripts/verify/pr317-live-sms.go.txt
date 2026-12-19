@@ -98,7 +98,7 @@ func TestLiveCoreSMSUpgrade317(t *testing.T) {
 	pdf := d.upload(c.Staff, d.matter, "SMS upgrade.pdf", "application/pdf", []byte(sigPDF))
 	request := d.sendDoc(map[string]any{"file_id": pdf, "title": "SMS core upgrade", "order": "all_at_once",
 		"signers":   []map[string]any{{"role": "Signer", "contact_id": d.avery, "deliver_by": []string{"text"}}},
-		"fields":    []map[string]any{placed("sign", "signature", 1, 0.1, 0.8)},
+		"fields":    []map[string]any{placed("s1", "signature", 1, 0.1, 0.8)},
 		"reminders": map[string]any{"every_days": 3, "max": 3}})
 	id := jsonStr(t, request, "id")
 	if got := carrierCount.Load(); got != 1 {
