@@ -253,13 +253,13 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 	if _, err := mdb.ExecContext(ctx, `SELECT 1 FROM core.contacts LIMIT 1`); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("module login read core contacts: %v", err)
 	}
-	// include= on the API: staff sees the target, not the attorney-only note, on every
-	// matter; the attorney sees the note too.
+	// Staff can include the target on every matter. A module reading as itself
+	// sees the target but keeps attorney-only fields redacted.
 	inc := x.staff.must(http.StatusOK, "GET", "/api/v1/matters/"+open+"?include=matter-clock.targets", nil)
-	if !strings.Contains(inc.body, `"monthly_target_tenths":120`) || strings.Contains(inc.body, "partner note") {
+	if !strings.Contains(inc.body, `"monthly_target_tenths":120`) {
 		t.Fatalf("staff include=: %s", inc.body)
 	}
-	if r := x.staff.must(http.StatusOK, "GET", "/api/v1/matters/"+second+"?include=matter-clock.targets", nil); !strings.Contains(r.body, `"monthly_target_tenths":120`) || strings.Contains(r.body, "partner note") {
+	if r := x.staff.must(http.StatusOK, "GET", "/api/v1/matters/"+second+"?include=matter-clock.targets", nil); !strings.Contains(r.body, `"monthly_target_tenths":120`) {
 		t.Fatalf("staff include= on the second matter: %s", r.body)
 	}
 	if r := x.atty.must(http.StatusOK, "GET", "/api/v1/matters/"+second+"?include=matter-clock.targets", nil); !strings.Contains(r.body, "partner note") {
@@ -276,8 +276,10 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 			t.Fatalf("matter screen lacks %q", want)
 		}
 	}
-	if strings.Contains(screen.body, "partner note") {
-		t.Fatal("matter screen showed the attorney-only note to staff")
+	asModule := newClient(t, x.srv.URL)
+	asModule.bearer = dep.Secrets["togavsu_api_token"]
+	if r := asModule.must(http.StatusOK, "GET", "/api/v1/matters/"+second+"?include=matter-clock.targets", nil); !strings.Contains(r.body, `"monthly_target_tenths":120`) || strings.Contains(r.body, "partner note") {
+		t.Fatalf("module service include=: %s", r.body)
 	}
 	if r := x.atty.must(http.StatusOK, "GET", "/practice/matters/"+second, nil); !strings.Contains(r.body, "partner note") {
 		t.Fatal("matter screen hid the note from the attorney")

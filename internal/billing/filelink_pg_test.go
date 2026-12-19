@@ -639,7 +639,7 @@ func TestRealFilesDocumentOfRecordQuarantineConfirm(t *testing.T) {
 	if code != http.StatusSeeOther || hdr.Get("Location") != want+"?confirm=true" {
 		t.Fatalf("confirmed redirect: %d %s", code, hdr.Get("Location"))
 	}
-	// Confirming opens nothing the caller can't read: staff can read this invoice, but its
+	// Confirming opens nothing the caller can't read: the accountant can read this invoice, but its
 	// document of record is an attorney-only file.
 	second, _ := r.matterPG("Second estate")
 	hidden, err := r.files.Create(r.ctx, r.attorney, files.NewFile{Name: "hidden.pdf", MatterID: second.ID, MediaType: "application/pdf", AttorneyOnly: true}, bytes.NewReader(original), int64(len(original)))
@@ -653,18 +653,18 @@ func TestRealFilesDocumentOfRecordQuarantineConfirm(t *testing.T) {
 	if err := r.st.Put(r.ctx, kindInvoice, string(inv.ID), inv); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.svc.Invoice(r.ctx, r.staff, inv.ID); err != nil {
-		t.Fatalf("staff can't read the invoice, so the file check is never reached: %v", err)
+	if _, err := r.svc.Invoice(r.ctx, r.accountant, inv.ID); err != nil {
+		t.Fatalf("accountant can't read the invoice, so the file check is never reached: %v", err)
 	}
-	if _, err := r.files.Versions(r.ctx, r.staff, hidden.ID); err == nil {
-		t.Fatal("staff can read the attorney-only file")
+	if _, err := r.files.Versions(r.ctx, r.accountant, hidden.ID); err == nil {
+		t.Fatal("accountant can read the attorney-only file")
 	}
-	code, body, _ = a.do(r.staff, "GET", path+"?confirm_quarantine=true", nil, "Accept", "application/pdf")
+	code, body, _ = a.do(r.accountant, "GET", path+"?confirm_quarantine=true", nil, "Accept", "application/pdf")
 	if code != http.StatusNotFound || bytes.Contains(body, original) {
-		t.Fatalf("staff read an attorney-only document of record by confirming: %d %s", code, body)
+		t.Fatalf("accountant read an attorney-only document of record by confirming: %d %s", code, body)
 	}
-	if _, _, err := r.svc.DocumentOfRecordPDF(r.ctx, r.staff, inv.ID, true); err == nil {
-		t.Fatal("DocumentOfRecordPDF opened an attorney-only file for staff")
+	if _, _, err := r.svc.DocumentOfRecordPDF(r.ctx, r.accountant, inv.ID, true); err == nil {
+		t.Fatal("DocumentOfRecordPDF opened an attorney-only file for an accountant")
 	}
 	if pdf, _, err := r.svc.DocumentOfRecordPDF(r.ctx, r.attorney, inv.ID, true); err != nil || !bytes.Equal(pdf, original) {
 		t.Fatalf("the attorney: %v %q", err, pdf)

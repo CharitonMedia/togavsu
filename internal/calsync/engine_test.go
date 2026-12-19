@@ -790,14 +790,17 @@ func TestSyncRefreshesAnExistingBusyCopy(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	f.set(SettingPaused, "false")
+	if err := f.sync.Flush(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if remote := f.remote(firmCal, event); remote.Title != calendar.BusyTitle || !remote.Start.Equal(moved) {
+		t.Fatalf("resuming writes changed the outside event before its pull: %+v", remote)
+	}
 	f.pull(f.firm)
 	stored, err := f.cal.StoredEvent(f.ctx, event.ID)
 	if err != nil || stored.Title != event.Title || stored.Location != event.Location || !stored.Start().Equal(moved) {
 		t.Fatalf("outside move of a Busy copy changed private details: %+v %v", stored, err)
-	}
-	f.set(SettingPaused, "false")
-	if err := f.sync.Flush(f.ctx); err != nil {
-		t.Fatal(err)
 	}
 	current := f.remote(firmCal, event)
 	if current.ID != previous.ID || current.Title != event.Title || current.Location != event.Location {

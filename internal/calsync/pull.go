@@ -111,16 +111,16 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, win Window, r
 	if err != nil || detail == DetailBusy {
 		return err
 	}
+	paused, err := e.Paused(ctx)
+	if err != nil || paused {
+		return err
+	}
 	copies, err := e.d.Store.LinkCopies(ctx, lk.link.ID)
 	if err != nil {
 		return err
 	}
-	paused, err := e.Paused(ctx)
-	if err != nil {
-		return err
-	}
 	for _, c := range copies {
-		if !c.Busy || c.State != StateSent || c.Pending != "" {
+		if !c.Busy || c.State != StateSent || c.Pending != "" || c.ExternalID == "" {
 			continue
 		}
 		row, err := e.cal.StoredEvent(ctx, c.EventID)
@@ -141,21 +141,28 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, win Window, r
 			if t.link.ID != lk.link.ID || t.detail == DetailBusy {
 				continue
 			}
-			w := &write{e: e, pull: lk.run}
-			if paused {
-				err = e.queue(ctx, w, c, OpUpdate)
-			} else {
-				err = e.pushOne(ctx, w, c, t, calendar.Event{}, row)
-			}
+			// This is a refresh of an existing copy, never a new event or a
+			// queued edit. The next pull re-evaluates it after any outside changes.
+			pay, err := e.render(ctx, row, t.detail)
 			if err != nil {
 				return err
 			}
-			if err := w.Save(ctx); err != nil {
+			remote, err := lk.provider.Patch(ctx, lk.link.ExternalCalendarID, c.ExternalID, pay)
+			if errors.Is(err, ErrNotFound) {
+				break
+			}
+			if err != nil {
+				lk.run.lastError = plainError(e.failed(ctx, lk.link, c.EventID, err))
+				break
+			}
+			c.ExternalID, c.ETag, c.ExternalUpdated, c.LastPushed, c.Busy = remote.ID, remote.ETag, remote.Updated, e.now(), false
+			if err := e.d.Store.PutCopy(ctx, c); err != nil {
 				return err
 			}
-			if paused || len(w.steps) > 0 {
-				res.Sent++
+			if err := e.auditNote(ctx, auditNote{link: lk.link.ID, field: "push", text: fmt.Sprintf("Refreshed calendar event %s", c.EventID)}); err != nil {
+				return err
 			}
+			res.Sent++
 			break
 		}
 	}
