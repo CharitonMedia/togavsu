@@ -1,8 +1,11 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"html/template"
+	"io"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -44,6 +47,10 @@ type Handler struct {
 	AICalls func(r *http.Request, p domain.Principal) (any, error)
 	// Portable backs the portable archive review screen. Nil leaves that screen closed.
 	Portable PortableReviewAdmin
+	// Idem runs one write once per caller, operation and Idempotency-Key, replaying the
+	// stored response and refusing a reused key whose body changed. The core sets it to
+	// its stored-response table. Nil runs the write on every request.
+	Idem func(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(context.Context) (int, any, error)) (status int, out any, replay bool, err error)
 
 	// tpl is the parsed set. It never runs: each render runs a clone whose "when" is bound
 	// to the request's firm time zone (zoned).
@@ -113,6 +120,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	api("DELETE /api/v1/me/layouts/{layout_id}", h.deleteLayoutJSON)
 	api("POST /api/v1/me/layouts/{layout_id}/default", h.defaultLayoutJSON)
 	api("POST /api/v1/me/layouts/{layout_id}/apply", h.applyLayoutJSON)
+	api("POST /api/v1/me/layout/panels/{panel}/{op}", h.movePanelJSON)
 	api("GET /api/v1/me/layout-reset-options", h.resetOptionsJSON)
 	api("GET /api/v1/layout-pages", h.layoutPagesJSON)
 	api("GET /api/v1/role-layouts/{role}", h.roleLayoutJSON)
@@ -294,8 +302,12 @@ type layoutWrite struct {
 }
 
 func (h *Handler) putWorkingJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	raw, ok := readJSON(w, r)
+	if !ok {
+		return
+	}
 	var in layoutWrite
-	if err := help.Decode(r, &in); err != nil {
+	if err := decodeJSON(raw, &in); err != nil {
 		help.WriteErr(w, err)
 		return
 	}
@@ -304,12 +316,21 @@ func (h *Handler) putWorkingJSON(w http.ResponseWriter, r *http.Request, p domai
 		return
 	}
 	page := pageParam(r)
-	ws, err := h.Svc.PutWorkingOn(r.Context(), p, page, *in.Widgets)
+	canon, err := json.Marshal(struct {
+		Page string          `json:"page"`
+		Body json.RawMessage `json:"body"`
+	}{page, raw})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, h.workingLayout(r, p, page, ws))
+	h.finishJSON(w, r, p, "putWorking", canon, func(ctx context.Context) (int, any, error) {
+		ws, err := h.Svc.PutWorkingOn(ctx, p, page, *in.Widgets)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, h.workingLayout(r, p, page, ws), nil
+	})
 }
 
 func (h *Handler) layoutsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -322,8 +343,12 @@ func (h *Handler) layoutsJSON(w http.ResponseWriter, r *http.Request, p domain.P
 }
 
 func (h *Handler) createLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	raw, ok := readJSON(w, r)
+	if !ok {
+		return
+	}
 	var in layoutWrite
-	if err := help.Decode(r, &in); err != nil {
+	if err := decodeJSON(raw, &in); err != nil {
 		help.WriteErr(w, err)
 		return
 	}
@@ -331,12 +356,22 @@ func (h *Handler) createLayoutJSON(w http.ResponseWriter, r *http.Request, p dom
 		help.WriteErr(w, domain.Invalid("body", "name and widgets are required"))
 		return
 	}
-	l, err := h.Svc.SaveLayoutOn(r.Context(), p, pageParam(r), *in.Name, *in.Widgets)
+	page := pageParam(r)
+	canon, err := json.Marshal(struct {
+		Page string          `json:"page"`
+		Body json.RawMessage `json:"body"`
+	}{page, raw})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusCreated, l)
+	h.finishJSON(w, r, p, "createLayout", canon, func(ctx context.Context) (int, any, error) {
+		l, err := h.Svc.SaveLayoutOn(ctx, p, page, *in.Name, *in.Widgets)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusCreated, l, nil
+	})
 }
 
 func (h *Handler) layoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -349,47 +384,161 @@ func (h *Handler) layoutJSON(w http.ResponseWriter, r *http.Request, p domain.Pr
 }
 
 func (h *Handler) patchLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	raw, ok := readJSON(w, r)
+	if !ok {
+		return
+	}
 	var in layoutWrite
-	if err := help.Decode(r, &in); err != nil {
+	if err := decodeJSON(raw, &in); err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	l, err := h.Svc.UpdateLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")), in.Name, in.Widgets)
+	id := r.PathValue("layout_id")
+	canon, err := json.Marshal(struct {
+		ID   string          `json:"id"`
+		Body json.RawMessage `json:"body"`
+	}{id, raw})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, l)
+	h.finishJSON(w, r, p, "patchLayout", canon, func(ctx context.Context) (int, any, error) {
+		l, err := h.Svc.UpdateLayout(ctx, p, domain.ID(id), in.Name, in.Widgets)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, l, nil
+	})
 }
 
 func (h *Handler) deleteLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	if err := h.Svc.DeleteLayout(r.Context(), p, domain.ID(r.PathValue("layout_id"))); err != nil {
+	id := r.PathValue("layout_id")
+	page := strings.TrimSpace(r.URL.Query().Get("page"))
+	canon, err := json.Marshal(struct {
+		ID   string `json:"id"`
+		Page string `json:"page"`
+	}{id, page})
+	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	h.finishJSON(w, r, p, "deleteLayout", canon, func(ctx context.Context) (int, any, error) {
+		if err := h.Svc.DeleteLayout(ctx, p, domain.ID(id)); err != nil {
+			return 0, nil, err
+		}
+		return http.StatusNoContent, nil, nil
+	})
 }
 
 func (h *Handler) defaultLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	// page= names the page the layout must be of; without it the id alone decides.
 	page := strings.TrimSpace(r.URL.Query().Get("page"))
-	l, err := h.Svc.SetDefaultLayoutOn(r.Context(), p, page, domain.ID(r.PathValue("layout_id")))
+	id := r.PathValue("layout_id")
+	canon, err := json.Marshal(struct {
+		ID   string `json:"id"`
+		Page string `json:"page"`
+	}{id, page})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, l)
+	h.finishJSON(w, r, p, "defaultLayout", canon, func(ctx context.Context) (int, any, error) {
+		l, err := h.Svc.SetDefaultLayoutOn(ctx, p, page, domain.ID(id))
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, l, nil
+	})
 }
 
 func (h *Handler) applyLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	// page= names the page the layout must be of; without it the id alone decides.
 	page := strings.TrimSpace(r.URL.Query().Get("page"))
-	l, err := h.Svc.ApplyLayoutOn(r.Context(), p, page, domain.ID(r.PathValue("layout_id")))
+	id := r.PathValue("layout_id")
+	canon, err := json.Marshal(struct {
+		ID   string `json:"id"`
+		Page string `json:"page"`
+	}{id, page})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, l)
+	h.finishJSON(w, r, p, "applyLayout", canon, func(ctx context.Context) (int, any, error) {
+		l, err := h.Svc.ApplyLayoutOn(ctx, p, page, domain.ID(id))
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, l, nil
+	})
+}
+
+// readJSON reads a request body up to 1 MB. A too-large body is already answered.
+func readJSON(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		help.WriteErr(w, domain.Invalid("body", "request body is too large"))
+		return nil, false
+	}
+	return raw, true
+}
+
+// decodeJSON decodes raw with the same rules as help.Decode.
+func decodeJSON(raw []byte, dst any) error {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return domain.Invalid("body", "request body must be a JSON object with the documented fields")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return domain.Invalid("body", "request body must be a JSON object with the documented fields")
+	}
+	return nil
+}
+
+// finishJSON runs a layout write once per Idempotency-Key. The same key and body replay
+// the stored answer and do not audit or publish again. A different body conflicts.
+func (h *Handler) finishJSON(w http.ResponseWriter, r *http.Request, p domain.Principal, op string, canon []byte, run func(context.Context) (int, any, error)) {
+	var status int
+	var out any
+	var err error
+	if h.Idem != nil {
+		status, out, _, err = h.Idem(r.Context(), p, op, r.Header.Get("Idempotency-Key"), canon, run)
+	} else {
+		status, out, err = run(r.Context())
+	}
+	if err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	h.writeLayoutResult(w, p, status, out)
+}
+
+// moduleReadsLayout reports whether a delegated module may see an arrangement.
+// Staff and other tokens are unchanged. A module needs layouts:read.
+func moduleReadsLayout(p domain.Principal) bool {
+	if p.Source != domain.SourceModule {
+		return true
+	}
+	for _, scope := range p.Scopes {
+		if scope == "layouts:read" {
+			return true
+		}
+	}
+	return false
+}
+
+// writeLayoutResult answers a layout write. A write-only module gets an
+// acknowledgement, including when a stored replay still holds the arrangement.
+func (h *Handler) writeLayoutResult(w http.ResponseWriter, p domain.Principal, status int, out any) {
+	if !moduleReadsLayout(p) {
+		help.WriteJSON(w, http.StatusOK, map[string]bool{"acknowledged": true})
+		return
+	}
+	if status == http.StatusNoContent {
+		w.WriteHeader(status)
+		return
+	}
+	help.WriteJSON(w, status, out)
 }
 
 func (h *Handler) resetOptionsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -401,8 +550,68 @@ func (h *Handler) resetOptionsJSON(w http.ResponseWriter, r *http.Request, p dom
 	h.list(w, r, ls)
 }
 
+// movePanelJSON is one Customize step for an agent: hide, show, up, down, side or main
+// on one panel of the page that page= names, with an optional {"past": "<panel id>"}
+// naming the neighbor to swap with. It answers the working layout after the change.
+func (h *Handler) movePanelJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	var in struct {
+		Past string `json:"past"`
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(fixed.PanelMoveBodyMax)))
+	if err != nil {
+		help.WriteErr(w, domain.Invalid("body", "request body is too large"))
+		return
+	}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			help.WriteErr(w, domain.Invalid("body", `the body is optional; when sent it is {"past": "<panel id>"}`))
+			return
+		}
+	}
+	page := pageParam(r)
+	panel, op := r.PathValue("panel"), r.PathValue("op")
+	body := raw
+	if len(bytes.TrimSpace(body)) == 0 {
+		body = []byte("null")
+	}
+	canon, err := json.Marshal(struct {
+		Page  string          `json:"page"`
+		Panel string          `json:"panel"`
+		Op    string          `json:"op"`
+		Body  json.RawMessage `json:"body"`
+	}{page, panel, op, body})
+	if err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	run := func(ctx context.Context) (int, any, error) {
+		if err := h.Svc.MovePanelPast(ctx, p, page, panel, op, strings.TrimSpace(in.Past)); err != nil {
+			return 0, nil, err
+		}
+		ws, err := h.Svc.WorkingOn(ctx, p, page)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, h.workingLayout(r, p, page, ws), nil
+	}
+	var status int
+	var out any
+	if h.Idem != nil {
+		status, out, _, err = h.Idem(r.Context(), p, "movePanel", r.Header.Get("Idempotency-Key"), canon, run)
+	} else {
+		status, out, err = run(r.Context())
+	}
+	if err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	h.writeLayoutResult(w, p, status, out)
+}
+
 func (h *Handler) roleLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	l, err := h.Svc.GetRoleLayout(r.Context(), p, r.PathValue("role"))
+	l, err := h.Svc.GetRoleLayoutOn(r.Context(), p, r.PathValue("role"), pageParam(r))
 	if err != nil {
 		help.WriteErr(w, err)
 		return
@@ -411,21 +620,78 @@ func (h *Handler) roleLayoutJSON(w http.ResponseWriter, r *http.Request, p domai
 }
 
 func (h *Handler) putRoleLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		help.WriteErr(w, domain.Invalid("body", "request body is too large"))
+		return
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		help.WriteErr(w, domain.Invalid("widgets", "widgets is required"))
+		return
+	}
+	var probe struct {
+		Role    string          `json:"role"`
+		Page    string          `json:"page"`
+		Widgets json.RawMessage `json:"widgets"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&probe); err != nil {
+		help.WriteErr(w, domain.Invalid("body", "the body is not a role layout"))
+		return
+	}
+	// An omitted widgets field is a mistake. An empty list is a deliberate clear.
+	if len(bytes.TrimSpace(probe.Widgets)) == 0 || string(probe.Widgets) == "null" {
+		help.WriteErr(w, domain.Invalid("widgets", "widgets is required"))
+		return
+	}
 	var in RoleLayout
-	if err := help.Decode(r, &in); err != nil {
-		help.WriteErr(w, err)
+	if err := json.Unmarshal(raw, &in); err != nil {
+		help.WriteErr(w, domain.Invalid("body", "the body is not a role layout"))
 		return
 	}
 	if in.Role != "" && string(in.Role) != r.PathValue("role") {
 		help.WriteErr(w, domain.Invalid("role", "the body role must match the path"))
 		return
 	}
-	l, err := h.Svc.SetRoleLayout(r.Context(), p, r.PathValue("role"), in.Widgets)
+	page := pageParam(r)
+	if in.Page != "" && in.Page != page {
+		help.WriteErr(w, domain.Invalid("page", "the body page must match page="))
+		return
+	}
+	body := raw
+	if len(bytes.TrimSpace(body)) == 0 {
+		body = []byte("null")
+	}
+	canon, err := json.Marshal(struct {
+		Role string          `json:"role"`
+		Page string          `json:"page"`
+		Body json.RawMessage `json:"body"`
+	}{r.PathValue("role"), page, body})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, l)
+	role := r.PathValue("role")
+	run := func(ctx context.Context) (int, any, error) {
+		l, err := h.Svc.SetRoleLayoutOn(ctx, p, role, page, in.Widgets)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, l, nil
+	}
+	var status int
+	var out any
+	if h.Idem != nil {
+		status, out, _, err = h.Idem(r.Context(), p, "putRoleLayout", r.Header.Get("Idempotency-Key"), canon, run)
+	} else {
+		status, out, err = run(r.Context())
+	}
+	if err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	help.WriteJSON(w, status, out)
 }
 
 func (h *Handler) appearanceJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

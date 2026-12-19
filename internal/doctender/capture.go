@@ -51,14 +51,19 @@ func (c contactSource) ReadDropped(ctx context.Context, name, mediaType string, 
 }
 
 func (c contactSource) ReadFiled(ctx context.Context, p domain.Principal, fileID domain.ID) (string, error) {
+	meta, err := c.ReadFiledMeta(ctx, p, fileID)
+	return meta.Text, err
+}
+
+func (c contactSource) ReadFiledMeta(ctx context.Context, p domain.Principal, fileID domain.ID) (practice.FiledMeta, error) {
 	if c.files == nil {
-		return "", domain.NotFound("markdown copy")
+		return practice.FiledMeta{}, domain.NotFound("markdown copy")
 	}
-	_, body, err := c.files.MarkdownCopy(ctx, p, fileID)
+	view, body, err := c.files.MarkdownCopy(ctx, p, fileID)
 	if err != nil {
-		return "", err
+		return practice.FiledMeta{}, err
 	}
-	return string(body), nil
+	return practice.FiledMeta{Text: string(body), VersionID: view.FileVersionID}, nil
 }
 
 func (c contactSource) Screen(text string) bool {

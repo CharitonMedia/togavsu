@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"html"
 	"io"
 	"log"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -179,9 +181,30 @@ func TestPLN01OfferPlanFromBillingTab(t *testing.T) {
 	if planEvents(f, "payments.plan_offered", id) != 1 {
 		t.Fatal("payments.plan_offered not emitted")
 	}
-	// The same form sent twice saves one plan.
-	if f.count(`SELECT count(*) FROM core.payment_plans`) != 1 {
-		t.Fatal("plan count")
+	sentDraft := planPageForms(t, preview.body, "/billing/plans/new")
+	save := sentDraft[len(sentDraft)-1]
+	kept := save.Get("draft")
+	if kept == "" || save.Get("idempotency_key") != kept {
+		t.Fatalf("send key %q is not the draft %q", save.Get("idempotency_key"), kept)
+	}
+	if gone := f.staff.must(200, "GET", "/billing/plans/new?matter_id="+matter+"&draft="+url.QueryEscape(kept), nil); strings.Contains(gone.body, "Synthetic note") {
+		t.Fatal("a sent plan kept its draft")
+	}
+	// The same draft, sent again and from two tabs at once, offers one plan and one email.
+	if again := planSubmit(f.staff, "/billing/plans/new", save); again.code != 200 || !strings.Contains(again.body, "offered to") {
+		t.Fatalf("replayed send %d %s", again.code, again.body)
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for range 2 {
+		go func() {
+			defer wg.Done()
+			planSubmit(f.staff, "/billing/plans/new", save)
+		}()
+	}
+	wg.Wait()
+	if f.count(`SELECT count(*) FROM core.payment_plans`) != 1 || len(f.smtp.to("avery@example.test")) != 1 {
+		t.Fatal("the same draft offered more than one plan")
 	}
 
 	// Edit while offered: the edit form, then the new terms by email.
@@ -933,6 +956,22 @@ func TestPLN58PlansNeedAProcessorThatRunsThem(t *testing.T) {
 	phone := x.admin.do("GET", "/billing/plans/"+str(t, plan, "id")+"/phone", nil)
 	if phone.code != 200 || strings.Contains(phone.body, "hostedfields") || strings.Contains(phone.body, "card-number") || !strings.Contains(phone.body, "plan-module-form") {
 		t.Fatalf("module plan page %d", phone.code)
+	}
+	var moduleLayout struct {
+		Widgets []map[string]any `json:"widgets"`
+	}
+	if err := json.Unmarshal([]byte(x.admin.must(http.StatusOK, "GET", "/api/v1/me/layout?page=billing-plan-phone", nil).body), &moduleLayout); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range moduleLayout.Widgets {
+		if w["widget_id"] == "plan" || w["widget_id"] == "authorization" {
+			w["hidden"] = true
+		}
+	}
+	x.admin.must(http.StatusOK, "PUT", "/api/v1/me/layout?page=billing-plan-phone", map[string]any{"widgets": moduleLayout.Widgets})
+	hidden := x.admin.must(http.StatusOK, "GET", "/billing/plans/"+str(t, plan, "id")+"/phone", nil).body
+	if strings.Contains(hidden, `data-panel="plan"`) || strings.Contains(hidden, `data-panel="authorization"`) || !strings.Contains(hidden, `id="plan-pay-terms"`) || !strings.Contains(hidden, "Read this to the client") || !strings.Contains(hidden, `id="plan-module-form"`) {
+		t.Fatal("a module phone form can be submitted without the wording or the terms")
 	}
 }
 

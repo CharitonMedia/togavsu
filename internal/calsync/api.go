@@ -11,6 +11,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
@@ -28,6 +29,9 @@ type Handler struct {
 	Matters calendar.Matters
 	// Users lists active users for the admin's user calendar table.
 	People func(ctx context.Context) ([]domain.User, error)
+	// Layouts keeps each user's arrangement and named setups of the connected
+	// calendars pages; nil draws the default arrangement.
+	Layouts pagelayout.Layouts
 }
 
 // NewHandler returns the handler.

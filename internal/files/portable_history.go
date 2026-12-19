@@ -212,13 +212,18 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		}
 		return PortableHistoryImported{}, err
 	}
+	success = true
+	// The file arrives with its current version. Earlier versions remain history.
+	current := rows[len(rows)-1]
 	if b := batchOf(ctx); b != nil {
 		for _, item := range staged {
 			loc := item.loc
 			b.rollback = append(b.rollback, func(after context.Context) { s.dropObject(context.WithoutCancel(after), loc) })
 		}
+		b.commit = append(b.commit, func(after context.Context) { s.versionCreated(after, f, current) })
+	} else {
+		s.versionCreated(ctx, f, current)
 	}
-	success = true
 	return PortableHistoryImported{File: view(f, warnings), Versions: historyViews(rows, in.Versions)}, nil
 }
 
@@ -361,7 +366,7 @@ func (s *Service) replayPortableHistory(ctx context.Context, p domain.Principal,
 	if err := s.visible(ctx, p, f); err != nil {
 		return FileView{}, nil, err
 	}
-	if f.Name != row.name || f.MatterID != domain.ID(row.matter) || f.Folder != row.folder || f.ContactID != "" ||
+	if !matchesPortableFiling(f, row.name, row.folder) || f.MatterID != domain.ID(row.matter) || f.ContactID != "" ||
 		f.AttorneyOnly || f.SharedWithClient || f.Library || f.Source != "importer" || f.CurrentVersionID != domain.ID(row.versionID) ||
 		f.TrashedAt != zero || f.PurgedAt != zero || f.CreatedBy.IsZero() || f.CreatedBy == domain.SystemUserID || string(f.CreatedBy) != row.createdBy {
 		return FileView{}, nil, ErrPortableConflict

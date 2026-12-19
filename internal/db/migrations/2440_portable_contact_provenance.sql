@@ -1,5 +1,5 @@
 -- +goose Up
--- portable-contacts-commit range 2420-2429, proposed for the integration lead.
+-- portable-contacts-commit range 2440-2449, proposed for the integration lead.
 -- One row reserves a verified source identity and records the provenance of the
 -- new contact written from an approved contacts-only commit. It does not alter
 -- contacts, grant access, or store the contact projection.

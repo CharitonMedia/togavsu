@@ -3,9 +3,21 @@
   <a href="/practice/contacts/new"{{if not $org}} aria-current="page"{{end}}>Person</a>
   <a href="/practice/contacts/new?kind=organization"{{if $org}} aria-current="page"{{end}}>Organization</a>
 </nav>
-{{if $s.CanCapture}}
-<section class="card contact-capture" id="contact-capture">
-  <h2>Fill from a signature or card</h2>
+{{template "contact-layout-head" .}}
+{{$l := $s.Layout}}{{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
+<div class="contact-form-layout{{if not $side}} one{{end}}">
+  <div class="contact-form-main">
+    {{range $i, $p := $main}}{{template "contact-panel" ($.ContactCell $p $i $main)}}{{else}}{{if not $side}}{{template "contact-all-hidden" $}}{{end}}{{end}}
+  </div>
+  {{if $side}}<aside class="contact-form-rail" aria-label="Side panels">
+    {{range $i, $p := $side}}{{template "contact-panel" ($.ContactCell $p $i $side)}}{{end}}
+  </aside>{{end}}
+</div>
+{{template "contact-hidden-panels" .}}
+
+{{define "contact-new-capture"}}{{$s := .ContactScreen}}{{$f := $s.Form}}{{$org := eq $s.Kind "organization"}}
+<section class="card contact-capture" id="contact-capture" data-panel="capture">
+  <div class="panel-head"><h2>Fill from a signature or card</h2>{{template "contact-panel-ops" .}}</div>
   <p>Paste a signature or email, or drop a business card, screenshot, vCard, PDF, or document. You review every field before anything is saved. Cancel discards it. You can always type the contact instead.</p>
   {{if $s.Capture}}{{if $s.Capture.Error}}<p class="error" role="alert">{{$s.Capture.Error}}</p>{{end}}{{if $s.Capture.Notice}}<p class="notice" role="status">{{$s.Capture.Notice}}</p>{{end}}{{end}}
   <form id="contact-capture-form" method="post" action="/practice/contacts/capture" enctype="multipart/form-data">
@@ -32,10 +44,27 @@
         {{if $c.Snippet}}<p>{{$c.Snippet}}</p>{{end}}
         {{if $c.Uncertain}}<p>Check these fields. Anything that wasn't in the material was left blank.</p>{{end}}
         {{range $c.Unmapped}}<p>{{.}}</p>{{end}}
-        {{if eq $i 0}}<p>These values are in the form.</p>{{else}}
+        {{if eq $i 0}}
+        <dl id="contact-capture-review">
+          {{range $name, $vals := $f}}{{if and (ne $name "csrf") (ne $name "idempotency_key") (ne $name "kind") (ne $name "capture") (index $vals 0)}}<div><dt>{{$name}}</dt><dd>{{index $vals 0}}</dd></div>{{end}}{{end}}
+        </dl>
+        {{if $s.DetailsShown}}
+        <button type="submit" class="primary" form="contact-form">{{$s.FormSubmit}}</button>
+        {{else}}
+        <form method="post" action="{{$s.FormAction}}" id="contact-capture-apply">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="kind" value="{{$s.Kind}}">
+          <input type="hidden" name="capture" value="{{$s.CaptureID}}">
+          <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
+          {{range $name, $vals := $f}}{{if and (ne $name "csrf") (ne $name "idempotency_key") (ne $name "kind") (ne $name "capture") (index $vals 0)}}<input type="hidden" name="{{$name}}" value="{{index $vals 0}}">{{end}}{{end}}
+          <button type="submit" class="primary">{{$s.FormSubmit}}</button>
+        </form>
+        {{end}}
+        {{else}}
         <form method="post" action="/practice/contacts/capture">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
           <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
+          <input type="hidden" name="capture" value="{{$s.CaptureID}}">
           <input type="hidden" name="capture_select" value="1">
           <input type="hidden" name="selected" value="{{$i}}">
           <input type="hidden" name="candidates_json" value="{{$s.Capture.Payload}}">
@@ -50,7 +79,18 @@
       <p>This may be <a href="/practice/contacts/{{.ID}}">{{.Name}}</a> ({{.Why}}). That contact was not changed.</p>
       {{if .SameKind}}
       <p>This update saves the contact fields below. It does not attach a matter or save an SSN or EIN.</p>
+      {{if $s.DetailsShown}}
       <button type="submit" form="contact-form" formaction="/practice/contacts/{{.ID}}/from-capture" name="update_idempotency_key" value="{{.Key}}">Update {{.Name}}</button>
+      {{else}}
+      <form method="post" action="/practice/contacts/{{.ID}}/from-capture">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input type="hidden" name="kind" value="{{$s.Kind}}">
+        <input type="hidden" name="capture" value="{{$s.CaptureID}}">
+        <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
+        {{range $name, $vals := $f}}{{if and (ne $name "csrf") (ne $name "idempotency_key") (ne $name "kind") (ne $name "capture") (index $vals 0)}}<input type="hidden" name="{{$name}}" value="{{index $vals 0}}">{{end}}{{end}}
+        <button type="submit" name="update_idempotency_key" value="{{.Key}}">Update {{.Name}}</button>
+      </form>
+      {{end}}
       {{else}}
       <p>This contact is a different kind, so updating it would change that record. It was left unchanged.</p>
       {{end}}
@@ -60,12 +100,18 @@
     {{end}}{{end}}
   </div>
   <p id="contact-capture-status" role="status" aria-live="polite"></p>
-</section>
-{{end}}
-<div class="contact-form-layout">
-<form class="card contact-form" id="contact-form" method="post" action="{{$s.FormAction}}">
+  <form method="post" action="/practice/contacts/capture/cancel" id="capture-cancel">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="capture" value="{{$s.CaptureID}}">
+    <button type="submit" class="button">Cancel</button>
+  </form>
+</section>{{end}}
+
+{{define "contact-new-form"}}{{$s := .ContactScreen}}{{$f := $s.Form}}{{$org := eq $s.Kind "organization"}}
+<form class="contact-form" id="contact-form" method="post" action="{{$s.FormAction}}">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <input type="hidden" name="kind" value="{{$s.Kind}}">
+  <input type="hidden" name="capture" value="{{$s.CaptureID}}">
   <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
   <input type="hidden" name="source" value="{{$f.Get "source"}}">
   {{if $s.Capture}}{{if $s.Capture.UpdateKey}}<input type="hidden" name="update_idempotency_key" value="{{$s.Capture.UpdateKey}}">{{end}}{{end}}
@@ -153,21 +199,18 @@
   </fieldset>
   {{end}}
 
-  <p class="form-actions"><button type="submit" class="primary">{{$s.FormSubmit}}</button> <a class="button" href="/practice/contacts">Cancel</a></p>
-</form>
-<aside class="contact-form-rail">
-  <section class="card">
-    <h2>Before you save</h2>
-    <p>Email is optional. Two contacts can share an email address.</p>
-    <p>(660) 555-0100 and 660-555-0100 save as the same number. Start a number outside the US with +, and leave off any extension.</p>
-    <p>Gender, marital status, employer, and other details the firm tracks are custom fields. An admin sets which ones show here.</p>
-    <p>You can change any of this later on the contact page.</p>
-    <p>Pasting a signature or dropping a file only fills this form. It is not saved until you create or update a contact.</p>
-  </section>
-  <section class="card">
-    <h2>Sensitive fields</h2>
-    {{if $s.CanSetID}}<p>Togavsu encrypts the {{if $org}}EIN{{else}}SSN{{end}} when you save it and never shows it again. Only attorneys and admins can set it.</p>
-    {{else}}<p>Only attorneys and admins can set an SSN or EIN.</p>{{end}}
-  </section>
-</aside>
-</div>
+  <p class="form-actions"><button type="submit" class="primary">{{$s.FormSubmit}}</button> <button type="submit" class="button" formaction="/practice/contacts/capture/cancel" formnovalidate>Cancel</button></p>
+</form>{{end}}
+
+{{define "contact-new-tips"}}
+  <p>Email is optional. Two contacts can share an email address.</p>
+  <p>(660) 555-0100 and 660-555-0100 save as the same number. Start a number outside the US with +, and leave off any extension.</p>
+  <p>Gender, marital status, employer, and other details the firm tracks are custom fields. An admin sets which ones show here.</p>
+  <p>You can change any of this later on the contact page.</p>
+  <p>Pasting a signature or dropping a file only fills this form. It is not saved until you create or update a contact.</p>
+{{end}}
+
+{{define "contact-new-sensitive"}}{{$s := .ContactScreen}}{{$org := eq $s.Kind "organization"}}
+  {{if $s.CanSetID}}<p>Togavsu encrypts the {{if $org}}EIN{{else}}SSN{{end}} when you save it and never shows it again. Only attorneys and admins can set it.</p>
+  {{else}}<p>Only attorneys and admins can set an SSN or EIN.</p>{{end}}
+{{end}}

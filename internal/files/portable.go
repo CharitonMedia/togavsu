@@ -58,11 +58,12 @@ type PortableOriginal struct {
 	// error rolls the file, version, provenance, and audit back and deletes
 	// the stored bytes.
 	BeforeCommit func(context.Context) error
-	// NotifyArrival runs the after-commit version subscriber (Doc Tender's
-	// arrival processing, file.version_created) once, after this call's own
-	// transaction has durably committed a new file. A replay, a rollback, or a
-	// refusal never notifies. Only the approved single-original commit sets
-	// it; a lower-level import stays silent.
+	// NotifyArrival requires this import to own its transaction, so the
+	// after-commit version subscriber (Doc Tender's arrival processing,
+	// file.version_created) that every new portable file runs, runs once and
+	// only after this call's own transaction has durably committed it. A
+	// replay, a rollback, or a refusal never notifies. The approved
+	// single-original commit sets it.
 	NotifyArrival bool
 }
 
@@ -150,7 +151,6 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 	view, err := s.create(ctx, p, NewFile{
 		Name: in.Name, MatterID: in.MatterID, FolderID: in.FolderID,
 		MediaType: in.MediaType, Source: "importer", How: "upload", Origin: "firm",
-		skipSubscriber: !in.NotifyArrival,
 	}, r, in.Size, in.SHA256, func(ctx context.Context, f fileRow, v domain.FileVersion) error {
 		if v.Number != int(zero)+1 || v.SHA256 != in.SHA256 || v.SizeBytes != in.Size || f.MatterID != in.MatterID || f.Name != in.Name {
 			return ErrPortableConflict
@@ -356,6 +356,13 @@ func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in Porta
 	return PortableImported{File: view, Repeated: true}, nil
 }
 
+// Doc Tender can change an unlocked name. The reviewed name stays in
+// ArrivedName and provenance, and the request still has to match provenance.
+func matchesPortableFiling(f fileRow, name, folder string) bool {
+	return f.ArrivedName == name && f.Folder == folder &&
+		(f.Name == name || !isLocked(f, "name"))
+}
+
 func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal, row storedOriginal) (FileView, error) {
 	f, err := s.loadFile(ctx, domain.ID(row.FileID))
 	if err != nil {
@@ -364,10 +371,10 @@ func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal
 	if err := s.visible(ctx, p, f); err != nil {
 		return FileView{}, err
 	}
-	// The arrival name is the name this original was stored under. The current
-	// name may since have been set by Doc Tender's arrival processing or by a
-	// person, which changes neither the original nor its provenance.
-	if f.ArrivedName != row.Name || f.MatterID != domain.ID(row.Matter) || f.Folder != row.Folder || f.ContactID != "" ||
+	// The arrival name and the reviewed folder are the ones this original was
+	// stored under. Doc Tender's arrival processing may since have set an
+	// unlocked current name; a person's locked name change is a conflict.
+	if !matchesPortableFiling(f, row.Name, row.Folder) || f.MatterID != domain.ID(row.Matter) || f.ContactID != "" ||
 		f.AttorneyOnly || f.SharedWithClient || f.Library || f.Source != "importer" || f.CurrentVersionID != domain.ID(row.VersionID) ||
 		f.TrashedAt != zero || f.PurgedAt != zero || f.CreatedBy.IsZero() || f.CreatedBy == domain.SystemUserID || string(f.CreatedBy) != row.CreatedBy {
 		return FileView{}, ErrPortableConflict

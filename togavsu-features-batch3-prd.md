@@ -27,7 +27,7 @@ Each feature copies how Nolan PMS Unified already does the same job wherever Uni
 - **Versions.** Each upgraded module takes the next minor version after the one on its main branch when its lane starts, because every change here is additive and old callers keep working. texting and texting-telnyx start at 1.0.0. Author Chariton Media. Price free, license "Same as Togavsu".
 - **Public kit only.** Every module change is built only from the public kit (pkg/modulekit, cmd/togavsu-module, pkg/modulekit/coretest), the public API and the docs. A gap goes into docs/modules/CONTRIBUTOR-GAPS.md and gets fixed in the core, never worked around inside a module.
 - **Self-contained modules.** No module reads core tables. Each keeps its own schema, mod_{id} with hyphens as underscores, links to core records by id, and stores every file as a core file record. Modules reach each other only through core-brokered service contracts (CORE-31), never by calling another module's address.
-- **Access comes from the core.** Walls, roles and attorney-only rules are decided in the core's service layer for every page, API call, MCP tool, module call, sync push and text. Nothing in this batch sends a walled matter's details to someone outside the wall, inside Togavsu or out of it.
+- **Access comes from the core.** Roles, client scope and attorney-only rules are decided in the core's service layer for every page, API call, MCP tool, module call, sync push and text. Nothing in this batch sends a client user anything beyond their own matters' shared items.
 - **No legal rule is hard-coded.** Where a choice depends on a state's rules or a firm's practice (where installment money goes, whether a reconciliation can be signed with a difference, who signs off, whether consent must be recorded before a first text), it's a firm setting with a stated default, and the attorney or admin chooses. Patrick's words, Dec 7, 2026: "just leave it as an option - every state is different. We give the attorney options and choices."
 - **Provider choice is a firm setting.** The texting carrier is picked on the texting module's settings page from the provider modules installed. Calendar accounts and the DocuSeal edition are admin settings.
 - **The admin page holds everything a firm might change.** Every tunable in this batch is a setting in the core's settings registry (core features) or a module setting checked by settings.CheckModule (modules), with a label, help text and the default named here. Limits an outside service fixes stay constants.
@@ -59,14 +59,14 @@ Criterion ids: CU3 for core update 3, PLN for payment plans and autopay, CAL for
 
 ### 4.1 Rules
 
-Core update 3 is one signed core update built by the module-core lane, released and applied overnight by the supervisor like every core update. Every rule in batch 1 PRD section 4.1 holds: walls in the service layer, the append-only trust ledger, audit of every write and service call, API and MCP parity, settings in the registry, expand-only migrations, and old modules that keep working unchanged.
+Core update 3 is one signed core update built by the module-core lane, released and applied overnight by the supervisor like every core update. Every rule in batch 1 PRD section 4.1 holds: access in the service layer, the append-only trust ledger, audit of every write and service call, API and MCP parity, settings in the registry, expand-only migrations, and old modules that keep working unchanged.
 
 ### 4.2 Additions
 
 - **CORE-40 Contract docs.** The new contracts sms.provider.v1, sms.send.v1 and payment.plans.v1 are written once in docs/modules/contracts/ in the core repo, following the batch 2 contract rules word for word. Each module repo that provides or consumes one keeps an identical copy in its own docs/contracts/ and its CI fails when its copy differs from the core's. Reason: one source for each contract, and the batch 2 practice of copies in each repo stays.
-- **CORE-41 Events for modules.** New core events, delivered on the existing module event bus with the existing scopes: payments.plan_offered, payments.plan_activated, payments.plan_occurrence_paid, payments.plan_occurrence_failed, payments.plan_completed, payments.plan_cancelled, payments.autopay_scheduled, payments.autopay_failed, invoices.sent, invoices.due_soon (daily, for each open invoice whose due date is in the next 14 days, so a module can pick its own reminder days), calendar.event_created, calendar.event_updated, calendar.event_deleted. Each event carries ids and amounts only, never card or bank details, and follows the wall rules for module event delivery.
+- **CORE-41 Events for modules.** New core events, delivered on the existing module event bus with the existing scopes: payments.plan_offered, payments.plan_activated, payments.plan_occurrence_paid, payments.plan_occurrence_failed, payments.plan_completed, payments.plan_cancelled, payments.autopay_scheduled, payments.autopay_failed, invoices.sent, invoices.due_soon (daily, for each open invoice whose due date is in the next 14 days, so a module can pick its own reminder days), calendar.event_created, calendar.event_updated, calendar.event_deleted. Each event carries ids and amounts only, never card or bank details, and follows the access rules for module event delivery.
 - **CORE-42 Portal links for modules.** GET /api/v1/portal/links?kind=invoice|plan|payment_method&id=... returns the client portal address for that record, the same address the core's own invoice email uses. A module that texts or emails a client a link uses this address and never builds one. The address needs the client to sign in; no link in this batch signs anyone in. Reason: the portal grants access by one-time temporary password and "never a magic link" (client portal SPEC), and that rule stays.
-- **CORE-43 Contact phone numbers for modules.** GET /api/v1/contacts/lookup-phone?e164=... with contacts:read returns every contact holding that number in E.164 form, with each contact's open and on-hold matters, so a texting module can apply the phone matcher rule without listing all contacts. Walls apply.
+- **CORE-43 Contact phone numbers for modules.** GET /api/v1/contacts/lookup-phone?e164=... with contacts:read returns every contact holding that number in E.164 form, with each contact's open and on-hold matters, so a texting module can apply the phone matcher rule without listing all contacts.
 - **CORE-44 Matter files to text.** GET /api/v1/files/{id}/share-link with files:read and a new scope files:share returns a short-lived address (setting files.share_link_minutes, default 60) that serves one file's current version. The texting module uses it only to hand a provider an outbound picture or PDF. The address is never stored, logged or shown.
 - **CORE-45 Calendar busy blocks for users.** Imported external events (section 6) count as busy in pkg/modulekit/calendar.go's CalendarBusyBlock answers and in the core's available dates, without their titles.
 - **CORE-46 Settings tabs.** The Payments tab gains a Payment plans and autopay group; the Calendar tab gains Connected calendars; the Trust tab gains Bank import and reconciliation. Every setting in sections 5 to 7 lives in those groups.
@@ -74,9 +74,9 @@ Core update 3 is one signed core update built by the module-core lane, released 
 Acceptance:
 
 - **CU3-01** Each new contract file in the core matches the copy in every module repo that names it, and a test that edits one copy fails that repo's CI.
-- **CU3-02** Each new core event reaches a fixture module holding the matching scope, and an event for a walled matter doesn't reach a module whose principal sits outside that wall.
+- **CU3-02** Each new core event reaches a fixture module holding the matching scope, and doesn't reach a module without it.
 - **CU3-03** The portal link for an invoice equals the address in the core's invoice email for that invoice, and opening it without a session shows the portal sign-in page.
-- **CU3-04** Phone lookup on the synthetic firm returns Avery Sample with matter 2026-0001 for her number, and returns Avery Sample with no matter when 2026-0001 is walled and the caller sits outside the wall.
+- **CU3-04** Phone lookup on the synthetic firm returns Avery Sample with matter 2026-0001 for her number, and returns Avery Sample with no matter when 2026-0001 is closed.
 - **CU3-05** A file share link serves the file once within its time, returns 410 after the setting's minutes, and never appears in the audit log, process log or any response but the one that made it.
 
 ## 5. Core: payment plans and autopay
@@ -192,7 +192,7 @@ No table holds a card number, bank account number, token or LawPay key.
 
 ### 5.10 Endpoints, MCP and permissions
 
-/api/v1/payment-plans (list, create, get, update while offered, withdraw, cancel, take-installment), /api/v1/payment-plans/{id}/occurrences, /api/v1/invoice-autopay (list, get, stop), and the portal pages /portal/plans/{id} and /portal/plans/{id}/method. MCP tools list_payment_plans, get_payment_plan, create_payment_plan, cancel_payment_plan, list_invoice_autopay and stop_invoice_autopay. Creating and cancelling need payments:write; reading needs payments:read; walls apply. An agent can offer a plan but can't authorize one: authorization happens only on the client's portal page or the staff phone page with Hosted Fields.
+/api/v1/payment-plans (list, create, get, update while offered, withdraw, cancel, take-installment), /api/v1/payment-plans/{id}/occurrences, /api/v1/invoice-autopay (list, get, stop), and the portal pages /portal/plans/{id} and /portal/plans/{id}/method. MCP tools list_payment_plans, get_payment_plan, create_payment_plan, cancel_payment_plan, list_invoice_autopay and stop_invoice_autopay. Creating and cancelling need payments:write; reading needs payments:read. An agent can offer a plan but can't authorize one: authorization happens only on the client's portal page or the staff phone page with Hosted Fields.
 
 ### 5.11 Client portal (client-portal module)
 
@@ -242,7 +242,7 @@ Unified writes to one shared firm Google Calendar with a Google service account 
 
 What changes, and why:
 
-- **Reads.** Unified reads Google live on every page load and keeps no copy. Togavsu keeps the events in its own database and pulls changes on a schedule, because reminders, available dates, conflict warnings, walls and the agent API all run against local data. Google's syncToken and Microsoft Graph's delta query fetch only what changed (calendar.sync_poll_minutes, default 5, the same as the email module's mailbox sync). When the firm's public address is set and calendar.sync_push is on (default off), Togavsu also registers Google watch channels and Graph subscriptions so changes arrive within seconds; the poll keeps running behind them.
+- **Reads.** Unified reads Google live on every page load and keeps no copy. Togavsu keeps the events in its own database and pulls changes on a schedule, because reminders, available dates, conflict warnings and the agent API all run against local data. Google's syncToken and Microsoft Graph's delta query fetch only what changed (calendar.sync_poll_minutes, default 5, the same as the email module's mailbox sync). When the firm's public address is set and calendar.sync_push is on (default off), Togavsu also registers Google watch channels and Graph subscriptions so changes arrive within seconds; the poll keeps running behind them.
 - **Microsoft 365.** Unified has no Outlook support. Togavsu adds it with an Entra app registration that has the application permission Calendars.ReadWrite, entered by the admin at runtime as tenant id, client id and client secret. Reason: it's the Microsoft equivalent of Unified's service account, one firm-level credential with no per-user sign-in.
 - **Personal calendars.** Each user can also have their own Google or Microsoft calendar connected, so the events they attend show up where they look. Reason: Patrick's gap list item reads "two-way Google and Outlook calendar sync", and per-user calendars are how most firms use it.
 
@@ -262,8 +262,7 @@ Personal Outlook.com and other non-work Microsoft accounts can't use application
 
 - The firm calendar gets every Togavsu event.
 - A user's calendar gets the events they attend or own.
-- What the outside copy holds is a setting, calendar.sync_detail: busy_only, title_and_matter (default) or full. title_and_matter sends the title, matter number, time, location and video link, and leaves out notes and attendees' private details. full adds the notes. Reason: Google and Microsoft sit outside the firm's walls and outside privilege review, and notes often hold work product.
-- A walled matter's event goes to the firm calendar as "Busy" with its time only, and to a user's calendar with full detail only when that user is inside the wall; otherwise it's "Busy" there too. Reason: anyone who can read the shared calendar in Google sits outside Togavsu's walls.
+- What the outside copy holds is a setting, calendar.sync_detail: busy_only, title_and_matter (default) or full. title_and_matter sends the title, matter number, time, location and video link, and leaves out notes and attendees' private details. full adds the notes. Reason: Google and Microsoft sit outside the firm and outside privilege review, and notes often hold work product.
 - Each pushed event carries a private extended property (Google) or single-value extended property (Microsoft) holding the Togavsu event id, so Togavsu knows its own events when they come back.
 
 ### 6.5 Changes made outside Togavsu
@@ -298,7 +297,7 @@ Expand-only core migration:
 - **CAL-06** The same flow passes against the Microsoft Graph fake with delta links.
 - **CAL-07** Deleting a court date in the fake puts it back on the next poll and notifies the owner and responsible attorney; deleting a client meeting deletes it in Togavsu, restorable from history.
 - **CAL-08** An event made only on Riley Placeholder's Google calendar shows in Togavsu as busy to other users with no title, counts against Riley's available dates, and can be linked to 2026-0001 by Riley.
-- **CAL-09** A walled matter's event shows as Busy with no title on the firm calendar and on the calendar of a user outside the wall, and in full on the calendar of a user inside it.
+- **CAL-09** A matter's event shows on the firm calendar and on each attendee's calendar with the detail calendar.sync_detail sets, whether or not the attendee is assigned to the matter.
 - **CAL-10** With calendar.sync_detail at title_and_matter, the fake receives no notes; at busy_only it receives no title; at full it receives the notes.
 - **CAL-11** A recurring series in the fake comes in as individual events inside the window and none outside it.
 - **CAL-12** No calendar table, log, page or response holds the service account key or client secret.
@@ -375,7 +374,7 @@ Expand-only core migration: trust_ledger_details (sealed), bank_statement_import
 
 ### 7.10 Endpoints, MCP and permissions
 
-/api/v1/trust/accounts/{id}/statements (import, list), /api/v1/trust/accounts/{id}/bank-lines, /api/v1/trust/matches (create, unmatch), /api/v1/trust/match-suggestions, /api/v1/trust/accounts/{id}/worksheet?end=, /api/v1/trust/reconciliations/{id}/signoff, /reopen and /report. MCP tools import_bank_statement, list_bank_lines, match_trust_entries, get_reconciliation_worksheet and sign_reconciliation. Import and matching need trust:write; sign-off needs trust:write and a sign-off role; reading needs trust:read. The accountant role can import, match and read, and signs only if the firm adds it to trust.recon_signoff_roles. Walls follow the existing reconciliation rule: a person outside a wall can't import to, match on, see the worksheet of, sign or report on an account whose totals include that walled matter's money. Those requests answer not_found and store nothing. A person on every wall sees the whole account.
+/api/v1/trust/accounts/{id}/statements (import, list), /api/v1/trust/accounts/{id}/bank-lines, /api/v1/trust/matches (create, unmatch), /api/v1/trust/match-suggestions, /api/v1/trust/accounts/{id}/worksheet?end=, /api/v1/trust/reconciliations/{id}/signoff, /reopen and /report. MCP tools import_bank_statement, list_bank_lines, match_trust_entries, get_reconciliation_worksheet and sign_reconciliation. Import and matching need trust:write; sign-off needs trust:write and a sign-off role; reading needs trust:read. The accountant role can import, match and read, and signs only if the firm adds it to trust.recon_signoff_roles.
 
 ### 7.11 Acceptance
 
@@ -388,7 +387,7 @@ Expand-only core migration: trust_ledger_details (sealed), bank_statement_import
 - **TRC-07** Signing an unbalanced reconciliation requires an explanation, and is refused when trust.recon_allow_unbalanced_signoff is off.
 - **TRC-08** After sign-off, unmatching inside the period is refused; an admin reopen writes a new version and the first report still opens.
 - **TRC-09** The saved PDF lists every client balance, deposit in transit and outstanding check from the worksheet, and its totals equal the worksheet's.
-- **TRC-10** For an account holding a walled matter's money, a staff user outside the wall gets not_found on import, matching, the worksheet, sign-off and the report, and nothing is stored; a user on every wall gets the full worksheet.
+- **TRC-10** For an account holding money from matters a staff user isn't assigned to, that staff user can import, match and read the full worksheet and report like any other account.
 - **TRC-11** The existing reconciliation reminder stops for an account once a reconciliation for last month is signed.
 - **TRC-12** Every reconciliation action works through its API endpoint and MCP tool.
 
@@ -487,7 +486,7 @@ Scopes: contacts:read, contacts:write (new contact from triage), matters:read, f
 - **MOD-TXT-07** An invoice reminder carries the CORE-42 link for that invoice and stops once the balance is zero.
 - **MOD-TXT-08** An inbound picture on a linked conversation becomes a core file on the matter; on an unmatched one it's staged and filed when the conversation is linked.
 - **MOD-TXT-09** With attach_only_shared_files on, attaching an unshared file is refused.
-- **MOD-TXT-10** A walled matter's conversation, its messages, its unread count and its files are invisible to a staff user outside the wall on every screen, widget, search and endpoint, and sms.send.v1 called with that user's context answers not_allowed.
+- **MOD-TXT-10** A matter's conversation, its messages, its unread count and its files are visible to every staff user, assigned or not, on every screen, widget, search and endpoint, and sms.send.v1 called with that user's context sends.
 - **MOD-TXT-11** The provider setting picks which provider sends; inbound from both fixture providers lands in one inbox.
 - **MOD-TXT-12** The monthly count and cost on the admin page equal the fixture's message.status costs.
 - **MOD-TXT-13** No module table, log, page or response holds a provider key or a CORE-44 share link.
@@ -608,7 +607,7 @@ New scopes: editor:run (optional, for DOCX to PDF and page images; without it on
 - **MOD-SIG-09** A client with portal access sees one Sign row for their own signer slot on a three-signer request.
 - **MOD-SIG-10** A consumer calling signature.request.v1 with only the original fields gets the original behavior; with the new optional fields it gets text delivery and reminders.
 - **MOD-SIG-11** Every fee agreement criterion from the module's earlier versions still passes.
-- **MOD-SIG-12** A walled matter's requests, files and events are invisible to a staff user outside the wall, and create with that user's context answers not_allowed.
+- **MOD-SIG-12** A matter's requests, files and events are visible to every staff user, assigned or not, and create with that user's context works.
 
 ## 12. Conditional template sections (documents upgrade)
 
@@ -654,7 +653,7 @@ The values the engine gets for a matter:
 - Records as objects: matter (number, name, case_number, court, county, client_position, practice_area, opened_on, custom fields as matter.custom.key), client (the chosen client party: full_name, first_name, last_name, also_known_as, address lines, city, state, zip, email, phone, gender and pronouns when the contact has them, birth_date, custom), parties (every party on the matter, each with role, role_label and the same contact fields), parties_by_role (the same list keyed by role, for example parties_by_role.child), firm, attorney, today (ISO date) and served_party.
 - answers: values from the template's own questions (12.6).
 
-Dates are ISO strings so format_date works on them. Lists are lists so for and length work. A contact field the viewer can't read under walls or attorney-only rules is undefined, which stops generation and names it, so nothing hidden is printed.
+Dates are ISO strings so format_date works on them. Lists are lists so for and length work. A contact field the viewer can't read under attorney-only rules is undefined, which stops generation and names it, so nothing hidden is printed.
 
 ### 12.6 Template questions
 
@@ -710,7 +709,7 @@ The build runs the way batch 2 runs: the integration lead launches lanes on GitH
 
 ### 13.3 Tests
 
-The core features have unit tests and Postgres acceptance tests in the core's test kit with the synthetic firm (Example Law LLC, Jordan Testwell, matter 2026-0001 Sample v. Placeholder, client Avery Sample, staff Riley Placeholder, Testcounty). Every module has unit tests and one Postgres acceptance suite on pkg/modulekit/coretest that builds and signs the package with a generated test key, installs it on the composed core, and drives every criterion with users of every role, a walled matter, and context and agent tokens. Failure paths are part of each criterion. LawPay, Google, Microsoft, DocuSeal, Zoom, Telnyx and bank files are fakes and synthetic fixtures only, and test helpers refuse any other host. No test uses a current client's matter or any real record.
+The core features have unit tests and Postgres acceptance tests in the core's test kit with the synthetic firm (Example Law LLC, Jordan Testwell, matter 2026-0001 Sample v. Placeholder, client Avery Sample, staff Riley Placeholder, Testcounty). Every module has unit tests and one Postgres acceptance suite on pkg/modulekit/coretest that builds and signs the package with a generated test key, installs it on the composed core, and drives every criterion with users of every role and context and agent tokens. Failure paths are part of each criterion. LawPay, Google, Microsoft, DocuSeal, Zoom, Telnyx and bank files are fakes and synthetic fixtures only, and test helpers refuse any other host. No test uses a current client's matter or any real record.
 
 ### 13.4 Review gate
 
@@ -735,7 +734,7 @@ Shared criteria:
 - **B3-ALL-02** Every action on every new screen has an API endpoint, and each module serves its OpenAPI document; every new core action is in the core's OpenAPI spec and MCP.
 - **B3-ALL-03** Every feature's guide pages appear in help and search, under the module's heading for modules.
 - **B3-ALL-04** No table, log, page, event or response holds a password, token, API key, secret, card number, bank account number or plain SSN in any test run.
-- **B3-ALL-05** A staff user outside a wall gets nothing from a walled matter from any feature in this batch: no plan, installment, calendar title, text, conversation, signature request, generated value or reconciliation total that includes it.
+- **B3-ALL-05** A client user gets nothing from any feature in this batch about a matter that isn't theirs: no plan, installment, calendar title, text, conversation, signature request, generated value or reconciliation total that includes it.
 - **B3-ALL-06** Every setting named in this PRD exists with the default named here, shows on the admin page or the module's settings page with help text, and changes behavior as described.
 
 Cross-feature criteria, with the real modules in place of fixtures:

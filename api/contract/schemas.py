@@ -3288,7 +3288,8 @@ SCHEMAS = _register(
             ["id", "title", "tabs", "panels"],
             "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 and w 8 for the main column, x 8 and w 4 for the side column, y its order, h 1. Module panels are named module.<module>.<item>.",
         ),
-        "RoleLayout": _obj({"role": _ROLE, "widgets": _arr(_ref("LayoutWidget"))}, ["role", "widgets"], "The admin-set default layout for a role."),
+        "RoleLayout": _obj({"role": _ROLE, "page": {"type": "string", "description": "The page the layout is for: home, or a page id from GET /api/v1/layout-pages."}, "widgets": _arr(_ref("LayoutWidget"))}, ["role", "widgets"], "The admin-set starting layout for a role on one page."),
+        "PanelMove": _obj({"past": {"type": "string", "description": "The id of the shown panel to swap with on up or down."}}, [], "Optional body of a single panel move."),
         "WidgetCatalogItem": _obj(
             {
                 "id": {"type": "string"},
@@ -4376,6 +4377,35 @@ SCHEMAS = _register(
             ["key", "type"],
             "One field of the module's settings form.",
         ),
+        "ManifestLayoutPage": _obj(
+            {
+                "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 32},
+                "title": {"type": "string", "minLength": 1, "maxLength": 80},
+                "tabs": {
+                    **_arr(_obj({"id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 32}, "title": {"type": "string", "minLength": 1, "maxLength": 80}}, ["id", "title"])),
+                    "maxItems": 12,
+                },
+                "panels": {
+                    **_arr(
+                        _obj(
+                            {
+                                "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 32},
+                                "title": {"type": "string", "minLength": 1, "maxLength": 80},
+                                "tab": {"type": "string", "description": "One of the page's tabs; empty on a page with tabs means the first tab."},
+                                "side": {"type": "boolean", "description": "Starts in the side column."},
+                                "hidden": {"type": "boolean", "description": "Starts hidden."},
+                            },
+                            ["id", "title"],
+                        ),
+                        "Panels in the order the screen draws them before anyone arranges it.",
+                    ),
+                    "minItems": 1,
+                    "maxItems": 40,
+                },
+            },
+            ["id", "title", "panels"],
+            "A module screen whose panels each user arranges. The core keeps each user's arrangement and saved setups under the page id m.{module_id}.{id}, lists it in GET /api/v1/layout-pages while the module is enabled, and serves it to the module with its token and the frame's context token.",
+        ),
         "ManifestAiTask": _obj(
             {"id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"}, "description": {"type": "string"}},
             ["id"],
@@ -4438,6 +4468,7 @@ SCHEMAS = _register(
                     ["path", "height"],
                     "A slot above every staff page. Needs banner:show.",
                 ),
+                "layout_pages": {**_arr(_ref("ManifestLayoutPage"), "Module screens each user arranges, with unique ids."), "maxItems": 20},
             },
             ["id", "name", "version", "author", "container"],
             "Signed togavsu-module.yaml as JSON. The core refuses unknown fields at every level. "
@@ -4890,8 +4921,13 @@ QUERY = {
     ),
     "page": _query(
         "page",
-        {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "default": "home"},
-        "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter.",
+        {
+            "type": "string",
+            "maxLength": 77,
+            "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
+            "default": "home",
+        },
+        "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most.",
     ),
     "cursor": {
         "name": "cursor",
@@ -5032,6 +5068,12 @@ PARAM_SCHEMA = {
     "domain": _enum(["time", "trust", "calendar"]),
     "provider": _enum(["anthropic", "openai", "openai_compatible", "local"]),
     "role": _ROLE,
+    "panel": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,191}$",
+        "description": "A panel id from GET /api/v1/layout-pages, or a module panel named module.<module>.<item>.",
+    },
+    "op": _enum(["hide", "show", "up", "down", "side", "main"]),
     "widget_id": _enum(
         [
             "my-time",

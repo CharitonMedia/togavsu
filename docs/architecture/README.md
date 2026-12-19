@@ -19,7 +19,7 @@ This package layout is the shared Go contract for later waves. It is not the fin
 ## What this branch tests
 
 - UUIDv7, integer cents, UTC time, and E.164 phones, including rejected values.
-- Role and matter-wall decisions, including accountant reads, staff trust deposits, and walled matters.
+- Role and client-scope decisions, including accountant reads and staff trust deposits.
 - Settings changes apply on the next read, out-of-range values are rejected, reset restores the default, and secret values are redacted in the audit record and encrypted at rest. `Set` and `Reset` require the admin role. A denied caller leaves the stored value and the audit log unchanged.
 - The source check rejects environment reads outside `internal/bootstrap`, including aliased `os` and `time` imports. It rejects unproven numeric configuration literals whether or not they equal a current default. Arithmetic, shifts, a leading minus, empty `len` checks, and loop counters stay legal. Fixed rules are named by function. This check is not AC-030 acceptance.
 - Raw SQL can still update append-only tables and is allowed to delete from them. Interfaces do not prevent that. Persistence immutability is pending for identity, practice, trust, files, and modules.
@@ -33,7 +33,7 @@ The SQL stays free of Postgres-only features so a later SQLite dialect can reuse
 
 - Compose, Caddy, the supervisor, and product CI calling `go test ./...` (platform).
 - HTTP, OpenAPI, and MCP (api).
-- Argon2id, sessions, TOTP, and the wall reader behind `domain.Policy` (identity).
+- Argon2id, sessions, and TOTP (identity).
 - Practice, billing, trust, calendar, files, editor, and Doc Tender behavior beyond the records and interfaces.
 - Database immutability for `audit_log`, `events`, `trust_ledger`, `file_versions`, `file_renditions`, and `ai_call_log`. Interfaces omit update and delete. Raw SQL can still change those rows.
 - Admin screens that edit the registry (ui).

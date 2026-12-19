@@ -172,6 +172,7 @@ type PortableReviewPage struct {
 	UnsupportedTypes       bool
 	EvidenceState          string
 	EvidencePayload        string
+	EvidenceRevision       string
 	ApprovalState          string
 	ApprovalRevision       string
 	ApprovalOfferRevision  string

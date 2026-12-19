@@ -20,6 +20,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
@@ -71,6 +72,10 @@ type page struct {
 	CSRF  string
 	Error string
 	Data  any
+	// Page is the layout page id and Layout the viewer's arrangement of it, for the
+	// pages drawn in panels.
+	Page   string
+	Layout pagelayout.Arrangement
 }
 
 func (h *Handler) csrf(w http.ResponseWriter, r *http.Request) string {
@@ -100,6 +105,11 @@ func (h *Handler) formCaller(r *http.Request) (domain.Principal, error) {
 
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, name string, v page) {
 	v.CSRF = h.csrf(w, r)
+	if err := h.arrange(r, name, &v); err != nil {
+		var msg string
+		status, msg = message(err)
+		name, v = "error.html", page{Title: v.Title, CSRF: v.CSRF, Error: msg}
+	}
 	var buf bytes.Buffer
 	if err := pages.ExecuteTemplate(&buf, name, v); err != nil {
 		http.Error(w, "Togavsu couldn't show this page. Reload it and try again.", http.StatusInternalServerError)

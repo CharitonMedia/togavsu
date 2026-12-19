@@ -11,13 +11,13 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | ID | Full phase | Recheck | Implementing domains | Cases | Status |
 | --- | --- | --- | --- | --- | --- |
 | AC-001 | 1 | 7 | contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-first-run | 3 | pending |
-| AC-002 | 7 | none | api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite | 5 | pending |
-| AC-003 | 6 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite | 8 | pending |
+| AC-002 | 7 | none | api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks | 5 | pending |
+| AC-003 | 6 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks | 8 | pending |
 | AC-004 | 7 | none | identity, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 9 | pending |
 | AC-005 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
 | AC-006 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
 | AC-007 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
-| AC-008 | 3 | 7 | integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions | 9 | pending |
+| AC-008 | 3 | 7 | integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions | 10 | pending |
 | AC-009 | 3 | 7 | practice, integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-010 | 5 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 5 | pending |
 | AC-011 | 6 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, ui, integrate-extensions | 5 | pending |
@@ -127,9 +127,9 @@ Every core feature is reachable through /api/v1 and through /mcp, and the OpenAP
 Phases in scope: 1, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-certification, module-core, intake-consult-fees, intake-portal-invite.
-Implementing domains: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite.
-Pending dependencies: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite, contracts, platform, identity, practice, billing, trust, calendar, files, editor, doc-tender, ui, modules, marketplace.
+Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-certification, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks.
+Implementing domains: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks.
+Pending dependencies: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks, contracts, platform, identity, practice, billing, trust, calendar, files, editor, doc-tender, ui, modules, marketplace.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -201,114 +201,114 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-003
 
-A staff user can't see a walled matter anywhere: list, search, widget, report or API.
+Every signed-in staff, attorney and admin user sees every matter on every surface: list, search, widget, report and API; a client user sees only their own matters' shared items.
 
 Phases in scope: 1, 2, 3, 5, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification, module-core, intake-consult-fees, intake-portal-invite.
-Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite.
-Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite, billing, trust, ui, files, modules.
+Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-certification, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks.
+Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks.
+Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite, d2-core-hooks, billing, trust, ui, files, modules.
 Legacy Doc Tender failures: none.
 Status: pending.
 
-A wall names the users who keep the matter. Everyone else loses it except an admin: no wall keeps an admin out, named or not (Patrick, Dec 11, 2026). List, search, widget, report, and API are the AC-003 surfaces. Module rows are the same rule.
+Every signed-in staff, attorney, and admin user sees every matter on every surface. Togavsu has no rule that hides a matter from firm users (Patrick's decision, Dec 19, 2026). List, search, widget, report, and API are the AC-003 surfaces. Module include rows follow the same rule. A client user sees only the shared items on their own matters.
 
 ### Positive
 
-#### AC-003-P1 Walled matter absent from the API
+#### AC-003-P1 Every matter appears in the staff API
 
 Phase 1. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Synthetic matter walled to one attorney. Staff user is not named.
+Arrange: Synthetic firm with several matters, each with a different responsible attorney. Staff user assigned to none of them.
 
 Action: Staff calls the matter list and the matter read on /api/v1.
 
-Expect: The matter id is absent from both responses.
+Expect: Every matter id is in the list.; Each matter read returns its matter.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-003-P2 Walled matter absent from the matter list
+#### AC-003-P2 Every matter appears in the matter list
 
 Phase 2. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Same wall and staff user.
+Arrange: Same matters and staff user.
 
 Action: Open the matter list in the UI and through the practice service.
 
-Expect: The matter id is absent.
+Expect: Every matter id is present.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-003-P3 Walled matter absent from billing and trust reports
+#### AC-003-P3 Every matter appears in billing and trust reports
 
 Phase 3. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Walled matter with a synthetic invoice and trust balance.
+Arrange: Each matter has a synthetic invoice and trust balance. Same staff user.
 
 Action: Staff opens billing and trust reports.
 
-Expect: The matter id is absent from both reports.
+Expect: Every matter id is in both reports.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-003-P4 Walled matter absent from search and widgets
+#### AC-003-P4 Every matter appears in search and widgets
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Same wall. Staff user.
+Arrange: Same matters. Staff user and attorney user, neither assigned to them.
 
-Action: Search the matter number and load home-screen widgets.
+Action: Search each matter number and load home-screen widgets as each user.
 
-Expect: Search and widgets omit the matter.
+Expect: Search returns each matter.; Firm-wide widgets include every matter.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-003-P5 Walled matter absent from module include rows
+#### AC-003-P5 Every matter keeps its module include rows
 
 Phase 6. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Sample module row pointing at the walled matter. Staff user outside the wall.
+Arrange: Sample module rows pointing at each matter. Staff user assigned to none of them.
 
-Action: GET the matter with include= for the module.
+Action: GET each matter with include= for the module.
 
-Expect: The response has no module row for that matter.
+Expect: Each response has the module row for its matter.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
 ### Failure
 
-#### AC-003-F1 Any of the five surfaces leaks the matter
+#### AC-003-F1 Any of the five surfaces hides a matter from a firm user
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Staff user outside the wall.
+Arrange: Staff, attorney, and admin users, none assigned to the matters.
 
-Action: Check list, search, widget, report, and API.
+Action: Check list, search, widget, report, and API as each user.
 
-Expect: The matter id on any one of those five surfaces fails the criterion.
+Expect: A matter id missing from any one of those five surfaces fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-003-F2 Unnamed admin retains access
+#### AC-003-F2 A client user sees a matter that is not theirs
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Wall names one attorney. Admin user is not on it.
+Arrange: Client user who is the client party on one matter. A second matter has another client.
 
-Action: Admin checks list, search, widget, report, and API.
+Action: As that client user, call GET /api/v1/matters and GET /api/v1/matters/{id} for the second matter.
 
-Expect: The matter id missing from any one of the five fails the criterion.
+Expect: The list includes the client's own matter and excludes the second matter.; A read of the second matter that answers anything but not found fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-003-F3 Module row leaks a walled matter
+#### AC-003-F3 Module row reaches a client user on another matter
 
 Phase 6. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Staff user outside the wall.
+Arrange: Sample module row on a matter where the client user is not the client party.
 
-Action: Read the module extension through include= and through the module token.
+Action: Read the module extension through include= as that client user.
 
 Expect: Any returned row for that matter fails the criterion.
 
@@ -691,7 +691,7 @@ Pending dependencies: integrate-practice, billing, integrate-finance, integrate-
 Legacy Doc Tender failures: none.
 Status: pending.
 
-Draft from unbilled time and unbilled expenses, attorney approves, system mail sends, payment applies, and void returns both to unbilled. Each eligible expense is included once and leaves the unbilled set when the draft consumes it. A time-only draft does not satisfy the expense cases.
+Draft from unbilled time and unbilled expenses, an attorney or staff member approves, system mail sends, payment applies, and void returns both to unbilled. Each eligible expense is included once and leaves the unbilled set when the draft consumes it. A time-only draft does not satisfy the expense cases.
 
 ### Positive
 
@@ -757,15 +757,27 @@ Expect: A send with no system-mail record fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-008-F3 Staff approves an invoice
+#### AC-008-F3-accountant-client Accountant or client approves an invoice
 
 Phase 3. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: Draft invoice. Accountant user and client user.
+
+Action: Each calls approve.
+
+Expect: The accountant's approve is denied.; The client's approve is denied.; The invoice stays draft.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-008-F3-staff-approves Staff approval is refused
+
+Phase 3. Kind: integration. Status: pending. Expected exit code: 0.
 
 Arrange: Draft invoice. Staff user.
 
 Action: Staff calls approve.
 
-Expect: Approve is denied.; The invoice stays draft.
+Expect: A refusal fails the criterion; staff approve invoices as attorneys do.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -965,7 +977,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-011
 
-Clicking the upcoming deadlines widget opens the deadlines page with the same date range, and clicking one deadline opens it; a staff user's click never reaches a walled matter; the sample module's widget opens the tab its manifest names; a manifest with a widget that has no click-through target is refused at install.
+Clicking the upcoming deadlines widget opens the deadlines page with the same date range, and clicking one deadline opens it; the sample module's widget opens the tab its manifest names; a manifest with a widget that has no click-through target is refused at install.
 
 Phases in scope: 4, 5, 6, 7.
 Full behavior phase: 6.
@@ -976,7 +988,7 @@ Pending dependencies: integrate-practice, calendar, integrate-finance, integrate
 Legacy Doc Tender failures: none.
 Status: pending.
 
-The deadlines widget keeps its date range. A walled matter is not reachable from the click. A module widget needs a click-through target or install refuses it.
+The deadlines widget keeps its date range. A click never shows more than its viewer can read, and staff can read every matter. A module widget needs a click-through target or install refuses it.
 
 ### Positive
 
@@ -1018,15 +1030,15 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ### Failure
 
-#### AC-011-F1 Staff click on a walled deadline
+#### AC-011-F1 Staff click on another attorney's deadline is refused
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Deadline on a matter the staff user cannot see.
+Arrange: Deadline on a matter where the staff user is not assigned.
 
 Action: Click it from the widget.
 
-Expect: The deadline page does not open.; The matter id is not shown.
+Expect: A deadline page that does not open fails the criterion.; A missing matter id fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -1602,15 +1614,15 @@ Expect: An admin-only entry fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-019-F2 Count includes a walled matter
+#### AC-019-F2 Count leaves out a matter
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Staff user outside a wall. One active matter behind the wall.
+Arrange: Staff user assigned to no matter. Every active matter belongs to another attorney.
 
 Action: Read the Matters count.
 
-Expect: A count that includes that matter fails the criterion.
+Expect: A count below the number of active matters fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -1628,7 +1640,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-020
 
-Search finds a matter by number, a person by phone and an invoice by number in each scope and in All, and returns nothing from a walled matter to a user outside the wall.
+Search finds a matter by number, a person by phone and an invoice by number in each scope and in All. The core search API refuses client users.
 
 Phases in scope: 2, 3, 5, 7.
 Full behavior phase: 5.
@@ -1639,7 +1651,7 @@ Pending dependencies: practice, integrate-practice, integrate-finance, integrate
 Legacy Doc Tender failures: none.
 Status: pending.
 
-Matter number, E.164 phone, and invoice number hit their own scope and All. A walled matter and its invoice stay out. Attorney-only values are not searched for staff.
+Matter number, E.164 phone, and invoice number hit their own scope and All. Staff find every matter. The core search API refuses client users. Attorney-only values are not searched for users without access.
 
 ### Positive
 
@@ -1693,27 +1705,27 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ### Failure
 
-#### AC-020-F1 Walled matter, person, and invoice
+#### AC-020-F1 Core search accepts a client user
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Staff user outside the wall. The matter, a party phone, and an invoice sit on that matter.
+Arrange: Signed-in client user, their own matter with a shared item, and another client's matter.
 
-Action: Search each value in its scope and in All.
+Action: As that client user, call GET /api/v1/search for each matter in the Matters and All scopes.
 
-Expect: Every search returns nothing for those records.
+Expect: Every search returns forbidden.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-020-F2 Staff search returns an attorney-only value
+#### AC-020-F2 Search matches an encrypted SSN
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Contact with an encrypted SSN. Staff user.
+Arrange: Contact with an encrypted SSN. Staff and attorney users.
 
-Action: Search a fragment of that SSN.
+Action: As each user, search a fragment of the SSN in People.
 
-Expect: No hit is produced from the attorney-only value.
+Expect: Neither search returns the contact.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -1920,7 +1932,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-024
 
-The edit history card shows every change to a matter with old and new values; attorney-only values show redacted to staff.
+The edit history card shows every change to a matter with old and new values; only attorneys, staff and admins read it, attorney-only values included.
 
 Phases in scope: 1, 2, 5, 7.
 Full behavior phase: 5.
@@ -1931,7 +1943,7 @@ Pending dependencies: identity, practice, integrate-practice, integrate-finance,
 Legacy Doc Tender failures: none.
 Status: pending.
 
-The history card shows every matter change with old and new values. Staff see attorney-only values redacted. The service redacts them too.
+The history card shows every matter change with old and new values. Attorneys, staff and admins read matter history, attorney-only values included. Nobody else can read it.
 
 ### Positive
 
@@ -1961,19 +1973,19 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ### Failure
 
-#### AC-024-F1 Staff service read of an attorney-only value
+#### AC-024-F1-accountant-client Accountant or client reads matter history
 
 Phase 1. Kind: security. Status: pending. Expected exit code: 0.
 
 Arrange: Matter change that touches a conflict reason.
 
-Action: Staff calls the history API.
+Action: An accountant and a client each call the matter history API.
 
-Expect: The old and new values are redacted.
+Expect: Both reads are refused; neither caller gets a history row.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-024-F2 Staff card shows the secret
+#### AC-024-F2-staff-sees Staff card hides the value
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
@@ -1981,7 +1993,7 @@ Arrange: Same history.
 
 Action: Open the card as staff.
 
-Expect: A visible old or new secret fails the criterion.
+Expect: A redacted old or new value fails the criterion; staff see attorney-only values.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -7100,11 +7112,11 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Synthetic contacts without portal accounts were created by another module, by staff outside the workflow, and by the same module in another public-step workflow. Include a missing contact and a matter-walled contact.
+Arrange: Synthetic contacts without portal accounts were created by another module, by staff outside the workflow, and by the same module in another public-step workflow. Include a missing contact.
 
 Action: Through API and MCP, use the service token for contacts not created by its intake in a verified public-step workflow, and use a core-signed public step for every contact outside its workflow; submit known ids and claimed module/workflow ids.
 
-Expect: Calls outside the permitted provenance or matter access return not_found without exposing contact data, creating or changing an account, changing a password or session, or sending an invitation.; A public step cannot invite a contact from another workflow of the same module.; Core-recorded creation provenance is required even with a service token; submitted ids or module assertions cannot establish it.
+Expect: Calls outside the permitted provenance return not_found without exposing contact data, creating or changing an account, changing a password or session, or sending an invitation.; A public step cannot invite a contact from another workflow of the same module.; Core-recorded creation provenance is required even with a service token; submitted ids or module assertions cannot establish it.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -7620,7 +7632,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-036
 
-The sample module's migration creates matter\_targets in its own schema, linked to matters; the matter screen shows its target through include=; its login can't read core contacts; a staff user outside a wall gets none of its rows for a walled matter; a second module reads its published view only after the admin approves the scope.
+The sample module's migration creates matter\_targets in its own schema, linked to matters; the matter screen shows its target through include=; its login can't read core contacts; a client user gets none of its rows for a matter that isn't theirs; a second module reads its published view only after the admin approves the scope.
 
 Phases in scope: 6, 7.
 Full behavior phase: 6.
@@ -7631,7 +7643,7 @@ Pending dependencies: integrate-practice, integrate-finance, integrate-documents
 Legacy Doc Tender failures: none.
 Status: pending.
 
-matter_targets lives in the sample module schema and points at matters. include= shows it. The module login cannot read core contacts. A second module reads the published view only after the admin approves the scope. Walls still apply.
+matter_targets lives in the sample module schema and points at matters. include= shows it. The module login cannot read core contacts. A second module reads the published view only after the admin approves the scope. Role and client-scope rules apply to include= rows.
 
 ### Positive
 
@@ -7685,15 +7697,15 @@ Expect: The statement is denied.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-036-F2 Staff outside the wall gets module rows
+#### AC-036-F2 Client user gets module rows for a matter that isn't theirs
 
 Phase 6. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Target row on a walled matter. Staff user not named.
+Arrange: Target row on a matter where the client user is not the client party.
 
-Action: Read include= and the module's own user-facing list.
+Action: As that client user, read include= and the module's own user-facing list.
 
-Expect: No target row is returned.
+Expect: Any returned target row fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -7869,7 +7881,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-039
 
-A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a file on a walled matter can't be listed, previewed, downloaded or searched from outside the wall; every save adds a version and no version changes.
+A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a client user can't list, preview or download a file that isn't shared on their own matter; every save adds a version and no version changes.
 
 Phases in scope: 4, 7.
 Full behavior phase: 4.
@@ -7880,7 +7892,7 @@ Pending dependencies: integrate-practice, files, integrate-finance, integrate-do
 Legacy Doc Tender failures: none.
 Status: pending.
 
-A 1 GB upload resumes after a dropped connection and the SHA-256 matches. A walled file is hidden from list, preview, download, and search. Every save adds a version and no version's bytes change.
+A 1 GB upload resumes after a dropped connection and the SHA-256 matches. A client user can't list, preview, or download a file that isn't shared on their own matter. Every save adds a version and no version's bytes change.
 
 ### Positive
 
@@ -7910,15 +7922,15 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ### Failure
 
-#### AC-039-F1 Walled file is visible outside the wall
+#### AC-039-F1 Client user sees a file that isn't shared on their matter
 
 Phase 4. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: File on a walled matter. Staff user not named.
+Arrange: File on another client's matter, and an unshared file on the client user's own matter.
 
-Action: List, preview, download, and search.
+Action: As that client user, list files and try to preview and download both files.
 
-Expect: The file appearing on any of those four fails the criterion.
+Expect: Either file appearing in the list or opening by preview or download fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -8690,7 +8702,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-050
 
-The Markdown copy has the original's base name with .md, follows the original's walls, is in backups and is what Files search matches.
+The Markdown copy has the original's base name with .md, follows the original's access, is in backups and is what Files search matches.
 
 Phases in scope: 4, 7.
 Full behavior phase: 7.
@@ -8701,19 +8713,19 @@ Pending dependencies: integrate-practice, files, integrate-finance, doc-tender, 
 Legacy Doc Tender failures: none.
 Status: pending.
 
-The Markdown copy uses the original base name plus .md. It follows the original's walls. Files search matches it. Phase 7 checks that the backup contains it. The arrival name is not the search name.
+The Markdown copy uses the original base name plus .md. It follows the original's access. Files search matches it. Phase 7 checks that the backup contains it. The arrival name is not the search name.
 
 ### Positive
 
-#### AC-050-P1 Markdown name and wall
+#### AC-050-P1 Markdown name and access
 
 Phase 4. Kind: integration. Status: pending. Expected exit code: 0.
 
-Arrange: Processed file example-2026-0001-motion-to-withdraw-2026-10-15.txt on a walled matter.
+Arrange: Processed file example-2026-0001-motion-to-withdraw-2026-10-15.txt on a synthetic matter. Staff user assigned to no matter and a client on that matter. The original file is shared with that client.
 
-Action: Read the Markdown rendition as a user on the wall and as a user outside it.
+Action: Read the Markdown rendition as both users.
 
-Expect: The Markdown name is example-2026-0001-motion-to-withdraw-2026-10-15.md.; The user on the wall can read it.; The user outside the wall cannot.
+Expect: The Markdown name is example-2026-0001-motion-to-withdraw-2026-10-15.md.; The staff user and the client on the matter can both read it.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -8743,15 +8755,15 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ### Failure
 
-#### AC-050-F1 Outside user reads the Markdown
+#### AC-050-F1 Markdown access outlasts file sharing
 
 Phase 4. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: User outside the wall.
+Arrange: An unshared original on a synthetic matter with a client on the matter and a client on another matter.
 
-Action: List, download, and search the Markdown.
+Action: Try to read the Markdown as the matter's client. Share the original and confirm access, then withdraw sharing and retry the same rendition. As the other client, try the rendition while the original is shared.
 
-Expect: Any hit or download fails the criterion.
+Expect: The matter's client can read the rendition only while the original is shared.; The other client cannot read the rendition.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 

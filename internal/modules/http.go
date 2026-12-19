@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
@@ -43,6 +44,12 @@ type Handler struct {
 	// idemMu guards only the idem map; no handler runs under it.
 	idemMu sync.Mutex
 	idem   map[string]*idemEntry
+
+	// Idem is the core's durable Idempotency-Key store for layout writes. Remember
+	// stores a refused layout answer after its transaction has rolled back, so a
+	// retry replays the refusal. Both are nil in tests that keep the process map.
+	Idem     func(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(context.Context) (int, any, error)) (status int, out any, replay bool, err error)
+	Remember func(ctx context.Context, p domain.Principal, op, key string, body []byte, status int, response []byte) error
 }
 
 // idemEntry is one Idempotency-Key: done closes when the first request finishes,
@@ -112,6 +119,7 @@ func (h *Handler) Routes() http.Handler {
 	m.HandleFunc("GET /modules/{module_id}/banner", h.scoped("", h.bannerPage))
 	m.HandleFunc("GET /modules/{module_id}/device-connect", h.scoped("", h.deviceConnectGet))
 	m.HandleFunc("POST /modules/{module_id}/device-connect", h.write("", h.deviceConnectPost))
+	h.layoutRoutes(m)
 	m.HandleFunc("/m/{module_id}/", h.frame)
 	// CORE-07: public provider webhook intake. POST only; undeclared hooks 404.
 	m.HandleFunc("POST /hooks/{module_id}/{hook_id}", h.inboundWebhook)
@@ -188,7 +196,7 @@ func statusOf(err error) int {
 		return http.StatusBadGateway
 	case "module_unavailable":
 		return http.StatusServiceUnavailable
-	case "contract_unlinked":
+	case "contract_unlinked", dashboard.CodeLayoutLimit:
 		return http.StatusConflict
 	case "payload_too_large", "too_large":
 		return http.StatusRequestEntityTooLarge
@@ -234,18 +242,21 @@ func (h *Handler) caller(r *http.Request) (Caller, error) {
 	return c, nil
 }
 
-// ignoreModuleContext is secrets (CORE-06) and device-context-tokens (CORE-28).
+// ignoreModuleContext is the module secret route (CORE-06) and device-context-tokens
+// (CORE-28). A layout page whose id is secrets is /layout-pages/secrets, not this route.
 func ignoreModuleContext(path string) bool {
 	rest, ok := strings.CutPrefix(path, "/api/v1/modules/")
 	if !ok {
 		return false
 	}
-	_, afterSecrets, secrets := strings.Cut(rest, "/secrets/")
-	if secrets && afterSecrets != "" {
+	_, after, ok := strings.Cut(rest, "/")
+	if !ok {
+		return false
+	}
+	if name, ok := strings.CutPrefix(after, "secrets/"); ok && name != "" {
 		return true
 	}
-	_, afterDevice, device := strings.Cut(rest, "/device-context-tokens")
-	return device && (afterDevice == "" || afterDevice == "/")
+	return after == "device-context-tokens" || strings.HasPrefix(after, "device-context-tokens/")
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, c Caller)
@@ -303,86 +314,96 @@ const IdempotentReplayHeader = "Idempotent-Replay"
 // a different body is idempotency_conflict.
 func (h *Handler) write(scope string, fn handlerFunc) http.HandlerFunc {
 	return h.scoped(scope, func(w http.ResponseWriter, r *http.Request, c Caller) {
-		key := r.Header.Get("Idempotency-Key")
-		if key == "" {
-			fn(w, r, c)
-			return
-		}
-		if len(key) > limits().IdemKeyChars { // the contract's Idempotency-Key maxLength
-			writeErr(w, invalid("Idempotency-Key", "an Idempotency-Key is at most 200 characters"))
-			return
-		}
-		raw, err := io.ReadAll(io.LimitReader(r.Body, limits().MaxPackageBytes+1))
-		if err != nil {
-			writeErr(w, invalid("body", "the request body is unreadable"))
-			return
-		}
-		r.Body = io.NopCloser(bytes.NewReader(raw))
-		// The fingerprint covers the content type too, so a multipart upload's boundary
-		// and parts count as its body.
-		sum := sha256.Sum256(append([]byte(r.Header.Get("Content-Type")+"\n"), raw...))
-		fp := hex.EncodeToString(sum[:])
-		id := string(c.Principal.UserID) + "|" + c.Principal.ModuleID + "|" + r.Method + " " + r.URL.Path + "|" + key
-		// A repeat of a key still in flight waits for that request only; other keys and
-		// callers run concurrently (slow AI calls, backups, contract fetches).
-		var mine *idemEntry
-		for mine == nil {
-			h.idemMu.Lock()
-			prev, ok := h.idem[id]
-			if !ok {
-				mine = &idemEntry{done: make(chan struct{}), fingerprint: fp}
-				h.idem[id] = mine
-			}
-			h.idemMu.Unlock()
-			if !ok {
-				break
-			}
-			if prev.fingerprint != fp {
-				writeErr(w, &domain.APIError{Code: CodeIdemConflict, Message: "this Idempotency-Key was used with a different body"})
-				return
-			}
-			select {
-			case <-prev.done:
-			case <-r.Context().Done():
-				return
-			}
-			h.idemMu.Lock()
-			kept := h.idem[id] == prev
-			h.idemMu.Unlock()
-			if kept {
-				for k, v := range prev.header {
-					w.Header()[k] = v
-				}
-				w.Header().Set(IdempotentReplayHeader, "true")
-				w.WriteHeader(prev.status)
-				_, _ = w.Write(prev.body)
-				return
-			}
-			// The first request failed with a server error and wasn't kept: try again.
-		}
-		rec := httptest.NewRecorder()
-		finished := false
-		defer func() {
-			h.idemMu.Lock()
-			if finished && rec.Code < http.StatusInternalServerError {
-				// ponytail: ceiling: replay records live in process memory for its lifetime; a
-				// restart forgets them. Upgrade path: a shared idempotency table once the API
-				// wave lands one. Trigger: the core gains a durable idempotency store.
-				mine.status, mine.body, mine.header = rec.Code, rec.Body.Bytes(), rec.Header().Clone()
-			} else {
-				delete(h.idem, id)
-			}
-			h.idemMu.Unlock()
-			close(mine.done)
-		}()
-		fn(rec, r, c)
-		finished = true
-		for k, v := range rec.Header() {
-			w.Header()[k] = v
-		}
-		w.WriteHeader(rec.Code)
-		_, _ = w.Write(rec.Body.Bytes())
+		h.memoryWrite(w, r, c, fn)
 	})
+}
+
+// memoryWrite replays an Idempotency-Key from this process. Layout routes use the
+// durable store instead when Handler.Idem is set.
+func (h *Handler) memoryWrite(w http.ResponseWriter, r *http.Request, c Caller, fn handlerFunc) {
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" {
+		fn(w, r, c)
+		return
+	}
+	if len(key) > limits().IdemKeyChars { // the contract's Idempotency-Key maxLength
+		writeErr(w, invalid("Idempotency-Key", "an Idempotency-Key is at most 200 characters"))
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, limits().MaxPackageBytes+1))
+	if err != nil {
+		writeErr(w, invalid("body", "the request body is unreadable"))
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	// The fingerprint covers the content type too, so a multipart upload's boundary
+	// and parts count as its body.
+	sum := sha256.Sum256(append([]byte(r.Header.Get("Content-Type")+"\n"), raw...))
+	fp := hex.EncodeToString(sum[:])
+	id := string(c.Principal.UserID) + "|" + c.Principal.ModuleID + "|" + r.Method + " " + r.URL.Path + "|" + key
+	// A repeat of a key still in flight waits for that request only; other keys and
+	// callers run concurrently (slow AI calls, backups, contract fetches).
+	var mine *idemEntry
+	for mine == nil {
+		h.idemMu.Lock()
+		prev, ok := h.idem[id]
+		if !ok {
+			mine = &idemEntry{done: make(chan struct{}), fingerprint: fp}
+			h.idem[id] = mine
+		}
+		h.idemMu.Unlock()
+		if !ok {
+			break
+		}
+		if prev.fingerprint != fp {
+			writeErr(w, &domain.APIError{Code: CodeIdemConflict, Message: "this Idempotency-Key was used with a different body"})
+			return
+		}
+		select {
+		case <-prev.done:
+		case <-r.Context().Done():
+			return
+		}
+		h.idemMu.Lock()
+		kept := h.idem[id] == prev
+		h.idemMu.Unlock()
+		if kept {
+			status, body := prev.status, prev.body
+			if strings.Contains(r.URL.Path, "/layout-pages/") && !hasScope(c.Scopes, "layouts:read") && prev.status >= http.StatusOK && prev.status < http.StatusMultipleChoices {
+				status, body = http.StatusOK, []byte("{\"acknowledged\":true}\n")
+			}
+			for k, v := range prev.header {
+				w.Header()[k] = v
+			}
+			w.Header().Set(IdempotentReplayHeader, "true")
+			w.WriteHeader(status)
+			_, _ = w.Write(body)
+			return
+		}
+		// The first request failed with a server error and wasn't kept: try again.
+	}
+	rec := httptest.NewRecorder()
+	finished := false
+	defer func() {
+		h.idemMu.Lock()
+		if finished && rec.Code < http.StatusInternalServerError {
+			// ponytail: ceiling: replay records live in process memory for its lifetime; a
+			// restart forgets them. Upgrade path: a shared idempotency table once the API
+			// wave lands one. Trigger: the core gains a durable idempotency store.
+			mine.status, mine.body, mine.header = rec.Code, rec.Body.Bytes(), rec.Header().Clone()
+		} else {
+			delete(h.idem, id)
+		}
+		h.idemMu.Unlock()
+		close(mine.done)
+	}()
+	fn(rec, r, c)
+	finished = true
+	for k, v := range rec.Header() {
+		w.Header()[k] = v
+	}
+	w.WriteHeader(rec.Code)
+	_, _ = w.Write(rec.Body.Bytes())
 }
 
 func decode(r *http.Request, v any) error {

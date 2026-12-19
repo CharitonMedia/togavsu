@@ -1,10 +1,19 @@
-{{define "link.html"}}{{template "subnav" .}}{{$csrf := .CSRF}}{{with .Data}}
+{{define "link.html"}}{{template "subnav" .}}{{with .Data}}
 <h2>Link {{.Title}} to a matter</h2>
+{{end}}{{.Layout.Tools}}
+{{template "sync-panels" .}}
+{{with .Data}}<p><a href="/calendar/events/{{.ID}}">Back to the event</a></p>{{end}}
+{{end}}
+
+{{define "link-panel"}}{{$id := .P.ID}}{{$csrf := .V.CSRF}}{{with .V.Data}}
+{{if eq $id "event"}}
 <p>{{.When}}. It came in from an outside calendar. Once it's linked it becomes a Togavsu event on the matter and goes out to the linked calendars.</p>
+{{else if eq $id "search"}}
 <form method="get" action="/calendar/connected/events/{{.ID}}/link">
   <label>Find a matter <input name="q" value="{{.Query}}" placeholder="Name or number"></label>
   <button type="submit">Search</button>
 </form>
+{{else if eq $id "matches"}}
 {{if .Searched}}{{if .Matters}}
 <form method="post" action="/calendar/connected/events/{{.ID}}/link">
   <input type="hidden" name="csrf" value="{{$csrf}}">
@@ -16,6 +25,7 @@
   </label>
   <button type="submit">Link to this matter</button>
 </form>
-{{else}}<p>No matter matches "{{.Query}}". Try part of the name or the matter number.</p>{{end}}{{end}}
-<p><a href="/calendar/events/{{.ID}}">Back to the event</a></p>
+{{else}}<p>No matter matches "{{.Query}}". Try part of the name or the matter number.</p>{{end}}
+{{else}}<p class="muted">Search for a matter to see matches here. Outside Customize, this panel shows only after a search.</p>{{end}}
+{{end}}
 {{end}}{{end}}

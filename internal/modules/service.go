@@ -55,7 +55,10 @@ type Deps struct {
 	Help     Help
 	Widgets  Widgets
 	// Nav is the sidebar's module entries; nil leaves the sidebar to the core entries.
-	Nav     Nav
+	Nav Nav
+	// Pages registers enabled modules' layout_pages with the dashboard and serves the
+	// module layout calls; nil leaves module screens without per-user layouts.
+	Pages   LayoutPages
 	Runtime Runtime
 	Backups Backups
 	// Signing checks package signatures (*marketplace.Service). Nil refuses every
@@ -1254,6 +1257,11 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 			errs = append(errs, "sidebar: "+err.Error())
 		}
 	}
+	if s.d.Pages != nil {
+		if err := s.d.Pages.AddModulePages(r.ID, m.PageLayouts()); err != nil {
+			errs = append(errs, "layout pages: "+err.Error())
+		}
+	}
 	if s.d.Runtime != nil {
 		s.beginDeploy(r.ID)
 		dep, err := s.deployment(ctx, r, m)
@@ -1373,6 +1381,9 @@ func (s *Service) bringDown(ctx context.Context, module string, remove bool) []s
 	}
 	if s.d.Nav != nil {
 		s.d.Nav.RemoveModuleNav(module)
+	}
+	if s.d.Pages != nil {
+		s.d.Pages.RemoveModulePages(module)
 	}
 	if s.d.Help != nil {
 		var err error
@@ -2605,6 +2616,11 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 		if s.d.Nav != nil {
 			if err := s.d.Nav.AddModuleNav(in.ID, NavEntries(in.Manifest), s.badgeCounter(in.ID, in.Manifest)); err != nil {
+				return err
+			}
+		}
+		if s.d.Pages != nil {
+			if err := s.d.Pages.AddModulePages(in.ID, in.Manifest.PageLayouts()); err != nil {
 				return err
 			}
 		}

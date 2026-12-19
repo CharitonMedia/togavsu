@@ -1,18 +1,16 @@
 {{template "subnav" .}}
-{{with .Item}}
-<section class="dt-item" aria-labelledby="what">
-  <h2 id="what"><span class="dt-flag">{{.Label}}</span> <a href="/files/{{.FileID}}" data-file-id="{{.FileID}}">{{.FileName}}</a></h2>
+{{template "dt-panels" .}}
+{{define "dtp-item-file"}}{{with .Item}}<div class="dt-item">
+  <p class="dt-what"><span class="dt-flag">{{.Label}}</span> <a href="/files/{{.FileID}}" data-file-id="{{.FileID}}">{{.FileName}}</a></p>
   <p>{{.Detail}}</p>
   {{if .Flags}}<p>Flags on this file: {{range $i, $f := .Flags}}{{if $i}}, {{end}}<span class="dt-flag">{{$f.Label}}</span>{{end}}</p>{{end}}
   <p>{{if .Download}}<a href="{{.Download}}">Download the file</a>{{end}}</p>
-  {{with .Evidence}}<h3>Text written to give orders to an AI model</h3>
-  <p>Doc Tender quotes it here and nowhere else. Nothing in it was followed.</p>
+</div>{{end}}{{end}}
+{{define "dtp-item-evidence"}}{{with .Item}}{{with .Evidence}}<p>Doc Tender quotes it here and nowhere else. Nothing in it was followed.</p>
   <ul class="dt-evidence">{{range .}}<li>{{.Where}}: {{.Why}}{{if .Excerpt}}<blockquote><code>{{.Excerpt}}</code></blockquote>{{end}}</li>{{end}}</ul>
-  {{end}}<h3>Doc Tender's best answer</h3>
-  <pre class="dt-best">{{.BestJSON}}</pre>
-</section>
-{{end}}
-<form method="post" action="/doc-tender/review/{{.Item.ID}}" class="dt-resolve">
+{{end}}{{end}}{{end}}
+{{define "dtp-item-best"}}{{with .Item}}<pre class="dt-best">{{.BestJSON}}</pre>{{end}}{{end}}
+{{define "dtp-item-decide"}}<form method="post" action="/doc-tender/review/{{.Item.ID}}" class="dt-resolve">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <fieldset>
     <legend>Decide</legend>
@@ -32,4 +30,4 @@
     <p><label for="note">Note</label> <input id="note" name="note"></p>
   </fieldset>
   <button type="submit">Save decision</button>
-</form>
+</form>{{end}}
