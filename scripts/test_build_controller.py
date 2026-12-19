@@ -5300,7 +5300,8 @@ class LimitResetTests(unittest.TestCase):
                      "Rate limit exceeded", "Resource has been exhausted (e.g. check quota).", "Out of credits"):
             self.assertTrue(build_controller.LIMIT_TEXT.search(text), text)
         for text in ("Tests failed: 429 passed, 2 failed", "Implemented the login form", "Done.",
-                     "Tests failed in the rate limit handler", "Added quota checks to the upload API"):
+                     "Tests failed in the rate limit handler", "Added quota checks to the upload API",
+                     "go test: exceeded the time limit", "Agent hit the context limit"):
             self.assertFalse(build_controller.LIMIT_TEXT.search(text), text)
 
 
@@ -5392,6 +5393,20 @@ class RolloverLaneTests(unittest.TestCase):
         limits = (self.state / "worker-limits.json").read_text()
         self.remote.run(self.record, run)
         self.assertEqual((self.state / "worker-limits.json").read_text(), limits)
+
+    def test_a_failed_branch_read_puts_the_lane_back_before_anything_is_sent(self):
+        remote = self.lanes()
+        self.launch()
+        remote.mark_limited("cursor", "usage limit reached")
+        real = remote.branch_head
+        remote.branch_head = lambda branch: (_ for _ in ()).throw(RuntimeError("gh: connection reset"))
+        with self.assertRaises(RuntimeError):
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        agent = remote.load()[LANE_AGENT]
+        self.assertEqual((agent["worker"], agent.get("rollovers"), len(agent["runs"])), ("cursor", None, 1))
+        remote.branch_head = real
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "fix"}})
+        self.assertEqual(remote.load()[LANE_AGENT]["worker"], "zen")
 
     def test_a_later_reset_is_kept_when_another_lane_reports_no_time(self):
         remote = self.lanes()
@@ -5528,6 +5543,8 @@ class RolloverTagLaneTests(unittest.TestCase):
 
     def test_a_review_or_edited_cursor_comment_is_never_a_limit_refusal(self):
         for body, edited in (("Bugbot: this handler ignores the provider's rate limit exceeded response", True),
+                             ("Bugbot: HTTP 429 responses are mishandled", False),
+                             ("The upload handler returns 429 Too Many Requests without a Retry-After.", False),
                              ("Rate limit exceeded is not handled here. " + build_controller.TAG_AGENT_LINK + "x", False)):
             with self.subTest(body=body):
                 self.state = Path(tempfile.mkdtemp())
@@ -5607,6 +5624,41 @@ class RolloverControllerTests(unittest.TestCase):
         self.assertIn("hit its usage limit", subject)
         self.assertIn("now on NVIDIA", mail)
         self.assertIn("https://github.com/CharitonMedia/togavsu/pull/7", mail)
+
+    def test_rollover_forwards_only_the_instruction_and_keeps_its_end(self):
+        correction = ("Continue on the same branch.\n\n## Current assignment\n\n{}\n\n## Correction\n\n"
+                      + "x" * 50_000 + "FINDING: fix store.go")
+        self.lane["bc-one"]["runs"][0]["prompt_z"] = base64.b64encode(zlib.compress(
+            (correction + "\n\n" + build_controller.CI_OWNERSHIP).encode())).decode()
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        text = [c for c in self.remote.calls if c[0] == "POST" and c[1].endswith("/runs")][0][2]["prompt"]["text"]
+        forwarded = text.split(build_controller.ROLLOVER_MARK, 1)[1]
+        self.assertIn("FINDING: fix store.go", forwarded)
+        self.assertNotIn("## Current assignment", forwarded)
+        self.assertLess(len(forwarded), 41_000)
+        # A second rollover forwards the same instruction, not the first rollover's whole prompt.
+        self.lane["bc-one"]["runs"].append({"id": "run-new", "prompt_z": base64.b64encode(zlib.compress(text.encode())).decode()})
+        self.record.pop("intent", None)
+        self.record["last_dispatched_run_observed"] = True
+        self.controller.roll_over("one", self.record, self.limited_snapshot("run-new"))
+        again = [c for c in self.remote.calls if c[0] == "POST" and c[1].endswith("/runs")][-1][2]["prompt"]["text"]
+        self.assertEqual(again.count(build_controller.ROLLOVER_MARK), 1)
+        self.assertEqual(again.count("## Current assignment"), 1)
+
+    def test_a_lane_without_a_pr_gets_its_switch_comment_once_the_pr_exists(self):
+        self.lane["bc-one"]["pr"] = None
+        self.record.pop("pr")
+        self.lane["bc-one"]["rollovers"] = [{"from": "cursor", "to": "nvidia", "time": "t",
+            "limit": {"until": "2026-12-19T07:00:00+00:00", "reset_given": False}}]
+        self.controller.notice_reroutes("one", self.record)
+        self.assertEqual(self.comments(), [])
+        self.assertEqual(len(self.controller.state["rollover_notices"]), 1)  # The email does not wait.
+        self.lane["bc-one"]["pr"] = 7
+        self.controller.notice_reroutes("one", self.record)
+        self.controller.notice_reroutes("one", self.record)
+        self.assertEqual(len(self.comments()), 1)
+        self.assertIn("since it gave no reset time", self.comments()[0][2]["body"])
+        self.assertEqual(len(self.controller.state["rollover_notices"]), 1)
 
     def test_a_switch_made_by_an_ordinary_correction_is_announced_too(self):
         # Another lane already marked the worker limited; this lane moves inside an ordinary correction.

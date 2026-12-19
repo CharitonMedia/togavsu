@@ -374,7 +374,8 @@ jobs:
               > "$RUNNER_TEMP/lane-opencode.txt" 2> >(tee -a "$errors" >&2) || status=$?
             python3 -I -c 'import json, pathlib, sys; t = pathlib.Path(sys.argv[1]); print(json.dumps({"result": t.read_text(errors="replace")[-8000:] if t.exists() else "", "is_error": sys.argv[2] != "0", "subtype": "opencode " + sys.argv[3] + " exit " + sys.argv[2]}))' \
               "$RUNNER_TEMP/lane-opencode.txt" "$status" "$chosen" > "$RUNNER_TEMP/lane-claude.json"
-            [ "$status" = 0 ] || tail -c 4000 "$RUNNER_TEMP/lane-opencode.txt" >> "$errors"
+            # OpenCode prints its own error last; only those lines, not the work output before them, are read for a limit.
+            [ "$status" = 0 ] || tail -n 3 "$RUNNER_TEMP/lane-opencode.txt" >> "$errors"
             rm -f "$RUNNER_TEMP/lane-opencode.txt"
             exit "$status"
           elif [ "$LANE_WORKER" = codex ]; then
@@ -512,10 +513,10 @@ jobs:
           # A worker that failed on its usage limit says so in its error output or final message. Only the lines
           # that say so go to the controller, which moves the lane to the next worker; any other failure sends none.
           # Mirrors LIMIT_TEXT in scripts/build_controller.py: a provider's own words, not a topic the code is about.
-          LIMIT = re.compile(r"usage limit (?:reached|exceeded|hit)|(?:reached|exceeded|hit) (?:your|the) (?:\w+ )?(?:usage )?limit"
+          LIMIT = re.compile(r"usage limit (?:reached|exceeded|hit)|(?:reached|exceeded|hit) (?:your|the) (?:usage |rate |spend )?limit\b"
                              r"|rate limit (?:reached|exceeded)|rate_limit_error|too many requests|(?:HTTP|status|error|code)[ :]*429\b"
                              r"|out of credits|insufficient (?:credits?|balance|funds)|credit balance is too low"
-                             r"|resource has been exhausted|quota exceeded|exceeded your (?:\w+ )?quota", re.I)
+                             r"|resource has been exhausted|quota exceeded|exceeded your (?:usage |api |request |daily |monthly )?quota", re.I)
           limit_text, retry_after = "", None
           if os.environ["CLAUDE_OUTCOME"] != "success":
               errors = (temp / "lane-errors.txt").read_text(errors="replace")[-20000:] if (temp / "lane-errors.txt").is_file() else ""

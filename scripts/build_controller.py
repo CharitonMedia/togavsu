@@ -580,10 +580,15 @@ WORKER_NAMES = {"cursor-tag": "Cursor (GitHub app)", "cursor": "Cursor CLI", "cl
                 "codex": "Codex", "zen": "OpenCode Zen", "nvidia": "NVIDIA"}
 # A worker's own message that it is out of usage, rate limited or out of credits. Read only from the worker's error
 # output or from a Cursor reply that is not a finished run, never from the code or a summary of finished work.
-LIMIT_TEXT = re.compile(r"usage limit (?:reached|exceeded|hit)|(?:reached|exceeded|hit) (?:your|the) (?:\w+ )?(?:usage )?limit"
+LIMIT_TEXT = re.compile(r"usage limit (?:reached|exceeded|hit)|(?:reached|exceeded|hit) (?:your|the) (?:usage |rate |spend )?limit\b"
                         r"|rate limit (?:reached|exceeded)|rate_limit_error|too many requests|(?:HTTP|status|error|code)[ :]*429\b"
                         r"|out of credits|insufficient (?:credits?|balance|funds)|credit balance is too low"
-                        r"|resource has been exhausted|quota exceeded|exceeded your (?:\w+ )?quota", re.I)
+                        r"|resource has been exhausted|quota exceeded|exceeded your (?:usage |api |request |daily |monthly )?quota", re.I)
+# Cursor's GitHub app tells the person who tagged it, in the second person; a review or summary about rate limits
+# in the code does not. Only such a reply, as Cursor's first answer to a tag, is taken as its usage limit.
+TAG_LIMIT_TEXT = re.compile(r"\byou(?:'ve| have|'re| are)?\b[^.\n]{0,60}?(?:usage limit|spend limit|rate limit|out of (?:usage|credits|requests)"
+                            r"|(?:hit|reached|exceeded) (?:your|the) (?:usage |spend |rate |monthly |weekly )?limit\b)"
+                            r"|usage limit (?:reached|exceeded)|upgrade your (?:plan|subscription)", re.I)
 LANE_PROMPT_LIMIT = 60_000  # GitHub caps a workflow_dispatch payload at 65,535 characters.
 LANE_ARTIFACT_LIMIT = 300_000_000
 LANE_DISPATCH_GRACE = dt.timedelta(minutes=15)  # A dispatched run appears within seconds, even while queued.
@@ -612,6 +617,9 @@ TAG_COMPARE_LIMIT = 250  # GitHub's compare endpoint lists at most 250 commits.
 
 class LaneRejected(ValueError):
     """The lane run finished but its result cannot be published; report the run as ERROR."""
+
+
+ROLLOVER_MARK = "\n\n## The instruction the stopped run was working on\n\n"
 
 
 class WorkersLimited(RuntimeError):
@@ -968,11 +976,14 @@ class ActionsRemote(Remote):
             return None
 
     def dispatch(self, registry, agent_id, prompt):
+        runs = len(registry[agent_id]["runs"])
         moved = self.reroute(registry, agent_id)
         try:
             return self.dispatch_on(registry, agent_id, prompt, (moved or {}).get("head"))
-        except DispatchRefused:
-            if moved is not None:
+        except BaseException:
+            # Nothing recorded means nothing was sent (a refusal, or a failed branch read before the run was saved):
+            # the lane goes back on its worker. A recorded run may have been sent, so it stays where it went.
+            if moved is not None and len(registry[agent_id]["runs"]) == runs:
                 self.unroute(registry, agent_id)
             raise
 
@@ -1492,8 +1503,9 @@ class ActionsRemote(Remote):
             # not edited since posted, without the agent link every acknowledgement carries, and with nothing pushed
             # since the tag. A Bugbot review or a finished run's summary is never taken for it.
             first = window[:1]
-            refusal = next((c for c in first if TAG_WORKING not in body(c) and not ids(c) and LIMIT_TEXT.search(body(c))
-                            and TAG_AGENT_LINK not in body(c) and c.get("updated_at") in (None, c.get("created_at"))), None)
+            refusal = next((c for c in first if TAG_WORKING not in body(c) and not ids(c) and TAG_LIMIT_TEXT.search(body(c))
+                            and "bugbot" not in body(c).lower() and TAG_AGENT_LINK not in body(c)
+                            and c.get("updated_at") in (None, c.get("created_at"))), None)
             if refusal and entry.get("base") and self.branch_head(agent["branch"]) != entry["base"]:
                 refusal = None
             if refusal:
@@ -2148,6 +2160,7 @@ class Controller:
             record.pop("waiting", None)
         if record.get("halted") or record.get("completed"):
             return False
+        self.notice_reroutes(task, record)  # A switch from any path, announced once and commented once a PR exists.
         self.flag_volume(record)
         record["agent_status"] = snapshot["status"]
         if not record.get("expected_branch"):
@@ -2928,14 +2941,22 @@ class Controller:
         self.reset_fixed_problems(task, record, ["interrupted"], "worker reached its usage limit")
         name, key = WORKER_NAMES.get(limit["worker"], limit["worker"]), "rollover:" + run_id
         previous = self.remote.run_prompt(record["agent_id"], run_id) if hasattr(self.remote, "run_prompt") else None
-        if previous and len(previous) > 40_000:
-            previous = previous[:40_000] + "\n\n[The rest of this instruction was cut to fit; read the PR and its review findings.]"
+        if previous:
+            # Only the instruction itself, not the assignment and rules every prompt repeats: a rollover's own
+            # forwarded instruction, else a correction, else the whole launch prompt.
+            previous = previous.removesuffix("\n\n" + CI_OWNERSHIP)
+            for mark in (ROLLOVER_MARK, "\n\n## Correction\n\n"):
+                if mark in previous:
+                    previous = previous.rsplit(mark, 1)[1]
+                    break
+            if len(previous) > 40_000:  # Keep the end, where a correction's findings are.
+                previous = "[The start of this instruction was cut to fit.]\n\n" + previous[-40_000:]
         self.followup(task, record, snapshot, key,
             "Your previous run stopped because the build worker (" + name + ") reached its usage limit, not because "
             "of a problem in the work. You are taking over the same assignment, branch and pull request. Check what is "
             "already committed on the branch and in the PR body, then finish the remaining work, tests and PR "
             "evidence, and push. Do not merge or bypass gates."
-            + ("\n\n## The instruction the stopped run was working on\n\n" + previous if previous else ""), repair=False)
+            + (ROLLOVER_MARK + previous if previous else ""), repair=False)
         if key in record.get("delivered", []):
             return  # Sent: notice_reroutes, run after the dispatch, announced the switch.
         if not str(record.get("waiting", "")).startswith("Every build worker"):
@@ -2947,44 +2968,62 @@ class Controller:
                                        "reset_given": limit.get("reset_given"), "detail": limit.get("detail", "")})
 
     def notice_reroutes(self, task, record):
-        # Every move of this task's lane to another worker, whatever dispatch made it, gets one PR comment and joins
-        # the next rollover email.
+        # Every move of this task's lane to another worker, whatever dispatch made it, joins the next rollover email
+        # once, and gets one PR comment once the lane has a pull request (a lane that moved before its first commit
+        # gets its comment when the replacement opens one).
         if not hasattr(self.remote, "load") or self.dry:
             return
         registry = self.remote.load()
         lane = registry.get(record.get("agent_id"))
-        fresh = [m for m in (lane or {}).get("rollovers", []) if not m.get("noticed")]
-        if not fresh:
+        moves = (lane or {}).get("rollovers", [])
+        pr = (lane or {}).get("pr") or record.get("pr")
+        todo = [m for m in moves if not m.get("noticed") or (pr and not m.get("commented"))]
+        if not todo:
             return
-        for move in fresh:
+        for move in todo:
             limit = move.get("limit") or {}
-            self.add_notice(task, record, {"run_id": None, "from": move["from"], "to": move["to"],
-                "until": limit.get("until", ""), "reset_given": limit.get("reset_given"), "detail": limit.get("detail", ""),
-                "pr": lane.get("pr")})
-            move["noticed"] = now()
+            notice = {"run_id": None, "from": move["from"], "to": move["to"], "until": limit.get("until", ""),
+                      "reset_given": limit.get("reset_given"), "detail": limit.get("detail", ""), "pr": pr}
+            if not move.get("noticed"):
+                self.add_notice(task, record, notice, comment=False)
+                move["noticed"] = now()
+            if pr and not move.get("commented") and self.switch_comment(task, notice):
+                move["commented"] = now()
         self.remote.store(registry)
 
-    def add_notice(self, task, record, notice):
+    def add_notice(self, task, record, notice, comment=True):
         notice = dict({"task": task, "pr": record.get("pr"), "time": now(), "sent": False}, **notice)
         notice["pr"] = notice.get("pr") or record.get("pr")
         notices = self.state.setdefault("rollover_notices", [])
         notices.append(notice)
         del notices[:-50]  # Keep the recent history only.
         name, target = WORKER_NAMES.get(notice["from"], notice["from"]), notice.get("to")
-        when = ("at its reset time, " + notice["until"] if notice.get("reset_given")
-                else "after " + notice["until"] + ", since it gave no reset time")
         self.event(task, name + " reached its usage limit; " + ("moved to " + WORKER_NAMES.get(target, target)
-                   if target else "waiting for a free worker") + "; " + name + " is tried again " + when)
-        if notice["pr"] and not self.dry:
-            text = ("Build worker switch: " + name + " reached its usage limit on this assignment. "
-                    + ("The work continues on " + WORKER_NAMES.get(target, target) + ", on this branch and pull request. "
-                       if target else "Every other build worker is at its limit too, so the work waits on this branch. ")
-                    + name + " gets new work again " + when + ".")
-            try:
-                self.remote.gh("issues/" + str(notice["pr"]) + "/comments", "POST", {"body": text})
-            except Exception as error:  # The comment is a courtesy; the email and status carry the switch.
-                self.event(task, "Rollover comment failed: " + type(error).__name__)
+                   if target else "waiting for a free worker") + "; " + name + " is tried again " + self.retry_words(notice))
+        if comment and notice["pr"]:
+            self.switch_comment(task, notice)
         self.save()
+
+    @staticmethod
+    def retry_words(notice):
+        return ("at its reset time, " + notice["until"] if notice.get("reset_given")
+                else "after " + notice["until"] + ", since it gave no reset time")
+
+    def switch_comment(self, task, notice):
+        # One comment on the lane's pull request for one switch. True once posted; a failure is retried next tick.
+        if self.dry:
+            return False
+        name, target = WORKER_NAMES.get(notice["from"], notice["from"]), notice.get("to")
+        text = ("Build worker switch: " + name + " reached its usage limit on this assignment. "
+                + ("The work continues on " + WORKER_NAMES.get(target, target) + ", on this branch and pull request. "
+                   if target else "Every other build worker is at its limit too, so the work waits on this branch. ")
+                + name + " gets new work again " + self.retry_words(notice) + ".")
+        try:
+            self.remote.gh("issues/" + str(notice["pr"]) + "/comments", "POST", {"body": text})
+            return True
+        except Exception as error:  # The comment is a courtesy; the email and status carry the switch.
+            self.event(task, "Rollover comment failed: " + type(error).__name__)
+            return False
 
     def send_rollover_notices(self):
         # Never raises: one email per tick lists every worker switch not yet sent; a failed send is retried later.
