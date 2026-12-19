@@ -5634,6 +5634,18 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertEqual(remote.load()[LANE_AGENT]["runs"][-1]["refused"]["reason"],
                          "Cursor did not answer within 15 minutes")
 
+    def test_silence_keeps_an_older_tags_instruction_before_deleting_it(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        run.pop("prompt_z")
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        remote.agent(self.record)
+        kept = remote.run_prompt(LANE_AGENT, run["id"])
+        self.assertTrue(kept and kept.startswith("Implement Togavsu assignment one."), kept)
+
     def test_a_review_or_edited_cursor_comment_is_never_a_limit_refusal(self):
         for body, edited in (("Bugbot: this handler ignores the provider's rate limit exceeded response", True),
                              ("Bugbot: HTTP 429 responses are mishandled", False),

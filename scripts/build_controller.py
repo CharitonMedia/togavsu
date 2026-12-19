@@ -1433,6 +1433,30 @@ class ActionsRemote(Remote):
                 return True
         return False
 
+    def tag_keep_prompt(self, registry, agent, entry):
+        # A run tagged by an older controller kept no copy of its instruction: keep the tag's own text before the tag
+        # is deleted, so the worker that picks the lane up later gets the correction it carried.
+        if entry.get("prompt_z") or not entry.get("comment_id"):
+            return
+        rid = entry["id"]
+        try:
+            text = self.gh("issues/comments/" + str(entry["comment_id"])).get("body") or ""
+        except RuntimeError as error:
+            if "HTTP 404" not in str(error):
+                raise
+            text = ""
+        # Only the instruction: not the old tag's request ID rule, prefix or marker, which a new tag repeats
+        # with its own ID.
+        prefix = TAG_PREFIX.format(id=rid, branch=agent["branch"])
+        text = text[len(prefix):] if text.startswith(prefix) else text
+        rule = text.rfind(TAG_ID_RULE.format(id=rid))
+        text = text[:rule] if rule >= 0 else text
+        text = "\n".join(line for line in text.splitlines()
+                         if "Request ID:" not in line and "<!-- togavsu-lane" not in line).strip()
+        if text:
+            entry["prompt_z"] = base64.b64encode(zlib.compress(text.encode(), 9)).decode()
+            self.store(registry)  # Saved before the tag is deleted, so a stop in between loses nothing.
+
     def tag_rerequest(self, registry, agent, entry, why):
         # The one re-request a run gets when Cursor's finish or its commits lack this run's ID. Recorded before the
         # POST, so a lost response is found by its marker; a second miss stops for the operator.
@@ -1567,26 +1591,8 @@ class ActionsRemote(Remote):
             # Nothing pushed since the tag it answers: the branch is where it was then.
             if refusal and entry.get("base") and self.branch_head(agent["branch"]) != entry["base"]:
                 refusal = None
-            if refusal and not entry.get("prompt_z") and entry.get("comment_id"):
-                # A run tagged by an older controller kept no copy of its instruction: keep the tag's own text before
-                # the tag is deleted, so the worker that takes over gets the correction it carried.
-                try:
-                    text = self.gh("issues/comments/" + str(entry["comment_id"])).get("body") or ""
-                except RuntimeError as error:
-                    if "HTTP 404" not in str(error):
-                        raise
-                    text = ""
-                # Only the instruction: not the old tag's request ID rule, prefix or marker, which a new tag repeats
-                # with its own ID.
-                prefix = TAG_PREFIX.format(id=rid, branch=agent["branch"])
-                text = text[len(prefix):] if text.startswith(prefix) else text
-                rule = text.rfind(TAG_ID_RULE.format(id=rid))
-                text = text[:rule] if rule >= 0 else text
-                text = "\n".join(line for line in text.splitlines()
-                                 if "Request ID:" not in line and "<!-- togavsu-lane" not in line).strip()
-                if text:
-                    entry["prompt_z"] = base64.b64encode(zlib.compress(text.encode(), 9)).decode()
-                    self.store(registry)  # Saved before the tag is deleted, so a stop in between loses nothing.
+            if refusal:
+                self.tag_keep_prompt(registry, agent, entry)
             if refusal:
                 for comment in (entry.get("comment_id"), (rereq or {}).get("comment_id")):
                     if comment:
@@ -1657,6 +1663,7 @@ class ActionsRemote(Remote):
             # to a tag in 15 minutes means Cursor is out. Nothing was pushed since the tag, so the tag is deleted (a
             # late start can't pick it up), the run counts as refused, and Cursor is marked limited until it is tried
             # again, as for a limit reply.
+            self.tag_keep_prompt(registry, agent, entry)
             for comment in (entry.get("comment_id"),):
                 if comment:
                     try:
