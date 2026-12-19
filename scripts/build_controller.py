@@ -1657,20 +1657,21 @@ class ActionsRemote(Remote):
             self.tag_stop(agent, entry, "Cursor never answered the re-request for request ID " + rid)
         elif entry.get("answered") or rereq:
             status = "RUNNING"
-        elif (posted and late and self.rollover and not acks and not entry.get("lost") and not self.dry
+        elif (posted and entry.get("comment_id") and self.rollover and not fresh and not acks
+              and not entry.get("unlinked_reply") and not entry.get("lost") and not self.dry
+              and start and start < clock - LANE_DISPATCH_GRACE
               and entry.get("base") and self.branch_head(agent["branch"]) == entry["base"]):
             # Cursor sends no message when it is out of usage; it just never answers. Patrick (Dec 18, 2026): no answer
             # to a tag in 15 minutes means Cursor is out. Nothing was pushed since the tag, so the tag is deleted (a
             # late start can't pick it up), the run counts as refused, and Cursor is marked limited until it is tried
-            # again, as for a limit reply.
+            # again, as for a limit reply. Only a tag the controller found (its comment ID known) and no Cursor reply
+            # at all since it, counted from the tag's own time; a lost POST or any reply keeps the operator hold.
             self.tag_keep_prompt(registry, agent, entry)
-            for comment in (entry.get("comment_id"),):
-                if comment:
-                    try:
-                        self.gh("issues/comments/" + str(comment), "DELETE")
-                    except RuntimeError as error:
-                        if "HTTP 404" not in str(error):
-                            raise
+            try:
+                self.gh("issues/comments/" + str(entry["comment_id"]), "DELETE")
+            except RuntimeError as error:
+                if "HTTP 404" not in str(error):
+                    raise
             entry["limit"] = {"text": "Cursor did not answer the tag within 15 minutes, so it is treated as out of usage",
                               "retry_after": None}
             entry["refused"] = {"reason": "Cursor did not answer within 15 minutes", "time": now()}

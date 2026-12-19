@@ -5634,6 +5634,29 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertEqual(remote.load()[LANE_AGENT]["runs"][-1]["refused"]["reason"],
                          "Cursor did not answer within 15 minutes")
 
+    def test_any_cursor_reply_keeps_the_operator_hold_after_fifteen_minutes(self):
+        for body in ("Please link your Cursor account to GitHub to use background agents.", None):
+            with self.subTest(body=body):
+                self.state = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, self.state)
+                remote = self.tag_lanes()
+                self.launch()
+                if body:
+                    remote.bot(body)
+                else:
+                    remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+                registry = remote.load()
+                registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+                    dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+                remote.store(registry)
+                try:
+                    remote.agent(self.record)
+                except Exception:
+                    pass  # The operator stop for an unanswered tag.
+                run = remote.load()[LANE_AGENT]["runs"][-1]
+                self.assertNotIn("refused", run)
+                self.assertFalse(remote.limited("cursor-tag"))
+
     def test_silence_keeps_an_older_tags_instruction_before_deleting_it(self):
         remote = self.tag_lanes()
         self.launch()
