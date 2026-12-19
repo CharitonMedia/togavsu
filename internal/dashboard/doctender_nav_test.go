@@ -46,7 +46,7 @@ func hasSection(nc NavContext, id string) bool {
 }
 
 // PRD 8.21 / AC-019: the review queue is the Doc Tender entry in the sidebar's Documents
-// section, with a live count, for admins and attorneys only; the count is the Doc Tender
+// section, with a live count, for admins, attorneys and staff; the count is the Doc Tender
 // service's answer for the viewer, so walled items the viewer can't read are not counted.
 func TestDocTenderSidebarEntryAndLiveCount(t *testing.T) {
 	ctx := context.Background()
