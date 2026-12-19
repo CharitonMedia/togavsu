@@ -132,12 +132,9 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 		return "", err
 	}
 	if a.app.Pool != nil {
-		result, err := a.app.Pool.ExecContext(r.Context(), `UPDATE core.portable_installation_identity SET provisional = FALSE
-			WHERE singleton AND installation_id = $1`, scope.Owner)
-		if err != nil {
-			return "", reviewUnavailable()
-		}
-		if rows, err := result.RowsAffected(); err != nil || rows != int64(1) {
+		var installationID string
+		if err := a.app.Pool.QueryRowContext(r.Context(), `UPDATE core.portable_installation_identity SET provisional = FALSE
+			WHERE singleton AND installation_id = $1 RETURNING installation_id`, scope.Owner).Scan(&installationID); err != nil {
 			return "", reviewUnavailable()
 		}
 	}
