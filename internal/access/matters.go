@@ -8,11 +8,10 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/repository"
 )
 
-// Reader loads matter walls and whether a client user is a party on the matter.
+// Reader loads whether a client user is a party on the matter.
 // Days and Matters apply the client access window (CORE-11): a closed matter stays
 // readable for Days() calendar days after closed_on; reopening restores access.
 type Reader struct {
-	Walls   repository.MatterWalls
 	Parties repository.MatterParties
 	Users   repository.Users
 	Matters repository.Matters
@@ -21,35 +20,14 @@ type Reader struct {
 	Now  func() time.Time
 }
 
-// View implements domain.WallReader. A matter with any wall row is walled.
-// An empty wall list is open to every role the policy allows. A wall always allows an
-// admin (domain.PassesWalls), on the wall's list or not.
-func (r Reader) View(ctx context.Context, p domain.Principal, matterID domain.ID) (domain.WallView, error) {
-	if r.Walls == nil {
-		return domain.WallView{}, domain.ErrWallReader
-	}
-	walls, err := r.Walls.List(ctx, repository.Filter{MatterID: matterID})
+// View implements domain.MatterReader. Every firm user reaches every matter; only the
+// client scope is resolved here.
+func (r Reader) View(ctx context.Context, p domain.Principal, matterID domain.ID) (domain.MatterView, error) {
+	client, err := r.clientMatter(ctx, p, matterID)
 	if err != nil {
-		return domain.WallView{}, err
+		return domain.MatterView{}, err
 	}
-	view := domain.WallView{}
-	for _, wall := range walls.Items {
-		if wall.MatterID != matterID {
-			continue
-		}
-		view.Walled = true
-		if wall.UserID == p.UserID {
-			view.Allows = true
-		}
-	}
-	if view.Walled && domain.PassesWalls(p) {
-		view.Allows = true
-	}
-	view.ClientMatter, err = r.clientMatter(ctx, p, matterID)
-	if err != nil {
-		return domain.WallView{}, err
-	}
-	return view, nil
+	return domain.MatterView{ClientMatter: client}, nil
 }
 
 func (r Reader) clientMatter(ctx context.Context, p domain.Principal, matterID domain.ID) (bool, error) {

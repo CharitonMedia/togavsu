@@ -496,7 +496,7 @@ var carryTables = map[string]string{
 	"payment_plan_occurrences": "payment plan installment", "fee_agreements": "fee agreement",
 	"contacts": "contact", "contact_addresses": "contact address", "contact_emails": "contact email",
 	"contact_phones": "contact phone", "contact_tags": "contact tag", "matters": "matter",
-	"matter_parties": "matter party", "matter_walls": "matter wall", "notes": "note", "note_tags": "note tag",
+	"matter_parties": "matter party", "notes": "note", "note_tags": "note tag",
 	"calendar_events": "calendar event", "calendar_event_attendees": "calendar attendee", "deadlines": "deadline",
 	"files": "file", "file_versions": "file version", "file_renditions": "file copy", "file_links": "file link",
 	"folders": "folder", "events": "timeline event", "audit_log": "history row", "users": "user",
