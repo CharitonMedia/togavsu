@@ -5686,6 +5686,23 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertNotIn("refused", run)
         self.assertTrue(run.get("stopped"))
 
+    def test_an_answer_after_a_silence_refusal_restores_the_operator_hold(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["dispatched_at"] = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        self.assertEqual(remote.agent(self.record)["status"], "ERROR")
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
+        self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 1)  # No new tag while it may run.
+
     def test_silence_keeps_an_older_tags_instruction_before_deleting_it(self):
         remote = self.tag_lanes()
         self.launch()

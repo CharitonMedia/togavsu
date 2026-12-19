@@ -1605,6 +1605,15 @@ class ActionsRemote(Remote):
                 entry["refused"] = {"reason": "Cursor answered with its usage limit", "time": now(),
                                     "comment_id": refusal["id"]}
                 self.store(registry)
+        if (entry.get("refused", {}).get("reason") == "Cursor did not answer within 15 minutes" and not self.dry
+                and (any(c["user"]["login"] == TAG_BOT and c["id"] > (entry.get("comment_id") or 0) for c in comments)
+                     or (entry.get("base") and self.branch_head(agent["branch"]) not in (None, entry["base"])))):
+            # Cursor answered (or pushed) after all, after the tag was withdrawn as silent: an agent may be running,
+            # so the run is no longer refused; it holds its slot and stops for the integration lead.
+            entry.pop("refused")
+            entry["lost"] = entry.get("lost") or now()
+            self.store(registry)
+            self.tag_stop(agent, entry, "Cursor answered request ID " + rid + " after its tag was withdrawn as silent")
         if entry.get("limit") and entry.get("refused"):
             return self.limit_snapshot(registry, agent, entry, {"status": "ERROR", "run_id": rid,
                 "git": {"branches": [branch]}, "updated_at": None, "created_at": entry["dispatched_at"]})
@@ -1630,8 +1639,8 @@ class ActionsRemote(Remote):
         # Measured from the tag itself when the controller found it on the pull request (dispatched_at is recorded
         # before the draft PR and the tag exist), else from the dispatch.
         # (With a rollover plan; without one the old timing from dispatch stands.)
-        tagged = (start if self.rollover and since and not rereq and entry.get("comment_id")
-                  and since.get("id") == entry["comment_id"] else None)
+        tagged = (start if self.rollover and not rereq and entry.get("comment_id")
+                  and any(c["id"] == entry["comment_id"] for c in comments) else None)  # Seen on the PR, not inferred.
         sent = max([t for t in (tagged, parse_time(entry["dispatched_at"])) if t] or [clock])  # The later of the two.
         late = sent < clock - LANE_DISPATCH_GRACE
         if done:
@@ -1679,7 +1688,8 @@ class ActionsRemote(Remote):
                     raise
             # Cursor may have answered between the read above and the delete: an agent may be running, so the run
             # keeps the operator hold rather than counting as refused.
-            if any(c["user"]["login"] == TAG_BOT and c["id"] > entry["comment_id"] for c in self.tag_comments(agent["pr"])):
+            if (any(c["user"]["login"] == TAG_BOT and c["id"] > entry["comment_id"] for c in self.tag_comments(agent["pr"]))
+                    or self.branch_head(agent["branch"]) != entry["base"]):
                 entry["lost"] = now()
                 self.store(registry)
                 self.tag_stop(agent, entry, "Cursor answered the tag for request ID " + rid + " just as it was withdrawn")
