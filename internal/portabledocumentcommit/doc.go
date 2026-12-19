@@ -24,7 +24,10 @@
 // read, and again inside the file transaction on the first write and on both
 // replay exits, where the session row is read FOR SHARE before the user and
 // folder rows. A sign-out or session deletion that arrives later waits for the
-// commit.
+// commit. Expiry is measured at a clock read after the session, user and
+// folder locks are all held, again after the in-transaction recheck, and, on a
+// replay, again after the stored original is verified, so a session that
+// expires while the commit waits or works is refused.
 //
 // Source file and version ids and the declared media type follow one rule at
 // planning, staging, approval, both file writers, and replay

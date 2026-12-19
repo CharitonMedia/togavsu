@@ -31,10 +31,21 @@ var ErrPortableAuthorization = errors.New("files: portable authorization require
 // ends. Nothing is stored or locked.
 var ErrPortableTransaction = errors.New("files: a portable import with a commit callback or arrival notice must own its transaction")
 
+// ErrPortableSessionEnded means a signed-in caller's browser session passed
+// its absolute or idle expiry while a replay with a commit callback verified
+// the stored original, after the callback had decided. The stored file is not
+// returned. Nothing was written.
+var ErrPortableSessionEnded = errors.New("files: the signed-in session expired before the stored original was returned")
+
 // portableImportFault runs inside the import transaction after the provenance
 // row is inserted. A non-nil error rolls the file, version, audit, and
 // provenance back and deletes the stored bytes.
 var portableImportFault func() error
+
+// portableReplayVerified runs inside a replay's transaction after the stored
+// original is verified and before the caller's session is measured again.
+// Tests move the clock from it. Production leaves it nil.
+var portableReplayVerified func()
 
 // PortableOriginal is one verified source original to store as a new matter
 // file. The caller has already checked the archive. This method rechecks the
@@ -338,13 +349,42 @@ func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in Porta
 		}
 		var err error
 		view, err = s.replayPortableOriginal(ctx, p, row)
-		return err
+		if err != nil {
+			return err
+		}
+		// Verifying the stored original reads it back from storage, which can
+		// take a while after the callback decided. Only time can end a
+		// signed-in session the callback holds, so its expiry is measured again
+		// at a fresh clock before the file is returned.
+		if portableReplayVerified != nil {
+			portableReplayVerified()
+		}
+		return s.portableSessionCurrent(ctx, p)
 	})
 	send()
 	if err != nil {
 		return PortableImported{}, err
 	}
 	return PortableImported{File: view, Repeated: true}, nil
+}
+
+// portableSessionCurrent refuses a signed-in caller whose browser session is
+// no longer live at this service's clock, read after the session row. Other
+// callers pass: a token has no expiry. The read is plain, on the open
+// transaction's connection, so it does not wait on a row the transaction
+// already holds.
+func (s *Service) portableSessionCurrent(ctx context.Context, p domain.Principal) error {
+	if p.Source != domain.SourceUI {
+		return nil
+	}
+	session, err := s.st.portableSessionRow(ctx, p, false)
+	if err != nil {
+		return err
+	}
+	if !session.liveAt(s.now()) {
+		return ErrPortableSessionEnded
+	}
+	return nil
 }
 
 func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal, row storedOriginal) (FileView, error) {
@@ -423,13 +463,15 @@ type PortableAuthorization struct {
 // caller.SessionID is live under the identity service's rule for a signed-in
 // request: the row exists, is a browser session, still belongs to
 // caller.UserID, is not revoked, and has not passed its absolute or idle
-// expiry at this service's clock. A signed-in caller without a session id is
-// refused. Sign-out, session deletion and a password change all revoke by an
-// UPDATE of that row; the FOR SHARE lock below makes such a revocation wait
-// until this transaction ends, or this read already sees it. The identity
-// service never holds a user row while it revokes a session, so locking the
-// session before the users cannot cycle with it. A request that slides the
-// session's idle time waits the same way.
+// expiry. Expiry is measured at this service's clock read after the session,
+// user and folder rows are all held, so a session that expired while this
+// call waited on any of those locks is refused. A signed-in caller without a
+// session id is refused. Sign-out, session deletion and a password change all
+// revoke by an UPDATE of that row; the FOR SHARE lock below makes such a
+// revocation wait until this transaction ends, or this read already sees it.
+// The identity service never holds a user row while it revokes a session, so
+// locking the session before the users cannot cycle with it. A request that
+// slides the session's idle time waits the same way.
 //
 // A bearer caller is allowed only while the token named by caller.TokenID is
 // live under the identity token store's rule: the row exists, is not revoked,
@@ -465,10 +507,11 @@ func (s *Service) LockPortableAuthorization(ctx context.Context, caller domain.P
 	}
 	callerOK := true
 	var scopes []string
+	var session portableSession
 	switch caller.Source {
 	case domain.SourceUI:
 		var err error
-		callerOK, err = s.st.portableSessionLive(ctx, caller, s.now(), true)
+		session, err = s.st.portableSessionRow(ctx, caller, true)
 		if err != nil {
 			return PortableAuthorization{}, err
 		}
@@ -505,6 +548,12 @@ func (s *Service) LockPortableAuthorization(ctx context.Context, caller domain.P
 			return PortableAuthorization{}, err
 		}
 	}
+	if caller.Source == domain.SourceUI {
+		// Every lock this decision needs is held now, and the waits for them
+		// are over. The clock is read here, not before the session lock, so
+		// a session that expired during any of those waits is refused.
+		callerOK = session.liveAt(s.now())
+	}
 	if !callerOK {
 		scopes = nil
 	}
@@ -525,8 +574,11 @@ func (s *Service) PortableTokenScopes(ctx context.Context, caller domain.Princip
 	}
 	switch caller.Source {
 	case domain.SourceUI:
-		live, err := s.st.portableSessionLive(ctx, caller, s.now(), false)
-		return live, nil, err
+		session, err := s.st.portableSessionRow(ctx, caller, false)
+		if err != nil {
+			return false, nil, err
+		}
+		return session.liveAt(s.now()), nil, nil
 	case domain.SourceAPIToken:
 		return s.st.portableTokenScopes(ctx, caller, false)
 	default:

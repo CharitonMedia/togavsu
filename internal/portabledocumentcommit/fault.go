@@ -52,7 +52,8 @@ func fireBeforeHold() error {
 
 // authorizationBarrier runs inside the file transaction after the user and
 // folder rows are locked and the staged original still matches, and before
-// that transaction commits. Production leaves it empty.
+// the final fresh-clock credential check and the commit. Production leaves it
+// empty.
 var authorizationBarrier atomic.Value
 
 type barrierFunc func()

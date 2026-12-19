@@ -193,6 +193,17 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 				return err
 			}
 			fireAuthorizationBarrier()
+			// The locked decision is made before the recheck, which reads
+			// the staged archive and the approval audit. A revocation waits
+			// on the held session or token row, but a signed-in session can
+			// still expire meanwhile, so the credential is decided once more
+			// at a fresh clock, after every other check and just before the
+			// transaction commits or the replay verifies the stored file. The
+			// read is a plain select on this transaction's connection, so it
+			// takes no row lock and cannot wait on one.
+			if err := s.currentToken(ctx, principal); err != nil {
+				return err
+			}
 			return ctx.Err()
 		},
 		// The approved original is a new arrival: once its own transaction
@@ -420,6 +431,10 @@ func writeErr(err error) error {
 	}
 	if errors.Is(err, files.ErrPortableTransaction) {
 		return ErrUnavailable
+	}
+	if errors.Is(err, files.ErrPortableSessionEnded) {
+		// The same answer as a session refused under the lock.
+		return portabledocumentapproval.ErrUnavailable
 	}
 	if errors.Is(err, portabledocuments.ErrRejected) {
 		return ErrUnavailable

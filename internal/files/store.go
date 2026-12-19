@@ -952,17 +952,35 @@ func (s *store) portableTokenScopes(ctx context.Context, caller domain.Principal
 // other prefixes; only a browser session authenticates a signed-in caller.
 const browserSessionPrefix = "s:"
 
-// portableSessionLive reads caller's browser session, FOR SHARE when lock is
-// set, and reports whether it is live under the identity service's rule for a
-// signed-in request: the row exists, is a browser session, still belongs to
-// caller.UserID, revoked_at is empty, and neither expires_at nor
-// idle_expires_at has passed at now. Sign-out and session deletion set
-// revoked_at; a password change revokes the user's other sessions the same
-// way. A caller without a session id is refused. The row is read on the
-// transaction's connection when one is open.
-func (s *store) portableSessionLive(ctx context.Context, caller domain.Principal, now time.Time, lock bool) (bool, error) {
+// portableSession is a browser session row as portableSessionRow read it.
+// held is false when the row is missing, revoked, another user's, or not a
+// browser session; expiry is then never consulted.
+type portableSession struct {
+	held          bool
+	expires, idle int64
+}
+
+// liveAt applies the identity service's expiry rule for a signed-in request
+// at now: neither expires_at nor idle_expires_at has passed. The caller takes
+// now after every wait that can come between the row read and the decision,
+// so a session that expired during a lock wait is refused.
+func (r portableSession) liveAt(now time.Time) bool {
+	at := domain.UnixMicroUTC(now)
+	return r.held && r.expires > at && r.idle > at
+}
+
+// portableSessionRow reads caller's browser session, FOR SHARE when lock is
+// set, and reports whether it is held under the identity service's rule for a
+// signed-in request apart from expiry: the row exists, is a browser session,
+// still belongs to caller.UserID, and revoked_at is empty. Sign-out and
+// session deletion set revoked_at; a password change revokes the user's other
+// sessions the same way. A caller without a session id is refused. Expiry is
+// left to liveAt, so the caller measures it at a clock read after the row and
+// any later lock is held. The row is read on the transaction's connection when
+// one is open.
+func (s *store) portableSessionRow(ctx context.Context, caller domain.Principal, lock bool) (portableSession, error) {
 	if caller.SessionID.IsZero() || caller.UserID.IsZero() || !caller.TokenID.IsZero() || caller.ModuleID != "" {
-		return false, nil
+		return portableSession{}, nil
 	}
 	query := `SELECT user_id, token_hash, expires_at, idle_expires_at, revoked_at FROM sessions AS portable_auth_session WHERE id = ?`
 	if lock {
@@ -973,14 +991,13 @@ func (s *store) portableSessionLive(ctx context.Context, caller domain.Principal
 	var revoked sql.NullInt64
 	err := s.row(ctx, query, string(caller.SessionID)).Scan(&user, &hash, &expires, &idle, &revoked)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return portableSession{}, nil
 	}
 	if err != nil {
-		return false, err
+		return portableSession{}, err
 	}
 	if revoked.Valid || domain.ID(user) != caller.UserID || !strings.HasPrefix(hash, browserSessionPrefix) {
-		return false, nil
+		return portableSession{}, nil
 	}
-	at := domain.UnixMicroUTC(now)
-	return expires > at && idle > at, nil
+	return portableSession{held: true, expires: expires, idle: idle}, nil
 }
