@@ -177,7 +177,7 @@ func (s *Service) ListParties(ctx context.Context, p domain.Principal, matter do
 		contact = contacts[0]
 	}
 	if !matter.IsZero() {
-		if err := s.gateMatter(ctx, p, matter, domain.ActionRead); err != nil {
+		if err := s.gateMatterShared(ctx, p, matter, domain.ActionRead, false); err != nil {
 			return nil, err
 		}
 		return s.db.Parties(matter, contact), nil
@@ -202,7 +202,7 @@ func (s *Service) GetParty(ctx context.Context, p domain.Principal, id domain.ID
 	if err != nil {
 		return domain.MatterParty{}, missing(err, "party")
 	}
-	if err := s.gateMatter(ctx, p, row.MatterID, domain.ActionRead); err != nil {
+	if err := s.gateMatterShared(ctx, p, row.MatterID, domain.ActionRead, false); err != nil {
 		return domain.MatterParty{}, err
 	}
 	if err := s.readableContact(ctx, p, row.ContactID); err != nil {

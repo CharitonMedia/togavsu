@@ -208,7 +208,7 @@ func (s *Service) clientMatter(ctx context.Context, p domain.Principal, matterID
 		return false
 	}
 	for _, party := range s.db.Parties(matterID, user.ContactID) {
-		if party.Role == "client" || party.Role == "authorized user" {
+		if party.Role == "client" {
 			return s.clientAccessOpen(ctx, matterID)
 		}
 	}
@@ -259,7 +259,7 @@ func (s *Service) batchViewFor(ctx context.Context, p domain.Principal) (*batchV
 	b := &batchView{user: p.UserID, client: map[domain.ID]bool{}}
 	if user, err := s.db.User(ctx, p.UserID); err == nil && !user.ContactID.IsZero() {
 		for _, party := range s.db.Parties(domain.ID(""), user.ContactID) {
-			if party.Role != "client" && party.Role != "authorized user" {
+			if party.Role != "client" {
 				continue
 			}
 			if s.clientAccessOpen(ctx, party.MatterID) {

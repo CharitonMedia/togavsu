@@ -319,3 +319,36 @@ func TestPGChangedByteFailsTheReadAndEmailsAdmins(t *testing.T) {
 		t.Fatalf("a corrupt file must stay listed: %v", err)
 	}
 }
+
+func TestPGMatterMoveRequiresExistingMatterBeforeCopyAndDelete(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	seedFiles(t, e, 1)
+	_, backend := e.s3()
+	req := MoveRequest{FromBackendID: e.local.ID, ToBackendID: backend.ID, Scope: "matter", MatterID: id(t)}
+	if _, err := e.svc.StartMove(ctx, e.admin, req); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("move start with missing matter: %v", err)
+	}
+	req.MatterID = e.open
+	move, err := e.svc.StartMove(ctx, e.admin, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.RunMove(ctx, move.ID); err != nil {
+		t.Fatal(err)
+	}
+	root := e.root + "/local"
+	oldCopies := localObjectFiles(t, root)
+	if oldCopies == 0 {
+		t.Fatal("the move left no source copies to check")
+	}
+	e.dir.mu.Lock()
+	delete(e.dir.matters, e.open)
+	e.dir.mu.Unlock()
+	if _, err := e.svc.ConfirmMove(ctx, e.admin, move.ID); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("move confirmation with missing matter: %v", err)
+	}
+	if got := localObjectFiles(t, root); got != oldCopies {
+		t.Fatalf("source copies changed from %d to %d", oldCopies, got)
+	}
+}

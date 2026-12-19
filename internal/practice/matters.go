@@ -497,7 +497,7 @@ func (s *Service) GetMarker(ctx context.Context, p domain.Principal, id domain.I
 	if !ok {
 		return MatterMarker{}, domain.NotFound("marker")
 	}
-	if err := s.gateMatter(ctx, p, row.MatterID, domain.ActionRead); err != nil {
+	if err := s.gateMatterShared(ctx, p, row.MatterID, domain.ActionRead, false); err != nil {
 		return MatterMarker{}, err
 	}
 	return row, nil
@@ -506,7 +506,7 @@ func (s *Service) GetMarker(ctx context.Context, p domain.Principal, id domain.I
 // ListMarkers returns pinned markers on matters the caller can see.
 func (s *Service) ListMarkers(ctx context.Context, p domain.Principal, matter domain.ID) ([]MatterMarker, error) {
 	if !matter.IsZero() {
-		if err := s.gateMatter(ctx, p, matter, domain.ActionRead); err != nil {
+		if err := s.gateMatterShared(ctx, p, matter, domain.ActionRead, false); err != nil {
 			return nil, err
 		}
 		return s.db.MatterMarkers(matter), nil
