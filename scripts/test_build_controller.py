@@ -5724,11 +5724,35 @@ class RolloverTagLaneTests(unittest.TestCase):
         with self.assertRaises(build_controller.DispatchRefused) as refused:
             remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
         self.assertTrue(refused.exception.halt)
+        self.assertTrue(refused.exception.live)  # The answered run keeps its worker slot.
         self.assertEqual(len(remote.comments), posted)  # No second tag while Cursor may be working.
         run = remote.load()[LANE_AGENT]["runs"][-1]
         self.assertNotIn("refused", run)
         self.assertTrue(run.get("stopped"))
         self.assertIn(9999, run["acks"])
+
+    def test_an_answer_landing_between_the_recheck_and_the_retry_tag_holds_both(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        real = remote.gh
+
+        def answered_first(path, method="GET", payload=None, binary=False):
+            if path == "issues/41/comments" and method == "POST":
+                remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")["id"] = 1001  # Just before the tag.
+                tag = real(path, method, payload, binary)
+                tag["id"] = 1002  # Comment IDs only grow.
+                return tag
+            return real(path, method, payload, binary)
+        remote.gh = answered_first
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        remote.gh = real
+        with self.assertRaises(build_controller.ObservationError):
+            remote.agent(self.record)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertTrue(old["acks"])
+        self.assertTrue(new.get("stopped"))
+        self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 2)
 
     def test_the_retry_tag_goes_out_when_cursor_stayed_silent(self):
         remote = self.silent_refusal()
@@ -5792,6 +5816,7 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertIn(status, ("RUNNING", "STOPPED"))  # Either way the run keeps its slot.
         run = remote.load()[LANE_AGENT]["runs"][-1]
         self.assertNotIn("refused", run)
+        self.assertIn(9999, run["acks"])  # Kept although it came after the usual window.
         self.assertFalse(remote.limited("cursor-tag"))
         self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 1)  # No new tag while it may run.
 

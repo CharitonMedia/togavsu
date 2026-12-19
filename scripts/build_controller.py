@@ -98,9 +98,10 @@ class AgentNotFound(Exception):
 class DispatchRefused(RuntimeError):
     """GitHub refused the dispatch, so nothing was sent; halt says a retry would not help."""
 
-    def __init__(self, message, halt=False):
+    def __init__(self, message, halt=False, live=False):
         super().__init__(message)
         self.halt = halt
+        self.live = live  # An earlier run on the lane may be working after all: it keeps its worker slot.
 
 
 class ObservationError(ValueError):
@@ -1291,7 +1292,6 @@ class ActionsRemote(Remote):
     def tag_dispatch(self, registry, agent_id, prompt):
         agent = registry[agent_id]
         run_id = "run-" + str(uuid.uuid4())
-        self.tag_recheck_silent(registry, agent)
         # A tag whose run the controller has not seen finish may still be in play, and a late answer to it would
         # carry its own ID, not this one's; one tag at a time keeps every push on the branch to one request.
         unanswered = [r["id"] for r in self.tag_unanswered(agent)]
@@ -1301,6 +1301,7 @@ class ActionsRemote(Remote):
         # A follow-up repeats the whole assignment for the lane workflow; on the pull request it is already in the
         # first tag, so send only the new instruction and keep the comment inside GitHub's limit.
         head = self.tag_branch_check(agent)
+        self.tag_recheck_silent(registry, agent)  # The last read before the tag goes out.
         lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
         return self.tag_post(registry, agent_id, prompt, head, run_id, lead, split, instruction)
 
@@ -1473,6 +1474,27 @@ class ActionsRemote(Remote):
         moved = head != entry.get("base") and (gone or head is not None)
         return bool(late or moved)
 
+    def tag_between(self, registry, agent, entry, comments):
+        # The tag before this one was withdrawn as silent and rechecked right before this one went out, but Cursor
+        # may have answered it in between. Comment IDs only grow, so a Cursor comment between the two tags answers
+        # the withdrawn one: both runs may be working, so the withdrawn run gets its hold back and this one stops.
+        if not entry.get("comment_id") or self.dry:
+            return
+        runs = agent["runs"][:agent["runs"].index(entry)] if entry in agent["runs"] else []
+        prev = next((r for r in reversed(runs) if r.get("comment_id") or r.get("tag_posted")), None)
+        if not prev or prev.get("refused", {}).get("reason") != TAG_SILENT or not prev.get("comment_id"):
+            return
+        between = [c for c in comments if c["user"]["login"] == TAG_BOT and prev["comment_id"] < c["id"] < entry["comment_id"]]
+        if not between:
+            return
+        self.tag_late_answer(agent, prev, between)
+        prev.pop("refused")
+        prev["lost"] = prev.get("lost") or now()
+        entry["lost"] = entry.get("lost") or now()
+        self.store(registry)
+        self.tag_stop(agent, entry, "Cursor answered request ID " + prev["id"] + " after its tag was withdrawn as silent, "
+                      "just as request ID " + entry["id"] + " was tagged")
+
     def tag_recheck_silent(self, registry, agent):
         # The newest tag withdrawn as silent is not in play, so it does not hold back a new tag. Cursor may still
         # have answered it since the last tick: checked once more right before a new tag is posted.
@@ -1491,7 +1513,7 @@ class ActionsRemote(Remote):
             last["lost"] = last.get("lost") or now()
             last["stopped"] = last.get("stopped") or {"reason": message, "time": now()}
             self.store(registry)
-            raise DispatchRefused(message, halt=True)
+            raise DispatchRefused(message, halt=True, live=True)
 
     def tag_rerequest(self, registry, agent, entry, why):
         # The one re-request a run gets when Cursor's finish or its commits lack this run's ID. Recorded before the
@@ -1578,6 +1600,7 @@ class ActionsRemote(Remote):
         comments = self.tag_comments(agent["pr"]) if agent.get("pr") else []
         rid, clock = entry["id"], dt.datetime.now(dt.timezone.utc)
         changed = self.tag_own(comments, entry, "comment_id", "<!-- togavsu-lane-run: " + rid + " -->")
+        self.tag_between(registry, agent, entry, comments)
         rereq = entry.get("rerequested")
         if rereq:
             changed = self.tag_own(comments, entry, "rerequested", TAG_REREQUEST_MARK.format(id=rid)) or changed
@@ -1607,6 +1630,12 @@ class ActionsRemote(Remote):
             if note:
                 entry["unlinked_reply"] = {"reply": body(note)[:300], "time": now()}
                 changed = True
+        if entry.get("withdrawing") and not entry.get("refused") and not self.dry:
+            # The tag was being withdrawn when the last tick stopped. A "Taking a look" since then is outside the
+            # usual window but answers this tag (it was the lane's only tag): keep it before the run stops for it.
+            kept = list(entry.get("acks", []))
+            self.tag_late_answer(agent, entry, comments)
+            changed = changed or entry.get("acks", []) != kept
         if changed:
             self.store(registry)
         # Only an unacknowledged first tag can be refused. A re-request follows work Cursor already pushed under
@@ -2030,8 +2059,10 @@ class Controller:
                 {"prompt": {"text": prompt + "\n\n" + CI_OWNERSHIP}})
         except DispatchRefused as error:
             # GitHub refused it, so nothing was sent: no uncertain delivery to hold for. Retry, up to three times.
+            # A refusal because the lane's withdrawn tag was answered after all keeps the slot for that run.
             record.pop("intent", None)
-            self.occupied -= 1
+            if not error.live:
+                self.occupied -= 1
             return self.dispatch_refused(task, record, "dispatch", error)
         except WorkersLimited as error:
             # Nothing was recorded or sent: every worker this lane could move to is at its limit. Wait, unstalled.
