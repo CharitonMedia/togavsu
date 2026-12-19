@@ -1533,7 +1533,10 @@ class ActionsRemote(Remote):
                 hits += [c for c in bot if run["comment_id"] < c["id"] < tag and c not in hits]
                 # Cursor links its agent from every acknowledgement and answers each tag once: a second one after
                 # this tag, carrying no other request's ID, may be the withdrawn tag's.
-                linked = [c for c in bot if c["id"] > tag and TAG_AGENT_LINK in (c.get("body") or "")
+                # Only up to this run's re-request, whose own acknowledgement is expected.
+                upto = ((entry.get("rerequested") or {}).get("comment_id")
+                        or (float("inf") if not entry.get("rerequested") else tag))
+                linked = [c for c in bot if tag < c["id"] < upto and TAG_AGENT_LINK in (c.get("body") or "")
                           and not ids(c) - {entry["id"]}]
                 if len(linked) > 1:
                     hits += [c for c in linked if c not in hits and not ids(c)]
@@ -1559,33 +1562,50 @@ class ActionsRemote(Remote):
         self.tag_stop(agent, entry, reason)
 
     def tag_recheck_silent(self, registry, agent):
-        # The newest tag withdrawn as silent is not in play, so it does not hold back a new tag. Cursor may still
-        # have answered it since the last tick: checked once more right before a new tag is posted.
+        # A tag withdrawn as silent is not in play, so it does not hold back a new tag. Cursor may still have answered
+        # one since the last tick: checked once more right before a new tag is posted. The newest withdrawn tag is
+        # answered by any later Cursor reply or push; an older one (a later run may even have been published since) by
+        # a Cursor reply carrying its request ID.
         last = next((r for r in reversed(agent["runs"]) if r.get("comment_id") or r.get("tag_posted")), None)
-        if not last or last.get("refused", {}).get("reason") != TAG_SILENT or not agent.get("pr") or self.dry:
+        silent = [r for r in agent["runs"] if r.get("refused", {}).get("reason") == TAG_SILENT and r.get("comment_id")]
+        if not silent or not agent.get("pr") or self.dry:
             return
         try:
-            answered = self.tag_late_answer(agent, last, self.tag_comments(agent["pr"]))
+            comments = self.tag_comments(agent["pr"])
+            bot = [c for c in comments if c["user"]["login"] == TAG_BOT]
+            answered = []
+            for run in silent:
+                hits = [c for c in bot if c["id"] > run["comment_id"]
+                        and run["id"] in TAG_REQUEST.findall(c.get("body") or "")]
+                self.tag_collect_acks(run, hits)
+                if hits or (run is last and self.tag_late_answer(agent, run, comments)):
+                    answered.append(run)
         except (RuntimeError, subprocess.TimeoutExpired, ObservationError) as error:
             # The comments could not be read, or the branch could not after none answered: nothing is known to be
             # running, and nothing is sent.
-            raise DispatchRefused("Could not recheck the withdrawn tag of request ID " + last["id"] + " on pull request #"
-                                  + str(agent["pr"]) + ", nothing was sent: " + str(error)[-200:]) from error
+            raise DispatchRefused("Could not recheck the withdrawn tags on pull request #" + str(agent["pr"])
+                                  + ", nothing was sent: " + str(error)[-200:]) from error
         if answered:
-            self.tag_hold_silent(registry, agent, "Cursor answered request ID " + last["id"] + " after its tag was "
-                                 "withdrawn as silent; nothing new was sent")
+            self.tag_hold_silent(registry, agent, "Cursor answered request ID " + ", ".join(r["id"] for r in answered)
+                                 + " after its tag was withdrawn as silent; nothing new was sent", answered)
 
-    def tag_hold_silent(self, registry, agent, reason):
-        # The newest tag withdrawn as silent was answered after all: it gets its hold and its worker slot back, saved
-        # in one write, and nothing new is sent.
-        last = next((r for r in reversed(agent["runs"]) if r.get("comment_id") or r.get("tag_posted")), None)
-        if not last or last.get("refused", {}).get("reason") != TAG_SILENT or self.dry:
+    def tag_hold_silent(self, registry, agent, reason, runs=None):
+        # Tags withdrawn as silent were answered after all (by default the newest tag, when it was): each gets its hold
+        # back and the lane keeps its worker slots, saved in one write, and nothing new is sent.
+        if runs is None:
+            last = next((r for r in reversed(agent["runs"]) if r.get("comment_id") or r.get("tag_posted")), None)
+            runs = [last] if last and last.get("refused", {}).get("reason") == TAG_SILENT else []
+        if not runs or self.dry:
             return
-        last.pop("refused")
-        last["lost"] = last.get("lost") or now()
-        self.tag_stop_note(agent, last, reason)
+        newest = runs[-1]
+        for run in runs:
+            run.pop("refused", None)
+            run["lost"] = run.get("lost") or now()
+            if run is not agent["runs"][-1]:
+                run["held_with"] = agent["runs"][-1]["id"]  # Live alongside the lane's newest run.
+            self.tag_stop_note(agent, run, reason)
         self.store(registry)
-        raise DispatchRefused(last["stopped"]["reason"], halt=True, live=True)
+        raise DispatchRefused(newest["stopped"]["reason"], halt=True, live=True)
 
     def tag_rerequest(self, registry, agent, entry, why):
         # The one re-request a run gets when Cursor's finish or its commits lack this run's ID. Recorded before the

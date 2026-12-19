@@ -5929,6 +5929,44 @@ class RolloverTagLaneTests(unittest.TestCase):
             remote.agent(self.record)
         self.assertNotIn("refused", remote.load()[LANE_AGENT]["runs"][-2])
 
+    def test_an_acknowledgement_of_the_retrys_re_request_is_not_the_withdrawn_tags(self):
+        remote = self.silent_refusal()
+        new = self.retry(remote)
+        remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "1")["id"] = new["comment_id"] + 1
+        registry = remote.load()
+        ask = {"id": new["comment_id"] + 2, "user": {"login": "pattalkslaw-del"}, "body": "@cursor Request ID: " + new["id"],
+               "created_at": "2026-12-14T00:20:00Z", "updated_at": "2026-12-14T00:20:00Z"}
+        remote.comments.append(ask)
+        registry[LANE_AGENT]["runs"][-1]["rerequested"] = {"time": build_controller.now(), "why": "x", "comment_id": ask["id"]}
+        remote.store(registry)
+        remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "2")["id"] = new["comment_id"] + 3
+        try:
+            remote.agent(self.record)
+        except build_controller.ObservationError:
+            pass
+        old = remote.load()[LANE_AGENT]["runs"][-2]
+        self.assertEqual(old["refused"]["reason"], build_controller.TAG_SILENT)
+        self.assertNotIn("held_with", old)
+
+    def test_a_reply_to_a_withdrawn_tag_after_a_published_retry_holds_the_next_tag(self):
+        remote = self.silent_refusal()
+        first = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        self.retry(remote)
+        registry = remote.load()
+        registry[LANE_AGENT]["runs"][-1]["published"] = {"head": remote.refs["cursor/togavsu-one-12345678"],
+                                                         "time": build_controller.now()}
+        remote.store(registry)
+        late = remote.bot("Taking a look! Request ID: " + first + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9000
+        posted = len(remote.comments)
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "next correction"}})
+        self.assertTrue(refused.exception.live)
+        self.assertEqual(len(remote.comments), posted)
+        held = next(r for r in remote.load()[LANE_AGENT]["runs"] if r["id"] == first)
+        self.assertNotIn("refused", held)
+        self.assertIn(9000, held["acks"])
+
     def test_the_retry_tag_goes_out_when_cursor_stayed_silent(self):
         remote = self.silent_refusal()
         remote.limits_path.write_text("{}")
