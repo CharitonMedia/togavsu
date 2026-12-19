@@ -26,4 +26,5 @@ jobs:
         with:
           go-version: "1.27"
           cache: false
+      - run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }}
       - run: bash scripts/verify/pr317-live-sms.sh

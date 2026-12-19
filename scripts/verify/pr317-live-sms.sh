@@ -3,7 +3,7 @@ set -euo pipefail
 root="$PWD"
 build="$RUNNER_TEMP/sms-pr317"
 mkdir -p "$build"
-echo "Candidate code: $(git rev-parse HEAD^)"
+echo "Candidate code: 6d3c90f40db6338cfcce11643b8ba0c9d8b7aa00"
 checkout() {
   git init -q "$build/$1"
   git -C "$build/$1" fetch -q --depth 1 "$2" "$3"
