@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
@@ -269,7 +270,14 @@ func (s *Service) ModuleDeleteSetup(ctx context.Context, p domain.Principal, mod
 	if l.Page != id {
 		return domain.NotFound("layout")
 	}
-	return s.commitLayout(ctx, p, layoutChange(p, "layout", "delete", l.Name, "", "layout.deleted"), "layout.deleted", "Deleted a setup on "+id, func(ctx context.Context) error {
+	raw, err := encodeWidgets(l.Widgets)
+	if err != nil {
+		return err
+	}
+	// The nested delete records nothing of its own. This change is the one audit row:
+	// the setup's id, what it held, and this module.
+	change := audit.Change{Entity: "layout", EntityID: setup, Field: "delete", Old: l.Name + "\n" + raw, New: "", Reason: "layout.deleted"}
+	return s.commitLayout(ctx, p, change, "layout.deleted", "Deleted a saved layout", func(ctx context.Context) error {
 		return s.DeleteLayout(ctx, p, setup)
 	})
 }
@@ -308,7 +316,8 @@ func (s *Service) ModuleRenameSetup(ctx context.Context, p domain.Principal, mod
 		return Layout{}, err
 	}
 	var l Layout
-	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "rename", cur.Name, name, "layout.updated"), "layout.updated", "Renamed a setup on "+id, func(ctx context.Context) error {
+	change := audit.Change{Entity: "layout", EntityID: setup, Field: "name", Old: cur.Name, New: name, Reason: "layout.updated"}
+	err = s.commitLayout(ctx, p, change, "layout.updated", "Updated a saved layout", func(ctx context.Context) error {
 		var err error
 		l, err = s.UpdateLayout(ctx, p, setup, &name, nil)
 		return err
@@ -323,15 +332,25 @@ func (s *Service) ModuleOverwriteSetup(ctx context.Context, p domain.Principal, 
 	if err != nil {
 		return Layout{}, err
 	}
-	if _, err := s.ownModuleSetup(ctx, p, id, setup); err != nil {
+	cur, err := s.ownModuleSetup(ctx, p, id, setup)
+	if err != nil {
 		return Layout{}, err
 	}
 	ws, err := s.WorkingOn(ctx, p, id)
 	if err != nil {
 		return Layout{}, err
 	}
+	prev, err := encodeWidgets(cur.Widgets)
+	if err != nil {
+		return Layout{}, err
+	}
+	next, err := encodeWidgets(ws)
+	if err != nil {
+		return Layout{}, err
+	}
 	var l Layout
-	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "overwrite", "", string(setup), "layout.updated"), "layout.updated", "Overwrote a setup on "+id, func(ctx context.Context) error {
+	change := audit.Change{Entity: "layout", EntityID: setup, Field: "widgets", Old: prev, New: next, Reason: "layout.updated"}
+	err = s.commitLayout(ctx, p, change, "layout.updated", "Updated a saved layout", func(ctx context.Context) error {
 		var err error
 		l, err = s.UpdateLayout(ctx, p, setup, nil, &ws)
 		return err

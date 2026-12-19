@@ -99,6 +99,8 @@
       posted.action = dup.update_path;
       add(posted, "csrf", csrf());
       add(posted, "kind", kind);
+      var cap = reviewID(null);
+      if (cap) add(posted, "capture", cap);
       add(posted, "idempotency_key", idem());
       add(posted, "update_idempotency_key", dup.key || "");
       Object.keys(fields).forEach(function (name) {
@@ -238,6 +240,7 @@
 
   function remember(id) {
     if (!id) return;
+    document.querySelectorAll('input[name="capture"]').forEach(function (el) { el.value = id; });
     var next = "/practice/contacts/new?capture=" + encodeURIComponent(id);
     document.querySelectorAll('input[name="back"]').forEach(function (el) { el.value = next; });
     var edit = document.getElementById("edit-layout");

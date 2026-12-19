@@ -3,6 +3,7 @@ package coretest_test
 import (
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -462,6 +463,71 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 	}
 	if conflict := botA.Do(http.MethodPost, savePath, map[string]any{"name": "Other queue", "default": false}, coretest.ContextHeader, staffTok, "Idempotency-Key", "layout-replay-1"); conflict.Code != http.StatusConflict {
 		t.Fatalf("changed replay: %d %s", conflict.Code, conflict.Body)
+	}
+	db, err := sql.Open("pgx", c.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.ExecContext(ctx, `SET search_path TO core`); err != nil {
+		t.Fatal(err)
+	}
+	var setupID string
+	if err := db.QueryRowContext(ctx, `SELECT id FROM home_layouts WHERE name = 'Replay queue'`).Scan(&setupID); err != nil {
+		t.Fatal(err)
+	}
+	renamed := botA.Do(http.MethodPost, savePath+"/"+setupID+"/rename", map[string]any{"name": "Renamed privately"}, coretest.ContextHeader, staffTok)
+	if renamed.Code != http.StatusOK {
+		t.Fatalf("rename: %d %s", renamed.Code, renamed.Body)
+	}
+	var field, old, next, reason string
+	if err := db.QueryRowContext(ctx, `SELECT field, old_value, new_value, reason FROM audit_log WHERE entity = 'layout' AND entity_id = $1 AND field = 'name'`, setupID).Scan(&field, &old, &next, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if field != "name" || old != "Replay queue" || next != "Renamed privately" || !strings.Contains(reason, "module="+modA) {
+		t.Fatalf("rename audit %s %q -> %q (%s)", field, old, next, reason)
+	}
+	if n := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'layout' AND entity_id = $1 AND field = 'name'`, setupID); n != 1 {
+		t.Fatalf("rename audit rows %d", n)
+	}
+	var summary, moduleID string
+	if err := db.QueryRowContext(ctx, `SELECT summary, coalesce(module_id, '') FROM events WHERE action = 'layout.updated' AND record_id = $1`, setupID).Scan(&summary, &moduleID); err != nil {
+		t.Fatal(err)
+	}
+	if summary != "Updated a saved layout" || strings.Contains(summary, "Replay") || strings.Contains(summary, "Renamed") || moduleID != modA {
+		t.Fatalf("rename event %q module %q", summary, moduleID)
+	}
+	if _, err := clientA.PanelOp(ctx, staffTok, "review", "notes", modulekit.PanelHide, ""); err != nil {
+		t.Fatal(err)
+	}
+	overwrote := botA.Do(http.MethodPost, savePath+"/"+setupID+"/overwrite", nil, coretest.ContextHeader, staffTok)
+	if overwrote.Code != http.StatusOK {
+		t.Fatalf("overwrite: %d %s", overwrote.Code, overwrote.Body)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT old_value, new_value FROM audit_log WHERE entity = 'layout' AND entity_id = $1 AND field = 'widgets'`, setupID).Scan(&old, &next); err != nil {
+		t.Fatal(err)
+	}
+	if old == next || !strings.Contains(next, "notes") || strings.Contains(old, "Renamed privately") {
+		t.Fatalf("overwrite audit %q -> %q", old, next)
+	}
+	if _, err := clientA.PanelOp(ctx, staffTok, "review", "notes", modulekit.PanelShow, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.updated' AND record_id = $1 AND (summary LIKE '%Replay%' OR summary LIKE '%Renamed%')`, setupID); n != 0 {
+		t.Fatalf("event summaries named the setup: %d", n)
+	}
+	deleted := botA.Do(http.MethodDelete, savePath+"/"+setupID, nil, coretest.ContextHeader, staffTok)
+	if deleted.Code != http.StatusOK && deleted.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", deleted.Code, deleted.Body)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT old_value, new_value, reason FROM audit_log WHERE entity = 'layout' AND entity_id = $1 AND field = 'delete'`, setupID).Scan(&old, &next, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(old, "notes") || next != "" || !strings.Contains(reason, "module="+modA) {
+		t.Fatalf("delete audit %q -> %q (%s)", old, next, reason)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT summary, coalesce(module_id, '') FROM events WHERE action = 'layout.deleted' AND record_id = $1`, setupID).Scan(&summary, &moduleID); err != nil || summary != "Deleted a saved layout" || strings.Contains(summary, "Renamed") || moduleID != modA {
+		t.Fatalf("delete event %q module %q %v", summary, moduleID, err)
 	}
 	if _, err := clientA.SetRoleLayout(ctx, staffTok, "review", "staff"); modulekit.Code(err) != domain.CodeForbidden {
 		t.Fatalf("staff set a role layout: %v", err)

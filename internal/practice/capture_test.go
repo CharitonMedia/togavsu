@@ -175,6 +175,7 @@ type fakeSource struct {
 	filedErr       error
 	filedCalls     int
 	version        domain.ID
+	beforeRead     func()
 	structure      string
 	structureErr   error
 	structureCalls int
@@ -198,6 +199,9 @@ func (f *fakeSource) ReadFiled(ctx context.Context, p domain.Principal, id domai
 
 func (f *fakeSource) ReadFiledMeta(ctx context.Context, p domain.Principal, id domain.ID) (FiledMeta, error) {
 	f.filedCalls++
+	if f.beforeRead != nil {
+		f.beforeRead()
+	}
 	if f.filedErr != nil {
 		return FiledMeta{}, f.filedErr
 	}
@@ -1404,4 +1408,180 @@ func TestCaptureGroundingRejectsPartialEmailAndSplitDigits(t *testing.T) {
 	if len(kept) != 1 || kept[0].Email != "jane.public@acme.example" || len(kept[0].Phones) != 1 {
 		t.Fatalf("complete values were dropped: %+v", kept)
 	}
+}
+
+func TestRejectedFiledUpdateRechecksAccess(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	fileID := tid(43)
+	ver, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := f.svc.CreateContactWith(ctx, f.staff, NewContact{
+		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Public"},
+		Email:   "jane.kept@acme.example",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &fakeSource{filed: map[domain.ID]string{fileID: signatureFixture}, version: ver}
+	h := testHandler(t, f.svc)
+	h.SetSource(src)
+	code, body := postCapture(t, h, f.staff, url.Values{"file_id": {string(fileID)}, "kind": {"person"}})
+	if code != http.StatusOK || !strings.Contains(body, `name="capture"`) || !strings.Contains(body, `form="contact-form"`) {
+		t.Fatalf("filed review %d", code)
+	}
+	capID := onlyCapture(t, h)
+	token, _ := csrf(t, h.Svc, f.staff, "/practice/contacts/new")
+	form := url.Values{"csrf": {token}, "kind": {"person"}, "capture": {capID}, "given_name": {"Jane"}, "family_name": {"Public"}, "ssn_ein": {"123-45-6789"}}
+	req := authReq(http.MethodPost, "/practice/contacts/"+string(who.ID)+"/from-capture", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), "does not save an SSN") {
+		t.Fatalf("rejected update %d %s", res.Code, res.Body.String())
+	}
+	h.captureMu.Lock()
+	kept := h.captures[capID]
+	h.captureMu.Unlock()
+	if kept.file != fileID || kept.version != ver || kept.view == nil || kept.view.Target != who.ID {
+		t.Fatalf("rejected update dropped its source %+v", kept)
+	}
+	src.filedErr = domain.Forbidden("that document is not available to you")
+	got := openCapture(t, h, f.staff, capID)
+	if strings.Contains(got, "Jane") || strings.Contains(got, string(who.ID)) {
+		t.Fatal("a revoked document still restored the rejected update")
+	}
+	if _, still := h.captures[capID]; still {
+		t.Fatal("the refused review was kept")
+	}
+}
+
+func TestRejectedUpdateDropsAWalledContact(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	hidden, err := f.svc.CreateContactWith(ctx, f.attorney, NewContact{
+		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Public"},
+		Email:   "jane.wall@acme.example",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AddParty(ctx, f.attorney, f.matter.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
+		t.Fatal(err)
+	}
+	h := testHandler(t, f.svc)
+	code, _ := postCapture(t, h, f.staff, url.Values{"text": {signatureFixture}, "kind": {"person"}})
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	capID := onlyCapture(t, h)
+	token, _ := csrf(t, h.Svc, f.staff, "/practice/contacts/new")
+	form := url.Values{"csrf": {token}, "kind": {"person"}, "capture": {capID}, "given_name": {"Jane"}, "ssn_ein": {"123-45-6789"}}
+	req := authReq(http.MethodPost, "/practice/contacts/"+string(hidden.ID)+"/from-capture", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("rejected update %d %s", res.Code, res.Body.String())
+	}
+	if err := f.svc.SetWall(ctx, f.admin, f.matter.ID, []domain.ID{f.attorney.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(openCapture(t, h, f.staff, capID), string(hidden.ID)) {
+		t.Fatal("a rejected update restored a walled contact")
+	}
+}
+
+func TestCaptureRestoreLeavesOtherReviews(t *testing.T) {
+	f := newContactFixture(t)
+	h := testHandler(t, f.svc)
+	code, _ := postCapture(t, h, f.staff, url.Values{"text": {signatureFixture}, "kind": {"person"}})
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	capID := onlyCapture(t, h)
+	if strings.Contains(openCapture(t, h, f.attorney, capID), "Jane Q. Public") {
+		t.Fatal("another account restored the review")
+	}
+	if _, still := h.captures[capID]; !still {
+		t.Fatal("another account deleted the review")
+	}
+	if !strings.Contains(openCapture(t, h, f.staff, capID), "Jane Q. Public") {
+		t.Fatal("the owner's review was lost")
+	}
+	token, _ := csrf(t, h.Svc, f.attorney, "/practice/contacts/new")
+	form := url.Values{"csrf": {token}, "capture": {capID}}
+	req := authReq(http.MethodPost, "/practice/contacts/capture/cancel", strings.NewReader(form.Encode()), f.attorney)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("cancel %d", res.Code)
+	}
+	if _, still := h.captures[capID]; !still {
+		t.Fatal("another account's cancel discarded the review")
+	}
+	token, _ = csrf(t, h.Svc, f.staff, "/practice/contacts/new")
+	form.Set("csrf", token)
+	req = authReq(http.MethodPost, "/practice/contacts/capture/cancel", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res = httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("owner cancel %d", res.Code)
+	}
+	if _, still := h.captures[capID]; still {
+		t.Fatal("cancel left the review")
+	}
+	if strings.Contains(openCapture(t, h, f.staff, capID), "Jane Q. Public") {
+		t.Fatal("the cancelled address restored the review")
+	}
+}
+
+func TestCaptureRestoreKeepsANewerReview(t *testing.T) {
+	f := newContactFixture(t)
+	fileID := tid(44)
+	ver, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &fakeSource{filed: map[domain.ID]string{fileID: signatureFixture}, version: ver}
+	h := testHandler(t, f.svc)
+	h.SetSource(src)
+	code, _ := postCapture(t, h, f.staff, url.Values{"file_id": {string(fileID)}, "kind": {"person"}})
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	capID := onlyCapture(t, h)
+	src.beforeRead = func() {
+		h.captureMu.Lock()
+		d := h.captures[capID]
+		d.at = time.Now().UTC().Add(time.Second)
+		h.captures[capID] = d
+		h.captureMu.Unlock()
+	}
+	if strings.Contains(openCapture(t, h, f.staff, capID), "Jane Q. Public") {
+		t.Fatal("a stale restore replaced the newer review")
+	}
+	if _, still := h.captures[capID]; !still {
+		t.Fatal("a concurrent restore deleted the newer review")
+	}
+	src.beforeRead = nil
+	if !strings.Contains(openCapture(t, h, f.staff, capID), "Jane Q. Public") {
+		t.Fatal("the newer review could not be opened")
+	}
+}
+
+func openCapture(t *testing.T, h *Handler, p domain.Principal, id string) string {
+	t.Helper()
+	req := authReq(http.MethodGet, "/practice/contacts/new?capture="+url.QueryEscape(id), nil, p)
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	return res.Body.String()
 }

@@ -5,12 +5,17 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 func contactMain(id string, y int) dashboard.LayoutWidget {
@@ -100,7 +105,7 @@ func TestContactScreensArrangePerUser(t *testing.T) {
 	// brings it back with the form.
 	card := "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Lovelace;Ada;;;\r\nFN:Ada Lovelace\r\nEMAIL:ada@example.test\r\nEND:VCARD\r\n"
 	captured := e.staff.do("POST", "/practice/contacts/capture", url.Values{"csrf": {e.staff.csrf}, "kind": {"person"}, "text": {card}}, "X-CSRF-Token", "")
-	if captured.code != http.StatusOK || !strings.Contains(captured.body, "Ada Lovelace") || !strings.Contains(captured.body, `id="contact-capture-review"`) || !strings.Contains(captured.body, `id="contact-capture-apply"`) {
+	if captured.code != http.StatusOK || !strings.Contains(captured.body, "Ada Lovelace") || !strings.Contains(captured.body, `id="contact-capture-review"`) || !strings.Contains(captured.body, `form="contact-form"`) || strings.Contains(captured.body, `id="contact-capture-apply"`) {
 		t.Fatalf("capture review %d", captured.code)
 	}
 	link := regexp.MustCompile(`href="([^"]+)"`).FindStringSubmatch(regexp.MustCompile(`<a [^>]*id="edit-layout"`).FindString(captured.body))
@@ -151,6 +156,34 @@ func TestContactScreensArrangePerUser(t *testing.T) {
 	made := e.staff.do("POST", "/practice/contacts", create, "X-CSRF-Token", "")
 	if made.code != http.StatusSeeOther || !strings.Contains(made.loc, "/practice/contacts/") {
 		t.Fatalf("create from the hidden-form review: %d %s %s", made.code, made.loc, made.body)
+	}
+}
+
+// The editable contact form is what Create posts, for the page the server drew and
+// for the review the page fetches. A correction and a cleared email are what is saved.
+func TestContactCaptureUsesLiveForm(t *testing.T) {
+	mods := os.Getenv("TOGAVSU_UI_QC_NODE_MODULES")
+	if mods == "" || os.Getenv("CHROME") == "" {
+		t.Skip("TOGAVSU_UI_QC_NODE_MODULES and CHROME are not set")
+	}
+	e := newEnv(t)
+	u, _ := url.Parse(e.srv.URL)
+	var cookies []map[string]string
+	for _, ck := range e.staff.http.Jar.Cookies(u) {
+		if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+			cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{"base": e.srv.URL, "cookies": cookies})
+	plan := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(plan, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node", "qc/contact-capture.mjs", plan)
+	cmd.Env = append(os.Environ(), "QC_NODE_MODULES="+mods)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("contact capture browser case: %v", err)
 	}
 }
 

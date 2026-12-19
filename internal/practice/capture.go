@@ -131,9 +131,11 @@ type CaptureView struct {
 	Payload    string
 	// UpdateAction, UpdateName and UpdateKey keep an explicit update on the form
 	// when a value is refused, so the next submit retries that update.
+	// Target is that contact. Restoring the review reads it again.
 	UpdateAction string
 	UpdateName   string
 	UpdateKey    string
+	Target       domain.ID
 }
 
 // CanWriteContact reports whether this person may create and update contacts.

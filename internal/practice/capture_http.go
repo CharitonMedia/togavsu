@@ -614,10 +614,17 @@ func (h *Handler) refuseCaptureUpdate(w http.ResponseWriter, r *http.Request, p 
 	if shown, gerr := h.Svc.GetContact(r.Context(), p, id); gerr == nil && strings.TrimSpace(shown.FullName) != "" {
 		name = shown.FullName
 	}
+	// Keep the review this update came from, so a later open rechecks its document.
+	if capID := strings.TrimSpace(r.PostForm.Get("capture")); capID != "" {
+		q := r.URL.Query()
+		q.Set("capture", capID)
+		r.URL.RawQuery = q.Encode()
+	}
 	h.renderNewContact(w, r, p, r.PostForm.Get("kind"), keep, msg, http.StatusUnprocessableEntity, &CaptureView{
 		UpdateAction: "/practice/contacts/" + string(id) + "/from-capture",
 		UpdateName:   name,
 		UpdateKey:    key,
+		Target:       id,
 	})
 }
 

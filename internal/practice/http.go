@@ -126,17 +126,30 @@ func (h *Handler) loadCapture(ctx context.Context, p domain.Principal, id string
 	now := time.Now().UTC()
 	h.captureMu.Lock()
 	d, ok := h.captures[id]
-	if !ok || d.owner != p.UserID || d.at.IsZero() || now.Sub(d.at) > domain.SavedAnswerBackTTL {
-		if ok {
-			delete(h.captures, id)
-		}
+	// A different account's review stays. Only this caller's expired review is removed.
+	if !ok || d.owner != p.UserID {
+		h.captureMu.Unlock()
+		return "", nil, nil, false
+	}
+	if d.at.IsZero() || now.Sub(d.at) > domain.SavedAnswerBackTTL {
+		delete(h.captures, id)
 		h.captureMu.Unlock()
 		return "", nil, nil, false
 	}
 	file, version, seen := d.file, d.version, d.at
+	var target domain.ID
+	if d.view != nil {
+		target = d.view.Target
+	}
 	h.captureMu.Unlock()
 	if !file.IsZero() {
 		if err := h.recheckFiled(ctx, p, file, version); err != nil {
+			h.dropCapture(id, p.UserID, seen)
+			return "", nil, nil, false
+		}
+	}
+	if !target.IsZero() && h.Svc != nil {
+		if err := h.Svc.readableContact(ctx, p, target); err != nil {
 			h.dropCapture(id, p.UserID, seen)
 			return "", nil, nil, false
 		}
@@ -153,10 +166,12 @@ func (h *Handler) loadCapture(ctx context.Context, p domain.Principal, id string
 	h.captureMu.Lock()
 	defer h.captureMu.Unlock()
 	d, ok = h.captures[id]
-	if !ok || d.owner != p.UserID || !d.at.Equal(seen) || now.Sub(d.at) > domain.SavedAnswerBackTTL {
-		if ok && d.owner == p.UserID {
-			delete(h.captures, id)
-		}
+	// A newer save, or another owner, is left in place. This restore does not replace it.
+	if !ok || d.owner != p.UserID || !d.at.Equal(seen) {
+		return "", nil, nil, false
+	}
+	if now.Sub(d.at) > domain.SavedAnswerBackTTL {
+		delete(h.captures, id)
 		return "", nil, nil, false
 	}
 	d.at = now
@@ -200,6 +215,30 @@ func (h *Handler) reviewOrigin(ctx context.Context, p domain.Principal, id strin
 		}
 	}
 	return captureOrigin{file: file, version: version}, true
+}
+
+// discardCapture removes this caller's review. Another account's review is left alone.
+func (h *Handler) discardCapture(owner domain.ID, id string) {
+	if h == nil || owner.IsZero() || strings.TrimSpace(id) == "" {
+		return
+	}
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
+	d, ok := h.captures[id]
+	if ok && d.owner == owner {
+		delete(h.captures, id)
+	}
+}
+
+// cancelCapture drops the review Cancel names and returns to the contact list.
+// The previous address can no longer restore it.
+func (h *Handler) cancelCapture(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	h.discardCapture(p.UserID, r.PostForm.Get("capture"))
+	http.Redirect(w, r, "/practice/contacts", http.StatusSeeOther)
 }
 
 func (h *Handler) dropCapture(id string, owner domain.ID, seen time.Time) {
@@ -321,6 +360,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /practice/conflict-checks/{conflict_check_id}/decisions", h.decisionPost)
 	mux.HandleFunc("POST /practice/contacts", h.createContactPost)
 	mux.HandleFunc("POST /practice/contacts/capture", h.captureContactPost)
+	mux.HandleFunc("POST /practice/contacts/capture/cancel", h.cancelCapture)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/from-capture", h.applyCapturePost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}", h.editContactPost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/archive", h.archiveContactPost)

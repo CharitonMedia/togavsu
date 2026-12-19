@@ -64,6 +64,12 @@ type ContactScreen struct {
 	LayoutID string
 }
 
+// DetailsShown reports whether the editable contact form is on the page. A capture
+// then submits that form. A hidden form keeps its own snapshot of the review.
+func (s ContactScreen) DetailsShown() bool {
+	return s.Layout.Visible(NewContactPanelForm)
+}
+
 // ShownInput is one extra editable capture field.
 type ShownInput struct {
 	Label, Name, Value string
