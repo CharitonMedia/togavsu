@@ -668,12 +668,13 @@ func fieldsFor(kind areaKind) map[string]headerField {
 
 func unresolvedContactHeader(key string) (headerField, bool) {
 	for _, word := range strings.FieldsFunc(key, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+		return !unicode.IsLetter(r)
 	}) {
 		switch {
 		case strings.Contains(word, "archiv"):
 			return headerField{field: fieldArchived, mode: modeUnresolved}, true
-		case strings.Contains(word, "phone"), strings.Contains(word, "mobile"), word == "tel":
+		case strings.Contains(word, "phone"), strings.Contains(word, "mobile"), strings.HasPrefix(word, "cell"),
+			word == "tel", word == "telno", word == "telnumber", word == "worktel", word == "hometel", word == "daytel", word == "eveningtel", word == "fax":
 			return headerField{field: fieldWorkPhone, mode: modeUnresolved}, true
 		}
 	}

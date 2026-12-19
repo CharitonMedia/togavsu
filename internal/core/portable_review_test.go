@@ -384,6 +384,8 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 		{"numbered phone alias", "mycase_contacts", "contacts", []string{"contacts:MC-10"}, []byte("MyCase ID,First Name,Phone1\nMC-10," + contactName + ",555-0110\n")},
 		{"joined work phone alias", "mycase_contacts", "contacts", []string{"contacts:MC-11"}, []byte("MyCase ID,First Name,WorkPhone\nMC-11," + contactName + ",555-0111\n")},
 		{"joined archive alias", "mycase_contacts", "contacts", []string{"contacts:MC-12"}, []byte("MyCase ID,First Name,IsArchived\nMC-12," + contactName + ",yes\n")},
+		{"numbered tel alias", "mycase_contacts", "contacts", []string{"contacts:MC-13"}, []byte("MyCase ID,First Name,Tel1\nMC-13," + contactName + ",555-0113\n")},
+		{"cell number alias", "mycase_contacts", "contacts", []string{"contacts:MC-14"}, []byte("MyCase ID,First Name,Cell Number\nMC-14," + contactName + ",555-0114\n")},
 		{"cases", "mycase_cases", "matters", []string{"matters:MC-2"}, caseCSV},
 		{"companies backup", "mycase_backup", "contacts", []string{"companies:MC-3", "companies:MC-4"}, backup},
 	} {
