@@ -372,6 +372,7 @@ class ControllerTests(unittest.TestCase):
                             method, payload, binary)
         remote.gh = on_batch2
         remote.pr["base"]["ref"] = "batch2"
+        remote.context["base_ref"] = "batch2"
         self.controller = Controller(remote, {"tasks": [SPEC], "max_repairs": 3, "max_implementation_agents": 4,
                                               "base_branch": "batch2"}, self.temp.name)
         self.controller.tasks["one"] = self.record
