@@ -17,7 +17,9 @@ type deleteOnly struct {
 	err     error
 }
 
-func (d *deleteOnly) Put(context.Context, string, io.Reader, int64) error { return errors.New("unused") }
+func (d *deleteOnly) Put(context.Context, string, io.Reader, int64) error {
+	return errors.New("unused")
+}
 func (d *deleteOnly) Get(context.Context, string, int64, int64) (io.ReadCloser, error) {
 	return nil, errors.New("unused")
 }
