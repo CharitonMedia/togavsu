@@ -29,6 +29,14 @@
 // replay, again after the stored original is verified, so a session that
 // expires while the commit waits or works is refused.
 //
+// The caller is checked before the upload or approval is read, and the
+// commit can then wait on staging locks and row locks. A refusal that
+// describes the approval (missing, unverified, stale, replaced, conflicting,
+// cancelled, or unreadable) is returned only if the caller passes that same
+// check again once the wait and the staging exclusion are over. A caller whose
+// role, account, token, or session ended meanwhile gets the uniform
+// unavailable response.
+//
 // Source file and version ids and the declared media type follow one rule at
 // planning, staging, approval, both file writers, and replay
 // (domain.PortableSourceID, domain.PortableMediaType), so nothing is approved

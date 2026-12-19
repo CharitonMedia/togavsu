@@ -93,6 +93,16 @@ func New(repo *portableimport.Repository, approval *portabledocumentapproval.Ser
 //     caller, the approver, and the folder, decides from those rows, and rechecks the held operation
 //     once more before it commits. Both replay exits make the same decision in
 //     their own transaction before they return a stored file.
+//
+// Steps 2 to 5 can wait: on the staging scope lock, on the evidence and scope
+// exclusion, and on database row locks. Every refusal they return, whether the
+// approval is missing, unverified, stale, replaced, conflicting, cancelled,
+// or could not be read, passes the step 1 check once more after the
+// exclusion is released (refuseEnded). A caller whose role, account, token,
+// or browser session ended while the commit waited or worked gets the
+// uniform unavailable response, never a result that describes the approval.
+// A stored or replayed original is returned only after the locked decision
+// inside the file transaction.
 func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Request) (Result, error) {
 	if s == nil || s.documents == nil {
 		return Result{}, ErrUnavailable
@@ -115,6 +125,16 @@ func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Re
 	if req.Revision == "" {
 		return Result{}, ErrUnavailable
 	}
+	result, err := s.commitApproved(ctx, principal, req)
+	if err != nil {
+		return Result{}, s.refuseEnded(ctx, principal, err)
+	}
+	return result, nil
+}
+
+// commitApproved is steps 2 to 5 of Commit for a caller step 1 authorized.
+// It returns only after it has released the evidence and scope exclusion.
+func (s *Service) commitApproved(ctx context.Context, principal domain.Principal, req Request) (Result, error) {
 	scope := portableimport.Scope{Owner: req.FirmID, Job: req.JobID}
 	stored, err := s.storedApproval(ctx, scope)
 	if err != nil {
@@ -223,6 +243,29 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 		SourceFileID: imported.SourceFileID, SourceVersionID: imported.SourceVersionID,
 		SHA256: imported.SHA256, SizeBytes: imported.SizeBytes, Repeated: imported.Repeated,
 	}, nil
+}
+
+// refuseEnded decides the caller again before Commit returns a refusal from
+// work that may have waited. It runs after commitApproved has released the
+// staging exclusion and outside any transaction, so it holds no staging lock
+// and no row lock, and reads neither the upload nor the approval. A context
+// error and the uniform unavailable response already reveal nothing and pass
+// through unchanged. Any other refusal is returned only while the caller is
+// still a current administrator of this installation whose stored token, or
+// browser session, is still live; otherwise the caller gets that check's
+// refusal, the same one Commit gives an unauthorized caller before it reads
+// anything.
+func (s *Service) refuseEnded(ctx context.Context, principal domain.Principal, refused error) error {
+	if errors.Is(refused, context.Canceled) || errors.Is(refused, context.DeadlineExceeded) || errors.Is(refused, portabledocumentapproval.ErrUnavailable) {
+		return refused
+	}
+	if err := s.approval.AuthorizeCaller(ctx, principal); err != nil {
+		return err
+	}
+	if err := s.currentToken(ctx, principal); err != nil {
+		return err
+	}
+	return refused
 }
 
 // currentToken refuses a bearer caller whose stored API token is no longer
