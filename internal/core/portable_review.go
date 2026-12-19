@@ -9,10 +9,10 @@ import (
 	"errors"
 	"io"
 	"log"
-	"slices"
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -106,8 +106,7 @@ func (h evidenceHistory) stale(revision string) bool {
 	if _, published := h.previous[revision]; !published {
 		return false
 	}
-	heads := h.heads()
-	if len(heads) != 1 || heads[0] != revision {
+	if !slices.Equal(h.heads(), []string{revision}) {
 		return true
 	}
 	reachable := make(map[string]bool)
