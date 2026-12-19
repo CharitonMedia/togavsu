@@ -265,6 +265,20 @@ func TestPortableHistoryDigestAndPartialFailure(t *testing.T) {
 			t.Fatalf("err %v", err)
 		}
 	})
+	t.Run("canceled after earlier original", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		_, err := e.Service().ImportPortableHistory(ctx, e.Staff(), base, func(id string) (io.ReadCloser, error) {
+			if id == "ver-2" {
+				cancel()
+				return nil, ctx.Err()
+			}
+			return io.NopCloser(bytes.NewReader(first)), nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err %v", err)
+		}
+	})
 	t.Run("later original", func(t *testing.T) {
 		stopped := errors.New("stopped after earlier original")
 		_, err := e.Service().ImportPortableHistory(ctx, e.Staff(), base, func(id string) (io.ReadCloser, error) {

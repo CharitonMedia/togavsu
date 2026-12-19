@@ -113,8 +113,11 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		if success {
 			return
 		}
+		// Cancellation must not skip the delete. adapter reads the backend with
+		// this context, and a canceled context fails that read before Delete.
+		clean := context.WithoutCancel(ctx)
 		for _, item := range staged {
-			s.dropObject(ctx, item.loc)
+			s.dropObject(clean, item.loc)
 		}
 	}()
 	for _, version := range in.Versions {
@@ -236,7 +239,7 @@ func (s *Service) stageOriginal(ctx context.Context, key domain.ID, body io.Read
 		return location{}, "", err
 	}
 	if cerr != nil {
-		s.dropObject(ctx, loc)
+		s.dropObject(context.WithoutCancel(ctx), loc)
 		return location{}, "", cerr
 	}
 	return loc, sum, nil
