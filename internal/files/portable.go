@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -18,6 +19,10 @@ import (
 // ErrPortableConflict means this source original was already imported with
 // different bytes, placement, or name. The existing file is left unchanged.
 var ErrPortableConflict = errors.New("files: portable original conflict")
+
+// ErrPortableAuthorization means the file transaction is not open, so the
+// authorization rows cannot be held until commit.
+var ErrPortableAuthorization = errors.New("files: portable authorization requires the file transaction")
 
 // portableImportFault runs inside the import transaction after the provenance
 // row is inserted. A non-nil error rolls the file, version, audit, and
@@ -348,4 +353,85 @@ func (s *store) insertDocumentProvenance(ctx context.Context, in PortableOrigina
 func portableUnique(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation
+}
+
+// PortableAuthorization is the administrator and destination decision read
+// while the user and folder rows are locked. The open file transaction holds
+// those locks until it commits or rolls back, so a user update or a folder
+// change waits for that decision or is already visible in it.
+type PortableAuthorization struct {
+	CallerAllowed   bool
+	ApproverAllowed bool
+	DestinationOK   bool
+}
+
+// LockPortableAuthorization reads the caller, the original approver, and the
+// destination folder under row locks. The caller must already be inside this
+// service's file transaction. The locks stay until that transaction ends.
+// User ids are locked in id order, then the folder, so two commits do not
+// deadlock on the same rows. An empty folder is a matter-root original and
+// has no folder row to hold.
+func (s *Service) LockPortableAuthorization(ctx context.Context, callerID, approverID, matterID, folderID domain.ID) (PortableAuthorization, error) {
+	if s == nil || s.st == nil || audit.Tx(ctx, s.st.pool) == nil {
+		return PortableAuthorization{}, ErrPortableAuthorization
+	}
+	if callerID == "" || approverID == "" || matterID == "" {
+		return PortableAuthorization{}, ErrPortableAuthorization
+	}
+	ids := []domain.ID{callerID}
+	if approverID != callerID {
+		if string(approverID) < string(callerID) {
+			ids = []domain.ID{approverID, callerID}
+		} else {
+			ids = []domain.ID{callerID, approverID}
+		}
+	}
+	allowed := map[domain.ID]bool{}
+	for _, id := range ids {
+		ok, err := s.lockedAdministrator(ctx, id)
+		if err != nil {
+			return PortableAuthorization{}, err
+		}
+		allowed[id] = ok
+	}
+	destinationOK := true
+	if folderID != "" {
+		var err error
+		destinationOK, err = s.lockedFolder(ctx, folderID, matterID)
+		if err != nil {
+			return PortableAuthorization{}, err
+		}
+	}
+	return PortableAuthorization{
+		CallerAllowed: allowed[callerID], ApproverAllowed: allowed[approverID], DestinationOK: destinationOK,
+	}, nil
+}
+
+func (s *Service) lockedAdministrator(ctx context.Context, id domain.ID) (bool, error) {
+	var roles string
+	var active, mustChange int64
+	err := s.st.row(ctx, `SELECT roles, active, must_change_password FROM users AS portable_auth_user WHERE id = ? FOR UPDATE`, string(id)).Scan(&roles, &active, &mustChange)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	parsed, err := domain.ParseRoles(roles)
+	if err != nil {
+		return false, nil
+	}
+	return active == zero+1 && mustChange == zero && domain.Principal{UserID: id, Roles: parsed}.HasRole(domain.RoleAdmin), nil
+}
+
+func (s *Service) lockedFolder(ctx context.Context, id, matter domain.ID) (bool, error) {
+	var got string
+	err := s.st.row(ctx, `SELECT matter_id FROM folders AS portable_auth_folder WHERE id = ? FOR UPDATE`, string(id)).Scan(&got)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return domain.ID(got) == matter, nil
 }

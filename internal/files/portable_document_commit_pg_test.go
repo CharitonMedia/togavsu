@@ -261,6 +261,149 @@ func TestCommitRevocationDuringWriteRollsBack(t *testing.T) {
 	}
 }
 
+func TestCommitAuthorizationLockSerializesRevocation(t *testing.T) {
+	ctx := context.Background()
+	t.Run("waits until the file commit", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		other := insertAdmin(t, w.pool, w.admin.UserID)
+		finished := make(chan error, 1)
+		portabledocumentcommit.SetAuthorizationBarrier(func() {
+			go func() {
+				_, err := w.pool.ExecContext(context.Background(), `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID))
+				finished <- err
+			}()
+			waitForLock(t, w.pool, "UPDATE users SET active%")
+			if count(t, w.pool, `SELECT count(*) FROM files`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 0 || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != 0 {
+				t.Fatal("the file transaction was visible while revocation waited")
+			}
+		})
+		t.Cleanup(func() { portabledocumentcommit.SetAuthorizationBarrier(nil) })
+		got, err := w.commit.Commit(ctx, other, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-finished:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("revocation did not finish after the file commit")
+		}
+		if committedVersion(t, w, other, got.FileID, got.VersionID) != originalBody {
+			t.Fatal("the authorized commit did not keep the original bytes")
+		}
+		var active int
+		if err := w.pool.QueryRowContext(ctx, `SELECT active FROM users WHERE id = $1`, string(w.admin.UserID)).Scan(&active); err != nil {
+			t.Fatal(err)
+		}
+		if active != 0 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+			t.Fatal("revocation did not apply after the authorized commit")
+		}
+	})
+	t.Run("wins and rolls the file back", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		other := insertAdmin(t, w.pool, w.admin.UserID)
+		tx, err := w.pool.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, string(w.admin.UserID)); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := w.commit.Commit(context.Background(), other, req)
+			done <- err
+		}()
+		waitForLock(t, w.pool, "%portable_auth_user%")
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID)); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, portabledocumentapproval.ErrStale) {
+			t.Fatalf("revocation that committed first: %v", err)
+		}
+		assertNoFile(t, w)
+	})
+}
+
+func TestCommitAuthorizationLockSerializesDestination(t *testing.T) {
+	ctx := context.Background()
+	t.Run("waits until the file commit", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		finished := make(chan error, 1)
+		portabledocumentcommit.SetAuthorizationBarrier(func() {
+			go func() {
+				_, err := w.pool.ExecContext(context.Background(), `UPDATE folders SET matter_id = $1 WHERE id = $2`, string(w.env.WalledMatter()), string(w.folder))
+				finished <- err
+			}()
+			waitForLock(t, w.pool, "UPDATE folders SET matter_id%")
+			if count(t, w.pool, `SELECT count(*) FROM files`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 0 || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != 0 {
+				t.Fatal("the file transaction was visible while the folder change waited")
+			}
+		})
+		t.Cleanup(func() { portabledocumentcommit.SetAuthorizationBarrier(nil) })
+		got, err := w.commit.Commit(ctx, w.admin, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-finished:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("folder change did not finish after the file commit")
+		}
+		if committedVersion(t, w, w.admin, got.FileID, got.VersionID) != originalBody {
+			t.Fatal("the authorized commit did not keep the original bytes")
+		}
+		var matter string
+		if err := w.pool.QueryRowContext(ctx, `SELECT matter_id FROM folders WHERE id = $1`, string(w.folder)).Scan(&matter); err != nil {
+			t.Fatal(err)
+		}
+		if matter != string(w.env.WalledMatter()) || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+			t.Fatalf("folder change did not apply after the authorized commit: matter %s", matter)
+		}
+	})
+	t.Run("wins and rolls the file back", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		tx, err := w.pool.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, `SELECT id FROM folders WHERE id = $1 FOR UPDATE`, string(w.folder)); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := w.commit.Commit(context.Background(), w.admin, req)
+			done <- err
+		}()
+		waitForLock(t, w.pool, "%portable_auth_folder%")
+		if _, err := tx.ExecContext(ctx, `UPDATE folders SET matter_id = $1 WHERE id = $2`, string(w.env.WalledMatter()), string(w.folder)); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		err = <-done
+		if reason(t, err) != portabledocumentapproval.ReasonRejected {
+			t.Fatalf("folder change that committed first: %v", err)
+		}
+		assertNoFile(t, w)
+	})
+}
+
 func TestCommitRollbackKeepsRecoveredAudit(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -385,6 +528,9 @@ func newWorld(t *testing.T) *world {
 	}
 	writer, err := portabledocumentcommit.New(repo, approval, env.Service())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Pool().ExecContext(ctx, `ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password INTEGER NOT NULL DEFAULT 0`); err != nil {
 		t.Fatal(err)
 	}
 	folder, err := env.Service().CreateFolder(ctx, env.Admin(), env.OpenMatter(), "Imported", 0)
@@ -568,6 +714,26 @@ func committedVersion(t *testing.T, w *world, p domain.Principal, fileID, versio
 		t.Fatal(err)
 	}
 	return string(body)
+}
+
+func waitForLock(t *testing.T, pool *sql.DB, queryLike string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting bool
+		err := pool.QueryRowContext(context.Background(), `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query LIKE $1
+		)`, queryLike).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("competing change did not wait on the authorization lock: %s", queryLike)
 }
 
 func count(t *testing.T, pool *sql.DB, query string, args ...any) int {

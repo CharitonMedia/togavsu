@@ -160,8 +160,14 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 			Confirmed: true, DisplayName: grant.DisplayName, MatterID: grant.MatterID, FolderID: grant.FolderID,
 		},
 		BeforeCommit: func(ctx context.Context) error {
-			_, _, err := s.recheck(ctx, principal, req, grant)
-			return err
+			if err := s.holdAuthorization(ctx, principal, req, grant); err != nil {
+				return err
+			}
+			if _, _, err := s.recheck(ctx, principal, req, grant); err != nil {
+				return err
+			}
+			fireAuthorizationBarrier()
+			return nil
 		},
 	})
 	if err != nil {
@@ -175,6 +181,33 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 		SourceFileID: imported.SourceFileID, SourceVersionID: imported.SourceVersionID,
 		SHA256: imported.SHA256, SizeBytes: imported.SizeBytes, Repeated: imported.Repeated,
 	}, nil
+}
+
+// holdAuthorization locks the caller, the original approver, and the
+// destination folder for the rest of the open file transaction, and decides
+// from those locked rows. A later user update or folder change waits until
+// this transaction commits, or it has already committed and this decision
+// sees it. The approver id comes from the staged approval, which this call
+// already holds against replacement.
+func (s *Service) holdAuthorization(ctx context.Context, principal domain.Principal, req Request, grant portabledocumentapproval.Grant) error {
+	held, err := s.repo.ReadHeldDocument(portableimport.Scope{Owner: req.FirmID, Job: req.JobID}, grant.EvidenceReference)
+	if err != nil || held.Cancelled || !held.ApprovalOK || held.Approval.AdministratorID == "" {
+		return ErrUnavailable
+	}
+	auth, err := s.documents.LockPortableAuthorization(ctx, principal.UserID, domain.ID(held.Approval.AdministratorID), domain.ID(grant.MatterID), domain.ID(grant.FolderID))
+	if err != nil {
+		return err
+	}
+	if !auth.CallerAllowed {
+		return portabledocumentapproval.ErrUnavailable
+	}
+	if !auth.ApproverAllowed {
+		return portabledocumentapproval.ErrStale
+	}
+	if !auth.DestinationOK {
+		return portabledocumentapproval.Denial{Reason: portabledocumentapproval.ReasonRejected}
+	}
+	return nil
 }
 
 func grantReady(grant portabledocumentapproval.Grant, req Request) error {

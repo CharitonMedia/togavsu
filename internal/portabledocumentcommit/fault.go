@@ -28,3 +28,27 @@ func fireBeforeWrite() error {
 	}
 	return box.fn()
 }
+
+// authorizationBarrier runs inside the file transaction after the user and
+// folder rows are locked and the staged original still matches, and before
+// that transaction commits. Production leaves it empty.
+var authorizationBarrier atomic.Value
+
+type barrierFunc func()
+
+// SetAuthorizationBarrier installs that barrier. A nil function clears it.
+// Tests start a competing user or folder change from it and observe that the
+// change waits for the file transaction.
+func SetAuthorizationBarrier(fn func()) {
+	if fn == nil {
+		fn = func() {}
+	}
+	authorizationBarrier.Store(barrierFunc(fn))
+}
+
+func fireAuthorizationBarrier() {
+	fn, _ := authorizationBarrier.Load().(barrierFunc)
+	if fn != nil {
+		fn()
+	}
+}
