@@ -145,6 +145,15 @@ func TestMigrateDownCommand(t *testing.T) {
 		t.Fatalf("the refused matter-wall undo changed the schema: %v -> %v", before, after)
 	}
 	all = slices.DeleteFunc(all, func(version int) bool { return version == dropMatterWalls })
+	// The reversible cases below require a contiguous migration tail. Reset
+	// only the marker for this already-tested one-way cleanup in the fixture.
+	resetOneWayMarker := func() {
+		t.Helper()
+		if _, err := admin.ExecContext(ctx, `DELETE FROM core.schema_migrations WHERE owner = $1 AND version = $2`, db.CoreOwner, dropMatterWalls); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resetOneWayMarker()
 
 	// Undo the newest migrations until one removes a schema object. Data-only
 	// migrations (such as SMTP setting preservation) are reversible too, but
@@ -215,7 +224,7 @@ func TestMigrateDownCommand(t *testing.T) {
 	for _, version := range all[blockedIndex:] {
 		remaining = append(remaining, strconv.Itoa(version))
 	}
-	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != strings.Join(remaining, ",") {
+	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != strings.Join(append(remaining, strconv.Itoa(dropMatterWalls)), ",") {
 		t.Fatalf("migrate after clearing the way: exit %d stdout %q stderr %q", code, out, errs)
 	}
 	sealed("migrate again")
@@ -233,6 +242,7 @@ func TestMigrateDownCommand(t *testing.T) {
 	// Undoing the migrations from the one that created an append-only table (2300, the
 	// trust reconciliation sign-offs) to the newest drops that table. That is a good
 	// undo: it exits 0, and every append-only table still there stays sealed.
+	resetOneWayMarker()
 	const signoffs = 2300
 	var tail []string
 	for _, v := range all {
@@ -253,7 +263,7 @@ func TestMigrateDownCommand(t *testing.T) {
 	if err := db.VerifySealedPresent(ctx, appDB); err != nil {
 		t.Fatalf("after migrate-down %s: %v", list, err)
 	}
-	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != list {
+	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != list+","+strconv.Itoa(dropMatterWalls) {
 		t.Fatalf("migrate after undoing %s: exit %d stdout %q stderr %q", list, code, out, errs)
 	}
 	sealed("migrate after undoing the sign-offs")

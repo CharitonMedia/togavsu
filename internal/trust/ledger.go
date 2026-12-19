@@ -630,6 +630,9 @@ func (s *Service) Flags(ctx context.Context, who domain.Principal, f FlagFilter)
 }
 
 func (s *Service) visibleFlags(ctx context.Context, who domain.Principal, f FlagFilter) ([]Flag, error) {
+	if clientOnly(who) {
+		return nil, domain.NotFound("trust")
+	}
 	rd, err := s.reader(ctx, who, f.MatterID)
 	if err != nil {
 		return nil, err

@@ -157,6 +157,9 @@ func (d *dir) View(_ context.Context, p domain.Principal, matter domain.ID) (dom
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	v := domain.MatterView{}
+	if _, exists := d.matters[matter]; !exists {
+		return v, domain.NotFound("matter")
+	}
 	c, ok := d.contacts[p.UserID]
 	v.ClientMatter = ok && d.clients[matter] == c
 	return v, nil

@@ -859,6 +859,10 @@ func (h *Handler) runningTimerWidget(w http.ResponseWriter, r *http.Request, p d
 		return
 	}
 	matter := domain.ID(q(r, "matter_id"))
+	if err := h.Svc.checkBillingMatterFilter(r.Context(), p, matter); err != nil {
+		writeErr(w, err)
+		return
+	}
 	out := []any{}
 	for _, t := range rows {
 		if !matter.IsZero() && t.MatterID != matter {

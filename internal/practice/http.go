@@ -1154,6 +1154,21 @@ func (h *Handler) widget(w http.ResponseWriter, r *http.Request, load func(domai
 		writeErr(w, err)
 		return
 	}
+	matter := domain.ID(r.URL.Query().Get("matter_id"))
+	if !matter.IsZero() {
+		if err := h.Svc.gateMatter(r.Context(), p, matter, domain.ActionRead); err != nil {
+			writeErr(w, err)
+			return
+		}
+		rows := widget.Rows[:0]
+		for _, row := range widget.Rows {
+			if row.ID == string(matter) {
+				rows = append(rows, row)
+			}
+		}
+		widget.Rows = rows
+		widget.Query["matter_id"] = string(matter)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": widget.ID, "title": widget.Title, "page_path": widget.PagePath,
 		"target": map[string]any{"path": widget.PagePath, "query": widget.Query},
