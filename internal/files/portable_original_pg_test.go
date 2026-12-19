@@ -61,8 +61,9 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 	if got.Repeated || got.SourceFileID != "file-1" || got.SourceVersionID != "ver-1" || got.SHA256 != shaHex([]byte(portableBody)) || got.SizeBytes != int64(len(portableBody)) {
 		t.Fatalf("imported %+v", got)
 	}
-	if e.Notified() != notified {
-		t.Fatalf("import queued a subscriber: %d to %d", notified, e.Notified())
+	events := e.VersionNotifications()
+	if len(events) != notified+1 || events[notified].FileID != got.FileID || events[notified].VersionID != got.VersionID || events[notified].Source != "importer" {
+		t.Fatalf("expected one arrival for the current imported version: %+v", events)
 	}
 	if countRows(t, e, `SELECT count(*) FROM users`) != users {
 		t.Fatal("import synthesized a user")
@@ -76,9 +77,18 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 		t.Fatalf("existing file changed: %q", keptBody)
 	}
 
+	tender := e.Admin()
+	tender.Source = domain.SourceSystem
+	filed, err := e.Service().ApplyTender(ctx, tender, got.FileID, files.TenderUpdate{Name: "Tender Letter.pdf"})
+	if err != nil || filed.File.Name != "Tender Letter.pdf" || filed.File.FolderID == nil || *filed.File.FolderID != folder.ID {
+		t.Fatalf("Doc Tender filing: %+v %v", filed, err)
+	}
 	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if e.Notified() != notified+1 {
+		t.Fatal("replay emitted a duplicate arrival")
 	}
 	if !again.Repeated || again.FileID != got.FileID || again.VersionID != got.VersionID {
 		t.Fatalf("replay %+v", again)
@@ -96,7 +106,7 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 		t.Fatalf("changed name: %v", err)
 	}
 	var name string
-	if err := e.Pool().QueryRowContext(ctx, `SELECT name FROM files WHERE id = $1`, string(got.FileID)).Scan(&name); err != nil || name != "Letter.pdf" {
+	if err := e.Pool().QueryRowContext(ctx, `SELECT name FROM files WHERE id = $1`, string(got.FileID)).Scan(&name); err != nil || name != "Tender Letter.pdf" {
 		t.Fatalf("name changed to %q (%v)", name, err)
 	}
 
@@ -121,6 +131,12 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 	}
 	if actor != string(e.Staff().UserID) || source != string(domain.SourceAPIToken) {
 		t.Fatalf("audit actor %s %s", actor, source)
+	}
+	if _, err := e.Service().Rename(ctx, e.Staff(), got.FileID, "Person renamed.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req); !errors.Is(err, files.ErrPortableConflict) {
+		t.Fatalf("replay after a person's filing change: %v", err)
 	}
 }
 
@@ -189,6 +205,9 @@ func TestPortableOriginalInterruptedWrite(t *testing.T) {
 	}
 	if countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
 		t.Fatal("failed write left a row")
+	}
+	if e.Notified() != 0 {
+		t.Fatal("rolled-back import emitted an arrival")
 	}
 	files.SetPortableImportFault(nil)
 	got, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)

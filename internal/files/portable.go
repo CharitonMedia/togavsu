@@ -129,7 +129,6 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 	view, err := s.create(ctx, p, NewFile{
 		Name: in.Name, MatterID: in.MatterID, FolderID: in.FolderID,
 		MediaType: in.MediaType, Source: "importer", How: "upload", Origin: "firm",
-		skipSubscriber: true,
 	}, r, in.Size, in.SHA256, func(ctx context.Context, f fileRow, v domain.FileVersion) error {
 		if v.Number != int(zero)+1 || v.SHA256 != in.SHA256 || v.SizeBytes != in.Size || f.MatterID != in.MatterID || f.Name != in.Name {
 			return ErrPortableConflict
@@ -292,6 +291,13 @@ func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal)
 	return row, true, nil
 }
 
+// Doc Tender can change an unlocked name. The reviewed name stays in
+// ArrivedName and provenance, and the request still has to match provenance.
+func matchesPortableFiling(f fileRow, name, folder string) bool {
+	return f.ArrivedName == name && f.Folder == folder &&
+		(f.Name == name || !isLocked(f, "name"))
+}
+
 func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal, row storedOriginal) (FileView, error) {
 	f, err := s.loadFile(ctx, domain.ID(row.FileID))
 	if err != nil {
@@ -300,7 +306,7 @@ func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal
 	if err := s.visible(ctx, p, f); err != nil {
 		return FileView{}, err
 	}
-	if f.Name != row.Name || f.MatterID != domain.ID(row.Matter) || f.Folder != row.Folder || f.ContactID != "" ||
+	if !matchesPortableFiling(f, row.Name, row.Folder) || f.MatterID != domain.ID(row.Matter) || f.ContactID != "" ||
 		f.AttorneyOnly || f.SharedWithClient || f.Library || f.Source != "importer" || f.CurrentVersionID != domain.ID(row.VersionID) ||
 		f.TrashedAt != zero || f.PurgedAt != zero || f.CreatedBy.IsZero() || f.CreatedBy == domain.SystemUserID || string(f.CreatedBy) != row.CreatedBy {
 		return FileView{}, ErrPortableConflict
