@@ -222,9 +222,12 @@ func longerThan(r io.Reader) bool {
 }
 
 // dropObject deletes stored bytes; used to undo a put whose record did not commit.
+// Adapter lookup and the delete both ignore cancellation. A commit callback that
+// fails because the request was cancelled still has to remove those bytes.
 func (s *Service) dropObject(ctx context.Context, loc location) {
+	ctx = context.WithoutCancel(ctx)
 	if raw, _, err := s.adapter(ctx, loc.Backend); err == nil {
-		_ = raw.Delete(context.WithoutCancel(ctx), loc.Key)
+		_ = raw.Delete(ctx, loc.Key)
 	}
 }
 
@@ -326,7 +329,14 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 			return FileView{}, err
 		}
 	}
-	err = s.tx(ctx, func(ctx context.Context) error {
+	// sent is true once this call's own transaction handed COMMIT to the
+	// driver. An error after that may follow a commit PostgreSQL applied, so the
+	// outcome is reconciled before the bytes may be deleted, unless PostgreSQL
+	// itself answered COMMIT with a rollback. A failed body, a
+	// context that ended before COMMIT, or a joined enclosing transaction leaves
+	// it false: nothing this call wrote is stored, and the bytes are deleted.
+	var sent bool
+	sent, err = s.txCommit(ctx, func(ctx context.Context) error {
 		if err := s.st.insertFile(ctx, f); err != nil {
 			return err
 		}
@@ -351,13 +361,35 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 			return err
 		}
 		if extra != nil {
-			return extra(ctx, f, v)
+			if err := extra(ctx, f, v); err != nil {
+				return err
+			}
+		}
+		if commitBoundaryFault != nil {
+			commitBoundaryFault()
 		}
 		return nil
 	})
+	if sent && commitReplyFault != nil {
+		err = commitReplyFault(err)
+	}
 	if err != nil {
-		s.dropObject(ctx, loc)
-		return FileView{}, err
+		switch s.settle(ctx, sent, err, v, loc) {
+		case outcomeCommitted:
+			// The commit is durable; only its reply was lost. Report the file
+			// as written, so the after-commit subscriber runs as it would have.
+		case outcomeUnknown:
+			// The file may be stored. No subscriber runs, so Doc Tender does
+			// nothing before the save is known. If the commit landed, Doc
+			// Tender's nightly Sweep queues the file (reason "sweep"), and a
+			// retry of a portable original replays it without a second file
+			// or notice. That is the approved recovery for this rare case; it
+			// adds no queue inside the save.
+			return FileView{}, fmt.Errorf("%w: %w", ErrCommitUnknown, err)
+		default:
+			s.dropObject(ctx, loc)
+			return FileView{}, err
+		}
 	}
 	if b := batchOf(ctx); b != nil {
 		// The bulk transaction has not committed yet.

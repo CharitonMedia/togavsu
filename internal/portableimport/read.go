@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
 )
 
@@ -42,7 +43,6 @@ var (
 	currencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
 	minorPattern    = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
 	entityPattern   = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	segmentPattern  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
 type parsedArchive struct {
@@ -266,10 +266,10 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File) erro
 		seen[entity.Name] = struct{}{}
 		p.coverage[i] = EntityCoverage{Entity: entity.Name, Declared: entity.Count}
 	}
-	if validProvenance(doc.SourceSystem) {
+	if domain.PortableSourceLabel(doc.SourceSystem) {
 		p.system = doc.SourceSystem
 	}
-	if validProvenance(doc.SourceDatasetID) {
+	if domain.PortableSourceLabel(doc.SourceDatasetID) {
 		p.dataset = doc.SourceDatasetID
 	}
 	return nil
@@ -1341,13 +1341,6 @@ func canonicalMoney(value money) (string, string, error) {
 	return amount.String(), value.Currency, nil
 }
 
-func validProvenance(value string) bool {
-	if value == "" || len(value) > 1<<8 || strings.TrimSpace(value) != value {
-		return false
-	}
-	return validText(value, false)
-}
-
 func validID(value string) bool {
 	if value == "" || len(value) > 1<<10 || strings.TrimSpace(value) != value {
 		return false
@@ -1405,14 +1398,10 @@ func validSHA256(value string) bool {
 }
 
 func documentPath(fileID, versionID string) (string, bool) {
-	if !pathSegment(fileID) || !pathSegment(versionID) {
+	if !domain.PortableSourceID(fileID) || !domain.PortableSourceID(versionID) {
 		return "", false
 	}
 	return "documents/" + fileID + "/" + versionID + "/original", true
-}
-
-func pathSegment(value string) bool {
-	return segmentPattern.MatchString(value) && value != "." && value != ".."
 }
 
 func zipMembers(archive io.ReaderAt, size int64, lim limits) (map[string]*zip.File, error) {

@@ -111,8 +111,16 @@ type Grant struct {
 	MatterID          string
 	FolderID          string
 	DisplayName       string
-	CommitAllowed     bool
-	DomainWrites      int
+	// AdministratorID, OperationID, IntentAuditID, and OutcomeAuditID identify
+	// the operation whose publication audit Revalidate recovered. A later write
+	// has to hold that same seal. A replacement with the same revision and a
+	// different operation does not inherit this audit.
+	AdministratorID string
+	OperationID     string
+	IntentAuditID   string
+	OutcomeAuditID  string
+	CommitAllowed   bool
+	DomainWrites    int
 }
 
 // Service approves one verified original on a bound portable upload.
@@ -156,7 +164,7 @@ func (s *Service) Revision(ctx context.Context, principal domain.Principal, req 
 	if req.FirmID != s.installID {
 		return "", ErrUnavailable
 	}
-	derived, err := s.derive(ctx, principal, req)
+	derived, err := s.derive(ctx, principal, req, true)
 	if err != nil {
 		return "", err
 	}
@@ -176,7 +184,7 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, req R
 	if req.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
-	derived, err := s.derive(ctx, principal, req)
+	derived, err := s.derive(ctx, principal, req, true)
 	if err != nil {
 		return Grant{}, err
 	}
@@ -186,15 +194,45 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, req R
 	return s.publish(ctx, principal, derived)
 }
 
-// Revalidate checks the stored approval against a freshly derived revision,
-// the current authority of both the caller and the original approver, and
-// the current destination permission. A missing publication audit row is
-// appended from the stored outcome id before the grant is returned. It does
-// not write an approval seal and it does not write a file.
+// Revalidate is the standalone form of the commit's check, so a bearer caller
+// needs files:write before anything is read. It authorizes the caller itself,
+// then checks the stored approval against a freshly derived revision, the
+// current authority of the original approver, and the current destination
+// permission of both. A missing publication audit row is appended from the
+// stored outcome id before the grant is returned. It does not write an
+// approval seal and it does not write a file.
 func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, req Request) (Grant, error) {
-	if err := s.authorizeActor(ctx, principal); err != nil {
+	if err := s.authorizeCommitter(ctx, principal); err != nil {
 		return Grant{}, err
 	}
+	return s.revalidate(ctx, principal, req, nil)
+}
+
+// RevalidateFor is the commit's check for a request already authorized in
+// its preflight. It decides neither person again: c carries the caller's
+// authority and destination permission and the original approver's
+// authority and destination permission, and req must name exactly that
+// destination. The stored approval must still name that same approver. What
+// is written is still checked now: the stored approval against a freshly
+// derived revision, the evidence, and the destination's placement.
+func (s *Service) RevalidateFor(ctx context.Context, c Committer, req Request) (Grant, error) {
+	if err := ctx.Err(); err != nil {
+		return Grant{}, err
+	}
+	if s == nil || !c.authorized || !c.destination || c.approver.IsZero() || c.matterID != req.MatterID || c.folderID != req.FolderID {
+		return Grant{}, ErrUnavailable
+	}
+	return s.revalidate(ctx, c.principal, req, &c)
+}
+
+// revalidate checks the approved operation. With no preflight decision
+// (Revalidate), it also checks the caller's own destination permission and
+// the original approver's current authority and destination permission. With
+// one (RevalidateFor), it reads neither person again: it requires the stored
+// approval to name the approver that preflight decided, and checks the
+// destination's placement under the file service's rule for the caller as it
+// authenticated, which applies matter walls without rereading a user row.
+func (s *Service) revalidate(ctx context.Context, principal domain.Principal, req Request, decided *Committer) (Grant, error) {
 	if req.FirmID != s.installID {
 		return Grant{}, ErrUnavailable
 	}
@@ -210,24 +248,126 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, re
 	if !ok {
 		return Grant{}, Denial{Reason: ReasonUnverified}
 	}
-	derived, err := s.derive(ctx, principal, req)
+	// A seal written under the earlier, looser source id, source name, or
+	// media type rules was readable above so its publication audit could be
+	// recovered. It is not a grant to write.
+	if !portableimport.CommittableDocumentApproval(stored) {
+		return Grant{}, ErrStale
+	}
+	derived, err := s.derive(ctx, principal, req, decided == nil)
 	if err != nil {
 		return Grant{}, err
 	}
 	if req.Revision != derived.revision || stored.Revision != derived.revision || !sameFacts(stored, derived.approval) {
 		return Grant{}, ErrStale
 	}
-	if err := s.authorizeStored(ctx, domain.ID(stored.AdministratorID)); err != nil {
-		return Grant{}, ErrStale
+	if decided != nil {
+		if err := s.confirmDestination(ctx, *decided, domain.ID(stored.AdministratorID), derived.approval.MatterID, derived.approval.FolderID); err != nil {
+			return Grant{}, err
+		}
+	} else if err := s.confirmApproverAuthority(ctx, domain.ID(stored.AdministratorID), derived.approval.MatterID, derived.approval.FolderID); err != nil {
+		return Grant{}, err
 	}
-	approver, err := s.storedPrincipal(ctx, domain.ID(stored.AdministratorID))
-	if err != nil {
-		return Grant{}, ErrStale
-	}
-	if err := s.authorizeDestination(ctx, approver, derived.approval.MatterID, derived.approval.FolderID); err != nil {
-		return Grant{}, ErrStale
-	}
+	// The derived facts omit the operation. The grant keeps the seal whose
+	// publication audit this call just recovered.
+	derived.approval.AdministratorID = stored.AdministratorID
+	derived.approval.OperationID = stored.OperationID
+	derived.approval.IntentAuditID = stored.IntentAuditID
+	derived.approval.OutcomeAuditID = stored.OutcomeAuditID
 	return grantFrom(derived), nil
+}
+
+// ConfirmHeldPublication checks that held is the operation grant recovered and
+// that this operation's intent and publication rows are durable for that seal.
+// A different operation, or a publication row that is missing or records
+// someone else, is stale. This does not write an audit or a file.
+func (s *Service) ConfirmHeldPublication(ctx context.Context, grant Grant, held portableimport.DocumentApproval) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s == nil || grant.AdministratorID == "" || grant.OperationID == "" || grant.IntentAuditID == "" || grant.OutcomeAuditID == "" {
+		return ErrStale
+	}
+	if held.AdministratorID != grant.AdministratorID || held.OperationID != grant.OperationID || held.IntentAuditID != grant.IntentAuditID || held.OutcomeAuditID != grant.OutcomeAuditID {
+		return ErrStale
+	}
+	if held.Revision != grant.Revision || held.FirmID != grant.FirmID || held.JobID != grant.JobID {
+		return ErrStale
+	}
+	trace, err := s.approvalTrace(ctx, held)
+	if err != nil {
+		return publicationErr(err)
+	}
+	entityID := approvalEntityID(held.FirmID, held.JobID)
+	intent, err := s.recorder.Get(ctx, domain.ID(held.IntentAuditID))
+	if err != nil {
+		return publicationErr(err)
+	}
+	if intent.ActorID != domain.ID(held.AdministratorID) || intent.Entity != auditEntity || intent.EntityID != entityID || intent.Field != "approval_intent" || intent.NewValue != trace {
+		return ErrStale
+	}
+	outcome, err := s.recorder.Get(ctx, domain.ID(held.OutcomeAuditID))
+	if err != nil {
+		return publicationErr(err)
+	}
+	if outcome.ActorID != domain.ID(held.AdministratorID) || outcome.Entity != auditEntity || outcome.EntityID != entityID || outcome.Field != "approval_published" || outcome.NewValue != trace {
+		return ErrStale
+	}
+	return nil
+}
+
+// ConfirmDestination rechecks what is written while the commit holds the
+// staging exclusion, and again inside the file transaction on the first write
+// and on both replay exits: the held approval must name the original approver
+// whose authority this request decided in its preflight, the destination must
+// be the one that preflight was bound to, the matter must still exist, the
+// folder must still belong to it, and the file service's matter-wall rule
+// must still let the caller, as it authenticated, add a file there. It reads
+// no user row, role, account state, session, token, or scope of the caller or
+// the approver: both were decided once, in preflight (Committer), and a
+// change to either person lets this request finish. It does not read the
+// staged archive or write a file. A refusal is stale.
+func (s *Service) ConfirmDestination(ctx context.Context, c Committer, approver domain.ID, matterID, folderID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s == nil || s.installID == "" {
+		return ErrUnavailable
+	}
+	return s.confirmDestination(ctx, c, approver, matterID, folderID)
+}
+
+func (s *Service) confirmDestination(ctx context.Context, c Committer, approver domain.ID, matterID, folderID string) error {
+	if !c.covers(matterID, folderID, approver) {
+		return ErrStale
+	}
+	if err := s.authorizeDestination(ctx, c.principal, matterID, folderID); err != nil {
+		return ErrStale
+	}
+	return nil
+}
+
+// confirmApproverAuthority is the standalone Revalidate's approver check: the
+// original approver must be a current trusted administrator of this
+// installation with permission, including matter walls, to add a file at the
+// approved matter and folder, and that folder must still belong to that
+// matter. A commit decides the same thing once, in its preflight
+// (AuthorizeApprover), and never calls this. Any refusal is stale.
+func (s *Service) confirmApproverAuthority(ctx context.Context, approver domain.ID, matterID, folderID string) error {
+	if approver.IsZero() || s.installID == "" {
+		return ErrStale
+	}
+	if err := s.authorizeStored(ctx, approver); err != nil {
+		return ErrStale
+	}
+	stored, err := s.storedPrincipal(ctx, approver)
+	if err != nil {
+		return ErrStale
+	}
+	if err := s.authorizeDestination(ctx, stored, matterID, folderID); err != nil {
+		return ErrStale
+	}
+	return nil
 }
 
 type material struct {
@@ -281,7 +421,10 @@ func (s *Service) canAbandonPending(ctx context.Context, pending portableimport.
 	return !domain.Principal{UserID: id, Roles: roles}.HasRole(domain.RoleAdmin), nil
 }
 
-func (s *Service) derive(ctx context.Context, principal domain.Principal, req Request) (material, error) {
+// derive reads the staged upload and derives the approval for req. checkCaller
+// adds principal's destination permission; a commit request authorized in its
+// preflight passes false, because that decision is already made.
+func (s *Service) derive(ctx context.Context, principal domain.Principal, req Request, checkCaller bool) (material, error) {
 	if err := ctx.Err(); err != nil {
 		return material{}, err
 	}
@@ -333,8 +476,16 @@ func (s *Service) derive(ctx context.Context, principal domain.Principal, req Re
 	if err != nil {
 		return material{}, err
 	}
-	if err := s.authorizeDestination(ctx, principal, req.MatterID, req.FolderID); err != nil {
-		return material{}, err
+	// The file writers accept exactly these source ids and media types, so
+	// nothing is approved that cannot be committed.
+	if !domain.PortableSourceID(document.SourceID) || !domain.PortableSourceID(version.SourceID) ||
+		!domain.PortableMediaType(version.MediaType) || strings.TrimSpace(version.MediaType) != version.MediaType {
+		return material{}, Denial{Reason: ReasonRejected}
+	}
+	if checkCaller {
+		if err := s.authorizeDestination(ctx, principal, req.MatterID, req.FolderID); err != nil {
+			return material{}, err
+		}
 	}
 	approval := portableimport.DocumentApproval{
 		ArchiveDigest: digest, FirmID: req.FirmID, JobID: req.JobID, ProfileID: assoc.ProfileID,
@@ -467,6 +618,8 @@ func grantFrom(derived material) Grant {
 		ArchiveDigest: approval.ArchiveDigest, SourceFileID: approval.SourceFileID, SourceVersionID: approval.SourceVersionID,
 		OriginalSHA256: approval.OriginalSHA256, SizeBytes: approval.SizeBytes, MediaType: approval.MediaType,
 		MatterID: approval.MatterID, FolderID: approval.FolderID, DisplayName: approval.DisplayName,
+		AdministratorID: approval.AdministratorID, OperationID: approval.OperationID,
+		IntentAuditID: approval.IntentAuditID, OutcomeAuditID: approval.OutcomeAuditID,
 		CommitAllowed: false, DomainWrites: int(0),
 	}
 }
@@ -612,6 +765,13 @@ func (s *Service) record(ctx context.Context, principal domain.Principal, change
 		return fmt.Errorf("portable document approval audit failed: %w", err)
 	}
 	return nil
+}
+
+func publicationErr(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return ErrStale
 }
 
 func lookupErr(err error) error {

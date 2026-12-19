@@ -126,7 +126,7 @@ func (s *Service) RegisterProfile(ctx context.Context, principal domain.Principa
 	if err := s.authorize(ctx, principal, profile.FirmID); err != nil {
 		return err
 	}
-	if !acceptable(profile.ID) || !acceptable(profile.Namespace) || !acceptable(profile.SourceSystem) || !acceptable(profile.DatasetID) {
+	if !acceptable(profile.ID) || !acceptable(profile.Namespace) || !domain.PortableSourceLabel(profile.SourceSystem) || !domain.PortableSourceLabel(profile.DatasetID) {
 		return ErrUnavailable
 	}
 	err := s.store.SaveProfileWithAudit(ctx, profile, func(published bool) error {
@@ -145,7 +145,7 @@ func (s *Service) RegisterEvidence(ctx context.Context, principal domain.Princip
 	if err := s.authorize(ctx, principal, evidence.FirmID); err != nil {
 		return err
 	}
-	if !acceptable(evidence.Reference) || !acceptable(evidence.Revision) || !acceptable(evidence.Namespace) || !acceptable(evidence.SourceSystem) || !acceptable(evidence.DatasetID) {
+	if !acceptable(evidence.Reference) || !acceptable(evidence.Revision) || !acceptable(evidence.Namespace) || !domain.PortableSourceLabel(evidence.SourceSystem) || !domain.PortableSourceLabel(evidence.DatasetID) {
 		return ErrUnavailable
 	}
 	payloadDigest := sha256.Sum256(evidence.Payload)

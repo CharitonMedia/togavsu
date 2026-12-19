@@ -3,6 +3,7 @@ package files
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -567,6 +568,25 @@ func (s *store) folders(ctx context.Context, matter domain.ID) ([]Folder, error)
 	return out, rows.Err()
 }
 
+// lockFolder holds a folder's row FOR UPDATE until the transaction ends and
+// reports whether the row is still there. FOR UPDATE conflicts with the FOR NO
+// KEY UPDATE an approved import holds on its destination folder, so a delete
+// either waits for that import to commit and then sees its files, or locks
+// first and the import finds the folder gone. Under READ COMMITTED the reads
+// after this one see whatever the waited-for transaction committed.
+func (s *store) lockFolder(ctx context.Context, id domain.ID) (bool, error) {
+	query := `SELECT id FROM folders WHERE id = ?`
+	if s.dialect == "postgres" {
+		query += " FOR UPDATE"
+	}
+	var got string
+	err := s.row(ctx, query, id).Scan(&got)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *store) folderInUse(ctx context.Context, id domain.ID) (bool, error) {
 	var n int
 	err := s.row(ctx, `SELECT COUNT(*) FROM files WHERE folder = ? AND purged_at = 0`, id).Scan(&n)
@@ -872,4 +892,98 @@ func (s *store) categoryExists(ctx context.Context, name string) (bool, error) {
 	var n int
 	err := s.row(ctx, `SELECT COUNT(*) FROM doc_categories WHERE name = ?`, name).Scan(&n)
 	return n != int(zero), err
+}
+
+// lockNoKeyUpdate is the row lock strength for a portable destination decision.
+// It is PostgreSQL's locking clause and is added only through lockFor.
+const lockNoKeyUpdate = "FOR NO KEY UPDATE"
+
+// rowLocks reports whether this store can hold a row lock for the rest of a
+// transaction. A decision that depends on one fails closed when it cannot.
+func (s *store) rowLocks() bool { return s.dialect == "postgres" }
+
+// lockFor adds a row locking clause to query on PostgreSQL, as lockFile and
+// lockFolder do. Callers that must hold the lock check rowLocks first.
+func (s *store) lockFor(query, clause string) string {
+	if !s.rowLocks() {
+		return query
+	}
+	return query + " " + clause
+}
+
+// portableTokenScopes reads caller's API token and reports whether it is live
+// under the identity token store's rule: the row exists, revoked_at is empty,
+// it is bound to caller.UserID and to no module, and its stored JSON scope
+// list is not empty. Its stored scopes are returned. Tokens have no expiry
+// column; revocation is how a token ends.
+func (s *store) portableTokenScopes(ctx context.Context, caller domain.Principal) (bool, []string, error) {
+	if caller.TokenID.IsZero() || caller.UserID.IsZero() || caller.ModuleID != "" {
+		return false, nil, nil
+	}
+	query := `SELECT user_id, module_id, scopes, revoked_at FROM api_tokens AS portable_auth_token WHERE id = ?`
+	var user sql.NullString
+	var module, raw string
+	var revoked sql.NullInt64
+	err := s.row(ctx, query, string(caller.TokenID)).Scan(&user, &module, &raw, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	if revoked.Valid || !user.Valid || domain.ID(user.String) != caller.UserID || module != "" {
+		return false, nil, nil
+	}
+	var scopes []string
+	if raw == "" || json.Unmarshal([]byte(raw), &scopes) != nil || len(scopes) == int(zero) {
+		return false, nil, nil
+	}
+	return true, scopes, nil
+}
+
+// browserSessionPrefix marks a browser sign-in session row. The identity
+// service stores password-reset and sign-in challenges in the same table under
+// other prefixes; only a browser session authenticates a signed-in caller.
+const browserSessionPrefix = "s:"
+
+// portableSession is a browser session row as portableSessionRow read it.
+// held is false when the row is missing, revoked, another user's, or not a
+// browser session; expiry is then never consulted.
+type portableSession struct {
+	held          bool
+	expires, idle int64
+}
+
+// liveAt applies the identity service's expiry rule for a signed-in request
+// at now: neither expires_at nor idle_expires_at has passed.
+func (r portableSession) liveAt(now time.Time) bool {
+	at := domain.UnixMicroUTC(now)
+	return r.held && r.expires > at && r.idle > at
+}
+
+// portableSessionRow reads caller's browser session and reports whether it is
+// held under the identity service's rule for a signed-in request apart from
+// expiry: the row exists, is a browser session, still belongs to
+// caller.UserID, and revoked_at is empty. Sign-out and session deletion set
+// revoked_at; a password change revokes the user's other sessions the same
+// way. A caller without a session id is refused. Expiry is left to liveAt.
+func (s *store) portableSessionRow(ctx context.Context, caller domain.Principal) (portableSession, error) {
+	if caller.SessionID.IsZero() || caller.UserID.IsZero() || !caller.TokenID.IsZero() || caller.ModuleID != "" {
+		return portableSession{}, nil
+	}
+	query := `SELECT user_id, token_hash, expires_at, idle_expires_at, revoked_at FROM sessions AS portable_auth_session WHERE id = ?`
+	var user, hash string
+	var expires, idle int64
+	var revoked sql.NullInt64
+	err := s.row(ctx, query, string(caller.SessionID)).Scan(&user, &hash, &expires, &idle, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return portableSession{}, nil
+	}
+	if err != nil {
+		return portableSession{}, err
+	}
+	if revoked.Valid || domain.ID(user) != caller.UserID || !strings.HasPrefix(hash, browserSessionPrefix) {
+		return portableSession{}, nil
+	}
+	return portableSession{held: true, expires: expires, idle: idle}, nil
 }

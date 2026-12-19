@@ -25,8 +25,9 @@ import (
 )
 
 // filesDB returns a fresh database with the core and files migrations, or nil when
-// TOGAVSU_TEST_DATABASE_URL is unset.
-func filesDB(t *testing.T) *sql.DB {
+// TOGAVSU_TEST_DATABASE_URL is unset. extra migrations, such as Doc Tender's for a
+// test that runs its sweep, join the same ordered set.
+func filesDB(t *testing.T, extra ...db.Migration) *sql.DB {
 	t.Helper()
 	raw := os.Getenv("TOGAVSU_TEST_DATABASE_URL")
 	if raw == "" {
@@ -92,6 +93,7 @@ func filesDB(t *testing.T) *sql.DB {
 		}
 		ms = append(ms, rel...)
 	}
+	ms = append(ms, extra...)
 	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
 		t.Fatal(err)
 	}
@@ -212,16 +214,19 @@ func (quiet) SettingChanged(context.Context, settings.Change) error { return nil
 // env is one test install: users of every role, an open matter, a walled matter, a
 // closed matter, a client contact, and a local disk default backend.
 type env struct {
-	t        *testing.T
-	pool     *sql.DB
-	svc      *Service
-	cfg      Config
-	dir      *dir
-	mail     *mails
-	clock    *clock
-	reg      *settings.Registry
-	root     string
-	versions []VersionCreated
+	t     *testing.T
+	pool  *sql.DB
+	svc   *Service
+	cfg   Config
+	dir   *dir
+	mail  *mails
+	clock *clock
+	reg   *settings.Registry
+	root  string
+	// versionMu guards versions and versionErrs: concurrent writes can each run
+	// the version callback.
+	versionMu sync.Mutex
+	versions  []VersionCreated
 	// versionErrs are queries a version callback could not run on its context.
 	versionErrs []error
 
@@ -240,10 +245,10 @@ func id(t *testing.T) domain.ID {
 	return v
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, extra ...db.Migration) *env {
 	t.Helper()
 	ctx := context.Background()
-	pool := filesDB(t)
+	pool := filesDB(t, extra...)
 	e := &env{t: t, pool: pool, mail: &mails{}, clock: &clock{t: time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)}, root: t.TempDir()}
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -312,11 +317,14 @@ VALUES (?,?,?,?,?,?,?,?,'','','','','','','','','hourly',0,0,?)`, m, at, at, sys
 		Pool: pool, Audit: aud, Settings: reg, Directory: e.dir, Walls: e.dir, Mail: e.mail, Key: key,
 		StagingDir: e.root + "/staging", Now: e.clock.now,
 		OnVersion: func(ctx context.Context, ev VersionCreated) {
-			e.versions = append(e.versions, ev)
 			// A subscriber (Doc Tender) writes through audit.Conn: the callback must not
 			// carry a transaction that is already over.
 			var one int
-			if err := audit.Conn(ctx, pool).QueryRowContext(ctx, `SELECT 1`).Scan(&one); err != nil {
+			err := audit.Conn(ctx, pool).QueryRowContext(ctx, `SELECT 1`).Scan(&one)
+			e.versionMu.Lock()
+			defer e.versionMu.Unlock()
+			e.versions = append(e.versions, ev)
+			if err != nil {
 				e.versionErrs = append(e.versionErrs, err)
 			}
 		},

@@ -43,6 +43,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
 	"github.com/CharitonMedia/togavsu/internal/portablecommit"
 	"github.com/CharitonMedia/togavsu/internal/portabledocumentapproval"
+	"github.com/CharitonMedia/togavsu/internal/portabledocumentcommit"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -193,6 +194,9 @@ type App struct {
 	// portableDocumentApproval approves one verified original. It does not
 	// write a destination file, and it has no HTTP route.
 	portableDocumentApproval *portabledocumentapproval.Service
+	// portableDocumentCommit writes that stored approval through the file
+	// service. Approval stays a separate step and cannot commit.
+	portableDocumentCommit *portabledocumentcommit.Service
 	// portableCommit writes the stored new-contact approval. Approval stays a
 	// separate step and cannot commit.
 	portableCommit    *portablecommit.Service
@@ -524,6 +528,11 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableDocumentApproval = documentApproval
+	documentCommit, err := openPortableDocumentCommit(staging, documentApproval, docs.Files)
+	if err != nil {
+		return fail(err)
+	}
+	app.portableDocumentCommit = documentCommit
 	fin, err := openFinance(ctx, pool, aud, reg, store, users, app.Practice.Policy.Walls, docs.Files, app.Practice, app.principal, app.scopes, now, sysMail)
 	if err != nil {
 		return fail(err)

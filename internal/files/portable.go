@@ -7,10 +7,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"mime"
 	"strings"
 	"unicode"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -18,6 +18,18 @@ import (
 // ErrPortableConflict means this source document was already imported with
 // different bytes, versions, placement, or name. The existing file is left unchanged.
 var ErrPortableConflict = errors.New("files: portable original conflict")
+
+// ErrPortableAuthorization means the file transaction is not open, so the
+// authorization rows cannot be held until commit.
+var ErrPortableAuthorization = errors.New("files: portable authorization requires the file transaction")
+
+// ErrPortableTransaction means a portable import that carries BeforeCommit or
+// NotifyArrival was called inside a transaction on this service's pool, or
+// inside a bulk or AfterCommit batch. Such an import must begin and commit its
+// own transaction: its authorization locks, its held storage alerts, and its
+// after-commit notice all depend on knowing when that transaction really
+// ends. Nothing is stored or locked.
+var ErrPortableTransaction = errors.New("files: a portable import with a commit callback or arrival notice must own its transaction")
 
 // portableImportFault runs inside the import transaction after the provenance
 // row is inserted. A non-nil error rolls the file, version, audit, and
@@ -41,6 +53,18 @@ type PortableOriginal struct {
 	SourceFileID    string
 	SourceVersionID string
 	ArchiveSHA256   string
+	// BeforeCommit runs inside the file transaction after the provenance row
+	// is inserted and before commit. A nil function does nothing. A returned
+	// error rolls the file, version, provenance, and audit back and deletes
+	// the stored bytes.
+	BeforeCommit func(context.Context) error
+	// NotifyArrival requires this import to own its transaction, so the
+	// after-commit version subscriber (Doc Tender's arrival processing,
+	// file.version_created) that every new portable file runs, runs once and
+	// only after this call's own transaction has durably committed it. A
+	// replay, a rollback, or a refusal never notifies. The approved
+	// single-original commit sets it.
+	NotifyArrival bool
 }
 
 // PortableImported is the destination file for one source original.
@@ -89,6 +113,11 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 	if err := ctx.Err(); err != nil {
 		return PortableImported{}, err
 	}
+	// A bulk or AfterCommit batch would also take over the after-commit work
+	// and the cleanup of the bytes, so it counts as an enclosing owner too.
+	if (in.BeforeCommit != nil || in.NotifyArrival) && (s.TransactionOpen(ctx) || batchOf(ctx) != nil) {
+		return PortableImported{}, ErrPortableTransaction
+	}
 	if err := portableActor(p); err != nil {
 		return PortableImported{}, err
 	}
@@ -109,14 +138,7 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 		return PortableImported{}, err
 	}
 	if found {
-		if !samePortableOriginal(existing, in) {
-			return PortableImported{}, ErrPortableConflict
-		}
-		view, err := s.replayPortableOriginal(ctx, p, existing)
-		if err != nil {
-			return PortableImported{}, err
-		}
-		return PortableImported{File: view, Repeated: true}, nil
+		return s.finishReplay(ctx, p, in, existing)
 	}
 	if r == nil {
 		return PortableImported{}, domain.Invalid("body", "the original is required")
@@ -140,24 +162,28 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 			return err
 		}
 		if portableImportFault != nil {
-			return portableImportFault()
+			if err := portableImportFault(); err != nil {
+				return err
+			}
+		}
+		if in.BeforeCommit != nil {
+			return in.BeforeCommit(ctx)
 		}
 		return nil
 	})
 	if err != nil {
 		if portableUnique(err) {
+			// The competing import has committed and this transaction is over.
+			// A replay has to authorize again in a new transaction. The principal
+			// and the checks from before the wait are not reused.
 			again, found, loadErr := s.loadPortableOriginal(ctx, in)
 			if loadErr != nil {
 				return PortableImported{}, loadErr
 			}
-			if found && samePortableOriginal(again, in) {
-				replay, replayErr := s.replayPortableOriginal(ctx, p, again)
-				if replayErr != nil {
-					return PortableImported{}, replayErr
-				}
-				return PortableImported{File: replay, Repeated: true}, nil
+			if !found {
+				return PortableImported{}, ErrPortableConflict
 			}
-			return PortableImported{}, ErrPortableConflict
+			return s.finishReplay(ctx, p, in, again)
 		}
 		return PortableImported{}, err
 	}
@@ -194,10 +220,11 @@ func validPortableOriginal(in PortableOriginal) error {
 	if in.Size < zero || !validSHA(in.SHA256) || !validSHA(in.ArchiveSHA256) || !validMediaType(in.MediaType) {
 		return domain.Invalid("sha256", "the original size and digest are required")
 	}
-	for _, part := range []string{in.InstallationID, in.SourceSystem, in.DatasetID, in.SourceFileID, in.SourceVersionID} {
-		if !portableToken(part) {
-			return domain.Invalid("source", "the source identity is required")
-		}
+	if !portableToken(in.InstallationID) || !domain.PortableSourceID(in.SourceFileID) || !domain.PortableSourceID(in.SourceVersionID) {
+		return domain.Invalid("source", "the source identity is required")
+	}
+	if !domain.PortableSourceLabel(in.SourceSystem) || !domain.PortableSourceLabel(in.DatasetID) {
+		return domain.Invalid("source", "the source identity is required")
 	}
 	return nil
 }
@@ -216,27 +243,13 @@ func validSHA(value string) bool {
 	return true
 }
 
+// validMediaType is domain.PortableMediaType, the rule approval and the
+// importer also apply. ParseMediaType accepts parameter whitespace, such as
+// "charset=utf-8", and also Content-Disposition values that have no subtype,
+// which the rule refuses. The declared text is what provenance stores;
+// parsing does not rewrite it.
 func validMediaType(value string) bool {
-	if value == "" || len(value) > maxName || controls(value) {
-		return false
-	}
-	// ParseMediaType accepts parameter whitespace, such as "charset=utf-8", and
-	// also Content-Disposition values that have no subtype. The declared text
-	// is what provenance stores; parsing does not rewrite it.
-	parsed, _, err := mime.ParseMediaType(value)
-	return err == nil && mediaPair(parsed)
-}
-
-func mediaPair(parsed string) bool {
-	parts := strings.Split(parsed, "/")
-	var count int
-	for _, part := range parts {
-		if part == "" {
-			return false
-		}
-		count++
-	}
-	return count == int(zero)+1+1
+	return domain.PortableMediaType(value)
 }
 
 func portableToken(value string) bool {
@@ -291,6 +304,58 @@ func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal)
 	return row, true, nil
 }
 
+// finishReplay returns the stored original after the approved operation is
+// decided again when this import carries a BeforeCommit callback. Both replay
+// exits use it, including the unique-conflict fallback. With no callback, the
+// stored file is returned as before.
+//
+// The callback checks what is written, not who asked: a commit authorizes its
+// caller and the original approver once, in its request's preflight, and a
+// replay inside that request returns the stored file to that same
+// authorization. Nothing here rereads either person's user row, session, or
+// token.
+func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in PortableOriginal, row storedOriginal) (PortableImported, error) {
+	if in.BeforeCommit == nil {
+		if !samePortableOriginal(row, in) {
+			return PortableImported{}, ErrPortableConflict
+		}
+		view, err := s.replayPortableOriginal(ctx, p, row)
+		if err != nil {
+			return PortableImported{}, err
+		}
+		return PortableImported{File: view, Repeated: true}, nil
+	}
+	// The callback's locks are taken before either a conflict or a stored file
+	// is returned. A storage alert raised while that transaction holds the
+	// connection waits until the connection and the locks are released.
+	// ImportPortableOriginal refused an enclosing transaction, so s.tx below
+	// begins and ends its own, and send runs after it has released both.
+	if s.TransactionOpen(ctx) {
+		return PortableImported{}, ErrPortableTransaction
+	}
+	held, send := HoldAlerts(ctx)
+	var view FileView
+	err := s.tx(held, func(ctx context.Context) error {
+		if err := in.BeforeCommit(ctx); err != nil {
+			return err
+		}
+		if !samePortableOriginal(row, in) {
+			return ErrPortableConflict
+		}
+		// Verifying the stored original reads it back from storage. Any
+		// storage alert the check raises is held by HoldAlerts and sent after
+		// the transaction ends.
+		var err error
+		view, err = s.replayPortableOriginal(ctx, p, row)
+		return err
+	})
+	send()
+	if err != nil {
+		return PortableImported{}, err
+	}
+	return PortableImported{File: view, Repeated: true}, nil
+}
+
 // Doc Tender can change an unlocked name. The reviewed name stays in
 // ArrivedName and provenance, and the request still has to match provenance.
 func matchesPortableFiling(f fileRow, name, folder string) bool {
@@ -306,6 +371,9 @@ func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal
 	if err := s.visible(ctx, p, f); err != nil {
 		return FileView{}, err
 	}
+	// The arrival name and the reviewed folder are the ones this original was
+	// stored under. Doc Tender's arrival processing may since have set an
+	// unlocked current name; a person's locked name change is a conflict.
 	if !matchesPortableFiling(f, row.Name, row.Folder) || f.MatterID != domain.ID(row.Matter) || f.ContactID != "" ||
 		f.AttorneyOnly || f.SharedWithClient || f.Library || f.Source != "importer" || f.CurrentVersionID != domain.ID(row.VersionID) ||
 		f.TrashedAt != zero || f.PurgedAt != zero || f.CreatedBy.IsZero() || f.CreatedBy == domain.SystemUserID || string(f.CreatedBy) != row.CreatedBy {
@@ -344,4 +412,70 @@ func (s *store) insertDocumentProvenance(ctx context.Context, in PortableOrigina
 func portableUnique(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation
+}
+
+// LockPortableDestination reads the destination folder under a row lock and
+// reports whether it still belongs to matterID. The caller must already be
+// inside this service's file transaction. The lock stays until that
+// transaction ends, so a folder move or deletion waits for this decision or
+// is already visible in it. An empty folder is a matter-root original and has
+// no folder row to hold; it reports true.
+//
+// It reads no user row. A commit decides its caller and the original approver
+// once, in its preflight, and carries that decision to the end of the
+// request; neither person's session, token, or user row is locked or read
+// again here.
+//
+// The lock is FOR NO KEY UPDATE: it conflicts with UPDATE and DELETE of the
+// folder but not with the key-share locks other file inserts take. It runs on
+// the transaction's own connection. The locking clause is PostgreSQL's; on
+// any other store dialect nothing is read and the decision fails closed.
+func (s *Service) LockPortableDestination(ctx context.Context, matterID, folderID domain.ID) (bool, error) {
+	if s == nil || s.st == nil || !s.st.rowLocks() || audit.Tx(ctx, s.st.pool) == nil {
+		return false, ErrPortableAuthorization
+	}
+	if matterID == "" {
+		return false, ErrPortableAuthorization
+	}
+	if folderID == "" {
+		return true, nil
+	}
+	return s.lockedFolder(ctx, folderID, matterID)
+}
+
+// PortableCallerCredential reads, without a lock, whether caller's credential
+// is live, and returns the stored scopes of an API token. A live signed-in
+// session reports true with no scopes; a revoked, expired, foreign or missing
+// session reports false, as does a revoked, foreign, module or scope-less
+// token. A commit calls it once, when its request starts and before it reads
+// staged data, as part of authorizing the caller for that request. It is not
+// called again within the request.
+func (s *Service) PortableCallerCredential(ctx context.Context, caller domain.Principal) (bool, []string, error) {
+	if s == nil || s.st == nil {
+		return false, nil, ErrPortableAuthorization
+	}
+	switch caller.Source {
+	case domain.SourceUI:
+		session, err := s.st.portableSessionRow(ctx, caller)
+		if err != nil {
+			return false, nil, err
+		}
+		return session.liveAt(s.now()), nil, nil
+	case domain.SourceAPIToken:
+		return s.st.portableTokenScopes(ctx, caller)
+	default:
+		return false, nil, nil
+	}
+}
+
+func (s *Service) lockedFolder(ctx context.Context, id, matter domain.ID) (bool, error) {
+	var got string
+	err := s.st.row(ctx, s.st.lockFor(`SELECT matter_id FROM folders AS portable_auth_folder WHERE id = ?`, lockNoKeyUpdate), string(id)).Scan(&got)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return domain.ID(got) == matter, nil
 }

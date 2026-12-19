@@ -389,7 +389,9 @@ CREATE TRIGGER wait_on_core BEFORE UPDATE ON matter_targets FOR EACH ROW EXECUTE
 	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.open.ID)) != 1 {
 		t.Fatal("a refused relink moved the row")
 	}
-	if e.count(`SELECT COUNT(*) FROM pg_prepared_xacts`) != 0 || e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 0 {
+	// pg_prepared_xacts lists the whole cluster, where CI runs other packages' tests in
+	// their own databases at the same time; this test's prepared transactions are in its own.
+	if e.count(`SELECT COUNT(*) FROM pg_prepared_xacts WHERE database = current_database()`) != 0 || e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 0 {
 		t.Fatal("a refused relink left a prepared transaction or a decision row")
 	}
 	if _, err := mdb.ExecContext(e.ctx, `DROP TRIGGER wait_on_core ON matter_targets;
@@ -423,7 +425,7 @@ CREATE TRIGGER peek_core BEFORE UPDATE ON matter_targets FOR EACH ROW EXECUTE FU
 	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.walled.ID)) != 1 {
 		t.Fatal("relink didn't move the row")
 	}
-	if e.count(`SELECT COUNT(*) FROM pg_prepared_xacts`) != 0 || e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 0 {
+	if e.count(`SELECT COUNT(*) FROM pg_prepared_xacts WHERE database = current_database()`) != 0 || e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 0 {
 		t.Fatal("relink left a prepared transaction or a decision row")
 	}
 }

@@ -631,11 +631,21 @@ func (s *Service) UpdateFolder(ctx context.Context, p domain.Principal, id domai
 }
 
 // DeleteFolder removes an empty folder. A folder that holds files is refused.
+// The folder's row is locked before its files are counted, so a file that a
+// concurrent approved import commits into the folder is counted, or the import
+// waits and then finds the folder gone.
 func (s *Service) DeleteFolder(ctx context.Context, p domain.Principal, id domain.ID) error {
 	return s.tx(ctx, func(ctx context.Context) error {
 		f, err := s.writableFolder(ctx, p, id)
 		if err != nil {
 			return err
+		}
+		present, err := s.st.lockFolder(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !present {
+			return domain.NotFound("folder")
 		}
 		used, err := s.st.folderInUse(ctx, id)
 		if err != nil {

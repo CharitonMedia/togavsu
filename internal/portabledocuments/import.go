@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"math"
-	"mime"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -48,13 +47,21 @@ type Review struct {
 }
 
 // ImportRequest is one immutable archive and the reviewed destination for its
-// single original.
+// originals. BeforeCommit is supported for a single original and runs inside
+// the file transaction after the provenance row is staged. A returned error
+// rolls the file, provenance, and audit back. NotifyArrival is supported for
+// a single original: the file service runs the after-commit version
+// subscriber once, after a new original has durably committed. A request
+// with either one must not run inside a transaction on the file service's
+// pool; the file service refuses it with files.ErrPortableTransaction.
 type ImportRequest struct {
-	Archive  io.ReaderAt
-	Size     int64
-	Mappings Mappings
-	Identity Identity
-	Review   Review
+	Archive       io.ReaderAt
+	Size          int64
+	Mappings      Mappings
+	Identity      Identity
+	Review        Review
+	BeforeCommit  func(context.Context) error
+	NotifyArrival bool
 }
 
 // ImportedVersion is one stored original in source order.
@@ -98,6 +105,9 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 	if err := actingUser(p); err != nil {
 		return Imported{}, err
 	}
+	if (req.BeforeCommit != nil || req.NotifyArrival) && svc != nil && svc.TransactionOpen(ctx) {
+		return Imported{}, files.ErrPortableTransaction
+	}
 	if err := readyReview(req.Review, req.Identity); err != nil {
 		return Imported{}, err
 	}
@@ -137,6 +147,7 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 			MediaType: version.MediaType, Size: size, SHA256: version.SHA256,
 			InstallationID: req.Identity.InstallationID, SourceSystem: req.Identity.SourceSystem, DatasetID: req.Identity.DatasetID,
 			SourceFileID: document.SourceID, SourceVersionID: version.SourceID, ArchiveSHA256: sum,
+			BeforeCommit: req.BeforeCommit, NotifyArrival: req.NotifyArrival,
 		}, &originalStream{open: func() (io.ReadCloser, error) {
 			return prep.OpenOriginal(ctx, version.SourceID)
 		}})
@@ -151,6 +162,9 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 			SourceFileID: document.SourceID, SourceVersionID: version.SourceID,
 			SHA256: version.SHA256, SizeBytes: size, Repeated: stored.Repeated,
 		}, nil
+	}
+	if req.BeforeCommit != nil || req.NotifyArrival {
+		return Imported{}, ErrRejected
 	}
 	history, err := historyInput(document, versions, req, sum)
 	if err != nil {
@@ -194,10 +208,8 @@ func readyReview(review Review, identity Identity) error {
 	if _, err := destinationID(review.FolderID, false); err != nil {
 		return ErrRejected
 	}
-	for _, part := range []string{identity.InstallationID, identity.SourceSystem, identity.DatasetID} {
-		if !identityToken(part) {
-			return ErrRejected
-		}
+	if !identityToken(identity.InstallationID) || !domain.PortableSourceLabel(identity.SourceSystem) || !domain.PortableSourceLabel(identity.DatasetID) {
+		return ErrRejected
 	}
 	return nil
 }
@@ -209,24 +221,10 @@ func displayName(name string) bool {
 	return utf8.ValidString(name) && !strings.ContainsAny(name, "/\\\x00")
 }
 
+// declaredMedia is domain.PortableMediaType, the rule approval and the file
+// writers apply.
 func declaredMedia(value string) bool {
-	if value == "" || len(value) > nameLimit || controls(value) {
-		return false
-	}
-	parsed, _, err := mime.ParseMediaType(value)
-	return err == nil && mediaPair(parsed)
-}
-
-func mediaPair(parsed string) bool {
-	parts := strings.Split(parsed, "/")
-	var count int
-	for _, part := range parts {
-		if part == "" {
-			return false
-		}
-		count++
-	}
-	return count == one+one
+	return domain.PortableMediaType(value)
 }
 
 func controls(value string) bool {

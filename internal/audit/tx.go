@@ -3,6 +3,8 @@ package audit
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 )
 
 // Querier is the part of *sql.DB and *sql.Tx that stores use.
@@ -31,6 +33,93 @@ type txValue struct {
 func WithTx(ctx context.Context, pool *sql.DB, fn func(ctx context.Context) error) error {
 	return withTx(ctx, pool, func() (*sql.Tx, error) { return pool.BeginTx(ctx, nil) }, fn)
 }
+
+// WithTxCommit is WithTx that also reports whether COMMIT was sent. sent is
+// false when fn failed, when ctx ended before COMMIT, or when the call joined an
+// enclosing transaction: the writes rolled back, or they belong to the outer
+// transaction. sent is true once COMMIT was handed to the driver; then err is
+// nil, or it is the commit's own error and the outcome is not known, because
+// PostgreSQL may have committed a write whose reply was lost.
+//
+// The connection is taken from pool with ctx, so a caller that ends while
+// waiting for a free connection returns at once. The transaction itself is
+// begun on that connection without ctx's cancellation. Every statement fn runs
+// still uses ctx and stops when ctx ends, and the deferred rollback still ends
+// the transaction. Without this, database/sql could roll the transaction back,
+// or the driver could abandon COMMIT midway, when ctx ends after the check
+// below, and the caller could not tell a rollback from a commit whose reply was
+// lost. A COMMIT once sent waits for the server's reply. The connection goes
+// back to pool before any OnFinish callback runs, so a callback that needs
+// pool can have it even when pool has one connection.
+func WithTxCommit(ctx context.Context, pool *sql.DB, fn func(ctx context.Context) error) (sent bool, err error) {
+	if Tx(ctx, pool) != nil {
+		return false, fn(ctx)
+	}
+	conn, tx, err := beginDetached(ctx, pool)
+	if err != nil {
+		return false, err
+	}
+	var done []func(context.Context)
+	defer func() {
+		_ = tx.Rollback()
+		_ = conn.Close()
+		for _, f := range done {
+			f(context.WithoutCancel(ctx))
+		}
+	}()
+	if err := fn(context.WithValue(ctx, txKey{}, txValue{pool: pool, tx: tx, done: &done})); err != nil {
+		return false, err
+	}
+	if beforeCommit != nil {
+		beforeCommit(ctx)
+	}
+	// A context that ended here never sends COMMIT: the deferred Rollback ends
+	// the transaction, so the caller knows nothing was written.
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	err = tx.Commit()
+	// ErrTxDone means the transaction had already ended and COMMIT was not
+	// sent. Every other commit error may follow a COMMIT the server applied.
+	if errors.Is(err, sql.ErrTxDone) {
+		return false, err
+	}
+	return true, err
+}
+
+// beginDetached takes a connection from pool with ctx and begins a transaction
+// on it without ctx's cancellation. Like pool.BeginTx it tries a fresh
+// connection once when the one it took is broken.
+func beginDetached(ctx context.Context, pool *sql.DB) (*sql.Conn, *sql.Tx, error) {
+	conn, tx, err := beginOn(ctx, pool)
+	if errors.Is(err, driver.ErrBadConn) {
+		conn, tx, err = beginOn(ctx, pool)
+	}
+	return conn, tx, err
+}
+
+func beginOn(ctx context.Context, pool *sql.DB) (*sql.Conn, *sql.Tx, error) {
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A context that ended while the connection was acquired never begins.
+	if err := ctx.Err(); err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	return conn, tx, nil
+}
+
+// beforeCommit runs in WithTxCommit after fn returned and before the
+// cancellation check that precedes COMMIT. Tests use it to end the context at
+// that boundary. Production leaves it nil.
+var beforeCommit func(ctx context.Context)
 
 // WithConnTx is WithTx on conn, a connection the caller took from pool and holds,
 // such as one that keeps a session lock across several transactions. Stores that
