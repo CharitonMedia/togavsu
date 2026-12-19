@@ -57,6 +57,7 @@ type documents struct {
 	editorH   *editor.Handler
 	calH      *calendar.Handler
 	calSyncH  *calsync.Handler
+	courtH    *courtcal.Handler
 	filesH    *files.Handler
 	handlers  []http.Handler
 	mail      adminMail
@@ -417,6 +418,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	chCourt.Save = courtSave(fsvc)
 	chCourt.Read = courtRead(fsvc)
 	chCourt.PageLimit = courtPageLimit(reg)
+	d.courtH = chCourt
 	d.handlers = []http.Handler{ch.Routes(), chCourt.Routes(), d.calSyncH.Routes(), d.editorH.Routes(), fh.UnassignedRoutes(), fh.Routes(), dh.Routes()}
 	return nil
 }
