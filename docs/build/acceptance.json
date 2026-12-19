@@ -9,7 +9,7 @@
   },
   {
     "id": "AC-003",
-    "requirement": "A staff user can't see a walled matter anywhere: list, search, widget, report or API."
+    "requirement": "Every signed-in staff, attorney and admin user sees every matter on every surface: list, search, widget, report and API; a client user sees only their own matters' shared items."
   },
   {
     "id": "AC-004",
@@ -41,7 +41,7 @@
   },
   {
     "id": "AC-011",
-    "requirement": "Clicking the upcoming deadlines widget opens the deadlines page with the same date range, and clicking one deadline opens it; a staff user's click never reaches a walled matter; the sample module's widget opens the tab its manifest names; a manifest with a widget that has no click-through target is refused at install."
+    "requirement": "Clicking the upcoming deadlines widget opens the deadlines page with the same date range, and clicking one deadline opens it; the sample module's widget opens the tab its manifest names; a manifest with a widget that has no click-through target is refused at install."
   },
   {
     "id": "AC-012",
@@ -77,7 +77,7 @@
   },
   {
     "id": "AC-020",
-    "requirement": "Search finds a matter by number, a person by phone and an invoice by number in each scope and in All, and returns nothing from a walled matter to a user outside the wall."
+    "requirement": "Search finds a matter by number, a person by phone and an invoice by number in each scope and in All, and a client user's search returns only their own matters' shared items."
   },
   {
     "id": "AC-021",
@@ -141,7 +141,7 @@
   },
   {
     "id": "AC-036",
-    "requirement": "The sample module's migration creates matter\\_targets in its own schema, linked to matters; the matter screen shows its target through include=; its login can't read core contacts; a staff user outside a wall gets none of its rows for a walled matter; a second module reads its published view only after the admin approves the scope."
+    "requirement": "The sample module's migration creates matter\\_targets in its own schema, linked to matters; the matter screen shows its target through include=; its login can't read core contacts; a client user gets none of its rows for a matter that isn't theirs; a second module reads its published view only after the admin approves the scope."
   },
   {
     "id": "AC-037",
@@ -153,7 +153,7 @@
   },
   {
     "id": "AC-039",
-    "requirement": "A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a file on a walled matter can't be listed, previewed, downloaded or searched from outside the wall; every save adds a version and no version changes."
+    "requirement": "A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a client user can't list, preview, download or search a file that isn't shared on their own matter; every save adds a version and no version changes."
   },
   {
     "id": "AC-040",
@@ -197,7 +197,7 @@
   },
   {
     "id": "AC-050",
-    "requirement": "The Markdown copy has the original's base name with .md, follows the original's walls, is in backups and is what Files search matches."
+    "requirement": "The Markdown copy has the original's base name with .md, follows the original's access, is in backups and is what Files search matches."
   },
   {
     "id": "AC-051",

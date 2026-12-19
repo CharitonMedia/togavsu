@@ -131,11 +131,16 @@ def withdraw_below_zero(ledger: TrustLedger, balance_cents: int, amount_cents: i
     }
 
 
-def wall_visible(user_id: str, wall_user_ids: list[str] | None) -> bool:
-    """A wall hides the matter from everyone who is not named, including an admin."""
-    if not wall_user_ids:
+FIRM_ROLES = frozenset({"admin", "attorney", "staff"})
+
+
+def matter_visible(roles: set[str] | frozenset[str], is_client_party: bool) -> bool:
+    """Staff, attorneys and admins see every matter. A client user sees a matter only as its client party."""
+    if set(roles) & FIRM_ROLES:
         return True
-    return user_id in wall_user_ids
+    if "client" in roles:
+        return is_client_party
+    return False
 
 
 def accountant_allowed(method: str, resource: str) -> bool:
