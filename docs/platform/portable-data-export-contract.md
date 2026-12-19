@@ -24,7 +24,7 @@ PR #222 proposes this contract for the firm export and the normalized records us
 
 ## Contacts ZIP and offline verification
 
-An administrator can request a partial Contacts ZIP from `GET /api/v1/contacts?format=zip`. The ZIP includes stable IDs, contact kind, full name, and archive status for authorized contacts matching the request. Archived contacts are included unless the request filters them. The server verifies the ZIP, rechecks the caller and included rows, and audits the download before sending the file.
+An administrator can request a partial Contacts ZIP from `GET /api/v1/contacts?format=zip`. The ZIP includes stable IDs, contact kind, full name, and archive status for authorized contacts matching the request. Archived contacts are included unless the request filters them. The server verifies the ZIP, rechecks the caller and included rows, and audits the download before sending the file. The server holds the ZIP in memory during verification. Downloads above 32 MiB require narrower contact filters.
 
 Run `go run ./cmd/verify-portable-integrity -archive archive.zip` from the repository to check the ZIP member names, member types, and SHA-256 digests offline. The command requires a digest for every member other than `checksums.sha256`. Archive integrity is one prerequisite for import. Manifest completeness, entity schemas, record relationships, and authorization require additional validation.
 
