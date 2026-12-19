@@ -3327,6 +3327,15 @@ class ReviewDataTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_review(r.report, context, r.pr, BASE)
 
+    def test_review_for_another_target_branch_is_superseded(self):
+        r = FakeRemote()
+        validate_review(r.report, dict(r.context, base_ref="main"), r.pr, BASE)
+        retargeted = dict(r.pr, base=dict(r.pr.get("base", {}), ref="release"))
+        with self.assertRaises(ReviewSuperseded):
+            validate_review(r.report, dict(r.context, base_ref="main"), retargeted, BASE)
+        with self.assertRaises(ReviewSuperseded):
+            validate_review(r.report, dict(r.context, base_ref="integration/x"), r.pr, BASE)
+
     def test_failed_or_foreign_check_cannot_spoof_actions_success(self):
         trusted = check("Codex checkpoint", "failure", 10)
         forged = check("Codex checkpoint", "success", 99)

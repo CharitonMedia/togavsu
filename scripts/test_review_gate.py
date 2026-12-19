@@ -108,6 +108,14 @@ class ReviewConcurrencyTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: ${{ github.run_attempt == '1' }}", block)
 
 
+class ReviewTargetTests(unittest.TestCase):
+    def test_trusted_workspace_is_main_and_branch_targets_need_the_current_tip(self):
+        steps = WORKFLOW.split("- name: Prepare exact revision context", 1)
+        self.assertIn("ref: main\n", steps[0])
+        self.assertIn('if [ "$BASE_REF" != main ] && ! git -C candidate merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then', steps[1])
+        self.assertLess(steps[1].index("merge-base --is-ancestor"), steps[1].index('diff "$BASE_SHA...$HEAD_SHA" > review.diff'))
+
+
 class ReviewContextTests(unittest.TestCase):
     """Label handling in the workflow's context and live-label steps."""
 
