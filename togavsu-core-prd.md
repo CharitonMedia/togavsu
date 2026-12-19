@@ -830,7 +830,7 @@ The build is done when a tagged release with signed images installs on a clean D
 - A new trust flag raises the responsible attorney's notification count; Mark all read clears it.
 - /help shows the user guide in HTML and PDF for the running version and the firm's sections; an admin adds a help item from the dashboard; a client user gets a 404 on /help/guide.
 - Reopening a closed matter requires a reason, restores its earlier status and shows in the case timeline; a zero-fee matter carries its marker and stays out of AR aging.
-- The edit history card shows every change to a matter with old and new values; attorney-only values show to attorneys, staff and admins and redacted to a module reading as itself.
+- The edit history card shows every change to a matter with old and new values; only attorneys, staff and admins read it, attorney-only values included.
 - A custom field limited to one practice area shows only on that area's matters, saves through the UI and the API, and appears in CSV export.
 - A flat-fee matter with the fee in trust shows Ready to apply; applying it posts the trust transfer and marks it Collected.
 - Available dates lists only days with no court date, block or all-day event between the dates given, in pleading and letter form, and never changes the calendar.

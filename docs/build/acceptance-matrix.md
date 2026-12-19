@@ -33,7 +33,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-021 | 5 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, ui, integrate-extensions | 4 | pending |
 | AC-022 | 7 | none | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 4 | pending |
 | AC-023 | 3 | 7 | practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
-| AC-024 | 5 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
+| AC-024 | 5 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 6 | pending |
 | AC-025 | 5 | 7 | practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-026 | 3 | 7 | integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
 | AC-027 | 4 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
@@ -1932,7 +1932,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-024
 
-The edit history card shows every change to a matter with old and new values; attorney-only values show to attorneys, staff and admins and redacted to a module reading as itself.
+The edit history card shows every change to a matter with old and new values; only attorneys, staff and admins read it, attorney-only values included.
 
 Phases in scope: 1, 2, 5, 7.
 Full behavior phase: 5.
@@ -1943,7 +1943,7 @@ Pending dependencies: identity, practice, integrate-practice, integrate-finance,
 Legacy Doc Tender failures: none.
 Status: pending.
 
-The history card shows every matter change with old and new values. Attorneys, staff and admins see attorney-only values. Accountants and clients can't read matter history; a module reading as itself sees attorney-only values redacted.
+The history card shows every matter change with old and new values. Attorneys, staff and admins read matter history, attorney-only values included. Nobody else can read it.
 
 ### Positive
 
@@ -1982,18 +1982,6 @@ Arrange: Matter change that touches a conflict reason.
 Action: An accountant and a client each call the matter history API.
 
 Expect: Both reads are refused; neither caller gets a history row.
-
-Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
-
-#### AC-024-F1-module Module reading as itself gets attorney-only values
-
-Phase 1. Kind: security. Status: pending. Expected exit code: 0.
-
-Arrange: Same matter change. A module with history read scope, calling with its service token and no viewer.
-
-Action: The module calls the matter history API.
-
-Expect: The rows come back with the conflict reason's old and new values redacted.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
