@@ -104,11 +104,13 @@ func byDate(lines []BankLine) []BankLine {
 	return lines
 }
 
-// noAccountNumber checks every table in the trust test schema for the full account
-// number. Only its last four may be stored.
+// noAccountNumber checks application tables for the sensitive account prefix.
+// The migration ledger only holds migration metadata. Its checksums and
+// timestamps can contain the fixture's digit sequence by coincidence.
 func (e *env) noAccountNumber() {
 	e.t.Helper()
-	rows, err := e.db.QueryContext(e.ctx, `SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`)
+	rows, err := e.db.QueryContext(e.ctx, `SELECT table_name FROM information_schema.tables
+		WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> 'schema_migrations'`)
 	if err != nil {
 		e.t.Fatal(err)
 	}

@@ -421,6 +421,21 @@ func TestStageLimits(t *testing.T) {
 			t.Fatalf("err %v stored %d", err, jobCount(store))
 		}
 	})
+	t.Run("projection includes repeated export IDs", func(t *testing.T) {
+		const first = `{"id":"c1","display_name":"Ada","kind":"person"}`
+		const second = `{"id":"c2","display_name":"Grace","kind":"person"}`
+		exportID := strings.Repeat("x", 192)
+		store := NewStore()
+		store.maxProjectionBytes = 300
+		mustStage(t, store, contactArchive(t, exportID, first))
+
+		store = NewStore()
+		store.maxProjectionBytes = 300
+		two := buildArchive(t, archiveOptions{exportID: exportID, streams: map[string]string{"contacts": jsonl(first, second)}})
+		if _, err := stage(t, store, two); err == nil || !strings.Contains(err.Error(), "projection limit") || jobCount(store) != 0 {
+			t.Fatalf("err %v stored %d", err, jobCount(store))
+		}
+	})
 	t.Run("members", func(t *testing.T) {
 		store := NewStore()
 		store.maxMembers = 2

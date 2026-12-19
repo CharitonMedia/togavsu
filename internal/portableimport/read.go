@@ -49,6 +49,7 @@ type parsedArchive struct {
 	system          string
 	dataset         string
 	exportID        string
+	exportIDBytes   int
 	completeness    string
 	snapshotDigest  string
 	coverage        []EntityCoverage
@@ -253,6 +254,8 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File) erro
 		return errors.New("manifest entities must be an array")
 	}
 	p.exportID = doc.ExportID
+	encodedID, _ := json.Marshal(doc.ExportID)
+	p.exportIDBytes = len(encodedID)
 	p.completeness = doc.Completeness
 	p.coverage = make([]EntityCoverage, len(doc.Entities))
 	seen := map[string]struct{}{}
@@ -292,7 +295,8 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if err != nil {
 			return err
 		}
-		if err := p.addProjection(lim, len(row.projection)); err != nil {
+		// Each serialized staged record carries the export ID alongside its projection.
+		if err := p.addProjection(lim, len(row.projection)+p.exportIDBytes); err != nil {
 			return err
 		}
 		key := recordKey(row.entity, row.sourceID)
