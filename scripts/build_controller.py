@@ -850,15 +850,19 @@ class ActionsRemote(Remote):
     def pick(self, registry):
         # New lanes split across the plan's workers by weight: the worker furthest below its share goes next,
         # ties to the first listed. Only lanes started under shares count, so older lanes do not skew the split.
-        # A worker at its usage limit takes no new lane; when every shared worker is, the first worker in the
-        # rollover order that is not takes it, and when none is, nothing launches until the soonest reset.
+        # A worker at its usage limit takes no new lane: its share goes to the next free worker after it in the
+        # rollover order (Cursor, then DeepSeek, say), and when none is free, nothing launches until the soonest reset.
         clock = dt.datetime.now(dt.timezone.utc)
-        open_shares = {name: weight for name, weight in self.shares.items() if not self.limited(name, clock)}
+        open_shares = {}
+        for name, weight in self.shares.items():
+            if self.limited(name, clock):
+                order = self.rollover[self.rollover.index(name) + 1:] if name in self.rollover else self.rollover
+                name = next((w for w in order if w != name and not self.limited(w, clock)), None)
+                if name is None:
+                    continue
+            open_shares[name] = open_shares.get(name, 0) + weight
         if not open_shares:
-            spare = next((w for w in self.rollover if not self.limited(w, clock)), None)
-            if spare is None:
-                raise WorkersLimited(self.soonest_reset())
-            return spare
+            raise WorkersLimited(self.soonest_reset())
         if len(open_shares) == 1:
             return next(iter(open_shares))
         counts = {name: 0 for name in open_shares}
@@ -1195,13 +1199,6 @@ class ActionsRemote(Remote):
             pull = self.gh("pulls/" + str(agent["pr"]))
             if pull.get("body") != body and pull.get("state") == "open":
                 self.gh("pulls/" + str(agent["pr"]), "PATCH", {"body": body})
-        if agent.get("rollovers") and github.get("conclusion") == "success":
-            # A lane moved off a Cursor tag lane keeps that lane's draft pull request; this worker cannot mark it
-            # ready from its read-only job, so the controller does once the run finishes.
-            pull = self.gh("pulls/" + str(agent["pr"]))
-            if pull.get("draft") and pull.get("state") == "open":
-                self.graphql("mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})"
-                             "{pullRequest{isDraft}}}", {"id": pull["node_id"]})
         return published
 
 
@@ -1511,7 +1508,11 @@ class ActionsRemote(Remote):
                 changed = True
         if changed:
             self.store(registry)
-        if self.rollover and not acks and not entry.get("limit") and not any(ids(c) == {rid} for c in fresh) and not self.dry:
+        # Acknowledgements of this window only: a re-request Cursor answers with its limit is a refusal too, though
+        # the original tag was acknowledged.
+        window_ids = {c["id"] for c in window}
+        if (self.rollover and not any(a in window_ids for a in acks) and not entry.get("limit")
+                and not any(ids(c) == {rid} for c in fresh) and not self.dry):
             # Cursor answered the tag with its usage limit instead of starting an agent. Nothing runs on this tag,
             # so the tag is deleted (a late start after the reset can't pick it up) and the run counts as refused,
             # which frees the lane to move to the next worker in the rollover order.
@@ -1533,6 +1534,14 @@ class ActionsRemote(Remote):
                     if "HTTP 404" not in str(error):
                         raise
                     text = ""
+                # Only the instruction: not the old tag's request ID rule, prefix or marker, which a new tag repeats
+                # with its own ID.
+                prefix = TAG_PREFIX.format(id=rid, branch=agent["branch"])
+                text = text[len(prefix):] if text.startswith(prefix) else text
+                rule = text.rfind(TAG_ID_RULE.format(id=rid))
+                text = text[:rule] if rule >= 0 else text
+                text = "\n".join(line for line in text.splitlines()
+                                 if "Request ID:" not in line and "<!-- togavsu-lane" not in line).strip()
                 if text:
                     entry["prompt_z"] = base64.b64encode(zlib.compress(text.encode(), 9)).decode()
                     self.store(registry)  # Saved before the tag is deleted, so a stop in between loses nothing.
@@ -3000,7 +3009,11 @@ class Controller:
         notices = self.state.setdefault("rollover_notices", [])
         if any(n.get("run_id") == run_id for n in notices):
             return
+        # A first tag's draft pull request may not be on the task record yet; the snapshot names it.
+        url = next((b.get("prUrl") for b in snapshot.get("git", {}).get("branches", []) if b.get("prUrl")), "")
+        number = re.search(r"/pull/(\d+)$", url or "")
         self.add_notice(task, record, {"run_id": run_id, "from": limit["worker"], "to": None, "until": limit["until"],
+                                       "pr": record.get("pr") or (int(number.group(1)) if number else None),
                                        "reset_given": limit.get("reset_given"), "detail": limit.get("detail", ""),
                                        "stays": str(record.get("waiting", "")).startswith("Cursor's GitHub app")})
 

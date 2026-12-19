@@ -5347,9 +5347,10 @@ class RolloverLaneTests(unittest.TestCase):
     def test_limited_worker_takes_no_new_lane_and_the_rollover_covers_for_it(self):
         remote = self.lanes(shares={"cursor": 3, "claude": 1})
         remote.mark_limited("cursor", "usage limit reached")
-        self.assertEqual(remote.pick({}), "claude")
+        # Cursor's share goes to the next free worker after it in the rollover order, not to Claude's share.
+        self.assertEqual(remote.pick({}), "zen")
         remote.mark_limited("claude", "usage limit reached")
-        self.assertEqual(remote.pick({}), "zen")  # Every shared worker is limited: the first free in the rollover.
+        self.assertEqual(remote.pick({}), "zen")
         remote.mark_limited("zen", "HTTP 429")
         remote.mark_limited("nvidia", "HTTP 429")
         with self.assertRaises(build_controller.WorkersLimited) as limited:
@@ -5550,7 +5551,13 @@ class RolloverTagLaneTests(unittest.TestCase):
         remote.bot("You've hit your usage limit for Background Agents. Your limit resets in 4 hours.")
         remote.agent(self.record)
         self.assertNotIn(run["comment_id"], [c["id"] for c in remote.comments])
-        self.assertEqual(remote.run_prompt(LANE_AGENT, run["id"]), text)
+        kept = remote.run_prompt(LANE_AGENT, run["id"])
+        self.assertIn("Implement Togavsu assignment one.", text)
+        self.assertTrue(kept.startswith("Implement Togavsu assignment one."), kept[:80])
+        # Only the instruction: a new tag carries its own request ID, rule and marker.
+        self.assertNotIn("Request ID", kept)
+        self.assertNotIn("<!-- togavsu-lane", kept)
+        self.assertNotIn("@cursor", kept)
 
     def test_a_review_or_edited_cursor_comment_is_never_a_limit_refusal(self):
         for body, edited in (("Bugbot: this handler ignores the provider's rate limit exceeded response", True),
@@ -5725,6 +5732,17 @@ class RolloverControllerTests(unittest.TestCase):
         self.assertIn("the work stays with it here", self.comments()[0][2]["body"])
         self.controller.send_rollover_notices()
         self.assertIn("staying with Cursor on its branch", self.mailer.sent[0][2])
+
+    def test_a_waiting_notice_finds_the_pull_request_from_the_snapshot(self):
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00", stays=True)
+        self.remote.cursor = limited
+        self.record.pop("pr")
+        snapshot = self.limited_snapshot()
+        snapshot["git"]["branches"] = [{"branch": "cursor/one", "prUrl": "https://github.com/CharitonMedia/togavsu/pull/7"}]
+        self.controller.process(SPEC, self.record, snapshot, BASE)
+        self.assertEqual(self.controller.state["rollover_notices"][0]["pr"], 7)
+        self.assertEqual(len(self.comments()), 1)
 
     def test_a_launch_that_finds_every_worker_limited_is_known_unsent(self):
         del self.controller.tasks["one"]

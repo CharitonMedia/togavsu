@@ -445,7 +445,9 @@ jobs:
               "$RUNNER_TEMP/lane-codex.txt" "$status" > "$RUNNER_TEMP/lane-claude.json"
             rm -f "$RUNNER_TEMP/lane-codex.txt"
             # Codex's log carries its build and test output too; only its last lines are its own exit message.
-            [ "$status" = 0 ] || tail -n 15 "$RUNNER_TEMP/lane-codex.log" > "$errors"
+            # Codex's own error lines only, not test output it printed while working.
+            [ "$status" = 0 ] || tail -n 15 "$RUNNER_TEMP/lane-codex.log" \
+              | grep -E "^(ERROR|Error|error)[: ]|^(Retry-After|retry-after)|^(Try again|Resets?) " > "$errors" || true
             rm -f "$RUNNER_TEMP/lane-codex.log"  # The transcript stays off the job log, as with the other workers.
             exit "$status"
           else
