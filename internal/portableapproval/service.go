@@ -98,6 +98,7 @@ type Offer struct {
 	SourceIDs        []string
 	Eligible         []string
 	Shown            []ShownContact
+	UnmappedContacts int
 	Current          bool
 	StoredState      string
 	StoredRevision   string
@@ -208,7 +209,7 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	if err != nil {
 		return Offer{}, err
 	}
-	shown, err := s.eligibleShown(ctx, principal, bound)
+	shown, unmapped, err := s.eligibleShown(ctx, principal, bound)
 	if err != nil {
 		return Offer{}, err
 	}
@@ -228,6 +229,7 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	}
 	offer.Eligible = eligible
 	offer.Shown = shown
+	offer.UnmappedContacts = unmapped
 	if len(selected) == 0 {
 		offer.Current = true
 		return offer, nil
@@ -547,13 +549,13 @@ func (s *Service) boundPreview(ctx context.Context, sel Selection) (boundPreview
 // eligibleShown lists staged contacts that are new, ready, and free of unmapped
 // fields. A sensitive contact is omitted when the caller cannot write it.
 // The projection value of an identifier is not copied out.
-func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal, bound boundPreviewResult) ([]ShownContact, error) {
+func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal, bound boundPreviewResult) ([]ShownContact, int, error) {
 	if archiveIntegrityBlocked(bound.preview) {
-		return nil, nil
+		return nil, 0, nil
 	}
 	stored, err := s.storedPrincipal(ctx, principal.UserID)
 	if err != nil {
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
 	mention := sensitiveReadable(stored)
 	findings := map[string]struct{}{}
@@ -563,6 +565,7 @@ func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal,
 		}
 	}
 	var shown []ShownContact
+	var unmappedCount int
 	for _, record := range bound.preview.Records {
 		if record.Identity.Entity != entityContacts || record.Disposition != dispositionReady {
 			continue
@@ -576,16 +579,23 @@ func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal,
 			continue
 		}
 		sensitive, unmapped, err := classifyProjection(projection)
-		if err != nil || unmapped {
+		if err != nil {
 			continue
 		}
 		if sensitive {
 			if err := s.guardSensitive(ctx, principal.UserID, true); err != nil {
 				if errors.Is(err, ErrUnavailable) {
-					return nil, err
+					return nil, 0, err
 				}
 				continue
 			}
+		}
+		if unmapped {
+			// The count follows the same visibility rules as the contact list.
+			if !sensitive || mention {
+				unmappedCount++
+			}
+			continue
 		}
 		contact := shownContact(id, record.Disposition, projection, sensitive && mention)
 		shown = append(shown, contact)
@@ -600,7 +610,7 @@ func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal,
 		previous = contact.SourceID
 		out = append(out, contact)
 	}
-	return out, nil
+	return out, unmappedCount, nil
 }
 
 func shownContact(id, disposition string, projection []byte, mention bool) ShownContact {
@@ -730,6 +740,9 @@ func classifyProjection(raw []byte) (sensitive, unmapped bool, err error) {
 		if value, ok := body[key]; ok && string(value) != `""` {
 			return sensitive, true, nil
 		}
+	}
+	if _, ok := body["unresolved_source_fields"]; ok {
+		return sensitive, true, nil
 	}
 	if _, ok := body["history"]; ok {
 		// Withheld history means the channel lists are not the retained rows.

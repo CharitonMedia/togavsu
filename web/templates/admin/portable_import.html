@@ -23,7 +23,7 @@
 <tr><th scope="row">Authorization</th><td>{{.Authorization}}</td></tr>
 </tbody>
 </table>
-{{if .ProtectedWithheld}}<p>Record-level findings, counts, and source identifiers are hidden because authorization has not been evaluated.</p>{{end}}
+{{if .ProtectedWithheld}}<p>This summary omits record details. Review authorized contacts in the Contact approval section when available.</p>{{end}}
 {{if or .ModuleDataExcluded .UnsupportedTypes}}<div role="status">
 <p>Archive format notices</p>
 {{if .ModuleDataExcluded}}<p>This review excludes module data. Generate a core-only portable export for this review and keep the module export for separate handling.</p>{{end}}
@@ -102,6 +102,7 @@
 </form>
 <p>Commit writes only the stored approval. It does not approve a different selection.</p>
 {{end}}
+{{if .ApprovalUnmappedCount}}<p>Contacts with source fields this importer cannot map: <strong>{{.ApprovalUnmappedCount}}</strong>. Those contacts are excluded from approval.</p>{{end}}
 {{if eq .ApprovalState "stale"}}
 <p role="status">The contact approval revision is no longer current.</p>
 {{else if eq .ApprovalState "empty"}}
@@ -143,8 +144,18 @@
 <section class="card" aria-labelledby="stage-archive"><h2 id="stage-archive">Stage an archive</h2>
 <form method="post" action="/admin/portable-import" enctype="multipart/form-data" class="form-grid" id="stage-archive-form">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
-<label for="archive">Portable archive</label>
-<input id="archive" type="file" name="archive" accept=".zip,application/zip" required>
+<label for="source-format">Source format</label>
+<select id="source-format" name="source_format">
+<option value="portable_zip">Togavsu portable ZIP</option>
+<option value="mycase_contacts">MyCase Contacts CSV</option>
+<option value="mycase_cases">MyCase Cases CSV</option>
+<option value="mycase_backup">MyCase backup ZIP</option>
+</select>
+<label for="source-dataset-id">MyCase source dataset ID</label>
+<input id="source-dataset-id" name="source_dataset_id" maxlength="256" aria-describedby="source-dataset-hint">
+<p id="source-dataset-hint" class="hint">Use the same dataset ID on exports from the same source. When confirming evidence, enter <code>mycase</code> as the source system and repeat that dataset ID. Leave it blank for a Togavsu ZIP.</p>
+<label for="archive">Export file</label>
+<input id="archive" type="file" name="archive" accept=".zip,.csv,application/zip,text/csv" required>
 <div><button type="submit" class="primary">Stage for review</button></div>
 </form>
 <p class="hint">The upload is stored only as encrypted staging. Staging expires based on the retention setting on the Migration import tab.</p>

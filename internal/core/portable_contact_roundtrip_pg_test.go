@@ -131,6 +131,9 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if strings.Contains(page.body, roundTripEnded) || strings.Contains(page.body, roundTripRetired) {
 		t.Fatal("review page offered a contact whose retained detail cannot be committed")
 	}
+	if !strings.Contains(page.body, "Contacts with source fields this importer cannot map: <strong>2</strong>") {
+		t.Fatal("review page did not count the two contacts excluded for unmapped fields")
+	}
 	if strings.Contains(page.body, `id="commit-approved-contacts"`) {
 		t.Fatal("commit was offered before approval")
 	}

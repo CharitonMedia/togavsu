@@ -2,6 +2,10 @@
 
 PR #223 coordinates implementation of [portable export](portable-data-export-contract.md) and deterministic import. MyCase is the first planned native migration adapter. Before implementation, verify the existing MyCase data model's provenance and export coverage against the current Togavsu schema. Use synthetic fixtures.
 
+## Native MyCase upload
+
+The administrator review screen can stage a MyCase Contacts CSV, Cases CSV, or backup ZIP. The administrator supplies the source dataset ID and later confirms it through independent evidence. Togavsu converts supported fields to a partial portable archive in memory and stores the resulting preview and archive in encrypted staging. The manifest includes the SHA-256 digest of the original upload. Source verification and approval are separate steps.
+
 ## Architecture
 Define one versioned canonical business-data schema shared by import and export, preserving stable source IDs, relationships, original documents and exact monetary amounts. Implement a deterministic staged pipeline: source reader → normalization → mapping → dependency resolution → validation/reconciliation → review → authorized commit. Record source identifiers and import provenance; detect duplicates and make reruns safe. No direct bypass of domain invariants, authorization or accounting controls. Support cancellation, crash recovery, bounded memory and explicit partial coverage. Do not fabricate missing fields or silently discard records. Report unresolved dependencies and exceptions; block commit for integrity failures.
 

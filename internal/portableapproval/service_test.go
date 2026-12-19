@@ -24,6 +24,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablemycase"
 	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 )
@@ -264,6 +265,9 @@ func TestOfferListsOnlyEligibleNewContacts(t *testing.T) {
 	if len(offer.Eligible) != 2 || offer.Eligible[0] != "c-next" || offer.Eligible[1] != "c-ready" {
 		t.Fatalf("eligible %+v", offer.Eligible)
 	}
+	if offer.UnmappedContacts != 1 {
+		t.Fatalf("unmapped contacts: %d", offer.UnmappedContacts)
+	}
 	one, err := fx.approval.Revision(ctx, fx.admin, fx.selection("c-ready", "c-next"))
 	if err != nil || offer.Revision != one || len(offer.SourceIDs) != 2 {
 		t.Fatalf("revision %s offer %s err %v", one, offer.Revision, err)
@@ -298,21 +302,59 @@ func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shown, err := fx.approval.eligibleShown(ctx, fx.admin, bound)
-	if err != nil || len(shown) != 1 {
+	shown, unmapped, err := fx.approval.eligibleShown(ctx, fx.admin, bound)
+	if err != nil || len(shown) != 1 || unmapped != 0 {
 		t.Fatalf("baseline shown %v err %v", shown, err)
 	}
 	for _, code := range []string{"checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document"} {
 		t.Run(code, func(t *testing.T) {
 			blocked := bound
 			blocked.preview.Findings = []portableimport.Finding{{Code: code, Entity: "files", SourceID: "unrelated"}}
-			shown, err := fx.approval.eligibleShown(ctx, fx.admin, blocked)
-			if err != nil || len(shown) != 0 {
+			shown, unmapped, err := fx.approval.eligibleShown(ctx, fx.admin, blocked)
+			if err != nil || len(shown) != 0 || unmapped != 0 {
 				t.Fatalf("shown %v err %v", shown, err)
 			}
 			_, err = fx.approval.deriveFrom(ctx, selection, blocked)
 			if !errors.Is(err, ErrDenied) {
 				t.Fatalf("expected approval denial, got %v", err)
+			}
+		})
+	}
+}
+
+func TestContactWithUnresolvedSourceFieldsCannotBeApproved(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1",
+		`{"id":"c-unresolved","kind":"person","full_name":"Synthetic Contact","unresolved_source_fields":["archived","phones"]}`,
+		contactLine("c-ready", secretName, ""),
+	))
+	offer, err := fx.approval.Offer(ctx, fx.admin, fx.selection())
+	if err != nil || len(offer.Eligible) != 1 || offer.Eligible[0] != "c-ready" {
+		t.Fatalf("offer %+v %v", offer, err)
+	}
+	if _, err := fx.approval.Revision(ctx, fx.admin, fx.selection("c-unresolved")); denial(t, err).Reason != ReasonUnmapped {
+		t.Fatalf("unresolved contact approval: %v", err)
+	}
+}
+
+func TestMyCaseUnreadableContactFieldsBlockApproval(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ name, csv string }{
+		{"repeated phones", "MyCase ID,First Name,Work Phone,Work Phone\nMC-1,Ada,555-0101,555-0102\n"},
+		{"invalid archive status", "MyCase ID,First Name,Archived\nMC-1,Ada,\xff\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _, err := portablemycase.PreviewContactsExport(ctx, strings.NewReader(tc.csv), portablemycase.PreviewMeta{
+				System: verifiedSys, DatasetID: verifiedSet, ExportID: "export-1",
+				ApplicationVersion: "test", CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fx := newFixture(t, raw)
+			_, err = fx.approval.Revision(ctx, fx.admin, fx.selection("contacts:MC-1"))
+			if denial(t, err).Reason != ReasonUnmapped {
+				t.Fatalf("unresolved MyCase contact approval: %v", err)
 			}
 		})
 	}

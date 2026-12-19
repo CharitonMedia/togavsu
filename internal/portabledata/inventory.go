@@ -44,7 +44,7 @@ func validateCoreInventory(ctx context.Context, raw json.RawMessage, core *coreI
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		fields, err := readJSONObject(entity, "entity")
+		fields, err := ReadJSONObject(entity, "entity")
 		if err != nil {
 			return err
 		}

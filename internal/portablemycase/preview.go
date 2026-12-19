@@ -20,6 +20,7 @@ const (
 	gapPhone             = "phone_not_staged"
 	gapArchived          = "archived_not_staged"
 	gapName              = "name_unmapped"
+	gapInvalidName       = "name_invalid"
 	gapCollision         = "identity_collision"
 	gapMalformed         = "identity_malformed"
 	gapUnusable          = "identity_unusable"
@@ -50,6 +51,7 @@ type PreviewMeta struct {
 	ExportID           string
 	ApplicationVersion string
 	CreatedAt          time.Time
+	SourceUploadSHA256 string
 }
 
 // Gap is one mapped value or record this preview did not accept as a canonical
@@ -79,13 +81,54 @@ type Report struct {
 	Unresolved []Unresolved `json:"unresolved"`
 }
 
+// UploadProblem explains why a diagnostic preview cannot be staged for approval.
+// Report text stays fixed and never includes source values or file names.
+func (r Report) UploadProblem() string {
+	const identityProblem = "MyCase records must have usable, unique source IDs."
+	for _, finding := range r.Findings {
+		switch finding.Kind {
+		case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped, kindHeaderNotUTF8:
+			return "The MyCase export contains an unreadable CSV or a row that does not match its header."
+		case kindIDColumnMissing, kindIDMissing, kindIDRepeated:
+			return identityProblem
+		case kindMemberNotCSV:
+			switch finding.Area {
+			case areaContacts, areaCompanies, areaMatters:
+				return "A contacts, companies, or cases member in the MyCase backup is not a CSV."
+			}
+		case kindHeaderAmbiguous, kindCellNotUTF8:
+			switch finding.Field {
+			case fieldSourceID:
+				return identityProblem
+			case fieldGivenName, fieldMiddleName, fieldFamilyName, fieldName:
+				return "A MyCase contact or company name is ambiguous or unreadable."
+			}
+		}
+	}
+	for _, gap := range r.Gaps {
+		switch gap.Code {
+		case gapCollision, gapMalformed, gapUnusable:
+			return identityProblem
+		case gapName:
+			return "MyCase contacts and companies must have a nonblank name."
+		case gapInvalidName:
+			return "A MyCase contact or company name contains unsupported text."
+		}
+	}
+	if len(r.Records) == 0 {
+		return "The upload contains no supported MyCase records."
+	}
+	return ""
+}
+
 type canonicalContact struct {
-	ID         string  `json:"id"`
-	Kind       string  `json:"kind"`
-	FullName   *string `json:"full_name,omitempty"`
-	GivenName  *string `json:"given_name,omitempty"`
-	MiddleName *string `json:"middle_name,omitempty"`
-	FamilyName *string `json:"family_name,omitempty"`
+	ID                     string   `json:"id"`
+	Kind                   string   `json:"kind"`
+	FullName               *string  `json:"full_name,omitempty"`
+	GivenName              *string  `json:"given_name,omitempty"`
+	MiddleName             *string  `json:"middle_name,omitempty"`
+	FamilyName             *string  `json:"family_name,omitempty"`
+	UnresolvedSourceFields []string `json:"unresolved_source_fields,omitempty"`
 }
 
 type canonicalMatter struct {
@@ -253,13 +296,19 @@ func draftPerson(row Contact) previewDraft {
 		draft.gaps = append(draft.gaps, identityGap(areaContacts, row))
 		return draft
 	}
-	full, mapped := personFullName(row)
+	if row.Archived != nil || row.archivedUnmapped {
+		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "archived")
+	}
+	if row.WorkPhone != nil || row.HomePhone != nil || row.MobilePhone != nil || row.phonesUnmapped {
+		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "phones")
+	}
 	record.GivenName = row.GivenName
 	record.MiddleName = row.MiddleName
 	record.FamilyName = row.FamilyName
-	if mapped {
-		record.FullName = full
-	} else {
+	record.FullName = personFullName(row)
+	if !validContactNames(record.GivenName, record.MiddleName, record.FamilyName, record.FullName) {
+		draft.gaps = append(draft.gaps, Gap{Code: gapInvalidName, Area: areaContacts, Row: row.Row, SourceID: row.SourceID})
+	} else if record.FullName == nil {
 		draft.gaps = append(draft.gaps, Gap{Code: gapName, Area: areaContacts, Row: row.Row, SourceID: row.SourceID})
 	}
 	draft.record = record
@@ -272,17 +321,25 @@ func draftCompany(row Company) previewDraft {
 	draft := previewDraft{record: record, ref: RecordRef{
 		CanonicalID: id, Area: areaCompanies, SourceID: row.SourceID, Kind: "organization", Row: row.Row,
 	}}
-	if row.Archived != nil {
+	if row.Archived != nil || row.archivedUnmapped {
+		record.UnresolvedSourceFields = []string{"archived"}
 		draft.gaps = append(draft.gaps, Gap{Code: gapArchived, Area: areaCompanies, Row: row.Row, Field: fieldArchived, SourceID: row.SourceID})
+	}
+	if row.phonesUnmapped {
+		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "phones")
+		draft.gaps = append(draft.gaps, Gap{Code: gapPhone, Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
 	}
 	if !stageableSourceID(areaCompanies, row.SourceID) {
 		draft.gaps = append(draft.gaps, Gap{Code: identityCode(row.SourceID), Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
 		return draft
 	}
-	if row.Name == nil {
+	if row.Name != nil {
+		record.FullName = normalizedFullName(*row.Name)
+	}
+	if !validContactNames(row.Name) {
+		draft.gaps = append(draft.gaps, Gap{Code: gapInvalidName, Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
+	} else if record.FullName == nil {
 		draft.gaps = append(draft.gaps, Gap{Code: gapName, Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
-	} else {
-		record.FullName = row.Name
 	}
 	draft.record = record
 	return draft
@@ -317,23 +374,31 @@ func identityCode(sourceID string) string {
 	return gapMalformed
 }
 
-func personFullName(row Contact) (*string, bool) {
+func personFullName(row Contact) *string {
 	var parts []string
-	mapped := false
 	for _, value := range []*string{row.GivenName, row.MiddleName, row.FamilyName} {
-		if value == nil {
-			continue
-		}
-		mapped = true
-		if *value != "" {
+		if value != nil && *value != "" {
 			parts = append(parts, *value)
 		}
 	}
-	if !mapped {
-		return nil, false
+	return normalizedFullName(strings.Join(parts, " "))
+}
+
+func normalizedFullName(name string) *string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
 	}
-	joined := strings.Join(parts, " ")
-	return &joined, true
+	return &name
+}
+
+func validContactNames(parts ...*string) bool {
+	for _, part := range parts {
+		if part != nil && !portabledata.ValidContactText(*part) {
+			return false
+		}
+	}
+	return true
 }
 
 func canonicalID(area, sourceID string) string {
@@ -518,6 +583,7 @@ func previewWarnings(report Report) []previewWarning {
 		gapPhone:           "MyCase phone text is not a verified E.164 value and has no source phone identity.",
 		gapArchived:        "MyCase archived text has no verified boolean encoding.",
 		gapName:            "No mapped name was available for the canonical full name.",
+		gapInvalidName:     "A mapped MyCase contact or company name contains unsupported text.",
 		gapCollision:       "Rows that share a MyCase area and ID were left out of the canonical stream.",
 		gapMalformed:       "A MyCase ID was not a usable canonical identity.",
 		gapUnusable:        "A MyCase row had no usable ID.",
@@ -628,6 +694,7 @@ func previewManifest(meta PreviewMeta, contacts, matters []byte, warnings []prev
 		Completeness       string           `json:"completeness"`
 		SourceSystem       string           `json:"source_system,omitempty"`
 		SourceDatasetID    string           `json:"source_dataset_id,omitempty"`
+		SourceUploadSHA256 string           `json:"source_upload_sha256,omitempty"`
 		Entities           []map[string]any `json:"entities"`
 		Warnings           []previewWarning `json:"warnings"`
 	}{
@@ -637,6 +704,7 @@ func previewManifest(meta PreviewMeta, contacts, matters []byte, warnings []prev
 		Completeness:       completenessPartial,
 		SourceSystem:       meta.System,
 		SourceDatasetID:    meta.DatasetID,
+		SourceUploadSHA256: meta.SourceUploadSHA256,
 		Entities:           entities,
 		Warnings:           warnings,
 	}
@@ -662,14 +730,13 @@ const previewReadme = `Partial preview from a MyCase export.
 The archive format identifier is togavsu-portable-data. That identifier names the portable archive format. It is not a claim that the source system is Togavsu.
 Source system and dataset fields in manifest.json are caller-supplied claims and are not verified.
 A canonical contact id is the MyCase area, a colon, and the MyCase ID, so a person and a company can share a MyCase ID.
-A person's full name joins the nonempty mapped given, middle, and family parts with one space. It is omitted when no name column was mapped or the MyCase ID cannot be used as a contact identity.
-A company full name is the mapped company cell. Phone text and archived text are not copied.
+A person's full name joins the nonempty mapped given, middle, and family parts with one space. A company full name comes from the mapped company cell. Full names have surrounding whitespace removed. A missing or blank full name is omitted. Phone text and archived text are not copied.
 A canonical matter id is matters, a colon, and the MyCase ID. The confirmed cases export maps that id only. Open date, practice area, and attorney headers stay unresolved, so this archive does not establish a party link and does not add a client role, date, destination status, access grant, or matter wall.
 A kept matter names a missing title, a missing client, and an unestablished party link as separate warnings. Each warning is one fixed reason and does not repeat a source cell.
 Records outside contacts, companies, and matters are not canonical records.
 Completeness is partial. This archive does not post or approve domain records.
 `
 
-const contactsPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string"},"full_name":{"type":"string"},"given_name":{"type":"string"},"middle_name":{"type":"string"},"family_name":{"type":"string"}},"additionalProperties":false}`
+const contactsPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string"},"full_name":{"type":"string"},"given_name":{"type":"string"},"middle_name":{"type":"string"},"family_name":{"type":"string"},"unresolved_source_fields":{"type":"array","items":{"enum":["archived","phones"]},"minItems":1,"uniqueItems":true}},"additionalProperties":false}`
 
 const mattersPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1}},"additionalProperties":false}`

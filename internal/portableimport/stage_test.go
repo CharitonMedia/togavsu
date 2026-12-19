@@ -262,6 +262,243 @@ func TestStageFileFailures(t *testing.T) {
 	})
 }
 
+func TestStageUsesVerifiedManifestCompletenessForDocumentExclusions(t *testing.T) {
+	const manifest = `{"format":"togavsu-portable-data","format_version":1,"export_id":"export-1","application_version":"dev","created_at":"2026-12-16T15:30:00Z","completeness":"complete","Completeness":"partial","entities":[{"name":"contacts","count":1,"schema":"schemas/contacts.schema.json"}],"exclusions":[{"entity":"documents","reason":"not_requested"}]}`
+	raw := buildArchive(t, archiveOptions{
+		streams: map[string]string{"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`)},
+		extra:   map[string]string{"manifest.json": manifest},
+	})
+	if _, err := stage(t, NewStore(), raw); err == nil || !strings.Contains(err.Error(), "exclusions require partial archive coverage") {
+		t.Fatalf("case-variant completeness changed the verified manifest: %v", err)
+	}
+}
+
+func TestStageCanonicalDocumentRecords(t *testing.T) {
+	const path = "documents/file-1/ver-1/original"
+	sum := sha256.Sum256([]byte(documentBody))
+	files := jsonl(`{"id":"file-1","arrived_name":"scan.txt","matter":{"entity":"matters","id":"matter-1"},"folder":{"withheld":"outside_scope"},"current_version":{"entity":"file_versions","id":"ver-1"},"attorney_only":false,"shared_with_client":false,"library":false}`)
+	version := jsonl(fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"sha256":"%x","size_bytes":%d,"media_type":"text/plain; charset=utf-8","number":1,"saved_at":"2026-01-01T00:00:00Z","quarantined":false,"member":%q}`, sum, len(documentBody), path))
+	streams := map[string]string{
+		"contacts":      jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":       jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"files":         files,
+		"file_versions": version,
+	}
+	store := NewStore()
+	preview := mustStage(t, store, buildArchive(t, archiveOptions{streams: streams, extra: map[string]string{path: documentBody}}))
+	if findRecord(t, preview, "files", "file-1").Disposition != "inserted" ||
+		findRecord(t, preview, "file_versions", "ver-1").Disposition != "inserted" {
+		t.Fatalf("canonical document records were held: %+v", preview.Findings)
+	}
+	if file := string(jobProjection(store, "files", "file-1")); !strings.Contains(file, `"outside_scope"`) || !strings.Contains(file, `"current_version"`) {
+		t.Fatalf("document references were lost: %s", file)
+	}
+	var projected fileVersionBody
+	if err := json.Unmarshal(jobProjection(store, "file_versions", "ver-1"), &projected); err != nil ||
+		projected.Number == nil || *projected.Number != 1 || projected.SavedAt != "2026-01-01T00:00:00Z" ||
+		projected.Quarantined == nil || *projected.Quarantined || projected.MIME != "text/plain; charset=utf-8" || projected.Size != uint64(len(documentBody)) {
+		t.Fatalf("file version metadata was lost: %+v, error %v", projected, err)
+	}
+	for _, tc := range []struct{ name, from, to, code string }{
+		{"missing version target", `"id":"ver-1"`, `"id":"ver-missing"`, "missing_dependency"},
+		{"null current version", `{"entity":"file_versions","id":"ver-1"}`, `null`, "malformed_record"},
+		{"omitted current version", `,"current_version":{"entity":"file_versions","id":"ver-1"}`, ``, "malformed_record"},
+		{"duplicate reference key", `"id":"ver-1"`, `"id":"ver-missing","id":"ver-1"`, "malformed_record"},
+		{"mixed reference styles", `"id":"ver-1"`, `"id":"ver-1","withheld":null`, "malformed_record"},
+		{"missing folder target", `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, "missing_dependency"},
+		{"invalid withheld reason", `"withheld":"outside_scope"`, `"withheld":"outside scope"`, "malformed_record"},
+		{"attorney-only file", `"attorney_only":false`, `"attorney_only":true`, "unsupported_field"},
+		{"client-shared file", `"shared_with_client":false`, `"shared_with_client":true`, "unsupported_field"},
+		{"library file", `"library":false`, `"library":true`, "unsupported_field"},
+		{"null access flag", `"attorney_only":false`, `"attorney_only":null`, "malformed_record"},
+		{"string access flag", `"library":false`, `"library":"false"`, "malformed_record"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badStreams := mapsClone(streams)
+			badStreams["files"] = strings.Replace(files, tc.from, tc.to, 1)
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+			if !hasFinding(preview, tc.code, "files", "file-1") {
+				t.Fatalf("invalid file was not held: %+v", preview.Findings)
+			}
+		})
+	}
+	t.Run("canonical withholding without a current version", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["files"] = jsonl(`{"id":"file-1","name":"retainer.pdf","matter":{"entity":"matters","id":"matter-1"},"contact":{"withheld":"outside_scope"}}`)
+		delete(badStreams, "file_versions")
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams}))
+		if !hasFinding(preview, "malformed_record", "files", "file-1") {
+			t.Fatalf("canonical file without a current version was accepted: %+v", preview.Findings)
+		}
+	})
+	t.Run("resolved folder and inferred member", func(t *testing.T) {
+		withFolder := mapsClone(streams)
+		withFolder["files"] = strings.Replace(files, `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, 1)
+		withFolder["folders"] = jsonl(`{"id":"folder-1"}`)
+		withFolder["file_versions"] = strings.Replace(version, fmt.Sprintf(`,"member":%q`, path), "", 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: withFolder, extra: map[string]string{path: documentBody}}))
+		if findRecord(t, preview, "files", "file-1").Disposition != "inserted" ||
+			findRecord(t, preview, "file_versions", "ver-1").Disposition != "inserted" {
+			t.Fatalf("canonical file with existing folder and inferred member was held: %+v", preview.Findings)
+		}
+	})
+	for _, tc := range []struct{ name, from, to, code string }{
+		{"quarantine key casing", `"quarantined":false`, `"quarantined":true,"Quarantined":false`, "unsupported_field"},
+		{"null member", fmt.Sprintf(`"member":%q`, path), `"member":null`, "malformed_record"},
+		{"empty member", fmt.Sprintf(`"member":%q`, path), `"member":""`, "malformed_record"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badStreams := mapsClone(streams)
+			badStreams["file_versions"] = strings.Replace(version, tc.from, tc.to, 1)
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+			if !hasFinding(preview, tc.code, "file_versions", "ver-1") {
+				t.Fatalf("invalid version was not held: %+v", preview.Findings)
+			}
+		})
+	}
+	t.Run("legacy version of canonical file", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["file_versions"] = jsonl(fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"sha256":"%x","size":%d,"mime":"application/pdf"}`, sum, len(documentBody)))
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "malformed_record", "files", "file-1") || !hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+			t.Fatalf("mixed file and version shapes were not held: %+v", preview.Findings)
+		}
+	})
+	t.Run("unsupported folder metadata", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["files"] = strings.Replace(files, `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, 1)
+		badStreams["folders"] = jsonl(`{"id":"folder-1","matter":{"entity":"matters","id":"matter-missing"},"ID":"unrecognized-source-text"}`)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "unsupported_field", "folders", "folder-1") || !hasFinding(preview, "missing_dependency", "files", "file-1") {
+			t.Fatalf("unsupported folder and dependent file were not held: %+v", preview.Findings)
+		}
+		assertHidden(t, preview, "unrecognized-source-text")
+	})
+	t.Run("excluded version with bytes", func(t *testing.T) {
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+			streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",
+			exclusions: json.RawMessage(`[{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`),
+		}))
+		if !hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+			t.Fatalf("excluded version bytes were accepted: %+v", preview.Findings)
+		}
+	})
+	t.Run("exclusion names a missing version", func(t *testing.T) {
+		raw := buildArchive(t, archiveOptions{
+			streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",
+			exclusions: json.RawMessage(`[{"entity":"file_versions","id":"missing","reason":"quarantine"}]`),
+		})
+		if _, err := stage(t, NewStore(), raw); err == nil || !strings.Contains(err.Error(), "exclusion references a missing file version") {
+			t.Fatalf("dangling exclusion was accepted: %v", err)
+		}
+	})
+	for _, tc := range []struct{ name, completeness, exclusions, message string }{
+		{"null exclusion list", "partial", `null`, "invalid manifest exclusions"},
+		{"exclusion without scope", "partial", `[{"id":"ver-1","reason":"quarantine"}]`, "requires an entity or source"},
+		{"no exclusion reason", "partial", `[{"entity":"file_versions","id":"ver-1"}]`, "invalid document exclusion reason"},
+		{"complete with exclusion", "complete", `[{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`, "require partial"},
+		{"complete with unavailable documents", "complete", `[{"source":"documents","reason":"unavailable"}]`, "require partial"},
+		{"duplicate version exclusions", "partial", `[{"entity":"file_versions","id":"ver-1","reason":"quarantine"},{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`, "duplicate file version exclusion"},
+		{"scope exclusion with ID", "partial", `[{"entity":"documents","id":"ver-1","reason":"not_requested"}]`, "scope exclusion cannot name a record"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := buildArchive(t, archiveOptions{streams: streams, completeness: tc.completeness, exclusions: json.RawMessage(tc.exclusions)})
+			if _, err := stage(t, NewStore(), raw); err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("invalid document exclusion was accepted: %v", err)
+			}
+		})
+	}
+	t.Run("complete within the requested scope", func(t *testing.T) {
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+			streams: map[string]string{"contacts": streams["contacts"]}, completeness: "complete",
+			exclusions: json.RawMessage(`[{"source":"documents","reason":"not_requested"}]`),
+		}))
+		if findRecord(t, preview, "contacts", "c1").Disposition != "inserted" {
+			t.Fatal("planned document omission held an unrelated contact")
+		}
+	})
+	t.Run("unrelated namespaced exclusion", func(t *testing.T) {
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+			streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",
+			exclusions: json.RawMessage(`[{"entity":"discovery.requests","reason":"unavailable"}]`),
+		}))
+		if findRecord(t, preview, "files", "file-1").Disposition != "inserted" {
+			t.Fatal("namespaced exclusion held an unrelated document")
+		}
+	})
+	t.Run("malformed canonical version requires current version", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["files"] = jsonl(`{"id":"file-1","name":"retainer.pdf","matter":{"entity":"matters","id":"matter-1"}}`)
+		badStreams["file_versions"] = strings.Replace(version, `"saved_at":"2026-01-01T00:00:00Z"`, `"saved_at":"unknown"`, 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "malformed_record", "files", "file-1") || !hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+			t.Fatalf("file with malformed canonical history was accepted: %+v", preview.Findings)
+		}
+	})
+	for _, tc := range []struct{ name, exclusions string }{
+		{"excluded version without bytes", `[{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`},
+		{"documents excluded by scope", `[{"entity":"documents","reason":"not_requested"}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+				streams: streams, completeness: "partial", exclusions: json.RawMessage(tc.exclusions),
+			}))
+			if !hasFinding(preview, "withheld_required_reference", "file_versions", "ver-1") || hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
+				t.Fatalf("withheld version was not distinguished from missing data: %+v", preview.Findings)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name, finding string
+		members       map[string]string
+	}{
+		{"quarantined version without bytes", "withheld_required_reference", nil},
+		{"quarantined version with bytes", "malformed_record", map[string]string{path: documentBody}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			quarantined := mapsClone(streams)
+			quarantined["file_versions"] = strings.Replace(version, `"quarantined":false`, `"quarantined":true`, 1)
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: quarantined, extra: tc.members, completeness: "partial"}))
+			if !hasFinding(preview, tc.finding, "file_versions", "ver-1") {
+				t.Fatalf("quarantined version was not held: %+v", preview.Findings)
+			}
+		})
+	}
+	t.Run("current version belongs to another file", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["files"] += strings.Replace(files, "file-1", "file-2", 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "malformed_record", "files", "file-2") || findRecord(t, preview, "files", "file-1").Disposition != "inserted" {
+			t.Fatalf("current version ownership was not enforced: %+v", preview.Findings)
+		}
+	})
+	t.Run("legacy record with canonical null field", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["files"] = jsonl(`{"id":"file-1","name":"retainer.pdf","matter":{"entity":"matters","id":"matter-1"}}`)
+		badStreams["file_versions"] = jsonl(fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"sha256":"%x","size":%d,"mime":"application/pdf","quarantined":null}`, sum, len(documentBody)))
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+			t.Fatalf("legacy record with canonical metadata was accepted: %+v", preview.Findings)
+		}
+	})
+	for _, tc := range []struct{ name, timestamp string }{
+		{"duplicate version number", "2026-01-01T00:00:00Z"},
+		{"duplicate number on malformed version", "invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badStreams := mapsClone(streams)
+			duplicate := strings.ReplaceAll(version, "ver-1", "ver-2")
+			badStreams["file_versions"] += strings.Replace(duplicate, "2026-01-01T00:00:00Z", tc.timestamp, 1)
+			members := map[string]string{path: documentBody, "documents/file-1/ver-2/original": documentBody}
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: members}))
+			if !hasFinding(preview, "malformed_record", "file_versions", "ver-1") || !hasFinding(preview, "malformed_record", "file_versions", "ver-2") ||
+				!hasFinding(preview, "malformed_record", "files", "file-1") {
+				t.Fatalf("duplicate versions and their parent file were not held: %+v", preview.Findings)
+			}
+		})
+	}
+}
+
 func TestStageModuleMembersAreExcluded(t *testing.T) {
 	store := NewStore()
 	preview := mustStage(t, store, buildArchive(t, archiveOptions{
@@ -418,6 +655,21 @@ func TestStageLimits(t *testing.T) {
 		store := NewStore()
 		store.maxProjectionBytes = 1
 		if _, err := stage(t, store, contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`)); err == nil || !strings.Contains(err.Error(), "projection limit") || jobCount(store) != 0 {
+			t.Fatalf("err %v stored %d", err, jobCount(store))
+		}
+	})
+	t.Run("projection includes repeated export IDs", func(t *testing.T) {
+		const first = `{"id":"c1","display_name":"Ada","kind":"person"}`
+		const second = `{"id":"c2","display_name":"Grace","kind":"person"}`
+		exportID := strings.Repeat("x", 192)
+		store := NewStore()
+		store.maxProjectionBytes = 300
+		mustStage(t, store, contactArchive(t, exportID, first))
+
+		store = NewStore()
+		store.maxProjectionBytes = 300
+		two := buildArchive(t, archiveOptions{exportID: exportID, streams: map[string]string{"contacts": jsonl(first, second)}})
+		if _, err := stage(t, store, two); err == nil || !strings.Contains(err.Error(), "projection limit") || jobCount(store) != 0 {
 			t.Fatalf("err %v stored %d", err, jobCount(store))
 		}
 	})
@@ -969,6 +1221,7 @@ type archiveOptions struct {
 	streams                                         map[string]string
 	extra                                           map[string]string
 	omitProvenance                                  bool
+	exclusions                                      json.RawMessage
 }
 
 func contactArchive(t *testing.T, exportID, line string) []byte {
@@ -1018,6 +1271,9 @@ func buildArchive(t *testing.T, opt archiveOptions) []byte {
 	if !opt.omitProvenance {
 		manifest["source_system"] = opt.system
 		manifest["source_dataset_id"] = opt.dataset
+	}
+	if opt.exclusions != nil {
+		manifest["exclusions"] = opt.exclusions
 	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {

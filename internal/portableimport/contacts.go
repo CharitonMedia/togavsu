@@ -1,9 +1,13 @@
 package portableimport
 
 import (
+	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/portabledata"
 )
 
 // Contact staging uses the canonical contacts export shape. display_name is the
@@ -43,6 +47,7 @@ type contactInput struct {
 	Tags              *[]contactTag         `json:"tags"`
 	CustomFields      *[]contactCustomField `json:"custom_fields"`
 	History           *contactWithheld      `json:"history"`
+	UnresolvedFields  json.RawMessage       `json:"unresolved_source_fields"`
 	SSNEIN            *string               `json:"ssn_ein"`
 }
 
@@ -243,6 +248,18 @@ func normalizeContact(row contactInput) (map[string]any, string) {
 	if fields != nil {
 		body["custom_fields"] = fields
 	}
+	if row.UnresolvedFields != nil {
+		var fields []string
+		if json.Unmarshal(row.UnresolvedFields, &fields) != nil || len(fields) == 0 {
+			return nil, "contact unresolved fields are invalid"
+		}
+		for i, field := range fields {
+			if (field != "archived" && field != "phones") || slices.Contains(fields[:i], field) {
+				return nil, "contact unresolved fields are invalid"
+			}
+		}
+		body["unresolved_source_fields"] = fields
+	}
 	putText(body, "ssn_ein", row.SSNEIN)
 	return body, ""
 }
@@ -363,7 +380,7 @@ func stageFields(rows *[]contactCustomField) ([]stagedField, string) {
 // writerText matches portableexport plainText: CR, LF, NUL, and a sealed
 // value are refused. Tabs and whitespace are kept.
 func writerText(value string) bool {
-	return !strings.ContainsAny(value, "\r\n\x00") && !strings.Contains(value, "enc:v1:")
+	return portabledata.ValidContactText(value)
 }
 
 func writerID(value string) bool {
