@@ -1,0 +1,198 @@
+package acceptance
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	texting "github.com/CharitonMedia/togavsu-texting"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
+	"github.com/google/uuid"
+)
+
+func TestLiveCoreSMSUpgrade317(t *testing.T) {
+	d := newDocEnv(t, docOpts{edition: "pro"})
+	c := d.c
+	const number = "+12175550142"
+	const carrier = "sms-validation-carrier"
+	var carrierCount, receiptCount atomic.Int32
+	var lastBody atomic.Value
+	c.Serve(carrier, func(m coretest.Module) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sender, raw, err := coretest.ReadDelivery(m, r)
+			if err != nil || sender != texting.ID {
+				t.Errorf("carrier did not authenticate Texting: %v", err)
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			var input struct{ Input map[string]any }
+			if err := json.Unmarshal(raw, &input); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if r.URL.Path == "/send" {
+				if input.Input["to_e164"] != number {
+					t.Errorf("wrong carrier destination: %v", input.Input["to_e164"])
+				}
+				lastBody.Store(fmt.Sprint(input.Input["body"]))
+				seq := carrierCount.Add(1)
+				fmt.Fprintf(w, `{"ok":true,"result":{"provider_message_id":"synthetic-carrier-%d","status":"queued"}}`, seq)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		})
+	})
+	installFixture(t, c, carrier, []string{"contracts:provide"}, "provides:\n  - contract: sms.provider.v1\n    many: true\n    operations:\n      - name: send\n        path: /send\n")
+	textClock := time.Date(2026, 12, 19, 18, 0, 0, 0, time.UTC)
+	c.Serve(texting.ID, func(m coretest.Module) http.Handler {
+		h := texting.New(texting.Config{Core: m.CoreURL, Token: m.Token, WebhookSecret: m.WebhookSecret, DB: m.DB,
+			HTTP: &http.Client{Transport: d.tr}, Now: func() time.Time { return textClock }}).Handler()
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && r.URL.Path == "/contracts/sms/send" {
+				receiptCount.Add(1)
+			}
+			h.ServeHTTP(w, r)
+		})
+	})
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := texting.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, _, err := modulekit.BuildInstallable(key, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.TrustKey("Texting test key", pub)
+	c.Install(signed)
+	c.ApproveAll(texting.ID)
+	for _, ids := range [][3]string{{"sms.provider.v1", texting.ID, carrier}, {"sms.send.v1", modID, texting.ID}} {
+		c.Admin.Must(http.StatusCreated, "POST", "/api/v1/modules/contract-links", map[string]string{"contract": ids[0], "consumer_id": ids[1], "provider_id": ids[2]})
+	}
+	set := func(client *coretest.Client, settings map[string]string) {
+		client.Must(http.StatusOK, "PUT", "/api/v1/modules/"+texting.ID+"/settings", settings)
+	}
+	set(c.Admin.Client, map[string]string{"texting_on": "true", "provider": carrier, "require_consent": "true", "quiet_hours_start": "20:00", "quiet_hours_end": "08:00"})
+	smsDB := c.ModuleDB(texting.ID)
+	if _, err := smsDB.Exec(`INSERT INTO numbers(id,created_at,updated_at,provider,provider_number_id,e164) VALUES($1,now(),now(),$2,'validation-main','+12175550199')`, uuid.NewString(), carrier); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := smsDB.Exec(`INSERT INTO consent(e164,state,source,at) VALUES($1,'opted_in','staff',now())`, number); err != nil {
+		t.Fatal(err)
+	}
+
+	pdf := d.upload(c.Staff, d.matter, "SMS upgrade.pdf", "application/pdf", []byte(sigPDF))
+	request := d.sendDoc(map[string]any{"file_id": pdf, "title": "SMS core upgrade", "order": "all_at_once",
+		"signers":   []map[string]any{{"role": "Signer", "contact_id": d.avery, "deliver_by": []string{"text"}}},
+		"fields":    []map[string]any{placed("sign", "signature", 1, 0.1, 0.8)},
+		"reminders": map[string]any{"every_days": 3, "max": 3}})
+	id := jsonStr(t, request, "id")
+	if got := carrierCount.Load(); got != 1 {
+		t.Fatalf("baseline should send the original signing text: carrier=%d texting=%d request=%v", got, receiptCount.Load(), request)
+	}
+	t.Log("baseline sent the initial signing link with the installed v1 modules")
+	original := c.ModuleClient(modID)
+	addresses := map[string]string{modID: c.Runtime.BaseURL(modID), texting.ID: c.Runtime.BaseURL(texting.ID), carrier: c.Runtime.BaseURL(carrier)}
+	rawAddresses, err := json.Marshal(addresses)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	ready := filepath.Join(folder, "ready")
+	cmd := exec.Command(os.Getenv("SMS_CANDIDATE"))
+	cmd.Env = append(os.Environ(), "SMS_UPGRADE_DSN="+c.DatabaseURL, "SMS_MODULE_URLS="+string(rawAddresses), "SMS_READY="+ready, "SMS_DATA_DIR="+folder)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exit := make(chan error, 1)
+	go func() { exit <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	var upgraded string
+	for until := time.Now().Add(30 * time.Second); upgraded == "" && time.Now().Before(until); {
+		select {
+		case err := <-exit:
+			t.Fatalf("upgrade core exited: %v", err)
+		default:
+		}
+		if raw, err := os.ReadFile(ready); err == nil {
+			upgraded = string(raw)
+		}
+		if upgraded == "" {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if upgraded == "" {
+		t.Fatal("upgraded core never started")
+	}
+	if n := c.Count(`SELECT COUNT(*) FROM core.schema_migrations WHERE owner='core' AND version=2440`); n != 1 {
+		t.Fatalf("wall removal migration count: %d", n)
+	}
+	d.tr.upgradeURL = upgraded
+	d.clock.Advance(3 * 24 * time.Hour)
+	d.sweep()
+	link := "https://firm.example/portal/signatures/" + id
+	if got := carrierCount.Load(); got != 2 || !strings.Contains(fmt.Sprint(lastBody.Load()), link) {
+		t.Fatalf("scheduled signing reminder across upgrade: carrier=%d body=%v, want %s", got, lastBody.Load(), link)
+	}
+	t.Log("real signing scheduler delivered a context-free reminder after the core upgrade, using the original grant and link")
+
+	original.Base = upgraded
+	requestPath := "/api/v1/modules/contracts/sms.send.v1/send"
+	send := func(matter, phone string) string {
+		reply := original.Must(http.StatusOK, "POST", requestPath, map[string]any{"request_id": uuid.NewString(),
+			"input": map[string]string{"matter_id": matter, "contact_id": d.avery, "to_e164": phone, "kind": "reminder", "body": "Please sign: {link}", "link_kind": "signature", "link_id": id}})
+		problem, _ := reply.JSON["error"].(map[string]any)
+		code, _ := problem["code"].(string)
+		return code
+	}
+	missing, err := uuid.NewV7()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := receiptCount.Load()
+	if code := send(missing.String(), number); code != "not_allowed" || receiptCount.Load() != calls {
+		t.Fatalf("unauthorized send: code=%s provider calls=%d before=%d", code, receiptCount.Load(), calls)
+	}
+	t.Log("broker refused the denied call before contacting Texting")
+	mustCode := func(got, want string) {
+		t.Helper()
+		if got != want {
+			t.Fatalf("SMS code = %q, want %q", got, want)
+		}
+	}
+	mustCode(send(d.matter, "+12175550188"), "not_contact_number")
+	if _, err := smsDB.Exec(`DELETE FROM consent WHERE e164=$1`, number); err != nil {
+		t.Fatal(err)
+	}
+	mustCode(send(d.matter, number), "no_consent")
+	if _, err := smsDB.Exec(`INSERT INTO consent(e164,state,source,at) VALUES($1,'opted_out','keyword',now())`, number); err != nil {
+		t.Fatal(err)
+	}
+	mustCode(send(d.matter, number), "opted_out")
+	if _, err := smsDB.Exec(`UPDATE consent SET state='opted_in' WHERE e164=$1`, number); err != nil {
+		t.Fatal(err)
+	}
+	admin := *c.Admin.Client
+	admin.Base = upgraded
+	set(&admin, map[string]string{"quiet_hours_start": "00:00", "quiet_hours_end": "23:59"})
+	mustCode(send(d.matter, number), "quiet_hours")
+	if got := carrierCount.Load(); got != 2 {
+		t.Fatalf("refused or queued sends reached the carrier: %d", got)
+	}
+	t.Log("real Texting enforced the destination, consent, opt-out and quiet-hours rules after upgrade")
+}
