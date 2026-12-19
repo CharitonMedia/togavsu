@@ -47,13 +47,16 @@ type Review struct {
 }
 
 // ImportRequest is one immutable archive and the reviewed destination for its
-// single original.
+// single original. BeforeCommit, when set, runs inside the file transaction
+// after the provenance row is staged and before that transaction commits. A
+// returned error rolls the file, provenance, and audit back.
 type ImportRequest struct {
-	Archive  io.ReaderAt
-	Size     int64
-	Mappings Mappings
-	Identity Identity
-	Review   Review
+	Archive      io.ReaderAt
+	Size         int64
+	Mappings     Mappings
+	Identity     Identity
+	Review       Review
+	BeforeCommit func(context.Context) error
 }
 
 // Imported is the new matter file, or the same file when the call is a replay.
@@ -115,6 +118,7 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 		MediaType: version.MediaType, Size: size, SHA256: version.SHA256,
 		InstallationID: req.Identity.InstallationID, SourceSystem: req.Identity.SourceSystem, DatasetID: req.Identity.DatasetID,
 		SourceFileID: document.SourceID, SourceVersionID: version.SourceID, ArchiveSHA256: sum,
+		BeforeCommit: req.BeforeCommit,
 	}, &originalStream{open: func() (io.ReadCloser, error) {
 		return prep.OpenOriginal(ctx, version.SourceID)
 	}})

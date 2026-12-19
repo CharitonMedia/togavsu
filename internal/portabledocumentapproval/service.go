@@ -230,6 +230,34 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, re
 	return grantFrom(derived), nil
 }
 
+// AuthorizeCommit rechecks the caller, the recorded approver, and the current
+// destination permission. It does not read the staged archive or write a file,
+// so a caller that already holds the evidence and scope exclusion can use it.
+// A destination refusal for the caller is returned as a denial. A destination
+// refusal for the original approver, or an approver who lost authority, is stale.
+func (s *Service) AuthorizeCommit(ctx context.Context, principal domain.Principal, approver domain.ID, matterID, folderID string) error {
+	if err := s.authorizeActor(ctx, principal); err != nil {
+		return err
+	}
+	if approver.IsZero() {
+		return ErrUnavailable
+	}
+	if err := s.authorizeStored(ctx, approver); err != nil {
+		return ErrStale
+	}
+	if err := s.authorizeDestination(ctx, principal, matterID, folderID); err != nil {
+		return err
+	}
+	stored, err := s.storedPrincipal(ctx, approver)
+	if err != nil {
+		return ErrStale
+	}
+	if err := s.authorizeDestination(ctx, stored, matterID, folderID); err != nil {
+		return ErrStale
+	}
+	return nil
+}
+
 type material struct {
 	revision string
 	approval portableimport.DocumentApproval

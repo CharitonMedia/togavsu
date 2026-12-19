@@ -41,6 +41,11 @@ type PortableOriginal struct {
 	SourceFileID    string
 	SourceVersionID string
 	ArchiveSHA256   string
+	// BeforeCommit runs inside the file transaction after the provenance row
+	// is inserted and before commit. A nil function does nothing. A returned
+	// error rolls the file, version, provenance, and audit back and deletes
+	// the stored bytes.
+	BeforeCommit func(context.Context) error
 }
 
 // PortableImported is the destination file for one source original.
@@ -141,7 +146,12 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 			return err
 		}
 		if portableImportFault != nil {
-			return portableImportFault()
+			if err := portableImportFault(); err != nil {
+				return err
+			}
+		}
+		if in.BeforeCommit != nil {
+			return in.BeforeCommit(ctx)
 		}
 		return nil
 	})

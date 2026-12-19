@@ -13,7 +13,8 @@
 // and binding. binding is the published source-association audit id. The
 // approval value does not include the display name, the original digest, or
 // the archive bytes. CommitAllowed stays false and DomainWrites stays zero.
-// There is no HTTP route and no destination file write. A later writer is
-// expected to call Revalidate and to store the original only through the
+// There is no HTTP route and no destination file write. The document commit
+// service is the writer: it calls Revalidate, then AuthorizeCommit while it
+// holds the staging exclusion, and it stores the original only through the
 // file service.
 package portabledocumentapproval

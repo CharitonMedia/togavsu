@@ -3,6 +3,8 @@ package portableimport
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,6 +80,71 @@ func SetDocumentApprovalBarrier(publish func() error) {
 		publish = func() error { return nil }
 	}
 	beforeDocumentApprovalPublish = publish
+}
+
+// HeldDocument is the evidence pointer, staged archive, and document approval
+// visible to a caller that already holds HoldEvidenceAndScope. Snapshot is a
+// copy. This read does not take a lock.
+type HeldDocument struct {
+	Cancelled       bool
+	CurrentRevision string
+	CurrentOK       bool
+	Association     Association
+	AssociationOK   bool
+	Approval        DocumentApproval
+	ApprovalOK      bool
+	Snapshot        []byte
+	SnapshotDigest  string
+}
+
+// ReadHeldDocument reads that view without taking a lock.
+func (r *Repository) ReadHeldDocument(scope Scope, evidenceReference string) (HeldDocument, error) {
+	var out HeldDocument
+	if err := r.available(); err != nil {
+		return HeldDocument{}, err
+	}
+	if !validLabel(evidenceReference) {
+		return HeldDocument{}, ErrScope
+	}
+	if r.cancelled(scope) {
+		out.Cancelled = true
+		return out, nil
+	}
+	revision, ok, err := r.currentRevision(scope.Owner, evidenceReference)
+	if err != nil {
+		return HeldDocument{}, err
+	}
+	out.CurrentRevision, out.CurrentOK = revision, ok
+	body, published, err := r.publishedBody(scope)
+	if err != nil {
+		return HeldDocument{}, err
+	}
+	if !published {
+		return out, nil
+	}
+	sum := sha256.Sum256(body.Snapshot)
+	if body.SnapshotDigest == "" || hex.EncodeToString(sum[:]) != body.SnapshotDigest {
+		return HeldDocument{}, ErrCorrupt
+	}
+	assoc, assocOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBinding)
+	if err != nil {
+		return HeldDocument{}, err
+	}
+	if assocOK && !associationMatches(scope, body.SnapshotDigest, assoc) {
+		return HeldDocument{}, ErrCorrupt
+	}
+	approval, approvalOK, err := r.readDocumentApproval(scope, body.SnapshotDigest, fileDocumentApproval)
+	if err != nil {
+		return HeldDocument{}, err
+	}
+	if approvalOK && (approval.ArchiveDigest != body.SnapshotDigest || approval.FirmID != scope.Owner || approval.JobID != scope.Job) {
+		return HeldDocument{}, ErrCorrupt
+	}
+	out.Association, out.AssociationOK = assoc, assocOK
+	out.Approval, out.ApprovalOK = approval, approvalOK
+	out.Snapshot = append([]byte(nil), body.Snapshot...)
+	out.SnapshotDigest = body.SnapshotDigest
+	return out, nil
 }
 
 // DocumentApproval reads the published document approval. ok is false when

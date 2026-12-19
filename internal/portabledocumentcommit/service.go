@@ -1,0 +1,325 @@
+package portabledocumentcommit
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/portabledocumentapproval"
+	"github.com/CharitonMedia/togavsu/internal/portabledocuments"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
+)
+
+const (
+	// none and one are the only counts this writer accepts. They match the
+	// single verified original, expressed without a bare numeric literal.
+	none = iota
+	one
+)
+
+var (
+	// ErrUnavailable means the commit cannot run. The caller is not a current
+	// trusted administrator, the upload cannot be read, or the write would join
+	// a transaction this call does not own.
+	ErrUnavailable = errors.New("portable document commit is unavailable")
+
+	// ErrConflict means the approved original was already stored for different
+	// facts, or the approval grant is not a non-writing approval.
+	ErrConflict = errors.New("portable document commit conflicts with the stored original")
+)
+
+// Request is the upload and the exact approval revision to commit. The archive,
+// source identity, original, and destination are read from the staged upload
+// and the stored approval. They are not fields of this request.
+type Request struct {
+	FirmID   string
+	JobID    string
+	Revision string
+}
+
+// Result is the destination file for one commit. Repeated is true when that
+// original was already stored and this call wrote nothing.
+type Result struct {
+	Revision        string
+	FileID          domain.ID
+	VersionID       domain.ID
+	SourceFileID    string
+	SourceVersionID string
+	SHA256          string
+	SizeBytes       int64
+	Repeated        bool
+}
+
+// Service commits one approved original. It has no HTTP route.
+type Service struct {
+	repo      *portableimport.Repository
+	approval  *portabledocumentapproval.Service
+	documents *files.Service
+}
+
+// New requires the staging repository, the document approval service, and the
+// file service that stores the original.
+func New(repo *portableimport.Repository, approval *portabledocumentapproval.Service, documents *files.Service) (*Service, error) {
+	if repo == nil || approval == nil || documents == nil {
+		return nil, errors.New("portable document commit requires staging, approval, and files")
+	}
+	return &Service{repo: repo, approval: approval, documents: documents}, nil
+}
+
+// Commit writes the approved original or replays it. Approval grants stay
+// non-committing. A failed revalidation writes nothing.
+//
+// Order:
+//  1. Revalidate on a detached context. A missing approval audit commits in
+//     its own transaction before the file write, so a later file rollback
+//     cannot remove that audit.
+//  2. HoldEvidenceAndScope. Nothing after this takes those locks again.
+//  3. Recheck authority, the evidence pointer, the approval, and the staged
+//     original without writing.
+//  4. Import through the file service while the exclusion is held. The file
+//     transaction rechecks once more before it commits.
+func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Request) (Result, error) {
+	if s == nil || s.documents == nil {
+		return Result{}, ErrUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if s.documents.TransactionOpen(ctx) {
+		return Result{}, ErrUnavailable
+	}
+	if req.FirmID == "" || req.FirmID != s.repo.InstallationID() || req.JobID == "" || req.Revision == "" {
+		return Result{}, ErrUnavailable
+	}
+	scope := portableimport.Scope{Owner: req.FirmID, Job: req.JobID}
+	stored, err := s.storedApproval(ctx, scope)
+	if err != nil {
+		return Result{}, err
+	}
+	if stored.Revision != req.Revision || stored.FirmID != req.FirmID || stored.JobID != req.JobID {
+		return Result{}, portabledocumentapproval.ErrStale
+	}
+	grant, err := s.approval.Revalidate(audit.Detach(ctx), principal, approvalRequest(stored))
+	if err != nil {
+		return Result{}, err
+	}
+	if err := grantReady(grant, req); err != nil {
+		return Result{}, err
+	}
+	unlock, err := s.repo.HoldEvidenceAndScope(scope, grant.EvidenceReference)
+	if err != nil {
+		return Result{}, holdErr(err)
+	}
+	defer unlock()
+	if _, _, err := s.recheck(ctx, principal, req, grant); err != nil {
+		return Result{}, err
+	}
+	if err := fireBeforeWrite(); err != nil {
+		return Result{}, err
+	}
+	return s.write(ctx, principal, req, grant)
+}
+
+func (s *Service) storedApproval(ctx context.Context, scope portableimport.Scope) (portableimport.DocumentApproval, error) {
+	stored, ok, err := s.repo.DocumentApproval(ctx, scope)
+	if err != nil {
+		return portableimport.DocumentApproval{}, refuseLookup(err)
+	}
+	if !ok {
+		return portableimport.DocumentApproval{}, portabledocumentapproval.Denial{Reason: portabledocumentapproval.ReasonUnverified}
+	}
+	return stored, nil
+}
+
+func approvalRequest(stored portableimport.DocumentApproval) portabledocumentapproval.Request {
+	return portabledocumentapproval.Request{
+		FirmID: stored.FirmID, JobID: stored.JobID, ProfileID: stored.ProfileID,
+		EvidenceReference: stored.EvidenceReference, EvidenceRevision: stored.EvidenceRevision,
+		MatterID: stored.MatterID, FolderID: stored.FolderID, DisplayName: stored.DisplayName,
+		Revision: stored.Revision,
+	}
+}
+
+func (s *Service) write(ctx context.Context, principal domain.Principal, req Request, grant portabledocumentapproval.Grant) (Result, error) {
+	mappings, snapshot, err := s.recheck(ctx, principal, req, grant)
+	if err != nil {
+		return Result{}, err
+	}
+	imported, err := portabledocuments.Import(ctx, s.documents, principal, portabledocuments.ImportRequest{
+		Archive: bytes.NewReader(snapshot), Size: int64(len(snapshot)), Mappings: mappings,
+		Identity: portabledocuments.Identity{
+			InstallationID: grant.FirmID, SourceSystem: grant.SourceSystem, DatasetID: grant.DatasetID,
+		},
+		Review: portabledocuments.Review{
+			Confirmed: true, DisplayName: grant.DisplayName, MatterID: grant.MatterID, FolderID: grant.FolderID,
+		},
+		BeforeCommit: func(ctx context.Context) error {
+			_, _, err := s.recheck(ctx, principal, req, grant)
+			return err
+		},
+	})
+	if err != nil {
+		return Result{}, writeErr(err)
+	}
+	if imported.FileID == "" || imported.VersionID == "" || imported.SHA256 != grant.OriginalSHA256 || imported.SourceFileID != grant.SourceFileID || imported.SourceVersionID != grant.SourceVersionID || imported.SizeBytes < int64(none) || uint64(imported.SizeBytes) != grant.SizeBytes {
+		return Result{}, ErrConflict
+	}
+	return Result{
+		Revision: grant.Revision, FileID: imported.FileID, VersionID: imported.VersionID,
+		SourceFileID: imported.SourceFileID, SourceVersionID: imported.SourceVersionID,
+		SHA256: imported.SHA256, SizeBytes: imported.SizeBytes, Repeated: imported.Repeated,
+	}, nil
+}
+
+func grantReady(grant portabledocumentapproval.Grant, req Request) error {
+	if grant.CommitAllowed || grant.DomainWrites != none || grant.Revision != req.Revision || grant.FirmID != req.FirmID || grant.JobID != req.JobID {
+		return ErrConflict
+	}
+	if grant.SourceSystem == "" || grant.DatasetID == "" || grant.ArchiveDigest == "" || grant.SourceFileID == "" || grant.SourceVersionID == "" || grant.OriginalSHA256 == "" || grant.MatterID == "" || grant.DisplayName == "" || grant.EvidenceReference == "" || grant.EvidenceRevision == "" {
+		return portabledocumentapproval.ErrStale
+	}
+	return nil
+}
+
+func (s *Service) recheck(ctx context.Context, principal domain.Principal, req Request, grant portabledocumentapproval.Grant) (portabledocuments.Mappings, []byte, error) {
+	if err := ctx.Err(); err != nil {
+		return portabledocuments.Mappings{}, nil, err
+	}
+	if err := grantReady(grant, req); err != nil {
+		return portabledocuments.Mappings{}, nil, err
+	}
+	held, err := s.repo.ReadHeldDocument(portableimport.Scope{Owner: req.FirmID, Job: req.JobID}, grant.EvidenceReference)
+	if err != nil {
+		return portabledocuments.Mappings{}, nil, ErrUnavailable
+	}
+	if held.Cancelled || !held.ApprovalOK || !held.AssociationOK || len(held.Snapshot) == none {
+		return portabledocuments.Mappings{}, nil, ErrUnavailable
+	}
+	if !held.CurrentOK || held.CurrentRevision != grant.EvidenceRevision || held.Approval.Revision != grant.Revision || held.Approval.EvidenceRevision != grant.EvidenceRevision || held.SnapshotDigest != grant.ArchiveDigest {
+		return portabledocuments.Mappings{}, nil, portabledocumentapproval.ErrStale
+	}
+	if !sameHeld(held.Approval, grant) {
+		return portabledocuments.Mappings{}, nil, portabledocumentapproval.ErrStale
+	}
+	assoc := held.Association
+	if assoc.OutcomeAuditID == "" || assoc.SourceSystem != grant.SourceSystem || assoc.DatasetID != grant.DatasetID || assoc.ProfileID != grant.ProfileID || assoc.Namespace != grant.Namespace || assoc.EvidenceReference != grant.EvidenceReference || assoc.EvidenceRevision != grant.EvidenceRevision || assoc.ArchiveDigest != grant.ArchiveDigest {
+		return portabledocuments.Mappings{}, nil, portabledocumentapproval.ErrStale
+	}
+	sum := sha256.Sum256(held.Snapshot)
+	if hex.EncodeToString(sum[:]) != grant.ArchiveDigest {
+		return portabledocuments.Mappings{}, nil, portabledocumentapproval.ErrStale
+	}
+	if err := s.approval.AuthorizeCommit(ctx, principal, domain.ID(held.Approval.AdministratorID), grant.MatterID, grant.FolderID); err != nil {
+		return portabledocuments.Mappings{}, nil, err
+	}
+	mappings, err := planApproved(ctx, held.Snapshot, grant)
+	if err != nil {
+		return portabledocuments.Mappings{}, nil, err
+	}
+	return mappings, held.Snapshot, nil
+}
+
+func planApproved(ctx context.Context, snapshot []byte, grant portabledocumentapproval.Grant) (portabledocuments.Mappings, error) {
+	probe, err := portabledocuments.Plan(ctx, bytes.NewReader(snapshot), int64(len(snapshot)), portabledocuments.Mappings{})
+	if err != nil {
+		return portabledocuments.Mappings{}, planErr(err)
+	}
+	if probe == nil || len(probe.Documents) != one || probe.CommitAllowed || probe.DomainWrites != none {
+		return portabledocuments.Mappings{}, portabledocumentapproval.ErrStale
+	}
+	source := probe.Documents[0]
+	if source.Contact.SourceID != "" || source.Contact.Withheld != "" || source.Matter.Withheld != "" || source.Folder.Withheld != "" || source.Matter.SourceID == "" {
+		return portabledocuments.Mappings{}, portabledocumentapproval.ErrStale
+	}
+	mappings := portabledocuments.Mappings{Matters: []portabledocuments.Mapping{{SourceID: source.Matter.SourceID, DestinationID: grant.MatterID}}}
+	if source.Folder.SourceID != "" {
+		if grant.FolderID == "" {
+			return portabledocuments.Mappings{}, portabledocumentapproval.ErrStale
+		}
+		mappings.Folders = []portabledocuments.Mapping{{SourceID: source.Folder.SourceID, DestinationID: grant.FolderID}}
+	} else if grant.FolderID != "" {
+		return portabledocuments.Mappings{}, portabledocumentapproval.ErrStale
+	}
+	handoff, err := portabledocuments.Plan(ctx, bytes.NewReader(snapshot), int64(len(snapshot)), mappings)
+	if err != nil {
+		return portabledocuments.Mappings{}, planErr(err)
+	}
+	review := portabledocuments.Review{Confirmed: true, DisplayName: grant.DisplayName, MatterID: grant.MatterID, FolderID: grant.FolderID}
+	document, version, err := portabledocuments.SupportedOriginal(handoff, review)
+	if err != nil {
+		return portabledocuments.Mappings{}, portabledocumentapproval.ErrStale
+	}
+	if document.SourceID != grant.SourceFileID || version.SourceID != grant.SourceVersionID || version.SHA256 != grant.OriginalSHA256 || version.SizeBytes != grant.SizeBytes || version.MediaType != grant.MediaType || version.Number != uint64(one) {
+		return portabledocuments.Mappings{}, portabledocumentapproval.ErrStale
+	}
+	if document.Matter.DestinationID != grant.MatterID || document.Folder.DestinationID != grant.FolderID {
+		return portabledocuments.Mappings{}, portabledocumentapproval.ErrStale
+	}
+	return mappings, nil
+}
+
+func sameHeld(stored portableimport.DocumentApproval, grant portabledocumentapproval.Grant) bool {
+	return stored.FirmID == grant.FirmID && stored.JobID == grant.JobID && stored.ProfileID == grant.ProfileID &&
+		stored.Namespace == grant.Namespace && stored.SourceSystem == grant.SourceSystem && stored.DatasetID == grant.DatasetID &&
+		stored.EvidenceReference == grant.EvidenceReference && stored.EvidenceRevision == grant.EvidenceRevision &&
+		stored.ArchiveDigest == grant.ArchiveDigest && stored.SourceFileID == grant.SourceFileID &&
+		stored.SourceVersionID == grant.SourceVersionID && stored.OriginalSHA256 == grant.OriginalSHA256 &&
+		stored.SizeBytes == grant.SizeBytes && stored.MediaType == grant.MediaType && stored.MatterID == grant.MatterID &&
+		stored.FolderID == grant.FolderID && stored.DisplayName == grant.DisplayName && stored.Revision == grant.Revision
+}
+
+func planErr(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return portabledocumentapproval.ErrStale
+}
+
+func holdErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return ErrUnavailable
+}
+
+func refuseLookup(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return ErrUnavailable
+}
+
+func writeErr(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrConflict) || errors.Is(err, portabledocumentapproval.ErrStale) || errors.Is(err, portabledocumentapproval.ErrUnavailable) || errors.Is(err, portabledocumentapproval.ErrDenied) || errors.Is(err, portabledocumentapproval.ErrConflict) || errors.Is(err, portabledocumentapproval.ErrRevisionRequired) {
+		return err
+	}
+	var denial portabledocumentapproval.Denial
+	if errors.As(err, &denial) {
+		return err
+	}
+	if errors.Is(err, files.ErrPortableConflict) {
+		return ErrConflict
+	}
+	if errors.Is(err, portabledocuments.ErrRejected) {
+		return ErrUnavailable
+	}
+	var api *domain.APIError
+	if errors.As(err, &api) {
+		switch api.Code {
+		case domain.CodeNotFound, domain.CodeForbidden:
+			return portabledocumentapproval.Denial{Reason: portabledocumentapproval.ReasonUnauthorized}
+		case domain.CodeValidation:
+			return portabledocumentapproval.Denial{Reason: portabledocumentapproval.ReasonRejected}
+		}
+	}
+	return fmt.Errorf("portable document commit was not stored: %w", err)
+}

@@ -1,0 +1,721 @@
+package files_test
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/portabledocumentapproval"
+	"github.com/CharitonMedia/togavsu/internal/portabledocumentcommit"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
+	"github.com/CharitonMedia/togavsu/internal/repository"
+)
+
+const (
+	profileID    = "profile-1"
+	namespaceOK  = "synthetic.namespace"
+	evidenceRef  = "evidence-1"
+	revCurrent   = "rev-2"
+	revNext      = "rev-3"
+	verifiedSys  = "verified-system-9f3c2a7b"
+	verifiedSet  = "verified-dataset-9f3c2a7b"
+	originalBody = "synthetic-original-bytes-9f3c2a7b"
+	displayName  = "Letter.pdf"
+	secretRaw    = "raw-evidence-secret-9f3c2a7b"
+	objectSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`
+	savedAt      = "2026-12-16T15:30:00Z"
+	sourceFile   = "file-1"
+	sourceVer    = "ver-1"
+)
+
+func TestCommitWritesTheApprovedOriginal(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	kept := w.env.Create(w.admin, "kept.pdf", w.env.OpenMatter(), "kept-bytes")
+	req := w.approve(t)
+	grant, err := w.approval.Revalidate(ctx, w.admin, approvalFrom(w, req))
+	if err != nil || grant.CommitAllowed || grant.DomainWrites != 0 {
+		t.Fatalf("grant %+v %v", grant, err)
+	}
+	filesBefore := count(t, w.pool, `SELECT count(*) FROM files`)
+	first, err := w.commit.Commit(ctx, w.admin, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Repeated || first.Revision != req.Revision || first.SourceFileID != sourceFile || first.SourceVersionID != sourceVer || first.SHA256 != commitSHA([]byte(originalBody)) || first.SizeBytes != int64(len(originalBody)) {
+		t.Fatalf("commit %+v", first)
+	}
+	assertCommittedOriginal(t, w, first)
+	if committedVersion(t, w, w.admin, kept.ID, *kept.CurrentVersionID) != "kept-bytes" {
+		t.Fatal("existing file changed")
+	}
+	if count(t, w.pool, `SELECT count(*) FROM files`) != filesBefore+1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+		t.Fatal("commit wrote an unexpected file or provenance row")
+	}
+	if count(t, w.pool, `SELECT count(*) FROM file_links`) != 0 || count(t, w.pool, `SELECT count(*) FROM file_renditions`) != 0 {
+		t.Fatal("commit wrote a link or rendition")
+	}
+	audits := count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file' AND entity_id = $1 AND field = 'version'`, string(first.FileID))
+	if audits != 1 {
+		t.Fatalf("version audit rows %d", audits)
+	}
+	again, err := w.commit.Commit(ctx, w.admin, req)
+	if err != nil || !again.Repeated || again.FileID != first.FileID || again.VersionID != first.VersionID || again.SHA256 != first.SHA256 {
+		t.Fatalf("retry %+v %v", again, err)
+	}
+	if count(t, w.pool, `SELECT count(*) FROM files`) != filesBefore+1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
+		t.Fatal("retry wrote another file or provenance row")
+	}
+	if count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file' AND entity_id = $1 AND field = 'version'`, string(first.FileID)) != audits {
+		t.Fatal("retry wrote another file audit")
+	}
+	still, err := w.approval.Revalidate(ctx, w.admin, approvalFrom(w, req))
+	if err != nil || still.CommitAllowed || still.DomainWrites != 0 {
+		t.Fatalf("approval became a writer %+v %v", still, err)
+	}
+}
+
+func TestCommitRefusesWithoutAWrite(t *testing.T) {
+	ctx := context.Background()
+	t.Run("absent", func(t *testing.T) {
+		w := newWorld(t)
+		_, err := w.commit.Commit(ctx, w.admin, portabledocumentcommit.Request{FirmID: w.install, JobID: "job-1", Revision: commitSHA([]byte("missing"))})
+		if reason(t, err) != portabledocumentapproval.ReasonUnverified {
+			t.Fatalf("absent approval: %v", err)
+		}
+		assertNoFile(t, w)
+	})
+	t.Run("stale revision", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		req.Revision = commitSHA([]byte("other-revision"))
+		if _, err := w.commit.Commit(ctx, w.admin, req); !errors.Is(err, portabledocumentapproval.ErrStale) {
+			t.Fatalf("stale revision: %v", err)
+		}
+		assertNoFile(t, w)
+	})
+	t.Run("stale evidence", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		if err := w.source.RegisterEvidence(ctx, w.admin, evidenceAt(w.install, revNext)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.commit.Commit(ctx, w.admin, req); !errors.Is(err, portabledocumentapproval.ErrStale) {
+			t.Fatalf("stale evidence: %v", err)
+		}
+		assertNoFile(t, w)
+	})
+	t.Run("lost authority", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		other := insertAdmin(t, w.pool, w.admin.UserID)
+		if _, err := w.pool.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.commit.Commit(ctx, other, req); !errors.Is(err, portabledocumentapproval.ErrStale) {
+			t.Fatalf("revoked approver: %v", err)
+		}
+		assertNoFile(t, w)
+	})
+	t.Run("wrong firm", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		req.FirmID = "other-firm"
+		if _, err := w.commit.Commit(ctx, w.admin, req); !errors.Is(err, portabledocumentcommit.ErrUnavailable) {
+			t.Fatalf("wrong firm: %v", err)
+		}
+		assertNoFile(t, w)
+	})
+	t.Run("wrong job", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		req.JobID = "job-missing"
+		if _, err := w.commit.Commit(ctx, w.admin, req); !errors.Is(err, portabledocumentcommit.ErrUnavailable) {
+			t.Fatalf("wrong job: %v", err)
+		}
+		assertNoFile(t, w)
+	})
+	t.Run("wrong destination", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		if _, err := w.pool.ExecContext(ctx, `DELETE FROM folders WHERE id = $1`, string(w.folder)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := w.commit.Commit(ctx, w.admin, req)
+		err = mustCommitErr(t, got, err)
+		if reason(t, err) != portabledocumentapproval.ReasonRejected && reason(t, err) != portabledocumentapproval.ReasonUnauthorized {
+			t.Fatalf("wrong destination: %v", err)
+		}
+		assertNoFile(t, w)
+	})
+	t.Run("staff", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		if _, err := w.commit.Commit(ctx, w.env.Staff(), req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
+			t.Fatalf("staff: %v", err)
+		}
+		assertNoFile(t, w)
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		w := newWorld(t)
+		req := w.approve(t)
+		if err := w.repo.Cancel(ctx, portableimport.Scope{Owner: w.install, Job: "job-1"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.commit.Commit(ctx, w.admin, req); !errors.Is(err, portabledocumentcommit.ErrUnavailable) {
+			t.Fatalf("cancelled: %v", err)
+		}
+		assertNoFile(t, w)
+	})
+}
+
+func TestCommitHoldsExclusionThroughWrite(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	req := w.approve(t)
+	scope := portableimport.Scope{Owner: w.install, Job: "job-1"}
+	finished := make(chan error, 1)
+	entered := make(chan struct{})
+	restore := portableimport.SetLockWaitObserver(func() { close(entered) })
+	t.Cleanup(restore)
+	portabledocumentcommit.SetBeforeWrite(func() error {
+		go func() {
+			finished <- w.repo.Cancel(context.Background(), scope)
+		}()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			return errors.New("cancellation did not reach the exclusion")
+		}
+		busy, err := w.repo.ExclusionBusy(scope)
+		if err != nil || !busy {
+			return fmt.Errorf("exclusion was not held when cancellation arrived: %v %v", busy, err)
+		}
+		return nil
+	})
+	t.Cleanup(func() { portabledocumentcommit.SetBeforeWrite(nil) })
+	files.SetPortableImportFault(func() error {
+		select {
+		case err := <-finished:
+			return fmt.Errorf("cancellation finished during the write: %v", err)
+		default:
+		}
+		busy, err := w.repo.ExclusionBusy(scope)
+		if err != nil || !busy {
+			return fmt.Errorf("exclusion dropped during the write: %v %v", busy, err)
+		}
+		return nil
+	})
+	t.Cleanup(func() { files.SetPortableImportFault(nil) })
+	got, err := w.commit.Commit(ctx, w.admin, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancellation did not finish after the write released the exclusion")
+	}
+	if committedVersion(t, w, w.admin, got.FileID, got.VersionID) != originalBody {
+		t.Fatal("the waited cancellation changed the original bytes")
+	}
+}
+
+func TestCommitRevocationDuringWriteRollsBack(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	req := w.approve(t)
+	other := insertAdmin(t, w.pool, w.admin.UserID)
+	files.SetPortableImportFault(func() error {
+		_, err := w.pool.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID))
+		return err
+	})
+	t.Cleanup(func() { files.SetPortableImportFault(nil) })
+	if _, err := w.commit.Commit(ctx, other, req); !errors.Is(err, portabledocumentapproval.ErrStale) {
+		t.Fatalf("revocation during write: %v", err)
+	}
+	assertNoFile(t, w)
+	if len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local"))) != 0 {
+		t.Fatal("revocation left stored bytes")
+	}
+}
+
+func TestCommitRollbackKeepsRecoveredAudit(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	req := w.approve(t)
+	scope := portableimport.Scope{Owner: w.install, Job: "job-1"}
+	stored, ok, err := w.repo.DocumentApproval(ctx, scope)
+	if err != nil || !ok || stored.OutcomeAuditID == "" {
+		t.Fatalf("approval %+v ok=%v %v", stored, ok, err)
+	}
+	if _, err := w.pool.ExecContext(ctx, `DELETE FROM audit_log WHERE id = $1`, stored.OutcomeAuditID); err != nil {
+		t.Fatal(err)
+	}
+	if !removeName(t, w.dir, "document-approval.audited") {
+		t.Fatal("approval stamp was not stored")
+	}
+	files.SetPortableImportFault(func() error { return errors.New("rollback fault") })
+	t.Cleanup(func() { files.SetPortableImportFault(nil) })
+	if _, err := w.commit.Commit(ctx, w.admin, req); err == nil {
+		t.Fatal("faulted commit succeeded")
+	}
+	assertNoFile(t, w)
+	if count(t, w.pool, `SELECT count(*) FROM audit_log WHERE id = $1`, stored.OutcomeAuditID) != 1 {
+		t.Fatal("recovered approval audit was rolled back with the file")
+	}
+	if !nameExists(w.dir, "document-approval.audited") {
+		t.Fatal("audited stamp was not written after the audit commit")
+	}
+}
+
+func TestCommitRejectsEnclosingTransaction(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	req := w.approve(t)
+	err := audit.WithTx(ctx, w.pool, func(ctx context.Context) error {
+		_, err := w.commit.Commit(ctx, w.admin, req)
+		if !errors.Is(err, portabledocumentcommit.ErrUnavailable) {
+			t.Fatalf("enclosing transaction: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoFile(t, w)
+}
+
+func TestCommitConcurrentReplay(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	req := w.approve(t)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	results := make([]portabledocumentcommit.Result, 2)
+	errs := make([]error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			results[i], errs[i] = w.commit.Commit(ctx, w.admin, req)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i := range errs {
+		if errs[i] != nil {
+			t.Fatalf("commit %d: %v", i, errs[i])
+		}
+	}
+	if results[0].FileID == "" || results[0].FileID != results[1].FileID || results[0].SHA256 != results[1].SHA256 {
+		t.Fatalf("results %+v %+v", results[0], results[1])
+	}
+	if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file' AND field = 'version'`) != 1 {
+		t.Fatal("concurrent commit duplicated a row")
+	}
+	if committedVersion(t, w, w.admin, results[0].FileID, results[0].VersionID) != originalBody {
+		t.Fatal("concurrent commit stored different bytes")
+	}
+}
+
+type world struct {
+	t        *testing.T
+	env      *files.TestEnv
+	pool     *sql.DB
+	repo     *portableimport.Repository
+	approval *portabledocumentapproval.Service
+	commit   *portabledocumentcommit.Service
+	source   *portablesource.Service
+	admin    domain.Principal
+	install  string
+	dir      string
+	folder   domain.ID
+	archive  []byte
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	ctx := context.Background()
+	env := files.OpenTestEnv(t)
+	key := bytes.Repeat([]byte{7}, 32)
+	dir := t.TempDir()
+	repo, err := portableimport.OpenRepository(dir, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := audit.New(audit.NewPostgres(env.Pool()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := pgDirectory{pool: env.Pool()}
+	approval, err := portabledocumentapproval.New(repo, users, destinationGate{files: env.Service()}, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err := portablesource.NewInstallGate(users, repo.InstallationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := portablesource.New(repo, gate, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := portabledocumentcommit.New(repo, approval, env.Service())
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, err := env.Service().CreateFolder(ctx, env.Admin(), env.OpenMatter(), "Imported", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := originalArchive(t, originalBody)
+	w := &world{
+		t: t, env: env, pool: env.Pool(), repo: repo, approval: approval, commit: writer, source: source,
+		admin: env.Admin(), install: repo.InstallationID(), dir: dir, folder: folder.ID, archive: raw,
+	}
+	if err := source.RegisterProfile(ctx, w.admin, portableimport.Profile{FirmID: w.install, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.RegisterEvidence(ctx, w.admin, evidenceAt(w.install, revCurrent)); err != nil {
+		t.Fatal(err)
+	}
+	w.stage(t, "job-1", raw)
+	return w
+}
+
+func (w *world) stage(t *testing.T, job string, raw []byte) {
+	t.Helper()
+	ctx := context.Background()
+	scope := portableimport.Scope{Owner: w.install, Job: job}
+	if _, err := w.repo.Stage(ctx, scope, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	payload := sha256.Sum256([]byte(secretRaw))
+	if err := w.source.RecordEvidenceReview(ctx, w.admin, portablesource.EvidenceReview{
+		FirmID: w.install, ProfileID: profileID, JobID: job, ArchiveSHA256: hex.EncodeToString(sum[:]),
+		Reference: evidenceRef, Revision: revCurrent, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet,
+		PayloadSHA256: hex.EncodeToString(payload[:]),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.source.Confirm(ctx, w.admin, portablesource.Confirmation{FirmID: w.install, ProfileID: profileID, JobID: job, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (w *world) approve(t *testing.T) portabledocumentcommit.Request {
+	t.Helper()
+	ctx := context.Background()
+	ask := portabledocumentapproval.Request{
+		FirmID: w.install, JobID: "job-1", ProfileID: profileID, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent,
+		MatterID: string(w.env.OpenMatter()), FolderID: string(w.folder), DisplayName: displayName,
+	}
+	revision, err := w.approval.Revision(ctx, w.admin, ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask.Revision = revision
+	if _, err := w.approval.Approve(ctx, w.admin, ask); err != nil {
+		t.Fatal(err)
+	}
+	return portabledocumentcommit.Request{FirmID: w.install, JobID: "job-1", Revision: revision}
+}
+
+func approvalFrom(w *world, req portabledocumentcommit.Request) portabledocumentapproval.Request {
+	return portabledocumentapproval.Request{
+		FirmID: req.FirmID, JobID: req.JobID, ProfileID: profileID, EvidenceReference: evidenceRef, EvidenceRevision: revCurrent,
+		MatterID: string(w.env.OpenMatter()), FolderID: string(w.folder), DisplayName: displayName, Revision: req.Revision,
+	}
+}
+
+type pgDirectory struct {
+	pool *sql.DB
+}
+
+func (d pgDirectory) Get(ctx context.Context, id domain.ID) (domain.User, error) {
+	var row domain.User
+	var got, createdBy string
+	var created, updated int64
+	var active int
+	err := d.pool.QueryRowContext(ctx, `SELECT id, created_at, updated_at, created_by, name, email, roles, active, default_hourly_rate_cents FROM users WHERE id = $1`, string(id)).
+		Scan(&got, &created, &updated, &createdBy, &row.Name, &row.Email, &row.Roles, &active, &row.DefaultHourlyRateCents)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.User{}, repository.ErrNotFound
+	}
+	if err != nil {
+		return domain.User{}, err
+	}
+	row.ID = domain.ID(got)
+	row.CreatedBy = domain.ID(createdBy)
+	row.Active = active == 1
+	return row, nil
+}
+
+type destinationGate struct {
+	files *files.Service
+}
+
+func (g destinationGate) AuthorizeDestination(ctx context.Context, principal domain.Principal, matterID, folderID domain.ID) error {
+	return g.files.AuthorizePortableDestination(ctx, principal, matterID, folderID)
+}
+
+func insertAdmin(t *testing.T, pool *sql.DB, like domain.ID) domain.Principal {
+	t.Helper()
+	id, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.ExecContext(context.Background(), `INSERT INTO users (id, created_at, updated_at, created_by, name, email, roles, active, default_hourly_rate_cents, bar_number, bar_state)
+		SELECT $1, created_at, updated_at, created_by, 'Other Admin', $2, roles, 1, default_hourly_rate_cents, '', '' FROM users WHERE id = $3`, string(id), string(id)+"@example.invalid", string(like))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+}
+
+func evidenceAt(firm, revision string) portableimport.Evidence {
+	return portableimport.Evidence{
+		FirmID: firm, Reference: evidenceRef, Revision: revision, Namespace: namespaceOK,
+		SourceSystem: verifiedSys, DatasetID: verifiedSet, Payload: []byte(secretRaw),
+	}
+}
+
+func assertCommittedOriginal(t *testing.T, w *world, got portabledocumentcommit.Result) {
+	t.Helper()
+	ctx := context.Background()
+	var name, source, origin, createdBy, folderID, matterID string
+	var attorney, shared int
+	var library bool
+	var contact sql.NullString
+	err := w.pool.QueryRowContext(ctx, `SELECT name, source, origin, attorney_only, shared_with_client, library, contact_id, created_by, folder, matter_id FROM files WHERE id = $1`, string(got.FileID)).
+		Scan(&name, &source, &origin, &attorney, &shared, &library, &contact, &createdBy, &folderID, &matterID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != displayName || source != "importer" || origin != "firm" || attorney != 0 || shared != 0 || library || contact.Valid || createdBy != string(w.admin.UserID) || folderID != string(w.folder) || matterID != string(w.env.OpenMatter()) {
+		t.Fatalf("file name=%s source=%s origin=%s flags=%d %d %t contact=%v by=%s folder=%s matter=%s", name, source, origin, attorney, shared, library, contact.Valid, createdBy, folderID, matterID)
+	}
+	var number int
+	var digest, savedBy, how, media string
+	var size int64
+	if err := w.pool.QueryRowContext(ctx, `SELECT number, sha256, size_bytes, saved_by, how, media_type FROM file_versions WHERE id = $1`, string(got.VersionID)).Scan(&number, &digest, &size, &savedBy, &how, &media); err != nil {
+		t.Fatal(err)
+	}
+	if number != 1 || digest != got.SHA256 || size != int64(len(originalBody)) || savedBy != string(w.admin.UserID) || how != "upload" || media != "application/pdf" {
+		t.Fatalf("version %d %s %d %s %s %s", number, digest, size, savedBy, how, media)
+	}
+	var install, system, dataset, sourceFileID, sourceVersion, provSHA, provBy, provMatter, provFolder, provName, archive string
+	var provNumber, provSize int64
+	if err := w.pool.QueryRowContext(ctx, `SELECT installation_id, source_system, dataset_id, source_file_id, source_version_id, source_version_number, sha256, size_bytes, created_by, matter_id, folder_id, display_name, archive_sha256 FROM portable_document_provenance WHERE file_id = $1`, string(got.FileID)).
+		Scan(&install, &system, &dataset, &sourceFileID, &sourceVersion, &provNumber, &provSHA, &provSize, &provBy, &provMatter, &provFolder, &provName, &archive); err != nil {
+		t.Fatal(err)
+	}
+	if install != w.install || system != verifiedSys || dataset != verifiedSet || sourceFileID != sourceFile || sourceVersion != sourceVer || provNumber != 1 || provSHA != got.SHA256 || provSize != int64(len(originalBody)) || provBy != string(w.admin.UserID) || provMatter != string(w.env.OpenMatter()) || provFolder != string(w.folder) || provName != displayName || archive != commitSHA(w.archive) {
+		t.Fatalf("provenance install=%s system=%s dataset=%s file=%s version=%s number=%d sha=%s size=%d by=%s matter=%s folder=%s name=%s archive=%s", install, system, dataset, sourceFileID, sourceVersion, provNumber, provSHA, provSize, provBy, provMatter, provFolder, provName, archive)
+	}
+	var auditActor, auditSource string
+	if err := w.pool.QueryRowContext(ctx, `SELECT actor_id, source FROM audit_log WHERE entity = 'file' AND entity_id = $1 AND field = 'version'`, string(got.FileID)).Scan(&auditActor, &auditSource); err != nil {
+		t.Fatal(err)
+	}
+	if auditActor != string(w.admin.UserID) || auditSource != string(w.admin.Source) {
+		t.Fatalf("audit %s %s", auditActor, auditSource)
+	}
+	if committedVersion(t, w, w.admin, got.FileID, got.VersionID) != originalBody {
+		t.Fatal("stored bytes differ")
+	}
+}
+
+func assertNoFile(t *testing.T, w *world) {
+	t.Helper()
+	if count(t, w.pool, `SELECT count(*) FROM files`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 0 || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != 0 {
+		t.Fatal("refused commit wrote a file, provenance row, or file audit")
+	}
+}
+
+func committedVersion(t *testing.T, w *world, p domain.Principal, fileID, versionID domain.ID) string {
+	t.Helper()
+	d, err := w.env.Service().OpenVersion(context.Background(), p, fileID, versionID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	body, err := io.ReadAll(d.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func count(t *testing.T, pool *sql.DB, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRowContext(context.Background(), query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func mustCommitErr(t *testing.T, _ portabledocumentcommit.Result, err error) error {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	return err
+}
+
+func reason(t *testing.T, err error) string {
+	t.Helper()
+	var denial portabledocumentapproval.Denial
+	if !errors.As(err, &denial) {
+		t.Fatalf("not a denial: %v", err)
+		return ""
+	}
+	return denial.Reason
+}
+
+func originalArchive(t *testing.T, body string) []byte {
+	t.Helper()
+	folder := `{"entity":"folders","id":"folder-1"}`
+	streams := map[string]string{
+		"matters":       `{"id":"matter-1"}`,
+		"folders":       `{"id":"folder-1"}`,
+		"files":         `{"id":"` + sourceFile + `","current_version":{"entity":"file_versions","id":"` + sourceVer + `"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":` + folder + `}`,
+		"file_versions": versionLine(sourceVer, sourceFile, body),
+	}
+	return buildDocumentArchive(t, streams, map[string]string{"documents/" + sourceFile + "/" + sourceVer + "/original": body})
+}
+
+func versionLine(id, fileID, body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return fmt.Sprintf(`{"id":%q,"file":{"entity":"files","id":%q},"number":1,"media_type":"application/pdf","size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`, id, fileID, len(body), hex.EncodeToString(sum[:]), savedAt)
+}
+
+func buildDocumentArchive(t *testing.T, streams, blobs map[string]string) []byte {
+	t.Helper()
+	names := make([]string, 0, len(streams))
+	for name := range streams {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	entities := make([]string, 0, len(names))
+	for _, name := range names {
+		entities = append(entities, fmt.Sprintf(`{"name":%q,"count":1,"schema":"schemas/%s.schema.json"}`, name, name))
+	}
+	manifest := fmt.Sprintf(`{"format":"togavsu-portable-data","format_version":1,"export_id":"synthetic","application_version":"dev","created_at":%q,"completeness":"complete","source_system":%q,"source_dataset_id":%q,"entities":[%s]}`, savedAt, verifiedSys, verifiedSet, strings.Join(entities, ","))
+	members := map[string]string{"manifest.json": manifest, "README.txt": "Synthetic archive"}
+	for name, body := range streams {
+		members["data/"+name+".jsonl"] = body + "\n"
+		members["schemas/"+name+".schema.json"] = objectSchema
+	}
+	for name, body := range blobs {
+		members[name] = body
+	}
+	order := make([]string, 0, len(members))
+	for name := range members {
+		order = append(order, name)
+	}
+	slices.Sort(order)
+	var buffer bytes.Buffer
+	var checksums strings.Builder
+	archive := zip.NewWriter(&buffer)
+	for _, name := range order {
+		body := members[name]
+		writer, err := archive.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(writer, body); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(body))
+		fmt.Fprintf(&checksums, "%x  %s\n", sum, name)
+	}
+	writer, err := archive.Create("checksums.sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(writer, checksums.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func commitSHA(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+func committedDiskObjects(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	info, err := os.Stat(root)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
+		return nil
+	}
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			out = append(out, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func removeName(t *testing.T, root, name string) bool {
+	t.Helper()
+	found := false
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Name() != name {
+			return nil
+		}
+		if os.Remove(path) == nil {
+			found = true
+		}
+		return nil
+	})
+	return found
+}
+
+func nameExists(root, name string) bool {
+	found := false
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && entry.Name() == name {
+			found = true
+		}
+		return nil
+	})
+	return found
+}
