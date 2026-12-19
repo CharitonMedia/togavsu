@@ -821,63 +821,71 @@ func freeSlot(used map[int]bool, limit int) (int, bool) {
 
 // UpdateLayout renames and/or overwrites a saved layout of any page.
 func (s *Service) UpdateLayout(ctx context.Context, p domain.Principal, id domain.ID, name *string, ws *[]LayoutWidget) (Layout, error) {
-	l, err := s.raw(ctx, p, id)
-	if err != nil {
-		return Layout{}, err
-	}
-	beforeName := l.Name
-	beforeWidgets := cloneWidgets(l.Widgets)
-	if name != nil {
-		n, err := cleanName(*name)
+	var out Layout
+	err := s.withLayoutLock(ctx, func(ctx context.Context) error {
+		l, err := s.raw(ctx, p, id)
 		if err != nil {
-			return Layout{}, err
+			return err
 		}
-		others, err := s.d.Store.Layouts(ctx, p.UserID, l.Page)
-		if err != nil {
-			return Layout{}, err
+		beforeName := l.Name
+		beforeWidgets := cloneWidgets(l.Widgets)
+		if name != nil {
+			n, err := cleanName(*name)
+			if err != nil {
+				return err
+			}
+			others, err := s.d.Store.Layouts(ctx, p.UserID, l.Page)
+			if err != nil {
+				return err
+			}
+			for _, o := range others {
+				if o.ID != id && strings.EqualFold(o.Name, n) {
+					return domain.Conflict("a saved layout already has that name")
+				}
+			}
+			l.Name = n
 		}
-		for _, o := range others {
-			if o.ID != id && strings.EqualFold(o.Name, n) {
-				return Layout{}, domain.Conflict("a saved layout already has that name")
+		if ws != nil {
+			if err := s.validate(p, l.Page, *ws); err != nil {
+				return err
+			}
+			l.Widgets = cloneWidgets(*ws)
+			if l.Widgets == nil {
+				l.Widgets = []LayoutWidget{}
 			}
 		}
-		l.Name = n
-	}
-	if ws != nil {
-		if err := s.validate(p, l.Page, *ws); err != nil {
-			return Layout{}, err
+		l.UpdatedAt = s.d.Now().UTC()
+		prevRaw, err := encodeWidgets(beforeWidgets)
+		if err != nil {
+			return err
 		}
-		l.Widgets = cloneWidgets(*ws)
-		if l.Widgets == nil {
-			l.Widgets = []LayoutWidget{}
+		nextRaw, err := encodeWidgets(l.Widgets)
+		if err != nil {
+			return err
 		}
-	}
-	l.UpdatedAt = s.d.Now().UTC()
-	prevRaw, err := encodeWidgets(beforeWidgets)
+		field, old, next := "widgets", prevRaw, nextRaw
+		if name != nil && beforeName != l.Name && ws == nil {
+			field, old, next = "name", beforeName, l.Name
+		} else if name != nil && beforeName != l.Name {
+			field, old, next = "setup", beforeName+"\n"+prevRaw, l.Name+"\n"+nextRaw
+		}
+		change := audit.Change{Entity: "layout", EntityID: id, Field: field, Old: old, New: next, Reason: "layout.updated"}
+		if err := s.commitLayout(ctx, p, change, "layout.updated", "Updated a saved layout", func(ctx context.Context) error {
+			err := s.d.Store.UpdateLayout(ctx, l)
+			if errors.Is(err, ErrNotFound) {
+				return domain.NotFound("layout")
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+		out = l
+		return nil
+	})
 	if err != nil {
 		return Layout{}, err
 	}
-	nextRaw, err := encodeWidgets(l.Widgets)
-	if err != nil {
-		return Layout{}, err
-	}
-	field, old, next := "widgets", prevRaw, nextRaw
-	if name != nil && beforeName != l.Name && ws == nil {
-		field, old, next = "name", beforeName, l.Name
-	} else if name != nil && beforeName != l.Name {
-		field, old, next = "setup", beforeName+"\n"+prevRaw, l.Name+"\n"+nextRaw
-	}
-	change := audit.Change{Entity: "layout", EntityID: id, Field: field, Old: old, New: next, Reason: "layout.updated"}
-	if err := s.commitLayout(ctx, p, change, "layout.updated", "Updated a saved layout", func(ctx context.Context) error {
-		err := s.d.Store.UpdateLayout(ctx, l)
-		if errors.Is(err, ErrNotFound) {
-			return domain.NotFound("layout")
-		}
-		return err
-	}); err != nil {
-		return Layout{}, err
-	}
-	return l, nil
+	return out, nil
 }
 
 // DeleteLayout removes a saved layout. A staff user can still clear a setup of a page

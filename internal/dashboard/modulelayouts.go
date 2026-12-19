@@ -318,18 +318,10 @@ func (s *Service) ModuleRenameSetup(ctx context.Context, p domain.Principal, mod
 	if err != nil {
 		return Layout{}, err
 	}
-	cur, err := s.ownModuleSetup(ctx, p, id, setup)
-	if err != nil {
+	if _, err := s.ownModuleSetup(ctx, p, id, setup); err != nil {
 		return Layout{}, err
 	}
-	var l Layout
-	change := audit.Change{Entity: "layout", EntityID: setup, Field: "name", Old: cur.Name, New: name, Reason: "layout.updated"}
-	err = s.commitLayout(ctx, p, change, "layout.updated", "Updated a saved layout", func(ctx context.Context) error {
-		var err error
-		l, err = s.UpdateLayout(ctx, p, setup, &name, nil)
-		return err
-	})
-	return l, err
+	return s.UpdateLayout(ctx, p, setup, &name, nil)
 }
 
 // ModuleOverwriteSetup replaces one saved setup of module's page with the viewer's
@@ -339,30 +331,14 @@ func (s *Service) ModuleOverwriteSetup(ctx context.Context, p domain.Principal, 
 	if err != nil {
 		return Layout{}, err
 	}
-	cur, err := s.ownModuleSetup(ctx, p, id, setup)
-	if err != nil {
+	if _, err := s.ownModuleSetup(ctx, p, id, setup); err != nil {
 		return Layout{}, err
 	}
 	ws, err := s.WorkingOn(ctx, p, id)
 	if err != nil {
 		return Layout{}, err
 	}
-	prev, err := encodeWidgets(cur.Widgets)
-	if err != nil {
-		return Layout{}, err
-	}
-	next, err := encodeWidgets(ws)
-	if err != nil {
-		return Layout{}, err
-	}
-	var l Layout
-	change := audit.Change{Entity: "layout", EntityID: setup, Field: "widgets", Old: prev, New: next, Reason: "layout.updated"}
-	err = s.commitLayout(ctx, p, change, "layout.updated", "Updated a saved layout", func(ctx context.Context) error {
-		var err error
-		l, err = s.UpdateLayout(ctx, p, setup, nil, &ws)
-		return err
-	})
-	return l, err
+	return s.UpdateLayout(ctx, p, setup, nil, &ws)
 }
 
 // ModuleSetRoleLayout saves the viewer's current arrangement of module's page as the
