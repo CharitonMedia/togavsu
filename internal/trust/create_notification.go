@@ -156,7 +156,7 @@ func (s *Service) resolveNotificationRecipients(ctx context.Context, in Notifica
 		if !in.MatterID.IsZero() {
 			// CORE-03: with user_id and matter_id the recipient must read the matter
 			// (role + client-party rules).
-			ok, err := s.matterReadable(ctx, u, in.MatterID)
+			ok, err := s.matterReadable(ctx, u, in.MatterID, true)
 			if err != nil {
 				return nil, err
 			}
@@ -216,6 +216,10 @@ func (s *Service) resolveNotificationRecipients(ctx context.Context, in Notifica
 		}
 		if !ok {
 			return nil
+		}
+		ok, err = s.matterReadable(ctx, u, in.MatterID, false)
+		if err != nil || !ok {
+			return err
 		}
 		seen[id] = true
 		out = append(out, u)
@@ -281,7 +285,7 @@ func (s *Service) usersWithRoles(ctx context.Context, want map[string]bool) ([]d
 
 // matterReadable is whether u may read the matter record under the same rules as
 // allow(ResMatter, ActionRead): role, and client-party SharedWithClient.
-func (s *Service) matterReadable(ctx context.Context, u domain.User, matter domain.ID) (bool, error) {
+func (s *Service) matterReadable(ctx context.Context, u domain.User, matter domain.ID, shared bool) (bool, error) {
 	roles, err := domain.ParseRoles(u.Roles)
 	if err != nil {
 		return false, nil
@@ -295,7 +299,7 @@ func (s *Service) matterReadable(ctx context.Context, u domain.User, matter doma
 		Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matter,
 		ClientMatter: view.ClientMatter,
 		// Matter record reads are shared with the client party (practice.gateMatter).
-		SharedWithClient: view.ClientMatter,
+		SharedWithClient: shared && view.ClientMatter,
 	})
 	return d.Allow, nil
 }

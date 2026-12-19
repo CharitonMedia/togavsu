@@ -1072,7 +1072,7 @@ func TestFinanceListsMissingMatter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/api/v1/time-entries", "/api/v1/expenses", "/api/v1/trust-ledger"} {
+	for _, path := range []string{"/api/v1/time-entries", "/api/v1/expenses", "/api/v1/trust-ledger", "/api/v1/invoices", "/api/v1/payments", "/api/v1/notes", "/api/v1/invoice-autopay"} {
 		r := f.admin.do("GET", path+"?matter_id="+string(missing), nil)
 		if r.code != http.StatusNotFound || r.json["code"] != "not_found" {
 			t.Errorf("%s with missing matter: %d %s", path, r.code, r.body)

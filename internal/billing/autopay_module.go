@@ -1979,7 +1979,7 @@ func (s *Service) unknownScheduleEmail(ctx context.Context, h heldSchedule) {
 		return
 	}
 	m, err := s.d.Practice.Matter(ctx, inv.MatterID)
-	if err != nil || !s.autopayUserActive(ctx, m.ResponsibleAttorneyID) {
+	if err != nil || !s.autopayStaffRecipient(ctx, m.ResponsibleAttorneyID) {
 		return
 	}
 	name := s.autopayProcessorName(ctx, c.Processor)

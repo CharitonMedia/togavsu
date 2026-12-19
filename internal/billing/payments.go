@@ -121,6 +121,9 @@ func (s *Service) Payments(ctx context.Context, p domain.Principal, f PaymentFil
 	if err := s.allow(ctx, p, domain.ResPayment, domain.ActionRead, ""); err != nil {
 		return nil, err
 	}
+	if err := s.checkBillingMatterFilter(ctx, p, f.MatterID); err != nil {
+		return nil, err
+	}
 	rows, _, err := findOf[Payment](ctx, s.d.Store, kindPayment, Where{MatterID: f.MatterID, InvoiceID: f.InvoiceID,
 		FromDate: f.FromDate, ToDate: f.ToDate})
 	if err != nil {

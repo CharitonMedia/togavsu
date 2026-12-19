@@ -107,7 +107,7 @@ func (s *Service) GetNote(ctx context.Context, p domain.Principal, id domain.ID)
 // ListNotes returns notes the caller can see. Pinned notes come first.
 func (s *Service) ListNotes(ctx context.Context, p domain.Principal, filter NoteFilter) ([]domain.Note, string, error) {
 	ctx = withSettingsMemo(ctx)
-	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResNote, Action: domain.ActionRead}); err != nil {
+	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResNote, Action: domain.ActionRead, MatterID: filter.MatterID}); err != nil {
 		return nil, "", err
 	}
 	limit := filter.Limit

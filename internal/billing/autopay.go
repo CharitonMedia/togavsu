@@ -2083,6 +2083,9 @@ func (s *Service) ListAutopay(ctx context.Context, p domain.Principal, f Autopay
 			return nil, err
 		}
 	}
+	if err := s.checkBillingMatterFilter(ctx, p, f.MatterID); err != nil {
+		return nil, err
+	}
 	rows, err := s.queryAutopay(ctx, `WHERE ($1 = '' OR matter_id = $1) AND ($2 = '' OR status = $2) ORDER BY authorized_at DESC, id DESC`, f.MatterID, f.Status)
 	if err != nil {
 		return nil, err
@@ -2646,15 +2649,14 @@ func (s *Service) autopayMissedEmail(ctx context.Context, ap InvoiceAutopay, amo
 	s.sendMissedChargeEmail(ctx, ap.ContactID, ap.MatterID, amount, DestTrust, transaction)
 }
 
-// autopayUserActive reports whether user is an active user with roles that parse, so an
-// autopay email may go to them. An error counts as inactive.
-func (s *Service) autopayUserActive(ctx context.Context, user domain.ID) bool {
+// autopayStaffRecipient checks current account activity and firm roles before emailing.
+func (s *Service) autopayStaffRecipient(ctx context.Context, user domain.ID) bool {
 	u, err := s.d.Practice.User(ctx, user)
-	if err != nil || !u.Active {
+	if err != nil {
 		return false
 	}
-	_, err = domain.ParseRoles(u.Roles)
-	return err == nil
+	roles, err := domain.ParseRoles(u.Roles)
+	return err == nil && activeBillingStaff(u, roles)
 }
 
 // autopayPayerMayReceiveDetails applies the live portal policy before disclosing
@@ -2732,7 +2734,7 @@ func (s *Service) overLimitEmail(ctx context.Context, ap InvoiceAutopay, inv Inv
 			"Invoice %s from %s on %s has a balance of %s, which is over your autopay limit of %s per invoice. It won't be charged automatically. Please pay it from your client portal or contact the firm.%s",
 			inv.Number, firm, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), s.portalLine(ctx, inv.ID)))
 	}
-	if !s.autopayUserActive(ctx, m.ResponsibleAttorneyID) {
+	if !s.autopayStaffRecipient(ctx, m.ResponsibleAttorneyID) {
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
@@ -2772,7 +2774,7 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 			"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open. %s may try the same charge again by itself over the next few days; %s%s",
 			dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, processor, clientRetry, s.portalLine(ctx, inv.ID)))
 	}
-	if !s.autopayUserActive(ctx, m.ResponsibleAttorneyID) {
+	if !s.autopayStaffRecipient(ctx, m.ResponsibleAttorneyID) {
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
@@ -2784,7 +2786,7 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 // a schedule whose outcome Togavsu couldn't learn before its date.
 func (s *Service) scheduleUnknownEmail(ctx context.Context, ap InvoiceAutopay, inv Invoice, call autopayCall) {
 	m, err := s.d.Practice.Matter(ctx, inv.MatterID)
-	if err != nil || !s.autopayUserActive(ctx, m.ResponsibleAttorneyID) {
+	if err != nil || !s.autopayStaffRecipient(ctx, m.ResponsibleAttorneyID) {
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), "Check LawPay for the autopay of invoice "+inv.Number, fmt.Sprintf(
@@ -2796,7 +2798,7 @@ func (s *Service) scheduleUnknownEmail(ctx context.Context, ap InvoiceAutopay, i
 // scheduled charge Togavsu couldn't get LawPay to confirm cancelled.
 func (s *Service) cancelUnknownEmail(ctx context.Context, c AutopayCharge) {
 	m, err := s.d.Practice.Matter(ctx, c.MatterID)
-	if err != nil || !s.autopayUserActive(ctx, m.ResponsibleAttorneyID) {
+	if err != nil || !s.autopayStaffRecipient(ctx, m.ResponsibleAttorneyID) {
 		return
 	}
 	number := string(c.InvoiceID)

@@ -327,10 +327,11 @@ func TestLawPayMissedChargeEmailRecipientsAndContent(t *testing.T) {
 			f, g, client, m, c, st := pmsFixture(t)
 			adminRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
 			staffRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleStaff})
+			attorneyRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAttorney})
 			f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
 				return []domain.User{
 					{Active: true, Meta: domain.Meta{ID: f.admin.UserID}, Email: "admin@example.test", Roles: adminRoles},
-					{Active: true, Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test"},
+					{Active: true, Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test", Roles: attorneyRoles},
 					{Active: true, Meta: domain.Meta{ID: f.id()}, Email: "admin2@example.test", Roles: adminRoles},
 					{Active: true, Meta: domain.Meta{ID: f.staff.UserID}, Email: "staff@example.test", Roles: staffRoles},
 				}, nil

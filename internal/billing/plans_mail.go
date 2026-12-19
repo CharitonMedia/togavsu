@@ -90,10 +90,10 @@ func (s *Service) planStaff(ctx context.Context, matter domain.ID, who string) (
 	var ids []domain.ID
 	seen := map[string]bool{}
 	for _, u := range users {
-		if !u.Active {
+		roles, err := domain.ParseRoles(u.Roles)
+		if err != nil || !activeBillingStaff(u, roles) {
 			continue
 		}
-		roles, _ := domain.ParseRoles(u.Roles)
 		admin := (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin)
 		attorney := u.ID == m.ResponsibleAttorneyID
 		pick := attorney && who != settings.PlanNotifyAdmins || admin && who != settings.PlanNotifyAttorney

@@ -60,10 +60,10 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 		}
 	}
 	for _, u := range users {
-		if !u.Active {
+		roles, err := domain.ParseRoles(u.Roles)
+		if err != nil || !activeBillingStaff(u, roles) {
 			continue
 		}
-		roles, _ := domain.ParseRoles(u.Roles)
 		if (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) || u.ID == m.ResponsibleAttorneyID {
 			add(u.Email)
 		}
@@ -86,4 +86,9 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 		matterLine = "Intake reference: " + reference + "\n"
 	}
 	return s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s\n%sAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, matterLine, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
+}
+
+func activeBillingStaff(u domain.User, roles []domain.Role) bool {
+	p := domain.Principal{Roles: roles}
+	return u.Active && (p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff))
 }

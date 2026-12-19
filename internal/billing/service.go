@@ -403,6 +403,20 @@ func (s *Service) visible(ctx context.Context, p domain.Principal, matter domain
 	return false, err
 }
 
+// checkBillingMatterFilter resolves an explicit filter independently of list results.
+func (s *Service) checkBillingMatterFilter(ctx context.Context, p domain.Principal, matter domain.ID) error {
+	if matter.IsZero() {
+		return nil
+	}
+	if ClientOnly(p) {
+		return s.gate.Allow(ctx, p, domain.ResourceRef{
+			Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matter, SharedWithClient: true,
+		})
+	}
+	_, err := s.matter(ctx, matter)
+	return err
+}
+
 func (s *Service) matter(ctx context.Context, id domain.ID) (domain.Matter, error) {
 	if id.IsZero() {
 		return domain.Matter{}, domain.Invalid("matter_id", "Pick a matter.")

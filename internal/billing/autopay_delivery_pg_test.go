@@ -128,8 +128,9 @@ func TestAutopayIgnoresResendOfInvoiceDeliveredBeforeEnrollment(t *testing.T) {
 func TestMissedChargeEmailGivesEveryRecipientTheDetails(t *testing.T) {
 	f, _, _, matter, contact, _ := pmsFixture(t)
 	roles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	attorneyRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAttorney})
 	f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
-		return []domain.User{{Active: true, Meta: domain.Meta{ID: f.admin.UserID}, Roles: roles, Email: "admin@example.test"}, {Active: true, Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test"}, {Roles: roles, Email: "inactive-admin@example.test"}}, nil
+		return []domain.User{{Active: true, Meta: domain.Meta{ID: f.admin.UserID}, Roles: roles, Email: "admin@example.test"}, {Active: true, Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test", Roles: attorneyRoles}, {Roles: roles, Email: "inactive-admin@example.test"}}, nil
 	}
 	if _, err := f.svc.d.Settings.Set(f.ctx, "lawpay.missed_charge_email_extra", "bookkeeper@example.test", f.admin); err != nil {
 		t.Fatal(err)

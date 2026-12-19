@@ -119,6 +119,16 @@ func TestCORE03CreateNotification(t *testing.T) {
 	if denied.code != http.StatusNotFound || denied.json["code"] != "not_found" {
 		t.Fatalf("accountant recipient on matter: %d %s", denied.code, denied.body)
 	}
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/matters/"+open, map[string]any{
+		"assigned_staff_user_ids": []string{acctID},
+	})
+	beforeAccountant := x.countNotifications(ctx, acctID, kind)
+	bot.must(http.StatusCreated, "POST", "/api/v1/notifications", map[string]any{
+		"kind": kind, "title": "Team ping", "link": link, "matter_id": open, "audience": "matter_team",
+	})
+	if x.countNotifications(ctx, acctID, kind) != beforeAccountant {
+		t.Fatal("matter team notification went to an assignee without matter access")
+	}
 }
 
 func (x *ext) countNotifications(ctx context.Context, user, kind string) int {

@@ -199,6 +199,9 @@ func (s *Service) Invoices(ctx context.Context, p domain.Principal, f InvoiceFil
 	if err := s.gate.Allow(ctx, p, domain.ResourceRef{Resource: domain.ResInvoice, Action: domain.ActionRead}); err != nil && !ClientOnly(p) {
 		return nil, err
 	}
+	if err := s.checkBillingMatterFilter(ctx, p, f.MatterID); err != nil {
+		return nil, err
+	}
 	w := Where{MatterID: f.MatterID, FromDate: f.FromDate, ToDate: f.ToDate, Head: true, Desc: f.Newest, ByDue: f.ByDue, DueBefore: f.DueBefore}
 	if f.Status != "" {
 		w.Status = []string{f.Status}
