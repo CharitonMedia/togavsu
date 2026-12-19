@@ -141,6 +141,11 @@ func TestDurableSurvivesRestart(t *testing.T) {
 		t.Fatalf("audit_log has %d rows, practice has %d", n, before)
 	}
 
+	// The old process can write a wall row after migration 2440 has run.
+	if _, err := pool.ExecContext(ctx, `INSERT INTO practice_records (kind, id, seq, body)
+ SELECT 'wall', $1, COALESCE(MAX(seq), 0) + 1, '{}' FROM practice_records`, string(m.ID)); err != nil {
+		t.Fatal(err)
+	}
 	again, err := OpenDurable(ctx, pool, nil)
 	if err != nil {
 		t.Fatal(err)

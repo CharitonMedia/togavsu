@@ -135,6 +135,17 @@ func TestMigrateDownCommand(t *testing.T) {
 	}
 	sealed("refused migrate-down")
 
+	// Removing matter walls deletes existing memberships. The supervisor must
+	// restore a snapshot because the migration cannot be undone in place.
+	const dropMatterWalls = 2440
+	if code, out, errs := down(strconv.Itoa(dropMatterWalls)); code != 3 || outValue(out, "reverted") != "none" || !strings.Contains(errs, "down section") {
+		t.Fatalf("migrate-down for removed matter walls: exit %d stdout %q stderr %q", code, out, errs)
+	}
+	if after := coreObjects(t, admin); !slices.Equal(before, after) {
+		t.Fatalf("the refused matter-wall undo changed the schema: %v -> %v", before, after)
+	}
+	all = slices.DeleteFunc(all, func(version int) bool { return version == dropMatterWalls })
+
 	// Undo the newest migrations until one removes a schema object. Data-only
 	// migrations (such as SMTP setting preservation) are reversible too, but
 	// cannot be made to fail by creating a conflicting schema object.

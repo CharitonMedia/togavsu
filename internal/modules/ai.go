@@ -275,6 +275,15 @@ func (s *Service) AICalls(ctx context.Context, p domain.Principal, q AICallQuery
 	if err := requireAdmin(p); err != nil {
 		return nil, "", err
 	}
+	if !q.MatterID.IsZero() {
+		decision, err := s.canReadMatter(ctx, p, q.MatterID)
+		if err != nil {
+			return nil, "", err
+		}
+		if !decision.Allow {
+			return nil, "", domain.NotFound("matter")
+		}
+	}
 	if q.Limit < one {
 		q.Limit = one
 	}

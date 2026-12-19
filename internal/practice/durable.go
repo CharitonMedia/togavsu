@@ -214,6 +214,10 @@ func (m *Memory) restore(kind, id string, raw []byte) error {
 		if !rec.Pending {
 			m.idem[id] = rec
 		}
+	case "wall":
+		// An old core can persist an obsolete wall row during the update.
+		// Ignore it on both initial load and reload.
+		return nil
 	default:
 		return fmt.Errorf("unknown kind")
 	}

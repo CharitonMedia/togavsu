@@ -364,8 +364,12 @@ func (s *Service) ListPlans(ctx context.Context, p domain.Principal, f PlanFilte
 	if err := s.plansOnRead(); err != nil {
 		return nil, "", err
 	}
-	if !f.MatterID.IsZero() && !ClientOnly(p) {
-		if err := s.allow(ctx, p, domain.ResPayment, domain.ActionRead, f.MatterID); err != nil {
+	if !f.MatterID.IsZero() {
+		if ClientOnly(p) {
+			if err := s.checkBillingMatterFilter(ctx, p, f.MatterID); err != nil {
+				return nil, "", err
+			}
+		} else if err := s.allow(ctx, p, domain.ResPayment, domain.ActionRead, f.MatterID); err != nil {
 			return nil, "", err
 		}
 	}

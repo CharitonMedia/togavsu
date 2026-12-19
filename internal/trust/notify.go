@@ -55,6 +55,11 @@ func (s *Service) flagRecipients(ctx context.Context, matter domain.Matter) ([]d
 	var out []domain.User
 	add := func(u domain.User) error {
 		seen[u.ID] = true
+		roles, err := domain.ParseRoles(u.Roles)
+		p := domain.Principal{Roles: roles}
+		if err != nil || !(p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff)) {
+			return nil
+		}
 		ok, err := s.canSee(ctx, u, matter.ID)
 		if err != nil || !ok {
 			return err
