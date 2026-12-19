@@ -34,8 +34,7 @@ type DeclaredModuleKind func(ctx context.Context, moduleID, fullKind string) (bo
 // NotificationEmailWanted reports whether user wants email for kind. Nil skips email.
 type NotificationEmailWanted func(ctx context.Context, user domain.ID, kind string) (bool, error)
 
-// CreateNotification resolves recipients, drops wall-excluded users, creates one row
-// per recipient and emails when the preference has email on (CORE-03).
+// CreateNotification resolves recipients, creates one row per recipient and emails when the preference has email on (CORE-03).
 func (s *Service) CreateNotification(ctx context.Context, who domain.Principal, in NotificationWrite) (CreateNotificationResult, error) {
 	if who.Source != domain.SourceModule && who.Source != domain.SourceService && !who.HasRole(domain.RoleAdmin) {
 		return CreateNotificationResult{}, domain.Forbidden("only a module or an admin sends notifications")
@@ -90,8 +89,7 @@ func (s *Service) CreateNotification(ctx context.Context, who domain.Principal, 
 	}
 	if !in.MatterID.IsZero() {
 		if serviceCall {
-			// A service principal sits outside every wall (PRD 4.1 / CU-02): refuse with
-			// not_found rather than returning a created count derived from wall membership.
+			// A service principal has no user: check the matter exists (PRD 4.1 / CU-02).
 			if err := s.moduleMailMatter(ctx, who, in.MatterID, true); err != nil {
 				return CreateNotificationResult{}, err
 			}
@@ -156,14 +154,14 @@ func (s *Service) resolveNotificationRecipients(ctx context.Context, in Notifica
 			return nil, domain.Invalid("user_id", "the recipient is not an active user")
 		}
 		if !in.MatterID.IsZero() {
-			// CORE-03: with user_id and matter_id the recipient must fully read the matter
-			// (role + client-party rules), not only clear the wall.
+			// CORE-03: with user_id and matter_id the recipient must read the matter
+			// (role + client-party rules).
 			ok, err := s.matterReadable(ctx, u, in.MatterID)
 			if err != nil {
 				return nil, err
 			}
 			if !ok {
-				// Hide a walled or out-of-scope matter from a service call; interactive
+				// Hide an out-of-scope matter from a service call; interactive
 				// callers keep the validation detail so they can fix the recipient.
 				if serviceCall {
 					return nil, domain.NotFound("matter")
@@ -189,12 +187,12 @@ func (s *Service) resolveNotificationRecipients(ctx context.Context, in Notifica
 		if len(want) == 0 {
 			return nil, domain.Invalid("recipient_roles", "recipient_roles is a non-empty subset of admin and accountant")
 		}
-		return s.usersWithRoles(ctx, want, in.MatterID)
+		return s.usersWithRoles(ctx, want)
 	}
 	audience := strings.TrimSpace(in.Audience)
 	switch audience {
 	case "admins":
-		return s.usersWithRoles(ctx, map[string]bool{"admin": true}, in.MatterID)
+		return s.usersWithRoles(ctx, map[string]bool{"admin": true})
 	case "responsible_attorney", "matter_team", "admins_and_responsible_attorney":
 		if in.MatterID.IsZero() {
 			return nil, domain.Invalid("matter_id", "matter_id is required for this audience")
@@ -219,13 +217,6 @@ func (s *Service) resolveNotificationRecipients(ctx context.Context, in Notifica
 		if !ok {
 			return nil
 		}
-		sees, err := s.matterVisible(ctx, u, in.MatterID)
-		if err != nil {
-			return err
-		}
-		if !sees {
-			return nil
-		}
 		seen[id] = true
 		out = append(out, u)
 		return nil
@@ -243,7 +234,7 @@ func (s *Service) resolveNotificationRecipients(ctx context.Context, in Notifica
 			return nil, err
 		}
 	case "admins_and_responsible_attorney":
-		admins, err := s.usersWithRoles(ctx, map[string]bool{"admin": true}, in.MatterID)
+		admins, err := s.usersWithRoles(ctx, map[string]bool{"admin": true})
 		if err != nil {
 			return nil, err
 		}
@@ -258,7 +249,7 @@ func (s *Service) resolveNotificationRecipients(ctx context.Context, in Notifica
 	return out, nil
 }
 
-func (s *Service) usersWithRoles(ctx context.Context, want map[string]bool, matter domain.ID) ([]domain.User, error) {
+func (s *Service) usersWithRoles(ctx context.Context, want map[string]bool) ([]domain.User, error) {
 	page, err := s.users.List(ctx, repository.Filter{})
 	if err != nil {
 		return nil, err
@@ -283,52 +274,26 @@ func (s *Service) usersWithRoles(ctx context.Context, want map[string]bool, matt
 		if !match {
 			continue
 		}
-		if !matter.IsZero() {
-			sees, err := s.matterVisible(ctx, u, matter)
-			if err != nil {
-				return nil, err
-			}
-			if !sees {
-				continue
-			}
-		}
 		out = append(out, u)
 	}
 	return out, nil
 }
 
-// matterVisible is whether the matter wall lets u read the matter. A wall always lets
-// an admin in (domain.PassesWalls).
-func (s *Service) matterVisible(ctx context.Context, u domain.User, matter domain.ID) (bool, error) {
-	roles, err := domain.ParseRoles(u.Roles)
-	if err != nil {
-		return false, nil
-	}
-	view, err := s.policy.Walls.View(ctx, domain.Principal{UserID: u.ID, Roles: roles}, matter)
-	if err != nil {
-		return false, err
-	}
-	if !view.Walled {
-		return true, nil
-	}
-	return view.Allows, nil
-}
-
 // matterReadable is whether u may read the matter record under the same rules as
-// allow(ResMatter, ActionRead): wall, role, and client-party SharedWithClient.
+// allow(ResMatter, ActionRead): role, and client-party SharedWithClient.
 func (s *Service) matterReadable(ctx context.Context, u domain.User, matter domain.ID) (bool, error) {
 	roles, err := domain.ParseRoles(u.Roles)
 	if err != nil {
 		return false, nil
 	}
 	p := domain.Principal{UserID: u.ID, Roles: roles}
-	view, err := s.policy.Walls.View(ctx, p, matter)
+	view, err := s.policy.Matters.View(ctx, p, matter)
 	if err != nil {
 		return false, err
 	}
 	d := domain.Decide(p, domain.AccessInput{
 		Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matter,
-		Walled: view.Walled, WallAllows: view.Allows, ClientMatter: view.ClientMatter,
+		ClientMatter: view.ClientMatter,
 		// Matter record reads are shared with the client party (practice.gateMatter).
 		SharedWithClient: view.ClientMatter,
 	})

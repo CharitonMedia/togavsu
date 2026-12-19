@@ -11,15 +11,14 @@ import (
 )
 
 // TestPGBalancesSumMatchesEntries: Balances sums the ledger per (account, client, matter)
-// in Postgres and checks each group's matter (AC-017 performance). For a reader outside a
-// wall, a wall member and the admin, with and without filters, the rows must equal the
-// entry-by-entry computation it replaced, including a group whose entries net to zero, and
-// the walled matter's money must not reach the client or account rows (AC-003, PRD 8.4).
+// in Postgres and checks each group's matter (AC-017 performance). For staff, an attorney
+// and the admin, with and without filters, the rows must equal the entry-by-entry
+// computation it replaced, including a group whose entries net to zero, and every
+// matter's money reaches the client and account rows (PRD 8.4).
 func TestPGBalancesSumMatchesEntries(t *testing.T) {
 	e := newEnv(t)
-	m2 := e.newMatter("2026-0002", "Walled Synthetic", "hourly", 0, e.clientID)
+	m2 := e.newMatter("2026-0002", "Second Synthetic", "hourly", 0, e.clientID)
 	m3 := e.newMatter("2026-0003", "Nets To Zero", "hourly", 0, e.clientID)
-	e.wall(m2.ID, e.other.UserID, e.admin.UserID)
 	on := func(m domain.ID, typ string, cents int64) PostInput {
 		in := e.in(typ, cents)
 		in.MatterID = m
@@ -31,7 +30,7 @@ func TestPGBalancesSumMatchesEntries(t *testing.T) {
 	e.post(e.staff, on(m3.ID, TypeDeposit, 7000))
 	e.post(e.attorney, on(m3.ID, TypeWithdrawal, 7000))
 
-	for name, who := range map[string]domain.Principal{"staff": e.staff, "wall member": e.other, "admin": e.admin} {
+	for name, who := range map[string]domain.Principal{"staff": e.staff, "attorney": e.other, "admin": e.admin} {
 		for _, f := range []EntryFilter{{}, {ClientID: e.clientID}, {MatterID: m2.ID}, {MatterID: m3.ID}} {
 			got, err := e.svc.Balances(e.ctx, who, f)
 			if err != nil {
@@ -50,18 +49,16 @@ func TestPGBalancesSumMatchesEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var zero bool
+	var zero, second bool
 	for _, r := range rows {
-		if r.MatterID == m2.ID {
-			t.Fatalf("staff sees the walled matter's row %+v", r)
-		}
-		if r.Scope != ScopeMatter && r.BalanceCents != 100000 {
-			t.Fatalf("staff %s total %d includes the walled matter", r.Scope, r.BalanceCents)
+		second = second || (r.MatterID == m2.ID && r.BalanceCents == 512347)
+		if r.Scope != ScopeMatter && r.BalanceCents != 612347 {
+			t.Fatalf("staff %s total %d leaves out a matter", r.Scope, r.BalanceCents)
 		}
 		zero = zero || (r.MatterID == m3.ID && r.BalanceCents == 0)
 	}
-	if !zero {
-		t.Fatalf("the matter that nets to zero lost its row: %+v", rows)
+	if !zero || !second {
+		t.Fatalf("staff lost a matter row: %+v", rows)
 	}
 }
 

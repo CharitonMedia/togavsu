@@ -290,7 +290,7 @@ func (s *Service) Replenishment(ctx context.Context, who domain.Principal, id do
 	return r, nil
 }
 
-// Replenishments lists requests the caller may see. A walled matter is absent.
+// Replenishments lists requests the caller may see.
 // A client sees only requests naming their linked contact on readable matters (CORE-12).
 func (s *Service) Replenishments(ctx context.Context, who domain.Principal, matter domain.ID, status, cursor string, limit int) (Page[Replenishment], error) {
 	rows, err := s.visibleRepls(ctx, who, matter, status)

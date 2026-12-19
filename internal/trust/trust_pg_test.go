@@ -264,8 +264,9 @@ func TestPGLedgerAppendOnlyAndReversals(t *testing.T) {
 	}
 }
 
-// TestPGRolesAndWalls is AC-004 for trust plus the matter wall in the service layer.
-func TestPGRolesAndWalls(t *testing.T) {
+// TestPGRolesAndMatterReach is AC-004 for trust: role rules in the service layer, and
+// every firm user reaches every matter's trust rows.
+func TestPGRolesAndMatterReach(t *testing.T) {
 	e := newEnv(t)
 	dep := e.post(e.staff, e.in(TypeDeposit, 1000))
 	before := map[string]int{}
@@ -347,31 +348,17 @@ func TestPGRolesAndWalls(t *testing.T) {
 	if _, err := e.svc.Entries(e.ctx, domain.Principal{}, EntryFilter{}); code(err) != domain.CodeUnauthenticated {
 		t.Fatalf("anonymous: %v", err)
 	}
-	// A wall hides the matter's trust rows from everyone not on it but a signed-in admin.
-	if err := e.practice.ReplaceWalls(e.ctx, e.matter.ID, []domain.MatterWall{{Meta: domain.Meta{ID: mustID(t)}, MatterID: e.matter.ID, UserID: e.attorney.UserID}}); err != nil {
-		t.Fatal(err)
+	// Staff, the attorney, the accountant and the admin all reach the matter's rows.
+	for _, who := range []domain.Principal{e.staff, e.attorney, e.accountant, e.admin} {
+		if p, err := e.svc.Entries(e.ctx, who, EntryFilter{}); err != nil || len(p.Items) != 1 {
+			t.Fatalf("%v entries: %v %v", who.Roles, p, err)
+		}
+		if _, err := e.svc.Entry(e.ctx, who, dep.Entry.ID); err != nil {
+			t.Fatalf("%v get: %v", who.Roles, err)
+		}
 	}
-	if p, _ := e.svc.Entries(e.ctx, e.staff, EntryFilter{}); len(p.Items) != 0 {
-		t.Fatalf("walled rows listed: %+v", p.Items)
-	}
-	if _, err := e.svc.Entry(e.ctx, e.staff, dep.Entry.ID); code(err) != domain.CodeNotFound {
-		t.Fatalf("walled get: %v", err)
-	}
-	if _, err := e.svc.Post(e.ctx, e.staff, e.in(TypeDeposit, 10), ""); code(err) != domain.CodeNotFound {
-		t.Fatalf("walled post: %v", err)
-	}
-	if rows, _ := e.svc.Balances(e.ctx, e.accountant, EntryFilter{}); len(rows) != 0 {
-		t.Fatalf("walled balances: %+v", rows)
-	}
-	if p, err := e.svc.Entries(e.ctx, e.attorney, EntryFilter{}); err != nil || len(p.Items) != 1 {
-		t.Fatalf("wall member: %v %v", p, err)
-	}
-	// The admin, off the wall, still lists and reads the walled rows.
-	if p, err := e.svc.Entries(e.ctx, e.admin, EntryFilter{}); err != nil || len(p.Items) != 1 {
-		t.Fatalf("admin off the wall: %v %v", p, err)
-	}
-	if _, err := e.svc.Entry(e.ctx, e.admin, dep.Entry.ID); err != nil {
-		t.Fatalf("admin off the wall get: %v", err)
+	if rows, _ := e.svc.Balances(e.ctx, e.accountant, EntryFilter{}); len(rows) != 3 {
+		t.Fatalf("accountant balances: %+v", rows)
 	}
 }
 
@@ -408,14 +395,9 @@ func TestPGReconciliation(t *testing.T) {
 	if err != nil || past.LedgerTotalCents != 0 || past.StatementDifferenceCents != 0 {
 		t.Fatalf("past %+v %v", past, err)
 	}
-	// A wall does not change the bank-account totals for a reader on every wall. A reader
-	// outside the wall cannot reconcile the account (TestPGReconciliationUnderWall).
-	if err := e.practice.ReplaceWalls(e.ctx, m2.ID, []domain.MatterWall{{Meta: domain.Meta{ID: mustID(t)}, MatterID: m2.ID, UserID: e.attorney.UserID}}); err != nil {
-		t.Fatal(err)
-	}
 	r3, err := e.svc.Reconcile(e.ctx, e.attorney, ReconcileInput{TrustAccountID: e.account, StatementOn: today, StatementBalanceCents: &right}, "")
 	if err != nil || r3.StatementDifferenceCents != 0 {
-		t.Fatalf("walled %+v %v", r3, err)
+		t.Fatalf("attorney %+v %v", r3, err)
 	}
 	if _, err := e.svc.Reconcile(e.ctx, e.staff, ReconcileInput{TrustAccountID: e.account, StatementOn: "10/31/2026", StatementBalanceCents: &right}, ""); code(err) != domain.CodeValidation {
 		t.Fatalf("bad date: %v", err)
@@ -430,10 +412,10 @@ func TestPGReconciliation(t *testing.T) {
 	if err != nil || len(rep.Rows) != 4 || rep.Rows[1]["statement_difference"] != "-12.34" {
 		t.Fatalf("history %+v %v", rep, err)
 	}
-	// The accountant is outside the new wall: only the statement dated before M2's rows.
+	// The accountant reads the same history.
 	rep, err = e.svc.ReconciliationReport(e.ctx, e.accountant, e.account)
-	if err != nil || len(rep.Rows) != 1 || rep.Rows[0]["statement_on"] != "2020-01-31" {
-		t.Fatalf("walled history %+v %v", rep, err)
+	if err != nil || len(rep.Rows) != 4 {
+		t.Fatalf("accountant history %+v %v", rep, err)
 	}
 }
 

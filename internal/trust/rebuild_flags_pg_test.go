@@ -87,7 +87,7 @@ func TestPGRebuildFlagsCarriedOverBelowZero(t *testing.T) {
 	if !strings.Contains(m.reason, "matter balance") || !strings.Contains(m.reason, "after records were brought back from a backup") {
 		t.Fatalf("matter flag reason %q", m.reason)
 	}
-	if flags[1].reason != "client balance below zero after records were brought back from a backup" {
+	if flags[1].reason != "client balance -50.00 after records were brought back from a backup" {
 		t.Fatalf("client flag reason %q", flags[1].reason)
 	}
 	if names := strings.Join(e.events.names(), ","); names != "trust.flag_raised,trust.flag_raised,trust.flag_raised" {

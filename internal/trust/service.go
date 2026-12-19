@@ -68,7 +68,7 @@ type Deps struct {
 	Settings *settings.Registry
 	Practice Practice
 	Users    Users
-	Walls    domain.WallReader
+	Matters  domain.MatterReader
 	Events   Publisher
 	// BalanceSink, when set, gets each changed per-matter cache row after commit, so the
 	// practice close warning and At a Glance read the same balance. Each call holds the
@@ -112,8 +112,8 @@ type Service struct {
 
 // New checks the required dependencies.
 func New(d Deps) (*Service, error) {
-	if d.DB == nil || d.Audit == nil || d.Settings == nil || d.Practice == nil || d.Users == nil || d.Walls == nil {
-		return nil, errors.New("trust: DB, Audit, Settings, Practice, Users and Walls are required")
+	if d.DB == nil || d.Audit == nil || d.Settings == nil || d.Practice == nil || d.Users == nil || d.Matters == nil {
+		return nil, errors.New("trust: DB, Audit, Settings, Practice, Users and Matters are required")
 	}
 	now := d.Now
 	if now == nil {
@@ -125,7 +125,7 @@ func New(d Deps) (*Service, error) {
 	}
 	return &Service{
 		db: d.DB, audit: d.Audit, settings: d.Settings, practice: d.Practice, users: d.Users,
-		policy: domain.Policy{Walls: d.Walls}, events: d.Events, sink: d.BalanceSink,
+		policy: domain.Policy{Matters: d.Matters}, events: d.Events, sink: d.BalanceSink,
 		now: func() time.Time { return now().UTC().Truncate(time.Microsecond) }, newID: domain.NewID,
 		uploadKey: uploadKey,
 	}, nil
@@ -157,13 +157,14 @@ func (s *Service) allow(ctx context.Context, who domain.Principal, res domain.Re
 	switch d.Reason {
 	case domain.ReasonUnauthenticated:
 		return domain.Unauthenticated("sign in is required")
-	case domain.ReasonMatterWall, domain.ReasonClientScope:
+	case domain.ReasonClientScope:
 		return domain.NotFound(string(res))
 	}
 	return domain.Forbidden("role does not allow this trust operation")
 }
 
-// readable is one caller's matter-wall view for list filtering.
+// readable is one caller's per-matter read check for list filtering: roles for firm
+// users, client scope for a client.
 type readable struct {
 	s    *Service
 	who  domain.Principal
@@ -351,18 +352,6 @@ func dayStart(d string, loc *time.Location) int64 {
 		return 0
 	}
 	return micro(localMidnight(t, zoneOr(loc)))
-}
-
-// latestDayEnd is when the date d ends in the westernmost time zone, UTC-12: no zone's
-// day d runs later. A reconciliation's totals count the ledger before the end of its
-// statement date in the zone set when it was made, and the zone may have changed since,
-// so reading one checks every matter with a ledger row before this.
-func latestDayEnd(d string) int64 {
-	t, err := time.Parse("2006-01-02", d)
-	if err != nil {
-		return 0
-	}
-	return micro(t.AddDate(0, 0, 1).Add(12 * time.Hour))
 }
 
 // localMidnight is the first moment of day's date in loc. Where clocks skip midnight,

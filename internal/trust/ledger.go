@@ -10,7 +10,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// Entry returns one ledger row. A walled matter's row is not found.
+// Entry returns one ledger row.
 // Firm ledger reads stay staff-facing; a client uses /api/v1/me/trust-ledger (CORE-12).
 func (s *Service) Entry(ctx context.Context, who domain.Principal, id domain.ID) (Entry, error) {
 	if clientOnly(who) {
@@ -44,8 +44,8 @@ func (s *Service) Entries(ctx context.Context, who domain.Principal, f EntryFilt
 }
 
 // visibleEntries reads the filtered ledger and drops rows on matters the caller cannot
-// see. Pages are cut after the wall filter, so a page never leaks a walled row.
-// ponytail: ceiling: every matching row is read and wall-checked in Go (one check per
+// read. Pages are cut after the filter.
+// ponytail: ceiling: every matching row is read and checked in Go (one check per
 // matter, cached per call). Upgrade path: push the caller's visible matter ids into the
 // query and page in SQL. Trigger: a ledger list reads more than 50k rows.
 func (s *Service) visibleEntries(ctx context.Context, who domain.Principal, f EntryFilter) ([]Entry, error) {
@@ -134,8 +134,7 @@ func (s *Service) ledgerPage(ctx context.Context, who domain.Principal, f EntryF
 }
 
 // Balances returns identified balance rows computed from the ledger: one per client per
-// matter per account, one per client, one per account. Rows for a walled matter are
-// absent and do not count toward the client and account rows the caller sees.
+// matter per account, one per client, one per account.
 func (s *Service) Balances(ctx context.Context, who domain.Principal, f EntryFilter) ([]BalanceRow, error) {
 	if clientOnly(who) {
 		return nil, domain.NotFound("trust")
@@ -387,7 +386,7 @@ func (s *Service) flagRebuilt(ctx context.Context) {
 			if err != nil {
 				return notFound(err, "matter")
 			}
-			_, events, err = s.raise(ctx, sys, newest[0], bal, matter, s.unwalled, raiseCause{restored: true, open: open})
+			_, events, err = s.raise(ctx, sys, newest[0], bal, matter, raiseCause{restored: true, open: open})
 			return err
 		})
 		if err != nil {
@@ -595,23 +594,7 @@ func (s *Service) Flag(ctx context.Context, who domain.Principal, id domain.ID) 
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, f.entryMatter); err != nil {
 		return Flag{}, err
 	}
-	err = s.showFlag(ctx, &readable{s: s, who: who, seen: map[domain.ID]bool{f.entryMatter: true}}, &f)
-	return f, err
-}
-
-// showFlag sets a client or account flag's balance_cents to the sum of its parts on
-// matters rd may read, as of the entry that raised it. The stored overall total includes
-// walled matters, so it is shown to nobody who cannot read all of them (PRD 3).
-func (s *Service) showFlag(ctx context.Context, rd *readable, f *Flag) error {
-	if f.Scope == ScopeMatter {
-		return nil
-	}
-	parts, err := s.flagParts(ctx, f.ID)
-	if err != nil {
-		return err
-	}
-	f.BalanceCents, err = parts.shown(ctx, rd.ok)
-	return err
+	return f, nil
 }
 
 // FlagFilter selects flags. Status is open or resolved; empty is both.
@@ -624,8 +607,7 @@ type FlagFilter struct {
 	Limit          int
 }
 
-// Flags lists flags the caller may see. A flag raised by an entry on a walled matter is
-// absent, whatever its scope.
+// Flags lists flags the caller may see.
 func (s *Service) Flags(ctx context.Context, who domain.Principal, f FlagFilter) (Page[Flag], error) {
 	if clientOnly(who) {
 		return Page[Flag]{}, domain.NotFound("trust")
@@ -669,9 +651,6 @@ func (s *Service) visibleFlags(ctx context.Context, who domain.Principal, f Flag
 		if !ok {
 			continue
 		}
-		if err := s.showFlag(ctx, rd, &fl); err != nil {
-			return nil, err
-		}
 		rows = append(rows, fl)
 	}
 	return rows, nil
@@ -710,10 +689,8 @@ func (s *Service) ResolveFlag(ctx context.Context, who domain.Principal, id doma
 		if err := s.record(ctx, who, "trust_flag", id, "resolution_note", "", note, "resolved"); err != nil {
 			return err
 		}
-		if f, err = s.flag(ctx, id); err != nil {
-			return err
-		}
-		return s.showFlag(ctx, &readable{s: s, who: who, seen: map[domain.ID]bool{f.entryMatter: true}}, &f)
+		f, err = s.flag(ctx, id)
+		return err
 	})
 	if err != nil {
 		return Flag{}, err

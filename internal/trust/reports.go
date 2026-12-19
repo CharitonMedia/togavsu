@@ -12,7 +12,7 @@ import (
 )
 
 // BalancesReport is trust balances by client: one row per client per matter per
-// account, with the client's name. A walled matter is absent.
+// account, with the client's name.
 func (s *Service) BalancesReport(ctx context.Context, who domain.Principal, account domain.ID) (Report, error) {
 	rows, err := s.Balances(ctx, who, EntryFilter{TrustAccountID: account})
 	if err != nil {
