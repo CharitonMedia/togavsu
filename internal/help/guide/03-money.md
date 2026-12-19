@@ -42,9 +42,13 @@ Click **Edit** on an unbilled row to change it in the table, then click **Save**
 
 For several entries at once, open **Bulk entry**. It has five rows that take the time in minutes, and Togavsu skips blank ones. Click **Log all rows**. If one row fails, none of them save.
 
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
+
 ## Log time {#billing-time-log}
 <!-- template: billing/time_log.html | path: /billing/time/log | where: Header > New > Log time | keywords: log time, hours, logged for, description -->
 **New** > Log time in the header opens the Log time panel on the right side of the screen you're on. It holds the same fields as **+ Log time** on Money > Time Entries: matter, Logged for, date, hours, activity, description, and Billable. Click **Save time entry**. Togavsu rounds the hours up to the firm's billing increment.
+
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
 
 ## Timers {#billing-timers}
 <!-- template: billing/timers.html | path: /billing/timers | where: Header > Timers | keywords: start timer, pause, reset, discard, stop and save -->
@@ -56,6 +60,8 @@ Each timer shows its clock, matter, and description. A change to the matter or d
 
 Click **Stop and save** to pause the timer and open its save review. The hours start at the timed amount rounded up to the firm's billing increment. Pick a matter and an activity if either is blank. Check the rest of the form; Billable comes ticked, except on a flat-fee matter. Click **Save time entry**. **Back to timer** closes the review without saving. A timer becomes a time entry only when you save it.
 
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
+
 ## Time entry {#billing-time-entry}
 <!-- template: billing/time_entry.html | path: /billing/time/{time_entry_id} | where: Money > Time Entries > an entry | keywords: edit time, activity type, billable -->
 Click an entry's date on Money > Time Entries. Under **Edit time entry**, change the matter, date, minutes, rate, activity, description, or the billable box, then click **Save time entry**.
@@ -63,6 +69,8 @@ Click an entry's date on Money > Time Entries. Under **Edit time entry**, change
 **Delete time entry** asks you to confirm, then removes the entry. The audit log keeps a copy.
 
 Once an entry is on an invoice, it's marked billed and the form goes away. It can change or be deleted only after that invoice is voided.
+
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
 
 ## Expenses {#billing-expenses}
 <!-- template: billing/expenses.html | path: /billing/expenses | where: Money > Time Entries > Expenses | keywords: receipts, markup, expense types -->
@@ -86,6 +94,8 @@ An expense recorded with a markup keeps it and bills with it, even after the fir
 
 A billed expense can change only after its invoice is voided.
 
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
+
 ## Activity and expense types {#billing-types}
 <!-- template: billing/types.html | path: /billing/types | where: Administrative > Time and billing > Activity and expense types | keywords: activity types, expense types, add type, rename type, remove type, delete type, markup -->
 Admins open this screen from **Activity and expense types** on Administrative > Time and billing. Time entries pick their activity from the first list, and expenses pick their type from the second.
@@ -95,6 +105,8 @@ To add a type, type its name under the list and click **Add**. To rename one, ch
 To delete a type for good, click **Delete** on its row. Togavsu deletes it only when no time entry, open timer, or expense uses it; otherwise it says how many do, and you untick **Active** instead.
 
 While expense markup is on, the expense list also has a **Markup %** box for each type. A new expense of that type gets that markup. Leave it blank to use the firm's **Expense markup** setting.
+
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
 
 ## Payments {#billing-payments}
 <!-- template: billing/payments.html | path: /billing/payments | where: Money > Payments | keywords: record payment, reverse, operating, trust -->
