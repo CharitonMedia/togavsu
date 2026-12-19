@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"path"
 	"strings"
@@ -45,6 +46,9 @@ type NewFile struct {
 	// unassigned is a module's publish with no matter under its unassigned grant,
 	// which uploadGrant and checkGrant already allowed.
 	unassigned bool
+	// seal stores the bytes sealed whatever the backend's encryption setting.
+	// A portable import sets it: imported bytes are never stored in plaintext.
+	seal bool
 	// Record keeps the file as a record: its content never changes and it can't be
 	// trashed, purged or moved to another matter. Only creation sets it (REC-01).
 	Record bool
@@ -187,7 +191,9 @@ func receivedSource(src string) bool {
 
 // storeBytes streams r to the default backend under key and returns the backend and
 // the SHA-256 it hashed on the way. A size or declared hash mismatch removes the bytes.
-func (s *Service) storeBytes(ctx context.Context, key domain.ID, r io.Reader, size int64, wantSHA string) (location, string, error) {
+// seal true stores the bytes sealed even when that backend does not encrypt; an
+// import uses it so incoming bytes are never written in plaintext.
+func (s *Service) storeBytes(ctx context.Context, key domain.ID, r io.Reader, size int64, wantSHA string, seal bool) (location, string, error) {
 	if size < zero {
 		return location{}, "", domain.Invalid("size_bytes", "size must be known")
 	}
@@ -202,7 +208,7 @@ func (s *Service) storeBytes(ctx context.Context, key domain.ID, r io.Reader, si
 		return location{}, "", domain.Invalid("size_bytes", fmt.Sprintf("the largest file is %d bytes", max))
 	}
 	h := storage.NewHashingReader(io.LimitReader(r, size))
-	loc, err := s.putObject(ctx, string(key), h, size)
+	loc, err := s.putObject(ctx, string(key), h, size, seal)
 	if err != nil {
 		return location{}, "", err
 	}
@@ -224,10 +230,25 @@ func longerThan(r io.Reader) bool {
 // dropObject deletes stored bytes; used to undo a put whose record did not commit.
 // Adapter lookup and the delete both ignore cancellation. A commit callback that
 // fails because the request was cancelled still has to remove those bytes.
+//
+// A location from this call's own put carries the adapter the bytes went
+// through, so a known rollback deletes them without reading the backend row
+// again; the database may be the thing that failed. Any other location looks
+// its adapter up. A lookup or delete that fails is logged with the backend and
+// object ID only, so an administrator can remove the object; the bytes of an
+// import are sealed, so what remains is ciphertext.
 func (s *Service) dropObject(ctx context.Context, loc location) {
 	ctx = context.WithoutCancel(ctx)
-	if raw, _, err := s.adapter(ctx, loc.Backend); err == nil {
-		_ = raw.Delete(ctx, loc.Key)
+	raw := loc.raw
+	if raw == nil {
+		var err error
+		if raw, _, err = s.adapter(ctx, loc.Backend); err != nil {
+			log.Printf("files: could not remove uncommitted object %s from storage %s: adapter: %v", loc.Key, loc.Backend, err)
+			return
+		}
+	}
+	if err := raw.Delete(ctx, loc.Key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		log.Printf("files: could not remove uncommitted object %s from storage %s: %v", loc.Key, loc.Backend, err)
 	}
 }
 
@@ -304,7 +325,7 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	if err != nil {
 		return FileView{}, err
 	}
-	loc, sha, err := s.storeBytes(ctx, vm.ID, r, size, wantSHA)
+	loc, sha, err := s.storeBytes(ctx, vm.ID, r, size, wantSHA, nf.seal)
 	if err != nil {
 		return FileView{}, err
 	}
@@ -455,7 +476,7 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 	if err != nil {
 		return VersionView{}, err
 	}
-	loc, sha, err := s.storeBytes(ctx, vm.ID, r, size, wantSHA)
+	loc, sha, err := s.storeBytes(ctx, vm.ID, r, size, wantSHA, false)
 	if err != nil {
 		return VersionView{}, err
 	}

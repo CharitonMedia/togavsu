@@ -555,11 +555,21 @@ func (s *Service) defaultBackend(ctx context.Context) (domain.StorageBackend, er
 
 // putOn stores r under key on one backend, sealed when that backend encrypts.
 func (s *Service) putOn(ctx context.Context, backend domain.ID, key string, r io.Reader, size int64) (location, error) {
-	_, row, err := s.adapter(ctx, backend)
+	return s.putSealedOn(ctx, backend, key, r, size, false)
+}
+
+// putSealedOn is putOn that also seals when seal is true, whatever the
+// backend's encryption setting. The location row records sealed, so every
+// later read, check, copy, and replay opens the object through the same
+// AES-256-GCM sealing the backend setting would have used. A sealing failure
+// stores nothing and returns the error. The returned location carries the raw
+// adapter the bytes went through, for dropObject.
+func (s *Service) putSealedOn(ctx context.Context, backend domain.ID, key string, r io.Reader, size int64, seal bool) (location, error) {
+	raw, row, err := s.adapter(ctx, backend)
 	if err != nil {
 		return location{}, err
 	}
-	loc := location{Backend: backend, Key: key, Sealed: sealsNew(row), known: true}
+	loc := location{Backend: backend, Key: key, Sealed: seal || sealsNew(row), known: true}
 	b, err := s.at(ctx, loc)
 	if err != nil {
 		return location{}, err
@@ -567,6 +577,7 @@ func (s *Service) putOn(ctx context.Context, backend domain.ID, key string, r io
 	if err := b.Put(ctx, key, r, size); err != nil {
 		return location{}, fmt.Errorf("files: store bytes on %s: %w", row.Name, err)
 	}
+	loc.raw = raw
 	return loc, nil
 }
 
@@ -634,13 +645,14 @@ func (s *Service) keepDefaultKind(ctx context.Context, p domain.Principal, b dom
 	}
 }
 
-// putObject stores r under key where new files go.
-func (s *Service) putObject(ctx context.Context, key string, r io.Reader, size int64) (location, error) {
+// putObject stores r under key where new files go, sealed when seal is true
+// or that backend encrypts.
+func (s *Service) putObject(ctx context.Context, key string, r io.Reader, size int64, seal bool) (location, error) {
 	row, err := s.newFileBackend(ctx)
 	if err != nil {
 		return location{}, err
 	}
-	return s.putOn(ctx, row.ID, key, r, size)
+	return s.putSealedOn(ctx, row.ID, key, r, size, seal)
 }
 
 // object identifies stored bytes and what they must hash to.
