@@ -192,6 +192,8 @@ func event(pay calsync.Payload) Event {
 	ev := Event{Summary: pay.Title, Description: pay.Description, Location: pay.Location, Transparency: "opaque"}
 	if pay.Busy {
 		ev.Visibility = "private"
+	} else if pay.RestoreVisibility {
+		ev.Visibility = "default"
 	}
 	if pay.AllDay {
 		loc := time.UTC
@@ -243,7 +245,10 @@ func (p *Provider) Insert(ctx context.Context, calendarID string, pay calsync.Pa
 
 // Patch replaces the event's fields with the payload.
 func (p *Provider) Patch(ctx context.Context, calendarID, eventID string, pay calsync.Payload) (calsync.Remote, error) {
-	out, err := p.client(calendarID).PatchEvent(ctx, calendarID, eventID, event(pay), "")
+	out, err := p.client(calendarID).PatchEvent(ctx, calendarID, eventID, event(pay), pay.IfMatch)
+	if errors.Is(err, ErrPrecondition) {
+		return calsync.Remote{}, calsync.ErrPrecondition
+	}
 	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrGone) {
 		return calsync.Remote{}, calsync.ErrNotFound
 	}

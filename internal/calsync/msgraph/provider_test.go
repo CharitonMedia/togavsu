@@ -60,3 +60,29 @@ func TestProviderChangeNamesNoEditor(t *testing.T) {
 		t.Fatalf("ChangedBy %q, want none", ch.Events[0].ChangedBy)
 	}
 }
+
+func TestProviderRejectsStaleEventVersion(t *testing.T) {
+	f := msgraphfake.New(t)
+	ctx := context.Background()
+	p := newProvider(t, f)
+	pay := calsync.Payload{Title: "Busy", Start: f.Now().Add(time.Hour), End: f.Now().Add(2 * time.Hour), Busy: true}
+	busy, err := p.Insert(ctx, jordan, pay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.OutsideUpdate(jordan, f.DefaultCalendar(jordan), busy.ID, func(e *msgraphfake.Event) {
+		e.Subject = "Changed outside"
+	})
+	pay.Title, pay.Busy, pay.IfMatch = "Hearing", false, busy.ETag
+	if _, err := p.Patch(ctx, jordan, busy.ID, pay); !errors.Is(err, calsync.ErrPrecondition) {
+		t.Fatalf("patch using stale ETag returned %v", err)
+	}
+	current, err := p.Get(ctx, jordan, busy.ID)
+	if err != nil || current.Title != "Changed outside" {
+		t.Fatalf("outside change was overwritten: %+v %v", current, err)
+	}
+	pay.IfMatch = current.ETag
+	if patched, err := p.Patch(ctx, jordan, busy.ID, pay); err != nil || patched.Title != pay.Title {
+		t.Fatalf("patch using current ETag: %+v %v", patched, err)
+	}
+}

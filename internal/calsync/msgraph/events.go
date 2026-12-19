@@ -80,6 +80,8 @@ type EventInput struct {
 	ShowAs string
 	// Private sets sensitivity to private.
 	Private bool
+	// IfMatch makes an update conditional on the supplied event ETag.
+	IfMatch string
 }
 
 type eventWire struct {
@@ -350,7 +352,11 @@ func (c *Client) PatchEvent(ctx context.Context, userID, calendarID, eventID str
 		return Event{}, err
 	}
 	var out eventRead
-	if _, err := c.do(ctx, http.MethodPatch, p, readHeader(), w, &out); err != nil {
+	headers := readHeader()
+	if in.IfMatch != "" {
+		headers.Set("If-Match", in.IfMatch)
+	}
+	if _, err := c.do(ctx, http.MethodPatch, p, headers, w, &out); err != nil {
 		return Event{}, err
 	}
 	return written(out, in)

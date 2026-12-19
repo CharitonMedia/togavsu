@@ -658,6 +658,7 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 		// An outside-only event goes back to its own calendar with no Togavsu id.
 		pay.TogavsuID = ""
 	}
+	pay.RestoreVisibility = c.ExternalID != "" && c.Busy && !pay.Busy && !next.IsExternal()
 	cal := t.link.ExternalCalendarID
 	var r Remote
 	op := OpUpdate
@@ -684,6 +685,7 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 			if c.Source && prev.IsExternal() {
 				before.TogavsuID = ""
 			}
+			before.RestoreVisibility = pay.Busy && !before.Busy && !prev.IsExternal()
 			s.prevPay = &before
 		}
 	}
@@ -854,14 +856,21 @@ func (e *Engine) flushOne(ctx context.Context, c Copy, limit int) error {
 		}
 		return w.Save(ctx)
 	}
-	// A queued update may outlive its intended recipient. Keep the mapping for
-	// an existing remote copy, but cancel the pending write.
-	_, err = e.d.Store.Link(ctx, c.LinkID)
-	if errors.Is(err, repository.ErrNotFound) || (err == nil && c.ExternalID == "") {
+	link, err := e.d.Store.Link(ctx, c.LinkID)
+	if errors.Is(err, repository.ErrNotFound) {
 		return e.d.Store.DeleteCopy(ctx, c.ID)
 	}
 	if err != nil {
 		return err
+	}
+	active, err := e.activeLinkOwner(ctx, link)
+	if err != nil || !active {
+		// Keep the pending write until this owner is eligible again.
+		return err
+	}
+	// The active owner is no longer a recipient of this event.
+	if c.ExternalID == "" {
+		return e.d.Store.DeleteCopy(ctx, c.ID)
 	}
 	c.State, c.Pending, c.LastError, c.Attempts = StateSent, "", "", noTries
 	return e.d.Store.PutCopy(ctx, c)

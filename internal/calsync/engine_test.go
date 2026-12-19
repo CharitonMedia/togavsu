@@ -1502,3 +1502,94 @@ func TestTogavsuIDAdoptsTheCopyOnItsOwnCalendar(t *testing.T) {
 		t.Fatalf("copies %v", got)
 	}
 }
+
+type beforePatchProvider struct {
+	Provider
+	beforePatch func()
+}
+
+func (p beforePatchProvider) Patch(ctx context.Context, calendarID, eventID string, pay Payload) (Remote, error) {
+	p.beforePatch()
+	return p.Provider.Patch(ctx, calendarID, eventID, pay)
+}
+
+func TestBusyRefreshReconcilesAnOutsideEditBeforeRetry(t *testing.T) {
+	f := newFixture(t)
+	moved := f.at(15, 16)
+	var previous Remote
+	edited := false
+	f.provider = beforePatchProvider{Provider: f.fake, beforePatch: func() {
+		if previous.ID == "" || edited {
+			return
+		}
+		edited = true
+		f.clock.Add(time.Minute)
+		if err := f.fake.OutsideEdit(firmCal, previous.ID, "riley@example-law.test", func(r *Remote) {
+			r.Start, r.End = moved, moved.Add(time.Hour)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	f.sync.Forget(f.acct.ID)
+	f.set(SettingDetail, DetailBusy)
+	event := f.hearing("Calendar upgrade hearing")
+	f.pull(f.firm)
+	previous = f.remote(firmCal, event)
+	f.set(SettingDetail, DetailTitle)
+	f.pull(f.firm)
+	if remote := f.remote(firmCal, event); !edited || remote.Title != calendar.BusyTitle || !remote.Start.Equal(moved) {
+		t.Fatalf("refresh overwrote a concurrent edit: %+v", remote)
+	}
+	copies, err := f.mem.Copies(f.ctx, event.ID)
+	if err != nil || len(copies) != 1 || copies[0].ETag != previous.ETag || copies[0].Attempts != 0 {
+		t.Fatalf("conflict should leave the reconciled version and retry count intact: %+v %v", copies, err)
+	}
+
+	f.pull(f.firm)
+	stored, err := f.cal.StoredEvent(f.ctx, event.ID)
+	if err != nil || !stored.Start().Equal(moved) || stored.Title != event.Title {
+		t.Fatalf("next pull did not reconcile the outside edit: %+v %v", stored, err)
+	}
+	if remote := f.remote(firmCal, event); remote.ID != previous.ID || remote.Title != event.Title || !remote.Start.Equal(moved) {
+		t.Fatalf("refresh after reconciliation: %+v", remote)
+	}
+}
+
+func TestQueuedCalendarUpdateResumesWhenOwnerReactivated(t *testing.T) {
+	f := newFixture(t)
+	f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID})
+	f.set(SettingDetail, DetailFull)
+	event := f.event(f.jordan, calendar.EventInput{Title: "Motion hearing", Kind: calendar.KindCourtDate, MatterID: f.matter.ID,
+		StartsAt: f.at(23, 15), EndsAt: f.at(23, 16), Attendees: []domain.ID{f.riley.UserID}})
+	previous := f.remote(rileyCal, event)
+	f.set(SettingPaused, "true")
+	title := "Queued hearing update"
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, event.ID, calendar.EventPatch{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	user, err := f.pm.User(f.ctx, f.riley.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user.Active = false
+	if err := f.pm.PutUser(f.ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	f.set(SettingPaused, "false")
+	if err := f.sync.Flush(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if remote := f.remote(rileyCal, event); remote.ETag != previous.ETag {
+		t.Fatalf("queued update reached an inactive owner: %+v", remote)
+	}
+	user.Active = true
+	if err := f.pm.PutUser(f.ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.sync.Flush(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if remote := f.remote(rileyCal, event); remote.ID != previous.ID || remote.Title != title {
+		t.Fatalf("queued update did not resume for the reactivated owner: %+v", remote)
+	}
+}

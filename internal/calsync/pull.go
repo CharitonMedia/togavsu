@@ -120,7 +120,7 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, win Window, r
 		return err
 	}
 	for _, c := range copies {
-		if !c.Busy || c.State != StateSent || c.Pending != "" || c.ExternalID == "" {
+		if !c.Busy || c.State != StateSent || c.Pending != "" || c.ExternalID == "" || c.ETag == "" {
 			continue
 		}
 		row, err := e.cal.StoredEvent(ctx, c.EventID)
@@ -147,8 +147,9 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, win Window, r
 			if err != nil {
 				return err
 			}
+			pay.IfMatch, pay.RestoreVisibility = c.ETag, true
 			remote, err := lk.provider.Patch(ctx, lk.link.ExternalCalendarID, c.ExternalID, pay)
-			if errors.Is(err, ErrNotFound) {
+			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrPrecondition) {
 				break
 			}
 			if err != nil {
