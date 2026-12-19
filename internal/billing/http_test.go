@@ -615,7 +615,7 @@ func TestReverseTrustPaymentNeedsTrustWithdrawScope(t *testing.T) {
 		return nil
 	}
 	code, body, _ := a.do(f.staff, "POST", "/api/v1/payments/"+string(pay.ID)+"/reverse", map[string]any{"reason": "bounced"})
-	if code != http.StatusForbidden {
+	if code != http.StatusForbidden || !bytes.Contains(body, []byte(`"scope_denied"`)) {
 		t.Fatalf("reverse without trust:withdraw %d %s", code, body)
 	}
 	row, err := f.svc.payment(f.ctx, pay.ID)

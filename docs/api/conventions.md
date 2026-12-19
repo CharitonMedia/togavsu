@@ -63,7 +63,7 @@ An attorney-only field (SSN, EIN, a contact identifier, a conflict reason) stays
 | Field | Can read it | Can't |
 |---|---|---|
 | Contact `identifier` (SSN or EIN) | the number as a string: full on `getContact`, masked to its last four digits in lists and write responses | `null` |
-| Conflict `reason` | the text | the string `[redacted]` |
+| Conflict `reason` | the text, or `null` when none was given | the string `[redacted]` |
 
 Search doesn't match a field the caller would see redacted. Attorney-only audit values and summaries are redacted the same way. History rows and file summaries show withheld text as `{ "redacted": true }`, the OpenAPI `RedactedText` object.
 

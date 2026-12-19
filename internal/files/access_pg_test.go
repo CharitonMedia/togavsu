@@ -245,3 +245,29 @@ VALUES (?,?,?,?,?,?,'client',1,'{}','','')`, id(t), at, at, string(domain.System
 		}
 	}
 }
+
+// An accountant reads a receipt filed only under a contact on an open matter: the
+// contact check looks only at walls, and the file's own class decides the role rule.
+func TestPGAccountantReadsAContactOnlyReceipt(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	contact := id(t)
+	at := domain.UnixMicroUTC(e.clock.t)
+	if err := e.svc.st.exec(ctx, `INSERT INTO contacts (id, created_at, updated_at, created_by, kind, given_name, middle_name, family_name, prefix, suffix, full_name,
+preferred_name, also_known_as, date_of_birth, date_of_death, ssn_ein_ciphertext, entity_type, formation_state, formation_date, archived, source)
+VALUES (?,?,?,?,'person','Open','','Payer','','','Open Payer','','','','','','','','',0,'test')`, contact, at, at, string(domain.SystemUserID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.st.exec(ctx, `INSERT INTO matter_parties (id, created_at, updated_at, created_by, matter_id, contact_id, role, is_primary, role_attributes, service_address, notes)
+VALUES (?,?,?,?,?,?,'client',1,'{}','','')`, id(t), at, at, string(domain.SystemUserID), e.open, contact); err != nil {
+		t.Fatal(err)
+	}
+	receipt := e.create(e.staff, NewFile{Name: "contact-receipt.pdf", ContactID: contact, FinancialClass: "receipt"}, "receipt")
+	if _, err := e.svc.Get(ctx, e.accountant, receipt.ID); err != nil {
+		t.Fatalf("accountant contact-only receipt: %v", err)
+	}
+	general := e.create(e.staff, NewFile{Name: "contact-note.pdf", ContactID: contact}, "note")
+	if _, err := e.svc.Get(ctx, e.accountant, general.ID); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("accountant read a general contact-only file: %v", err)
+	}
+}

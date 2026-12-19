@@ -628,12 +628,22 @@ func (s *Service) contactReadable(ctx context.Context, p domain.Principal, conta
 	if len(matters) == int(zero) {
 		return nil
 	}
+	// Only the walls decide here: the role rules for the file itself (an
+	// accountant reads receipts and invoice PDFs, not general files) are checked
+	// against the real file afterwards.
 	for _, m := range matters {
-		d, err := s.decide(ctx, p, fileRow{File: domain.File{MatterID: m}}, domain.ActionRead, walls)
-		if err != nil {
-			return err
+		view, ok := walls[m]
+		if !ok {
+			var err error
+			view, err = s.policy.Walls.View(ctx, p, m)
+			if err != nil {
+				return err
+			}
+			if walls != nil {
+				walls[m] = view
+			}
 		}
-		if d.Allow {
+		if !view.Blocks(p) {
 			return nil
 		}
 	}

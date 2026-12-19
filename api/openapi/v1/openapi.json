@@ -103928,8 +103928,15 @@
             ]
           },
           "reason": {
-            "type": "string",
-            "description": "Attorney-only reason. Shown to attorneys, staff and admins. Clients, accountants and a module reading as itself get the text [redacted]."
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Attorney-only reason. Shown to attorneys, staff and admins. Null when none was given. Clients, accountants and a module reading as itself get the text [redacted]."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "matter_id": {
             "anyOf": [
@@ -104145,8 +104152,15 @@
             ]
           },
           "reason": {
-            "type": "string",
-            "description": "Attorney-only decision reason. Shown to attorneys, staff and admins. Clients, accountants and a module reading as itself get the text [redacted]."
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Attorney-only decision reason. Shown to attorneys, staff and admins. Null when none was given. Clients, accountants and a module reading as itself get the text [redacted]."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "included": {
             "$ref": "#/components/schemas/Included"
