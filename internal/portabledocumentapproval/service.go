@@ -231,7 +231,7 @@ func (s *Service) RevalidateFor(ctx context.Context, c Committer, req Request) (
 // one (RevalidateFor), it reads neither person again: it requires the stored
 // approval to name the approver that preflight decided, and checks the
 // destination's placement under the file service's rule for the caller as it
-// authenticated, which applies matter walls without rereading a user row.
+// authenticated, without rereading a user row.
 func (s *Service) revalidate(ctx context.Context, principal domain.Principal, req Request, decided *Committer) (Grant, error) {
 	if req.FirmID != s.installID {
 		return Grant{}, ErrUnavailable
@@ -321,7 +321,7 @@ func (s *Service) ConfirmHeldPublication(ctx context.Context, grant Grant, held 
 // and on both replay exits: the held approval must name the original approver
 // whose authority this request decided in its preflight, the destination must
 // be the one that preflight was bound to, the matter must still exist, the
-// folder must still belong to it, and the file service's matter-wall rule
+// folder must still belong to it, and the file service's permission rule
 // must still let the caller, as it authenticated, add a file there. It reads
 // no user row, role, account state, session, token, or scope of the caller or
 // the approver: both were decided once, in preflight (Committer), and a
@@ -349,7 +349,7 @@ func (s *Service) confirmDestination(ctx context.Context, c Committer, approver 
 
 // confirmApproverAuthority is the standalone Revalidate's approver check: the
 // original approver must be a current trusted administrator of this
-// installation with permission, including matter walls, to add a file at the
+// installation with permission to add a file at the
 // approved matter and folder, and that folder must still belong to that
 // matter. A commit decides the same thing once, in its preflight
 // (AuthorizeApprover), and never calls this. Any refusal is stale.

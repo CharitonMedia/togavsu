@@ -14,7 +14,7 @@ type UserDirectory interface {
 }
 
 // DestinationAuthorizer checks the current permission to add a file at a
-// matter and folder. An implementation must apply matter walls and must not
+// matter and folder under the file service's rule. An implementation must not
 // store a file or a byte.
 type DestinationAuthorizer interface {
 	AuthorizeDestination(ctx context.Context, principal domain.Principal, matterID, folderID domain.ID) error
@@ -55,7 +55,7 @@ func RequireCommitScope(principal domain.Principal) error {
 // trusted administrator with a live credential and, for a bearer token,
 // files:write) and, as soon as the stored approval names them, the approved
 // destination and the original approver (a current trusted administrator
-// with permission, including matter walls, to add a file there). Nothing
+// with permission to add a file there). Nothing
 // later in the same request reads either person's user row, role, account
 // state, session, token, or scopes again to decide whether the request may
 // continue, whether the caller and the approver are the same person or not.
@@ -66,7 +66,7 @@ func RequireCommitScope(principal domain.Principal) error {
 // What is written is not part of this decision. The approval revision and
 // evidence, the approval operation and its publication audit, the staged
 // original, the destination folder's placement, and the file service's own
-// matter-wall rule for the write are still checked throughout the request.
+// permission rule for the write are still checked throughout the request.
 //
 // The zero value authorizes nothing. Only AuthorizeCaller,
 // AuthorizeCallerDestination, and AuthorizeApprover produce one that does.
@@ -106,7 +106,7 @@ func (s *Service) AuthorizeCaller(ctx context.Context, principal domain.Principa
 }
 
 // AuthorizeCallerDestination adds to the preflight decision the caller's
-// permission, including matter walls, to add a file at the approved matter
+// permission to add a file at the approved matter
 // and folder. The commit service calls it as soon as the stored approval
 // names that destination, before the staged archive or evidence is read. The
 // returned Committer is bound to that destination; revalidation refuses it
@@ -128,8 +128,8 @@ func (s *Service) AuthorizeCallerDestination(ctx context.Context, c Committer, m
 // AuthorizeApprover completes the preflight decision with the original
 // approver named by the stored approval: a current trusted administrator of
 // this installation (installation, active, not required to change password,
-// admin role, stored user row) with permission, including matter walls, to
-// add a file at the destination c is bound to. It is read once, here, whether
+// admin role, stored user row) with permission to add a file at the
+// destination c is bound to. It is read once, here, whether
 // the approver is the caller or someone else; nothing later in the request
 // reads the approver's user row or role again. A refusal is stale: the
 // approval no longer stands as approved for a request that starts now.

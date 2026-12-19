@@ -86,7 +86,7 @@ func New(repo *portableimport.Repository, approval *portabledocumentapproval.Ser
 // change is refused in preflight. What the request writes is still checked
 // throughout: the exact approval revision and evidence, the approval operation
 // and its publication audit, the destination folder's placement under a row
-// lock, the file service's matter-wall rule for the write, and the verified
+// lock, the file service's permission rule for the write, and the verified
 // original.
 //
 // Order:
@@ -99,7 +99,7 @@ func New(repo *portableimport.Repository, approval *portabledocumentapproval.Ser
 //     revoked). An unauthorized caller gets the uniform unavailable response
 //     and no revision-specific result.
 //  2. Read the stored approval's destination and approver. Add the caller's
-//     permission, including matter walls, to add a file there, then the
+//     permission to add a file there, then the
 //     original approver's authority and permission for that same destination.
 //     This ends preflight: no later step reads either person's user row,
 //     role, account state, session, token, or scopes.
@@ -225,7 +225,7 @@ func approvalRequest(stored portableimport.DocumentApproval) portabledocumentapp
 
 // write stores the original as the caller authorized in this request's
 // preflight. The file service attributes the file to that caller and applies
-// its own placement and matter-wall rule for the write and for a replayed
+// its own placement and permission rule for the write and for a replayed
 // file. BeforeCommit decides what is written, never the caller or the
 // approver.
 func (s *Service) write(ctx context.Context, caller portabledocumentapproval.Committer, req Request, grant portabledocumentapproval.Grant) (Result, error) {
@@ -311,7 +311,7 @@ func grantReady(grant portabledocumentapproval.Grant, req Request) error {
 
 // recheck decides what is written again: the grant, the held evidence and
 // approval, its publication audit, the staged original, and the destination's
-// placement and matter walls. It decides neither the caller nor the approver:
+// placement and permission. It decides neither the caller nor the approver:
 // the held approval must only name the approver preflight decided.
 func (s *Service) recheck(ctx context.Context, caller portabledocumentapproval.Committer, req Request, grant portabledocumentapproval.Grant) (portabledocuments.Mappings, []byte, error) {
 	if err := ctx.Err(); err != nil {

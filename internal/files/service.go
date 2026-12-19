@@ -519,6 +519,12 @@ func (s *Service) at(ctx context.Context, loc location) (storage.Backend, error)
 	if err != nil {
 		return nil, err
 	}
+	return s.atRaw(raw, row, loc)
+}
+
+// atRaw is at for an adapter already in hand: raw, sealed when loc says so,
+// or when row's backend seals new bytes and loc came from a version row alone.
+func (s *Service) atRaw(raw storage.Backend, row domain.StorageBackend, loc location) (storage.Backend, error) {
 	sealed := loc.Sealed
 	if !loc.known {
 		sealed = sealsNew(row)
@@ -564,13 +570,17 @@ func (s *Service) putOn(ctx context.Context, backend domain.ID, key string, r io
 // AES-256-GCM sealing the backend setting would have used. A sealing failure
 // stores nothing and returns the error. The returned location carries the raw
 // adapter the bytes went through, for dropObject.
+//
+// The adapter is looked up once. The writer is built over that same instance,
+// so the adapter the bytes go through is the one a rollback deletes through,
+// even when the backend's settings change while the put runs.
 func (s *Service) putSealedOn(ctx context.Context, backend domain.ID, key string, r io.Reader, size int64, seal bool) (location, error) {
 	raw, row, err := s.adapter(ctx, backend)
 	if err != nil {
 		return location{}, err
 	}
 	loc := location{Backend: backend, Key: key, Sealed: seal || sealsNew(row), known: true}
-	b, err := s.at(ctx, loc)
+	b, err := s.atRaw(raw, row, loc)
 	if err != nil {
 		return location{}, err
 	}

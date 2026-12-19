@@ -7,7 +7,7 @@
 // name. Those source facts are read from the staged archive through the
 // document planner. Revalidate checks that same revision again, with the
 // caller's current authority, the original approver's current authority, and
-// the current destination permission, including matter walls.
+// the current destination permission.
 //
 // An approval audit value is revision, profile, evidence, evidence_revision,
 // and binding. binding is the published source-association audit id. The
@@ -20,7 +20,7 @@
 // destination), and carries that Committer through the request. It then calls
 // RevalidateFor, and ConfirmDestination while it holds the staging exclusion,
 // which check what is written (approval, evidence, approver identity,
-// destination placement and matter walls) but read neither person's user
+// destination placement and permission) but read neither person's user
 // row, role, or credential again, and it stores the original only through the
 // file service.
 package portabledocumentapproval

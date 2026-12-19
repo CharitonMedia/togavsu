@@ -8,9 +8,9 @@
 // deleted, or past its absolute or idle expiry, or an API token that is not
 // revoked and holds files:write both as it authenticated and as it is stored.
 // As soon as the stored approval names its destination and approver, the
-// caller's permission to add a file there, including matter walls, and then
+// caller's permission to add a file there, and then
 // the original approver's current authority and permission for that same
-// destination, including matter walls, complete that decision. Nothing later
+// destination, complete that decision. Nothing later
 // in the request reads either person's session, token, user row, role,
 // account state, or scopes again to decide whether it may continue, whether
 // the caller and the approver are the same person or not: a sign-out,
@@ -25,13 +25,13 @@
 // archive, source id, or destination, the exact approval revision and
 // evidence, that the approval operation and its publication audit are the
 // ones preflight decided (same approver), the destination's placement and
-// matter walls, and the verified original still staged for that upload. The
+// permission, and the verified original still staged for that upload. The
 // file service then stores that original, its provenance, and its audit in
 // one transaction. The same check runs again inside that transaction, with
 // the destination folder row locked, so a concurrent cancel, replacement, or
 // folder move or deletion rolls the write back or waits for it. Both replay
 // exits make that decision in their own transaction before they return a
-// stored file. The file service's own placement and matter-wall rule for a
+// stored file. The file service's own placement and permission rule for a
 // new or replayed file still applies, to the caller as it authenticated.
 
 // Source file and version ids and the declared media type follow one rule at

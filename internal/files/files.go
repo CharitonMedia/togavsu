@@ -235,7 +235,10 @@ func longerThan(r io.Reader) bool {
 // through, so a known rollback deletes them without reading the backend row
 // again; the database may be the thing that failed. Any other location looks
 // its adapter up. A lookup or delete that fails is logged with the backend and
-// object ID only, so an administrator can remove the object; the bytes of an
+// object ID, the step that failed, and a fixed category, so an administrator
+// can remove the object. The error itself is never logged: a provider's reply
+// can carry its response body, a request URL, or settings, so its text stays
+// out of the log. An object already gone is not reported. The bytes of an
 // import are sealed, so what remains is ciphertext.
 func (s *Service) dropObject(ctx context.Context, loc location) {
 	ctx = context.WithoutCancel(ctx)
@@ -243,13 +246,38 @@ func (s *Service) dropObject(ctx context.Context, loc location) {
 	if raw == nil {
 		var err error
 		if raw, _, err = s.adapter(ctx, loc.Backend); err != nil {
-			log.Printf("files: could not remove uncommitted object %s from storage %s: adapter: %v", loc.Key, loc.Backend, err)
+			logDropFailure(loc, "adapter", err)
 			return
 		}
 	}
 	if err := raw.Delete(ctx, loc.Key); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		log.Printf("files: could not remove uncommitted object %s from storage %s: %v", loc.Key, loc.Backend, err)
+		logDropFailure(loc, "delete", err)
 	}
+}
+
+// logDropFailure logs a cleanup that failed with the object and storage IDs,
+// the step, and dropCategory's fixed word for the error, never the error's text.
+func logDropFailure(loc location, step string, err error) {
+	log.Printf("files: could not remove uncommitted object %s from storage %s: step=%s category=%s",
+		loc.Key, loc.Backend, step, dropCategory(err))
+}
+
+// dropCategory maps a cleanup error to a fixed word. Only sentinel errors are
+// matched; nothing from the error's text reaches the result.
+func dropCategory(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, repository.ErrNotFound):
+		return "storage_missing"
+	case errors.Is(err, storage.ErrConfig):
+		return "settings"
+	case errors.Is(err, storage.ErrKey):
+		return "invalid_key"
+	}
+	return "provider_error"
 }
 
 // Create adds a file and its first version from r, for in-core producers.
