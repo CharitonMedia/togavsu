@@ -12,6 +12,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -665,6 +666,20 @@ func fieldsFor(kind areaKind) map[string]headerField {
 	}
 }
 
+func unresolvedContactHeader(key string) (headerField, bool) {
+	for _, word := range strings.FieldsFunc(key, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+	}) {
+		switch word {
+		case "archive", "archived", "archival":
+			return headerField{field: fieldArchived, mode: modeUnresolved}, true
+		case "phone", "telephone", "mobile", "cellphone", "tel":
+			return headerField{field: fieldWorkPhone, mode: modeUnresolved}, true
+		}
+	}
+	return headerField{}, false
+}
+
 func planColumns(ctx context.Context, result *Result, spec memberSpec, header []string) ([]plannedColumn, error) {
 	known := fieldsFor(spec.kind)
 	spare := mappedHeaderBudget(known)
@@ -711,6 +726,9 @@ func planColumns(ctx context.Context, result *Result, spec memberSpec, header []
 		}
 		canonical := canonicalNames[key]
 		field, ok := known[canonical]
+		if !ok && (spec.area == areaContacts || spec.area == areaCompanies) {
+			field, ok = unresolvedContactHeader(key)
+		}
 		if ok && !repeated[key] && canonical != column {
 			// Keep variant status and phone headers as unresolved evidence.
 			switch field.field {
