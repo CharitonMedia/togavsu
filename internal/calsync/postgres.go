@@ -219,6 +219,15 @@ WHERE id = $1 AND external_event_id = $10 AND external_etag = $11 AND last_pushe
 	return err == nil, err
 }
 
+func (p *Postgres) AckQueuedRefresh(ctx context.Context, before, after Copy) error {
+	_, err := p.q(ctx).ExecContext(ctx, `UPDATE calendar_event_copies
+SET external_event_id = $2, external_etag = $3, external_updated_at = $4, busy = $5
+WHERE id = $1 AND external_event_id = $6 AND external_etag = $7 AND pending_seq > $8 AND pending_op <> ''`,
+		string(before.ID), nullText(after.ExternalID), after.ETag, nullTime(after.ExternalUpdated), bit(after.Busy),
+		before.ExternalID, before.ETag, before.Seq)
+	return err
+}
+
 func (p *Postgres) DeleteCopy(ctx context.Context, id domain.ID) error {
 	_, err := p.q(ctx).ExecContext(ctx, `DELETE FROM calendar_event_copies WHERE id = $1`, string(id))
 	return err

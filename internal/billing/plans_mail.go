@@ -148,11 +148,9 @@ func (s *Service) sendPlanMissedCharge(ctx context.Context, plan PaymentPlan, am
 // missed-charge addresses.
 func (s *Service) mailPlanStaff(ctx context.Context, plan PaymentPlan, who, subject, text string) {
 	to, _ := s.planStaff(ctx, plan.MatterID, who)
-	var extra []string
-	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
-		extra = append(extra, addr)
+	if err := s.sendChargeAlert(ctx, to, s.missedChargeExtraRecipients(ctx, to), Message{Subject: subject, Text: text}); err != nil {
+		logPlan("mail %q failed: %v", subject, err)
 	}
-	s.mailPlan(ctx, append(to, extra...), subject, text)
 }
 
 // sendPlanFailure emails the client the link to update the card or bank account, and

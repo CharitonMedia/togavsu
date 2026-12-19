@@ -134,6 +134,8 @@ type Store interface {
 	PutCopy(ctx context.Context, c Copy) error
 	// SaveRefresh saves the result only while the reconciled copy is unchanged.
 	SaveRefresh(ctx context.Context, before, after Copy) (bool, error)
+	// AckQueuedRefresh records a successful remote write alongside a newer queued operation.
+	AckQueuedRefresh(ctx context.Context, before, after Copy) error
 	DeleteCopy(ctx context.Context, id domain.ID) error
 	// Pending lists not-sent copies in the order they were changed.
 	Pending(ctx context.Context) ([]Copy, error)
@@ -292,6 +294,17 @@ func (m *Memory) SaveRefresh(_ context.Context, before, after Copy) (bool, error
 	}
 	m.copies[after.ID] = after
 	return true, nil
+}
+
+func (m *Memory) AckQueuedRefresh(_ context.Context, before, after Copy) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.copies[before.ID]
+	if ok && c.Pending != "" && c.Seq > before.Seq && c.ExternalID == before.ExternalID && c.ETag == before.ETag {
+		c.ExternalID, c.ETag, c.ExternalUpdated, c.Busy = after.ExternalID, after.ETag, after.ExternalUpdated, after.Busy
+		m.copies[c.ID] = c
+	}
+	return nil
 }
 
 func (m *Memory) DeleteCopy(_ context.Context, id domain.ID) error {

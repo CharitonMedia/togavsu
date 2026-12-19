@@ -539,6 +539,7 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	matter := domain.ID(q.Get("matter_id"))
 	unchecked := q.Get("conflicts") == "unchecked"
+	mine := q.Get("mine") == "true"
 	if unchecked {
 		if _, err := h.Svc.gate(r.Context(), p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead}); err != nil {
 			writeErr(w, err)
@@ -553,7 +554,7 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, more, err := h.Svc.ListMattersPage(r.Context(), p, MatterQuery{Status: q.Get("status"), Bare: true, Offset: from, Max: limit,
 		Keep: func(m domain.Matter) bool {
-			return (matter.IsZero() || m.ID == matter) && keep(m.Archived) && (!unchecked || h.Svc.unchecked(m.ID))
+			return (matter.IsZero() || m.ID == matter) && keep(m.Archived) && (!mine || matterAssignedTo(p.UserID, m.ResponsibleAttorneyID, m.AssignedStaffID)) && (!unchecked || h.Svc.unchecked(m.ID))
 		}})
 	if err != nil {
 		writeErr(w, err)
@@ -562,7 +563,7 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 	pg := page{Title: "Matters", CSRF: h.csrf(w, r), Matters: rows}
 	if more {
 		next := url.Values{}
-		for _, k := range []string{"status", "archived", "conflicts", "matter_id", "limit"} {
+		for _, k := range []string{"status", "archived", "conflicts", "matter_id", "mine", "limit"} {
 			if v := q.Get(k); v != "" {
 				next.Set(k, v)
 			}

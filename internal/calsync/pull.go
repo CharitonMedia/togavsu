@@ -180,6 +180,11 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, win Window, r
 				return err
 			}
 			if !saved {
+				// The next pull must recognize our own write without consuming a
+				// local edit that was queued while the provider call was in flight.
+				if err := e.d.Store.AckQueuedRefresh(ctx, before, c); err != nil {
+					return err
+				}
 				break
 			}
 			if err := e.auditNote(ctx, auditNote{link: lk.link.ID, field: "push", text: fmt.Sprintf("Refreshed calendar event %s", c.EventID)}); err != nil {

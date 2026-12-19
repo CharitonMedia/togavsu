@@ -23,17 +23,17 @@ func (s *Service) OpenMattersWidgetTop(ctx context.Context, p domain.Principal, 
 	}
 	widget := Widget{
 		ID: "my-open-matters", Title: "My open matters", PagePath: "/practice/matters",
-		Query: map[string]string{"status": StatusOpen}, Rows: []WidgetRow{},
+		Query: map[string]string{"status": StatusOpen, "mine": "true"}, Rows: []WidgetRow{},
 	}
 	if !matter.IsZero() {
 		widget.Query["matter_id"] = string(matter)
 	}
 	s.eachMatterInOrder(func(k *MatterKey) bool {
-		if (!matter.IsZero() && k.ID != matter) || k.Status != StatusOpen || k.ResponsibleAttorneyID != p.UserID && k.AssignedStaffID != p.UserID || !s.visibleMatter(ctx, p, k.ID) {
+		if (!matter.IsZero() && k.ID != matter) || k.Status != StatusOpen || !matterAssignedTo(p.UserID, k.ResponsibleAttorneyID, k.AssignedStaffID) || !s.visibleMatter(ctx, p, k.ID) {
 			return true
 		}
 		row, err := s.db.Matter(ctx, k.ID)
-		if err != nil {
+		if err != nil || row.Archived {
 			return true
 		}
 		widget.Rows = append(widget.Rows, WidgetRow{
@@ -43,6 +43,10 @@ func (s *Service) OpenMattersWidgetTop(ctx context.Context, p domain.Principal, 
 		return len(widget.Rows) != max
 	})
 	return widget, nil
+}
+
+func matterAssignedTo(user, attorney, staff domain.ID) bool {
+	return !user.IsZero() && (user == attorney || user == staff)
 }
 
 // eachMatterInOrder calls fn with every matter's key in list order (open first, newest
@@ -116,7 +120,7 @@ func (s *Service) ConflictWidgetTop(ctx context.Context, p domain.Principal, mat
 			return true
 		}
 		row, err := s.db.Matter(ctx, k.ID)
-		if err != nil {
+		if err != nil || row.Archived {
 			return true
 		}
 		widget.Rows = append(widget.Rows, WidgetRow{

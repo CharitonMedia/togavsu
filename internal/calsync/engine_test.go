@@ -1610,10 +1610,12 @@ func TestBusyRefreshKeepsAnEditQueuedDuringProviderPatch(t *testing.T) {
 			event := f.hearing("Original hearing title")
 			f.pull(f.firm)
 			title := "New title while paused"
+			moved := event.Start().Add(time.Hour)
+			end := event.End().Add(time.Hour)
 			f.set(SettingDetail, DetailTitle)
 			f.provider = beforePatchProvider{Provider: f.fake, beforePatch: func() {
 				f.set(SettingPaused, "true")
-				if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, event.ID, calendar.EventPatch{Title: &title}); err != nil {
+				if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, event.ID, calendar.EventPatch{Title: &title, StartsAt: &moved, EndsAt: &end}); err != nil {
 					t.Fatal(err)
 				}
 				if refused {
@@ -1628,11 +1630,17 @@ func TestBusyRefreshKeepsAnEditQueuedDuringProviderPatch(t *testing.T) {
 			}
 			f.provider = nil
 			f.sync.Forget(f.acct.ID)
+			f.pull(f.firm)
+			pending, err = f.mem.Pending(f.ctx)
+			stored, getErr := f.cal.StoredEvent(f.ctx, event.ID)
+			if err != nil || len(pending) != 1 || getErr != nil || !stored.Start().Equal(moved) {
+				t.Fatalf("pull while paused reverted the edit: pending=%+v event=%+v errors=%v, %v", pending, stored, err, getErr)
+			}
 			f.set(SettingPaused, "false")
 			if err := f.sync.Flush(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			if remote := f.remote(firmCal, event); remote.Title != title {
+			if remote := f.remote(firmCal, event); remote.Title != title || !remote.Start.Equal(moved) {
 				t.Fatalf("queued title did not reach outside calendar: %+v", remote)
 			}
 		})
