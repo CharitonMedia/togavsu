@@ -291,6 +291,14 @@ func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal)
 	return row, true, nil
 }
 
+// Doc Tender can change unlocked names and folders. The reviewed name stays
+// in ArrivedName and provenance, and the request still has to match provenance.
+func matchesPortableFiling(f fileRow, name, folder string) bool {
+	return f.ArrivedName == name &&
+		(f.Name == name || !isLocked(f, "name")) &&
+		(f.Folder == folder || !isLocked(f, "folder"))
+}
+
 func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal, row storedOriginal) (FileView, error) {
 	f, err := s.loadFile(ctx, domain.ID(row.FileID))
 	if err != nil {
@@ -299,7 +307,7 @@ func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal
 	if err := s.visible(ctx, p, f); err != nil {
 		return FileView{}, err
 	}
-	if f.Name != row.Name || f.MatterID != domain.ID(row.Matter) || f.Folder != row.Folder || f.ContactID != "" ||
+	if !matchesPortableFiling(f, row.Name, row.Folder) || f.MatterID != domain.ID(row.Matter) || f.ContactID != "" ||
 		f.AttorneyOnly || f.SharedWithClient || f.Library || f.Source != "importer" || f.CurrentVersionID != domain.ID(row.VersionID) ||
 		f.TrashedAt != zero || f.PurgedAt != zero || f.CreatedBy.IsZero() || f.CreatedBy == domain.SystemUserID || string(f.CreatedBy) != row.CreatedBy {
 		return FileView{}, ErrPortableConflict

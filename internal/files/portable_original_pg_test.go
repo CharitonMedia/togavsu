@@ -77,6 +77,16 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 		t.Fatalf("existing file changed: %q", keptBody)
 	}
 
+	tenderFolder, err := e.Service().FolderByName(ctx, e.Staff(), e.OpenMatter(), "Correspondence")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tender := e.Admin()
+	tender.Source = domain.SourceSystem
+	filed, err := e.Service().ApplyTender(ctx, tender, got.FileID, files.TenderUpdate{Name: "Tender Letter.pdf", Folder: "Correspondence"})
+	if err != nil || filed.File.Name != "Tender Letter.pdf" || filed.File.FolderID == nil || *filed.File.FolderID != tenderFolder.ID {
+		t.Fatalf("Doc Tender filing: %+v %v", filed, err)
+	}
 	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +110,7 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 		t.Fatalf("changed name: %v", err)
 	}
 	var name string
-	if err := e.Pool().QueryRowContext(ctx, `SELECT name FROM files WHERE id = $1`, string(got.FileID)).Scan(&name); err != nil || name != "Letter.pdf" {
+	if err := e.Pool().QueryRowContext(ctx, `SELECT name FROM files WHERE id = $1`, string(got.FileID)).Scan(&name); err != nil || name != "Tender Letter.pdf" {
 		t.Fatalf("name changed to %q (%v)", name, err)
 	}
 
@@ -125,6 +135,12 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 	}
 	if actor != string(e.Staff().UserID) || source != string(domain.SourceAPIToken) {
 		t.Fatalf("audit actor %s %s", actor, source)
+	}
+	if _, err := e.Service().Rename(ctx, e.Staff(), got.FileID, "Person renamed.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req); !errors.Is(err, files.ErrPortableConflict) {
+		t.Fatalf("replay after a person's filing change: %v", err)
 	}
 }
 
