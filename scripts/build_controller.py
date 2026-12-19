@@ -70,7 +70,7 @@ PROTECTED = {
     "docs/build/acceptance-release.json", "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/decisions/2026-12-08-doc-tender-rebuild.md",
     "docs/build/prompts/codex-review.md", "togavsu-initial-modules-prd.md", "docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md",
     "togavsu-features-batch3-prd.md", "docs/build/acceptance-batch3.json",
-    ".github/workflows/module-checkpoint.yml", "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json",
+    ".github/workflows/module-checkpoint.yml", "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json", "docs/build/module-tasks-layouts.json",
     "docs/decisions/2026-12-09-filed-text-records.md", "docs/build/acceptance-records.json",
     "docs/decisions/2026-12-11-failed-update-after-start.md",
 } | {"docs/modules/" + _m + "/SPEC.md" for _m in ("documents", "email", "client-portal", "lawpay-docuseal", "quickbooks")}

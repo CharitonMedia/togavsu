@@ -3751,6 +3751,7 @@ class LaneBackendTests(unittest.TestCase):
             "module review gate": {".github/workflows/module-checkpoint.yml": safe},
             "module review policy": {"docs/build/prompts/module-review.md": "scope\n"},
             "batch 3 module assignments": {"docs/build/module-tasks-batch3.json": "{}\n"},
+            "layout module assignments": {"docs/build/module-tasks-layouts.json": "{}\n"},
             "file record decision record": {"docs/decisions/2026-12-09-filed-text-records.md": "scope\n"},
             "file record acceptance index": {"docs/build/acceptance-records.json": "[]\n"},
             "update rollback decision record": {"docs/decisions/2026-12-11-failed-update-after-start.md": "scope\n"},
