@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -21,8 +22,17 @@ type Reader struct {
 }
 
 // View implements domain.MatterReader. Every firm user reaches every matter; only the
-// client scope is resolved here.
+// client scope is resolved here. A matter that isn't there is not_found, the same answer
+// as a missing record.
 func (r Reader) View(ctx context.Context, p domain.Principal, matterID domain.ID) (domain.MatterView, error) {
+	if r.Matters != nil {
+		if _, err := r.Matters.Get(ctx, matterID); err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return domain.MatterView{}, domain.NotFound("matter")
+			}
+			return domain.MatterView{}, err
+		}
+	}
 	client, err := r.clientMatter(ctx, p, matterID)
 	if err != nil {
 		return domain.MatterView{}, err

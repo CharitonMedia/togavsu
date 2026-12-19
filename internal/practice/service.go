@@ -42,7 +42,14 @@ type Service struct {
 // matterSource resolves client scope for the policy from this service's store.
 type matterSource struct{ s *Service }
 
+// A matter that isn't there is not_found, the same answer as a missing record.
 func (m matterSource) View(ctx context.Context, p domain.Principal, matterID domain.ID) (domain.MatterView, error) {
+	if _, err := m.s.db.Matter(ctx, matterID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return domain.MatterView{}, domain.NotFound("matter")
+		}
+		return domain.MatterView{}, err
+	}
 	return domain.MatterView{ClientMatter: m.s.clientMatter(ctx, p, matterID)}, nil
 }
 
