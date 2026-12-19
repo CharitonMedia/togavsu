@@ -20,6 +20,10 @@ import (
 type idemResult struct {
 	Status int
 	Body   any
+	// Refused marks a layout write whose mutation was rolled back inside the
+	// idempotent key's transaction, but the refusal itself was persisted so that
+	// a retry replays the refusal instead of re-running the change.
+	Refused bool
 }
 
 // layoutIdem is the dashboard's stored-response hook: movePanel replays the stored
@@ -29,6 +33,9 @@ func (a *App) layoutIdem(ctx context.Context, p domain.Principal, op, key string
 	res, replay, err := a.idempotentTx(ctx, p, op, key, body, func(ctx context.Context) (idemResult, error) {
 		status, out, err := fn(ctx)
 		if err != nil {
+			if ref, ok := err.(*domain.IdemRefusal); ok {
+				return idemResult{Status: ref.Status, Body: json.RawMessage(ref.Body), Refused: true}, nil
+			}
 			return idemResult{}, err
 		}
 		return idemResult{Status: status, Body: out}, nil
@@ -77,7 +84,24 @@ func (a *App) idempotentTxKeep(ctx context.Context, p domain.Principal, op, key 
 		if res, replay, err = idemCheck(ctx, tx, p, op, key, body, keep); err != nil || replay {
 			return err
 		}
+		// A savepoint before the work lets a refused layout write roll its change
+		// back while the key's lock is still held, so the refusal is recorded and a
+		// concurrent same-key request cannot race between the two. idemCheck ran
+		// first, so its stale-record delete is outside the savepoint.
+		if _, err := tx.ExecContext(ctx, `SAVEPOINT idem_work`); err != nil {
+			return err
+		}
 		if res, err = fn(ctx); err != nil {
+			return err
+		}
+		if res.Refused {
+			// The layout change was refused: undo the mutation but keep the
+			// transaction, and persist the refusal under this key while its
+			// advisory lock is still held.
+			if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT idem_work`); err != nil {
+				return err
+			}
+		} else if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT idem_work`); err != nil {
 			return err
 		}
 		out, err := json.Marshal(res.Body)

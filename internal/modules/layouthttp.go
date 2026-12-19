@@ -12,10 +12,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// errLayoutRefused rolls the mutation's transaction back while the HTTP answer
-// is kept and stored for a later retry.
-var errLayoutRefused = errors.New("layout refused")
-
 // Module screen layouts (manifest layout_pages). A module draws its screen in its frame,
 // so it reads and changes the viewer's arrangement with its API token and the frame's
 // context token (X-Togavsu-Context-Token): the call then runs as the viewer, and the
@@ -83,22 +79,15 @@ func (h *Handler) layoutMutate(fn handlerFunc) http.HandlerFunc {
 			if rec.Code >= http.StatusInternalServerError {
 				return 0, nil, errors.New("layout write failed")
 			}
-			if rec.Code >= http.StatusBadRequest {
-				return 0, nil, errLayoutRefused
-			}
 			body := append([]byte(nil), bytes.TrimSpace(rec.Body.Bytes())...)
 			if len(body) == 0 {
 				body = []byte("null")
 			}
+			if rec.Code >= http.StatusBadRequest {
+				return rec.Code, nil, &domain.IdemRefusal{Status: rec.Code, Body: body}
+			}
 			return rec.Code, json.RawMessage(body), nil
 		})
-		if errors.Is(err, errLayoutRefused) && rec != nil {
-			if h.Remember != nil {
-				_ = h.Remember(r.Context(), c.Principal, op, key, raw, rec.Code, bytes.TrimSpace(rec.Body.Bytes()))
-			}
-			copyRecorded(w, rec)
-			return
-		}
 		if err != nil {
 			if rec != nil && rec.Code >= http.StatusInternalServerError {
 				copyRecorded(w, rec)
