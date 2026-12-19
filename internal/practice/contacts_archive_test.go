@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -15,6 +17,9 @@ import (
 )
 
 func TestContactsArchiveAuthorizationAndAudit(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("TMPDIR", tempDir)
+	t.Setenv("TMP", tempDir)
 	f := newContactFixture(t)
 	ctx := context.Background()
 	visible, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, FullName: "Archive Example", Archived: true})
@@ -41,6 +46,9 @@ func TestContactsArchiveAuthorizationAndAudit(t *testing.T) {
 		t.Fatalf("staff response %d", resp.Code)
 	}
 	h.RefreshPrincipal = func(*http.Request) (domain.Principal, error) {
+		if entries, err := os.ReadDir(tempDir); err != nil || len(entries) != 0 {
+			t.Fatalf("archive left temporary files before authorization: %v (%v)", entries, err)
+		}
 		return domain.Principal{UserID: f.admin.UserID, Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceUI}, nil
 	}
 	resp = httptest.NewRecorder()
@@ -81,5 +89,17 @@ func TestContactsArchiveAuthorizationAndAudit(t *testing.T) {
 	}
 	if !auditHas(f.db.Audits(), "contact_export", "download_zip") {
 		t.Fatal("missing archive audit entry")
+	}
+}
+
+func TestContactsZIPBufferLimit(t *testing.T) {
+	archive := contactsZIPBuffer{limit: 4}
+	if n, err := archive.Write([]byte("1234")); n != 4 || err != nil {
+		t.Fatalf("write at limit: %d, %v", n, err)
+	}
+	n, err := archive.Write([]byte("5"))
+	var api *domain.APIError
+	if n != 0 || !errors.As(err, &api) || api.HTTPStatus() != http.StatusRequestEntityTooLarge || archive.data.String() != "1234" {
+		t.Fatalf("write past limit: %d, %v, buffer %q", n, err, archive.data.String())
 	}
 }
