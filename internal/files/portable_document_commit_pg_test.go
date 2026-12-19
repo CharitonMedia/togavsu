@@ -450,6 +450,80 @@ func TestCommitRejectsEnclosingTransaction(t *testing.T) {
 	assertNoFile(t, w)
 }
 
+func TestCommitOverlappingUploadsDoNotDeadlock(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	first := w.approve(t)
+	secondBody := "synthetic-original-bytes-second-9f3c2a7b"
+	secondArchive := originalArchiveFor(t, "file-2", "ver-2", secondBody)
+	if err := w.source.RegisterEvidence(ctx, w.admin, portableimport.Evidence{
+		FirmID: w.install, Reference: "evidence-2", Revision: revCurrent, Namespace: namespaceOK,
+		SourceSystem: verifiedSys, DatasetID: verifiedSet, Payload: []byte(secretRaw),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.stageReferenced(t, "job-2", "evidence-2", secondArchive)
+	second := w.approveJob(t, "job-2", "evidence-2", "Second.pdf")
+	arrived := make(chan struct{}, 2)
+	release := make(chan struct{})
+	files.SetPortableImportFault(func() error {
+		arrived <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-time.After(5 * time.Second):
+			return errors.New("the other commit did not reach its inserted rows")
+		}
+	})
+	t.Cleanup(func() { files.SetPortableImportFault(nil) })
+	type outcome struct {
+		result portabledocumentcommit.Result
+		err    error
+	}
+	done := make(chan outcome, 2)
+	for _, req := range []portabledocumentcommit.Request{first, second} {
+		go func(req portabledocumentcommit.Request) {
+			result, err := w.commit.Commit(context.Background(), w.admin, req)
+			done <- outcome{result, err}
+		}(req)
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-arrived:
+		case <-time.After(5 * time.Second):
+			close(release)
+			t.Fatal("a commit did not insert its file before taking the authorization lock")
+		}
+	}
+	close(release)
+	results := make([]portabledocumentcommit.Result, 0, 2)
+	for i := 0; i < 2; i++ {
+		select {
+		case got := <-done:
+			if got.err != nil {
+				t.Fatalf("overlapping commit: %v", got.err)
+			}
+			results = append(results, got.result)
+		case <-time.After(5 * time.Second):
+			t.Fatal("overlapping commit did not finish")
+		}
+	}
+	if results[0].FileID == "" || results[0].FileID == results[1].FileID || results[0].Repeated || results[1].Repeated {
+		t.Fatalf("results %+v %+v", results[0], results[1])
+	}
+	if count(t, w.pool, `SELECT count(*) FROM files`) != 2 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 2 {
+		t.Fatal("overlapping commits did not store both originals")
+	}
+	seen := map[string]bool{}
+	for _, got := range results {
+		body := committedVersion(t, w, w.admin, got.FileID, got.VersionID)
+		seen[body] = true
+	}
+	if !seen[originalBody] || !seen[secondBody] {
+		t.Fatalf("stored bytes %+v", seen)
+	}
+}
+
 func TestCommitConcurrentReplay(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -573,6 +647,27 @@ func (w *world) stage(t *testing.T, job string, raw []byte) {
 	}
 }
 
+func (w *world) stageReferenced(t *testing.T, job, reference string, raw []byte) {
+	t.Helper()
+	ctx := context.Background()
+	scope := portableimport.Scope{Owner: w.install, Job: job}
+	if _, err := w.repo.Stage(ctx, scope, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	payload := sha256.Sum256([]byte(secretRaw))
+	if err := w.source.RecordEvidenceReview(ctx, w.admin, portablesource.EvidenceReview{
+		FirmID: w.install, ProfileID: profileID, JobID: job, ArchiveSHA256: hex.EncodeToString(sum[:]),
+		Reference: reference, Revision: revCurrent, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet,
+		PayloadSHA256: hex.EncodeToString(payload[:]),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.source.Confirm(ctx, w.admin, portablesource.Confirmation{FirmID: w.install, ProfileID: profileID, JobID: job, EvidenceReference: reference, EvidenceRevision: revCurrent}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (w *world) approve(t *testing.T) portabledocumentcommit.Request {
 	t.Helper()
 	ctx := context.Background()
@@ -589,6 +684,24 @@ func (w *world) approve(t *testing.T) portabledocumentcommit.Request {
 		t.Fatal(err)
 	}
 	return portabledocumentcommit.Request{FirmID: w.install, JobID: "job-1", Revision: revision}
+}
+
+func (w *world) approveJob(t *testing.T, job, reference, name string) portabledocumentcommit.Request {
+	t.Helper()
+	ctx := context.Background()
+	ask := portabledocumentapproval.Request{
+		FirmID: w.install, JobID: job, ProfileID: profileID, EvidenceReference: reference, EvidenceRevision: revCurrent,
+		MatterID: string(w.env.OpenMatter()), FolderID: string(w.folder), DisplayName: name,
+	}
+	revision, err := w.approval.Revision(ctx, w.admin, ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask.Revision = revision
+	if _, err := w.approval.Approve(ctx, w.admin, ask); err != nil {
+		t.Fatal(err)
+	}
+	return portabledocumentcommit.Request{FirmID: w.install, JobID: job, Revision: revision}
 }
 
 func approvalFrom(w *world, req portabledocumentcommit.Request) portabledocumentapproval.Request {
@@ -765,14 +878,19 @@ func reason(t *testing.T, err error) string {
 
 func originalArchive(t *testing.T, body string) []byte {
 	t.Helper()
+	return originalArchiveFor(t, sourceFile, sourceVer, body)
+}
+
+func originalArchiveFor(t *testing.T, fileID, versionID, body string) []byte {
+	t.Helper()
 	folder := `{"entity":"folders","id":"folder-1"}`
 	streams := map[string]string{
 		"matters":       `{"id":"matter-1"}`,
 		"folders":       `{"id":"folder-1"}`,
-		"files":         `{"id":"` + sourceFile + `","current_version":{"entity":"file_versions","id":"` + sourceVer + `"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":` + folder + `}`,
-		"file_versions": versionLine(sourceVer, sourceFile, body),
+		"files":         `{"id":"` + fileID + `","current_version":{"entity":"file_versions","id":"` + versionID + `"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":` + folder + `}`,
+		"file_versions": versionLine(versionID, fileID, body),
 	}
-	return buildDocumentArchive(t, streams, map[string]string{"documents/" + sourceFile + "/" + sourceVer + "/original": body})
+	return buildDocumentArchive(t, streams, map[string]string{"documents/" + fileID + "/" + versionID + "/original": body})
 }
 
 func versionLine(id, fileID, body string) string {

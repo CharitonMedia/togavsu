@@ -368,9 +368,16 @@ type PortableAuthorization struct {
 // LockPortableAuthorization reads the caller, the original approver, and the
 // destination folder under row locks. The caller must already be inside this
 // service's file transaction. The locks stay until that transaction ends.
-// User ids are locked in id order, then the folder, so two commits do not
-// deadlock on the same rows. An empty folder is a matter-root original and
-// has no folder row to hold.
+// User ids are locked in id order, then the folder.
+//
+// The lock is FOR NO KEY UPDATE. The file and provenance inserts earlier in
+// this transaction already hold FOR KEY SHARE on the administrator through
+// saved_by and created_by. FOR UPDATE conflicts with another transaction's
+// key-share lock, so two valid commits would deadlock. FOR NO KEY UPDATE does
+// not. It still conflicts with UPDATE and DELETE, so a revocation or a folder
+// move waits until this transaction ends, or it has already committed and
+// this read sees it. An empty folder is a matter-root original and has no
+// folder row to hold.
 func (s *Service) LockPortableAuthorization(ctx context.Context, callerID, approverID, matterID, folderID domain.ID) (PortableAuthorization, error) {
 	if s == nil || s.st == nil || audit.Tx(ctx, s.st.pool) == nil {
 		return PortableAuthorization{}, ErrPortableAuthorization
@@ -410,7 +417,7 @@ func (s *Service) LockPortableAuthorization(ctx context.Context, callerID, appro
 func (s *Service) lockedAdministrator(ctx context.Context, id domain.ID) (bool, error) {
 	var roles string
 	var active, mustChange int64
-	err := s.st.row(ctx, `SELECT roles, active, must_change_password FROM users AS portable_auth_user WHERE id = ? FOR UPDATE`, string(id)).Scan(&roles, &active, &mustChange)
+	err := s.st.row(ctx, `SELECT roles, active, must_change_password FROM users AS portable_auth_user WHERE id = ? FOR NO KEY UPDATE`, string(id)).Scan(&roles, &active, &mustChange)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -426,7 +433,7 @@ func (s *Service) lockedAdministrator(ctx context.Context, id domain.ID) (bool, 
 
 func (s *Service) lockedFolder(ctx context.Context, id, matter domain.ID) (bool, error) {
 	var got string
-	err := s.st.row(ctx, `SELECT matter_id FROM folders AS portable_auth_folder WHERE id = ? FOR UPDATE`, string(id)).Scan(&got)
+	err := s.st.row(ctx, `SELECT matter_id FROM folders AS portable_auth_folder WHERE id = ? FOR NO KEY UPDATE`, string(id)).Scan(&got)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
