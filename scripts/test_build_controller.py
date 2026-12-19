@@ -5797,6 +5797,19 @@ class RolloverControllerTests(unittest.TestCase):
         self.assertIs(self.controller.state["rollover_notices"][0]["commented"], True)
         self.assertEqual(len(self.comments()), 1)
 
+    def test_a_lane_that_meets_a_limit_another_lane_found_is_told_once(self):
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00", stays=True)
+        self.remote.cursor = limited
+        self.remote.limits = lambda: {"cursor-tag": {"since": "2026-12-19T03:00:00+00:00", "reset_given": True,
+                                                     "until": "2026-12-19T07:00:00+00:00", "detail": "limit"}}
+        snapshot = {"status": "FINISHED", "run_id": "run-old", "git": {"branches": []}}
+        for _ in range(2):
+            self.controller.followup("one", self.record, snapshot, "sync:abc", "Merge main", repair=False)
+        notices = self.controller.state["rollover_notices"]
+        self.assertEqual(len(notices), 1)
+        self.assertTrue(notices[0]["stays"])
+
     def test_a_launch_that_finds_every_worker_limited_is_known_unsent(self):
         del self.controller.tasks["one"]
 
@@ -5970,6 +5983,11 @@ class RolloverPackageTests(unittest.TestCase):
     def test_a_recovered_429_before_another_failure_is_not_a_limit(self):
         (self.runner / "lane-errors.txt").write_text("Error: HTTP 429 Too Many Requests, retrying\nretried\n"
                                                      "Error: build failed: undefined: Store\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])
+        shutil.rmtree(self.runner / "lane-pack")
+        (self.runner / "lane-errors.txt").write_text("HTTP 429 Too Many Requests\nRetry-After: 900\nretried\n"
+                                                     "panic: build broke\n")
         self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
         self.assertIsNone(self.result()["limit"])
 

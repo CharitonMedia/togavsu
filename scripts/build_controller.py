@@ -1436,8 +1436,7 @@ class ActionsRemote(Remote):
         # The one re-request a run gets when Cursor's finish or its commits lack this run's ID. Recorded before the
         # POST, so a lost response is found by its marker; a second miss stops for the operator.
         mark = TAG_REREQUEST_MARK.format(id=entry["id"])
-        # The branch as the re-request found it: a limit reply to the re-request counts only if nothing moved since.
-        entry["rerequested"] = {"time": now(), "why": why[:300], "head": self.branch_head(agent["branch"])}
+        entry["rerequested"] = {"time": now(), "why": why[:300]}
         self.store(registry)
         comment = self.gh("issues/" + str(agent["pr"]) + "/comments", "POST", {"body": "@cursor Request ID: " + entry["id"]
             + "\n\n" + why + TAG_ID_RULE.format(id=entry["id"]) + "\n\n" + mark})
@@ -1547,10 +1546,10 @@ class ActionsRemote(Remote):
                 changed = True
         if changed:
             self.store(registry)
-        # Acknowledgements of this window only: a re-request Cursor answers with its limit is a refusal too, though
-        # the original tag was acknowledged.
-        window_ids = {c["id"] for c in window}
-        if (self.rollover and not any(a in window_ids for a in acks) and not entry.get("limit")
+        # Only an unacknowledged first tag can be refused. A re-request follows work Cursor already pushed under
+        # this run; refusing the run would strand that work, so a limit reply there is left to the re-request's own
+        # timeout, which stops for the integration lead.
+        if (self.rollover and not acks and not rereq and not entry.get("limit")
                 and not any(ids(c) == {rid} for c in fresh) and not self.dry):
             # Cursor answered the tag with its usage limit instead of starting an agent. Nothing runs on this tag,
             # so the tag is deleted (a late start after the reset can't pick it up) and the run counts as refused,
@@ -1562,9 +1561,8 @@ class ActionsRemote(Remote):
             refusal = next((c for c in first if TAG_WORKING not in body(c) and not ids(c) and TAG_LIMIT_TEXT.search(body(c))
                             and "bugbot" not in body(c).lower() and TAG_AGENT_LINK not in body(c)
                             and c.get("updated_at") in (None, c.get("created_at"))), None)
-            # Nothing pushed since the tag (or the re-request) it answers: the branch is where it was then.
-            since_head = rereq.get("head") if rereq else entry.get("base")
-            if refusal and (not since_head or self.branch_head(agent["branch"]) != since_head):
+            # Nothing pushed since the tag it answers: the branch is where it was then.
+            if refusal and entry.get("base") and self.branch_head(agent["branch"]) != entry["base"]:
                 refusal = None
             if refusal and not entry.get("prompt_z") and entry.get("comment_id"):
                 # A run tagged by an older controller kept no copy of its instruction: keep the tag's own text before
@@ -1947,6 +1945,13 @@ class Controller:
             record["waiting"] = ("Cursor's GitHub app is at its usage limit; this lane stays with Cursor on its branch "
                                  "and resumes after " if error.stays
                                  else "Every build worker is at its usage limit; next try after ") + error.until
+            limit = self.remote.limits().get(TAG_WORKER, {}) if error.stays and hasattr(self.remote, "limits") else {}
+            if error.stays and not key.startswith("rollover:") and record.get("waiting_noticed") != limit.get("since"):
+                # A lane that never hit the limit itself (another lane reported it) is told once per limit too.
+                record["waiting_noticed"] = limit.get("since")
+                self.add_notice(task, record, {"run_id": "wait:" + key, "from": TAG_WORKER, "to": None,
+                                               "until": error.until, "reset_given": limit.get("reset_given"),
+                                               "detail": limit.get("detail", ""), "stays": True})
             self.save()
             return
         except Exception:
