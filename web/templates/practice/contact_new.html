@@ -166,8 +166,8 @@
   </section>
   <section class="card">
     <h2>Sensitive fields</h2>
-    {{if $s.CanSetID}}<p>Togavsu encrypts the {{if $org}}EIN{{else}}SSN{{end}} when you save it and never shows it again. Only attorneys and admins can set it.</p>
-    {{else}}<p>Only attorneys and admins can set an SSN or EIN.</p>{{end}}
+    {{if $s.CanSetID}}<p>Togavsu encrypts the {{if $org}}EIN{{else}}SSN{{end}} when you save it. The contact page shows the last four digits. Press Show to see the full number; the contact's history records each view.</p>
+    {{else}}<p>Your role can't set an SSN or EIN.</p>{{end}}
   </section>
 </aside>
 </div>

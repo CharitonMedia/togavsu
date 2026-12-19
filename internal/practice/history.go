@@ -235,7 +235,7 @@ func (s *Service) fileEventAllows(ctx context.Context, p domain.Principal, row d
 	if row.RecordType == "file_upload" {
 		return row.UploadOwner(p)
 	}
-	if row.RecordType != "file" || p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) {
+	if row.RecordType != "file" || domain.FirmPerson(p) {
 		return true
 	}
 	reader, ok := s.db.(interface {
@@ -362,7 +362,7 @@ func (s *Service) DeleteEvent(ctx context.Context, id domain.ID) (err error) {
 
 // FeedAllows reports whether p may see row in the Activities feed: not on a walled
 // matter p is not on, not about a contact p cannot read, and not naming an
-// attorney-only file unless p is an attorney or admin. The core's event list
+// attorney-only file unless p is an attorney, staff member or admin. The core's event list
 // (listEvents) applies it to every row of core.events.
 func (s *Service) FeedAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
 	return s.feedAllows(ctx, p, row)

@@ -248,8 +248,8 @@ func (s *Service) VerifyProfile(ctx context.Context, p domain.Principal, id doma
 	if p.Source != domain.SourceUI {
 		return CourtProfile{}, domain.Forbidden("only a person signed in to Togavsu approves a court profile")
 	}
-	if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) {
-		return CourtProfile{}, domain.Forbidden("an admin or attorney approves court profiles")
+	if !domain.FirmPerson(p) {
+		return CourtProfile{}, domain.Forbidden("your role can't approve court profiles")
 	}
 	err := audit.WithTx(ctx, s.pool, func(ctx context.Context) error {
 		db := audit.Conn(ctx, s.pool)

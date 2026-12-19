@@ -97,7 +97,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 {{define "panel-new-entry"}}
 <details class="new"{{if or .Error .Prefill.On}} open{{end}}>
 <summary class="button primary">New entry</summary>
-<p class="hint">An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the lead attorney. Entries can't be edited or deleted. An attorney or admin fixes one by reversing it.</p>
+<p class="hint">An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the lead attorney. Entries can't be edited or deleted. Fix one by reversing it.</p>
 {{if .Prefill.On}}<p class="hint">Filled in from a bank line. Pick the matter, check the rest, and post. Togavsu then matches the entry to the bank line.</p>{{end}}
 <form method="post" action="/trust/ledger" class="grid">
   <input type="hidden" name="csrf" value="{{.CSRF}}">

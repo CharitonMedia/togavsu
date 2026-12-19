@@ -24,8 +24,8 @@ import (
 // unsigned trust_reconciliations row through the Reconcile service, and the signed
 // version and its report stay. Signing the new row makes the next version.
 //
-// Access: signing needs a role listed in trust.recon_signoff_roles (default attorney
-// and admin); reopening needs the admin role; reading needs trust read. Every call is
+// Access: signing needs a role listed in trust.recon_signoff_roles (default attorney,
+// staff and admin); reopening needs the admin role; reading needs trust read. Every call is
 // about one bank account, so a caller outside the wall of any matter with money in the
 // account gets not_found and nothing is stored, as for import and matching.
 

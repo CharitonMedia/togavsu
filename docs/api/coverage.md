@@ -91,7 +91,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | contact-channels, bulk | `POST` | `/api/v1/contact-tags:bulk` | `bulkContactTag` | required:bulkContactTag | admin, attorney, staff | contacts:write |
 | contacts | `POST` | `/api/v1/contacts/capture` | `captureContact` | required:captureContact | admin, attorney, staff | contacts:read, contacts:write |
 | contacts, contact-channels | `GET` | `/api/v1/contacts/lookup-phone` | `lookupContactPhone` | required:lookupContactPhone | admin, attorney, staff | contacts:read |
-| contacts, merge | `POST` | `/api/v1/contacts/{contact_id}/merge` | `mergeContact` | required:mergeContact | admin, attorney | contacts:write |
+| contacts, merge | `POST` | `/api/v1/contacts/{contact_id}/merge` | `mergeContact` | required:mergeContact | admin, attorney, staff | contacts:write |
 | matters, matter-glance, include-extensions | `GET` | `/api/v1/matters` | `listMatter` | required:listMatter | admin, attorney, staff, client | matters:read |
 | matters, matter-glance, include-extensions | `POST` | `/api/v1/matters` | `createMatter` | required:createMatter | admin, attorney, staff | matters:write |
 | matters, matter-glance, include-extensions | `GET` | `/api/v1/matters/{matter_id}` | `getMatter` | required:getMatter | admin, attorney, staff, client | matters:read |
@@ -103,7 +103,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | matter-close | `GET` | `/api/v1/matters/{matter_id}/close-preview` | `previewMatterClose` | required:previewMatterClose | admin, attorney, staff | matters:read |
 | matter-close | `POST` | `/api/v1/matters/{matter_id}/close` | `closeMatter` | required:closeMatter | admin, attorney, staff | matters:write |
 | matter-reopen | `POST` | `/api/v1/matters/{matter_id}/reopen` | `reopenMatter` | required:reopenMatter | admin, attorney | matters:write |
-| matters, merge | `POST` | `/api/v1/matters/{matter_id}/merge` | `mergeMatter` | required:mergeMatter | admin, attorney | matters:write |
+| matters, merge | `POST` | `/api/v1/matters/{matter_id}/merge` | `mergeMatter` | required:mergeMatter | admin, attorney, staff | matters:write |
 | missing-case-number | `GET` | `/api/v1/worklists/matters-missing-case-number` | `listMattersMissingCaseNumber` | required:listMattersMissingCaseNumber | admin, attorney, staff | matters:read |
 | activity | `GET` | `/api/v1/matters/{matter_id}/timeline` | `listMatterTimeline` | required:listMatterTimeline | admin, attorney, staff | events:read |
 | matter-parties | `GET` | `/api/v1/matter-parties` | `listMatterParty` | required:listMatterParty | admin, attorney, staff | matters:read |
@@ -375,15 +375,15 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | storage-moves | `POST` | `/api/v1/storage-moves/{storage_move_id}/confirm` | `confirmStorageMove` | required:confirmStorageMove | admin | files:write |
 | doc-tender | `GET` | `/api/v1/doc-tender/jobs` | `listDocTenderJobs` | required:listDocTenderJobs | admin, attorney, staff | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/doc-tender/jobs/{job_id}` | `getDocTenderJob` | required:getDocTenderJob | admin, attorney, staff | doc_tender:read |
-| doc-tender | `POST` | `/api/v1/doc-tender/jobs/{job_id}/retry` | `retryDocTenderJob` | required:retryDocTenderJob | admin, attorney | doc_tender:write |
-| doc-tender | `GET` | `/api/v1/doc-tender/exceptions` | `listDocTenderException` | required:listDocTenderException | admin, attorney | doc_tender:read |
-| doc-tender | `GET` | `/api/v1/doc-tender/exceptions/{exception_id}` | `getDocTenderException` | required:getDocTenderException | admin, attorney | doc_tender:read |
-| doc-tender | `POST` | `/api/v1/doc-tender/exceptions/{exception_id}/resolve` | `resolveDocTenderException` | required:resolveDocTenderException | admin, attorney | doc_tender:write |
+| doc-tender | `POST` | `/api/v1/doc-tender/jobs/{job_id}/retry` | `retryDocTenderJob` | required:retryDocTenderJob | admin, attorney, staff | doc_tender:write |
+| doc-tender | `GET` | `/api/v1/doc-tender/exceptions` | `listDocTenderException` | required:listDocTenderException | admin, attorney, staff | doc_tender:read |
+| doc-tender | `GET` | `/api/v1/doc-tender/exceptions/{exception_id}` | `getDocTenderException` | required:getDocTenderException | admin, attorney, staff | doc_tender:read |
+| doc-tender | `POST` | `/api/v1/doc-tender/exceptions/{exception_id}/resolve` | `resolveDocTenderException` | required:resolveDocTenderException | admin, attorney, staff | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/files/{file_id}/doc-tender-result` | `getDocTenderResult` | required:getDocTenderResult | admin, attorney, staff | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/files/{file_id}/doc-tender-status` | `getDocTenderStatus` | required:getDocTenderStatus | admin, attorney, staff | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/doc-tender/summaries` | `getDocTenderSummaries` | required:getDocTenderSummaries | admin, attorney, staff | doc_tender:read |
-| doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-reprocess` | `reprocessDocTenderFile` | required:reprocessDocTenderFile | admin, attorney | doc_tender:write |
-| doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-rerun` | `rerunDocTenderFile` | required:rerunDocTenderFile | admin, attorney | doc_tender:write |
+| doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-reprocess` | `reprocessDocTenderFile` | required:reprocessDocTenderFile | admin, attorney, staff | doc_tender:write |
+| doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-rerun` | `rerunDocTenderFile` | required:rerunDocTenderFile | admin, attorney, staff | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/doc-tender/model-choices` | `getDocTenderModelChoices` | required:getDocTenderModelChoices | admin | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/doc-tender/categories` | `listDocCategory` | required:listDocCategory | admin, attorney, staff | doc_tender:read |
 | doc-tender | `POST` | `/api/v1/doc-tender/categories` | `createDocCategory` | required:createDocCategory | admin | doc_tender:write |

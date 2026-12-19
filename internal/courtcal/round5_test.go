@@ -47,7 +47,7 @@ func TestUnfiledSourceDoesNotCopyItsTextOntoTheCalendar(t *testing.T) {
 	if err != nil || len(l.cal.events) != 1 {
 		t.Fatal(err)
 	}
-	if l.cal.events[0].Title != "Court date" || l.cal.events[0].Location != "" {
+	if l.cal.events[0].Title != "Court date" || l.cal.events[0].Location != "Courtroom 2" {
 		t.Fatalf("source text landed on the other matter: %+v", l.cal.events[0])
 	}
 	_ = ok

@@ -274,7 +274,7 @@ func canPrefill(entryType string, canDeposit, canWithdraw bool) bool {
 
 // errPrefillType is the ledger page's error when a Create ledger entry link asks for an
 // entry the viewer can't post.
-const errPrefillType = "You can't post this entry for the bank line. An attorney or admin creates that entry."
+const errPrefillType = "You can't post this entry for the bank line. Your role can't create that entry."
 
 // prefillFrom reads the new-entry prefill from the ledger page's query. A prefill for an
 // entry type the viewer can't post is dropped, so the form never offers a wrong-direction

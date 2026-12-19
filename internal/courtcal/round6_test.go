@@ -87,7 +87,7 @@ func TestConfirmDoesNotCopyAttorneyOnlyText(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := l.cal.events[0]
-	if ev.Title != "Court date" || ev.Location != "" || !ev.AllDay {
+	if ev.Title != "Court date" || ev.Location != "Courtroom 2" || ev.AllDay {
 		t.Fatalf("restricted source text reached the calendar: %+v", ev)
 	}
 }

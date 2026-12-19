@@ -257,7 +257,7 @@ func courtRules(reg *settings.Registry) func(context.Context) ([]courtcal.Rule, 
 
 func courtReaders(pool *sql.DB, matters *practice.Service) func(context.Context, domain.ID) ([]domain.Principal, error) {
 	return func(ctx context.Context, matter domain.ID) ([]domain.Principal, error) {
-		people, err := usersWithRole(ctx, pool, domain.RoleAdmin, domain.RoleAttorney)
+		people, err := usersWithRole(ctx, pool, domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff)
 		if err != nil {
 			return nil, err
 		}

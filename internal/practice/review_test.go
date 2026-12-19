@@ -464,7 +464,7 @@ func TestContactHistoryCardAndSSNRedaction(t *testing.T) {
 	if !historyField(staffRows, "phone_e164") || !historyField(staffRows, "email") || !historyField(staffRows, "line1") || !historyField(staffRows, "tag") {
 		t.Fatal(staffRows)
 	}
-	if !historyRedacted(staffRows, "ssn_ein_ciphertext") {
+	if !historyHas(staffRows, "ssn_ein_ciphertext", "", "changed") {
 		t.Fatal(staffRows)
 	}
 	raw, err := json.Marshal(staffRows)
@@ -472,7 +472,7 @@ func TestContactHistoryCardAndSSNRedaction(t *testing.T) {
 		t.Fatal(err, string(raw))
 	}
 	status, body := getAPI(t, svc, staff, "/api/v1/contacts/"+string(contact.ID)+"/history")
-	if status != 200 || strings.Contains(body, secret) || !strings.Contains(body, `"redacted":true`) || !strings.Contains(body, "+15555550100") {
+	if status != 200 || strings.Contains(body, secret) || !strings.Contains(body, "+15555550100") {
 		t.Fatalf("contact history api %d %s", status, body)
 	}
 	page := getHTML(t, svc, staff, "/practice/contacts/"+string(contact.ID))
@@ -487,9 +487,9 @@ func TestContactHistoryCardAndSSNRedaction(t *testing.T) {
 	if err != nil || opened.SSNEINCiphertext != secret {
 		t.Fatal(err, opened.SSNEINCiphertext)
 	}
-	hiddenID, err := svc.GetContact(ctx, staff, contact.ID)
-	if err != nil || hiddenID.SSNEINCiphertext != "" {
-		t.Fatal(err, hiddenID.SSNEINCiphertext)
+	staffID, err := svc.GetContact(ctx, staff, contact.ID)
+	if err != nil || staffID.SSNEINCiphertext != secret {
+		t.Fatal(err, staffID.SSNEINCiphertext)
 	}
 	stored, err := svc.db.Contact(ctx, contact.ID)
 	if err != nil || strings.Contains(stored.SSNEINCiphertext, secret) || !strings.HasPrefix(stored.SSNEINCiphertext, sealPrefix) {

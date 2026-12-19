@@ -50,8 +50,8 @@ func TestAC008InvoiceLifecycle(t *testing.T) {
 		t.Fatalf("second draft should find nothing unbilled: %v", err)
 	}
 
-	// Staff drafts but cannot approve or send.
-	wantCode(t, mustErr(f.svc.ApproveInvoice(f.ctx, f.staff, inv.ID)), domain.CodeForbidden)
+	// Staff draft, approve and send the same as attorneys; an accountant can't approve.
+	wantCode(t, mustErr(f.svc.ApproveInvoice(f.ctx, f.accountant, inv.ID)), domain.CodeForbidden)
 	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.attorney, inv.ID, "email")), domain.CodeConflict)
 	if _, err := f.svc.ApproveInvoice(f.ctx, f.attorney, inv.ID); err != nil {
 		t.Fatal(err)
@@ -440,7 +440,7 @@ func TestAC026FlatFeeReadyToApply(t *testing.T) {
 		t.Fatalf("ready row: %+v", row)
 	}
 	before := f.snapshot()
-	wantCode(t, mustErr2(f.svc.ApplyFlatFee(f.ctx, f.staff, m.ID, client, f.account, 1500_00)), domain.CodeForbidden)
+	wantCode(t, mustErr2(f.svc.ApplyFlatFee(f.ctx, f.accountant, m.ID, client, f.account, 1500_00)), domain.CodeForbidden)
 	wantCode(t, mustErr2(f.svc.ApplyFlatFee(f.ctx, f.attorney, m.ID, client, f.account, 1400_00)), domain.CodeValidation)
 	wantCode(t, mustErr2(f.svc.ApplyFlatFee(f.ctx, f.attorney, m.ID, client, f.account, 0)), domain.CodeValidation)
 	if f.snapshot() != before {
@@ -607,7 +607,7 @@ func TestApplyTrustAndReverse(t *testing.T) {
 	if err != nil || !col.Show || col.DefaultClient != client || col.Balance != 500_00 || col.Suggested != 200_00 {
 		t.Fatalf("collections: %v %+v", err, col)
 	}
-	wantCode(t, mustErr2(f.svc.ApplyTrust(f.ctx, f.staff, inv.ID, client, f.account, 100_00)), domain.CodeForbidden)
+	wantCode(t, mustErr2(f.svc.ApplyTrust(f.ctx, f.accountant, inv.ID, client, f.account, 100_00)), domain.CodeForbidden)
 	wantCode(t, mustErr2(f.svc.ApplyTrust(f.ctx, f.attorney, inv.ID, client, f.account, 600_00)), domain.CodeValidation)
 	// Below zero is never blocked: the trust service posts and flags.
 	pay, _, err := f.svc.ApplyTrust(f.ctx, f.attorney, inv.ID, client, f.account, 300_00)
@@ -807,7 +807,7 @@ func TestWriteOffAndLateInterest(t *testing.T) {
 	inv := f.sent(m.ID)
 	wantCode(t, mustErr(f.svc.ApplyLateInterest(f.ctx, f.attorney, inv.ID)), domain.CodeConflict) // off by default
 	wantCode(t, mustErr(f.svc.WriteOff(f.ctx, f.attorney, inv.ID, 1001_00, "too much")), domain.CodeValidation)
-	wantCode(t, mustErr(f.svc.WriteOff(f.ctx, f.staff, inv.ID, 1_00, "staff")), domain.CodeForbidden)
+	wantCode(t, mustErr(f.svc.WriteOff(f.ctx, f.accountant, inv.ID, 1_00, "accountant")), domain.CodeForbidden)
 	wo, err := f.svc.WriteOff(f.ctx, f.attorney, inv.ID, 100_00, "Goodwill")
 	if err != nil || wo.BalanceDueCents != 900_00 || len(wo.WriteOffs) != 1 || wo.WriteOffs[0].On != "2026-01-10" {
 		t.Fatalf("write-off: %v %+v", err, wo.Invoice)

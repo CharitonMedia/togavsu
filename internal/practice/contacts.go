@@ -100,7 +100,8 @@ func (s *Service) ArchiveContact(ctx context.Context, p domain.Principal, id dom
 	})
 }
 
-// GetContact returns a contact the caller can see. SSN is redacted unless the caller is an attorney or admin.
+// GetContact returns a contact the caller can see. The SSN or EIN comes back to
+// attorneys, staff and admins and is removed for every other role.
 func (s *Service) GetContact(ctx context.Context, p domain.Principal, id domain.ID) (domain.Contact, error) {
 	if err := s.readableContact(ctx, p, id); err != nil {
 		return domain.Contact{}, err

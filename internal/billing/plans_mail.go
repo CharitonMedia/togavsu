@@ -142,7 +142,8 @@ func (s *Service) planStaff(ctx context.Context, matter domain.ID, who string) (
 		}
 		roles, _ := domain.ParseRoles(u.Roles)
 		admin := (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin)
-		attorney := u.ID == m.ResponsibleAttorneyID
+		// The matter's people: its lead attorney and the staff member assigned to it.
+		attorney := u.ID == m.ResponsibleAttorneyID || u.Active && onMatterStaff(m.AssignedStaffID, u.ID)
 		pick := attorney && who != settings.PlanNotifyAdmins || admin && who != settings.PlanNotifyAttorney
 		if !pick {
 			continue
@@ -258,4 +259,10 @@ func (s *Service) sendMethodUnknown(ctx context.Context, plan PaymentPlan) {
 			logPlan("notice: %v", err)
 		}
 	}
+}
+
+// onMatterStaff reports whether user is the staff member assigned to the matter, who gets
+// the matter's payment notices with its lead attorney.
+func onMatterStaff(assigned, user domain.ID) bool {
+	return !assigned.IsZero() && assigned == user
 }

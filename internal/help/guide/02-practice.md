@@ -12,7 +12,7 @@ Type the matter's name and practice area. Pick the billing type: hourly, flat, m
 <!-- template: practice/matter.html | path: /practice/matters/{matter_id} | where: Sidebar > Matters > a matter | keywords: parties, at a glance, details, inline edit, tabs, panels, customize, page setups, timeline, conflict check, notes, edit history -->
 The top of the matter screen shows the matter number, practice area, billing type, date opened, lead attorney, paralegal, and client. The status and any markers sit under that line. An "Unchecked conflicts" badge means a party was added or changed after the last conflict check; run the check on the Conflicts tab to clear it.
 
-At the top, **New event** opens the calendar filtered to this matter and **New document** opens the matter's files. **Add note** jumps to the note form on the Notes tab. **Log time** opens Log time with the matter already picked. **Close matter** opens the close page; on a closed matter, an attorney or admin types a reason and clicks **Reopen matter** instead.
+At the top, **New event** opens the calendar filtered to this matter and **New document** opens the matter's files. **Add note** jumps to the note form on the Notes tab. **Log time** opens Log time with the matter already picked. **Close matter** opens the close page; on a closed matter, type a reason and click **Reopen matter** instead.
 
 The tabs are Overview, People, Notes, Documents, Time and billing, Trust, Calendar, Conflicts, and Timeline. A module can add a tab of its own after them. A tab shows only if your role can read something on it. Client users can't open this screen; they read their matter in the portal.
 
@@ -28,7 +28,7 @@ Details groups the matter's fields under Matter, Court, Billing, and Team. To ch
 - Time and billing tab. The 25 newest time entries and the 25 newest invoices. **Log time** works the same as the button at the top.
 - Trust tab. The trust balance and the 25 newest trust entries. **Open trust ledger** opens the matter's full trust page.
 - Calendar tab. The matter's events from three months back to a year ahead, 25 at most. **New event** opens the calendar.
-- Conflicts tab. Click **Run conflict check**. Only an attorney can decide a hit: pick clear, escalate, or no-go and click **Record decision**. The reason box is optional, and only attorneys can read what goes in it.
+- Conflicts tab. Click **Run conflict check**. To decide a hit, pick clear, escalate, or no-go and click **Record decision**. The reason box is optional. Clients never see what goes in it.
 - Timeline tab. The case timeline, newest first, then the edit history, which records each change with who made it and when.
 
 **Customize** rearranges the tab you're on. Each panel gets **Move up**, **Move down**, **Move to side column** (or **Move to main column** once it's there), and **Hide**. The top panel in a column has no **Move up**; the bottom one has no **Move down**. Hidden panels collect under Hidden panels, each with a **Show** button. Every click saves right away. Nobody else's screen changes. Click **Done** to leave Customize.
@@ -37,7 +37,7 @@ A setup is a saved arrangement of the whole matter screen, every tab included, a
 
 ## Close a matter {#practice-close}
 <!-- template: practice/close.html | path: /practice/matters/{matter_id}/close | where: Matter screen > Close matter | keywords: close reason, warnings, unpaid, trust balance -->
-If the matter has an unpaid invoice balance or money left in trust, the page shows a warning first. The warning doesn't block the close. Type a close reason if you want one, then click **Close matter**. An attorney or admin can reopen it later from the matter screen with a reason.
+If the matter has an unpaid invoice balance or money left in trust, the page shows a warning first. The warning doesn't block the close. Type a close reason if you want one, then click **Close matter**. You can reopen it later from the matter screen with a reason.
 
 ## Matters missing a case number {#practice-needs-case-number}
 <!-- template: practice/needs_case_number.html | path: /practice/matters/needs-case-number | where: Sidebar > Matters > Missing case number | keywords: docket, worklist -->
@@ -65,7 +65,7 @@ Gender, marital status, employer, and other details the firm tracks are custom f
 
 Add an email, a phone with its label, and an address if you have them. Type a phone with or without dashes and parentheses. Start a number outside the US with +, and leave off any extension. **Add phone** opens a second phone; pick which phone is primary. To put the contact on a matter now, open **Attach to a matter with a role**, search for the matter by name or number, and pick the role. The list suggests your newest open matters. For an older one, type its full number or name.
 
-Attorneys and admins can type the SSN or EIN here. Togavsu encrypts it and never shows it again.
+Type the SSN or EIN here. Togavsu encrypts it when you save. The contact page shows the last four digits, and **Show** brings up the full number.
 
 Click **Create person** or **Create organization**. Togavsu saves the contact and opens the contact screen. If it refuses a value, it saves nothing and shows the form again with the problem at the top. Everything you typed stays except the SSN or EIN. **Cancel** goes back to the list.
 
@@ -81,9 +81,9 @@ The Contact info panel lists emails, phones, and addresses. Click **Add email**,
 
 The Matters panel lists the matters where the contact is the client, then the ones where the contact has another role. To add the contact to a matter, open **Link to matter**, search for the matter by name or number, pick a role, and click **Link**. The list suggests your newest open matters. For an older one, type its full number or name. You won't see a matter you're walled off from.
 
-The SSN or EIN shows only as On file or Not on file, and only to attorneys and admins. They can click **Set** or **Replace** to type a new one. Everyone else sees a line saying only attorneys and admins can see or set it.
+The SSN or EIN shows its last four digits, like ***-**-6789. Click **Show** to see the full number for a form, deed or filing; the edit history records who looked and when. Click **Set** or **Replace** to type a new one. Attorneys, staff and admins all see and set it. Clients and accountants don't.
 
-Edit history lists every change, with when, who, and the old and new values.
+Edit history lists every change and every Show, with when, who, and the old and new values.
 
 ## Notes {#practice-notes}
 <!-- template: practice/notes.html | path: /practice/notes | where: Communications > Notes | keywords: search notes, pinned, tags -->

@@ -49,14 +49,14 @@ Replacing a wall's membership is admin-only, and any admin may do it, on the wal
 `x-togavsu-access.access_inherits` marks the operations that take their access from another record, and names it:
 
 - `matter` hides a record whose matter is walled.
-- `file` hides a record whose file sits on a walled matter, and also hides an attorney-only file from staff. Every file read and write uses `file`, including rename, move, status, trash, versions, locks, editor runs, and conversions.
+- `file` hides a record whose file sits on a walled matter, and also hides an attorney-only file from clients, accountants and a module reading as itself. Every file read and write uses `file`, including rename, move, status, trash, versions, locks, editor runs, and conversions.
 - `underlying_record` is on `getNavContext`: each sidebar badge counts only records the viewer can read.
 
 A bulk write checks every record it names first. One inaccessible matter fails the whole request with `not_found` before any row is written.
 
 ### Attorney-only data
 
-An attorney-only field (SSN, EIN, a contact identifier, a conflict reason) stays on the record, and the caller's access decides what it shows:
+An attorney-only field (SSN, EIN, a contact identifier, a conflict reason) stays on the record, and the caller's access decides what it shows. Attorneys, staff and admins read it in the clear, signed in or through an agent or module acting for them. Clients, accountants and a module reading as itself get it redacted:
 
 | Caller | Field value |
 |---|---|
@@ -65,7 +65,7 @@ An attorney-only field (SSN, EIN, a contact identifier, a conflict reason) stays
 
 Search doesn't match a field the caller would see redacted. Attorney-only audit values and summaries are redacted the same way. History rows and file summaries show withheld text as `{ "redacted": true }`, the OpenAPI `RedactedText` object.
 
-An attorney-only file is different: the whole record is hidden. Staff and clients get `not_found` on read, metadata, history, version list, download, archive, and link. Search, activity, widgets, history, and exports leave out its id, title, link, count, and cursor.
+An attorney-only file is different: the whole record is hidden from anyone who can't read it. Attorneys, staff and admins read it. Clients, accountants and a module reading as itself get `not_found` on read, metadata, history, version list, download, archive, and link. Search, activity, widgets, history, and exports leave out its id, title, link, count, and cursor.
 
 The stored file row decides `attorney_only`, `shared_with_client`, and the file's matter. A flag in the request can't change or skip it.
 

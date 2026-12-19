@@ -2143,8 +2143,12 @@ class ContractTest(unittest.TestCase):
             access = _operation(self.spec, operation_id)["x-togavsu-access"]
             self.assertEqual(access["access_inherits"], "file", operation_id)
             self.assertEqual(access["attorney_only_files"], "not_found", operation_id)
-            denied = [case for case in access["access_cases"] if case["role"] == "staff" and case.get("attorney_only")]
-            self.assertEqual(denied[0]["result"], "not_found", operation_id)
+            for role in ("attorney", "staff", "admin"):
+                firm = [case for case in access["access_cases"] if case["role"] == role and case.get("attorney_only")]
+                self.assertEqual(firm[0]["result"], "allowed", operation_id)
+            if "client" in access.get("roles", []):
+                denied = [case for case in access["access_cases"] if case["role"] == "client" and case.get("attorney_only")]
+                self.assertEqual(denied[0]["result"], "not_found", operation_id)
 
     def test_batches_and_context_tokens_reject_walled_matters(self):
         for operation_id in ("bulkCustomFieldValue", "bulkEvent"):
@@ -4225,7 +4229,9 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(file_download_decision(operation, {**own, "confirm": True}), "highlighted")
         self.assertEqual(file_download_decision(operation, {**own, "confirm": True, "shared": False}), "not_found")
         self.assertEqual(file_download_decision(operation, {**own, "confirm": True, "owner": "other_client"}), "not_found")
-        self.assertEqual(file_download_decision(operation, {**own, "role": "staff", "confirm": True, "attorney_only": True}), "not_found")
+        self.assertEqual(file_download_decision(operation, {**own, "confirm": True, "attorney_only": True}), "not_found")
+        self.assertEqual(file_download_decision(operation, {**own, "role": "accountant", "confirm": True, "attorney_only": True}), "not_found")
+        self.assertEqual(file_download_decision(operation, {**own, "role": "staff", "confirm": True, "attorney_only": True}), "audited")
         # The PDF version row decides. A caller false or omitted flag does not lower it.
         self.assertEqual(file_download_decision(operation, {**own, "quarantined": False}), "quarantine_confirmation_required")
         clean = {**own, "stored_version": {**pdf_version, "quarantined": False}}
@@ -4778,8 +4784,10 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(include_views_decision(conflict, staff_conflict), "allowed")
         conflict_row = project_record(conflict, staff_conflict, {"id": "row-1", "reason": "prior client", "name": "Ada"})
         self.assertEqual(conflict_row["result"], "allowed")
-        self.assertEqual(conflict_row["record"]["reason"], {"redacted": True})
+        self.assertEqual(conflict_row["record"]["reason"], "prior client")
         self.assertEqual(conflict_row["record"]["name"], "Ada")
+        admin_conflict = project_record(conflict, {**staff_conflict, "role": "admin"}, {"id": "row-1", "reason": "prior client"})
+        self.assertEqual(admin_conflict["record"]["reason"], "prior client")
         self.assertEqual(
             include_views_decision(conflict, {"role": "attorney", "approved_scopes": ["conflicts:read", "views:clock.targets:read"], "include": ["clock.targets"]}),
             "allowed",
@@ -4790,17 +4798,25 @@ class ContractTest(unittest.TestCase):
         shown = project_record(contact, staff_contact, {"id": "contact-1", "full_name": "Ada Lovelace", "identifier": "123-45-6789"})
         self.assertEqual(shown["result"], "allowed")
         self.assertEqual(shown["record"]["full_name"], "Ada Lovelace")
-        self.assertEqual(shown["record"]["identifier"], {"redacted": True})
-        self.assertNotIn("123-45-6789", str(shown))
-        attorney = project_record(contact, {"role": "attorney"}, {"id": "contact-1", "full_name": "Ada Lovelace", "identifier": "123-45-6789"})
-        self.assertEqual(attorney["record"]["identifier"], "123-45-6789")
+        self.assertEqual(shown["record"]["identifier"], "123-45-6789")
+        self.assertEqual(shown["redacted_fields"], [])
+        for role in ("attorney", "admin"):
+            firm = project_record(contact, {"role": role}, {"id": "contact-1", "full_name": "Ada Lovelace", "identifier": "123-45-6789"})
+            self.assertEqual(firm["record"]["identifier"], "123-45-6789", role)
         hidden_file = project_record(
             _operation(self.spec, "getFile"),
-            {"role": "staff", "on_wall": True},
+            {"role": "client", "on_wall": True},
             {"id": "file-1", "name": "memo.pdf", "attorney_only": True},
         )
         self.assertEqual(hidden_file["result"], "not_found")
         self.assertIsNone(hidden_file["record"])
+        staff_file = project_record(
+            _operation(self.spec, "getFile"),
+            {"role": "staff", "on_wall": True},
+            {"id": "file-1", "name": "memo.pdf", "attorney_only": True},
+        )
+        self.assertEqual(staff_file["result"], "allowed")
+        self.assertEqual(staff_file["record"]["name"], "memo.pdf")
 
     def test_extension_catalog_classifies_every_record_read(self):
         """Every GET that returns a stored record with an id is a target or a named exclusion."""
@@ -5003,8 +5019,10 @@ class ContractTest(unittest.TestCase):
                     self.assertEqual(call(operation_id, inside, granted, granted, view, **trusted(walled=True))["result"], "allowed", label)
                 if access.get("attorney_only_files") == "not_found" and "staff" in roles:
                     context = {**trusted(attorney_only=True), "attorney_only": True}
-                    denied(call(operation_id, "staff", granted, granted, view, **context), "not_found", label)
-                    self.assertEqual(call(operation_id, "attorney", granted, granted, view, **context)["result"], "allowed", label)
+                    for firm_role in ("attorney", "staff", "admin"):
+                        self.assertEqual(call(operation_id, firm_role, granted, granted, view, **context)["result"], "allowed", f"{label} {firm_role}")
+                    if "client" in roles:
+                        denied(call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **context), "not_found", label)
                 checked += 1
         self.assertEqual(checked, 41)
         # An account-scope trust flag the list omits is also hidden from include=.
@@ -5058,9 +5076,9 @@ class ContractTest(unittest.TestCase):
 
         cases = (
             ("getDocTenderJob", "staff", ["doc_tender:read"], {"path": {"job_id": record_id}}),
-            ("retryDocTenderJob", "attorney", ["doc_tender:write"], {"path": {"job_id": record_id}}),
-            ("getDocTenderException", "attorney", ["doc_tender:read"], {"path": {"exception_id": record_id}}),
-            ("resolveDocTenderException", "attorney", ["doc_tender:write"], {"path": {"exception_id": record_id}, "body": {"action": "keep"}}),
+            ("retryDocTenderJob", "staff", ["doc_tender:write"], {"path": {"job_id": record_id}}),
+            ("getDocTenderException", "staff", ["doc_tender:read"], {"path": {"exception_id": record_id}}),
+            ("resolveDocTenderException", "staff", ["doc_tender:write"], {"path": {"exception_id": record_id}, "body": {"action": "keep"}}),
         )
         stored = {"id": record_id, "file_id": file_id}
         for tool, role, scopes, arguments in cases:
@@ -5086,11 +5104,10 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(on_wall["result"], "allowed", tool)
             # A caller matter that is not the file's matter is not_found.
             quiet(call(tool, role, scopes, arguments, stored_record=stored, stored_file=row(), matter_id=other, matter_walls={other: False}), f"{tool} other matter")
-            # The file row's attorney-only flag decides.
+            # Attorneys, staff and admins all work the review queue and read an attorney-only file's row.
             hidden = row(attorney_only=True)
-            self.assertEqual(call(tool, "attorney", scopes, arguments, stored_record=stored, stored_file=hidden)["result"], "allowed", tool)
-            if role == "staff":
-                quiet(call(tool, "staff", scopes, arguments, stored_record=stored, stored_file=hidden, attorney_only=False), f"{tool} attorney-only row")
+            for firm_role in ("attorney", "staff", "admin"):
+                self.assertEqual(call(tool, firm_role, scopes, arguments, stored_record=stored, stored_file=hidden, attorney_only=False)["result"], "allowed", f"{tool} {firm_role}")
         # An unmatched-matter exception names an unassigned file. That file is still the parent.
         unassigned = row(matter_id=None)
         self.assertEqual(
@@ -5855,9 +5872,9 @@ class ContractTest(unittest.TestCase):
             "matter_walled": False,
             "required_scopes": ["contacts:read"],
         }
-        staff = {"role": "staff", "on_wall": True, "scopes": ["search:use", "files:read", "contacts:read", "events:read", "audit:read"], "next_cursor": file_id}
+        accountant = {"role": "accountant", "on_wall": True, "scopes": ["search:use", "files:read", "contacts:read", "events:read", "audit:read"], "next_cursor": file_id}
         for operation_id in ("search", "listEvents", "widgetRecentActivity", "historyFile", "reportArAging", "listAuditLog"):
-            page = inherited_history_rows(_operation(self.spec, operation_id), staff, [file_row, contact_row])
+            page = inherited_history_rows(_operation(self.spec, operation_id), accountant, [file_row, contact_row])
             self.assertEqual(page["total"], 1, operation_id)
             self.assertEqual([row["id"] for row in page["rows"]], [contact_id], operation_id)
             self.assertIsNone(page["next_cursor"], operation_id)
@@ -5868,9 +5885,12 @@ class ContractTest(unittest.TestCase):
             self.assertNotIn("privileged motion", rendered, operation_id)
             self.assertNotIn("/files/privileged-motion", rendered, operation_id)
             self.assertNotIn("123-45-6789", rendered, operation_id)
-        attorney = inherited_history_rows(_operation(self.spec, "search"), {**staff, "role": "attorney"}, [file_row])
-        self.assertEqual(attorney["rows"][0]["title"], "privileged motion")
-        client = inherited_history_rows(_operation(self.spec, "search"), {**staff, "role": "client"}, [file_row])
+        for role in ("attorney", "staff", "admin"):
+            firm = inherited_history_rows(_operation(self.spec, "search"), {**accountant, "role": role}, [file_row, contact_row])
+            self.assertEqual(firm["total"], 2, role)
+            self.assertEqual(firm["rows"][0]["title"], "privileged motion", role)
+            self.assertEqual(firm["rows"][1]["identifier"], "123-45-6789", role)
+        client = inherited_history_rows(_operation(self.spec, "search"), {**accountant, "role": "client"}, [file_row])
         self.assertEqual(client["rows"], [])
         self.assertEqual(client["total"], 0)
         self.assertNotIn(file_id, str(client))
@@ -6164,12 +6184,19 @@ class ContractTest(unittest.TestCase):
         audit = _operation(self.spec, "listAuditLog")
         redacted = inherited_history_rows(
             audit,
-            {"role": "staff", "on_wall": True, "scopes": ["audit:read", "matters:read"]},
+            {"role": "accountant", "on_wall": True, "scopes": ["audit:read", "matters:read"]},
             [{**hidden, "matter_walled": False}],
         )
         self.assertEqual(redacted["rows"][0]["old_value"], {"redacted": True})
         self.assertEqual(redacted["rows"][0]["new_value"], {"redacted": True})
         self.assertNotIn("secret reason", str(redacted["rows"]))
+        staff_reads = inherited_history_rows(
+            audit,
+            {"role": "staff", "on_wall": True, "scopes": ["audit:read", "matters:read"]},
+            [{**hidden, "matter_walled": False}],
+        )
+        self.assertEqual(staff_reads["rows"][0]["old_value"], "secret reason")
+        self.assertEqual(staff_reads["rows"][0]["new_value"], "secret reason")
         narrowed = inherited_history_rows(
             audit,
             {"role": "admin", "on_wall": True, "scopes": ["audit:read"]},
@@ -7815,10 +7842,17 @@ class ContractTest(unittest.TestCase):
         same = decide({source: False}, {"survivor_id": source})
         self.assertEqual(same["result"], "validation_failed")
         self.assertFalse(same["relinked"])
-        staff = decide({source: False, survivor: False}, {"survivor_id": survivor}, role="staff")
-        self.assertEqual(staff["result"], "forbidden")
-        self.assertFalse(staff["effects"])
-        self.assertEqual(staff["events"], [])
+        # Staff merge matters like attorneys and admins. An accountant or client can't.
+        for firm_role in ("staff", "admin"):
+            merged = decide({source: False, survivor: False}, {"survivor_id": survivor}, role=firm_role)
+            self.assertEqual(merged["result"], "allowed", firm_role)
+            self.assertTrue(merged["relinked"], firm_role)
+            self.assertEqual(merged["events"], ["matter.merged"], firm_role)
+        for outside_role in ("accountant", "client"):
+            refused = decide({source: False, survivor: False}, {"survivor_id": survivor}, role=outside_role)
+            self.assertEqual(refused["result"], "forbidden", outside_role)
+            self.assertFalse(refused["effects"], outside_role)
+            self.assertEqual(refused["events"], [], outside_role)
 
     def test_matter_patch_cannot_reopen(self):
         matter = "018f1a00-7b3c-7d4e-8a11-333333333333"
@@ -8076,11 +8110,11 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(blocked_clear["effects"])
         self.assertEqual(blocked_clear["events"], [])
         self.assertFalse(blocked_clear.get("cleared"))
+        # Staff read and move an attorney-only file like an attorney does.
         attorney_only = decide("staff", {source: False, destination: False}, {"matter_id": destination, "attorney_only": False}, attorney_only=True)
-        self.assertEqual(attorney_only["result"], "not_found")
-        self.assertFalse(attorney_only["effects"])
-        self.assertEqual(attorney_only.get("events") or [], [])
-        self.assertFalse(attorney_only.get("reparented"))
+        self.assertEqual(attorney_only["result"], "allowed")
+        self.assertTrue(attorney_only["effects"])
+        self.assertTrue(attorney_only["reparented"])
         authorized_walls = decide("attorney", {source: True, destination: True}, {"matter_id": destination}, {source: True, destination: True})
         self.assertEqual(authorized_walls["result"], "allowed")
         self.assertTrue(authorized_walls["reparented"])
@@ -8154,11 +8188,12 @@ class ContractTest(unittest.TestCase):
                 self.assertTrue(blank.get("cleared"), operation_id)
                 self.assertEqual(blank["events"], events, operation_id)
         exception = _operation(self.spec, "resolveDocTenderException")
+        # Attorneys, staff and admins work the review queue. An accountant can't.
         staff_raw = {
             "authorization": "Bearer secret",
             "authorization_scheme": "Bearer",
             "credential_valid": True,
-            "role": "staff",
+            "role": "accountant",
             "token_scopes": ["doc_tender:write"],
             "matter_id": source,
             "attorney_only": True,
@@ -8811,8 +8846,8 @@ class ContractTest(unittest.TestCase):
 
         walled_target = quiet(link([file_row(file_id, source), file_row(other_file, source, matter_walled=True)], matter_membership={source: False}))
         self.assertEqual(walled_target["result"], "not_found")
-        attorney_target = quiet(link([file_row(file_id, source), file_row(other_file, source, attorney_only=True)]))
-        self.assertEqual(attorney_target["result"], "not_found")
+        attorney_target = link([file_row(file_id, source), file_row(other_file, source, attorney_only=True)])
+        self.assertEqual(attorney_target["result"], "allowed")
         wrong_matter = quiet(link([file_row(file_id, source), file_row(other_file, other_matter)]))
         self.assertEqual(wrong_matter["result"], "matter_mismatch")
         missing_target = quiet(link([file_row(file_id, source)]))
@@ -9049,8 +9084,10 @@ class ContractTest(unittest.TestCase):
 
         mixed = quiet(archive({"file_ids": [file_id, other_file]}, [row(file_id), row(other_file, matter_walled=True)], matter_membership={matter: False}, attorney_only=False, matter_walled=False))
         self.assertEqual(mixed["result"], "not_found")
-        attorney_only = quiet(archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True)], attorney_only=False))
+        attorney_only = quiet(archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True)], role="client", client_matter_ids=[matter], attorney_only=False))
         self.assertEqual(attorney_only["result"], "not_found")
+        staff_reads = archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True)], attorney_only=False)
+        self.assertEqual(staff_reads["result"], "allowed")
         client_hidden = quiet(archive({"file_ids": [file_id]}, [row(file_id, shared_with_client=False)], role="client", shared=True, client_matter_ids=[matter]))
         self.assertEqual(client_hidden["result"], "not_found")
         client_ok = archive({"file_ids": [file_id]}, [row(file_id)], role="client", client_matter_ids=[matter])
@@ -9527,16 +9564,17 @@ class ContractTest(unittest.TestCase):
             ("listFileVersions", ["files:read"], {"path": {"file_id": file_id}}),
             ("updateFileMetadata", ["files:write"], {"path": {"file_id": file_id}, "body": {"attorney_only": False}}),
         ):
-            omitted = quiet(call(tool, "staff", scopes, arguments, stored_file=hidden))
-            self.assertEqual(omitted["result"], "not_found", tool)
-            forced = quiet(call(tool, "staff", scopes, arguments, stored_file=hidden, attorney_only=False))
-            self.assertEqual(forced["result"], "not_found", tool)
             if tool != "updateFileMetadata":
                 client_hidden = quiet(call(tool, "client", scopes, arguments, stored_file=hidden, client_matter_ids=[matter], shared=True, owner="self"))
                 self.assertEqual(client_hidden["result"], "not_found", tool)
-            attorney = call(tool, "attorney", scopes, arguments, stored_file=hidden, attorney_only=False)
-            self.assertEqual(attorney["result"], "allowed", tool)
-            self.assertTrue(attorney["effects"], tool)
+                # The stored row decides. A caller flag can't lower it.
+                client_forced = quiet(call(tool, "client", scopes, arguments, stored_file=hidden, client_matter_ids=[matter], shared=True, owner="self", attorney_only=False))
+                self.assertEqual(client_forced["result"], "not_found", tool)
+            # Attorneys, staff and admins read an attorney-only file.
+            for firm_role in ("attorney", "staff", "admin"):
+                firm = call(tool, firm_role, scopes, arguments, stored_file=hidden, attorney_only=False)
+                self.assertEqual(firm["result"], "allowed", f"{tool} {firm_role}")
+                self.assertTrue(firm["effects"], f"{tool} {firm_role}")
         ordinary = call("getFile", "staff", ["files:read"], {"path": {"file_id": file_id}}, stored_file=file_row())
         self.assertEqual(ordinary["result"], "allowed")
         self.assertTrue(ordinary["effects"])
@@ -9582,25 +9620,45 @@ class ContractTest(unittest.TestCase):
         archive_hidden = quiet(
             call(
                 "createFileArchive",
-                "staff",
+                "client",
                 ["files:read"],
                 {"body": {"file_ids": [file_id]}},
                 stored_files=[file_row(attorney_only=True)],
+                client_matter_ids=[matter],
                 attorney_only=False,
             )
         )
         self.assertEqual(archive_hidden["result"], "not_found")
+        archive_staff = call(
+            "createFileArchive",
+            "staff",
+            ["files:read"],
+            {"body": {"file_ids": [file_id]}},
+            stored_files=[file_row(attorney_only=True)],
+            attorney_only=False,
+        )
+        self.assertEqual(archive_staff["result"], "allowed")
         link_hidden = quiet(
             call(
                 "createFileLink",
-                "staff",
+                "client",
                 ["files:write"],
                 {"path": {"file_id": file_id}, "body": {"to_file_id": other_file, "relationship": "attachment", "attorney_only": False}},
                 stored_files=[file_row(attorney_only=True), file_row(id=other_file)],
+                client_matter_ids=[matter],
                 attorney_only=False,
             )
         )
         self.assertEqual(link_hidden["result"], "not_found")
+        link_staff = call(
+            "createFileLink",
+            "staff",
+            ["files:write"],
+            {"path": {"file_id": file_id}, "body": {"to_file_id": other_file, "relationship": "attachment", "attorney_only": False}},
+            stored_files=[file_row(attorney_only=True), file_row(id=other_file)],
+            attorney_only=False,
+        )
+        self.assertEqual(link_staff["result"], "allowed")
 
         def invoice(tool, role, scopes, arguments, **trusted):
             return call(tool, role, scopes, arguments, **trusted)

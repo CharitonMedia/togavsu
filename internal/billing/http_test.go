@@ -259,8 +259,8 @@ func TestAPIInvoiceFlowMatchesContract(t *testing.T) {
 	if inv["subtotal_cents"] != float64(45_00+12_34) {
 		t.Fatalf("subtotal %v", inv["subtotal_cents"])
 	}
-	if code, _, _ := a.do(f.staff, "POST", "/api/v1/invoices/"+id+"/approve", nil); code != 403 {
-		t.Fatalf("staff approve: %d", code)
+	if code, _, _ := a.do(f.accountant, "POST", "/api/v1/invoices/"+id+"/approve", nil); code != 403 {
+		t.Fatalf("accountant approve: %d", code)
 	}
 	if code, body, _ := a.do(f.attorney, "POST", "/api/v1/invoices/"+id+"/approve", nil); code != 200 {
 		t.Fatalf("approve %d %s", code, body)
@@ -533,8 +533,8 @@ func TestPagesRenderAndPost(t *testing.T) {
 	if code != 200 || !strings.Contains(body, "Ready to apply") || !strings.Contains(body, "Generate draft invoice") || strings.Contains(body, "Hidden page") {
 		t.Fatalf("worklist page %d", code)
 	}
-	if strings.Contains(body, "Apply flat fee</button>") {
-		t.Fatal("staff must not see Apply flat fee")
+	if !strings.Contains(body, "Apply flat fee</button>") {
+		t.Fatal("staff apply flat fees the same as attorneys")
 	}
 	_, body = a.page(f.attorney, "/billing")
 	if !strings.Contains(body, "Apply flat fee</button>") || !strings.Contains(body, `value="800.00"`) {

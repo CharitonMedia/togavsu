@@ -153,6 +153,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/custom-fields", h.contactCustomPost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/unarchive", h.unarchiveContactPost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/identifier", h.contactIdentifierPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/identifier/show", h.contactIdentifierShowPost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones", h.contactPhonePost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones/{phone_id}", h.contactPhonePost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones/{phone_id}/remove", h.contactPhoneRemovePost)

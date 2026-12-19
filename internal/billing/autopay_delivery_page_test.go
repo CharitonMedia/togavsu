@@ -40,7 +40,9 @@ func TestInvoicePageOffersDeliveryRecoveryWhileAutopayWaits(t *testing.T) {
 	if !strings.Contains(body, notice) {
 		t.Fatal("staff must see that delivery is pending")
 	}
-	if strings.Contains(body, `action="`+path+`/send"`) {
-		t.Fatal("staff without send rights must not get the send forms")
+	for _, deliver := range []string{`action="` + path + `/send"`} {
+		if !strings.Contains(body, deliver) {
+			t.Fatal("staff send invoices the same as attorneys, so they get the send forms")
+		}
 	}
 }

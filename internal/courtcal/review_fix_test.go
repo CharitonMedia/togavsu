@@ -107,8 +107,9 @@ func TestAttorneyOnlyCalendarTextStaysGeneric(t *testing.T) {
 		t.Fatal(accepted.Status)
 	}
 	ev := l.cal.events[0]
-	if ev.Title != "Court date" || ev.Location != "" || strings.Contains(ev.Notes, "privileged") || strings.Contains(ev.Notes, "Courtroom") {
-		t.Fatalf("calendar kept attorney-only text: %+v", ev)
+	// The notice's text stays off the calendar; the court's date, time and place stay on.
+	if ev.Title != "Court date" || ev.Location != "Courtroom 2" || strings.Contains(ev.Notes, "privileged") {
+		t.Fatalf("calendar kept attorney-only text or lost the setting: %+v", ev)
 	}
 	if len(ev.Attendees) != 1 || ev.Attendees[0] != l.attorney.UserID {
 		t.Fatalf("attendees: %+v", ev.Attendees)
@@ -205,12 +206,15 @@ func (m *countingModel) Extract(context.Context, string) ([]Candidate, error) {
 	return []Candidate{{Date: "2026-05-01", Kind: KindHearing, Title: "Invented"}}, nil
 }
 
-func TestRestrictedAttachmentDoesNotLendItsTime(t *testing.T) {
+// A firm-only attachment is the firm's, so its time fills in the setting for everyone at
+// the firm.
+func TestFirmOnlyAttachmentLendsItsTime(t *testing.T) {
 	l := newLab(t)
 	notice, attach := tid(82), tid(83)
 	l.permit(l.attorney, notice)
 	l.permit(l.attorney, attach)
 	l.permit(l.staff, notice)
+	l.permit(l.staff, attach)
 	if _, err := l.svc.Ingest(l.ctx, l.src(notice, "Status conference is set for March 3, 2026.")); err != nil {
 		t.Fatal(err)
 	}
@@ -220,12 +224,12 @@ func TestRestrictedAttachmentDoesNotLendItsTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := mustQueue(t, l)
-	if len(rows) != 1 || rows[0].Time != "" {
-		t.Fatalf("restricted time copied: %+v", rows)
+	if len(rows) != 1 || rows[0].Time != "9:00 AM" {
+		t.Fatalf("firm-only time not used: %+v", rows)
 	}
 	shown, err := l.svc.Get(l.ctx, l.staff, rows[0].ID)
-	if err != nil || shown.Time != "" {
-		t.Fatalf("staff saw the restricted time: %v %+v", err, shown)
+	if err != nil || shown.Time != "9:00 AM" {
+		t.Fatalf("staff didn't see the time: %v %+v", err, shown)
 	}
 }
 

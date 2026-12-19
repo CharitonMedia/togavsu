@@ -3450,7 +3450,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -4045,7 +4046,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -16757,7 +16759,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -16799,7 +16802,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "limit": {
@@ -16846,7 +16850,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -16887,7 +16892,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -17060,7 +17066,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -17102,7 +17109,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {

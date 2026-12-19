@@ -57,12 +57,12 @@ type RefundInput struct {
 	Status          string
 }
 
-// CreatePaymentRefund records a refund on a completed payment (CORE-24). Admin and attorney
-// only. A trust payment also needs trust:withdraw. Zero or over-remaining amount is
+// CreatePaymentRefund records a refund on a completed payment (CORE-24). Attorneys, staff
+// and admins. A trust payment also needs trust:withdraw. Zero or over-remaining amount is
 // refund_exceeds_payment. Pending delivers refund_authorization to the payment's source module.
 func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, paymentID domain.ID, in RefundInput) (Refund, error) {
-	if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) {
-		return Refund{}, domain.Forbidden("only an attorney or admin may refund a payment")
+	if !domain.FirmPerson(p) {
+		return Refund{}, domain.Forbidden("your role can't refund a payment")
 	}
 	if err := viewerless(p); err != nil {
 		return Refund{}, err
@@ -225,8 +225,8 @@ func (s *Service) SetPaymentRefundStatus(ctx context.Context, p domain.Principal
 		if err := viewerless(p); err != nil {
 			return Refund{}, err
 		}
-		if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) {
-			return Refund{}, domain.Forbidden("only an attorney or admin may update a refund")
+		if !domain.FirmPerson(p) {
+			return Refund{}, domain.Forbidden("your role can't update a refund")
 		}
 		dp = p
 	}

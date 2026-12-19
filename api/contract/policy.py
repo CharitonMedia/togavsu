@@ -22,6 +22,16 @@ from contract.metadata import *  # compatibility re-export for existing tests an
 _MODULE_ID_SLUG = re.compile(MODULE_ID_PATTERN)
 _UUID_TEXT = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
+# Attorneys, staff and admins see the same case and client information: SSN, EIN,
+# conflict reasons and attorney-only files. Clients, accountants and a module reading as
+# itself (no role) get the redacted or hidden view.
+FIRM_PERSON_ROLES = ("attorney", "staff", "admin")
+
+
+def firm_person(caller: dict) -> bool:
+    """A person at the firm, signed in or through an agent acting for that person."""
+    return caller.get("role") in FIRM_PERSON_ROLES
+
 
 def _requested_confirmation(operation: dict, query: dict, body: dict, trusted: dict):
     """The operation's declared input. A query flag does not confirm a body field, or the reverse."""
@@ -761,7 +771,7 @@ def _financial_classification(record: dict | None) -> str | None:
 
 
 def _stored_file_hidden(caller: dict, record: dict) -> bool:
-    if record.get("attorney_only") is True and caller.get("role") not in ("attorney", "admin"):
+    if record.get("attorney_only") is True and not firm_person(caller):
         return True
     matter_id = record.get("matter_id", caller.get("matter_id"))
     walled = record.get("matter_walled")
@@ -813,7 +823,7 @@ def _file_row_denial(subject: dict, row: dict) -> str | None:
     """None when this caller can read this trusted file row. Caller flags are not the row."""
     if _trusted_file([row], row.get("id")) is None:
         return "not_found"
-    if row.get("attorney_only") is True and subject.get("role") not in ("attorney", "admin"):
+    if row.get("attorney_only") is True and not firm_person(subject):
         return "not_found"
     if not matter_visible(subject, {"matter_id": row.get("matter_id"), "matter_walled": row["matter_walled"]}, single_record=isinstance(row.get("matter_id"), str)):
         return "not_found"
@@ -1053,7 +1063,7 @@ def file_download_decision(operation: dict, call: dict) -> str:
         return "missing_event"
     if access.get("quarantine_confirmation") == "required" and not access.get("quarantine_confirmation_input"):
         return "missing_confirm_input"
-    if call.get("attorney_only") and call.get("role") in ("staff", "client", "accountant"):
+    if call.get("attorney_only") and call.get("role") in ("client", "accountant"):
         return "not_found"
     if not matter_visible(call, call, single_record=True):
         return "not_found"
@@ -1715,9 +1725,9 @@ def operation_authorization(spec: dict, operation: dict, call: dict) -> dict:
     owner_denial = _tagged_owner_denial(operation, subject)
     if owner_denial:
         return {"result": owner_denial, **denied}
-    if access.get("attorney_only_files") == "not_found" and subject.get("attorney_only") and subject.get("role") not in ("attorney", "admin"):
+    if access.get("attorney_only_files") == "not_found" and subject.get("attorney_only") and not firm_person(subject):
         return {"result": "not_found", **denied}
-    if _hides_attorney_only_record(access) and subject.get("attorney_only") and subject.get("role") not in ("attorney", "admin"):
+    if _hides_attorney_only_record(access) and subject.get("attorney_only") and not firm_person(subject):
         return {"result": "not_found", **denied}
     client = access.get("client")
     role = subject.get("role")
@@ -2257,7 +2267,7 @@ def _trusted_file(records: list, file_id) -> dict | None:
 def _trusted_file_visible(subject: dict, row: dict | None) -> bool:
     if row is None:
         return False
-    if row.get("attorney_only") and subject.get("role") not in ("attorney", "admin"):
+    if row.get("attorney_only") and not firm_person(subject):
         return False
     if _client_file_denied(subject, row):
         return False
@@ -2609,7 +2619,7 @@ def authorized_badge_counts(operation: dict, caller: dict, rows: list[dict]) -> 
     for row in rows:
         if not matter_visible(caller, row):
             continue
-        if row.get("attorney_only") and caller.get("role") not in ("attorney", "admin"):
+        if row.get("attorney_only") and not firm_person(caller):
             continue
         needed = list(row.get("required_scopes") or [])
         if any(scope not in set(caller.get("scopes") or []) for scope in needed):
@@ -2776,7 +2786,7 @@ def _row_record_type(row: dict) -> str | None:
 
 
 def _attorney_only_file(row: dict) -> bool:
-    """A file hidden from staff and clients. A contact identifier is not this restriction."""
+    """A file hidden from clients, accountants and a module reading as itself. A contact identifier is not this restriction."""
     restriction = row.get("record_restriction")
     if isinstance(restriction, dict) and restriction.get("type") == "file" and restriction.get("visibility") == "attorney_only":
         return True
@@ -2790,7 +2800,7 @@ def inherited_history_rows(operation: dict, caller: dict, rows: list[dict]) -> d
     visible = []
     hidden_tokens: set[str] = set()
     for row in rows:
-        if _attorney_only_file(row) and caller.get("role") not in ("attorney", "admin"):
+        if _attorney_only_file(row) and not firm_person(caller):
             for key in ("id", "record_id", "entity_id", "title", "link", "name"):
                 if isinstance(row.get(key), str):
                     hidden_tokens.add(row[key])
@@ -2819,7 +2829,7 @@ def inherited_history_rows(operation: dict, caller: dict, rows: list[dict]) -> d
         }
         if not _history_owner_visible(caller, row):
             continue
-        if row.get("attorney_only") and caller.get("role") not in ("attorney", "admin") and not _attorney_only_file(row):
+        if row.get("attorney_only") and not firm_person(caller) and not _attorney_only_file(row):
             for field in _HISTORY_REDACTED_FIELDS:
                 if field in copied and copied[field] is not None:
                     copied[field] = {"redacted": True}
@@ -3568,7 +3578,7 @@ def notification_recipient_decision(operation: dict, call: dict) -> str:
         return "not_found"
     if not matter_visible(call, call, single_record=True):
         return "not_found"
-    if call.get("attorney_only") and call.get("role") not in ("attorney", "admin"):
+    if call.get("attorney_only") and not firm_person(call):
         return "not_found"
     return "allowed"
 
@@ -4248,7 +4258,7 @@ def include_views_decision(operation: dict, call: dict) -> str:
         return "forbidden"
     if access.get("matter_wall") and not matter_visible(call, call, single_record=True):
         return "not_found"
-    if _hides_attorney_only_record(access) and call.get("role") not in ("attorney", "admin"):
+    if _hides_attorney_only_record(access) and not firm_person(call):
         return "not_found"
     approved = set(call.get("approved_scopes") or [])
     if "current_approved_scopes" in call:
@@ -4291,11 +4301,11 @@ def project_record(operation: dict, caller: dict, record: dict) -> dict:
     record_hidden = record.get("attorney_only") is True and (
         access.get("attorney_only_files") == "not_found" or _hides_attorney_only_record(access)
     )
-    if record_hidden and caller.get("role") not in ("attorney", "admin"):
+    if record_hidden and not firm_person(caller):
         return hidden
     copied = dict(record)
     redacted: list[str] = []
-    if caller.get("role") not in ("attorney", "admin"):
+    if not firm_person(caller):
         for field in _attorney_only_fields(access):
             if field in copied:
                 copied[field] = {"redacted": True}

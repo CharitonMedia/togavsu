@@ -134,8 +134,8 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 			t.Fatalf("new person form still has core field %q", gone)
 		}
 	}
-	if staffForm := getHTML(t, f.svc, f.staff, "/practice/contacts/new"); strings.Contains(staffForm, `name="ssn_ein"`) {
-		t.Fatal("staff form offers the SSN")
+	if staffForm := getHTML(t, f.svc, f.staff, "/practice/contacts/new"); !strings.Contains(staffForm, `name="ssn_ein"`) {
+		t.Fatal("staff form doesn't offer the SSN")
 	}
 	code, location, body := postPage(t, f.svc, f.attorney, "/practice/contacts", url.Values{
 		"kind": {"person"}, "prefix": {"Ms."}, "given_name": {"Ida"}, "middle_name": {"June"}, "family_name": {"Vale"},
@@ -183,7 +183,7 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 	page := getHTML(t, f.svc, f.attorney, "/practice/contacts/"+string(id))
 	for _, want := range []string{`data-panel="contact.identity"`, `data-panel="contact.info"`, `data-panel="contact.matters"`,
 		`data-panel="contact.custom_fields"`, `data-panel="contact.history"`, "Goes by Junie",
-		"On file", "Estate of Vale", "(660) 555-0102", "(660) 555-0101", "tel:&#43;16605550102", "ida@example.com", "Save contact", "Archive contact", "Edit history"} {
+		"***-**-6789", "Estate of Vale", "(660) 555-0102", "(660) 555-0101", "tel:&#43;16605550102", "ida@example.com", "Save contact", "Archive contact", "Edit history"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("contact page lacks %q", want)
 		}
@@ -197,16 +197,33 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 	if strings.Contains(page, `name="county_id"`) || strings.Contains(page, " County") {
 		t.Fatal("contact page still offers an address county")
 	}
-	if strings.Contains(page, secret) || lastFour.MatchString(page) {
-		t.Fatal("attorney page shows the SSN")
+	// Attorneys, staff and admins see the SSN masked to its last four, with Show.
+	for _, who := range []domain.Principal{f.attorney, f.staff, f.admin} {
+		shown := getHTML(t, f.svc, who, "/practice/contacts/"+string(id))
+		if strings.Contains(shown, secret) || !strings.Contains(shown, "***-**-6789") || !strings.Contains(shown, `/identifier/show"`) {
+			t.Fatalf("%v page: SSN not masked with Show", who.Roles)
+		}
 	}
-	staffPage := getHTML(t, f.svc, f.staff, "/practice/contacts/"+string(id))
-	if strings.Contains(staffPage, secret) || lastFour.MatchString(staffPage) || !strings.Contains(staffPage, "Only attorneys and admins can see or set this.") || strings.Contains(staffPage, "On file") {
-		t.Fatal("staff page shows the SSN or its status")
+	// Show draws the full number for staff and logs the view in the contact's history.
+	code, _, shownPage := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(id)+"/identifier/show", url.Values{})
+	if code != http.StatusOK || !strings.Contains(shownPage, secret) {
+		t.Fatalf("staff Show %d: full SSN not shown", code)
 	}
-	// The label is true: an admin sees whether the SSN is on file.
-	if adminPage := getHTML(t, f.svc, f.admin, "/practice/contacts/"+string(id)); !strings.Contains(adminPage, "On file") || lastFour.MatchString(adminPage) {
-		t.Fatal("admin page does not show the SSN status")
+	history, err := f.svc.History(ctx, f.attorney, "contact", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewed := false
+	for _, h := range history {
+		if h.Field == "ssn_ein_viewed" && h.New == "SSN viewed" {
+			viewed = true
+		}
+	}
+	if !viewed {
+		t.Fatalf("Show left no history row: %+v", history)
+	}
+	if after := getHTML(t, f.svc, f.staff, "/practice/contacts/"+string(id)); strings.Contains(after, secret) {
+		t.Fatal("the full SSN stayed on the page after Show")
 	}
 	status, api := getAPI(t, f.svc, f.attorney, "/api/v1/contacts/"+string(id))
 	if status != 200 || !strings.Contains(api, `"value":"Widowed"`) || !strings.Contains(api, `"value":"Kirksville Schools"`) || !strings.Contains(api, `"prefix":"Ms."`) ||
@@ -246,7 +263,7 @@ func TestNewContactFormCreatesOrganization(t *testing.T) {
 		t.Fatalf("%+v", phones)
 	}
 	page, token := getHTMLWithCSRF(t, f.svc, f.attorney, "/practice/contacts/"+string(id))
-	for _, want := range []string{"Organization · LLC", "DBA Vale Farms", "Formed MO 2015-04-01", "EIN", "On file", "office@valefarms.example"} {
+	for _, want := range []string{"Organization · LLC", "DBA Vale Farms", "Formed MO 2015-04-01", "EIN", "**-***6789", "office@valefarms.example"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("organization page lacks %q", want)
 		}
@@ -290,8 +307,8 @@ func TestNewContactFormRefusalKeepsValuesButNeverTheSSN(t *testing.T) {
 	code, _, body = postPage(t, f.svc, f.staff, "/practice/contacts", url.Values{
 		"kind": {"person"}, "given_name": {"Rhoda"}, "family_name": {"Quill"}, "ssn_ein": {secret},
 	})
-	if code == http.StatusSeeOther || strings.Contains(body, secret) {
-		t.Fatalf("staff set an SSN: %d %s", code, body)
+	if code != http.StatusSeeOther || strings.Contains(body, secret) {
+		t.Fatalf("staff couldn't set an SSN: %d %s", code, body)
 	}
 }
 
@@ -597,8 +614,8 @@ func TestContactPageKeepsWallsAndIdentifierRights(t *testing.T) {
 		t.Fatal(err)
 	}
 	openPath := "/practice/contacts/" + string(open.ID)
-	if code, _, _ := postPage(t, f.svc, f.staff, openPath+"/identifier", url.Values{"ssn_ein": {"111-22-3333"}}); code != http.StatusForbidden {
-		t.Fatalf("staff set an SSN: %d", code)
+	if code, location, _ := postPage(t, f.svc, f.staff, openPath+"/identifier", url.Values{"ssn_ein": {"111-22-3333"}}); code != http.StatusSeeOther || strings.Contains(location, "error=") {
+		t.Fatalf("staff couldn't set an SSN: %d %s", code, location)
 	}
 	code, location, _ = postPage(t, f.svc, f.attorney, openPath+"/identifier", url.Values{"ssn_ein": {"111-22-3333"}})
 	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
@@ -610,7 +627,7 @@ func TestContactPageKeepsWallsAndIdentifierRights(t *testing.T) {
 			t.Fatalf("%v sees the SSN", p.Roles)
 		}
 	}
-	if page := getHTML(t, f.svc, f.attorney, openPath); !strings.Contains(page, "On file") || !strings.Contains(page, "Replace") {
+	if page := getHTML(t, f.svc, f.attorney, openPath); !strings.Contains(page, "***-**-3333") || !strings.Contains(page, "Replace") {
 		t.Fatal("attorney page lacks the SSN status")
 	}
 	client := person(tid(9), domain.RoleClient)

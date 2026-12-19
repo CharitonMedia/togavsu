@@ -90,7 +90,8 @@ func roleScopes(role domain.Role) map[string]struct{} {
 	switch role {
 	case domain.RoleAdmin:
 		return copyCatalog()
-	case domain.RoleAttorney:
+	case domain.RoleAttorney, domain.RoleStaff:
+		// Staff keys reach everything attorney keys do.
 		out := copyCatalog()
 		for _, drop := range []string{"settings:write", "users:write", "tokens:write", "backups:admin", "updates:admin", "modules:write", "ai:admin"} {
 			delete(out, drop)
@@ -99,20 +100,6 @@ func roleScopes(role domain.Role) map[string]struct{} {
 			delete(out, scope)
 		}
 		return out
-	case domain.RoleStaff:
-		return scopeSet(
-			"profile:read", "profile:write", "sessions:read", "sessions:write", "tokens:read",
-			"contacts:read", "contacts:write", "matters:read", "matters:write",
-			"notes:read", "notes:write", "files:read", "files:write", "files:share", "editor:run",
-			"calendar:read", "calendar:write", "deadlines:read", "deadlines:write",
-			"time:read", "time:write", "expenses:read", "expenses:write",
-			"invoices:read", "invoices:write", "payments:read", "payments:write",
-			"trust:read", "trust:write", "reports:read", "search:use",
-			"notifications:read", "notifications:write", "layouts:read", "layouts:write",
-			"help:read", "events:read", "doc_tender:read", "conflicts:read", "conflicts:write",
-			"users:read", "users:directory", "settings:read", "firm:read",
-			"client_access:read", "client_access:write",
-		)
 	case domain.RoleAccountant:
 		return scopeSet(
 			"profile:read", "profile:write", "sessions:read", "sessions:write", "tokens:read",

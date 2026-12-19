@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // A refused Details field save goes back to the matter page with the field open and its
@@ -40,18 +42,19 @@ func TestMatterFieldErrorShowsBesideField(t *testing.T) {
 	}
 }
 
-// Staff posting an SSN get the app's not-allowed page, with the 403 kept.
+// An accountant posting an SSN gets the app's not-allowed page, with the 403 kept.
 func TestIdentifierRefusalIsAPage(t *testing.T) {
 	f := newContactFixture(t)
 	c, err := f.svc.CreateContact(t.Context(), f.staff, ContactInput{Kind: KindPerson, GivenName: "Open", FamilyName: "Book"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, _, body := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(c.ID)+"/identifier", url.Values{"ssn_ein": {"111-22-3333"}})
+	accountant := person(tid(31), domain.RoleAccountant)
+	code, _, body := postPage(t, f.svc, accountant, "/practice/contacts/"+string(c.ID)+"/identifier", url.Values{"ssn_ein": {"111-22-3333"}})
 	if code != http.StatusForbidden {
-		t.Fatalf("staff set an SSN: %d", code)
+		t.Fatalf("accountant set an SSN: %d", code)
 	}
-	if strings.Contains(body, `"code"`) || !strings.Contains(body, "Only an attorney or admin can add or replace an SSN or EIN.") || !strings.Contains(body, "Back to the contact") {
+	if strings.Contains(body, `"code"`) || !strings.Contains(body, "Your role can't add or replace an SSN or EIN.") || !strings.Contains(body, "Back to the contact") {
 		t.Fatalf("refusal is not the not-allowed page: %s", body)
 	}
 }

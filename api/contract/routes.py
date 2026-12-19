@@ -19,9 +19,15 @@ BOOKS_SERVICE = {"module_delegation": "service_principal"}
 
 WALL = {"matter_wall": True, "access_inherits": "matter"}
 FILE_ACCESS_CASES = [
-    {"role": "staff", "attorney_only": True, "result": "not_found"},
+    {"role": "staff", "attorney_only": True, "result": "allowed"},
     {"role": "attorney", "attorney_only": True, "result": "allowed"},
+    {"role": "admin", "attorney_only": True, "result": "allowed"},
     {"role": "staff", "matter_walled": True, "on_wall": False, "result": "not_found"},
+]
+# Clients and accountants never read an attorney-only file.
+SHARED_FILE_ACCESS_CASES = FILE_ACCESS_CASES + [
+    {"role": "client", "attorney_only": True, "result": "not_found"},
+    {"role": "accountant", "attorney_only": True, "result": "not_found"},
 ]
 FILE_WALL = {
     "matter_wall": True,
@@ -35,7 +41,7 @@ SHARED = {
     "client": "shared",
     "accountant": "receipts-and-invoice-pdfs",
     "attorney_only_files": "not_found",
-    "access_cases": FILE_ACCESS_CASES,
+    "access_cases": SHARED_FILE_ACCESS_CASES,
 }
 PERSON_LOCK = {
     "fields": ["name", "category", "matter", "grouping"],
@@ -1293,10 +1299,10 @@ def _practice(api: Contract) -> None:
         "/api/v1/contacts/{contact_id}/merge",
         operation_id="mergeContact",
         summary="Merge a contact",
-        description="Relinks module rows to the survivor in the same transaction and archives this contact.",
+        description="Relinks module rows to the survivor in the same transaction and archives this contact. Attorneys, staff and admins can merge.",
         tag="Contacts",
         features=["contacts", "merge"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["contacts:write"],
         body="MergeRequest",
         response="MergeResult",
@@ -1417,11 +1423,12 @@ def _practice(api: Contract) -> None:
         description=(
             "Relinks module rows to the survivor in the same transaction and archives this matter. The caller "
             "must be able to see both matters. A missing survivor, or a matter behind a wall the caller is off, "
-            "returns not_found, and nothing is relinked, archived, or emitted. Neither matter is hard-deleted."
+            "returns not_found, and nothing is relinked, archived, or emitted. Neither matter is hard-deleted. "
+            "Attorneys, staff and admins can merge."
         ),
         tag="Matters",
         features=["matters", "merge"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["matters:write"],
         body="MergeRequest",
         response="MergeResult",
@@ -1711,7 +1718,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/conflict-checks/{conflict_check_id}",
         operation_id="getConflictCheck",
         summary="Get a conflict check",
-        description="One check and its hits. Reasons are redacted for a caller without attorney-only access.",
+        description="One check and its hits. Attorneys, staff and admins see the reasons; any other caller gets them redacted.",
         tag="Conflicts",
         features=["conflicts"],
         roles=STAFF,
@@ -3557,8 +3564,8 @@ def _files(api: Contract) -> None:
         description=(
             "Sets attorney_only, shared_with_client, category, matter, or contact without adding a version. A "
             "person with files:write may change a field another person locked; Doc Tender and other automated "
-            "actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get "
-            "not_found for an attorney-only file or a file on a walled matter. Moving the file to another matter "
+            "actors get field_locked. Rename and move change the name and folder. The edit is audited. A caller "
+            "off a matter's wall gets not_found for a file on that matter. Moving the file to another matter "
             "needs access to both matters, and a flag in the request can't stand in for that check. A record file "
             "can't move to another matter (conflict); one with no matter yet can be filed on one once. record "
             "itself isn't writable here."
@@ -3630,7 +3637,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/history",
         operation_id="historyFile",
         summary="File edit and version history",
-        description="Field edits and version saves for this file, newest first. Anyone who can read the file can read its history; the admin audit log is separate. Attorney-only values are redacted. Staff get not_found for an attorney-only or walled file.",
+        description="Field edits and version saves for this file, newest first. Anyone who can read the file can read its history; the admin audit log is separate. Attorneys, staff and admins read attorney-only values; clients and accountants get not_found for an attorney-only file. A caller off a matter's wall gets not_found for a walled file.",
         tag="Files",
         features=["files", "edit-history"],
         roles=BILLING + ["client"],
@@ -4124,7 +4131,7 @@ def _files(api: Contract) -> None:
         description=(
             "Creates a new file in the requested format and a conversion_of link to the source, and returns both. "
             "The new file's first version emits file.version_created after the commit. A failed conversion writes "
-            "no file and emits nothing. Staff get not_found for an attorney-only source or a walled matter."
+            "no file and emits nothing. A caller off a matter's wall gets not_found for a source on that matter."
         ),
         tag="Editor",
         features=["conversions"],
@@ -4315,7 +4322,7 @@ def _doc_tender(api: Contract) -> None:
         ),
         tag="Doc Tender",
         features=["doc-tender"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["doc_tender:write"],
         response="DocTenderJob",
         events=["doc_tender.retry_scheduled"],
@@ -4337,8 +4344,8 @@ def _doc_tender(api: Contract) -> None:
         tag="Doc Tender",
         feature="doc-tender",
         singular="Doc Tender exception",
-        read_roles=ATTORNEY,
-        write_roles=ATTORNEY,
+        read_roles=STAFF,
+        write_roles=STAFF,
         read_scope="doc_tender:read",
         write_scope="doc_tender:write",
         create=False,
@@ -4355,7 +4362,7 @@ def _doc_tender(api: Contract) -> None:
         description="Accept, correct, assign matter, retry, or keep. Correct and assign lock the fields the person set. The file's matter wall applies.",
         tag="Doc Tender",
         features=["doc-tender"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["doc_tender:write"],
         body="DocTenderResolve",
         response="DocTenderException",
@@ -4457,7 +4464,7 @@ def _doc_tender(api: Contract) -> None:
         ),
         tag="Doc Tender",
         features=["doc-tender"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["doc_tender:write"],
         response="DocTenderJob",
         success="202",
@@ -4478,7 +4485,7 @@ def _doc_tender(api: Contract) -> None:
         ),
         tag="Doc Tender",
         features=["doc-tender"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["doc_tender:write"],
         response="DocTenderJob",
         success="202",
@@ -4643,8 +4650,8 @@ def _shell(api: Contract) -> None:
         description=(
             "Admin flag, firm short name and label, installed modules, badge counts, and the entries this user's "
             "role can see. Each badge counts only records the viewer can read: a walled matter drops out before "
-            "the count for anyone off the wall but an admin, and attorney-only records drop out for a role that can't "
-            "read them. Hiding an entry here is display only; each route still runs its own access check."
+            "the count for anyone off the wall but an admin, and attorney-only records drop out for an accountant, "
+            "who can't read them. Hiding an entry here is display only; each route still runs its access check."
         ),
         tag="Shell",
         features=["nav"],
@@ -7032,7 +7039,7 @@ def _payments(api: Contract) -> None:
     api.add("post", "/api/v1/operating/payments/{payment_id}/attach", operation_id="attachOperatingIntakePayment", summary="Attach an approved intake receipt to its matter", events=["payment.created","payment.completed"], description="Only the originating module with payments:write may attach its approved operating receipt. Delegated viewer and service principal supported. Matter walls and contact access apply. Repeating the same attachment returns the same payment. A different matter or contact returns 409. No new gateway charge. Requires Idempotency-Key.", tag="Billing", features=["payments"], roles=STAFF, scopes=["payments:write"], body_schema=obj({"matter_id":ident,"contact_id":ident},["matter_id","contact_id"]), response_schema=obj({"ok":{"type":"boolean"},"payment_id":ident,"lawpay_transaction_id":ident,"amount_cents":{"type":"integer"},"status":{"type":"string"}},["ok","payment_id","lawpay_transaction_id","amount_cents","status"]), extra_access={**WALL,"module_delegation":"delegated_viewer_or_service_principal"})
     attach = api.spec["paths"]["/api/v1/operating/payments/{payment_id}/attach"]["post"]
     attach["parameters"] = [{"name":"Idempotency-Key", "in":"header", "required":True, "schema":{"type":"string"}} if parameter.get("$ref", "").endswith("/idempotencyKey") else parameter for parameter in attach["parameters"]]
-    api.add("get", "/api/v1/matters/{matter_id}/conflict-audit-records", operation_id="listConflictAuditRecords", summary="Read sealed No-Go audit records and appended login attempts", description="Matter walls apply. Only attorneys get conflict_reason; every other role gets [redacted]. Staff can read refund outcomes and errors. Sealed records never change, except that rejected sign-ins by the deactivated No-Go Client account are appended.", tag="Practice", features=["conflicts"], roles=STAFF, scopes=["conflicts:read", "matters:read"], paginate=True, response_schema=result, extra_access={**WALL, "module_delegation":"delegated_viewer"})
+    api.add("get", "/api/v1/matters/{matter_id}/conflict-audit-records", operation_id="listConflictAuditRecords", summary="Read sealed No-Go audit records and appended login attempts", description="Matter walls apply. Attorneys, staff and admins get conflict_reason; any other caller gets [redacted]. Staff can read refund outcomes and errors. Sealed records never change, except that rejected sign-ins by the deactivated No-Go Client account are appended.", tag="Practice", features=["conflicts"], roles=STAFF, scopes=["conflicts:read", "matters:read"], paginate=True, response_schema=result, extra_access={**WALL, "module_delegation":"delegated_viewer"})
     for method, path, op, scopes in [
         ("get", "/api/v1/operating/payments/{payment_id}", "getOperatingIntakePayment", ["payments:read"]),
         ("post", "/api/v1/operating/payments/{payment_id}/write-failure", "reportOperatingIntakeWriteFailure", ["payments:write"]),
