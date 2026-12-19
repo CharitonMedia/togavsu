@@ -1127,6 +1127,21 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 			}
 		}
 	}
+	// Check both provenance streams in the same transaction if either is carried.
+	// Lock the other one as well so the check cannot race a writer.
+	var provenance []string
+	const contactProvenance = "core.portable_contact_provenance"
+	const documentProvenance = "core.portable_document_provenance"
+	if work[contactProvenance] != nil || work[documentProvenance] != nil {
+		for _, name := range []string{contactProvenance, documentProvenance} {
+			if rel, ok := rels[name]; ok {
+				if _, locked := locks[name]; !locked {
+					locks[name] = false
+				}
+				provenance = append(provenance, "SELECT MIN(installation_id) AS first_id, MAX(installation_id) AS last_id FROM "+rel.quoted())
+			}
+		}
+	}
 	if len(objects) > 0 {
 		for _, table := range []string{"core.storage_backends", carryLocationTable} {
 			if _, ok := rels[table]; !ok {
@@ -1214,6 +1229,9 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 			}
 		}
 	}
+	if len(provenance) != 0 {
+		s.add(carryRaise("(SELECT MIN(first_id) <> MAX(last_id) FROM ("+strings.Join(provenance, " UNION ALL ")+") AS portable_provenance)", carryPortableIdentityConflict))
+	}
 	// A restore puts sequences back to the backup's values. Move each sequence a written
 	// column owns past the rows written, so the core's next id does not collide. The
 	// table's owner owns the sequence. A sealed ledger table's sequence is moved as app,
@@ -1250,6 +1268,8 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 // no longer reads as the job expected: a module, or anything else that kept writing
 // while the cores were stopped, changed it after the job checked it.
 const carryChangedMessage = "carry-over row changed before the write"
+
+const carryPortableIdentityConflict = "carried import provenance belongs to a different installation"
 
 // carryPointedMessage is the fixed text the apply script raises when a row it would
 // delete is still pointed at through a foreign key by a row the job doesn't delete.
@@ -2046,6 +2066,9 @@ func carryPsqlError(stderr string) string {
 	}
 	if strings.Contains(msg, carryChangedMessage) {
 		return "a record changed while Togavsu was bringing records back, so nothing was written"
+	}
+	if strings.Contains(msg, carryPortableIdentityConflict) {
+		return "the selected records would mix import provenance from different installations, so nothing was written"
 	}
 	if strings.Contains(msg, carryLockBusyMessage) {
 		return "a module was writing to the same records at that moment, so nothing was written"

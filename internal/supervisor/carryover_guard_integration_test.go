@@ -44,6 +44,32 @@ func carryGuardDB(t *testing.T, name string, roles ...string) (PsqlCarry, func(s
 	return PsqlCarry{Bin: c.Bin, URL: url}, exec
 }
 
+func TestCarryRejectsConflictingPortableProvenance(t *testing.T) {
+	db, exec := carryGuardDB(t, "carry_test_portable_identity", "carry_test_portable_app")
+	exec(`CREATE ROLE carry_test_portable_app LOGIN NOSUPERUSER PASSWORD 'carry-test-portable';
+CREATE SCHEMA core AUTHORIZATION carry_test_portable_app;
+SET ROLE carry_test_portable_app;
+CREATE TABLE core.portable_contact_provenance (source_id text PRIMARY KEY, installation_id text NOT NULL);
+CREATE TABLE core.portable_document_provenance (source_id text PRIMARY KEY, installation_id text NOT NULL);
+INSERT INTO core.portable_contact_provenance VALUES ('new-contact', 'new-installation');
+RESET ROLE;`)
+	db.App = "carry_test_portable_app"
+	db.AppURL = carryRoleURL(t, db.URL, db.App, "carry-test-portable")
+	item := CarryItem{Key: "saved-document", Table: "core.portable_document_provenance", RecordID: "old-document", Op: CarryAdded,
+		KeyColumns: []string{"source_id"}, SavedColumns: []string{"source_id", "installation_id"}, Saved: []string{"old-document", "old-installation"}}
+	job := carryTestJobID()
+	if err := db.Apply(t.Context(), job, []CarryItem{item}, nil); err == nil || !strings.Contains(err.Error(), "different installation") {
+		t.Fatalf("carry-over accepted provenance for a different installation: %v", err)
+	}
+	if got := carryQuery(t, db, "SELECT source_id FROM core.portable_document_provenance"); len(got) != 0 {
+		t.Fatalf("failed carry-over left a provenance row: %v", got)
+	}
+	exec(`DELETE FROM core.portable_contact_provenance`)
+	if err := db.Apply(t.Context(), carryTestJobID(), []CarryItem{item}, nil); err != nil {
+		t.Fatalf("carry-over into an empty provenance namespace was refused: %v", err)
+	}
+}
+
 // A module owns its schema and can put a trigger on its tables. The bring-back writes
 // to a module table in a session signed in as the module's role, so the trigger runs
 // with the module's rights and never as the superuser the supervisor connects as.

@@ -153,14 +153,18 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("evidence registration: %d %s", registered.code, registered.loc)
 	}
 	repo := dest.app.PortableStaging()
-	if result, err := repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil || result.RemovedJobs < 1 {
-		t.Fatalf("cleanup did not expire the staged preview: %+v %v", result, err)
-	}
-	// Recreate the legacy identity file after the preview has expired. The
-	// database audit and retained intake lock must still establish ownership.
+	// Recreate the older core's volume identity and a provisional database
+	// identity left behind by a failed cutover before the first import.
 	legacyPath := filepath.Join(dest.cfg.DataDir, portableImportDir, "install-id")
 	if err := os.WriteFile(legacyPath, []byte(wantInstallID+"\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1`, "provisional-staging"); err != nil {
+		t.Fatal(err)
+	}
+	openStaging(dest.cfg.DataDir, wantInstallID)
+	if result, err := repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil || result.RemovedJobs < 1 {
+		t.Fatalf("cleanup did not expire the staged preview: %+v %v", result, err)
 	}
 	clearIdentity()
 	openStaging(dest.cfg.DataDir, wantInstallID)

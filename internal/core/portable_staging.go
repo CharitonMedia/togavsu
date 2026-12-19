@@ -49,6 +49,7 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
+	previousID := id
 	// Restored provenance and writes made by the prior core after a failed
 	// cutover take precedence over an empty namespace assigned at startup.
 	var first, last sql.NullString
@@ -64,8 +65,8 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	}
 	if first.Valid {
 		id = first.String
-	} else if id == "" {
-		id, err = legacyPortableStagingID(ctx, pool, root, key)
+	} else {
+		id, err = legacyPortableStagingID(ctx, pool, root, key, id)
 		if err != nil {
 			return nil, err
 		}
@@ -81,7 +82,7 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	}
 	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity AS stored (installation_id) VALUES ($1)
 		ON CONFLICT (singleton) DO UPDATE SET installation_id = EXCLUDED.installation_id
-		WHERE $2 AND stored.installation_id <> EXCLUDED.installation_id`, id, first.Valid); err != nil {
+		WHERE stored.installation_id <> EXCLUDED.installation_id AND ($2 OR stored.installation_id = $3)`, id, first.Valid, previousID); err != nil {
 		return nil, err
 	}
 	if err := pool.QueryRowContext(ctx, readIdentity).Scan(&id); err != nil {
@@ -90,26 +91,37 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	return portableimport.OpenRepositoryWithInstallationID(root, key, id)
 }
 
-func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key []byte) (string, error) {
+func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key []byte, currentID string) (string, error) {
 	// A staged preview proves ownership while live. Its audited intake and
 	// retained upload lock prove it after the preview and marker expire.
-	rows, err := pool.QueryContext(ctx, `SELECT entity_id, bool_or(field = 'source_intake' AND new_value = 'recorded')
+	rows, err := pool.QueryContext(ctx, `SELECT entity_id, SUM(CASE WHEN field = 'source_intake' AND new_value = 'recorded' THEN 1 ELSE 0 END) > 0
 		FROM core.audit_log WHERE entity = 'portable_import_stage'
-		GROUP BY entity_id HAVING bool_or(field = 'state' AND new_value = 'staged')`)
+		GROUP BY entity_id HAVING SUM(CASE WHEN field = 'state' AND new_value = 'staged' THEN 1 ELSE 0 END) > 0`)
 	if err != nil {
 		return "", err
 	}
 	defer rows.Close()
 	if !rows.Next() {
-		return "", rows.Err()
+		return currentID, rows.Err()
 	}
 	repo, err := portableimport.OpenLegacyRepository(root, key)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+		return currentID, nil
 	}
 	if err != nil {
 		return "", err
 	}
+	if repo.InstallationID() == currentID {
+		return currentID, nil
+	}
+	var current *portableimport.Repository
+	if currentID != "" {
+		current, err = portableimport.OpenRepositoryWithInstallationID(root, key, currentID)
+		if err != nil {
+			return "", err
+		}
+	}
+	var legacyFound bool
 	for {
 		var job string
 		var hasIntake bool
@@ -117,29 +129,44 @@ func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key
 			return "", err
 		}
 		if validReviewJob(job) {
-			scope := portableimport.Scope{Owner: repo.InstallationID(), Job: job}
-			if hasIntake {
-				found, err := repo.HasIntakeHistory(scope)
+			if current != nil {
+				found, err := hasAuditedStaging(ctx, current, job, hasIntake)
 				if err != nil {
 					return "", err
 				}
 				if found {
-					return repo.InstallationID(), nil
+					return currentID, nil
 				}
 			}
-			_, err := repo.Resume(ctx, scope)
-			switch {
-			case err == nil:
-				return repo.InstallationID(), nil
-			case errors.Is(err, portableimport.ErrNotPublished), errors.Is(err, portableimport.ErrCancelled), errors.Is(err, portableimport.ErrCorrupt):
-			default:
-				return "", err
+			if !legacyFound {
+				legacyFound, err = hasAuditedStaging(ctx, repo, job, hasIntake)
+				if err != nil {
+					return "", err
+				}
 			}
 		}
 		if !rows.Next() {
-			return "", rows.Err()
+			break
 		}
 	}
+	if legacyFound {
+		return repo.InstallationID(), rows.Err()
+	}
+	return currentID, rows.Err()
+}
+
+func hasAuditedStaging(ctx context.Context, repo *portableimport.Repository, job string, hasIntake bool) (bool, error) {
+	scope := portableimport.Scope{Owner: repo.InstallationID(), Job: job}
+	if hasIntake {
+		if found, err := repo.HasIntakeHistory(scope); found || err != nil {
+			return found, err
+		}
+	}
+	_, err := repo.Resume(ctx, scope)
+	if errors.Is(err, portableimport.ErrNotPublished) || errors.Is(err, portableimport.ErrCancelled) || errors.Is(err, portableimport.ErrCorrupt) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // PortableStaging returns the encrypted preview repository opened with the
