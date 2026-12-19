@@ -83,7 +83,7 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 	if !again.Repeated || again.FileID != got.FileID || again.VersionID != got.VersionID {
 		t.Fatalf("replay %+v", again)
 	}
-	if countRows(t, e, `SELECT count(*) FROM files`) != 2 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 1 || countRows(t, e, `SELECT count(*) FROM file_versions WHERE file_id = $1`, string(got.FileID)) != 1 {
+	if countRows(t, e, `SELECT count(*) FROM files`) != 2 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 1 || countRows(t, e, `SELECT count(*) FROM file_versions WHERE file_id = $1`, string(got.FileID)) != 1 || countRows(t, e, `SELECT count(*) FROM portable_document_version_provenance`) != 0 {
 		t.Fatal("replay wrote another file or version")
 	}
 	if readVersion(t, e, e.Staff(), got.FileID, got.VersionID) != portableBody || readVersion(t, e, e.Staff(), kept.ID, *kept.CurrentVersionID) != "kept-bytes" {
@@ -534,6 +534,16 @@ func zipArchive(t *testing.T, streams, blobs map[string]string) []byte {
 	return buffer.Bytes()
 }
 
+func jsonlCount(body string) int {
+	n := 0
+	for _, line := range strings.Split(body, "\n") {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	return n
+}
+
 func portableManifest(streams map[string]string) string {
 	names := make([]string, 0, len(streams))
 	for name := range streams {
@@ -542,7 +552,7 @@ func portableManifest(streams map[string]string) string {
 	slices.Sort(names)
 	entities := make([]string, 0, len(names))
 	for _, name := range names {
-		entities = append(entities, fmt.Sprintf(`{"name":%q,"count":1,"schema":"schemas/%s.schema.json"}`, name, name))
+		entities = append(entities, fmt.Sprintf(`{"name":%q,"count":%d,"schema":"schemas/%s.schema.json"}`, name, jsonlCount(streams[name]), name))
 	}
 	return fmt.Sprintf(`{"format":"togavsu-portable-data","format_version":1,"export_id":"synthetic","application_version":"dev","created_at":%q,"completeness":"complete","entities":[%s]}`, portableSavedAt, strings.Join(entities, ","))
 }

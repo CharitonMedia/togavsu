@@ -58,13 +58,17 @@
 // both files are ready to insert and share one destination matter. Plan does
 // not write a file, a database row, a route, a permission, or a retention change.
 //
-// SupportedOriginal reports that same shape from a handoff and does not write.
+// SupportedOriginal reports the single verified source version 1 from a
+// handoff and does not write. A longer history stays on Import.
 // Import is the one write in this package. It accepts a handoff with exactly
-// one new matter document whose only original is verified source version 1
-// and whose current version is that original. The caller supplies the
-// reviewed destination display name, matter, and folder. Held documents,
-// other version shapes, links, renditions, and contradictory or missing
-// destinations are refused. Import rechecks the original through the file
-// service and does not add a route, commit on its own, or write a link or a
-// rendition.
+// one new matter document whose originals are a contiguous verified history:
+// source numbers 1, 2, 3, and so on, with no gaps, and whose current version
+// is the last of them. A document with only version 1 uses the original
+// single-version write. A longer history publishes every original before the
+// file becomes visible. The caller supplies the reviewed destination display
+// name, matter, and folder. Held documents, gaps, a current version that is
+// not last, missing originals, unsupported access declarations, links,
+// renditions, and contradictory or missing destinations are refused. Import
+// rechecks every original through the file service and does not add a route,
+// commit on its own, or write a link or a rendition.
 package portabledocuments
