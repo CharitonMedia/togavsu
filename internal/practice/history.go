@@ -241,13 +241,18 @@ func (s *Service) fileEventAllows(ctx context.Context, p domain.Principal, row d
 	// A file that moved behind a wall takes its earlier events with it: check
 	// where the file sits now as well as the matter the event was written on.
 	if placed, ok := s.db.(interface {
-		FileMatter(context.Context, domain.ID) (domain.ID, error)
+		FilePlacement(context.Context, domain.ID) (domain.ID, domain.ID, error)
 	}); ok {
-		now, err := placed.FileMatter(ctx, row.RecordID)
+		now, contact, err := placed.FilePlacement(ctx, row.RecordID)
 		if err != nil {
 			return false
 		}
 		if !now.IsZero() && now != row.MatterID && !s.visibleMatter(ctx, p, now) {
+			return false
+		}
+		// A file with only a contact follows that contact's access, as the files
+		// service decides.
+		if now.IsZero() && !contact.IsZero() && !domain.ClientOnly(p) && s.readableContact(ctx, p, contact) != nil {
 			return false
 		}
 	}

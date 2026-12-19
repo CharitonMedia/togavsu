@@ -45,10 +45,12 @@ func TestUploadEventsShowOnlyToTheirOwner(t *testing.T) {
 
 type movedFileStore struct {
 	Store
-	now domain.ID
+	now, contact domain.ID
 }
 
-func (m movedFileStore) FileMatter(context.Context, domain.ID) (domain.ID, error) { return m.now, nil }
+func (m movedFileStore) FilePlacement(context.Context, domain.ID) (domain.ID, domain.ID, error) {
+	return m.now, m.contact, nil
+}
 
 // A file that moves onto a walled matter takes its earlier events with it: staff
 // outside the wall stop seeing them on the matter where they were written.
@@ -75,5 +77,20 @@ func TestFileEventsFollowTheFilesCurrentMatter(t *testing.T) {
 	}
 	if !svc.fileEventAllows(ctx, admin, ev) {
 		t.Fatal("an admin lost the event")
+	}
+	// A file that now has only a contact, one seen only through the walled matter.
+	hidden, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, GivenName: "Wall", FamilyName: "Party"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddParty(ctx, admin, walled.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
+		t.Fatal(err)
+	}
+	svc.db = movedFileStore{Store: svc.db.(movedFileStore).Store, contact: hidden.ID}
+	if svc.fileEventAllows(ctx, staff, ev) {
+		t.Fatal("staff outside the wall see an event for a file on a contact behind it")
+	}
+	if !svc.fileEventAllows(ctx, admin, ev) {
+		t.Fatal("an admin lost the contact-only file's event")
 	}
 }

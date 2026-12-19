@@ -697,13 +697,14 @@ func (d *Durable) FileAttorneyOnly(ctx context.Context, id domain.ID) (bool, err
 	return only, err
 }
 
-// FileMatter returns the file's current matter, or "" when it has none or is gone,
-// so a feed can check where a file sits now and not only where its event was.
-func (d *Durable) FileMatter(ctx context.Context, id domain.ID) (domain.ID, error) {
-	var matter string
+// FilePlacement returns the file's current matter and contact, "" for either it
+// lacks or when the file is gone, so a feed can check where a file sits now and
+// not only where its event was written.
+func (d *Durable) FilePlacement(ctx context.Context, id domain.ID) (domain.ID, domain.ID, error) {
+	var matter, contact string
 	err := audit.Conn(ctx, d.db).QueryRowContext(ctx,
-		`SELECT COALESCE((SELECT matter_id FROM core.files WHERE id=$1), '')`, string(id)).Scan(&matter)
-	return domain.ID(matter), err
+		`SELECT COALESCE((SELECT matter_id FROM core.files WHERE id=$1), ''), COALESCE((SELECT contact_id FROM core.files WHERE id=$1), '')`, string(id)).Scan(&matter, &contact)
+	return domain.ID(matter), domain.ID(contact), err
 }
 
 // ReadEvents reads the append-only stream all domains and modules publish.

@@ -232,6 +232,12 @@ VALUES (?,?,?,?,?,?,'client',1,'{}','','')`, id(t), at, at, string(domain.System
 		if _, err := e.svc.Get(ctx, e.outsider, f.ID); !isCode(err, domain.CodeNotFound) {
 			t.Fatalf("outsider read a contact-only file (firm only %v): %v", firmOnly, err)
 		}
+		// A staff member who also holds a client role gets no way around the wall.
+		both := e.outsider
+		both.Roles = append([]domain.Role{domain.RoleClient}, e.outsider.Roles...)
+		if _, err := e.svc.Get(ctx, both, f.ID); !isCode(err, domain.CodeNotFound) {
+			t.Fatalf("staff with a client role read a contact-only file (firm only %v): %v", firmOnly, err)
+		}
 		for _, who := range []domain.Principal{e.attorney, e.staff, e.admin} {
 			if _, err := e.svc.Get(ctx, who, f.ID); err != nil {
 				t.Fatalf("inside the wall (firm only %v): %v", firmOnly, err)
