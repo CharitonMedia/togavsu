@@ -79,7 +79,7 @@ func TestClientSeesOnlySharedMatterItems(t *testing.T) {
 	admin := person(tid(1), domain.RoleAdmin)
 	staff := person(tid(3), domain.RoleStaff)
 	area := makeArea(t, svc, admin, "Probate")
-	matter := makeMatter(t, svc, staff, area, "Client matter", "")
+	matter := makeMatter(t, svc, staff, area, "23AR-CV00825", "")
 	contact, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Cara", FamilyName: "Client"})
 	if err != nil {
 		t.Fatal(err)
@@ -111,6 +111,14 @@ func TestClientSeesOnlySharedMatterItems(t *testing.T) {
 	}
 	if _, err := svc.GetMatter(ctx, client, matter.ID); err != nil {
 		t.Fatal("client should read their matter", err)
+	}
+	staffMatters, err := svc.NeedsCaseNumber(ctx, staff)
+	if err != nil || len(staffMatters) != 1 || staffMatters[0].ID != matter.ID {
+		t.Fatalf("staff should see the qualifying matter: rows = %v, err = %v", staffMatters, err)
+	}
+	clientMatters, err := svc.NeedsCaseNumber(ctx, client)
+	if !isCode(err, domain.CodeForbidden) || len(clientMatters) != 0 {
+		t.Fatalf("client should be denied the worklist: rows = %v, err = %v", clientMatters, err)
 	}
 	if _, err := svc.History(ctx, client, "matter", matter.ID); !isCode(err, domain.CodeNotFound) {
 		t.Fatal(err)
