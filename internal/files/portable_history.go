@@ -260,10 +260,13 @@ func validPortableHistory(in PortableHistory) error {
 	if !validSHA(in.ArchiveSHA256) {
 		return domain.Invalid("sha256", "the original size and digest are required")
 	}
-	for _, part := range []string{in.InstallationID, in.SourceSystem, in.DatasetID, in.SourceFileID} {
+	for _, part := range []string{in.InstallationID, in.SourceFileID} {
 		if !portableToken(part) {
 			return domain.Invalid("source", "the source identity is required")
 		}
+	}
+	if !sourceLabel(in.SourceSystem) || !sourceLabel(in.DatasetID) {
+		return domain.Invalid("source", "the source identity is required")
 	}
 	if len(in.Versions) < int(zero)+2 {
 		return domain.Invalid("version", "a portable history needs each original")

@@ -6,6 +6,8 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ErrCommitUnknown means COMMIT was sent, its reply was lost, and a lookup
@@ -26,6 +28,9 @@ var commitBoundaryFault func()
 // commitReplyFault replaces the reply of a commit that create's own transaction
 // reached. Tests use it to model a commit PostgreSQL made durable whose
 // acknowledgement never arrived. Production leaves it nil.
+//
+// A test that needs PostgreSQL itself to refuse COMMIT does not use it: it
+// makes the server answer COMMIT with ROLLBACK or with a serialization failure.
 var commitReplyFault func(error) error
 
 // reconcileFault replaces the reconciliation lookup's result with an error.
@@ -38,8 +43,9 @@ type commitOutcome int
 
 const (
 	// outcomeRolledBack: the transaction ended without sending COMMIT (a write
-	// or a callback failed, or the context ended before COMMIT). Nothing refers
-	// to the stored bytes, so they are deleted.
+	// or a callback failed, or the context ended before COMMIT), or PostgreSQL
+	// answered COMMIT with a rollback. Nothing refers to the stored bytes, so
+	// they are deleted.
 	outcomeRolledBack commitOutcome = iota
 	// outcomeCommitted: commit was sent and its reply was lost, and the exact
 	// version and its location are stored. The write is durable and the bytes
@@ -52,12 +58,14 @@ const (
 	outcomeUnknown
 )
 
-// settle decides the outcome of create's own transaction after it returned an
-// error. sent is audit.WithTxCommit's report that COMMIT reached the driver.
+// settle decides the outcome of create's own transaction after it returned
+// err. sent is audit.WithTxCommit's report that COMMIT reached the driver.
 // Without it the transaction rolled back, or create joined an enclosing
-// transaction that now rolls back, and nothing was written.
-func (s *Service) settle(ctx context.Context, sent bool, v domain.FileVersion, loc location) commitOutcome {
-	if !sent {
+// transaction that now rolls back, and nothing was written. With it, err is
+// COMMIT's own error: a definite rollback reply from PostgreSQL means nothing
+// was written, and any other error is reconciled against the stored rows.
+func (s *Service) settle(ctx context.Context, sent bool, err error, v domain.FileVersion, loc location) commitOutcome {
+	if !sent || commitRolledBack(err) {
 		return outcomeRolledBack
 	}
 	stored, err := s.versionStored(ctx, v, loc)
@@ -65,6 +73,26 @@ func (s *Service) settle(ctx context.Context, sent bool, v domain.FileVersion, l
 		return outcomeUnknown
 	}
 	return outcomeCommitted
+}
+
+// serializationFailure is PostgreSQL's SQLSTATE for a transaction it refused
+// to commit because of a concurrent one.
+const serializationFailure = "40001"
+
+// commitRolledBack reports whether err is PostgreSQL's own answer that COMMIT
+// did not commit. pgx returns ErrTxCommitRollback when the server answered
+// COMMIT with ROLLBACK, because the transaction had already failed. The server
+// refuses a transaction at COMMIT with SQLSTATE 40001 when it finds a
+// serialization conflict there, and rolls the transaction back. Both
+// are replies the server sent, so the write is not stored. A lost reply, a
+// broken connection, a cancelled wait, or any other error is not classified
+// here and stays to be reconciled.
+func commitRolledBack(err error) bool {
+	if errors.Is(err, pgx.ErrTxCommitRollback) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == serializationFailure
 }
 
 // versionStored reports whether the version row and its location row are

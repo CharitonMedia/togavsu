@@ -209,10 +209,8 @@ func readyReview(review Review, identity Identity) error {
 	if _, err := destinationID(review.FolderID, false); err != nil {
 		return ErrRejected
 	}
-	for _, part := range []string{identity.InstallationID, identity.SourceSystem, identity.DatasetID} {
-		if !identityToken(part) {
-			return ErrRejected
-		}
+	if !identityToken(identity.InstallationID) || !sourceLabel(identity.SourceSystem) || !sourceLabel(identity.DatasetID) {
+		return ErrRejected
 	}
 	return nil
 }
@@ -269,6 +267,23 @@ func destinationID(value string, required bool) (string, error) {
 
 func identityToken(value string) bool {
 	if value == "" || value == "." || value == ".." || len(value) > nameLimit || strings.ContainsAny(value, "/\\") || controls(value) || spaces(value) {
+		return false
+	}
+	return true
+}
+
+// maxSourceLabel is the longest source system or dataset name that source
+// registration accepts.
+const maxSourceLabel = nameLimit + 1
+
+// sourceLabel reports whether value can be the approved source system or
+// dataset name. Registration, staging, and approval accept a name with inner
+// spaces, such as "Legacy DMS", so the import accepts it too and passes it on
+// unchanged. An empty name, "." or "..", leading or trailing space, a path
+// separator, a control character, or a name longer than registration allows is
+// still refused.
+func sourceLabel(value string) bool {
+	if value == "" || value == "." || value == ".." || len(value) > maxSourceLabel || strings.TrimSpace(value) != value || strings.ContainsAny(value, "/\\") || controls(value) {
 		return false
 	}
 	return true

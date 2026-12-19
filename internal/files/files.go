@@ -336,7 +336,8 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	}
 	// sent is true once this call's own transaction handed COMMIT to the
 	// driver. An error after that may follow a commit PostgreSQL applied, so the
-	// outcome is reconciled before the bytes may be deleted. A failed body, a
+	// outcome is reconciled before the bytes may be deleted, unless PostgreSQL
+	// itself answered COMMIT with a rollback. A failed body, a
 	// context that ended before COMMIT, or a joined enclosing transaction leaves
 	// it false: nothing this call wrote is stored, and the bytes are deleted.
 	var sent bool
@@ -378,7 +379,7 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 		err = commitReplyFault(err)
 	}
 	if err != nil {
-		switch s.settle(ctx, sent, v, loc) {
+		switch s.settle(ctx, sent, err, v, loc) {
 		case outcomeCommitted:
 			// The commit is durable; only its reply was lost. Report the file
 			// as written, so the after-commit subscriber runs as it would have.

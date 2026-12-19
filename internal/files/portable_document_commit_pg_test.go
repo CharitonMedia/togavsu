@@ -874,6 +874,8 @@ type world struct {
 	source   *portablesource.Service
 	admin    domain.Principal
 	install  string
+	system   string
+	dataset  string
 	dir      string
 	folder   domain.ID
 	archive  []byte
@@ -882,6 +884,13 @@ type world struct {
 // newWorld builds the synthetic firm. extra migrations, such as Doc Tender's,
 // are applied with the core and files migrations.
 func newWorld(t *testing.T, extra ...db.Migration) *world {
+	t.Helper()
+	return newSourceWorld(t, verifiedSys, verifiedSet, extra...)
+}
+
+// newSourceWorld is newWorld with the verified source system and dataset that
+// the profile, evidence, archive, and approval name.
+func newSourceWorld(t *testing.T, system, dataset string, extra ...db.Migration) *world {
 	t.Helper()
 	ctx := context.Background()
 	env := files.OpenTestEnv(t, extra...)
@@ -919,15 +928,15 @@ func newWorld(t *testing.T, extra ...db.Migration) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := originalArchive(t, originalBody)
+	raw := sourceArchiveFor(t, system, dataset, sourceFile, sourceVer, originalBody)
 	w := &world{
 		t: t, env: env, pool: env.Pool(), repo: repo, approval: approval, commit: writer, source: source,
-		admin: env.Admin(), install: repo.InstallationID(), dir: dir, folder: folder.ID, archive: raw,
+		admin: env.Admin(), install: repo.InstallationID(), system: system, dataset: dataset, dir: dir, folder: folder.ID, archive: raw,
 	}
-	if err := source.RegisterProfile(ctx, w.admin, portableimport.Profile{FirmID: w.install, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
+	if err := source.RegisterProfile(ctx, w.admin, portableimport.Profile{FirmID: w.install, ID: profileID, Namespace: namespaceOK, SourceSystem: system, DatasetID: dataset}); err != nil {
 		t.Fatal(err)
 	}
-	if err := source.RegisterEvidence(ctx, w.admin, evidenceAt(w.install, revCurrent)); err != nil {
+	if err := source.RegisterEvidence(ctx, w.admin, sourceEvidenceAt(w.install, revCurrent, system, dataset)); err != nil {
 		t.Fatal(err)
 	}
 	w.stage(t, "job-1", raw)
@@ -945,7 +954,7 @@ func (w *world) stage(t *testing.T, job string, raw []byte) {
 	payload := sha256.Sum256([]byte(secretRaw))
 	if err := w.source.RecordEvidenceReview(ctx, w.admin, portablesource.EvidenceReview{
 		FirmID: w.install, ProfileID: profileID, JobID: job, ArchiveSHA256: hex.EncodeToString(sum[:]),
-		Reference: evidenceRef, Revision: revCurrent, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet,
+		Reference: evidenceRef, Revision: revCurrent, Namespace: namespaceOK, SourceSystem: w.system, DatasetID: w.dataset,
 		PayloadSHA256: hex.EncodeToString(payload[:]),
 	}); err != nil {
 		t.Fatal(err)
@@ -966,7 +975,7 @@ func (w *world) stageReferenced(t *testing.T, job, reference string, raw []byte)
 	payload := sha256.Sum256([]byte(secretRaw))
 	if err := w.source.RecordEvidenceReview(ctx, w.admin, portablesource.EvidenceReview{
 		FirmID: w.install, ProfileID: profileID, JobID: job, ArchiveSHA256: hex.EncodeToString(sum[:]),
-		Reference: reference, Revision: revCurrent, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet,
+		Reference: reference, Revision: revCurrent, Namespace: namespaceOK, SourceSystem: w.system, DatasetID: w.dataset,
 		PayloadSHA256: hex.EncodeToString(payload[:]),
 	}); err != nil {
 		t.Fatal(err)
@@ -1030,7 +1039,7 @@ func (w *world) replayOriginal(caller domain.Principal) files.PortableOriginal {
 	return files.PortableOriginal{
 		Name: displayName, MatterID: matter, FolderID: folder, MediaType: "application/pdf",
 		Size: int64(len(originalBody)), SHA256: hex.EncodeToString(body[:]),
-		InstallationID: w.install, SourceSystem: verifiedSys, DatasetID: verifiedSet,
+		InstallationID: w.install, SourceSystem: w.system, DatasetID: w.dataset,
 		SourceFileID: sourceFile, SourceVersionID: sourceVer, ArchiveSHA256: hex.EncodeToString(archive[:]),
 		BeforeCommit: func(ctx context.Context) error {
 			auth, err := svc.LockPortableAuthorization(ctx, caller.UserID, approver, matter, folder)
@@ -1104,9 +1113,13 @@ func insertAdmin(t *testing.T, pool *sql.DB, like domain.ID) domain.Principal {
 }
 
 func evidenceAt(firm, revision string) portableimport.Evidence {
+	return sourceEvidenceAt(firm, revision, verifiedSys, verifiedSet)
+}
+
+func sourceEvidenceAt(firm, revision, system, dataset string) portableimport.Evidence {
 	return portableimport.Evidence{
 		FirmID: firm, Reference: evidenceRef, Revision: revision, Namespace: namespaceOK,
-		SourceSystem: verifiedSys, DatasetID: verifiedSet, Payload: []byte(secretRaw),
+		SourceSystem: system, DatasetID: dataset, Payload: []byte(secretRaw),
 	}
 }
 
@@ -1140,7 +1153,7 @@ func assertCommittedOriginal(t *testing.T, w *world, got portabledocumentcommit.
 		Scan(&install, &system, &dataset, &sourceFileID, &sourceVersion, &provNumber, &provSHA, &provSize, &provBy, &provMatter, &provFolder, &provName, &archive); err != nil {
 		t.Fatal(err)
 	}
-	if install != w.install || system != verifiedSys || dataset != verifiedSet || sourceFileID != sourceFile || sourceVersion != sourceVer || provNumber != 1 || provSHA != got.SHA256 || provSize != int64(len(originalBody)) || provBy != string(w.admin.UserID) || provMatter != string(w.env.OpenMatter()) || provFolder != string(w.folder) || provName != displayName || archive != commitSHA(w.archive) {
+	if install != w.install || system != w.system || dataset != w.dataset || sourceFileID != sourceFile || sourceVersion != sourceVer || provNumber != 1 || provSHA != got.SHA256 || provSize != int64(len(originalBody)) || provBy != string(w.admin.UserID) || provMatter != string(w.env.OpenMatter()) || provFolder != string(w.folder) || provName != displayName || archive != commitSHA(w.archive) {
 		t.Fatalf("provenance install=%s system=%s dataset=%s file=%s version=%s number=%d sha=%s size=%d by=%s matter=%s folder=%s name=%s archive=%s", install, system, dataset, sourceFileID, sourceVersion, provNumber, provSHA, provSize, provBy, provMatter, provFolder, provName, archive)
 	}
 	var auditActor, auditSource string
@@ -1292,6 +1305,13 @@ func originalArchive(t *testing.T, body string) []byte {
 
 func originalArchiveFor(t *testing.T, fileID, versionID, body string) []byte {
 	t.Helper()
+	return sourceArchiveFor(t, verifiedSys, verifiedSet, fileID, versionID, body)
+}
+
+// sourceArchiveFor is originalArchiveFor from the named source system and
+// dataset.
+func sourceArchiveFor(t *testing.T, system, dataset, fileID, versionID, body string) []byte {
+	t.Helper()
 	folder := `{"entity":"folders","id":"folder-1"}`
 	streams := map[string]string{
 		"matters":       `{"id":"matter-1"}`,
@@ -1299,7 +1319,7 @@ func originalArchiveFor(t *testing.T, fileID, versionID, body string) []byte {
 		"files":         `{"id":"` + fileID + `","current_version":{"entity":"file_versions","id":"` + versionID + `"},"matter":{"entity":"matters","id":"matter-1"},"contact":null,"folder":` + folder + `}`,
 		"file_versions": versionLine(versionID, fileID, body),
 	}
-	return buildDocumentArchive(t, streams, map[string]string{"documents/" + fileID + "/" + versionID + "/original": body})
+	return buildSourceArchive(t, system, dataset, streams, map[string]string{"documents/" + fileID + "/" + versionID + "/original": body})
 }
 
 func versionLine(id, fileID, body string) string {
@@ -1307,7 +1327,7 @@ func versionLine(id, fileID, body string) string {
 	return fmt.Sprintf(`{"id":%q,"file":{"entity":"files","id":%q},"number":1,"media_type":"application/pdf","size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`, id, fileID, len(body), hex.EncodeToString(sum[:]), savedAt)
 }
 
-func buildDocumentArchive(t *testing.T, streams, blobs map[string]string) []byte {
+func buildSourceArchive(t *testing.T, system, dataset string, streams, blobs map[string]string) []byte {
 	t.Helper()
 	names := make([]string, 0, len(streams))
 	for name := range streams {
@@ -1318,7 +1338,7 @@ func buildDocumentArchive(t *testing.T, streams, blobs map[string]string) []byte
 	for _, name := range names {
 		entities = append(entities, fmt.Sprintf(`{"name":%q,"count":1,"schema":"schemas/%s.schema.json"}`, name, name))
 	}
-	manifest := fmt.Sprintf(`{"format":"togavsu-portable-data","format_version":1,"export_id":"synthetic","application_version":"dev","created_at":%q,"completeness":"complete","source_system":%q,"source_dataset_id":%q,"entities":[%s]}`, savedAt, verifiedSys, verifiedSet, strings.Join(entities, ","))
+	manifest := fmt.Sprintf(`{"format":"togavsu-portable-data","format_version":1,"export_id":"synthetic","application_version":"dev","created_at":%q,"completeness":"complete","source_system":%q,"source_dataset_id":%q,"entities":[%s]}`, savedAt, system, dataset, strings.Join(entities, ","))
 	members := map[string]string{"manifest.json": manifest, "README.txt": "Synthetic archive"}
 	for name, body := range streams {
 		members["data/"+name+".jsonl"] = body + "\n"
