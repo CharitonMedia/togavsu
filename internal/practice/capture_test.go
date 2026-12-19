@@ -3,6 +3,7 @@ package practice
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"mime/multipart"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -172,6 +174,8 @@ type fakeSource struct {
 	filed          map[domain.ID]string
 	filedErr       error
 	filedCalls     int
+	version        domain.ID
+	beforeRead     func()
 	structure      string
 	structureErr   error
 	structureCalls int
@@ -189,15 +193,23 @@ func (f *fakeSource) ReadDropped(ctx context.Context, name, mediaType string, da
 }
 
 func (f *fakeSource) ReadFiled(ctx context.Context, p domain.Principal, id domain.ID) (string, error) {
+	meta, err := f.ReadFiledMeta(ctx, p, id)
+	return meta.Text, err
+}
+
+func (f *fakeSource) ReadFiledMeta(ctx context.Context, p domain.Principal, id domain.ID) (FiledMeta, error) {
 	f.filedCalls++
+	if f.beforeRead != nil {
+		f.beforeRead()
+	}
 	if f.filedErr != nil {
-		return "", f.filedErr
+		return FiledMeta{}, f.filedErr
 	}
 	text, ok := f.filed[id]
 	if !ok {
-		return "", domain.NotFound("markdown copy")
+		return FiledMeta{}, domain.NotFound("markdown copy")
 	}
-	return text, nil
+	return FiledMeta{Text: text, VersionID: f.version}, nil
 }
 
 func (f *fakeSource) Screen(text string) bool {
@@ -720,7 +732,7 @@ func TestContactCaptureScriptReplacesDraftAndAcceptsImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`, "captureSeq", "captureFields()", `seq !== captureSeq`, `getData("text/plain")`, `el.name === "ssn_ein"`, `el.value = ""`, "box.open = true", "does not save an SSN", "contact-capture-more"} {
+	for _, want := range []string{"getAsFile", "postSelect(data, index)", `fields[el.name] || ""`, "main.submit()", "[a-z0-9_-]", "resetUpdate()", "stopPropagation()", `main.action = "/practice/contacts"`, "captureSeq", "captureFields()", `seq !== captureSeq`, `getData("text/plain")`, `el.name === "ssn_ein"`, `el.value = ""`, "box.open = true", "does not save an SSN", "contact-capture-more", "edit-done", "withCapture"} {
 		if !strings.Contains(src, want) {
 			t.Fatalf("script missing %s", want)
 		}
@@ -1101,6 +1113,378 @@ func TestCaptureCompanyPhoneIsNotAPerson(t *testing.T) {
 	}
 }
 
+func TestFiledCaptureRestoreRechecksAccess(t *testing.T) {
+	f := newContactFixture(t)
+	id := tid(41)
+	ver, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &fakeSource{filed: map[domain.ID]string{id: signatureFixture}, version: ver}
+	h := testHandler(t, f.svc)
+	h.SetSource(src)
+	code, body := postCapture(t, h, f.staff, url.Values{"file_id": {string(id)}, "kind": {"person"}})
+	if code != http.StatusOK || !strings.Contains(body, "Jane Q. Public") {
+		t.Fatalf("capture %d", code)
+	}
+	if len(h.captures) != 1 {
+		t.Fatal("filed capture was not kept for review")
+	}
+	var capID string
+	for id := range h.captures {
+		capID = id
+	}
+	open := func() string {
+		t.Helper()
+		req := authReq(http.MethodGet, "/practice/contacts/new?capture="+url.QueryEscape(capID), nil, f.staff)
+		res := httptest.NewRecorder()
+		h.Routes().ServeHTTP(res, req)
+		return res.Body.String()
+	}
+	if !strings.Contains(open(), "Jane Q. Public") {
+		t.Fatal("the filed review did not restore")
+	}
+	src.filedErr = domain.Forbidden("that document is not available to you")
+	if strings.Contains(open(), "Jane Q. Public") {
+		t.Fatal("a revoked document still restored its review")
+	}
+	src.filedErr = nil
+	if strings.Contains(open(), "Jane Q. Public") {
+		t.Fatal("the refused review was kept")
+	}
+	code, _ = postCapture(t, h, f.staff, url.Values{"file_id": {string(id)}, "kind": {"person"}})
+	if code != http.StatusOK || len(h.captures) != 1 {
+		t.Fatalf("second capture %d", code)
+	}
+	for id := range h.captures {
+		capID = id
+	}
+	src.version, _ = domain.NewID()
+	if strings.Contains(open(), "Jane Q. Public") {
+		t.Fatal("a changed version still restored the old review")
+	}
+	code, _ = postCapture(t, h, f.staff, url.Values{"file_id": {string(id)}, "kind": {"person"}})
+	if code != http.StatusOK || len(h.captures) != 1 {
+		t.Fatal("no capture to expire")
+	}
+	for id := range h.captures {
+		capID = id
+	}
+	h.captureMu.Lock()
+	kept := h.captures[capID]
+	kept.at = time.Now().Add(-2 * time.Hour)
+	h.captures[capID] = kept
+	h.captureMu.Unlock()
+	if strings.Contains(open(), "Jane Q. Public") {
+		t.Fatal("an expired review was shown")
+	}
+	h.captureMu.Lock()
+	_, still := h.captures[capID]
+	h.captureMu.Unlock()
+	if still {
+		t.Fatal("an expired review was renewed")
+	}
+}
+
+func TestCaptureSelectKeepsFiledSource(t *testing.T) {
+	f := newContactFixture(t)
+	fileID := tid(42)
+	ver, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &fakeSource{filed: map[domain.ID]string{fileID: signatureFixture}, version: ver}
+	h := testHandler(t, f.svc)
+	h.SetSource(src)
+	code, body := postCapture(t, h, f.staff, url.Values{"file_id": {string(fileID)}, "kind": {"person"}})
+	if code != http.StatusOK || !strings.Contains(body, `name="capture"`) {
+		t.Fatalf("capture form %d", code)
+	}
+	capID := onlyCapture(t, h)
+	wires := `[{"label":"Jane","fields":{"kind":"person","given_name":"Jane","family_name":"Public"}},{"label":"Acme","fields":{"kind":"organization","organization_name":"Acme Law LLC"}}]`
+	code, body = postCapture(t, h, f.staff, url.Values{
+		"capture_select": {"1"}, "selected": {"1"}, "capture": {capID}, "candidates_json": {wires},
+	})
+	if code != http.StatusOK || !strings.Contains(body, "Acme Law LLC") {
+		t.Fatalf("kind switch %d %s", code, body)
+	}
+	h.captureMu.Lock()
+	kept := h.captures[capID]
+	h.captureMu.Unlock()
+	if kept.file != fileID || kept.version != ver || kept.kind != KindOrganization {
+		t.Fatalf("selection stored %+v", kept)
+	}
+	src.filedErr = domain.Forbidden("that document is not available to you")
+	req := authReq(http.MethodGet, "/practice/contacts/new?capture="+url.QueryEscape(capID), nil, f.staff)
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if strings.Contains(res.Body.String(), "Acme Law LLC") {
+		t.Fatal("a revoked document still restored the selected review")
+	}
+	src.filedErr = nil
+	code, _ = postCapture(t, h, f.staff, url.Values{"file_id": {string(fileID)}, "kind": {"person"}})
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	capID = onlyCapture(t, h)
+	src.filedErr = domain.Forbidden("that document is not available to you")
+	code, body = postCapture(t, h, f.staff, url.Values{
+		"capture_select": {"1"}, "selected": {"1"}, "capture": {capID}, "candidates_json": {wires},
+	})
+	if code != http.StatusUnprocessableEntity || strings.Contains(body, "Acme Law LLC") {
+		t.Fatalf("revoked selection %d %s", code, body)
+	}
+	h.captureMu.Lock()
+	for _, kept := range h.captures {
+		if !kept.file.IsZero() || (kept.view != nil && len(kept.view.Candidates) > 0) {
+			t.Fatal("a refused selection stored the filed review")
+		}
+	}
+	h.captureMu.Unlock()
+}
+
+func TestCaptureRestoreDropsWalledDuplicate(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	hidden, err := f.svc.CreateContactWith(ctx, f.attorney, NewContact{
+		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", MiddleName: "Q.", FamilyName: "Public"},
+		Email:   "jane.public@acme.example",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AddParty(ctx, f.attorney, f.matter.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
+		t.Fatal(err)
+	}
+	h := testHandler(t, f.svc)
+	code, body := postCapture(t, h, f.staff, url.Values{"text": {signatureFixture}, "kind": {"person"}})
+	if code != http.StatusOK || !strings.Contains(body, string(hidden.ID)) {
+		t.Fatal("the match was not shown before the wall")
+	}
+	capID := onlyCapture(t, h)
+	if err := f.svc.SetWall(ctx, f.admin, f.matter.ID, []domain.ID{f.attorney.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	req := authReq(http.MethodGet, "/practice/contacts/new?capture="+url.QueryEscape(capID), nil, f.staff)
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if strings.Contains(res.Body.String(), string(hidden.ID)) {
+		t.Fatal("a restored review named a contact behind a wall")
+	}
+}
+
+func TestCaptureRestoreRechecksAttachedMatter(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	h := testHandler(t, f.svc)
+	code, body := postCapture(t, h, f.staff, url.Values{"text": {signatureFixture}, "kind": {"person"}})
+	if code != http.StatusOK {
+		t.Fatalf("capture %d %s", code, body)
+	}
+	capID := onlyCapture(t, h)
+	rejectedCreate := func() *httptest.ResponseRecorder {
+		t.Helper()
+		token, _ := csrf(t, h.Svc, f.staff, "/practice/contacts/new")
+		form := url.Values{
+			"csrf": {token}, "kind": {"person"}, "capture": {capID},
+			"idempotency_key": {"rejected-create"},
+			"given_name":      {"Jane"}, "family_name": {"Public"},
+			"matter": {"Estate of Vale"}, "role": {"client"},
+			"phone_1": {"12"},
+		}
+		req := authReq(http.MethodPost, "/practice/contacts", strings.NewReader(form.Encode()), f.staff)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+		res := httptest.NewRecorder()
+		h.Routes().ServeHTTP(res, req)
+		return res
+	}
+	res := rejectedCreate()
+	if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), "Estate of Vale") {
+		t.Fatalf("rejected create %d %s", res.Code, res.Body.String())
+	}
+	h.captureMu.Lock()
+	kept := h.captures[capID]
+	h.captureMu.Unlock()
+	if kept.form.Get("matter") != "Estate of Vale" || kept.form.Get("role") != "client" {
+		t.Fatalf("rejected create did not store the attached matter: %v", kept.form)
+	}
+	if got := openCapture(t, h, f.staff, capID); !strings.Contains(got, "Estate of Vale") || !strings.Contains(got, "Jane") {
+		t.Fatal("an accessible attached matter did not restore")
+	}
+	if err := f.svc.SetWall(ctx, f.admin, f.matter.ID, []domain.ID{f.attorney.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	got := openCapture(t, h, f.staff, capID)
+	if !strings.Contains(got, "Jane") {
+		t.Fatal("revoking the matter dropped the rest of the review")
+	}
+	review := got
+	if i := strings.Index(review, `id="contact-capture-review"`); i >= 0 {
+		review = review[i:]
+		if j := strings.Index(review, "</dl>"); j >= 0 {
+			review = review[:j]
+		}
+	}
+	for _, gone := range []string{"Estate of Vale", "<dt>matter</dt>", "<dt>role</dt>", `value="Estate of Vale"`} {
+		if strings.Contains(got, gone) {
+			t.Fatalf("revoked matter left %q in the restored page", gone)
+		}
+	}
+	if strings.Contains(review, "<dt>matter</dt>") || strings.Contains(review, "<dt>role</dt>") || strings.Contains(review, "Estate of Vale") {
+		t.Fatalf("restored review kept the revoked matter: %s", review)
+	}
+	h.captureMu.Lock()
+	kept = h.captures[capID]
+	h.captureMu.Unlock()
+	if _, ok := kept.form["matter"]; ok {
+		t.Fatalf("stored review kept the revoked matter: %v", kept.form)
+	}
+	if _, ok := kept.form["role"]; ok {
+		t.Fatalf("stored review kept the revoked matter role: %v", kept.form)
+	}
+	// A refused create posted with the now-revoked matter must not echo it either.
+	res = rejectedCreate()
+	if res.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("rejected create after the wall %d %s", res.Code, res.Body.String())
+	}
+	for _, gone := range []string{"Estate of Vale", "<dt>matter</dt>", "<dt>role</dt>", `value="Estate of Vale"`} {
+		if strings.Contains(res.Body.String(), gone) {
+			t.Fatalf("rejected create left revoked matter %q in the page", gone)
+		}
+	}
+	h.captureMu.Lock()
+	kept = h.captures[capID]
+	h.captureMu.Unlock()
+	if _, ok := kept.form["matter"]; ok {
+		t.Fatalf("rejected create stored the revoked matter: %v", kept.form)
+	}
+	if _, ok := kept.form["role"]; ok {
+		t.Fatalf("rejected create stored the revoked role: %v", kept.form)
+	}
+}
+
+func TestCaptureUpdateUsesCandidateKind(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	org, err := f.svc.CreateContactWith(ctx, f.staff, NewContact{
+		Contact: ContactInput{Kind: KindOrganization, FullName: "Acme Law LLC"},
+		Email:   "office@acme.example",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	person, err := f.svc.CreateContactWith(ctx, f.staff, NewContact{
+		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Public"},
+		Email:   "jane.public@acme.example",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := testHandler(t, f.svc)
+	orgCard := "BEGIN:VCARD\nVERSION:3.0\nKIND:org\nFN:Acme Law LLC\nEMAIL:office@acme.example\nEND:VCARD\n"
+	updateFromReview(t, h, f.staff, org.ID, orgCard, "person", KindOrganization)
+	updateFromReview(t, h, f.staff, person.ID, signatureFixture, KindOrganization, KindPerson)
+}
+
+func updateFromReview(t *testing.T, h *Handler, p domain.Principal, contact domain.ID, text, postedKind, recognized string) {
+	t.Helper()
+	token, _ := csrf(t, h.Svc, p, "/practice/contacts/new")
+	form := url.Values{"csrf": {token}, "kind": {postedKind}, "text": {text}}
+	req := authReq(http.MethodPost, "/practice/contacts/capture", strings.NewReader(form.Encode()), p)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("capture %d %s", res.Code, res.Body.String())
+	}
+	var body struct {
+		Candidates []struct {
+			Kind   string            `json:"kind"`
+			Fields map[string]string `json:"fields"`
+		} `json:"candidates"`
+		Duplicates []struct {
+			SameKind bool `json:"same_kind"`
+		} `json:"duplicates"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil || len(body.Candidates) == 0 || body.Candidates[0].Kind != recognized {
+		t.Fatalf("review kind %s: %s", recognized, res.Body.String())
+	}
+	matched := false
+	for _, d := range body.Duplicates {
+		if d.SameKind {
+			matched = true
+		}
+	}
+	if !matched {
+		t.Fatalf("no same-kind match: %s", res.Body.String())
+	}
+	fields := body.Candidates[0].Fields
+	send := func(kind string) *httptest.ResponseRecorder {
+		t.Helper()
+		token, _ := csrf(t, h.Svc, p, "/practice/contacts/new")
+		form := url.Values{"csrf": {token}, "kind": {kind}, "idempotency_key": {string(contact) + "-" + kind}}
+		for name, value := range fields {
+			if name == "kind" || value == "" {
+				continue
+			}
+			form.Set(name, value)
+		}
+		req := authReq(http.MethodPost, "/practice/contacts/"+string(contact)+"/from-capture", strings.NewReader(form.Encode()), p)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+		res := httptest.NewRecorder()
+		h.Routes().ServeHTTP(res, req)
+		return res
+	}
+	if got := send(recognized); got.Code != http.StatusSeeOther {
+		t.Fatalf("candidate kind %s: %d %s", recognized, got.Code, got.Body.String())
+	}
+	if got := send(postedKind); got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), "was not changed") {
+		t.Fatalf("posted kind %s: %d %s", postedKind, got.Code, got.Body.String())
+	}
+}
+
+func onlyCapture(t *testing.T, h *Handler) string {
+	t.Helper()
+	if len(h.captures) != 1 {
+		t.Fatalf("captures %d", len(h.captures))
+	}
+	for id := range h.captures {
+		return id
+	}
+	return ""
+}
+
+func TestCaptureAPIOmitsBrowserState(t *testing.T) {
+	f := newContactFixture(t)
+	h := testHandler(t, f.svc)
+	raw := `{"text":"Jane Q. Public\njane.public@acme.example\n(660) 555-0142\n"}`
+	req := authReq(http.MethodPost, "/api/v1/contacts/capture", strings.NewReader(raw), f.staff)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Source", string(domain.SourceAPIToken))
+	req.Header.Set("X-Test-Scopes", "contacts:read,contacts:write")
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || strings.Contains(res.Body.String(), "capture_id") {
+		t.Fatalf("api capture %d %s", res.Code, res.Body.String())
+	}
+	token, _ := csrf(t, h.Svc, f.staff, "/practice/contacts/new")
+	form := url.Values{"csrf": {token}, "kind": {"person"}, "text": {"Jane Q. Public\njane.public@acme.example\n(660) 555-0142\n"}}
+	req = authReq(http.MethodPost, "/practice/contacts/capture", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res = httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "capture_id") || !strings.Contains(res.Body.String(), "Jane") {
+		t.Fatalf("browser json capture %d %s", res.Code, res.Body.String())
+	}
+}
+
 func TestCaptureGroundingRejectsPartialEmailAndSplitDigits(t *testing.T) {
 	source := "Jane Public jane.public@acme.example\n6605\n550142"
 	raw := `{"people":[{"kind":"person","given_name":"Jane","family_name":"Public","emails":["jane.public@acme"],"phones":["(660) 555-0142"]}]}`
@@ -1115,4 +1499,180 @@ func TestCaptureGroundingRejectsPartialEmailAndSplitDigits(t *testing.T) {
 	if len(kept) != 1 || kept[0].Email != "jane.public@acme.example" || len(kept[0].Phones) != 1 {
 		t.Fatalf("complete values were dropped: %+v", kept)
 	}
+}
+
+func TestRejectedFiledUpdateRechecksAccess(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	fileID := tid(43)
+	ver, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := f.svc.CreateContactWith(ctx, f.staff, NewContact{
+		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Public"},
+		Email:   "jane.kept@acme.example",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &fakeSource{filed: map[domain.ID]string{fileID: signatureFixture}, version: ver}
+	h := testHandler(t, f.svc)
+	h.SetSource(src)
+	code, body := postCapture(t, h, f.staff, url.Values{"file_id": {string(fileID)}, "kind": {"person"}})
+	if code != http.StatusOK || !strings.Contains(body, `name="capture"`) || !strings.Contains(body, `form="contact-form"`) {
+		t.Fatalf("filed review %d", code)
+	}
+	capID := onlyCapture(t, h)
+	token, _ := csrf(t, h.Svc, f.staff, "/practice/contacts/new")
+	form := url.Values{"csrf": {token}, "kind": {"person"}, "capture": {capID}, "given_name": {"Jane"}, "family_name": {"Public"}, "ssn_ein": {"123-45-6789"}}
+	req := authReq(http.MethodPost, "/practice/contacts/"+string(who.ID)+"/from-capture", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), "does not save an SSN") {
+		t.Fatalf("rejected update %d %s", res.Code, res.Body.String())
+	}
+	h.captureMu.Lock()
+	kept := h.captures[capID]
+	h.captureMu.Unlock()
+	if kept.file != fileID || kept.version != ver || kept.view == nil || kept.view.Target != who.ID {
+		t.Fatalf("rejected update dropped its source %+v", kept)
+	}
+	src.filedErr = domain.Forbidden("that document is not available to you")
+	got := openCapture(t, h, f.staff, capID)
+	if strings.Contains(got, "Jane") || strings.Contains(got, string(who.ID)) {
+		t.Fatal("a revoked document still restored the rejected update")
+	}
+	if _, still := h.captures[capID]; still {
+		t.Fatal("the refused review was kept")
+	}
+}
+
+func TestRejectedUpdateDropsAWalledContact(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	hidden, err := f.svc.CreateContactWith(ctx, f.attorney, NewContact{
+		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Public"},
+		Email:   "jane.wall@acme.example",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AddParty(ctx, f.attorney, f.matter.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
+		t.Fatal(err)
+	}
+	h := testHandler(t, f.svc)
+	code, _ := postCapture(t, h, f.staff, url.Values{"text": {signatureFixture}, "kind": {"person"}})
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	capID := onlyCapture(t, h)
+	token, _ := csrf(t, h.Svc, f.staff, "/practice/contacts/new")
+	form := url.Values{"csrf": {token}, "kind": {"person"}, "capture": {capID}, "given_name": {"Jane"}, "ssn_ein": {"123-45-6789"}}
+	req := authReq(http.MethodPost, "/practice/contacts/"+string(hidden.ID)+"/from-capture", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("rejected update %d %s", res.Code, res.Body.String())
+	}
+	if err := f.svc.SetWall(ctx, f.admin, f.matter.ID, []domain.ID{f.attorney.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(openCapture(t, h, f.staff, capID), string(hidden.ID)) {
+		t.Fatal("a rejected update restored a walled contact")
+	}
+}
+
+func TestCaptureRestoreLeavesOtherReviews(t *testing.T) {
+	f := newContactFixture(t)
+	h := testHandler(t, f.svc)
+	code, _ := postCapture(t, h, f.staff, url.Values{"text": {signatureFixture}, "kind": {"person"}})
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	capID := onlyCapture(t, h)
+	if strings.Contains(openCapture(t, h, f.attorney, capID), "Jane Q. Public") {
+		t.Fatal("another account restored the review")
+	}
+	if _, still := h.captures[capID]; !still {
+		t.Fatal("another account deleted the review")
+	}
+	if !strings.Contains(openCapture(t, h, f.staff, capID), "Jane Q. Public") {
+		t.Fatal("the owner's review was lost")
+	}
+	token, _ := csrf(t, h.Svc, f.attorney, "/practice/contacts/new")
+	form := url.Values{"csrf": {token}, "capture": {capID}}
+	req := authReq(http.MethodPost, "/practice/contacts/capture/cancel", strings.NewReader(form.Encode()), f.attorney)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("cancel %d", res.Code)
+	}
+	if _, still := h.captures[capID]; !still {
+		t.Fatal("another account's cancel discarded the review")
+	}
+	token, _ = csrf(t, h.Svc, f.staff, "/practice/contacts/new")
+	form.Set("csrf", token)
+	req = authReq(http.MethodPost, "/practice/contacts/capture/cancel", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res = httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("owner cancel %d", res.Code)
+	}
+	if _, still := h.captures[capID]; still {
+		t.Fatal("cancel left the review")
+	}
+	if strings.Contains(openCapture(t, h, f.staff, capID), "Jane Q. Public") {
+		t.Fatal("the cancelled address restored the review")
+	}
+}
+
+func TestCaptureRestoreKeepsANewerReview(t *testing.T) {
+	f := newContactFixture(t)
+	fileID := tid(44)
+	ver, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &fakeSource{filed: map[domain.ID]string{fileID: signatureFixture}, version: ver}
+	h := testHandler(t, f.svc)
+	h.SetSource(src)
+	code, _ := postCapture(t, h, f.staff, url.Values{"file_id": {string(fileID)}, "kind": {"person"}})
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	capID := onlyCapture(t, h)
+	src.beforeRead = func() {
+		h.captureMu.Lock()
+		d := h.captures[capID]
+		d.at = time.Now().UTC().Add(time.Second)
+		h.captures[capID] = d
+		h.captureMu.Unlock()
+	}
+	if strings.Contains(openCapture(t, h, f.staff, capID), "Jane Q. Public") {
+		t.Fatal("a stale restore replaced the newer review")
+	}
+	if _, still := h.captures[capID]; !still {
+		t.Fatal("a concurrent restore deleted the newer review")
+	}
+	src.beforeRead = nil
+	if !strings.Contains(openCapture(t, h, f.staff, capID), "Jane Q. Public") {
+		t.Fatal("the newer review could not be opened")
+	}
+}
+
+func openCapture(t *testing.T, h *Handler, p domain.Principal, id string) string {
+	t.Helper()
+	req := authReq(http.MethodGet, "/practice/contacts/new?capture="+url.QueryEscape(id), nil, p)
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	return res.Body.String()
 }

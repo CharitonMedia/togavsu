@@ -1,10 +1,10 @@
 # Calendar, files, and the editor
 
 ## Calendar {#calendar}
-<!-- template: calendar/calendar.html | path: /calendar | where: Sidebar > Calendar | keywords: day, week, month, firm-wide, court date, event, panels, customize, page setups -->
+<!-- template: calendar/calendar.html | path: /calendar, /calendar/connected, /calendar/connected/deleted, /calendar/connected/events/{id}/link, /calendar/court-proposals, /calendar/court-proposals/{id} | where: Sidebar > Calendar | keywords: day, week, month, firm-wide, court date, event, panels, customize, page setups -->
 Click **Day**, **Week**, or **Month** at the top. The calendar opens firm-wide, with everyone's events; click **Mine** to see only yours. To narrow it down, pick a matter, a kind (court date, client meeting, deadline, block, or other), or both, and click **Filter**. The matter list shows only matters you can see. Click **New event** to add one; its matter list leaves out closed, archived, and conflict no-go matters. Each matter list starts with the first 200 by default, the API maximum page size setting. To find one that isn't there, type part of its number, name or client's name in the search box beside the list. If search isn't working, the list turns back into a box where you can type the matter's id, the last part of its page address. The Today's calendar widget on Home opens this page on today, in day view.
 
-Panels make up each calendar page: the calendar, an event, Deadlines, a deadline, Available dates, and Calendar feeds. Overdue deadlines and Reminders start at the top of each and show only when they have something in them, or while you customize. Click **Customize** to move or hide a panel. Setups work the way they do on the [Matter screen](/help/topics/practice-matter), kept separately for each page.
+Panels make up each calendar page: the calendar, an event, Deadlines, a deadline, Available dates, and Calendar feeds. Overdue deadlines and Reminders start at the top of each and show only when they have something in them, or while you customize. Court dates to review, a court date review, Connected calendars, Deleted in outside calendars, and Link to a matter have panels too. Click **Customize** to move or hide a panel. Setups work the way they do on the [Matter screen](/help/topics/practice-matter), kept separately for each page.
 
 ## Event {#calendar-event}
 <!-- template: calendar/event.html | path: /calendar/events/{id} | where: Calendar > an event | keywords: attendees, travel, location -->
@@ -49,8 +49,10 @@ This screen can't move a file to another folder or set its status (draft, final,
 Click **Customize** to move or hide the Upload, Folders, and Files panels. **Save as** keeps an arrangement as a setup; the [Matter screen](/help/topics/practice-matter) topic covers the rest.
 
 ## A file {#files-file}
-<!-- template: files/file.html | path: /files/{file_id} | where: Matter screen > Documents > Open files > a file's name | keywords: summary, needs attention, process, re-run, doc tender -->
+<!-- template: files/file.html | path: /files/{file_id} | where: Matter screen > Documents > Open files > a file's name | keywords: summary, needs attention, process, re-run, doc tender, customize, page setups -->
 One file with its Doc Tender summary, folder, size, versions and access, and Open, Download and Edit. When Doc Tender could not finish the file, a Needs attention line names what failed; the file stays listed, viewable and downloadable. Attorneys, staff and admins get Process with Doc Tender for a file it never ran on and Re-run naming and category for a finished one. Neither runs on a closed matter. A file kept as a record shows **Kept as record** and has no Edit; its contents never change. Every link to a file shows the file's summary when you hover over it, tab to it, or press and hold it on a phone.
+
+**Customize** moves or hides the Summary, Details, and Open and download panels; see the [Matter screen](/help/topics/practice-matter) topic for setups.
 
 ## Storage {#files-storage}
 <!-- template: files/storage.html | path: /files/admin/storage | where: Administrative > Files and storage > Storage backends | keywords: backends, test, move files, encryption, customize, page setups -->

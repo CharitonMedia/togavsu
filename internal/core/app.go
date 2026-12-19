@@ -159,6 +159,10 @@ type App struct {
 	mux     *http.ServeMux
 	ready   atomic.Bool
 	mailMu  sync.Mutex
+	// planDraftMu guards planDrafts. Customize returns only the opaque id. A draft is
+	// updated when navigation comes back to its id, and a different visit does not replace it.
+	planDraftMu sync.Mutex
+	planDrafts  map[string]planDraft
 	// dueSoon guards the daily invoices.due_soon pass.
 	dueSoon dueSoon
 	// planPoll paces the payment plan check on the minute tick.
@@ -592,7 +596,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 			return fail(err)
 		}
 		ph.Layouts = ui.dashH
+		if err := wireContactLayouts(ui); err != nil {
+			return fail(err)
+		}
 		if err := wireCalendarLayouts(ui, docs.calH); err != nil {
+			return fail(err)
+		}
+		if err := wireCalendarMoreLayouts(ui, docs.courtH, docs.calSyncH); err != nil {
 			return fail(err)
 		}
 		// The trust screens keep setups the same way (pagelayout.TrustPages).
@@ -606,7 +616,16 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err := wireBillingLayouts(ui, fin); err != nil {
 		return fail(err)
 	}
+	if err := wirePracticeLayouts(ui); err != nil {
+		return fail(err)
+	}
 	if err := docs.wireLayouts(ui); err != nil {
+		return fail(err)
+	}
+	if err := docs.wireDocTenderLayouts(ui); err != nil {
+		return fail(err)
+	}
+	if err := wireScreenLayouts(ui); err != nil {
 		return fail(err)
 	}
 	ph.Relink = ModuleRelinker(ext.Modules.Schemas(), pool)

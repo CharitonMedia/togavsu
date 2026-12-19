@@ -29,15 +29,16 @@ const (
 
 type pageDef struct{ pagelayout.Page }
 
-// has reports a panel the page declares, or a module's panel (modules add panels to a
-// page per request through their manifests; the page decides which the viewer sees).
+// has reports a panel the page declares. The matter page also accepts a module panel,
+// because installed modules add those per request. Every other page, including a module
+// screen whose panels are fixed by its manifest, accepts only the panels it declares.
 func (d pageDef) has(id string) bool {
 	for _, p := range d.Panels {
 		if p.ID == id {
 			return true
 		}
 	}
-	return pagelayout.IsModulePanel(id)
+	return d.ID == "matter" && pagelayout.IsModulePanel(id)
 }
 
 // tabOf is the tab a panel sits on; a module panel sits on the page's first tab.
@@ -258,6 +259,14 @@ func (s *Service) MovePanelPast(ctx context.Context, p domain.Principal, page, p
 	if !def.has(panel) {
 		return domain.Invalid("panel", "Togavsu couldn't find that panel on this page. Reload the page and try again.")
 	}
+	// The read and the replacement share one lock, so two moves of the same
+	// arrangement cannot each restore the other's panel.
+	return s.withLayoutLock(ctx, func(ctx context.Context) error {
+		return s.movePanelLocked(ctx, p, page, panel, op, past, def)
+	})
+}
+
+func (s *Service) movePanelLocked(ctx context.Context, p domain.Principal, page, panel, op, past string, def pageDef) error {
 	ws, err := s.WorkingOn(ctx, p, page)
 	if err != nil {
 		return err
@@ -295,6 +304,7 @@ func (s *Service) MovePanelPast(ctx context.Context, p domain.Principal, page, p
 		}
 	}
 	renumber()
+	beforeSnap := cloneWidgets(ws)
 	at := -1
 	for i, w := range ws {
 		if w.WidgetID == panel {
@@ -344,8 +354,19 @@ func (s *Service) MovePanelPast(ctx context.Context, p domain.Principal, page, p
 	default:
 		return domain.Invalid("op", "Togavsu couldn't make that panel change. Reload the page and try again.")
 	}
-	_, err = s.PutWorkingOn(ctx, p, page, ws)
-	return err
+	before, err := encodeWidgets(beforeSnap)
+	if err != nil {
+		return err
+	}
+	after, err := encodeWidgets(ws)
+	if err != nil {
+		return err
+	}
+	return s.commitLayout(ctx, p, layoutChange(p, "layout", page+"/"+panel+"/"+op, before, after, "layout.updated"),
+		"layout.updated", "Panel "+panel+" "+op+" on "+page, func(ctx context.Context) error {
+			_, err := s.PutWorkingOn(ctx, p, page, ws)
+			return err
+		})
 }
 
 // --- The setup bar a page draws (pagelayout.Layouts) ---
@@ -365,7 +386,14 @@ type layoutBar struct {
 	EditURL string
 	DoneURL string
 	Home    bool
+	// RoleTargets are the roles an admin may give this page's current arrangement as
+	// their starting layout, offered while the admin customizes the page. Empty for
+	// everyone else and on home, whose role layouts are set on the admin page.
+	RoleTargets []roleTarget
 }
+
+// roleTarget is one role in the setup bar's "Use as the starting layout for" picker.
+type roleTarget struct{ Role, Label string }
 
 func (h *Handler) bar(r *http.Request, p domain.Principal, page, back string) (layoutBar, error) {
 	ctx := r.Context()
@@ -394,6 +422,14 @@ func (h *Handler) bar(r *http.Request, p domain.Principal, page, back string) (l
 		Editing: r.URL.Query().Get("edit") == "1", Base: "/pages/" + page}
 	if page == HomePage {
 		b.Base, b.Noun, b.Home = "/home", "layout", true
+	} else if b.Editing && p.HasRole(domain.RoleAdmin) {
+		roles := allStaff
+		if def, _ := h.Svc.pages.get(page); def.Admin {
+			roles = []domain.Role{domain.RoleAdmin}
+		}
+		for _, role := range roles {
+			b.RoleTargets = append(b.RoleTargets, roleTarget{Role: string(role), Label: capitalize(string(role))})
+		}
 	}
 	if h.CSRF != nil {
 		b.CSRF = h.CSRF(r)
@@ -478,6 +514,22 @@ func backFor(r *http.Request, page string) string {
 		return "/"
 	}
 	return pathOnly(r.FormValue("back"))
+}
+
+// roleStartPost saves the admin's current arrangement of a page as the layout a role
+// starts with there. The service refuses anyone but an admin.
+func (h *Handler) roleStartPost(r *http.Request, p domain.Principal) (string, string, error) {
+	page := r.PathValue("page")
+	back := withQuery(backFor(r, page), "edit", "1")
+	ws, err := h.Svc.WorkingOn(r.Context(), p, page)
+	if err != nil {
+		return back, "", err
+	}
+	rl, err := h.Svc.SetRoleLayoutOn(r.Context(), p, r.FormValue("role"), page, ws)
+	if err != nil {
+		return back, "", err
+	}
+	return back, "Saved as the starting layout for " + string(rl.Role) + ". People with that role who have not arranged this page now see it this way.", nil
 }
 
 func (h *Handler) panelPost(r *http.Request, p domain.Principal) (string, string, error) {

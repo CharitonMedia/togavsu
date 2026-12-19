@@ -42,9 +42,13 @@ Click **Edit** on an unbilled row to change it in the table, then click **Save**
 
 For several entries at once, open **Bulk entry**. It has five rows that take the time in minutes, and Togavsu skips blank ones. Click **Log all rows**. If one row fails, none of them save.
 
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
+
 ## Log time {#billing-time-log}
 <!-- template: billing/time_log.html | path: /billing/time/log | where: Header > New > Log time | keywords: log time, hours, logged for, description -->
 **New** > Log time in the header opens the Log time panel on the right side of the screen you're on. It holds the same fields as **+ Log time** on Money > Time Entries: matter, Logged for, date, hours, activity, description, and Billable. Click **Save time entry**. Togavsu rounds the hours up to the firm's billing increment.
+
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
 
 ## Timers {#billing-timers}
 <!-- template: billing/timers.html | path: /billing/timers | where: Header > Timers | keywords: start timer, pause, reset, discard, stop and save -->
@@ -56,6 +60,8 @@ Each timer shows its clock, matter, and description. A change to the matter or d
 
 Click **Stop and save** to pause the timer and open its save review. The hours start at the timed amount rounded up to the firm's billing increment. Pick a matter and an activity if either is blank. Check the rest of the form; Billable comes ticked, except on a flat-fee matter. Click **Save time entry**. **Back to timer** closes the review without saving. A timer becomes a time entry only when you save it.
 
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
+
 ## Time entry {#billing-time-entry}
 <!-- template: billing/time_entry.html | path: /billing/time/{time_entry_id} | where: Money > Time Entries > an entry | keywords: edit time, activity type, billable -->
 Click an entry's date on Money > Time Entries. Under **Edit time entry**, change the matter, date, minutes, rate, activity, description, or the billable box, then click **Save time entry**.
@@ -63,6 +69,8 @@ Click an entry's date on Money > Time Entries. Under **Edit time entry**, change
 **Delete time entry** asks you to confirm, then removes the entry. The audit log keeps a copy.
 
 Once an entry is on an invoice, it's marked billed and the form goes away. It can change or be deleted only after that invoice is voided.
+
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
 
 ## Expenses {#billing-expenses}
 <!-- template: billing/expenses.html | path: /billing/expenses | where: Money > Time Entries > Expenses | keywords: receipts, markup, expense types -->
@@ -86,6 +94,8 @@ An expense recorded with a markup keeps it and bills with it, even after the fir
 
 A billed expense can change only after its invoice is voided.
 
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
+
 ## Activity and expense types {#billing-types}
 <!-- template: billing/types.html | path: /billing/types | where: Administrative > Time and billing > Activity and expense types | keywords: activity types, expense types, add type, rename type, remove type, delete type, markup -->
 Admins open this screen from **Activity and expense types** on Administrative > Time and billing. Time entries pick their activity from the first list, and expenses pick their type from the second.
@@ -96,6 +106,8 @@ To delete a type for good, click **Delete** on its row. Togavsu deletes it only 
 
 While expense markup is on, the expense list also has a **Markup %** box for each type. A new expense of that type gets that markup. Leave it blank to use the firm's **Expense markup** setting.
 
+To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
+
 ## Payments {#billing-payments}
 <!-- template: billing/payments.html | path: /billing/payments | where: Money > Payments | keywords: record payment, reverse, operating, trust -->
 Money > Payments lists payments you can see. Each row shows the date received, matter, destination (operating or trust), method, reference, status, amount, and invoice. You can't record a payment on this page. Record an outside payment from the invoice's Collections panel.
@@ -105,7 +117,7 @@ A reversal undoes a payment and keeps its row, with the status changed to revers
 Refunds also go through the API. A refund on a trust payment made by check needs the refund check's number as its reference number. Give it when you create the refund, or when you mark a pending refund completed.
 
 ## Payment plans {#billing-plans}
-<!-- path: /billing/plans/{id} | where: Matter screen > Billing > Payment plans | keywords: payment plan, installments, down payment, recurring, past due, authorize, phone enrollment, cancel plan -->
+<!-- path: /billing/plans/{id}, /billing/plans/{id}/edit, /billing/plans/{id}/phone, /billing/plans/{id}/take, /billing/take-payment | where: Matter screen > Billing > Payment plans | keywords: payment plan, installments, down payment, recurring, past due, authorize, phone enrollment, cancel plan -->
 A payment plan lets a client pay a balance in equal installments that LawPay charges on a schedule. Plans need built-in LawPay, or a payment module that supports plans. Without one, the matter's Billing tab says so and has no button.
 
 On the matter's Billing tab, click **New payment plan**. Pick who pays, the total, the down payment, how many installments, how often (every week, every two weeks, or every month) and the first installment date. Pick trust or operating; operating shows only when **Plans can pay operating** is on and the plan has invoices to pay. Click **Show the schedule** to see every charge before you save. The installments are equal, and any leftover cents go on the down payment. Click **Send the plan** to save it.
@@ -128,6 +140,8 @@ Click **Cancel the plan** to stop the remaining charges. Closing a matter with a
 
 An agent with `payments:write` can offer a plan through the API or MCP. Only the client on the portal page, or staff on the phone page, can authorize one.
 
+You can arrange the New payment plan form, the plan page, Enroll by phone, and Take this payment. Click **Customize** and use the buttons on each panel to move it or hide it. Each screen keeps its setups, as the [Matter screen](/help/topics/practice-matter) topic describes.
+
 ### Plans on a payment module {#billing-plans-module}
 <!-- path: /billing/plans/{id} | where: Matter screen > Billing > Payment plans | keywords: payment module, processor module, mark as checked, can't be reached -->
 When **Payment processor** names a payment module that supports plans, a new plan is saved with that module and stays with it, even if the setting changes later. The plan page shows which module runs it.
@@ -145,7 +159,7 @@ If you change or withdraw a plan while the client has the module's page open, To
 If the plan's module is turned off, removed or loses a permission it needs, the plan page and the Billing tab say the module can't be reached. Changes and cancel are refused until an admin fixes the module on the Modules tab. The plan keeps its status, because the module may still charge on its own dates.
 
 ## Invoice autopay {#billing-autopay}
-<!-- path: /billing/autopay | where: Money > Payments > Invoice autopay | keywords: autopay, automatic payment, scheduled charge, autopay limit, turn off autopay, over the limit -->
+<!-- path: /billing/autopay, /billing/autopay/{id} | where: Money > Payments > Invoice autopay | keywords: autopay, automatic payment, scheduled charge, autopay limit, turn off autopay, over the limit -->
 A client turns on autopay when they make a trust deposit in the portal. The pay page has a box to pay the matter's future invoices from the same card or bank account, up to a limit per invoice. The client sets the limit and sees the words they agree to. Togavsu keeps a copy of those words, the time, the address they paid from, and the processor's charge id. It never keeps the card or bank number.
 
 Each time an invoice on that matter is sent, Togavsu checks the balance against the limit:
@@ -159,6 +173,8 @@ Money > Payments > **Invoice autopay** lists each client's autopay with its limi
 Autopay works with LawPay, or with a payment module that supports plans and autopay. With a module, the client enters the card with the module, and each invoice charge is scheduled with the module that made the client's payment, even if the firm later picks another processor. If that module can't be reached, the autopay page says so, nothing new is scheduled, and while the module holds a charge, autopay stays on until it's back. If the module can't confirm a cancel, the charge shows what to check: check it with the module, then click **Mark as checked**. If LawPay or the module never gave a clear answer when Togavsu asked it to schedule a charge, the invoice gets no new autopay charge and the lead attorney gets an email. Check the processor and record any payment it made. Then click **Mark as checked** and choose what the processor did: it collected the charge, or it confirmed the charge won't run. If it collected the charge, autopay never charges that invoice again; apply the payment you recorded to the invoice. If it won't run, autopay schedules the invoice again. If the module reports a charge Togavsu doesn't hold as scheduled, such as one it cancelled or one for an autopay that was replaced, Togavsu records any money as a trust deposit on the matter, doesn't apply it to the invoice, and emails the lead attorney and admins. Check it with the module, then click **Mark as checked**. If the module reports a charge with an amount or date that doesn't match its schedule, Togavsu records any money as a trust deposit, doesn't apply it to the invoice, and holds the invoice. When you click **Mark as checked**, Togavsu first asks the module to cancel the old schedule; if the module doesn't confirm it won't run, the page says to try again later and nothing changes. If the module reported money for the charge, autopay never charges that invoice again; apply the deposit to the invoice yourself. The same goes for a charge the module reports paid with a transaction Togavsu already recorded on another matter or for another charge: Togavsu records nothing more for it and holds the invoice, and when you click **Mark as checked** it first asks the module to cancel the old schedule. If the module doesn't confirm, the page says to try again later, nothing changes, and turning autopay off still cancels that charge with the module. If turning autopay off can't get the module to confirm that cancel, autopay stays on and Togavsu asks the module again later. Once the module confirms, the charge still needs **Mark as checked**, and the invoice gets no new autopay charge until then; if the module reported money for the charge, autopay never charges that invoice again. If the client's account is turned off, or the client is taken off the matter or walled out of it, while the module's payment page is open, Togavsu records no new payment for them there; if the module already took the money, Togavsu records it once as a trust deposit on the matter in their name, doesn't apply it to an invoice, doesn't turn on autopay, and emails and notifies the lead attorney and admins on the wall. A client's one-time payment through the module works the same way, without the autopay part. Check it with the module and decide whether the firm keeps the deposit or refunds it. An autopay set up with LawPay stays with LawPay after the firm picks a module: new invoices are still scheduled there, and a charge moves when its invoice changes.
 
 On a walled matter, the autopay emails name the matter only to people on the wall. A client outside the wall gets a short note to contact the firm.
+
+You can arrange the Invoice autopay list and each autopay's page. Click **Customize** and use the buttons on each panel to move it or hide it.
 
 ## Billing reports {#billing-report}
 <!-- template: billing/report.html | path: /billing/reports/{report} | where: Money > Billing / Generate > Reports | keywords: unbilled time, time by user, ar aging, payments received, write-offs, csv -->
@@ -191,7 +207,7 @@ An entry that takes a balance below zero still posts. It raises a trust flag and
 
 The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, Bank statements, and Trust notifications.
 
-Seven trust pages can be rearranged: the ledger, Balances, Replenishment, Flags, a single flag, Reconciliation, and a matter's trust page. Click **Customize** and use the buttons on each panel to move it or hide it. Each page keeps its own setups; the [Matter screen](/help/topics/practice-matter) topic covers how they work. Arranging a page never changes the ledger or its totals.
+Every trust page can be rearranged: the ledger, Balances, Replenishment, Flags, a single flag, Reconciliation, a matter's trust page, Bank statements, an account's bank lines, a statement import, the worksheet, a saved reconciliation, and Trust notifications. Click **Customize** and use the buttons on each panel to move it or hide it. Each page keeps its setups; the [Matter screen](/help/topics/practice-matter) topic covers how they work. Arranging a page never changes the ledger, its totals, or any match.
 
 ## Trust Balances {#trust-balances}
 <!-- template: trust/balances.html | path: /trust/balances | where: Money > Trust > Trust Balances | keywords: client balance, matter balance, account -->
@@ -242,11 +258,15 @@ To match by hand, tick the bank lines and ledger entries that go together and cl
 
 A bank line with no ledger entry has a **Create ledger entry** link. It opens the new entry form on the ledger, filled in from the bank line. Post the entry and Togavsu matches it to the line.
 
+You can arrange Bank statements, an account's bank lines, and the import page with **Customize**. To arrange the import page, click **Customize** after an import.
+
 ## Reconciliation worksheet {#trust-bank-worksheet}
 <!-- template: trust/worksheet.html | path: /trust/bank/{trust_account_id}/worksheet | where: Money > Trust > Bank statements > Worksheet | keywords: three-way, outstanding checks, deposits in transit, adjusted bank balance -->
 The worksheet compares the bank balance, the ledger, and the sum of client balances on one date. Type the end date, and the statement balance if no imported statement ends that day, and click **Show worksheet**.
 
 It lists outstanding checks, deposits in transit, and bank lines with no ledger entry, then the adjusted bank balance, the ledger balance, and each client's balance. Any difference shows at the bottom. The account is balanced when all three agree.
+
+You can arrange the worksheet with **Customize**.
 
 ## Sign off a reconciliation {#trust-signoff}
 <!-- template: trust/signoff.html, trust/worksheet.html | path: /trust/reconciliations/{reconciliation_id}, /trust/bank/{trust_account_id}/worksheet | where: Money > Trust > Bank statements > Worksheet > Sign off | keywords: sign off, signed, reopen, report, PDF, CSV, explanation, version -->
@@ -258,6 +278,8 @@ Each signed reconciliation has its own page. It shows who signed and when, a lin
 
 An admin can click **Reopen** on that page and write a reason. The signed version and its report stay. Togavsu starts a new version for the same date, and matches can change again until someone signs it.
 
+You can arrange a reconciliation's page with **Customize**.
+
 ## Trust notifications {#trust-notifications}
 <!-- template: trust/notifications.html | path: /trust/notifications | where: Header > Bell > All notifications | keywords: unread, mark read -->
-This page lists your own notifications with the date and kind. Click one to open its item and mark it read. **Mark all read** clears the count on the bell in the header.
+This page lists your notifications with the date and kind. Click one to open its item and mark it read. **Mark all read** clears the count on the bell in the header. You can arrange this page with **Customize**.

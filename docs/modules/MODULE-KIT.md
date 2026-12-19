@@ -993,6 +993,13 @@ receipt returns a 204 acknowledgment. An untagged request can still use a
 handler without an authorization callback, with the module's access check in
 its save function.
 
+## Screen layouts
+
+A module screen that lists its panels under `layout_pages` in the manifest gets the
+same setup bar, saved setups, and Customize buttons as core screens, kept per person by
+the core. `modulekit.LayoutClient`, `LayoutViewFor`, and `LayoutFormHandler` draw and
+handle them in the frame. See [LAYOUTS.md](LAYOUTS.md).
+
 ## Testing with coretest
 
 `coretest.New(t)` opens the core the release image runs (`core.Open`, every domain, the

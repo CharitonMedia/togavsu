@@ -131,6 +131,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		Store: dashboard.PG{DB: app.Pool}, Settings: app.Settings, Users: app.Users, Staff: staff,
 		Catalog: u.Catalog, Notifier: cs.Notifier(), Search: cs.Searcher(), Timers: cs,
 		Mailer: app.sysMail.AsSender(), Badges: cs.Badges(), HomeAlerts: cs.HomeAlerts(), Now: now,
+		Audit: app.Audit, Pool: app.Pool,
 	})
 	if err != nil {
 		return nil, err
@@ -149,6 +150,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	if err != nil {
 		return nil, err
 	}
+	dh.Idem = app.layoutIdem
 	writer, ok := app.Users.(dashboard.UserWriter)
 	if !ok {
 		return nil, errors.New("core: ui: user repository cannot update")
@@ -345,8 +347,32 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 		if err := c.RequireScopes(scopes...); err != nil {
 			return domain.Principal{}, shared(err)
 		}
+		c.Principal.Scopes = append([]string(nil), c.Scopes...)
 	}
-	return u.App.delegate(r, c.Principal)
+	p, err := u.App.delegate(r, c.Principal)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	// A module reading a viewer's layout through the shared API is the same
+	// delegated call App.principal audits. The dedicated module layout route
+	// keeps its own row and does not come through here.
+	if sharedLayoutRead(r) && p.ModuleID != "" && !p.UserID.IsZero() {
+		if err := u.App.auditServiceCall(r, p); err != nil {
+			return domain.Principal{}, err
+		}
+	}
+	return p, nil
+}
+
+func sharedLayoutRead(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/v1/me/layout", "/api/v1/me/layouts", "/api/v1/me/layout-reset-options", "/api/v1/layout-pages":
+		return true
+	}
+	return strings.HasPrefix(r.URL.Path, "/api/v1/me/layouts/") || strings.HasPrefix(r.URL.Path, "/api/v1/role-layouts/")
 }
 
 // loadScopes reads each contract route's scopes from the published OpenAPI document.

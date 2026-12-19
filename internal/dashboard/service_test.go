@@ -211,6 +211,45 @@ func TestLayoutValidationAndDroppedWidgets(t *testing.T) {
 	}
 }
 
+// Applying a saved layout keeps the widgets that are still available, in their
+// saved places, after a module is removed or the viewer's role changes.
+func TestApplyRestoresSurvivingWidgets(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t, nil)
+	cat := svc.Catalog()
+	if err := cat.AddModule("matter-clock", []ManifestWidget{
+		{ID: "clock", Title: "Matter clock", Target: "/modules/matter-clock/tab"},
+		{ID: "attorney", Title: "Attorney only", Target: "/modules/matter-clock/tab", Roles: []domain.Role{domain.RoleAttorney}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ws := []LayoutWidget{
+		{WidgetID: "my-time", X: 0, Y: 0, W: 4, H: 3},
+		{WidgetID: "matter-clock.clock", X: 4, Y: 2, W: 4, H: 3},
+		{WidgetID: "matter-clock.attorney", X: 8, Y: 1, W: 4, H: 3},
+	}
+	saved, err := svc.SaveLayout(ctx, attyP, "Kept", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asStaff := domain.Principal{UserID: attyP.UserID, Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceUI}
+	applied, err := svc.ApplyLayout(ctx, asStaff, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied.Widgets) != 2 || applied.Widgets[0].WidgetID != "my-time" || applied.Widgets[0].X != 0 || applied.Widgets[1].WidgetID != "matter-clock.clock" || applied.Widgets[1].Y != 2 {
+		t.Fatalf("role change apply: %+v", applied.Widgets)
+	}
+	cat.RemoveModule("matter-clock")
+	applied, err = svc.ApplyLayout(ctx, asStaff, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied.Widgets) != 1 || applied.Widgets[0].WidgetID != "my-time" || applied.Widgets[0].X != 0 || applied.Widgets[0].Y != 0 {
+		t.Fatalf("removed module apply: %+v", applied.Widgets)
+	}
+}
+
 // AC-011 at install: a module widget with no click-through target is refused.
 func TestManifestWidgetsNeedAClickThroughTarget(t *testing.T) {
 	for _, tc := range []struct {

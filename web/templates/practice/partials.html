@@ -1,7 +1,8 @@
 {{/*
 Contact page panels. Each panel is one block with a stable id (data-panel) so a page
 layout can place or hide it: contact.identity, contact.info, contact.matters,
-contact.custom_fields and contact.history. Each block takes the page data.
+contact.custom_fields and contact.history. Each block takes the panel's cell
+(contactCell), which reads the page data and draws the Customize buttons.
 */}}
 
 {{define "contact_unset"}}<span class="muted">Not set</span>{{end}}
@@ -14,7 +15,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
 {{define "contact_phone_labels"}}{{$cur := .}}{{if not (or (eq $cur "") (eq $cur "cell") (eq $cur "home") (eq $cur "work") (eq $cur "fax") (eq $cur "other"))}}<option selected>{{$cur}}</option>{{end}}<option value="cell"{{if or (eq $cur "cell") (eq $cur "")}} selected{{end}}>Cell</option><option value="home"{{if eq $cur "home"}} selected{{end}}>Home</option><option value="work"{{if eq $cur "work"}} selected{{end}}>Work</option><option value="fax"{{if eq $cur "fax"}} selected{{end}}>Fax</option><option value="other"{{if eq $cur "other"}} selected{{end}}>Other</option>{{end}}
 
 {{define "contact_panel_identity"}}{{$s := .ContactScreen}}{{$c := .Contact}}{{$act := printf "/practice/contacts/%s" $c.ID}}
-<section class="card contact-panel" id="panel-contact-identity" data-panel="contact.identity">
+<section class="card contact-panel" id="panel-contact-identity" data-panel="contact.identity">{{template "contact-panel-ops" .}}
   <h2>Identity</h2>
   <dl class="id-rows">
   {{if eq $c.Kind "organization"}}
@@ -99,7 +100,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
 {{end}}
 
 {{define "contact_panel_info"}}{{$s := .ContactScreen}}{{$c := .Contact}}{{$act := printf "/practice/contacts/%s" $c.ID}}
-<section class="card contact-panel" id="panel-contact-info" data-panel="contact.info">
+<section class="card contact-panel" id="panel-contact-info" data-panel="contact.info">{{template "contact-panel-ops" .}}
   <h2>Contact info</h2>
   <h3>Email</h3>
   <ul class="channels">
@@ -180,7 +181,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
 {{end}}
 
 {{define "contact_panel_matters"}}{{$s := .ContactScreen}}{{$c := .Contact}}
-<section class="card contact-panel" id="panel-contact-matters" data-panel="contact.matters">
+<section class="card contact-panel" id="panel-contact-matters" data-panel="contact.matters">{{template "contact-panel-ops" .}}
   <h2>Matters</h2>
   <h3>As client</h3>
   <ul class="matter-links">
@@ -207,7 +208,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
 {{end}}
 
 {{define "contact_panel_custom_fields"}}{{$c := .Contact}}
-<section class="card contact-panel" id="panel-contact-custom-fields" data-panel="contact.custom_fields">
+<section class="card contact-panel" id="panel-contact-custom-fields" data-panel="contact.custom_fields">{{template "contact-panel-ops" .}}
   <h2 id="custom-fields">Custom fields</h2>
   {{if .ContactFields}}
   <p class="muted small">The firm's contact custom fields show under Identity. Edit them all at once here.</p>
@@ -227,7 +228,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
 {{end}}
 
 {{define "contact_panel_history"}}
-<section class="card contact-panel" id="panel-contact-history" data-panel="contact.history">
+<section class="card contact-panel" id="panel-contact-history" data-panel="contact.history">{{template "contact-panel-ops" .}}
 <details id="edit-history">
   <summary>Edit history</summary>
   <div class="scroll">
@@ -250,5 +251,56 @@ contact.custom_fields and contact.history. Each block takes the page data.
   </table>
   </div>
 </details>
+</section>
+{{end}}
+
+{{/*
+List screen panels: matters, new matter, close matter, missing case numbers, notes,
+activity and search. Each screen passes its Arranged value; each panel's body is a
+{{define}} block in the screen's file, named "pp-<layout id>-<panel id>".
+*/}}
+{{define "practice-arranged"}}{{$l := .Layout}}
+{{$l.Tools}}
+{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
+{{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
+<div class="matter-grid practice-grid{{if not $side}} one{{end}}">
+  <div class="matter-main">
+    {{range $i, $p := $main}}{{template "practice-arranged-panel" ($.Cell $p $i $main)}}{{else}}{{if and $l.Panels (not $side)}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
+  </div>
+  {{if $side}}<aside class="matter-side" aria-label="Side panels">
+    {{range $i, $p := $side}}{{template "practice-arranged-panel" ($.Cell $p $i $side)}}{{end}}
+  </aside>{{end}}
+</div>
+{{if $l.Editing}}{{$hidden := $l.HiddenIn ""}}
+<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "panel-op" ($.Cell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
+</section>
+{{end}}{{end}}
+
+{{define "practice-arranged-panel"}}{{$id := .P.ID}}{{$k := .Key}}
+<section class="card panel" id="panel-{{$id}}" data-panel="{{$id}}">
+  <div class="panel-head">
+    <h2>{{.P.Title}}</h2>
+    {{if .Editing}}<div class="panel-ops">{{if not .Top}}{{template "panel-op" .Up}}{{end}}{{if not .End}}{{template "panel-op" .Down}}{{end}}{{template "panel-op" .Move}}{{template "panel-op" .Hide}}</div>{{end}}
+  </div>
+{{if eq $k "practice-matters/list"}}{{template "pp-practice-matters-list" .Pg}}
+{{else if eq $k "practice-matters/case-numbers"}}{{template "pp-practice-matters-case-numbers" .Pg}}
+{{else if eq $k "practice-matter-new/details"}}{{template "pp-practice-matter-new-details" .Pg}}
+{{else if eq $k "practice-matter-new/billing"}}{{template "pp-practice-matter-new-billing" .Pg}}
+{{else if eq $k "practice-matter-close/money"}}{{template "pp-practice-matter-close-money" .Pg}}
+{{else if eq $k "practice-matter-close/close"}}{{template "pp-practice-matter-close-close" .Pg}}
+{{else if eq $k "practice-needs-case-number/about"}}{{template "pp-practice-needs-case-number-about" .Pg}}
+{{else if eq $k "practice-needs-case-number/matters"}}{{template "pp-practice-needs-case-number-matters" .Pg}}
+{{else if eq $k "practice-notes/filters"}}{{template "pp-practice-notes-filters" .Pg}}
+{{else if eq $k "practice-notes/notes"}}{{template "pp-practice-notes-notes" .Pg}}
+{{else if eq $k "practice-activity/tabs"}}{{template "pp-practice-activity-tabs" .Pg}}
+{{else if eq $k "practice-activity/people"}}{{template "pp-practice-activity-people" .Pg}}
+{{else if eq $k "practice-activity/feed"}}{{template "pp-practice-activity-feed" .Pg}}
+{{else if eq $k "practice-search/matters"}}{{template "pp-practice-search-group" (.Pg.SearchGroup $id)}}
+{{else if eq $k "practice-search/people"}}{{template "pp-practice-search-group" (.Pg.SearchGroup $id)}}
+{{else if eq $k "practice-search/invoices"}}{{template "pp-practice-search-group" (.Pg.SearchGroup $id)}}
+{{else if eq $k "practice-search/files"}}{{template "pp-practice-search-group" (.Pg.SearchGroup $id)}}
+{{end}}
 </section>
 {{end}}

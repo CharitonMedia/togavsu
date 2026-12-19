@@ -22,9 +22,11 @@ func TestBillingLayoutRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	pages := Layouts()
-	if len(pages) != len(screenDecls) {
-		t.Fatalf("%d pages for %d screens", len(pages), len(screenDecls))
+	if len(pages) != len(screenDecls)+len(payScreens) {
+		t.Fatalf("%d pages for %d screens", len(pages), len(screenDecls)+len(payScreens))
 	}
+	// The payment screens' bodies are the core's; TestPayLayoutRegistry checks them.
+	pages = pages[:len(screenDecls)]
 	seen := map[string]bool{}
 	for _, pg := range pages {
 		if !pagelayout.ValidPageID(pg.ID) || !strings.HasPrefix(pg.ID, "billing-") || seen[pg.ID] {

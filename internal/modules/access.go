@@ -209,7 +209,7 @@ func (s *Service) Delegate(ctx context.Context, caller domain.Principal, context
 	if c.Module != caller.ModuleID && !in.Approved["contracts:provide"] {
 		return domain.Principal{}, scopeDenied("contracts:provide")
 	}
-	return domain.Principal{UserID: c.UserID, Roles: c.Roles, Source: domain.SourceModule, ModuleID: caller.ModuleID, TokenID: caller.TokenID}, nil
+	return domain.Principal{UserID: c.UserID, Roles: c.Roles, Source: domain.SourceModule, ModuleID: caller.ModuleID, TokenID: caller.TokenID, Scopes: append([]string(nil), caller.Scopes...)}, nil
 }
 
 // --- include= and published views ---

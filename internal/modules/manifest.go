@@ -61,6 +61,8 @@ type Manifest struct {
 	PublicOperations []string `json:"public_operations"`
 	// StaffBanner reserves a slot above every staff page (CORE-34).
 	StaffBanner *StaffBanner `json:"staff_banner"`
+	// LayoutPages are the module's screens whose panels each user arranges (PRD 8.6).
+	LayoutPages []LayoutPage `json:"layout_pages"`
 }
 
 // ContractProvide is one named, versioned contract this module provides (CORE-31).
@@ -542,6 +544,9 @@ func (m Manifest) validate(report func(error) bool) {
 		return
 	}
 	if !m.validateStaffBanner(ok) {
+		return
+	}
+	if !m.validateLayoutPages(ok) {
 		return
 	}
 }

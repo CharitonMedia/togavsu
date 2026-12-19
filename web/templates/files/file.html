@@ -1,16 +1,27 @@
 {{define "file.html"}}
 {{with .File}}
 <p class="crumbs">{{if $.MatterID}}<a href="/practice/matters/{{$.MatterID}}">Matter {{$.MatterNumber}}</a> · <a href="/practice/matters/{{$.MatterID}}/files">Files</a>{{if eq $.MatterStatus "closed"}} · <span class="tag">closed</span>{{end}}{{else}}Files{{end}}</p>
-<section class="card file-view" aria-labelledby="file-name">
+<section class="file-view" aria-labelledby="file-name">
   <h2 id="file-name"><a class="file-link" href="/api/v1/files/{{.ID}}/versions/{{.VersionID}}/download?disposition=inline{{if .Quarantined}}&amp;confirm=true{{end}}"{{if .Quarantined}} data-confirm="A scanner quarantined this version. Open it anyway?"{{end}} data-file-id="{{.ID}}"{{if .Summary}} data-summary="{{.Summary}}"{{end}}>{{.Name}}</a></h2>
-  {{with $.Viewer}}{{if or .Attention .Action}}<div class="dt-viewer">
-    {{range .Attention}}<p class="attention-line" role="status"><span class="tag attention flag flag-{{.Kind}}">Needs attention: {{.Label}}</span>{{if .Detail}} <span class="flag-detail">{{.Detail}}</span>{{end}}</p>{{end}}
+  {{with $.Viewer}}{{range .Attention}}<p class="attention-line" role="status"><span class="tag attention flag flag-{{.Kind}}">Needs attention: {{.Label}}</span>{{if .Detail}} <span class="flag-detail">{{.Detail}}</span>{{end}}</p>{{end}}{{end}}
+  {{$.Layout.Tools}}
+  {{template "doc-grid" $}}
+</section>
+{{end}}
+{{end}}
+
+{{/* The file page's panels (pagelayout.FileLayout), drawn by doc-panel. */}}
+{{define "file-panel-summary"}}{{with .File}}
+  {{with $.Viewer}}{{if .Action}}<div class="dt-viewer">
     {{if .Action}}<form method="post" action="/doc-tender/files/{{$.File.ID}}/run" class="inline dt-run">
       <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{.Action}}">
       <button type="submit">{{.ActionLabel}}</button>
     </form>{{end}}
   </div>{{end}}{{end}}
-  {{if .Summary}}<p class="file-summary">{{.Summary}}</p>{{end}}
+  {{if .Summary}}<p class="file-summary">{{.Summary}}</p>{{else}}<p class="muted">No summary for this file yet.</p>{{end}}
+{{end}}{{end}}
+
+{{define "file-panel-details"}}{{with .File}}
   <dl class="file-facts">
     {{with $.Viewer}}<dt>Doc Tender</dt><dd>{{.Label}}</dd>{{end}}
     {{if .Folder}}<dt>Folder</dt><dd>{{.Folder}}</dd>{{end}}
@@ -19,12 +30,13 @@
     {{if .AttorneyOnly}}<dt>Access</dt><dd>Firm only; clients can't see it</dd>{{end}}
     {{if .Record}}<dt>Record</dt><dd><span class="tag record">Kept as record</span> Nobody can replace its contents, move it to another matter or delete it.</dd>{{end}}
   </dl>
+{{end}}{{end}}
+
+{{define "file-panel-actions"}}{{with .File}}
   <p class="acts">
     <a href="/api/v1/files/{{.ID}}/versions/{{.VersionID}}/download?disposition=inline{{if .Quarantined}}&amp;confirm=true{{end}}"{{if .Quarantined}} data-confirm="A scanner quarantined this version. Open it anyway?"{{end}}>Open</a>
     <a href="/api/v1/files/{{.ID}}/versions/{{.VersionID}}/download{{if .Quarantined}}?confirm=true{{end}}"{{if .Quarantined}} data-confirm="A scanner quarantined this version. Download it anyway?"{{end}}>Download</a>
     {{if $.Editable}}<a href="/files/{{.ID}}/edit">Edit</a>{{end}}
     {{if .Markdown}}<a href="/api/v1/files/{{.ID}}/renditions/{{.Markdown}}">{{.MarkdownName}}</a>{{end}}
   </p>
-</section>
-{{end}}
-{{end}}
+{{end}}{{end}}

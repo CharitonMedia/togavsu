@@ -175,6 +175,9 @@ func TestPGFilePageShowsSummaryAndAttention(t *testing.T) {
 	if _, body := get(e.staff, "/files/"+string(f.ID)); strings.Contains(body, "/run\"") || !strings.Contains(body, ">Needs attention: Damaged file<") {
 		t.Fatalf("staff file page:\n%s", body)
 	}
+	if att, panel := strings.Index(body, ">Needs attention: Damaged file<"), strings.Index(body, `data-panel="file-summary"`); panel >= 0 && (att < 0 || att > panel) {
+		t.Fatal("the Needs attention warning is inside the hideable summary panel")
+	}
 	// Outside the wall the page is not found; a bad id is not found.
 	if code, _ := get(e.outsider, "/files/"+string(sealed.ID)); code != http.StatusNotFound {
 		t.Fatalf("outsider read a walled file page: %d", code)

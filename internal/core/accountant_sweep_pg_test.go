@@ -26,7 +26,8 @@ var accountantSelfService = map[string]bool{
 	"POST /api/v1/notifications/{notification_id}/read": true, "POST /api/v1/notifications:read-all": true,
 	"PUT /api/v1/me/layout": true, "POST /api/v1/me/layouts": true, "PATCH /api/v1/me/layouts/{layout_id}": true,
 	"DELETE /api/v1/me/layouts/{layout_id}": true, "POST /api/v1/me/layouts/{layout_id}/default": true,
-	"POST /api/v1/me/layouts/{layout_id}/apply": true, "POST /api/v1/problem-reports": true,
+	"POST /api/v1/me/layouts/{layout_id}/apply":  true,
+	"POST /api/v1/me/layout/panels/{panel}/{op}": true, "POST /api/v1/problem-reports": true,
 	"POST /api/v1/modules/{module_id}/context-tokens": true,
 }
 
@@ -262,4 +263,53 @@ func sample(spec map[string]any, schema map[string]any, name string, ids map[str
 		return "sweep@firm.example"
 	}
 	return "Synthetic sweep value"
+}
+
+// TestAccountantMovesOnlyOwnLayout is the positive side of the panel-move self-service
+// route: an accountant hides a panel on their own notifications layout. Another user's
+// arrangement and the role's starting layout stay as they were.
+func TestAccountantMovesOnlyOwnLayout(t *testing.T) {
+	app, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+	acct, _ := enrollUser(t, app, srv.URL, admin, "Bea", "bea@firm.example", "accountant")
+	atty, _ := enrollUser(t, app, srv.URL, admin, "Ned", "ned@firm.example", "attorney")
+	const page = "notifications"
+	widgets := []map[string]any{
+		{"widget_id": "notification-list", "x": 0, "y": 0, "w": 8, "h": 1},
+		{"widget_id": "notification-actions", "x": 8, "y": 0, "w": 4, "h": 1},
+	}
+	admin.must(http.StatusOK, "PUT", "/api/v1/role-layouts/accountant?page="+page, map[string]any{"role": "accountant", "page": page, "widgets": widgets})
+	roleBefore := layoutWidgets(t, admin.must(http.StatusOK, "GET", "/api/v1/role-layouts/accountant?page="+page, nil).body)
+	attyBefore := layoutWidgets(t, atty.must(http.StatusOK, "GET", "/api/v1/me/layout?page="+page, nil).body)
+
+	moved := acct.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/notification-actions/hide?page="+page, nil)
+	if !strings.Contains(moved.body, `"widget_id":"notification-actions"`) || !strings.Contains(moved.body, `"hidden":true`) {
+		t.Fatalf("accountant's own move: %s", moved.body)
+	}
+	own := acct.must(http.StatusOK, "GET", "/api/v1/me/layout?page="+page, nil).body
+	if !strings.Contains(own, `"hidden":true`) {
+		t.Fatalf("accountant's layout did not keep the hide: %s", own)
+	}
+	if got := layoutWidgets(t, atty.must(http.StatusOK, "GET", "/api/v1/me/layout?page="+page, nil).body); got != attyBefore {
+		t.Fatalf("another user's layout changed:\n%s\n%s", attyBefore, got)
+	}
+	if got := layoutWidgets(t, admin.must(http.StatusOK, "GET", "/api/v1/role-layouts/accountant?page="+page, nil).body); got != roleBefore {
+		t.Fatalf("role default changed:\n%s\n%s", roleBefore, got)
+	}
+	if r := acct.do("PUT", "/api/v1/role-layouts/accountant?page="+page, map[string]any{"role": "accountant", "page": page, "widgets": widgets}); r.code != http.StatusForbidden {
+		t.Fatalf("accountant wrote the role default: %d %s", r.code, r.body)
+	}
+}
+
+// layoutWidgets is the panel arrangement in a layout response. A working layout that
+// was never saved is built on each read, so its timestamps change and its widgets do not.
+func layoutWidgets(t *testing.T, body string) string {
+	t.Helper()
+	var l struct {
+		Widgets json.RawMessage `json:"widgets"`
+	}
+	if err := json.Unmarshal([]byte(body), &l); err != nil || len(l.Widgets) == 0 {
+		t.Fatalf("layout widgets: %v %s", err, body)
+	}
+	return string(l.Widgets)
 }

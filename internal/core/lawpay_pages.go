@@ -15,7 +15,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
-var payScreen = template.Must(template.New("pay").Parse(`<link rel="stylesheet" href="/portal/pay/hostedfields.css"><div role="dialog" aria-modal="true" aria-labelledby="pay-heading" class="lawpay-overlay"><div class="lawpay-dialog"><h1 id="pay-heading">{{if .Staff}}Consultation payment{{else}}Deposit to trust{{end}}</h1><p id="pay-instructions">{{if .Staff}}Enter your card details manually.{{else}}Enter your card or bank account details.{{end}}</p><form id="pay-form" data-return="{{.Return}}" data-staff="{{.Staff}}" data-hosted-fields="{{.Hosted}}" data-matter="{{.Matter}}" data-replenishment="{{.Replenishment}}" data-contact="{{.Contact}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{if .Staff}}<input type="hidden" id="expected-amount" name="expected_amount_cents"><label>Consultation <select id="fee-type"><option value="standard_consultation">Standard</option><option value="emergency_consultation">Emergency</option></select></label><p id="fee-amount"></p>{{else}}<label>Deposit amount (USD) <input id="pay-amount" inputmode="decimal" required></label>{{end}}{{if not .Staff}}<fieldset id="pay-with"><legend>Pay with</legend><label><input type="radio" name="pay_with" value="card" checked> Card</label><label><input type="radio" name="pay_with" value="bank"> Bank account (ACH)</label></fieldset><fieldset id="pay-card"><legend>Card</legend>{{end}}<label>Name on card <input id="billing-name" required autocomplete="off"></label><label>Email <input id="billing-email" type="email" required autocomplete="off"></label><label>Billing address <input id="billing-address" required autocomplete="off"></label><label>Billing ZIP <input id="billing-postal" required autocomplete="off"></label><label>Card number<div id="card-number" class="lawpay-field"></div></label><label>Expiration month <input id="exp-month" inputmode="numeric" required autocomplete="off"></label><label>Expiration year <input id="exp-year" inputmode="numeric" required autocomplete="off"></label><label>CVV<div id="card-cvv" class="lawpay-field"></div></label>{{if not .Staff}}</fieldset><fieldset id="pay-bank" disabled hidden><legend>Bank account</legend><label>Account holder <select id="bank-holder"><option value="individual">A person</option><option value="business">A business</option></select></label><p id="bank-person"><label>First name <input id="bank-given-name" required autocomplete="off"></label><label>Last name <input id="bank-surname" required autocomplete="off"></label></p><p id="bank-company" hidden><label>Business name <input id="bank-business-name" required disabled autocomplete="off"></label></p><label>Account type <select id="bank-account-type"><option value="checking">Checking</option><option value="savings">Savings</option></select></label><label>Routing number<div id="routing-number" class="lawpay-field"></div></label><label>Bank account number<div id="bank-account-number" class="lawpay-field"></div></label></fieldset>{{end}}{{if not .Staff}}<fieldset id="autopay" hidden><legend>Autopay</legend><label><input type="checkbox" id="autopay-on" name="autopay" value="true"> Pay this matter's future invoices automatically from this card or bank account, up to $<input id="autopay-cap" name="autopay_cap" inputmode="decimal" size="9" aria-label="Autopay limit per invoice in dollars"> per invoice</label><p id="autopay-terms"></p><p class="hint">You can turn off autopay at any time from your client portal.</p></fieldset>{{end}}<p id="pay-error" role="alert"></p><button id="pay-submit" type="submit" disabled>{{if .Staff}}Pay consultation fee{{else}}Deposit to trust{{end}}</button></form><p id="pay-by">Payments processed securely by LawPay. {{if .Staff}}Your card details never reach our servers.{{else}}Your card or bank account details never reach our servers.{{end}}</p><p><a href="{{.Return}}">Close</a> · <a href="/portal/pay/help">Payment help</a></p></div></div>`))
+// payScreen is the client's deposit dialog. Take consultation payment draws its "body"
+// in a panel of the staff screen instead (staffPayBody), with no dialog over the page.
+var payScreen = template.Must(template.New("pay").Parse(`<link rel="stylesheet" href="/portal/pay/hostedfields.css"><div role="dialog" aria-modal="true" aria-labelledby="pay-heading" class="lawpay-overlay"><div class="lawpay-dialog"><h1 id="pay-heading">{{if .Staff}}Consultation payment{{else}}Deposit to trust{{end}}</h1>{{template "body" .}}<p><a href="{{.Return}}">Close</a> · <a href="/portal/pay/help">Payment help</a></p></div></div>{{define "body"}}<p id="pay-instructions">{{if .Staff}}Enter your card details manually.{{else}}Enter your card or bank account details.{{end}}</p><form id="pay-form" data-return="{{.Return}}" data-staff="{{.Staff}}" data-hosted-fields="{{.Hosted}}" data-matter="{{.Matter}}" data-replenishment="{{.Replenishment}}" data-contact="{{.Contact}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{if .Staff}}<input type="hidden" id="expected-amount" name="expected_amount_cents"><label>Consultation <select id="fee-type"><option value="standard_consultation">Standard</option><option value="emergency_consultation">Emergency</option></select></label><p id="fee-amount"></p>{{else}}<label>Deposit amount (USD) <input id="pay-amount" inputmode="decimal" required></label>{{end}}{{if not .Staff}}<fieldset id="pay-with"><legend>Pay with</legend><label><input type="radio" name="pay_with" value="card" checked> Card</label><label><input type="radio" name="pay_with" value="bank"> Bank account (ACH)</label></fieldset><fieldset id="pay-card"><legend>Card</legend>{{end}}<label>Name on card <input id="billing-name" required autocomplete="off"></label><label>Email <input id="billing-email" type="email" required autocomplete="off"></label><label>Billing address <input id="billing-address" required autocomplete="off"></label><label>Billing ZIP <input id="billing-postal" required autocomplete="off"></label><label>Card number<div id="card-number" class="lawpay-field"></div></label><label>Expiration month <input id="exp-month" inputmode="numeric" required autocomplete="off"></label><label>Expiration year <input id="exp-year" inputmode="numeric" required autocomplete="off"></label><label>CVV<div id="card-cvv" class="lawpay-field"></div></label>{{if not .Staff}}</fieldset><fieldset id="pay-bank" disabled hidden><legend>Bank account</legend><label>Account holder <select id="bank-holder"><option value="individual">A person</option><option value="business">A business</option></select></label><p id="bank-person"><label>First name <input id="bank-given-name" required autocomplete="off"></label><label>Last name <input id="bank-surname" required autocomplete="off"></label></p><p id="bank-company" hidden><label>Business name <input id="bank-business-name" required disabled autocomplete="off"></label></p><label>Account type <select id="bank-account-type"><option value="checking">Checking</option><option value="savings">Savings</option></select></label><label>Routing number<div id="routing-number" class="lawpay-field"></div></label><label>Bank account number<div id="bank-account-number" class="lawpay-field"></div></label></fieldset>{{end}}{{if not .Staff}}<fieldset id="autopay" hidden><legend>Autopay</legend><label><input type="checkbox" id="autopay-on" name="autopay" value="true"> Pay this matter's future invoices automatically from this card or bank account, up to $<input id="autopay-cap" name="autopay_cap" inputmode="decimal" size="9" aria-label="Autopay limit per invoice in dollars"> per invoice</label><p id="autopay-terms"></p><p class="hint">You can turn off autopay at any time from your client portal.</p></fieldset>{{end}}<p id="pay-error" role="alert"></p><button id="pay-submit" type="submit" disabled>{{if .Staff}}Pay consultation fee{{else}}Deposit to trust{{end}}</button></form><p id="pay-by">Payments processed securely by LawPay. {{if .Staff}}Your card details never reach our servers.{{else}}Your card or bank account details never reach our servers.{{end}}</p>{{end}}`))
 
 type payScreenView struct {
 	CSRF, Public, Hosted, Matter, Contact, Replenishment, Return string
@@ -67,7 +69,7 @@ func (a *App) payPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	a.renderPaymentScreen(w, r, false)
+	a.renderPaymentScreen(w, r, p, false)
 }
 func (a *App) staffPayPage(w http.ResponseWriter, r *http.Request) {
 	p, err := a.paymentCaller(r, "payments:write")
@@ -80,14 +82,38 @@ func (a *App) staffPayPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("matter_id") == "" || r.URL.Query().Get("contact_id") == "" {
-		frame.Write(w, r, frame.Page{Title: "Take consultation payment", Area: "billing", Body: a.consultForm(r, p)})
+		body, err := a.staffPayBody(r, p, "", "")
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		frame.Write(w, r, frame.Page{Title: "Take consultation payment", Area: "billing", Body: body})
 		return
 	}
 	if err = a.Billing.ValidateConsultPayment(r.Context(), p, domain.ID(r.URL.Query().Get("contact_id")), domain.ID(r.URL.Query().Get("matter_id"))); err != nil {
 		writeErr(w, err)
 		return
 	}
-	a.renderPaymentScreen(w, r, true)
+	a.renderPaymentScreen(w, r, p, true)
+}
+
+// staffPayBody draws Take consultation payment as panels: picking the matter and client,
+// and once both are picked, the payment form (payment, empty until then) with the page's
+// style sheet above the panels and its links below.
+func (a *App) staffPayBody(r *http.Request, p domain.Principal, payment template.HTML, foot string) (template.HTML, error) {
+	bodies := map[string]template.HTML{"pick": a.consultForm(r, p)}
+	if payment != "" {
+		bodies["payment"] = payment
+	}
+	panels, err := a.payPanels(r, p, billing.LayoutTakePayment, "", bodies)
+	if err != nil {
+		return "", err
+	}
+	head := ""
+	if payment != "" {
+		head = `<link rel="stylesheet" href="/portal/pay/hostedfields.css">`
+	}
+	return template.HTML(head + string(panels) + foot), nil
 }
 
 // consultForm asks which matter and client a consultation payment is for. The matter
@@ -102,7 +128,7 @@ func (a *App) consultForm(r *http.Request, p domain.Principal) template.HTML {
 	}
 	q := r.URL.Query()
 	return template.HTML(`<form method="get"><label>Matter ` + string(picks.Field("matter_id", "consult-matter", "Select matter", true, q.Get("matter_id"))) +
-		`</label><label>Client's contact id <input name="contact_id" required value="` + template.HTMLEscapeString(q.Get("contact_id")) +
+		`</label><label>Client's contact id <input id="consult-contact" name="contact_id" required value="` + template.HTMLEscapeString(q.Get("contact_id")) +
 		`"></label><button>Continue to secure card fields</button></form>`)
 }
 
@@ -123,9 +149,9 @@ func (a *App) hostedFieldsHeaders(w http.ResponseWriter, r *http.Request) (strin
 	return hosted, nil
 }
 
-func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff bool) {
+func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, p domain.Principal, staff bool) {
 	if demo.Enabled {
-		a.renderDemoPaymentScreen(w, r, staff)
+		a.renderDemoPaymentScreen(w, r, p, staff)
 		return
 	}
 	hosted, err := a.hostedFieldsHeaders(w, r)
@@ -138,12 +164,24 @@ func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff 
 		v.Return = "/billing/payments"
 	}
 	var buf bytes.Buffer
-	if err = payScreen.Execute(&buf, v); err != nil {
+	if staff {
+		// The staff form sits in a panel, so its labels keep the dialog's styles.
+		buf.WriteString(`<div class="lawpay-dialog lawpay-inline">`)
+		err = payScreen.ExecuteTemplate(&buf, "body", v)
+		buf.WriteString(`</div>`)
+	} else {
+		err = payScreen.Execute(&buf, v)
+	}
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	page := frame.Page{Title: "LawPay", Area: "billing", Body: template.HTML(buf.String()), Scripts: []string{"/portal/pay/hostedfields.js"}}
 	if staff {
+		if page.Body, err = a.staffPayBody(r, p, page.Body, staffPayFoot(v.Return)); err != nil {
+			writeErr(w, err)
+			return
+		}
 		frame.Write(w, r, page)
 	} else {
 		page.RestoreNotice = true
@@ -164,8 +202,10 @@ const payHostedFields = `(function () {
  function el(id){return document.getElementById(id);}
  function method(){if(staff||!bankSet)return 'card';var on=form.querySelector('input[name=pay_with]:checked');return on?on.value:'card';}
  function business(){return value('bank-holder')==='business';}
+ function selectionMatches(){if(!staff)return true;var matter=document.getElementById('consult-matter'),contact=document.getElementById('consult-contact');if(!matter||!contact)return true;return matter.value===form.getAttribute('data-matter')&&contact.value===form.getAttribute('data-contact');}
+ function watchSelection(){if(!staff)return;['consult-matter','consult-contact'].forEach(function(id){var node=document.getElementById(id);if(!node)return;var note=function(){if(!selectionMatches())out.textContent='The matter or client changed. Continue to secure card fields again before paying.';else if(out.textContent.indexOf('The matter or client changed')===0)out.textContent='';showMethod();};node.addEventListener('change',note);node.addEventListener('input',note);});}
  function showMethod(){var m=method();if(bankSet&&!moduleInit){var b=business();cardSet.disabled=cardSet.hidden=m!=='card';bankSet.disabled=bankSet.hidden=m!=='bank';el('bank-person').hidden=b;el('bank-given-name').disabled=el('bank-surname').disabled=b;el('bank-company').hidden=!b;el('bank-business-name').disabled=!b;}
-  ready=readyBy[m];button.disabled=!ready||busy||attemptLocked;}
+  ready=readyBy[m]&&selectionMatches();button.disabled=!ready||busy||attemptLocked;}
  function loadBank(){if(bank||!api||!bankSet)return;try{bank=api.initializeFields({publicKey:publicKey,fields:[{selector:'#routing-number',input:{type:'routing_number'}},{selector:'#bank-account-number',input:{type:'bank_account_number'}}]},function(state){readyBy.bank=state.isReady;showMethod();});}catch(err){report('PAY-104','Payment fields could not be initialized. Please reload the page.');}}
  function bankDetails(){var extra={account_holder_type:business()?'business':'individual',account_type:value('bank-account-type')};if(business()){extra.name=value('bank-business-name');}else{extra.given_name=value('bank-given-name');extra.surname=value('bank-surname');}return extra;}
  function showFee(){var amount=fees[value('fee-type')];if(expectedField)expectedField.value=amount===undefined?'':String(amount);document.getElementById('fee-amount').textContent=amount?'$'+(amount/100).toFixed(2):'Set the consultation fee in Admin > Payments.';}
@@ -204,6 +244,7 @@ const payHostedFields = `(function () {
   out.textContent='Opening the payment module\'s page.';window.location.href=page;}
  function post(path,body,key){var headers={'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value};if(key)headers['Idempotency-Key']=key;return fetch(path,{method:'POST',headers:headers,body:JSON.stringify(body)}).then(async function(res){var data=await res.json();if(!res.ok){var error=new Error(data.error||data.message||'Payment failed');error.code=data.code;error.details=data.details;throw error;}return data;});}
  async function start(){
+  watchSelection();
   if(!staff){var init=await post('/api/v1/portal/pay/init',{purpose:'trust_deposit',matter_id:form.getAttribute('data-matter'),replenishment_request_id:form.getAttribute('data-replenishment')});if(init.processor!=='lawpay'){if(init.autopay&&init.autopay.offered){moduleInit=init;moduleForm();return;}out.textContent='The selected payment processor module is handling this payment.';return;}session=init.session_token;document.getElementById('pay-amount').value=init.amount_cents?(init.amount_cents/100).toFixed(2):'';
    // PRD 5.7: the autopay box shows only when the core offers it, with the firm's own words.
    showAutopay(init);}
@@ -217,6 +258,7 @@ const payHostedFields = `(function () {
   script.onerror=function(){report('PAY-101','Payment SDK failed to load.');};document.head.appendChild(script);
  }
  form.addEventListener('submit',async function(event){event.preventDefault();
+  if(staff&&!selectionMatches()){out.textContent='The matter or client changed. Continue to secure card fields again before paying.';button.disabled=true;return;}
   if(moduleInit){if(busy||attemptLocked||!ready)return;busy=true;button.disabled=true;try{await moduleSubmit();}catch(err){await report('PAY-105',err.message+(attemptLocked?' Please contact the firm before attempting another payment.':''));}finally{busy=false;button.disabled=!ready||attemptLocked;}return;}
   var m=method(),use=m==='bank'?bank:fields;
   if(busy||attemptLocked||!ready||!use)return;busy=true;button.disabled=true;
@@ -239,4 +281,9 @@ const payHostedFields = `(function () {
  start().catch(function(err){report('PAY-INIT',err.message);});
 })();`
 
-const payStyles = `.lawpay-overlay{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:#0006;padding:1rem}.lawpay-dialog{width:min(560px,92vw);max-height:92vh;overflow:auto;background:white;padding:1rem;border-radius:8px}.lawpay-dialog label{display:block;margin:.6rem 0}.lawpay-dialog input,.lawpay-dialog select{display:block;box-sizing:border-box;max-width:100%}.lawpay-field{height:42px;border:1px solid #888;border-radius:4px;overflow:hidden}.lawpay-dialog [role=alert]{color:#9b2222}`
+// staffPayFoot is the staff payment screen's links, below its panels.
+func staffPayFoot(back string) string {
+	return `<p><a href="` + template.HTMLEscapeString(back) + `">Close</a> · <a href="/portal/pay/help">Payment help</a></p>`
+}
+
+const payStyles = `.lawpay-inline{width:auto;max-height:none;overflow:visible;background:none;padding:0;border-radius:0}.lawpay-overlay{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:#0006;padding:1rem}.lawpay-dialog{width:min(560px,92vw);max-height:92vh;overflow:auto;background:white;padding:1rem;border-radius:8px}.lawpay-dialog label{display:block;margin:.6rem 0}.lawpay-dialog input,.lawpay-dialog select{display:block;box-sizing:border-box;max-width:100%}.lawpay-field{height:42px;border:1px solid #888;border-radius:4px;overflow:hidden}.lawpay-dialog [role=alert]{color:#9b2222}`

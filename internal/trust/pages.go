@@ -625,6 +625,9 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 		v.CSRF = c.Value
 	}
 	v.Unread, _ = h.Svc.UnreadCount(r.Context(), p)
+	if !h.arrange(w, r, p, v, pagelayout.TrustNotifications()) {
+		return
+	}
 	h.render(w, r, "notifications.html", v)
 }
 

@@ -400,6 +400,7 @@
     "mergeContact",
     "mergeMatter",
     "moveFile",
+    "movePanel",
     "pauseTimer",
     "postInboundWebhook",
     "postMcp",

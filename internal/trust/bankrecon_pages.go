@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/trust/bankstatement"
 )
 
@@ -91,6 +92,7 @@ type entryPrefill struct {
 func (h *Handler) bankPageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /trust/bank", h.bankPage)
 	mux.HandleFunc("GET /trust/bank/{trust_account_id}", h.bankLinesPage)
+	mux.HandleFunc("GET /trust/bank/{trust_account_id}/import", h.importPage)
 	mux.HandleFunc("POST /trust/bank/{trust_account_id}/import", h.importPost)
 	mux.HandleFunc("POST /trust/bank/{trust_account_id}/match", h.matchPost)
 	mux.HandleFunc("POST /trust/bank/{trust_account_id}/matches/{match_id}/unmatch", h.unmatchPost)
@@ -156,6 +158,9 @@ func (h *Handler) bankPage(w http.ResponseWriter, r *http.Request) {
 		}
 		row.Imports, row.LastEnd = len(imps), h.Svc.latestStatementEnd(ctx, a.ID)
 		v.Bank.Rows = append(v.Bank.Rows, row)
+	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustBank()) {
+		return
 	}
 	h.render(w, r, "bank.html", v)
 }
@@ -231,6 +236,9 @@ func (h *Handler) bankLinesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if bv.Imports, err = h.Svc.imports(ctx, b.account.ID); err != nil {
 		h.fail(w, r, err)
+		return
+	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustBankLines(), dropUnless(bv.CanMatch, pagelayout.PanelTrustMatchByHand)...) {
 		return
 	}
 	h.render(w, r, "banklines.html", v)
@@ -397,7 +405,7 @@ func (h *Handler) importPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.Bank.Account, v.Bank.AccountLabel, v.Bank.Result = a, accountLabel(a), &res
-	h.render(w, r, "bankimport.html", v)
+	h.writeImport(w, r, p, http.StatusOK, v)
 }
 
 // importAsk draws the CSV mapping form or the statement picker. The file waits on the
@@ -452,7 +460,7 @@ func (h *Handler) importAsk(w http.ResponseWriter, r *http.Request, p domain.Pri
 	if v.Error != "" {
 		status = http.StatusBadRequest
 	}
-	h.write(w, r, status, "bankimport.html", v)
+	h.writeImport(w, r, p, status, v)
 }
 
 // formIDs reads repeated id fields.
@@ -524,7 +532,7 @@ func (h *Handler) worksheetPage(w http.ResponseWriter, r *http.Request) {
 		c, err := domain.ParseCents(bv.BalanceText)
 		if err != nil {
 			v.Error = "Enter the statement balance as an amount such as 1250.00."
-			h.render(w, r, "worksheet.html", v)
+			h.renderWorksheet(w, r, p, v)
 			return
 		}
 		n := int64(c)
@@ -535,7 +543,7 @@ func (h *Handler) worksheetPage(w http.ResponseWriter, r *http.Request) {
 		var api *domain.APIError
 		if errors.As(err, &api) && api.Code == "validation" {
 			v.Error = api.Message
-			h.render(w, r, "worksheet.html", v)
+			h.renderWorksheet(w, r, p, v)
 			return
 		}
 		h.fail(w, r, err)
@@ -543,7 +551,7 @@ func (h *Handler) worksheetPage(w http.ResponseWriter, r *http.Request) {
 	}
 	bv.Worksheet = &ws
 	bv.Sign = h.worksheetSignCard(r, p, account, ws)
-	h.render(w, r, "worksheet.html", v)
+	h.renderWorksheet(w, r, p, v)
 }
 
 // matchBankLine matches a ledger entry just posted from Create ledger entry to its bank

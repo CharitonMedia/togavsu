@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -48,6 +49,26 @@ type Handler struct {
 	// Source reads dropped files and filed documents for the new contact form.
 	// Nil still accepts pasted text, vCard and email. The core sets it to Doc Tender.
 	Source SourceReader
+
+	captureMu sync.Mutex
+	captures  map[string]keptCapture
+}
+
+// keptCapture is one contact review, so Customize can return to it. The browser
+// only sees its id.
+type keptCapture struct {
+	owner   domain.ID
+	kind    string
+	form    url.Values
+	view    *CaptureView
+	at      time.Time
+	file    domain.ID
+	version domain.ID
+}
+
+// captureOrigin names a filed document a review was read from. A paste has neither.
+type captureOrigin struct {
+	file, version domain.ID
 }
 
 // SetSource wires document reading for contact capture. Nil leaves paste, vCard and email.
@@ -55,6 +76,218 @@ func (h *Handler) SetSource(s SourceReader) {
 	if h != nil {
 		h.Source = s
 	}
+}
+
+// keepCapture stores a contact review for this caller. current, when it is theirs,
+// is updated so Customize keeps one address.
+func (h *Handler) keepCapture(owner domain.ID, current, kind string, form url.Values, view *CaptureView, origin captureOrigin) string {
+	if h == nil || view == nil || owner.IsZero() {
+		return ""
+	}
+	now := time.Now().UTC()
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
+	if h.captures == nil {
+		h.captures = map[string]keptCapture{}
+	}
+	for id, d := range h.captures {
+		if d.at.IsZero() || now.Sub(d.at) > domain.SavedAnswerBackTTL {
+			delete(h.captures, id)
+		}
+	}
+	copied := url.Values{}
+	for k, v := range form {
+		copied[k] = append([]string(nil), v...)
+	}
+	current = strings.TrimSpace(current)
+	if d, ok := h.captures[current]; ok && d.owner == owner {
+		if origin.file.IsZero() {
+			origin.file, origin.version = d.file, d.version
+		}
+		d.kind, d.form, d.view, d.at, d.file, d.version = kind, copied, view, now, origin.file, origin.version
+		h.captures[current] = d
+		return current
+	}
+	nid, err := domain.NewID()
+	if err != nil {
+		return ""
+	}
+	h.captures[string(nid)] = keptCapture{owner: owner, kind: kind, form: copied, view: view, at: now, file: origin.file, version: origin.version}
+	return string(nid)
+}
+
+// loadCapture reads a review this caller stored. A filed document is read again,
+// including its access and quarantine checks, before the review is shown. A refusal
+// or an expired review removes the stored review and does not renew it.
+func (h *Handler) loadCapture(ctx context.Context, p domain.Principal, id string) (string, url.Values, *CaptureView, bool) {
+	if h == nil || p.UserID.IsZero() || strings.TrimSpace(id) == "" {
+		return "", nil, nil, false
+	}
+	now := time.Now().UTC()
+	h.captureMu.Lock()
+	d, ok := h.captures[id]
+	// A different account's review stays. Only this caller's expired review is removed.
+	if !ok || d.owner != p.UserID {
+		h.captureMu.Unlock()
+		return "", nil, nil, false
+	}
+	if d.at.IsZero() || now.Sub(d.at) > domain.SavedAnswerBackTTL {
+		delete(h.captures, id)
+		h.captureMu.Unlock()
+		return "", nil, nil, false
+	}
+	file, version, seen, matter := d.file, d.version, d.at, d.form.Get("matter")
+	var target domain.ID
+	if d.view != nil {
+		target = d.view.Target
+	}
+	h.captureMu.Unlock()
+	if !file.IsZero() {
+		if err := h.recheckFiled(ctx, p, file, version); err != nil {
+			h.dropCapture(id, p.UserID, seen)
+			return "", nil, nil, false
+		}
+	}
+	if !target.IsZero() && h.Svc != nil {
+		if err := h.Svc.readableContact(ctx, p, target); err != nil {
+			h.dropCapture(id, p.UserID, seen)
+			return "", nil, nil, false
+		}
+	}
+	// Matches are checked again, including a pasted review, so a wall raised after
+	// the read is not shown from the stored list.
+	var fresh []CaptureMatch
+	if d.view != nil && len(d.view.Candidates) > 0 && h.Svc != nil {
+		found, err := h.Svc.CaptureDuplicates(ctx, p, d.view.Candidates[0])
+		if err == nil {
+			fresh = found
+		}
+	}
+	// An attached matter is an authorized reference too. If access was revoked, keep
+	// the review but drop the matter and its role from every copy.
+	matterAllowed := h.matterAllowed(ctx, p, matter)
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
+	d, ok = h.captures[id]
+	// A newer save, or another owner, is left in place. This restore does not replace it.
+	if !ok || d.owner != p.UserID || !d.at.Equal(seen) {
+		return "", nil, nil, false
+	}
+	if now.Sub(d.at) > domain.SavedAnswerBackTTL {
+		delete(h.captures, id)
+		return "", nil, nil, false
+	}
+	if !matterAllowed {
+		delete(d.form, "matter")
+		delete(d.form, "role")
+	}
+	d.at = now
+	if d.view != nil {
+		copiedView := *d.view
+		copiedView.Duplicates = fresh
+		d.view = &copiedView
+	}
+	h.captures[id] = d
+	copied := url.Values{}
+	for k, v := range d.form {
+		copied[k] = append([]string(nil), v...)
+	}
+	return d.kind, copied, d.view, true
+}
+
+// matterAllowed reports whether text names an open matter this caller may still read
+// and write. Blank text attaches no matter and is allowed.
+func (h *Handler) matterAllowed(ctx context.Context, p domain.Principal, text string) bool {
+	if strings.TrimSpace(text) == "" {
+		return true
+	}
+	if h == nil || h.Svc == nil {
+		return false
+	}
+	_, err := h.Svc.MatchMatter(ctx, p, text)
+	return err == nil
+}
+
+// reviewOrigin is the filed document behind a stored review. An empty id is a
+// paste with no document. A known id is read again, including access and
+// quarantine, before a candidate choice or a kind switch may store it.
+func (h *Handler) reviewOrigin(ctx context.Context, p domain.Principal, id string) (captureOrigin, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return captureOrigin{}, true
+	}
+	now := time.Now().UTC()
+	h.captureMu.Lock()
+	d, ok := h.captures[id]
+	if !ok || d.owner != p.UserID || d.at.IsZero() || now.Sub(d.at) > domain.SavedAnswerBackTTL {
+		if ok && d.owner == p.UserID {
+			delete(h.captures, id)
+		}
+		h.captureMu.Unlock()
+		return captureOrigin{}, false
+	}
+	file, version, seen := d.file, d.version, d.at
+	h.captureMu.Unlock()
+	if !file.IsZero() {
+		if err := h.recheckFiled(ctx, p, file, version); err != nil {
+			h.dropCapture(id, p.UserID, seen)
+			return captureOrigin{}, false
+		}
+	}
+	return captureOrigin{file: file, version: version}, true
+}
+
+// discardCapture removes this caller's review. Another account's review is left alone.
+func (h *Handler) discardCapture(owner domain.ID, id string) {
+	if h == nil || owner.IsZero() || strings.TrimSpace(id) == "" {
+		return
+	}
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
+	d, ok := h.captures[id]
+	if ok && d.owner == owner {
+		delete(h.captures, id)
+	}
+}
+
+// cancelCapture drops the review Cancel names and returns to the contact list.
+// The previous address can no longer restore it.
+func (h *Handler) cancelCapture(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	h.discardCapture(p.UserID, r.PostForm.Get("capture"))
+	http.Redirect(w, r, "/practice/contacts", http.StatusSeeOther)
+}
+
+func (h *Handler) dropCapture(id string, owner domain.ID, seen time.Time) {
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
+	d, ok := h.captures[id]
+	if ok && d.owner == owner && d.at.Equal(seen) {
+		delete(h.captures, id)
+	}
+}
+
+// recheckFiled repeats the filed-document read. A different version, a lost
+// wall, or a quarantine refuses the stored review.
+func (h *Handler) recheckFiled(ctx context.Context, p domain.Principal, file, version domain.ID) error {
+	if h == nil || h.Source == nil {
+		return domain.NotFound("markdown copy")
+	}
+	if meta, ok := h.Source.(FiledMetaReader); ok {
+		got, err := meta.ReadFiledMeta(ctx, p, file)
+		if err != nil {
+			return err
+		}
+		if !version.IsZero() && got.VersionID != version {
+			return domain.NotFound("markdown copy")
+		}
+		return nil
+	}
+	_, err := h.Source.ReadFiled(ctx, p, file)
+	return err
 }
 
 // ModulePanel is one module's items on the matter screen.
@@ -147,6 +380,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /practice/conflict-checks/{conflict_check_id}/decisions", h.decisionPost)
 	mux.HandleFunc("POST /practice/contacts", h.createContactPost)
 	mux.HandleFunc("POST /practice/contacts/capture", h.captureContactPost)
+	mux.HandleFunc("POST /practice/contacts/capture/cancel", h.cancelCapture)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/from-capture", h.applyCapturePost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}", h.editContactPost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/archive", h.archiveContactPost)
@@ -244,6 +478,8 @@ type page struct {
 	Panels         []ModulePanel
 	Screen         *MatterScreen
 	ContactScreen  ContactScreen
+	// Arranged is the viewer's arrangement of a list screen's panels (practicelayouts.go).
+	Arranged *Arranged
 	// Error is a refusal to show under the title; Status, when set, is the HTTP status.
 	Error  string
 	Status int
@@ -319,7 +555,7 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 		next.Set("cursor", pageInfo(limit, from+len(rows), true)["next_cursor"].(string))
 		pg.MattersNext = "/practice/matters?" + next.Encode()
 	}
-	h.render(w, r, "matters.html", pg)
+	h.renderArranged(w, r, p, "matters.html", pg)
 }
 
 // newMatterPage is the create form the Matters list's New button and the shell's New menu
@@ -335,7 +571,7 @@ func (h *Handler) newMatterPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "matter_new.html", page{Title: "New matter", CSRF: h.csrf(w, r), Areas: areas})
+	h.renderArranged(w, r, p, "matter_new.html", page{Title: "New matter", CSRF: h.csrf(w, r), Areas: areas})
 }
 
 func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {
@@ -355,7 +591,7 @@ func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "close.html", page{Title: "Close " + row.Number, CSRF: h.csrf(w, r), Matter: view, Warnings: warnings})
+	h.renderArranged(w, r, p, "close.html", page{Title: "Close " + row.Number, CSRF: h.csrf(w, r), Matter: view, Warnings: warnings})
 }
 
 func (h *Handler) matterForm(w http.ResponseWriter, r *http.Request) (domain.Principal, domain.ID, bool) {
@@ -465,7 +701,7 @@ func (h *Handler) searchPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "search.html", page{Title: "Search", CSRF: h.csrf(w, r), Query: q, Scope: scope, Search: result})
+	h.renderArranged(w, r, p, "search.html", page{Title: "Search", CSRF: h.csrf(w, r), Query: q, Scope: scope, Search: result})
 }
 
 func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
@@ -491,7 +727,7 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 	if lists, err := h.Svc.PickerMatters(r.Context(), p); err == nil {
 		data.NoteMatters, data.NoteMatterPick = lists.Readable, true
 	}
-	h.render(w, r, "notes.html", data)
+	h.renderArranged(w, r, p, "notes.html", data)
 }
 
 // noteAuthors is the Author filter's list. The staff list holds active users only, so a
@@ -524,7 +760,12 @@ func (h *Handler) contactsPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "contacts.html", page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows})
+	pg := page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows}
+	if err := h.arrangeContact(r, p, &pg.ContactScreen, ContactsPageID, "/practice/contacts", nil); err != nil {
+		writeErr(w, err)
+		return
+	}
+	h.render(w, r, "contacts.html", pg)
 }
 
 func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
@@ -547,7 +788,7 @@ func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
 			g.Rows[i].At = g.Rows[i].At.In(loc)
 		}
 	}
-	h.render(w, r, "activity.html", page{Title: "Activities Feed", CSRF: h.csrf(w, r), Feed: feed, Activity: feed.Groups})
+	h.renderArranged(w, r, p, "activity.html", page{Title: "Activities Feed", CSRF: h.csrf(w, r), Feed: feed, Activity: feed.Groups})
 }
 
 // firmZone is the firm's time zone for times a page shows. Unreadable is UTC.
@@ -569,7 +810,7 @@ func (h *Handler) needsCasePage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "needs_case_number.html", page{Title: "Matters missing a case number", CSRF: h.csrf(w, r), Needs: rows})
+	h.renderArranged(w, r, p, "needs_case_number.html", page{Title: "Matters missing a case number", CSRF: h.csrf(w, r), Needs: rows})
 }
 
 func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {

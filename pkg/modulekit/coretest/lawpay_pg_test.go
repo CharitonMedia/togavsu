@@ -559,6 +559,18 @@ func TestStaffConsultationFormConfirmsChangedFeeOnPostgres(t *testing.T) {
  const document={getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild(script){script.onload();}}};
  vm.runInNewContext(data.script,{window,document,fetch:fetchCore});
  await initialized;
+ assert.ok(elements['consult-matter']&&elements['consult-contact']);
+ elements['consult-matter'].value=form.getAttribute('data-matter');
+ elements['consult-contact'].value=form.getAttribute('data-contact');
+ elements['consult-matter'].value='01a28c00-0000-7000-8000-000000000099';
+ elements['consult-matter'].handlers.change();
+ await form.handlers.submit({preventDefault(){}});
+ assert.equal(charges.length,0);
+ assert.match(elements['pay-error'].textContent,/Continue to secure card fields/);
+ assert.equal(elements['pay-submit'].disabled,true);
+ elements['consult-matter'].value=form.getAttribute('data-matter');
+ elements['consult-matter'].handlers.change();
+ assert.equal(elements['pay-error'].textContent,'');
  assert.equal(elements['fee-amount'].textContent,'$175.00');assert.equal(elements['expected-amount'].value,'17500');
  const edited=await fetch(data.base+'/api/v1/settings/lawpay.consult_fee_cents',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':data.adminCSRF,Cookie:data.adminCookie},body:JSON.stringify({value:19100})});
  assert.equal(edited.status,200);
@@ -568,6 +580,8 @@ func TestStaffConsultationFormConfirmsChangedFeeOnPostgres(t *testing.T) {
  // Only a second explicit submit confirms the displayed new fee.
  await form.handlers.submit({preventDefault(){}});
  assert.equal(charges.length,2);assert.equal(charges[1].body.expected_amount_cents,19100);assert.equal(charges[1].status,200);assert.notEqual(charges[0].key,charges[1].key);
+ assert.equal(charges[0].body.matter_id,form.getAttribute('data-matter'));assert.equal(charges[1].body.matter_id,form.getAttribute('data-matter'));
+ assert.equal(charges[0].body.contact_id,form.getAttribute('data-contact'));assert.equal(charges[1].body.contact_id,form.getAttribute('data-contact'));
  assert.equal(window.location.href,'/billing/payments');
 })().catch(err=>{console.error(err);process.exitCode=1;});`
 	cmd := exec.Command("node", "-e", harness)
