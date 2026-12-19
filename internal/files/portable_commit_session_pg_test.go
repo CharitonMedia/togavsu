@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/identity"
@@ -19,12 +18,12 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/portabledocumentcommit"
 )
 
-// A signed-in caller commits only while the browser session the request
-// authenticated with is live under identity's own rule. These tests use real
-// session rows written through the identity session store, end them through
-// identity's sign-out and session deletion, and ask identity whether each
-// cookie still authenticates, so the commit and identity are held to one
-// decision.
+// A signed-in caller's commit request starts only while the browser session
+// it authenticated with is live under identity's own rule, and once started it
+// is allowed to finish. These tests use real session rows written through the
+// identity session store, end them through identity's sign-out and session
+// deletion, and ask identity whether each cookie still authenticates, so the
+// request-start decision and identity are held to one rule.
 
 // endedSession is a signed-in caller whose session is no longer live, and the
 // raw cookie when the session row is a real browser session, so the test can
@@ -163,91 +162,53 @@ func TestCommitRefusesAnEndedSession(t *testing.T) {
 	}
 }
 
-// holdSessionRevocation revokes a session through the identity session store
-// inside a transaction it leaves open, as identity's sign-out does, so the
-// session row stays locked by that update. The returned function commits it.
-func holdSessionRevocation(t *testing.T, w *world, id domain.ID) func() error {
+// signOutMidRequest signs caller out through identity from inside a running
+// commit request. Sign-out must not wait for that request: the commit does not
+// lock or read the session row after the request started. A sign-out that
+// waits is reported, and the request is let go so the test does not hang.
+func signOutMidRequest(t *testing.T, w *world, caller domain.Principal) {
 	t.Helper()
-	sessions := identity.NewPG(w.pool).Sessions()
-	updated := make(chan error, 1)
-	release := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- audit.WithTx(context.Background(), w.pool, func(ctx context.Context) error {
-			row, err := sessions.Get(ctx, id)
-			if err != nil {
-				updated <- err
-				return err
-			}
-			now := time.Now().UTC()
-			row.RevokedAt = &now
-			row.UpdatedAt = now
-			if err := sessions.Update(ctx, row); err != nil {
-				updated <- err
-				return err
-			}
-			updated <- nil
-			<-release
-			return nil
-		})
+		done <- w.ids.Logout(context.Background(), identity.Caller{Principal: caller})
 	}()
 	select {
-	case err := <-updated:
+	case err := <-done:
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("the session revocation did not run")
-	}
-	var once sync.Once
-	return func() error {
-		committed := false
-		once.Do(func() {
-			close(release)
-			committed = true
-		})
-		if !committed {
-			return nil
-		}
-		select {
-		case err := <-done:
-			return err
-		case <-time.After(5 * time.Second):
-			return errors.New("the session revocation did not commit")
-		}
+		t.Error("sign-out waited for the running commit")
 	}
 }
 
-// A session revoked while the commit waits for its row lock is refused on
-// every exit that can return a file: the first write rolls back, the stored
-// replay returns nothing, and the replay after losing a concurrent insert
-// returns nothing.
-func TestCommitSessionEndedWhileWaitingIsRefused(t *testing.T) {
+// A session signed out after the request was authorized does not stop that
+// request on any exit that can return a file: the first write commits, the
+// stored replay returns the stored file, and the replay after losing a
+// concurrent insert returns the winner's file. A request that starts after the
+// sign-out is refused.
+func TestCommitSessionEndedMidRequestFinishes(t *testing.T) {
 	ctx := context.Background()
 	t.Run("before the first write", func(t *testing.T) {
 		w := newWorld(t)
 		req := w.approve(t)
-		caller := w.signIn(t, w.env.Admin())
-		release := holdSessionRevocation(t, w, caller.SessionID)
-		t.Cleanup(func() { _ = release() })
-		done := make(chan error, 1)
-		go func() {
-			_, err := w.commit.Commit(context.Background(), caller, req)
-			done <- err
-		}()
-		waitForLock(t, w.pool, "%portable_auth_session%")
-		if err := release(); err != nil {
-			t.Fatal(err)
+		caller, cookie := w.signInFor(t, w.env.Admin(), 8*time.Hour, 8*time.Hour)
+		portabledocumentcommit.SetBeforeWrite(func() error {
+			signOutMidRequest(t, w, caller)
+			return nil
+		})
+		t.Cleanup(func() { portabledocumentcommit.SetBeforeWrite(nil) })
+		got, err := w.commit.Commit(ctx, caller, req)
+		portabledocumentcommit.SetBeforeWrite(nil)
+		if err != nil || got.Repeated {
+			t.Fatalf("commit authorized at its start: %+v %v", got, err)
 		}
-		if err := <-done; !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
-			t.Fatalf("signed out while waiting: %v", err)
+		assertCommittedOriginal(t, w, got)
+		if _, err := w.ids.Recheck(ctx, identity.Presented{SessionToken: cookie}); err == nil {
+			t.Fatal("identity still accepts the signed-out session")
 		}
-		assertNoFile(t, w)
-		if n := len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local"))); n != 0 {
-			t.Fatalf("the refused write left %d stored objects", n)
-		}
-		if got, err := w.commit.Commit(ctx, w.admin, req); err != nil || got.Repeated {
-			t.Fatalf("live session after the refusal: %+v %v", got, err)
+		if again, err := w.commit.Commit(ctx, caller, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || again != (portabledocumentcommit.Result{}) {
+			t.Fatalf("a new request after sign-out: %+v %v", again, err)
 		}
 	})
 	t.Run("before a stored replay", func(t *testing.T) {
@@ -260,27 +221,18 @@ func TestCommitSessionEndedWhileWaitingIsRefused(t *testing.T) {
 		caller := w.signIn(t, w.env.Admin())
 		stored := count(t, w.pool, `SELECT count(*) FROM files`)
 		fileAudits := count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`)
-		release := holdSessionRevocation(t, w, caller.SessionID)
-		t.Cleanup(func() { _ = release() })
-		type outcome struct {
-			got portabledocumentcommit.Result
-			err error
-		}
-		done := make(chan outcome, 1)
-		go func() {
-			got, err := w.commit.Commit(context.Background(), caller, req)
-			done <- outcome{got, err}
-		}()
-		waitForLock(t, w.pool, "%portable_auth_session%")
-		if err := release(); err != nil {
-			t.Fatal(err)
-		}
-		out := <-done
-		if !errors.Is(out.err, portabledocumentapproval.ErrUnavailable) || out.got != (portabledocumentcommit.Result{}) {
-			t.Fatalf("replay signed out while waiting: %+v %v", out.got, out.err)
+		portabledocumentcommit.SetAuthorizationBarrier(func() { signOutMidRequest(t, w, caller) })
+		t.Cleanup(func() { portabledocumentcommit.SetAuthorizationBarrier(nil) })
+		got, err := w.commit.Commit(ctx, caller, req)
+		portabledocumentcommit.SetAuthorizationBarrier(nil)
+		if err != nil || !got.Repeated || got.FileID != first.FileID || got.VersionID != first.VersionID {
+			t.Fatalf("replay authorized at its start: %+v %v", got, err)
 		}
 		if count(t, w.pool, `SELECT count(*) FROM files`) != stored || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != fileAudits {
-			t.Fatal("the refused replay wrote a file or a file audit")
+			t.Fatal("the replay wrote a file or a file audit")
+		}
+		if again, err := w.commit.Commit(ctx, caller, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || again != (portabledocumentcommit.Result{}) {
+			t.Fatalf("a new request after sign-out: %+v %v", again, err)
 		}
 		again, err := w.commit.Commit(ctx, w.admin, req)
 		if err != nil || !again.Repeated || again.FileID != first.FileID {
@@ -326,22 +278,15 @@ func TestCommitSessionEndedWhileWaitingIsRefused(t *testing.T) {
 			loserDone <- outcome{imported, err}
 		}()
 		waitForLock(t, w.pool, "%INSERT INTO portable_document_provenance%")
-		commitRevocation := holdSessionRevocation(t, w, caller.SessionID)
-		t.Cleanup(func() { _ = commitRevocation() })
+		signOutMidRequest(t, w, caller)
 		close(release)
 		winner := <-winnerDone
 		if winner.err != nil || winner.imported.Repeated || winner.imported.File.ID == "" {
 			t.Fatalf("live session import: %+v %v", winner.imported, winner.err)
 		}
-		// The second import lost the provenance race and is now in the
-		// replay exit's own transaction, waiting on its session row.
-		waitForLock(t, w.pool, "%portable_auth_session%")
-		if err := commitRevocation(); err != nil {
-			t.Fatal(err)
-		}
 		loser := <-loserDone
-		if !errors.Is(loser.err, portabledocumentapproval.ErrUnavailable) || loser.imported.File.ID != "" {
-			t.Fatalf("signed-out concurrent replay: %+v %v", loser.imported, loser.err)
+		if loser.err != nil || !loser.imported.Repeated || loser.imported.File.ID != winner.imported.File.ID {
+			t.Fatalf("concurrent replay authorized at its start: %+v %v", loser.imported, loser.err)
 		}
 		if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
 			t.Fatal("the concurrent replay wrote a second file")
@@ -349,50 +294,39 @@ func TestCommitSessionEndedWhileWaitingIsRefused(t *testing.T) {
 	})
 }
 
-// A sign-out that arrives while the commit holds the session row lock waits
-// until the file commit, and the original is kept. That session is refused
-// afterwards, by identity and by a replay; another live session still
-// replays.
-func TestCommitSessionLockSerializesSignOut(t *testing.T) {
+// A sign-out that arrives while the commit's file transaction is open does not
+// wait for it: the commit holds no lock on the session row. The request,
+// authorized at its start, still commits and keeps the original. That session
+// is refused afterwards, by identity and by a new request; another live
+// session still replays.
+func TestCommitSignOutDoesNotWaitForTheCommit(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
 	req := w.approve(t)
 	caller, cookie := w.signInFor(t, w.env.Admin(), 8*time.Hour, 8*time.Hour)
-	finished := make(chan error, 1)
 	portabledocumentcommit.SetAuthorizationBarrier(func() {
-		go func() {
-			finished <- w.ids.Logout(context.Background(), identity.Caller{Principal: caller})
-		}()
-		waitForLock(t, w.pool, "UPDATE sessions SET%")
+		signOutMidRequest(t, w, caller)
 		if count(t, w.pool, `SELECT count(*) FROM files`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 0 {
-			t.Fatal("the file transaction was visible while sign-out waited")
+			t.Error("the file transaction was visible before it committed")
 		}
 	})
 	t.Cleanup(func() { portabledocumentcommit.SetAuthorizationBarrier(nil) })
 	got, err := w.commit.Commit(ctx, caller, req)
-	if err != nil || got.Repeated {
-		t.Fatalf("commit before the sign-out: %+v %v", got, err)
-	}
 	portabledocumentcommit.SetAuthorizationBarrier(nil)
-	select {
-	case err := <-finished:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("sign-out did not finish after the file commit")
+	if err != nil || got.Repeated {
+		t.Fatalf("commit authorized at its start: %+v %v", got, err)
 	}
 	if committedVersion(t, w, w.admin, got.FileID, got.VersionID) != originalBody {
 		t.Fatal("the authorized commit did not keep the original bytes")
 	}
 	if count(t, w.pool, `SELECT count(*) FROM sessions WHERE id = $1 AND revoked_at IS NOT NULL`, string(caller.SessionID)) != 1 {
-		t.Fatal("sign-out did not apply after the commit")
+		t.Fatal("sign-out did not apply")
 	}
 	if _, err := w.ids.Recheck(ctx, identity.Presented{SessionToken: cookie}); err == nil {
 		t.Fatal("identity still accepts the signed-out session")
 	}
 	if _, err := w.commit.Commit(ctx, caller, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
-		t.Fatalf("signed-out session replay: %v", err)
+		t.Fatalf("signed-out session on a new request: %v", err)
 	}
 	again, err := w.commit.Commit(ctx, w.admin, req)
 	if err != nil || !again.Repeated || again.FileID != got.FileID {
@@ -400,10 +334,10 @@ func TestCommitSessionLockSerializesSignOut(t *testing.T) {
 	}
 }
 
-// A session live when the commit starts but past its expiry when the final
-// transaction decides is refused there, and the write rolls back. The
-// decision under the session lock does not reuse the earlier check.
-func TestCommitSessionExpiredBeforeTheLockedDecision(t *testing.T) {
+// A session live when the request starts but past its expiry before the file
+// transaction still commits: the decision made at the start holds for the
+// request. A new request with that session is refused and writes nothing.
+func TestCommitSessionExpiredMidRequestFinishes(t *testing.T) {
 	ctx := context.Background()
 	for name, lifetimes := range map[string][2]time.Duration{
 		"absolute": {time.Hour, 8 * time.Hour},
@@ -418,16 +352,18 @@ func TestCommitSessionExpiredBeforeTheLockedDecision(t *testing.T) {
 				return nil
 			})
 			t.Cleanup(func() { portabledocumentcommit.SetBeforeWrite(nil) })
-			if _, err := w.commit.Commit(ctx, caller, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
-				t.Fatalf("expired before the locked decision: %v", err)
-			}
+			got, err := w.commit.Commit(ctx, caller, req)
 			portabledocumentcommit.SetBeforeWrite(nil)
-			assertNoFile(t, w)
-			if n := len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local"))); n != 0 {
-				t.Fatalf("the refused write left %d stored objects", n)
+			if err != nil || got.Repeated {
+				t.Fatalf("commit authorized at its start: %+v %v", got, err)
 			}
-			if got, err := w.commit.Commit(ctx, w.admin, req); err != nil || got.Repeated {
-				t.Fatalf("live session after the refusal: %+v %v", got, err)
+			assertCommittedOriginal(t, w, got)
+			stored := count(t, w.pool, `SELECT count(*) FROM files`)
+			if again, err := w.commit.Commit(ctx, caller, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || again != (portabledocumentcommit.Result{}) {
+				t.Fatalf("a new request with the expired session: %+v %v", again, err)
+			}
+			if count(t, w.pool, `SELECT count(*) FROM files`) != stored {
+				t.Fatal("the refused request wrote a file")
 			}
 		})
 	}

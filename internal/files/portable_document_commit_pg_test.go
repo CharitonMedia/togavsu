@@ -280,7 +280,12 @@ func TestCommitAuthorizedReplayWritesNothing(t *testing.T) {
 	}
 }
 
-func TestCommitRevokedCallerReplayRefused(t *testing.T) {
+// A caller deactivated after its request was authorized still finishes that
+// request: the stored replay, the replay after losing a concurrent insert, and
+// the conflict for a different original all answer as they would for an active
+// caller, and nothing extra is written. A request that starts after the
+// deactivation is refused.
+func TestCommitCallerRevokedMidRequestFinishes(t *testing.T) {
 	ctx := context.Background()
 	t.Run("stored provenance", func(t *testing.T) {
 		w := newWorld(t)
@@ -294,37 +299,30 @@ func TestCommitRevokedCallerReplayRefused(t *testing.T) {
 		provenanceBefore := count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`)
 		auditsBefore := count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`)
 		objectsBefore := len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local")))
-		tx, err := w.pool.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, string(other.UserID)); err != nil {
-			t.Fatal(err)
-		}
-		done := make(chan error, 1)
-		go func() {
-			_, err := w.commit.Commit(context.Background(), other, req)
-			done <- err
-		}()
-		waitForLock(t, w.pool, "%portable_auth_user%")
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(other.UserID)); err != nil {
-			t.Fatal(err)
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
-		if err := <-done; !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
-			t.Fatalf("revoked replay: %v", err)
+		// The caller is deactivated after its request was authorized and
+		// before the replay's transaction. Nothing waits on its user row.
+		portabledocumentcommit.SetBeforeWrite(func() error {
+			_, err := w.pool.ExecContext(context.Background(), `UPDATE users SET active = 0 WHERE id = $1`, string(other.UserID))
+			return err
+		})
+		t.Cleanup(func() { portabledocumentcommit.SetBeforeWrite(nil) })
+		again, err := w.commit.Commit(ctx, other, req)
+		portabledocumentcommit.SetBeforeWrite(nil)
+		if err != nil || !again.Repeated || again.FileID != first.FileID || again.VersionID != first.VersionID {
+			t.Fatalf("replay authorized at its start: %+v %v", again, err)
 		}
 		if count(t, w.pool, `SELECT count(*) FROM files`) != filesBefore || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != provenanceBefore || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != auditsBefore {
-			t.Fatal("revoked replay wrote a file, provenance row, or file audit")
+			t.Fatal("the replay wrote a file, provenance row, or file audit")
 		}
 		if len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local"))) != objectsBefore {
-			t.Fatal("revoked replay stored more bytes")
+			t.Fatal("the replay stored more bytes")
+		}
+		// A new request by the deactivated caller is refused.
+		if got, err := w.commit.Commit(ctx, other, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || got != (portabledocumentcommit.Result{}) {
+			t.Fatalf("a new request after deactivation: %+v %v", got, err)
 		}
 		if committedVersion(t, w, w.admin, first.FileID, first.VersionID) != originalBody {
-			t.Fatal("revoked replay changed the original bytes")
+			t.Fatal("the replay changed the original bytes")
 		}
 	})
 	t.Run("concurrent fallback", func(t *testing.T) {
@@ -375,8 +373,8 @@ func TestCommitRevokedCallerReplayRefused(t *testing.T) {
 			t.Fatalf("authorized import: %+v %v", admin.imported, admin.err)
 		}
 		loser := <-otherDone
-		if !errors.Is(loser.err, portabledocumentapproval.ErrUnavailable) || loser.imported.File.ID != "" {
-			t.Fatalf("revoked concurrent replay: %+v %v", loser.imported, loser.err)
+		if loser.err != nil || !loser.imported.Repeated || loser.imported.File.ID != admin.imported.File.ID {
+			t.Fatalf("concurrent replay authorized at its start: %+v %v", loser.imported, loser.err)
 		}
 		if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file' AND field = 'version'`) != 1 {
 			t.Fatal("concurrent replay wrote a second file, provenance row, or file audit")
@@ -434,8 +432,8 @@ func TestCommitRevokedCallerReplayRefused(t *testing.T) {
 			t.Fatalf("authorized import: %+v %v", admin.imported, admin.err)
 		}
 		loser := <-otherDone
-		if !errors.Is(loser.err, portabledocumentapproval.ErrUnavailable) || errors.Is(loser.err, files.ErrPortableConflict) || loser.imported.File.ID != "" {
-			t.Fatalf("revoked different provenance: %+v %v", loser.imported, loser.err)
+		if !errors.Is(loser.err, files.ErrPortableConflict) || errors.Is(loser.err, portabledocumentapproval.ErrUnavailable) || loser.imported.File.ID != "" {
+			t.Fatalf("different provenance authorized at its start: %+v %v", loser.imported, loser.err)
 		}
 		if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
 			t.Fatal("different provenance wrote a second file")
@@ -1048,7 +1046,12 @@ func (w *world) replayBody(caller domain.Principal, body string) files.PortableO
 	return in
 }
 
-func (w *world) replayOriginal(caller domain.Principal) files.PortableOriginal {
+// replayOriginal is the approved original as the commit hands it to the file
+// service, with a BeforeCommit that decides the approved operation the way the
+// commit does: the approver's and the folder's rows locked and read. The
+// caller is the principal the import runs as; like the commit, the callback
+// does not decide it again.
+func (w *world) replayOriginal(_ domain.Principal) files.PortableOriginal {
 	archive := sha256.Sum256(w.archive)
 	body := sha256.Sum256([]byte(originalBody))
 	approver := w.admin.UserID
@@ -1061,22 +1064,14 @@ func (w *world) replayOriginal(caller domain.Principal) files.PortableOriginal {
 		InstallationID: w.install, SourceSystem: w.system, DatasetID: w.dataset,
 		SourceFileID: sourceFile, SourceVersionID: sourceVer, ArchiveSHA256: hex.EncodeToString(archive[:]),
 		BeforeCommit: func(ctx context.Context) error {
-			auth, err := svc.LockPortableAuthorization(ctx, caller, approver, matter, folder)
+			locked, err := svc.LockPortableApproval(ctx, approver, matter, folder)
 			if err != nil {
 				return err
 			}
-			if !auth.CallerAllowed {
-				return portabledocumentapproval.ErrUnavailable
-			}
-			stored := caller
-			stored.Scopes = auth.CallerScopes
-			if err := portabledocumentapproval.RequireCommitScope(stored); err != nil {
-				return err
-			}
-			if !auth.ApproverAllowed {
+			if !locked.ApproverAllowed {
 				return portabledocumentapproval.ErrStale
 			}
-			if !auth.DestinationOK {
+			if !locked.DestinationOK {
 				return portabledocumentapproval.Denial{Reason: portabledocumentapproval.ReasonRejected}
 			}
 			return nil

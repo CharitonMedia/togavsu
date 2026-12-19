@@ -894,12 +894,9 @@ func (s *store) categoryExists(ctx context.Context, name string) (bool, error) {
 	return n != int(zero), err
 }
 
-// Row lock strengths for a portable authorization decision. They are
-// PostgreSQL's locking clauses and are added only through lockFor.
-const (
-	lockShare       = "FOR SHARE"
-	lockNoKeyUpdate = "FOR NO KEY UPDATE"
-)
+// lockNoKeyUpdate is the row lock strength for a portable approval decision.
+// It is PostgreSQL's locking clause and is added only through lockFor.
+const lockNoKeyUpdate = "FOR NO KEY UPDATE"
 
 // rowLocks reports whether this store can hold a row lock for the rest of a
 // transaction. A decision that depends on one fails closed when it cannot.
@@ -914,19 +911,16 @@ func (s *store) lockFor(query, clause string) string {
 	return query + " " + clause
 }
 
-// portableTokenScopes reads caller's API token, FOR SHARE when lock is set,
-// and reports whether it is live under the identity token store's rule: the
-// row exists, revoked_at is empty, it is bound to caller.UserID and to no
-// module, and its stored JSON scope list is not empty. Its stored scopes are
-// returned. The row is read on the transaction's connection when one is open.
-func (s *store) portableTokenScopes(ctx context.Context, caller domain.Principal, lock bool) (bool, []string, error) {
+// portableTokenScopes reads caller's API token and reports whether it is live
+// under the identity token store's rule: the row exists, revoked_at is empty,
+// it is bound to caller.UserID and to no module, and its stored JSON scope
+// list is not empty. Its stored scopes are returned. Tokens have no expiry
+// column; revocation is how a token ends.
+func (s *store) portableTokenScopes(ctx context.Context, caller domain.Principal) (bool, []string, error) {
 	if caller.TokenID.IsZero() || caller.UserID.IsZero() || caller.ModuleID != "" {
 		return false, nil, nil
 	}
 	query := `SELECT user_id, module_id, scopes, revoked_at FROM api_tokens AS portable_auth_token WHERE id = ?`
-	if lock {
-		query = s.lockFor(query, lockShare)
-	}
 	var user sql.NullString
 	var module, raw string
 	var revoked sql.NullInt64
@@ -961,31 +955,23 @@ type portableSession struct {
 }
 
 // liveAt applies the identity service's expiry rule for a signed-in request
-// at now: neither expires_at nor idle_expires_at has passed. The caller takes
-// now after every wait that can come between the row read and the decision,
-// so a session that expired during a lock wait is refused.
+// at now: neither expires_at nor idle_expires_at has passed.
 func (r portableSession) liveAt(now time.Time) bool {
 	at := domain.UnixMicroUTC(now)
 	return r.held && r.expires > at && r.idle > at
 }
 
-// portableSessionRow reads caller's browser session, FOR SHARE when lock is
-// set, and reports whether it is held under the identity service's rule for a
-// signed-in request apart from expiry: the row exists, is a browser session,
-// still belongs to caller.UserID, and revoked_at is empty. Sign-out and
-// session deletion set revoked_at; a password change revokes the user's other
-// sessions the same way. A caller without a session id is refused. Expiry is
-// left to liveAt, so the caller measures it at a clock read after the row and
-// any later lock is held. The row is read on the transaction's connection when
-// one is open.
-func (s *store) portableSessionRow(ctx context.Context, caller domain.Principal, lock bool) (portableSession, error) {
+// portableSessionRow reads caller's browser session and reports whether it is
+// held under the identity service's rule for a signed-in request apart from
+// expiry: the row exists, is a browser session, still belongs to
+// caller.UserID, and revoked_at is empty. Sign-out and session deletion set
+// revoked_at; a password change revokes the user's other sessions the same
+// way. A caller without a session id is refused. Expiry is left to liveAt.
+func (s *store) portableSessionRow(ctx context.Context, caller domain.Principal) (portableSession, error) {
 	if caller.SessionID.IsZero() || caller.UserID.IsZero() || !caller.TokenID.IsZero() || caller.ModuleID != "" {
 		return portableSession{}, nil
 	}
 	query := `SELECT user_id, token_hash, expires_at, idle_expires_at, revoked_at FROM sessions AS portable_auth_session WHERE id = ?`
-	if lock {
-		query = s.lockFor(query, lockShare)
-	}
 	var user, hash string
 	var expires, idle int64
 	var revoked sql.NullInt64

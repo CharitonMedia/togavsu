@@ -55,11 +55,6 @@ func (x *TestEnv) Create(p domain.Principal, name string, matter domain.ID, body
 // SetPortableImportFault installs the rollback barrier for one import test.
 func SetPortableImportFault(fn func() error) { portableImportFault = fn }
 
-// SetPortableReplayVerified installs the hook that runs after a replay has
-// checked the stored original, whatever the check found. A nil function
-// clears it.
-func SetPortableReplayVerified(fn func()) { portableReplayVerified = fn }
-
 // NotifiedVersions copies the after-commit version notices seen so far.
 func (x *TestEnv) NotifiedVersions() []VersionCreated {
 	x.e.versionMu.Lock()

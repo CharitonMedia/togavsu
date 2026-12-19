@@ -164,7 +164,7 @@ func (s *Service) Revision(ctx context.Context, principal domain.Principal, req 
 	if req.FirmID != s.installID {
 		return "", ErrUnavailable
 	}
-	derived, err := s.derive(ctx, principal, req)
+	derived, err := s.derive(ctx, principal, req, true)
 	if err != nil {
 		return "", err
 	}
@@ -184,7 +184,7 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, req R
 	if req.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
-	derived, err := s.derive(ctx, principal, req)
+	derived, err := s.derive(ctx, principal, req, true)
 	if err != nil {
 		return Grant{}, err
 	}
@@ -194,16 +194,41 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, req R
 	return s.publish(ctx, principal, derived)
 }
 
-// Revalidate is the commit's check, so a bearer caller needs files:write
-// before anything is read. It checks the stored approval against a freshly
-// derived revision, the current authority of both the caller and the original
-// approver, and the current destination permission. A missing publication audit row is
-// appended from the stored outcome id before the grant is returned. It does
-// not write an approval seal and it does not write a file.
+// Revalidate is the standalone form of the commit's check, so a bearer caller
+// needs files:write before anything is read. It authorizes the caller itself,
+// then checks the stored approval against a freshly derived revision, the
+// current authority of the original approver, and the current destination
+// permission of both. A missing publication audit row is appended from the
+// stored outcome id before the grant is returned. It does not write an
+// approval seal and it does not write a file.
 func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, req Request) (Grant, error) {
 	if err := s.authorizeCommitter(ctx, principal); err != nil {
 		return Grant{}, err
 	}
+	return s.revalidate(ctx, principal, req, true)
+}
+
+// RevalidateFor is the commit's check for a caller already authorized at the
+// start of this request. It does not decide the caller again: c carries that
+// decision, including the caller's permission for the approved destination,
+// and req must name exactly that destination. Everything about the approved
+// operation is still checked now: the stored approval against a freshly
+// derived revision, the evidence, the original approver's current authority
+// and destination permission, and the destination's placement.
+func (s *Service) RevalidateFor(ctx context.Context, c Committer, req Request) (Grant, error) {
+	if err := ctx.Err(); err != nil {
+		return Grant{}, err
+	}
+	if s == nil || !c.covers(req.MatterID, req.FolderID) {
+		return Grant{}, ErrUnavailable
+	}
+	return s.revalidate(ctx, c.principal, req, false)
+}
+
+// revalidate checks the approved operation. checkCaller adds the caller's own
+// destination permission; a request authorized at its start has already
+// decided it.
+func (s *Service) revalidate(ctx context.Context, principal domain.Principal, req Request, checkCaller bool) (Grant, error) {
 	if req.FirmID != s.installID {
 		return Grant{}, ErrUnavailable
 	}
@@ -225,7 +250,7 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, re
 	if !portableimport.CommittableDocumentApproval(stored) {
 		return Grant{}, ErrStale
 	}
-	derived, err := s.derive(ctx, principal, req)
+	derived, err := s.derive(ctx, principal, req, checkCaller)
 	if err != nil {
 		return Grant{}, err
 	}
@@ -290,24 +315,23 @@ func (s *Service) ConfirmHeldPublication(ctx context.Context, grant Grant, held 
 	return nil
 }
 
-// AuthorizeCommit rechecks the caller, including files:write for a bearer
-// caller, the recorded approver, and the current
-// destination permission. It does not read the staged archive or write a file,
-// so a caller that already holds the evidence and scope exclusion can use it.
-// A destination refusal for the caller is returned as a denial. A destination
-// refusal for the original approver, or an approver who lost authority, is stale.
-func (s *Service) AuthorizeCommit(ctx context.Context, principal domain.Principal, approver domain.ID, matterID, folderID string) error {
-	if err := s.authorizeCommitter(ctx, principal); err != nil {
+// ConfirmApprover rechecks the approved operation's authority while the
+// commit holds the staging exclusion: the original approver must still be a
+// current trusted administrator of this installation with permission,
+// including matter walls, to add a file at the approved matter and folder,
+// and that folder must still belong to that matter. It does not check the
+// caller, whose authorization was decided once at the start of the request
+// (Committer), and it does not read the staged archive or write a file. Any
+// refusal is stale: the approval no longer stands as approved.
+func (s *Service) ConfirmApprover(ctx context.Context, approver domain.ID, matterID, folderID string) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if approver.IsZero() {
+	if s == nil || approver.IsZero() || s.installID == "" {
 		return ErrUnavailable
 	}
 	if err := s.authorizeStored(ctx, approver); err != nil {
 		return ErrStale
-	}
-	if err := s.authorizeDestination(ctx, principal, matterID, folderID); err != nil {
-		return err
 	}
 	stored, err := s.storedPrincipal(ctx, approver)
 	if err != nil {
@@ -370,7 +394,10 @@ func (s *Service) canAbandonPending(ctx context.Context, pending portableimport.
 	return !domain.Principal{UserID: id, Roles: roles}.HasRole(domain.RoleAdmin), nil
 }
 
-func (s *Service) derive(ctx context.Context, principal domain.Principal, req Request) (material, error) {
+// derive reads the staged upload and derives the approval for req. checkCaller
+// adds principal's destination permission; a commit request authorized at its
+// start passes false, because that decision is already made.
+func (s *Service) derive(ctx context.Context, principal domain.Principal, req Request, checkCaller bool) (material, error) {
 	if err := ctx.Err(); err != nil {
 		return material{}, err
 	}
@@ -428,8 +455,10 @@ func (s *Service) derive(ctx context.Context, principal domain.Principal, req Re
 		!domain.PortableMediaType(version.MediaType) || strings.TrimSpace(version.MediaType) != version.MediaType {
 		return material{}, Denial{Reason: ReasonRejected}
 	}
-	if err := s.authorizeDestination(ctx, principal, req.MatterID, req.FolderID); err != nil {
-		return material{}, err
+	if checkCaller {
+		if err := s.authorizeDestination(ctx, principal, req.MatterID, req.FolderID); err != nil {
+			return material{}, err
+		}
 	}
 	approval := portableimport.DocumentApproval{
 		ArchiveDigest: digest, FirmID: req.FirmID, JobID: req.JobID, ProfileID: assoc.ProfileID,

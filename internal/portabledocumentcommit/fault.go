@@ -50,17 +50,17 @@ func fireBeforeHold() error {
 	return box.fn()
 }
 
-// authorizationBarrier runs inside the file transaction after the user and
-// folder rows are locked and the staged original still matches, and before
-// the final fresh-clock credential check and the commit. Production leaves it
-// empty.
+// authorizationBarrier runs inside the file transaction after the approver
+// and folder rows are locked and the staged original still matches, and
+// before the commit. Production leaves it empty.
 var authorizationBarrier atomic.Value
 
 type barrierFunc func()
 
 // SetAuthorizationBarrier installs that barrier. A nil function clears it.
-// Tests start a competing user or folder change from it and observe that the
-// change waits for the file transaction.
+// Tests start a competing approver, folder, or caller credential change from
+// it and observe that an approver or folder change waits for the file
+// transaction, and that a caller change does not stop it.
 func SetAuthorizationBarrier(fn func()) {
 	if fn == nil {
 		fn = func() {}

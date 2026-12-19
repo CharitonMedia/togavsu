@@ -164,8 +164,8 @@ func TestCommitBearerTokenNeedsFilesWrite(t *testing.T) {
 		if _, err := w.approval.Revalidate(ctx, p, approvalFrom(w, req)); !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
 			t.Errorf("revalidate, %s: %v", name, err)
 		}
-		if err := w.approval.AuthorizeCommit(ctx, p, w.admin.UserID, string(w.env.OpenMatter()), string(w.folder)); !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
-			t.Errorf("authorize commit, %s: %v", name, err)
+		if _, err := w.approval.AuthorizeCaller(ctx, p); !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
+			t.Errorf("authorize caller, %s: %v", name, err)
 		}
 	}
 	assertNoFile(t, w)
@@ -292,11 +292,40 @@ func TestCommitDecidesFromTheStoredToken(t *testing.T) {
 	}
 }
 
-// A token revoked, or stripped of files:write, while the commit waits for its
-// row lock is refused: the write rolls back, or the replay returns nothing.
-// The change is made through the token store in a transaction held open until
-// the commit is blocked on that row.
-func TestCommitTokenChangedWhileWaitingIsRefused(t *testing.T) {
+// changeTokenMidRequest makes change through the token store, in its own
+// committed transaction, from inside a running commit request. The change
+// must not wait for that request: the commit does not lock or read the token
+// row after the request started. A change that waits is reported, and the
+// request is let go so the test does not hang.
+func changeTokenMidRequest(t *testing.T, w *world, id domain.ID, change func(*domain.APIToken)) {
+	t.Helper()
+	tokens := identity.NewPG(w.pool).Tokens()
+	done := make(chan error, 1)
+	go func() {
+		row, err := tokens.Get(context.Background(), id)
+		if err != nil {
+			done <- err
+			return
+		}
+		change(&row)
+		row.UpdatedAt = time.Now().UTC()
+		done <- tokens.Update(context.Background(), row)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the token change waited for the running commit")
+	}
+}
+
+// A token revoked, or stripped of files:write, after the request was
+// authorized does not stop that request: the first write commits, and a stored
+// replay returns the stored file. A request that starts after the change is
+// refused with the uniform unavailable response and writes nothing.
+func TestCommitTokenChangedMidRequestFinishes(t *testing.T) {
 	ctx := context.Background()
 	changes := map[string]func(*domain.APIToken){
 		"revoked":       revoke,
@@ -307,27 +336,26 @@ func TestCommitTokenChangedWhileWaitingIsRefused(t *testing.T) {
 			w := newWorld(t)
 			req := w.approve(t)
 			caller := issueToken(t, w, w.admin, "files:read", "files:write")
-			release := holdTokenChange(t, w, caller.TokenID, change)
-			t.Cleanup(func() { _ = release() })
-			done := make(chan error, 1)
-			go func() {
-				_, err := w.commit.Commit(context.Background(), caller, req)
-				done <- err
-			}()
-			waitForLock(t, w.pool, "%portable_auth_token%")
-			if err := release(); err != nil {
-				t.Fatal(err)
+			portabledocumentcommit.SetBeforeWrite(func() error {
+				changeTokenMidRequest(t, w, caller.TokenID, change)
+				return nil
+			})
+			t.Cleanup(func() { portabledocumentcommit.SetBeforeWrite(nil) })
+			got, err := w.commit.Commit(ctx, caller, req)
+			portabledocumentcommit.SetBeforeWrite(nil)
+			if err != nil || got.Repeated {
+				t.Fatalf("commit authorized at its start: %+v %v", got, err)
 			}
-			if err := <-done; !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
-				t.Fatalf("changed while waiting: %v", err)
+			if committedVersion(t, w, w.admin, got.FileID, got.VersionID) != originalBody {
+				t.Fatal("the authorized commit did not keep the original bytes")
 			}
-			assertNoFile(t, w)
-			if n := len(committedDiskObjects(t, filepath.Join(w.env.Root(), "local"))); n != 0 {
-				t.Fatalf("the refused write left %d stored objects", n)
+			stored := count(t, w.pool, `SELECT count(*) FROM files`)
+			audits := count(t, w.pool, `SELECT count(*) FROM audit_log`)
+			if again, err := w.commit.Commit(ctx, caller, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || again != (portabledocumentcommit.Result{}) {
+				t.Fatalf("a new request after the change: %+v %v", again, err)
 			}
-			// A session still commits the same approval.
-			if got, err := w.commit.Commit(ctx, w.admin, req); err != nil || got.Repeated {
-				t.Fatalf("session after the refusal: %+v %v", got, err)
+			if count(t, w.pool, `SELECT count(*) FROM files`) != stored || count(t, w.pool, `SELECT count(*) FROM audit_log`) != audits {
+				t.Fatal("the refused request wrote a file or an audit row")
 			}
 		})
 		t.Run(name+" before a stored replay", func(t *testing.T) {
@@ -339,29 +367,21 @@ func TestCommitTokenChangedWhileWaitingIsRefused(t *testing.T) {
 			}
 			caller := issueToken(t, w, w.admin, "files:read", "files:write")
 			stored := count(t, w.pool, `SELECT count(*) FROM files`)
-			audits := count(t, w.pool, `SELECT count(*) FROM audit_log`)
-			release := holdTokenChange(t, w, caller.TokenID, change)
-			t.Cleanup(func() { _ = release() })
-			type outcome struct {
-				got portabledocumentcommit.Result
-				err error
+			fileAudits := count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`)
+			portabledocumentcommit.SetAuthorizationBarrier(func() {
+				changeTokenMidRequest(t, w, caller.TokenID, change)
+			})
+			t.Cleanup(func() { portabledocumentcommit.SetAuthorizationBarrier(nil) })
+			got, err := w.commit.Commit(ctx, caller, req)
+			portabledocumentcommit.SetAuthorizationBarrier(nil)
+			if err != nil || !got.Repeated || got.FileID != first.FileID || got.VersionID != first.VersionID {
+				t.Fatalf("replay authorized at its start: %+v %v", got, err)
 			}
-			done := make(chan outcome, 1)
-			go func() {
-				got, err := w.commit.Commit(context.Background(), caller, req)
-				done <- outcome{got, err}
-			}()
-			waitForLock(t, w.pool, "%portable_auth_token%")
-			if err := release(); err != nil {
-				t.Fatal(err)
+			if count(t, w.pool, `SELECT count(*) FROM files`) != stored || count(t, w.pool, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != fileAudits {
+				t.Fatal("the replay wrote a file or a file audit")
 			}
-			out := <-done
-			if !errors.Is(out.err, portabledocumentapproval.ErrUnavailable) || out.got != (portabledocumentcommit.Result{}) {
-				t.Fatalf("replay changed while waiting: %+v %v", out.got, out.err)
-			}
-			// The token change wrote no audit row here; the replay wrote none.
-			if count(t, w.pool, `SELECT count(*) FROM files`) != stored || count(t, w.pool, `SELECT count(*) FROM audit_log`) != audits {
-				t.Fatal("the refused replay wrote a file or an audit row")
+			if again, err := w.commit.Commit(ctx, caller, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || again != (portabledocumentcommit.Result{}) {
+				t.Fatalf("a new request after the change: %+v %v", again, err)
 			}
 			again, err := w.commit.Commit(ctx, w.admin, req)
 			if err != nil || !again.Repeated || again.FileID != first.FileID {
@@ -408,22 +428,15 @@ func TestCommitTokenChangedWhileWaitingIsRefused(t *testing.T) {
 			tokenDone <- outcome{imported, err}
 		}()
 		waitForLock(t, w.pool, "%INSERT INTO portable_document_provenance%")
-		commitRevocation := holdTokenChange(t, w, caller.TokenID, revoke)
-		t.Cleanup(func() { _ = commitRevocation() })
+		changeToken(t, w, caller.TokenID, revoke)
 		close(release)
 		session := <-sessionDone
 		if session.err != nil || session.imported.Repeated || session.imported.File.ID == "" {
 			t.Fatalf("session import: %+v %v", session.imported, session.err)
 		}
-		// The token's import lost the provenance race and is now in the
-		// replay exit's own transaction, waiting on the token row.
-		waitForLock(t, w.pool, "%portable_auth_token%")
-		if err := commitRevocation(); err != nil {
-			t.Fatal(err)
-		}
 		loser := <-tokenDone
-		if !errors.Is(loser.err, portabledocumentapproval.ErrUnavailable) || loser.imported.File.ID != "" {
-			t.Fatalf("revoked concurrent replay: %+v %v", loser.imported, loser.err)
+		if loser.err != nil || !loser.imported.Repeated || loser.imported.File.ID != session.imported.File.ID {
+			t.Fatalf("concurrent replay authorized at its start: %+v %v", loser.imported, loser.err)
 		}
 		if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
 			t.Fatal("the concurrent replay wrote a second file")
@@ -431,53 +444,35 @@ func TestCommitTokenChangedWhileWaitingIsRefused(t *testing.T) {
 	})
 }
 
-// A revocation that arrives while the commit holds the token row lock waits
-// until the file commit, and the original is kept. The token is refused
-// afterwards; a session still replays.
-func TestCommitTokenLockSerializesRevocation(t *testing.T) {
+// A revocation that arrives while the commit's file transaction is open does
+// not wait for it: the commit holds no lock on the token row. The request,
+// authorized at its start, still commits and keeps the original. The token is
+// refused on the next request; a session still replays.
+func TestCommitTokenRevocationDoesNotWaitForTheCommit(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
 	req := w.approve(t)
 	caller := issueToken(t, w, w.admin, "files:write")
-	tokens := identity.NewPG(w.pool).Tokens()
-	finished := make(chan error, 1)
 	portabledocumentcommit.SetAuthorizationBarrier(func() {
-		go func() {
-			row, err := tokens.Get(context.Background(), caller.TokenID)
-			if err != nil {
-				finished <- err
-				return
-			}
-			revoke(&row)
-			finished <- tokens.Update(context.Background(), row)
-		}()
-		waitForLock(t, w.pool, "UPDATE api_tokens SET%")
+		changeTokenMidRequest(t, w, caller.TokenID, revoke)
 		if count(t, w.pool, `SELECT count(*) FROM files`) != 0 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 0 {
-			t.Fatal("the file transaction was visible while revocation waited")
+			t.Error("the file transaction was visible before it committed")
 		}
 	})
 	t.Cleanup(func() { portabledocumentcommit.SetAuthorizationBarrier(nil) })
 	got, err := w.commit.Commit(ctx, caller, req)
-	if err != nil || got.Repeated {
-		t.Fatalf("commit before the revocation: %+v %v", got, err)
-	}
 	portabledocumentcommit.SetAuthorizationBarrier(nil)
-	select {
-	case err := <-finished:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("revocation did not finish after the file commit")
+	if err != nil || got.Repeated {
+		t.Fatalf("commit authorized at its start: %+v %v", got, err)
 	}
 	if committedVersion(t, w, w.admin, got.FileID, got.VersionID) != originalBody {
 		t.Fatal("the authorized commit did not keep the original bytes")
 	}
 	if count(t, w.pool, `SELECT count(*) FROM api_tokens WHERE id = $1 AND revoked_at IS NOT NULL`, string(caller.TokenID)) != 1 {
-		t.Fatal("revocation did not apply after the commit")
+		t.Fatal("the revocation did not apply")
 	}
 	if _, err := w.commit.Commit(ctx, caller, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
-		t.Fatalf("revoked token replay: %v", err)
+		t.Fatalf("revoked token on a new request: %v", err)
 	}
 	again, err := w.commit.Commit(ctx, w.admin, req)
 	if err != nil || !again.Repeated || again.FileID != got.FileID {

@@ -24,9 +24,9 @@ const (
 )
 
 var (
-	// ErrUnavailable means the commit cannot run. The caller is not a current
-	// trusted administrator, the upload cannot be read, or the write would join
-	// a transaction this call does not own.
+	// ErrUnavailable means the commit cannot run. The caller was not a current
+	// trusted administrator when the request started, the upload cannot be
+	// read, or the write would join a transaction this call does not own.
 	ErrUnavailable = errors.New("portable document commit is unavailable")
 
 	// ErrConflict means the approved original was already stored for different
@@ -75,24 +75,40 @@ func New(repo *portableimport.Repository, approval *portabledocumentapproval.Ser
 // Commit writes the approved original or replays it. Approval grants stay
 // non-committing. A failed revalidation writes nothing.
 //
+// The caller is authorized once, when the request starts, and that decision
+// holds until this call returns: through revalidation, the file write, either
+// replay exit, and the result, including an unknown-outcome answer. A sign-out,
+// session expiry, token revocation, role change, or wall change that lands
+// while the request runs does not stop it. Every request that starts after
+// that change is refused at step 1. What the request writes is still checked
+// throughout: the exact approval revision and evidence, the original
+// approver's current authority and destination permission, the destination
+// folder's placement, and the verified original.
+//
 // Order:
-//  1. Check this installation and the caller's current authority, including
-//     files:write for a bearer token, both as it authenticated and as its
-//     stored token reads now, and for a signed-in caller that its browser
-//     session is still live (not signed out, deleted, or expired). An unauthorized caller gets the uniform
-//     unavailable response and no revision-specific result. This step does
-//     not read the upload.
-//  2. Revalidate on a detached context. A missing approval audit commits in
-//     its own transaction before the file write, so a later file rollback
-//     cannot remove that audit. The grant keeps that operation's identity.
-//  3. HoldEvidenceAndScope. Nothing after this takes those locks again.
-//  4. Recheck authority, the evidence pointer, the approval, the held
-//     operation, and its publication audit without writing.
-//  5. Import through the file service while the exclusion is held. The file
-//     transaction locks the caller's API token or browser session, the
-//     caller, the approver, and the folder, decides from those rows, and rechecks the held operation
-//     once more before it commits. Both replay exits make the same decision in
-//     their own transaction before they return a stored file.
+//  1. Authorize the caller, before any staged data is read: this
+//     installation; a current trusted administrator (active, not required to
+//     change password, admin role, stored user row); files:write for a bearer
+//     token, both as it authenticated and as its stored token reads now; and a
+//     live credential owned by the caller (a browser session not signed out,
+//     deleted, or past its absolute or idle expiry, or an API token not
+//     revoked). An unauthorized caller gets the uniform unavailable response
+//     and no revision-specific result.
+//  2. Read the stored approval's destination and complete the caller's
+//     authorization with its permission, including matter walls, to add a
+//     file there. This is the last caller decision in the request.
+//  3. Revalidate the approved operation on a detached context. A missing
+//     approval audit commits in its own transaction before the file write, so
+//     a later file rollback cannot remove that audit. The grant keeps that
+//     operation's identity.
+//  4. HoldEvidenceAndScope. Nothing after this takes those locks again.
+//  5. Recheck the evidence pointer, the approval, the held operation, its
+//     publication audit, and the approver without writing.
+//  6. Import through the file service while the exclusion is held. The file
+//     transaction locks the approver and the folder, decides the approved
+//     operation from those rows, and rechecks the held operation once more
+//     before it commits. Both replay exits make the same decision in their own
+//     transaction before they return a stored file.
 func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Request) (Result, error) {
 	if s == nil || s.documents == nil {
 		return Result{}, ErrUnavailable
@@ -106,10 +122,8 @@ func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Re
 	if req.FirmID == "" || req.FirmID != s.repo.InstallationID() || req.JobID == "" {
 		return Result{}, ErrUnavailable
 	}
-	if err := s.approval.AuthorizeCaller(ctx, principal); err != nil {
-		return Result{}, err
-	}
-	if err := s.currentToken(ctx, principal); err != nil {
+	caller, err := s.authorizeCaller(ctx, principal)
+	if err != nil {
 		return Result{}, err
 	}
 	if req.Revision == "" {
@@ -120,10 +134,14 @@ func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Re
 	if err != nil {
 		return Result{}, err
 	}
+	caller, err = s.approval.AuthorizeCallerDestination(ctx, caller, stored.MatterID, stored.FolderID)
+	if err != nil {
+		return Result{}, err
+	}
 	if stored.Revision != req.Revision || stored.FirmID != req.FirmID || stored.JobID != req.JobID {
 		return Result{}, portabledocumentapproval.ErrStale
 	}
-	grant, err := s.approval.Revalidate(audit.Detach(ctx), principal, approvalRequest(stored))
+	grant, err := s.approval.RevalidateFor(audit.Detach(ctx), caller, approvalRequest(stored))
 	if err != nil {
 		return Result{}, err
 	}
@@ -138,13 +156,36 @@ func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Re
 		return Result{}, holdErr(err)
 	}
 	defer unlock()
-	if _, _, err := s.recheck(ctx, principal, req, grant); err != nil {
+	if _, _, err := s.recheck(ctx, req, grant); err != nil {
 		return Result{}, err
 	}
 	if err := fireBeforeWrite(); err != nil {
 		return Result{}, err
 	}
-	return s.write(ctx, principal, req, grant)
+	return s.write(ctx, caller, req, grant)
+}
+
+// authorizeCaller is the request-start caller decision: the approval
+// service's administrator, role, and scope check, and the caller's credential
+// as it is stored now. It reads no staged data. It runs once per request.
+func (s *Service) authorizeCaller(ctx context.Context, principal domain.Principal) (portabledocumentapproval.Committer, error) {
+	caller, err := s.approval.AuthorizeCaller(ctx, principal)
+	if err != nil {
+		return portabledocumentapproval.Committer{}, err
+	}
+	live, scopes, err := s.documents.PortableCallerCredential(ctx, principal)
+	if err != nil {
+		return portabledocumentapproval.Committer{}, refuseLookup(err)
+	}
+	if !live {
+		return portabledocumentapproval.Committer{}, portabledocumentapproval.ErrUnavailable
+	}
+	stored := principal
+	stored.Scopes = scopes
+	if err := portabledocumentapproval.RequireCommitScope(stored); err != nil {
+		return portabledocumentapproval.Committer{}, err
+	}
+	return caller, nil
 }
 
 func (s *Service) storedApproval(ctx context.Context, scope portableimport.Scope) (portableimport.DocumentApproval, error) {
@@ -172,8 +213,13 @@ func approvalRequest(stored portableimport.DocumentApproval) portabledocumentapp
 	}
 }
 
-func (s *Service) write(ctx context.Context, principal domain.Principal, req Request, grant portabledocumentapproval.Grant) (Result, error) {
-	mappings, snapshot, err := s.recheck(ctx, principal, req, grant)
+// write stores the original as the caller authorized at the start of this
+// request. The file service attributes the file to that caller and applies its
+// own placement and matter-wall rule for the write and for a replayed file.
+// BeforeCommit decides the approved operation, never the caller.
+func (s *Service) write(ctx context.Context, caller portabledocumentapproval.Committer, req Request, grant portabledocumentapproval.Grant) (Result, error) {
+	principal := caller.Principal()
+	mappings, snapshot, err := s.recheck(ctx, req, grant)
 	if err != nil {
 		return Result{}, err
 	}
@@ -186,24 +232,13 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 			Confirmed: true, DisplayName: grant.DisplayName, MatterID: grant.MatterID, FolderID: grant.FolderID,
 		},
 		BeforeCommit: func(ctx context.Context) error {
-			if err := s.holdAuthorization(ctx, principal, req, grant); err != nil {
+			if err := s.holdApproval(ctx, req, grant); err != nil {
 				return err
 			}
-			if _, _, err := s.recheck(ctx, principal, req, grant); err != nil {
+			if _, _, err := s.recheck(ctx, req, grant); err != nil {
 				return err
 			}
 			fireAuthorizationBarrier()
-			// The locked decision is made before the recheck, which reads
-			// the staged archive and the approval audit. A revocation waits
-			// on the held session or token row, but a signed-in session can
-			// still expire meanwhile, so the credential is decided once more
-			// at a fresh clock, after every other check and just before the
-			// transaction commits or the replay verifies the stored file. The
-			// read is a plain select on this transaction's connection, so it
-			// takes no row lock and cannot wait on one.
-			if err := s.currentToken(ctx, principal); err != nil {
-				return err
-			}
 			return ctx.Err()
 		},
 		// The approved original is a new arrival: once its own transaction
@@ -225,57 +260,26 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 	}, nil
 }
 
-// currentToken refuses a bearer caller whose stored API token is no longer
-// live or no longer holds files:write, and a signed-in caller whose browser
-// session was signed out, deleted, or has expired, before any staged data is
-// read or any byte is written. It does not lock; holdAuthorization makes the
-// decision that counts, under the token or session row lock.
-func (s *Service) currentToken(ctx context.Context, principal domain.Principal) error {
-	live, scopes, err := s.documents.PortableTokenScopes(ctx, principal)
-	if err != nil {
-		return refuseLookup(err)
-	}
-	if !live {
-		return portabledocumentapproval.ErrUnavailable
-	}
-	stored := principal
-	stored.Scopes = scopes
-	return portabledocumentapproval.RequireCommitScope(stored)
-}
-
-// holdAuthorization locks the caller's API token or browser session, the
-// caller, the original approver, and the destination folder for the rest of
-// the open file transaction, and decides from those locked rows. A later token
-// or session revocation, user update, or folder change waits until this transaction commits, or it
-// has already committed and this decision sees it. The approver id comes from
-// the staged approval, which this call already holds against replacement.
-func (s *Service) holdAuthorization(ctx context.Context, principal domain.Principal, req Request, grant portabledocumentapproval.Grant) error {
-	// A bearer caller without files:write as it authenticated is refused
-	// before any row is locked, on the write and on both replay exits. The
-	// token's stored scopes are checked again below, under its lock.
-	if err := portabledocumentapproval.RequireCommitScope(principal); err != nil {
-		return err
-	}
+// holdApproval locks the original approver and the destination folder for the
+// rest of the open file transaction, and decides the approved operation from
+// those locked rows. An approver update or folder change waits until this
+// transaction commits, or it has already committed and this decision sees it.
+// The approver id comes from the staged approval, which this call already
+// holds against replacement. The caller is not decided again here: its
+// authorization was made when the request started.
+func (s *Service) holdApproval(ctx context.Context, req Request, grant portabledocumentapproval.Grant) error {
 	held, err := s.repo.ReadHeldDocument(portableimport.Scope{Owner: req.FirmID, Job: req.JobID}, grant.EvidenceReference)
 	if err != nil || held.Cancelled || !held.ApprovalOK || held.Approval.AdministratorID == "" {
 		return ErrUnavailable
 	}
-	auth, err := s.documents.LockPortableAuthorization(ctx, principal, domain.ID(held.Approval.AdministratorID), domain.ID(grant.MatterID), domain.ID(grant.FolderID))
+	locked, err := s.documents.LockPortableApproval(ctx, domain.ID(held.Approval.AdministratorID), domain.ID(grant.MatterID), domain.ID(grant.FolderID))
 	if err != nil {
 		return err
 	}
-	if !auth.CallerAllowed {
-		return portabledocumentapproval.ErrUnavailable
-	}
-	stored := principal
-	stored.Scopes = auth.CallerScopes
-	if err := portabledocumentapproval.RequireCommitScope(stored); err != nil {
-		return err
-	}
-	if !auth.ApproverAllowed {
+	if !locked.ApproverAllowed {
 		return portabledocumentapproval.ErrStale
 	}
-	if !auth.DestinationOK {
+	if !locked.DestinationOK {
 		return portabledocumentapproval.Denial{Reason: portabledocumentapproval.ReasonRejected}
 	}
 	return nil
@@ -294,7 +298,10 @@ func grantReady(grant portabledocumentapproval.Grant, req Request) error {
 	return nil
 }
 
-func (s *Service) recheck(ctx context.Context, principal domain.Principal, req Request, grant portabledocumentapproval.Grant) (portabledocuments.Mappings, []byte, error) {
+// recheck decides the approved operation again: the grant, the held evidence
+// and approval, its publication audit, the staged original, and the approver's
+// current authority and destination permission. It does not decide the caller.
+func (s *Service) recheck(ctx context.Context, req Request, grant portabledocumentapproval.Grant) (portabledocuments.Mappings, []byte, error) {
 	if err := ctx.Err(); err != nil {
 		return portabledocuments.Mappings{}, nil, err
 	}
@@ -328,7 +335,7 @@ func (s *Service) recheck(ctx context.Context, principal domain.Principal, req R
 	if hex.EncodeToString(sum[:]) != grant.ArchiveDigest {
 		return portabledocuments.Mappings{}, nil, portabledocumentapproval.ErrStale
 	}
-	if err := s.approval.AuthorizeCommit(ctx, principal, domain.ID(held.Approval.AdministratorID), grant.MatterID, grant.FolderID); err != nil {
+	if err := s.approval.ConfirmApprover(ctx, domain.ID(held.Approval.AdministratorID), grant.MatterID, grant.FolderID); err != nil {
 		return portabledocuments.Mappings{}, nil, err
 	}
 	mappings, err := planApproved(ctx, held.Snapshot, grant)
@@ -431,10 +438,6 @@ func writeErr(err error) error {
 	}
 	if errors.Is(err, files.ErrPortableTransaction) {
 		return ErrUnavailable
-	}
-	if errors.Is(err, files.ErrPortableSessionEnded) {
-		// The same answer as a session refused under the lock.
-		return portabledocumentapproval.ErrUnavailable
 	}
 	if errors.Is(err, portabledocuments.ErrRejected) {
 		return ErrUnavailable

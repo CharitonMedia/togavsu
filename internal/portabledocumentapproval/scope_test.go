@@ -28,9 +28,14 @@ func TestCommitScopeIsCheckedBeforeAnyRead(t *testing.T) {
 			t.Errorf("%s: RequireCommitScope = %v", name, err)
 		}
 		for step, check := range map[string]func() error{
-			"AuthorizeCaller": func() error { return svc.AuthorizeCaller(ctx, p) },
-			"AuthorizeCommit": func() error { return svc.AuthorizeCommit(ctx, p, "synthetic-approver", "matter", "") },
-			"Revalidate":      func() error { return revalidateErr(ctx, svc, p) },
+			"AuthorizeCaller": func() error {
+				c, err := svc.AuthorizeCaller(ctx, p)
+				if c.authorized || c.destination {
+					return errors.New("a refused caller received an authorization")
+				}
+				return err
+			},
+			"Revalidate": func() error { return revalidateErr(ctx, svc, p) },
 		} {
 			if err := check(); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrStale) {
 				t.Errorf("%s: %s = %v", name, step, err)
@@ -57,4 +62,31 @@ func with(p domain.Principal, source domain.ActorSource, scopes ...string) domai
 func revalidateErr(ctx context.Context, svc *Service, p domain.Principal) error {
 	_, err := svc.Revalidate(ctx, p, Request{FirmID: "synthetic-install", JobID: "job-1", Revision: "r"})
 	return err
+}
+
+// A commit request's caller authorization is made only by AuthorizeCaller and
+// bound to a destination only by AuthorizeCallerDestination. A zero, or a
+// caller-only, Committer, or one bound to another destination, revalidates
+// nothing, so revalidation cannot be reached without the request-start
+// decision. This service has no store, gate, or directory, so a check that
+// read one would panic.
+func TestRevalidateForNeedsTheRequestStartAuthorization(t *testing.T) {
+	ctx := context.Background()
+	svc := &Service{installID: "synthetic-install"}
+	req := Request{FirmID: "synthetic-install", JobID: "job-1", MatterID: "matter", FolderID: "folder", Revision: "r"}
+	admin := with(domain.Principal{UserID: "synthetic-admin", Roles: []domain.Role{domain.RoleAdmin}}, domain.SourceUI)
+	for name, c := range map[string]Committer{
+		"zero":             {},
+		"caller only":      {principal: admin, authorized: true},
+		"other matter":     {principal: admin, authorized: true, destination: true, matterID: "other", folderID: "folder"},
+		"other folder":     {principal: admin, authorized: true, destination: true, matterID: "matter", folderID: ""},
+		"destination only": {principal: admin, destination: true, matterID: "matter", folderID: "folder"},
+	} {
+		if _, err := svc.RevalidateFor(ctx, c, req); !errors.Is(err, ErrUnavailable) {
+			t.Errorf("%s: RevalidateFor = %v", name, err)
+		}
+	}
+	if _, err := svc.AuthorizeCallerDestination(ctx, Committer{}, "matter", "folder"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("AuthorizeCallerDestination without a caller decision = %v", err)
+	}
 }

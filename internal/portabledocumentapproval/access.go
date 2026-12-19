@@ -49,19 +49,80 @@ func RequireCommitScope(principal domain.Principal) error {
 	return ErrUnavailable
 }
 
-// AuthorizeCaller reports whether principal is a current trusted administrator
-// of this installation who may commit: a bearer token must also hold
-// files:write. It does not read an upload, an approval, or a revision. A
-// refusal is ErrUnavailable.
-func (s *Service) AuthorizeCaller(ctx context.Context, principal domain.Principal) error {
+// Committer is one commit request's caller authorization. It is decided once,
+// when the request starts, and carried through that request's revalidation,
+// file write, replay, and result. Nothing later in the same request reads the
+// caller's user row, session, token, role, scopes, or destination permission
+// again to decide whether the caller may continue. A new request authorizes
+// again from scratch, so a revocation, sign-out, expiry, role change, or wall
+// change refuses every request that starts after it.
+//
+// The approved operation is not part of this decision. The approval revision
+// and evidence, the original approver's current authority and destination
+// permission, the destination folder's placement, and the staged original are
+// still checked throughout the request, because they describe what is being
+// written, not who asked.
+//
+// The zero value authorizes nothing. Only AuthorizeCaller and
+// AuthorizeCallerDestination produce one that does.
+type Committer struct {
+	principal   domain.Principal
+	authorized  bool
+	destination bool
+	matterID    string
+	folderID    string
+}
+
+// Principal is the caller as it authenticated at the start of this request.
+// It attributes the request's audit rows and file writes.
+func (c Committer) Principal() domain.Principal { return c.principal }
+
+// AuthorizeCaller decides, once at the start of a commit request, whether
+// principal is a current trusted administrator of this installation who may
+// commit: a bearer token must also hold files:write. It does not read an
+// upload, an approval, or a revision. A refusal is ErrUnavailable. The
+// caller's credential (session or token row) is checked by the commit service
+// alongside this, before any staged data is read.
+func (s *Service) AuthorizeCaller(ctx context.Context, principal domain.Principal) (Committer, error) {
 	if s == nil {
-		return ErrUnavailable
+		return Committer{}, ErrUnavailable
 	}
-	return s.authorizeCommitter(ctx, principal)
+	if err := s.authorizeCommitter(ctx, principal); err != nil {
+		return Committer{}, err
+	}
+	return Committer{principal: principal, authorized: true}, nil
+}
+
+// AuthorizeCallerDestination completes the request-start decision with the
+// caller's permission, including matter walls, to add a file at the approved
+// matter and folder. The commit service calls it as soon as the stored
+// approval names that destination, before the staged archive or evidence is
+// read. The returned Committer is bound to that destination; revalidation
+// refuses it for any other.
+func (s *Service) AuthorizeCallerDestination(ctx context.Context, c Committer, matterID, folderID string) (Committer, error) {
+	if err := ctx.Err(); err != nil {
+		return Committer{}, err
+	}
+	if s == nil || !c.authorized {
+		return Committer{}, ErrUnavailable
+	}
+	if err := s.authorizeDestination(ctx, c.principal, matterID, folderID); err != nil {
+		return Committer{}, err
+	}
+	c.destination, c.matterID, c.folderID = true, matterID, folderID
+	return c, nil
+}
+
+// covers reports whether c was authorized at the start of this request for
+// exactly this destination.
+func (c Committer) covers(matterID, folderID string) bool {
+	return c.authorized && c.destination && c.matterID == matterID && c.folderID == folderID
 }
 
 // authorizeCommitter is authorizeActor for a step that writes a file or
 // returns one already written: the scope is checked first, before any read.
+// A commit request runs it once, through AuthorizeCaller; the standalone
+// Revalidate runs it for its own call.
 func (s *Service) authorizeCommitter(ctx context.Context, principal domain.Principal) error {
 	if err := ctx.Err(); err != nil {
 		return err

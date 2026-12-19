@@ -31,22 +31,10 @@ var ErrPortableAuthorization = errors.New("files: portable authorization require
 // ends. Nothing is stored or locked.
 var ErrPortableTransaction = errors.New("files: a portable import with a commit callback or arrival notice must own its transaction")
 
-// ErrPortableSessionEnded means a signed-in caller's browser session passed
-// its absolute or idle expiry while a replay with a commit callback verified
-// the stored original, after the callback had decided. The stored file is not
-// returned. Nothing was written.
-var ErrPortableSessionEnded = errors.New("files: the signed-in session expired before the stored original was returned")
-
 // portableImportFault runs inside the import transaction after the provenance
 // row is inserted. A non-nil error rolls the file, version, audit, and
 // provenance back and deletes the stored bytes.
 var portableImportFault func() error
-
-// portableReplayVerified runs inside a replay's transaction after the stored
-// original has been checked, whether the check passed or failed or the
-// provenance did not match, and before the caller's session is measured
-// again. Tests move the clock from it. Production leaves it nil.
-var portableReplayVerified func()
 
 // PortableOriginal is one verified source original to store as a new matter
 // file. The caller has already checked the archive. This method rechecks the
@@ -316,10 +304,15 @@ func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal)
 	return row, true, nil
 }
 
-// finishReplay returns the stored original after a current authorization
-// decision when this import carries one. Both replay exits use it, including
-// the unique-conflict fallback. With no callback, the stored file is returned
-// as before.
+// finishReplay returns the stored original after the approved operation is
+// decided again when this import carries a BeforeCommit callback. Both replay
+// exits use it, including the unique-conflict fallback. With no callback, the
+// stored file is returned as before.
+//
+// The callback checks the approved operation, not the caller: a commit
+// authorizes its caller once, when its request starts, and a replay inside that
+// request returns the stored file to that same authorization. Nothing here
+// rereads the caller's session or token.
 func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in PortableOriginal, row storedOriginal) (PortableImported, error) {
 	if in.BeforeCommit == nil {
 		if !samePortableOriginal(row, in) {
@@ -331,9 +324,9 @@ func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in Porta
 		}
 		return PortableImported{File: view, Repeated: true}, nil
 	}
-	// The authorization lock runs before either a conflict or a stored file is
-	// returned. A storage alert raised while that transaction holds the
-	// connection waits until the connection and the lock are released.
+	// The callback's locks are taken before either a conflict or a stored file
+	// is returned. A storage alert raised while that transaction holds the
+	// connection waits until the connection and the locks are released.
 	// ImportPortableOriginal refused an enclosing transaction, so s.tx below
 	// begins and ends its own, and send runs after it has released both.
 	if s.TransactionOpen(ctx) {
@@ -345,56 +338,21 @@ func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in Porta
 		if err := in.BeforeCommit(ctx); err != nil {
 			return err
 		}
-		replayErr := ErrPortableConflict
-		if samePortableOriginal(row, in) {
-			view, replayErr = s.replayPortableOriginal(ctx, p, row)
+		if !samePortableOriginal(row, in) {
+			return ErrPortableConflict
 		}
-		// Verifying the stored original reads it back from storage, which can
-		// take a while after the callback decided, and a missing or corrupt
-		// original takes as long to find as a good one. Only time can end a
-		// signed-in session the callback holds, so its expiry is measured again
-		// at a fresh clock before any answer leaves this decision: the file, a
-		// conflict, or a failed check. An ended session gets the same refusal
-		// whatever the check found. Any storage alert the check raised is held
-		// by HoldAlerts and still sent after the transaction ends.
-		if portableReplayVerified != nil {
-			portableReplayVerified()
-		}
-		sessionErr := s.portableSessionCurrent(ctx, p)
-		if errors.Is(sessionErr, ErrPortableSessionEnded) {
-			return sessionErr
-		}
-		if replayErr != nil {
-			// The check's own answer: a failed read of the session row here can
-			// follow from the same broken connection, so it does not replace it.
-			return replayErr
-		}
-		return sessionErr
+		// Verifying the stored original reads it back from storage. Any
+		// storage alert the check raises is held by HoldAlerts and sent after
+		// the transaction ends.
+		var err error
+		view, err = s.replayPortableOriginal(ctx, p, row)
+		return err
 	})
 	send()
 	if err != nil {
 		return PortableImported{}, err
 	}
 	return PortableImported{File: view, Repeated: true}, nil
-}
-
-// portableSessionCurrent refuses a signed-in caller whose browser session is
-// no longer live at this service's clock, read after the session row. Other
-// callers pass: a token has no expiry. The read is plain, on the open
-// transaction's connection, so it does not wait on a row the transaction
-// already holds.
-func (s *Service) portableSessionCurrent(ctx context.Context, p domain.Principal) error {
-	if p.Source != domain.SourceUI {
-		return nil
-	}
-	session, err := s.st.portableSessionRow(ctx, p, false)
-	if err != nil {
-		return err
-	}
-	if !session.liveAt(s.now()) {
-		return ErrPortableSessionEnded
-	}
-	return nil
 }
 
 func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal, row storedOriginal) (FileView, error) {
@@ -448,149 +406,78 @@ func portableUnique(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolation
 }
 
-// PortableAuthorization is the administrator and destination decision read
-// while the token or session, user, and folder rows are locked. The open file
-// transaction holds those locks until it commits or rolls back, so a token or
-// session revocation, a user update, or a folder change waits for that decision or is
-// already visible in it.
-type PortableAuthorization struct {
-	CallerAllowed   bool
+// PortableApproval is the approved operation's authority, read while the
+// original approver's user row and the destination folder row are locked. The
+// open file transaction holds those locks until it commits or rolls back, so
+// an update of the approver or a change of the folder waits for that decision
+// or is already visible in it.
+//
+// It says nothing about the caller. A commit authorizes its caller once, when
+// its request starts, and carries that decision to the end of the request;
+// the caller's session, token, and user row are not locked or read again here.
+type PortableApproval struct {
 	ApproverAllowed bool
 	DestinationOK   bool
-	// CallerScopes are the scopes stored on the caller's API token when the
-	// row was locked, not the scopes it held when the request authenticated.
-	// They are empty for a signed-in session, which is authorized by role.
-	CallerScopes []string
 }
 
-// LockPortableAuthorization reads the caller's credential (API token or
-// browser session), the caller, the original approver, and the destination
-// folder under row locks. The caller must already be inside this service's
-// file transaction. The locks stay until that transaction ends. The
-// credential is locked first, then user ids in id order, then the folder.
+// LockPortableApproval reads the original approver and the destination folder
+// under row locks. The caller must already be inside this service's file
+// transaction. The locks stay until that transaction ends. The approver is
+// locked first, then the folder.
 //
-// A signed-in caller is allowed only while the browser session named by
-// caller.SessionID is live under the identity service's rule for a signed-in
-// request: the row exists, is a browser session, still belongs to
-// caller.UserID, is not revoked, and has not passed its absolute or idle
-// expiry. Expiry is measured at this service's clock read after the session,
-// user and folder rows are all held, so a session that expired while this
-// call waited on any of those locks is refused. A signed-in caller without a
-// session id is refused. Sign-out, session deletion and a password change all
-// revoke by an UPDATE of that row; the FOR SHARE lock below makes such a
-// revocation wait until this transaction ends, or this read already sees it.
-// The identity service never holds a user row while it revokes a session, so
-// locking the session before the users cannot cycle with it. A request that
-// slides the session's idle time waits the same way.
-//
-// A bearer caller is allowed only while the token named by caller.TokenID is
-// live under the identity token store's rule: the row exists, is not revoked,
-// still belongs to caller.UserID, is not a module token, and holds at least
-// one scope. Its stored scopes are returned. Tokens have no expiry column;
-// revocation is how a token ends. A bearer caller without a token id is
-// refused.
-//
-// The token lock is FOR SHARE. Revocation is an UPDATE of that row, so it
-// waits until this transaction ends, or it has already committed and this
-// read sees the revoked row. Two commits with one token do not wait on each
-// other. Revocation changes only the token row and writes its audit row, so it
-// never waits on a lock this transaction holds, and the order cannot cycle.
-//
-// The user and folder locks are FOR NO KEY UPDATE. The file and provenance
-// inserts earlier in this transaction already hold FOR KEY SHARE on the
-// administrator through saved_by and created_by. FOR UPDATE conflicts with
-// another transaction's key-share lock, so two valid commits would deadlock.
-// FOR NO KEY UPDATE does not. It still conflicts with UPDATE and DELETE, so a
-// revocation or a folder move waits until this transaction ends, or it has
-// already committed and this read sees it. An empty folder is a matter-root
-// original and has no folder row to hold.
+// The locks are FOR NO KEY UPDATE. The file and provenance inserts earlier in
+// this transaction already hold FOR KEY SHARE on the user who saves the file
+// through saved_by and created_by. FOR UPDATE conflicts with another
+// transaction's key-share lock, so two valid commits would deadlock. FOR NO
+// KEY UPDATE does not. It still conflicts with UPDATE and DELETE, so a
+// deactivation of the approver or a folder move or deletion waits until this
+// transaction ends, or it has already committed and this read sees it. An
+// empty folder is a matter-root original and has no folder row to hold.
 //
 // Every read runs on the transaction's own connection. The locking clauses
 // are PostgreSQL's; on any other store dialect nothing is read and the
 // decision fails closed.
-func (s *Service) LockPortableAuthorization(ctx context.Context, caller domain.Principal, approverID, matterID, folderID domain.ID) (PortableAuthorization, error) {
+func (s *Service) LockPortableApproval(ctx context.Context, approverID, matterID, folderID domain.ID) (PortableApproval, error) {
 	if s == nil || s.st == nil || !s.st.rowLocks() || audit.Tx(ctx, s.st.pool) == nil {
-		return PortableAuthorization{}, ErrPortableAuthorization
+		return PortableApproval{}, ErrPortableAuthorization
 	}
-	if caller.UserID == "" || approverID == "" || matterID == "" {
-		return PortableAuthorization{}, ErrPortableAuthorization
+	if approverID == "" || matterID == "" {
+		return PortableApproval{}, ErrPortableAuthorization
 	}
-	callerOK := true
-	var scopes []string
-	var session portableSession
-	switch caller.Source {
-	case domain.SourceUI:
-		var err error
-		session, err = s.st.portableSessionRow(ctx, caller, true)
-		if err != nil {
-			return PortableAuthorization{}, err
-		}
-	case domain.SourceAPIToken:
-		var err error
-		callerOK, scopes, err = s.st.portableTokenScopes(ctx, caller, true)
-		if err != nil {
-			return PortableAuthorization{}, err
-		}
-	default:
-		callerOK = false
-	}
-	ids := []domain.ID{caller.UserID}
-	if approverID != caller.UserID {
-		if string(approverID) < string(caller.UserID) {
-			ids = []domain.ID{approverID, caller.UserID}
-		} else {
-			ids = []domain.ID{caller.UserID, approverID}
-		}
-	}
-	allowed := map[domain.ID]bool{}
-	for _, id := range ids {
-		ok, err := s.lockedAdministrator(ctx, id)
-		if err != nil {
-			return PortableAuthorization{}, err
-		}
-		allowed[id] = ok
+	approverOK, err := s.lockedAdministrator(ctx, approverID)
+	if err != nil {
+		return PortableApproval{}, err
 	}
 	destinationOK := true
 	if folderID != "" {
-		var err error
 		destinationOK, err = s.lockedFolder(ctx, folderID, matterID)
 		if err != nil {
-			return PortableAuthorization{}, err
+			return PortableApproval{}, err
 		}
 	}
-	if caller.Source == domain.SourceUI {
-		// Every lock this decision needs is held now, and the waits for them
-		// are over. The clock is read here, not before the session lock, so
-		// a session that expired during any of those waits is refused.
-		callerOK = session.liveAt(s.now())
-	}
-	if !callerOK {
-		scopes = nil
-	}
-	return PortableAuthorization{
-		CallerAllowed: callerOK && allowed[caller.UserID], ApproverAllowed: allowed[approverID], DestinationOK: destinationOK, CallerScopes: scopes,
-	}, nil
+	return PortableApproval{ApproverAllowed: approverOK, DestinationOK: destinationOK}, nil
 }
 
-// PortableTokenScopes reads, without a lock, whether caller's credential is
-// live under the same rule LockPortableAuthorization applies, and returns the
-// stored scopes of an API token. A live signed-in session reports true with no
-// scopes; a revoked, expired, foreign or missing session reports false. It lets
-// a commit refuse a revoked token or session before it reads staged data or
-// writes bytes; the locked read inside the file transaction still decides.
-func (s *Service) PortableTokenScopes(ctx context.Context, caller domain.Principal) (bool, []string, error) {
+// PortableCallerCredential reads, without a lock, whether caller's credential
+// is live, and returns the stored scopes of an API token. A live signed-in
+// session reports true with no scopes; a revoked, expired, foreign or missing
+// session reports false, as does a revoked, foreign, module or scope-less
+// token. A commit calls it once, when its request starts and before it reads
+// staged data, as part of authorizing the caller for that request. It is not
+// called again within the request.
+func (s *Service) PortableCallerCredential(ctx context.Context, caller domain.Principal) (bool, []string, error) {
 	if s == nil || s.st == nil {
 		return false, nil, ErrPortableAuthorization
 	}
 	switch caller.Source {
 	case domain.SourceUI:
-		session, err := s.st.portableSessionRow(ctx, caller, false)
+		session, err := s.st.portableSessionRow(ctx, caller)
 		if err != nil {
 			return false, nil, err
 		}
 		return session.liveAt(s.now()), nil, nil
 	case domain.SourceAPIToken:
-		return s.st.portableTokenScopes(ctx, caller, false)
+		return s.st.portableTokenScopes(ctx, caller)
 	default:
 		return false, nil, nil
 	}

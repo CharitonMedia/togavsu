@@ -1,33 +1,36 @@
 // Package portabledocumentcommit writes one explicitly approved portable original.
 //
+// The caller is authorized once, when the request starts, and that decision
+// holds for the whole request. Before any staged data is read, the caller must
+// be a current trusted administrator of this installation (active, not
+// required to change password, admin role, stored user row) with a live
+// credential it owns: a browser session that is not signed out, deleted, or
+// past its absolute or idle expiry, or an API token that is not revoked and
+// holds files:write both as it authenticated and as it is stored. As soon as
+// the stored approval names its destination, the caller's permission to add a
+// file there, including matter walls, completes that decision. Nothing later
+// in the request reads the caller's session, token, user row, role, or scopes
+// again to decide whether it may continue: a sign-out, expiry, revocation, or
+// role change that lands while the request runs lets it finish, revalidation,
+// write, replay and result alike. Every request that starts afterwards is
+// refused.
+//
+// The approved operation is a separate decision, and it is checked throughout.
 // Commit recovers a missing approval audit before the file transaction, then
 // holds the evidence and scope exclusion until that transaction finishes.
 // Under that exclusion it rechecks, without trusting the caller for an archive,
-// source id, or destination, the exact approval revision, the caller's current
-// authority, the original approver's current authority, the destination matter
-// and folder permission, and the verified original still staged for that upload.
-// The file service then stores that original, its provenance, and its audit in
-// one transaction. The same check runs again inside that transaction, so a
-// concurrent cancel, replacement, or revocation rolls the write back.
-//
-// A bearer caller is decided from its stored API token, not from the scopes
-// it authenticated with. Inside the file transaction, on the first write and
-// on both replay exits, the token row is read FOR SHARE before the user and
-// folder rows: a token revoked, stripped of files:write, or no longer the
-// caller's is refused, and a revocation that arrives later waits for the
-// commit.
-//
-// A signed-in caller is decided from the browser session it authenticated
-// with, under identity's rule for a signed-in request: the session must exist,
-// belong to the caller, not be signed out or deleted, and not be past its
-// absolute or idle expiry. That is checked before the upload or approval is
-// read, and again inside the file transaction on the first write and on both
-// replay exits, where the session row is read FOR SHARE before the user and
-// folder rows. A sign-out or session deletion that arrives later waits for the
-// commit. Expiry is measured at a clock read after the session, user and
-// folder locks are all held, again after the in-transaction recheck, and, on a
-// replay, again after the stored original is verified, so a session that
-// expires while the commit waits or works is refused.
+// source id, or destination, the exact approval revision, the original
+// approver's current authority and destination permission (including matter
+// walls), the destination folder's placement, and the verified original still
+// staged for that upload. The file service then stores that original, its
+// provenance, and its audit in one transaction. The same check runs again
+// inside that transaction, with the approver's user row and the destination
+// folder row locked, so a concurrent cancel, replacement, approver
+// deactivation, or folder move or deletion rolls the write back or waits for
+// it. Both replay exits make that decision in their own transaction before
+// they return a stored file. The file service's own placement and matter-wall
+// rule for a new or replayed file still applies, to the caller as it
+// authenticated.
 //
 // Source file and version ids and the declared media type follow one rule at
 // planning, staging, approval, both file writers, and replay
