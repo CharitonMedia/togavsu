@@ -5,8 +5,11 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
@@ -142,5 +145,99 @@ func TestPGUpdateDropsOmittedPermission(t *testing.T) {
 	// The running module gets a token issued from what stays approved.
 	if after := e.rt.Last("matter-clock").Secrets["togavsu_api_token"]; after == "" || after == before {
 		t.Fatal("the update did not reissue the module token")
+	}
+}
+
+func TestPGClientModuleViewsFollowParentSharing(t *testing.T) {
+	e := newEnv(t)
+	raw := e.build(func(f map[string][]byte) {
+		man := string(f[modules.ManifestFile])
+		f[modules.ManifestFile] = []byte(strings.Replace(man, "  views:\n", `  views:
+    - name: note_status
+      record: note
+      key: note_id
+      columns:
+        - name: body
+    - name: invoice_status
+      record: invoice
+      key: invoice_id
+      columns:
+        - name: body
+`, 1))
+		f["migrations/0002_parent_views.sql"] = []byte(`CREATE TABLE note_status_rows (note_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE invoice_status_rows (invoice_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE VIEW note_status AS SELECT note_id, body FROM note_status_rows;
+CREATE VIEW invoice_status AS SELECT invoice_id, body FROM invoice_status_rows;
+`)
+	})
+	if r := e.do("POST", "/api/v1/modules", raw, e.as("admin")...); r.code != http.StatusAccepted {
+		t.Fatalf("install: %d %s", r.code, r.body)
+	}
+	e.approveAll("matter-clock")
+	contact, err := e.app.Practice.CreateContact(e.ctx, e.attorney, practice.ContactInput{Kind: practice.KindPerson, FullName: "Client Party"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.app.Practice.AddParty(e.ctx, e.attorney, e.open.ID, practice.PartyInput{ContactID: contact.ID, Role: "client", Primary: true}); err != nil {
+		t.Fatal(err)
+	}
+	user, err := e.app.Identity.CreateUser(e.ctx, identity.Caller{Principal: e.admin}, identity.NewUser{
+		Name: "Client Party", Email: "party@example.test", Password: "synthetic-test-password", ContactID: contact.ID, Roles: []domain.Role{domain.RoleClient},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := domain.Principal{UserID: user.ID, Source: domain.SourceUI, Roles: []domain.Role{domain.RoleClient}}
+	if _, err := e.app.Practice.GetMatter(e.ctx, client, e.open.ID); err != nil {
+		t.Fatalf("client must be able to read the matter: %v", err)
+	}
+	note, err := e.app.Practice.CreateNote(e.ctx, e.attorney, practice.NoteInput{MatterID: e.open.ID, Title: "Private note", Body: "Firm notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worked, desc, increments, rate := time.Now().UTC().Format(time.DateOnly), "Matter preparation", 5, domain.Cents(25000)
+	if _, err := e.app.Billing.CreateTime(e.ctx, e.admin, billing.TimeInput{MatterID: &e.open.ID, UserID: &e.attorney.UserID, WorkedOn: &worked, Description: &desc, Increments: &increments, ActivityTypeID: &e.activity, RateCents: &rate}); err != nil {
+		t.Fatal(err)
+	}
+	invoices, err := e.app.Billing.DraftInvoices(e.ctx, e.attorney, billing.DraftRequest{MatterID: e.open.ID})
+	if err != nil || len(invoices) != 1 {
+		t.Fatalf("draft invoice: %+v %v", invoices, err)
+	}
+	invoice := invoices[0]
+	dep := e.rt.Last("matter-clock")
+	mdb := e.moduleDB(dep.Secrets["togavsu_db_role"], dep.Secrets["togavsu_db_password"])
+	if _, err := mdb.ExecContext(e.ctx, `INSERT INTO note_status_rows VALUES ($1, 'private')`, note.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mdb.ExecContext(e.ctx, `INSERT INTO invoice_status_rows VALUES ($1, 'ready')`, invoice.ID); err != nil {
+		t.Fatal(err)
+	}
+	check := func(p domain.Principal, record string, id domain.ID, want int) {
+		t.Helper()
+		view := record + "_status"
+		rows, err := e.svc.ReadView(e.ctx, p, nil, false, "matter-clock", view, []domain.ID{id})
+		if err != nil || len(rows) != want {
+			t.Fatalf("%s view returned %d rows, want %d: %v", record, len(rows), want, err)
+		}
+		full := "matter-clock." + view
+		includes, err := e.svc.Include(e.ctx, p, nil, record, []domain.ID{id}, []string{full})
+		if err != nil || len(includes[id][full]) != want {
+			t.Fatalf("%s include returned %d rows, want %d: %v", record, len(includes[id][full]), want, err)
+		}
+	}
+	check(e.staff, "note", note.ID, 1)
+	check(e.staff, "invoice", invoice.ID, 1)
+	check(client, "note", note.ID, 0)
+	check(client, "invoice", invoice.ID, 0)
+	if _, err := e.app.Billing.ApproveInvoice(e.ctx, e.attorney, invoice.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.app.Billing.SendInvoice(e.ctx, e.attorney, invoice.ID, "file"); err != nil {
+		t.Fatal(err)
+	}
+	check(client, "invoice", invoice.ID, 1)
+	stored, err := e.app.Billing.Invoice(e.ctx, e.attorney, invoice.ID)
+	if err != nil || stored.Status != billing.StatusSent {
+		t.Fatalf("viewing extensions changed the invoice status: %+v %v", stored, err)
 	}
 }

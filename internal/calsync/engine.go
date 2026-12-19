@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -341,16 +342,9 @@ func (e *Engine) targets(ctx context.Context, row calendar.Event, copies []Copy)
 	if err != nil {
 		return nil, err
 	}
-	people := map[domain.ID]bool{}
-	for _, id := range row.Attendees {
-		people[id] = true
-	}
-	if !row.CreatedBy.IsZero() && row.CreatedBy != domain.SystemUserID {
-		people[row.CreatedBy] = true
-	}
 	var out []target
 	for _, l := range links {
-		if !l.Firm() && !people[l.OwnerUserID] {
+		if !l.Firm() && !calendarRecipient(row, l.OwnerUserID) {
 			continue
 		}
 		active, err := e.activeLinkOwner(ctx, l)
@@ -362,6 +356,16 @@ func (e *Engine) targets(ctx context.Context, row calendar.Event, copies []Copy)
 		}
 	}
 	return out, nil
+}
+
+func calendarRecipient(row calendar.Event, user domain.ID) bool {
+	if row.ID.IsZero() || user.IsZero() {
+		return false
+	}
+	if row.CreatedBy == user && user != domain.SystemUserID {
+		return true
+	}
+	return slices.Contains(row.Attendees, user)
 }
 
 // activeLinkOwner keeps personal calendar delivery tied to an active account.
@@ -603,6 +607,20 @@ func (e *Engine) reconcile(ctx context.Context, prev, next calendar.Event, skip 
 	for _, c := range copies {
 		if wanted[c.LinkID] || c.LinkID == skip || (next.IsExternal() && c.Source) {
 			continue
+		}
+		if !next.IsExternal() && !next.ID.IsZero() {
+			link, err := e.d.Store.Link(ctx, c.LinkID)
+			if err != nil && !errors.Is(err, repository.ErrNotFound) {
+				return nil, errors.Join(err, w.Undo(context.WithoutCancel(ctx)))
+			}
+			if err == nil && calendarRecipient(next, link.OwnerUserID) {
+				// The owner is ineligible but remains a recipient. Keep the copy
+				// current when the owner regains access.
+				if err := e.queue(ctx, w, c, OpUpdate); err != nil {
+					return nil, errors.Join(err, w.Undo(context.WithoutCancel(ctx)))
+				}
+				continue
+			}
 		}
 		if paused {
 			if err := e.queue(ctx, w, c, OpDelete); err != nil {

@@ -141,6 +141,15 @@ func (s *Service) readInvoice(ctx context.Context, p domain.Principal, inv Invoi
 	})
 }
 
+// CheckInvoiceRead applies the invoice's read policy without marking it viewed.
+func (s *Service) CheckInvoiceRead(ctx context.Context, p domain.Principal, id domain.ID) error {
+	inv, err := s.invoice(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.readInvoice(ctx, p, inv)
+}
+
 // forReader returns inv as p may see it: a client-only principal gets only the InvoiceClient
 // allowlist (ClientInvoice), so every surface built on the service (API, pages, MCP, modules,
 // portal) is redacted here rather than in its handler.

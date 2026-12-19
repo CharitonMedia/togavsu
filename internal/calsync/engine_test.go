@@ -1579,8 +1579,12 @@ func TestQueuedCalendarUpdateResumesWhenOwnerReactivated(t *testing.T) {
 	if err := f.sync.Flush(f.ctx); err != nil {
 		t.Fatal(err)
 	}
+	title = "Hearing changed while the attendee was inactive"
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, event.ID, calendar.EventPatch{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
 	if remote := f.remote(rileyCal, event); remote.ETag != previous.ETag {
-		t.Fatalf("queued update reached an inactive owner: %+v", remote)
+		t.Fatalf("edit changed the inactive owner's copy: %+v", remote)
 	}
 	user.Active = true
 	if err := f.pm.PutUser(f.ctx, user); err != nil {

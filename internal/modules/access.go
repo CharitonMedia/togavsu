@@ -287,7 +287,7 @@ func (s *Service) allowed(ctx context.Context, p domain.Principal, record string
 		if _, known := matters[id]; rr.matter != "" && !known {
 			continue
 		}
-		ref := domain.ResourceRef{Resource: rr.res, Action: domain.ActionRead, ID: id, MatterID: matters[id], SharedWithClient: true}
+		ref := domain.ResourceRef{Resource: rr.res, Action: domain.ActionRead, ID: id, MatterID: matters[id], SharedWithClient: record == "matter" || record == "invoice"}
 		if f, ok := flags[id]; ok {
 			// A file keeps its own attorney-only and client-sharing flags, as the files
 			// service reads them, so a view row keyed to a file the firm unshared or
@@ -299,6 +299,19 @@ func (s *Service) allowed(ctx context.Context, p domain.Principal, record string
 		dec, err := s.policy().Authorize(ctx, p, ref)
 		if err != nil {
 			return nil, err
+		}
+		if dec.Allow && record == "invoice" && p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) &&
+			!p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAccountant) {
+			if s.d.ReadInvoice == nil {
+				continue
+			}
+			if err := s.d.ReadInvoice(ctx, p, id); err != nil {
+				var denied *domain.APIError
+				if errors.As(err, &denied) && (denied.Code == domain.CodeNotFound || denied.Code == domain.CodeForbidden) {
+					continue
+				}
+				return nil, err
+			}
 		}
 		if dec.Allow && record == "payment" && matters[id].IsZero() {
 			if s.d.PaymentRecordReadable == nil {
