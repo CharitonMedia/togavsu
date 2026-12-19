@@ -19,16 +19,13 @@ import (
 // projectionScenario writes the same billing history through the service on any store:
 // billable and non-billable time, expenses with markup, a sent invoice that bills some of
 // it, later unbilled work, a partial and a reversed payment, a write-off, a voided invoice
-// and a walled matter. Descriptions carry characters JSON escapes.
+// and a third matter the attorney bills. Descriptions carry characters JSON escapes.
 func projectionScenario(f *fx) {
 	t := f.t
 	t.Helper()
 	m1, c1 := f.matter("Alpha", "hourly", 0, 0)
 	m2, c2 := f.matter("Beta", "hourly", 0, 0)
 	m3, _ := f.matter("Gamma", "hourly", 0, 0)
-	if err := f.ps.SetWall(f.ctx, f.admin, m3.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
 	rate := domain.Cents(210_00)
 	f.logTime(f.attorney, m1.ID, "2026-05-01", 7, &rate)
 	f.logTime(f.staff, m1.ID, "2026-05-02", 3, nil)
@@ -50,7 +47,7 @@ func projectionScenario(f *fx) {
 	f.expense(m2.ID, 40_00, 0)
 	inv2 := f.sent(m2.ID)
 	f.logTime(f.attorney, m3.ID, "2026-05-07", 6, &rate)
-	// Staff is walled out of m3, so its attorney bills it.
+	// The attorney bills m3.
 	drafts, err := f.svc.DraftInvoices(f.ctx, f.attorney, DraftRequest{MatterID: m3.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +60,7 @@ func projectionScenario(f *fx) {
 		t.Fatal(err)
 	}
 	f.logTime(f.attorney, m3.ID, "2026-06-01", 1, &rate)
-	f.walled = m3.ID
+	f.third = m3.ID
 	var pay Payment
 	pay, err = f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{ContactID: c1, MatterID: m1.ID, AmountCents: 100_00,
 		Destination: DestOperating, Method: "check", ReferenceNumber: "2001", InvoiceID: inv1.ID})
@@ -91,7 +88,7 @@ func projectionScenario(f *fx) {
 func projectionReports(f *fx) map[string]any {
 	t := f.t
 	t.Helper()
-	out := map[string]any{"walled": f.walled}
+	out := map[string]any{"third": f.third}
 	for name, p := range map[string]domain.Principal{"admin": f.admin, "attorney": f.attorney, "staff": f.staff, "accountant": f.accountant} {
 		for _, rf := range []ReportFilter{{}, {UserID: f.staff.UserID}, {FromDate: "2026-05-02", ToDate: "2026-06-02"}} {
 			rep, err := f.svc.UnbilledReport(f.ctx, p, rf)
@@ -210,7 +207,7 @@ func checkReports(t *testing.T, label string, got, want map[string]any) {
 
 // TestReportProjectionsPostgres: the unbilled and AR aging reports read from the narrow
 // tables of migrations 1261 and 1262 return exactly what the memory store returns by
-// decoding every document, for every role (walls included). The same holds after
+// decoding every document, for every role. The same holds after
 // IndexRows rebuilds the tables, and after the migrations' own backfill statements
 // rebuild them from stored documents.
 func TestReportProjectionsPostgres(t *testing.T) {
@@ -228,18 +225,18 @@ func TestReportProjectionsPostgres(t *testing.T) {
 	projectionScenario(f)
 	checkReports(t, "written through Put", projectionReports(f), want)
 
-	// The walled matter's work reaches its attorney and no staff user.
-	walled := func(who string) int {
+	// The third matter's work reaches every firm user.
+	third := func(who string) int {
 		n := 0
 		for _, r := range want[who+" unbilled "].([]map[string]any) {
-			if r["matter_id"] == want["walled"] {
+			if r["matter_id"] == want["third"] {
 				n++
 			}
 		}
 		return n
 	}
-	if walled("attorney") == 0 || walled("staff") != 0 {
-		t.Fatalf("walled rows: attorney %d, staff %d", walled("attorney"), walled("staff"))
+	if third("attorney") == 0 || third("staff") != third("attorney") {
+		t.Fatalf("third matter rows: attorney %d, staff %d", third("attorney"), third("staff"))
 	}
 
 	ctx := f.ctx
@@ -312,7 +309,7 @@ func TestReportProjectionsPostgres(t *testing.T) {
 		t.Fatal("report still lists the deleted entry")
 	}
 	rate := domain.Cents(150_00)
-	added := f.logTime(f.attorney, f.walled, "2026-06-10", 2, &rate)
+	added := f.logTime(f.attorney, f.third, "2026-06-10", 2, &rate)
 	if !has(string(added.ID)) {
 		t.Fatal("report misses an entry written after the last read")
 	}

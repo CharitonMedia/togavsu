@@ -763,8 +763,8 @@ func viewerless(p domain.Principal) error {
 	return nil
 }
 
-// allowPayment keeps contact-only receipt payments behind the contact's walls
-// when that contact is subsequently attached to a matter. Existing matter-bound
+// allowPayment keeps a contact-only receipt payment within the caller's scope of the
+// contact's matters once that contact is attached to a matter. Existing matter-bound
 // payments continue to use only their own matter's policy.
 func (s *Service) allowPayment(ctx context.Context, p domain.Principal, act domain.Action, row Payment) error {
 	if err := s.allow(ctx, p, domain.ResPayment, act, row.MatterID); err != nil {

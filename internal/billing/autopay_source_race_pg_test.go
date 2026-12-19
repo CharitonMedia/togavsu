@@ -67,7 +67,7 @@ func newSourceRig(t *testing.T) *sourceRig {
 		t.Fatal(err)
 	}
 	race := &userRace{Practice: f.pm, client: client.UserID}
-	other, err := New(Deps{Store: NewPostgres(pool), Practice: race, Walls: f.ps.Policy.Walls, Audit: aud, Trust: f.trust,
+	other, err := New(Deps{Store: NewPostgres(pool), Practice: race, Matters: f.ps.Policy.Matters, Audit: aud, Trust: f.trust,
 		Mail: f.mail, Mirror: f.pm, Now: func() time.Time { return f.now }})
 	if err != nil {
 		t.Fatal(err)

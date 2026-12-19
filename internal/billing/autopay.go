@@ -1347,7 +1347,7 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 
 // payerLostAttention logs an autopay charge whose money was collected after its payer
 // stopped being a client party on the matter, and tells the matter's responsible attorney
-// and admins inside the wall once the recording commits. The deposit is in trust in the
+// and admins once the recording commits. The deposit is in trust in the
 // payer's name, applied to no invoice; staff decide whether the firm keeps or refunds it.
 func (s *Service) payerLostAttention(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, pay Payment) {
 	ctx = context.WithoutCancel(ctx)
@@ -1363,7 +1363,7 @@ func (s *Service) payerLostAttention(ctx context.Context, ap InvoiceAutopay, c A
 
 // changedChargeAttention logs a charge whose processor collected it although it was
 // scheduled for an autopay that was turned off or replaced (autopayChanged), and tells
-// staff inside the wall once the recording commits. The money is a trust deposit on the
+// staff once the recording commits. The money is a trust deposit on the
 // matter, applied to no invoice, and the charge is marked paid with attention set_aside,
 // so autopay never charges the invoice for it again.
 func (s *Service) changedChargeAttention(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, pay Payment) {
@@ -1388,7 +1388,7 @@ func (s *Service) changedChargeAttention(ctx context.Context, ap InvoiceAutopay,
 // isn't marked paid. It stays scheduled or failed, so each later read reads it again; once
 // LawPay reports a positive amount for it, the read records it paid for that amount and
 // clears the flag. The flag is set once, with an audit row, PAY-AUTOPAY-POST is logged
-// and staff inside the wall are told once after it commits; each later read that finds the
+// and staff are told once after it commits; each later read that finds the
 // amount still missing changes nothing. A charge staff mark checked is marked paid
 // (MarkAutopayChargeChecked): LawPay collected it, and staff record the money by hand.
 func (s *Service) flagUnknownAmount(ctx context.Context, c AutopayCharge, o adapters.Occurrence) error {
@@ -1440,7 +1440,7 @@ func (s *Service) flagUnknownAmount(ctx context.Context, c AutopayCharge, o adap
 // flagReusedPayment flags a LawPay charge transaction_conflict when LawPay reports it paid
 // with a transaction Togavsu already holds as a payment that isn't the charge's trust
 // deposit (*reuseConflict). The charge isn't marked paid and nothing is posted or applied.
-// The flag is set once, with an audit row, and staff inside the wall are told once after
+// The flag is set once, with an audit row, and staff are told once after
 // it commits; each later read that finds the same payment changes nothing. A pending
 // payment posts its own trust deposit when LawPay completes it, and the next read then
 // records the charge paid with it and clears the flag, if it is then this charge's deposit.
@@ -1733,7 +1733,7 @@ type depositConflict struct {
 }
 
 func (e *depositConflict) Error() string {
-	// The other matter may be walled from whoever reads this error in a log, so it isn't named.
+	// The error names the transaction, not the other matter.
 	return "billing: the processor transaction is already deposited on another matter"
 }
 
@@ -1915,8 +1915,8 @@ func (s *Service) trustAvailable(t *txn, matter, client, account domain.ID) (dom
 
 // shortAttention logs an autopay application that applied less than its deposit would
 // have, or nothing, because staff had already withdrawn or applied some of the client's
-// trust money on the matter, and tells the responsible attorney and admins inside the
-// wall once the application commits. The invoice still owes the rest; autopay doesn't
+// trust money on the matter, and tells the responsible attorney and admins once the
+// application commits. The invoice still owes the rest; autopay doesn't
 // charge it again, and staff decide how the rest is paid.
 func (s *Service) shortAttention(ctx context.Context, ap InvoiceAutopay, c AutopayCharge, inv Invoice, wanted, applied domain.Cents) {
 	ctx = context.WithoutCancel(ctx)
@@ -2042,8 +2042,8 @@ ON CONFLICT (invoice_id) DO UPDATE SET seq = invoice_autopay_sync.seq + 1, versi
 }
 
 // autopayAccess checks one read or write of an autopay. A client sees only their own
-// autopay on a matter shared with them; staff need the payment permission and pass the
-// matter wall. A wall or another client's autopay answers not found.
+// autopay on a matter shared with them; staff need the payment permission. Another
+// client's autopay answers not found.
 func (s *Service) autopayAccess(ctx context.Context, p domain.Principal, ap InvoiceAutopay, act domain.Action) error {
 	hidden := domain.NotFound("invoice_autopay")
 	if ClientOnly(p) {
@@ -2612,7 +2612,7 @@ func (s *Service) InvoiceAutopayCharge(ctx context.Context, p domain.Principal, 
 }
 
 // AutopayCharge reads one charge for a module event's detail. It takes no principal; the
-// bus has already applied the module's scopes and walls to the event.
+// bus has already applied the module's scopes to the event.
 func (s *Service) AutopayChargeDetail(ctx context.Context, id domain.ID) (*AutopayCharge, error) {
 	if !s.autopayOn() {
 		return nil, nil
@@ -2641,30 +2641,21 @@ func (s *Service) autopayContactEmail(ctx context.Context, contact domain.ID) st
 }
 
 // autopayMissedEmail sends the missed-charge email for a LawPay autopay charge Togavsu
-// couldn't record. On a walled matter only an admin or responsible attorney on the wall
-// gets the client, matter, amount and transaction; everyone else gets walledMissedText.
+// couldn't record.
 func (s *Service) autopayMissedEmail(ctx context.Context, ap InvoiceAutopay, amount domain.Cents, transaction string) {
-	s.sendWalledMissedChargeEmail(ctx, ap.ContactID, ap.MatterID, amount, DestTrust, transaction)
+	s.sendMissedChargeEmail(ctx, ap.ContactID, ap.MatterID, amount, DestTrust, transaction)
 }
 
-// autopayWallOK reports whether user may be told about matter in an autopay email. On a
-// walled matter only people on the wall may; an error counts as outside it.
-func (s *Service) autopayWallOK(ctx context.Context, user, matter domain.ID) bool {
+// autopayUserActive reports whether user is an active user with roles that parse, so an
+// autopay email may go to them. An error counts as inactive.
+func (s *Service) autopayUserActive(ctx context.Context, user domain.ID) bool {
 	u, err := s.d.Practice.User(ctx, user)
 	if err != nil || !u.Active {
 		return false
 	}
-	roles, err := domain.ParseRoles(u.Roles)
-	if err != nil {
-		return false
-	}
-	v, err := s.d.Walls.View(ctx, domain.Principal{UserID: user, Roles: roles}, matter)
-	return err == nil && (!v.Walled || v.Allows)
+	_, err = domain.ParseRoles(u.Roles)
+	return err == nil
 }
-
-// autopayWalledText is what an autopay email says to someone outside a walled matter's
-// wall: no matter, no client and no link, only that something needs a look.
-const autopayWalledText = "An autopay charge at %s needs attention. The matter is walled, so this email doesn't name it. Please contact the firm."
 
 // autopayPayerGoneText tells staff why the payer got no autopay email. A payer who is no
 // longer a client party on the matter (autopayPayerStands, the check scheduling uses) has
@@ -2722,14 +2713,12 @@ func (s *Service) overLimitEmail(ctx context.Context, ap InvoiceAutopay, inv Inv
 	switch {
 	case !s.autopayPayerStands(ap):
 		told = autopayPayerGoneText
-	case !s.autopayWallOK(ctx, ap.ClientUserID, m.ID):
-		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), "An autopay charge needs attention", fmt.Sprintf(autopayWalledText, firm))
 	default:
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
 			"Invoice %s from %s on %s has a balance of %s, which is over your autopay limit of %s per invoice. It won't be charged automatically. Please pay it from your client portal or contact the firm.%s",
 			inv.Number, firm, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), s.portalLine(ctx, inv.ID)))
 	}
-	if !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
+	if !s.autopayUserActive(ctx, m.ResponsibleAttorneyID) {
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
@@ -2762,14 +2751,12 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 	switch {
 	case !s.autopayPayerStands(ap):
 		told = autopayPayerGoneText
-	case !s.autopayWallOK(ctx, ap.ClientUserID, m.ID):
-		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), "An autopay charge needs attention", fmt.Sprintf(autopayWalledText, firm))
 	default:
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
 			"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open. %s may try the same charge again by itself over the next few days; %s%s",
 			dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, processor, clientRetry, s.portalLine(ctx, inv.ID)))
 	}
-	if !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
+	if !s.autopayUserActive(ctx, m.ResponsibleAttorneyID) {
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
@@ -2777,11 +2764,11 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, told, processor, firmRetry))
 }
 
-// scheduleUnknownEmail asks the responsible attorney, within the wall, to check LawPay for
+// scheduleUnknownEmail asks the responsible attorney to check LawPay for
 // a schedule whose outcome Togavsu couldn't learn before its date.
 func (s *Service) scheduleUnknownEmail(ctx context.Context, ap InvoiceAutopay, inv Invoice, call autopayCall) {
 	m, err := s.d.Practice.Matter(ctx, inv.MatterID)
-	if err != nil || !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
+	if err != nil || !s.autopayUserActive(ctx, m.ResponsibleAttorneyID) {
 		return
 	}
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), "Check LawPay for the autopay of invoice "+inv.Number, fmt.Sprintf(
@@ -2789,11 +2776,11 @@ func (s *Service) scheduleUnknownEmail(ctx context.Context, ap InvoiceAutopay, i
 		dollars(call.AmountCents), inv.Number, m.Number, m.Name, call.ScheduledFor))
 }
 
-// cancelUnknownEmail asks the responsible attorney, within the wall, to check LawPay for a
+// cancelUnknownEmail asks the responsible attorney to check LawPay for a
 // scheduled charge Togavsu couldn't get LawPay to confirm cancelled.
 func (s *Service) cancelUnknownEmail(ctx context.Context, c AutopayCharge) {
 	m, err := s.d.Practice.Matter(ctx, c.MatterID)
-	if err != nil || !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
+	if err != nil || !s.autopayUserActive(ctx, m.ResponsibleAttorneyID) {
 		return
 	}
 	number := string(c.InvoiceID)

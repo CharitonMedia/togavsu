@@ -49,7 +49,7 @@ type Handler struct {
 	ClientIP func(*http.Request) string
 }
 
-// MatterLister lists the matters p can pick, walls checked by practice. *practice.Service
+// MatterLister lists the matters p can pick, scope checked by practice. *practice.Service
 // satisfies it.
 type MatterLister interface {
 	PickerMatters(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
@@ -1290,7 +1290,7 @@ func (h *Handler) getPayment(w http.ResponseWriter, r *http.Request, p domain.Pr
 
 func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	// A processor grant names its one payment and is checked by UpdateProcessorPaymentStatus,
-	// which also refuses a LawPay payment; the module token alone may not see a walled matter.
+	// which also refuses a LawPay payment; the module token alone may not read the payment.
 	if r.Header.Get(ProcessorHeader) == "" {
 		pay, err := h.Svc.Payment(r.Context(), p, domain.ID(r.PathValue("payment_id")))
 		if err != nil {

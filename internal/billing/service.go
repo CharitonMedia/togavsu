@@ -155,7 +155,7 @@ type Mailer interface {
 
 // Receipts checks a file before an expense names it as its receipt. FileLink provides it over
 // the files service: CheckReceipt returns nil only when fileID is an untrashed receipt file
-// record on matterID that p may read under roles, matter walls and attorney-only rules.
+// record on matterID that p may read under roles, client scope and attorney-only rules.
 // ReceiptFiles lists the receipt files on a matter that p may read, for the expense screen.
 // AddReceipt stores an uploaded receipt as a new receipt file record on matterID, written as
 // p so the files service's write rules apply, and returns its id.
@@ -196,11 +196,11 @@ type DocumentOfRecordFiles interface {
 	ResolveMatterFileName(ctx context.Context, p domain.Principal, matter domain.ID, name string) (domain.ID, error)
 }
 
-// Deps wires a Service. Store, Practice, Walls and Audit are required.
+// Deps wires a Service. Store, Practice, Matters and Audit are required.
 type Deps struct {
 	Store    Store
 	Practice Practice
-	Walls    domain.WallReader
+	Matters  domain.MatterReader
 	Audit    *audit.Service
 	Settings *settings.Registry
 	Trust    Trust
@@ -225,7 +225,7 @@ type Deps struct {
 }
 
 // Service is the billing application service. Every read and write checks the caller's
-// roles and the matter wall here, so the API, the UI, MCP and modules get the same answers.
+// roles and client scope here, so the API, the UI, MCP and modules get the same answers.
 type Service struct {
 	d    Deps
 	gate access.Gate
@@ -252,8 +252,8 @@ type Service struct {
 
 // New returns a service.
 func New(d Deps) (*Service, error) {
-	if d.Store == nil || d.Practice == nil || d.Walls == nil || d.Audit == nil {
-		return nil, errors.New("billing: store, practice, walls and audit are required")
+	if d.Store == nil || d.Practice == nil || d.Matters == nil || d.Audit == nil {
+		return nil, errors.New("billing: store, practice, matters and audit are required")
 	}
 	if d.Now == nil {
 		d.Now = time.Now
@@ -261,7 +261,7 @@ func New(d Deps) (*Service, error) {
 	if d.NewID == nil {
 		d.NewID = domain.NewID
 	}
-	return &Service{d: d, gate: access.New(d.Walls)}, nil
+	return &Service{d: d, gate: access.New(d.Matters)}, nil
 }
 
 func (s *Service) now() time.Time { return s.d.Now().UTC() }
@@ -374,7 +374,7 @@ func actor(p domain.Principal) domain.ID {
 	return p.UserID
 }
 
-// allow checks one action on a resource of a matter. A wall answers not_found.
+// allow checks one action on a resource of a matter. A client outside the matter gets not_found.
 func (s *Service) allow(ctx context.Context, p domain.Principal, res domain.Resource, act domain.Action, matter domain.ID) error {
 	if res == domain.ResPayment && act != domain.ActionRead && p.Source != domain.SourceSystem && ClientOnly(p) {
 		return domain.Forbidden("client payment writes require a pay route")

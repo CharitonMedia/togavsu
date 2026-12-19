@@ -169,7 +169,7 @@ const (
 // reference_number. It runs once per payment; a failure leaves the payment as it is and
 // is logged for the firm. A checkout set aside because its client lost access before the
 // payment was recorded (setAsideCheckoutIn) never turns autopay on. The client is checked
-// again first (autopayClientAccess): a client walled out or taken off the matter after the
+// again first (autopayClientAccess): a client turned off or taken off the matter after the
 // payment was recorded gets no autopay, though the payment is kept.
 //
 // Two core processes on one database can each take a callback for the same payment. The
@@ -251,7 +251,7 @@ func (s *Service) autopayFromPayment(ctx context.Context, payment domain.ID) (bo
 
 // autopayClientAccess checks the client who ticked the autopay box as a new pay page
 // submission would be checked (clientPaymentAccess): still an active client, the matter
-// still shared with them and inside any wall around it, and still linked to the bound
+// still shared with them, and still linked to the bound
 // contact, a party on the matter.
 func (s *Service) autopayClientAccess(ctx context.Context, grant ProcessorInit) error {
 	denied := domain.Forbidden("the client can no longer pay on this matter")
@@ -1599,8 +1599,7 @@ ON CONFLICT (invoice_id) DO UPDATE SET seq = invoice_autopay_sync.seq + 1, versi
 		case attentionMismatch:
 			note = "The payment module reported charge " + c.ScheduledID + " " + what + " with values that don't match its schedule; it was set aside. " + why.mismatch
 		case attentionConflict:
-			// The other matter may be behind a wall this charge's readers are outside, so
-			// the audit row, the log and the email never name it.
+			// The audit row, the log and the email name only the transaction.
 			note = "The payment module reported charge " + c.ScheduledID + " paid with transaction " + transaction + ", already recorded on another matter; nothing was recorded and it was set aside"
 			if why.reuse != "" {
 				note = "The payment module reported charge " + c.ScheduledID + " paid with transaction " + transaction + ", already recorded as a payment that " + why.reuse +
@@ -1863,8 +1862,8 @@ func depositMisfit(ap InvoiceAutopay, in paidCharge, pay Payment) string {
 	return ""
 }
 
-// sendAutopayAttention emails and notifies the matter's responsible attorney and admins,
-// inside the wall. It runs after the recording transaction commits.
+// sendAutopayAttention emails and notifies the matter's responsible attorney and admins.
+// It runs after the recording transaction commits.
 func (s *Service) sendAutopayAttention(ctx context.Context, ap InvoiceAutopay, title, text string) {
 	s.sendMatterAttention(ctx, ap.MatterID, ap.ContactID, title, text, "/billing/autopay/"+string(ap.ID))
 }
@@ -1972,7 +1971,7 @@ func (s *Service) holdUnknownIn(t *txn, call autopayCall) (*heldSchedule, error)
 	return &heldSchedule{charge: c, inv: inv}, nil
 }
 
-// unknownScheduleEmail asks the responsible attorney, within the wall, to check a module
+// unknownScheduleEmail asks the responsible attorney to check a module
 // for a schedule_unknown hold. LawPay's is emailed by finishLawPaySchedule.
 func (s *Service) unknownScheduleEmail(ctx context.Context, h heldSchedule) {
 	c, inv := h.charge, h.inv
@@ -1980,7 +1979,7 @@ func (s *Service) unknownScheduleEmail(ctx context.Context, h heldSchedule) {
 		return
 	}
 	m, err := s.d.Practice.Matter(ctx, inv.MatterID)
-	if err != nil || !s.autopayWallOK(ctx, m.ResponsibleAttorneyID, m.ID) {
+	if err != nil || !s.autopayUserActive(ctx, m.ResponsibleAttorneyID) {
 		return
 	}
 	name := s.autopayProcessorName(ctx, c.Processor)

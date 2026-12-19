@@ -1091,7 +1091,7 @@ func (s *Service) sendModuleSetupFailed(ctx context.Context, plan PaymentPlan, t
 }
 
 // sendModuleAttention emails and notifies the plan's staff, as payments.plan_failure_notify
-// says, inside the wall.
+// says.
 func (s *Service) sendModuleAttention(ctx context.Context, plan PaymentPlan, title, text string) {
 	plan = s.viewPlan(ctx, plan, nil)
 	to, ids := s.planStaff(ctx, plan.MatterID, s.setting(ctx, "payments.plan_failure_notify"))

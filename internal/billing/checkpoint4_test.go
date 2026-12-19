@@ -19,7 +19,7 @@ func eventActions(evs []domain.Event) map[string]int {
 
 func TestEventsHideStaffOnlyFromClient(t *testing.T) {
 	f := newFx(t)
-	m, contact := f.matter("Events wall", "hourly", 0, 0)
+	m, contact := f.matter("Events matter", "hourly", 0, 0)
 	cl := f.clientUser(contact)
 	f.logTime(f.attorney, m.ID, "2026-06-01", 10, nil)
 	f.expense(m.ID, 25_00, 0)

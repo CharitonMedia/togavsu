@@ -29,7 +29,7 @@ type PlanDeps struct {
 	// PortalLink is the plan's (or its payment method page's) client portal address
 	// (CORE-42), "" when the firm has no public host.
 	PortalLink func(ctx context.Context, plan domain.ID, method bool) string
-	// Notify raises an in-app notice for each user, inside the matter's wall.
+	// Notify raises an in-app notice for each user.
 	Notify func(ctx context.Context, users []domain.ID, kind, title, link string, matter domain.ID) error
 }
 
@@ -72,7 +72,7 @@ type PlanInput struct {
 	Note             string       `json:"note"`
 }
 
-// readPlan checks p may read plan: staff by matter and wall, a client only their own plan
+// readPlan checks p may read plan: staff by role, a client only their own plan
 // on a matter shared with them, never a withdrawn one.
 func (s *Service) readPlan(ctx context.Context, p domain.Principal, plan PaymentPlan) error {
 	if ClientOnly(p) {
@@ -91,7 +91,7 @@ func (s *Service) readPlan(ctx context.Context, p domain.Principal, plan Payment
 	return s.allow(ctx, p, domain.ResPayment, domain.ActionRead, plan.MatterID)
 }
 
-// writePlan checks a staff write on plan's matter: billing write access, walls applied.
+// writePlan checks a staff write on plan's matter: billing write access.
 func (s *Service) writePlan(ctx context.Context, p domain.Principal, matter domain.ID) error {
 	if ClientOnly(p) {
 		return domain.Forbidden("Only firm staff can change a payment plan here.")
@@ -163,9 +163,6 @@ func (s *Service) buildPlan(ctx context.Context, in PlanInput, processor string)
 		if in.Destination == DestTrust && s.planTrustID(ctx).IsZero() {
 			return PaymentPlan{}, domain.Invalid("destination", "Trust plans need the Togavsu trust account that records deposits. An admin can pick it in Administrative > Payments.")
 		}
-	}
-	if !s.payerSees(ctx, plan) {
-		return PaymentPlan{}, errPayerOutsideWall
 	}
 	switch in.Destination {
 	case DestTrust:
@@ -353,20 +350,13 @@ func PlanFor(p domain.Principal, plan PaymentPlan) any {
 }
 
 // CheckPlanLink is CORE-42's check before the core hands out a plan's portal address. The
-// caller must be able to read the plan, walls applied, and the link must pass the same
-// wall check as the plan's emails: on a walled matter the payer has to be on the wall.
+// caller must be able to read the plan.
 func (s *Service) CheckPlanLink(ctx context.Context, p domain.Principal, id domain.ID) error {
 	plan, err := s.loadPlan(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err := s.readPlan(ctx, p, plan); err != nil {
-		return err
-	}
-	if !s.payerSees(ctx, plan) {
-		return errPayerOutsideWall
-	}
-	return nil
+	return s.readPlan(ctx, p, plan)
 }
 
 // ListPlans lists the plans p may read, oldest first, a page at a time.
@@ -435,7 +425,7 @@ func (s *Service) MatterPlans(ctx context.Context, p domain.Principal, matter do
 }
 
 // RunningPlanNames names the matter's active or past due plans for the closing warning
-// (PLN-08). It reads no wall: the caller already checked the matter.
+// (PLN-08). It checks no access: the caller already checked the matter.
 func (s *Service) RunningPlanNames(ctx context.Context, matter domain.ID) ([]string, error) {
 	if _, err := s.planDB(); err != nil {
 		return nil, nil
