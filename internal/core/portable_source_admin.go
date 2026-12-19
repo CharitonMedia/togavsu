@@ -56,6 +56,11 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 		return err
 	}
 	defer release()
+	releaseEvidence, err := a.lockOverlapEvidence(r.Context())
+	if err != nil {
+		return err
+	}
+	defer releaseEvidence()
 	if err := a.refuseBoundIntake(r.Context(), p, install, job); err != nil {
 		return err
 	}
@@ -103,12 +108,20 @@ func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Pri
 		return err
 	}
 	defer release()
+	releaseEvidence, err := a.lockOverlapEvidence(r.Context())
+	if err != nil {
+		return err
+	}
+	defer releaseEvidence()
 	marker, evidence, profile, digest, err := a.currentEvidence(r.Context(), scope, install)
 	if err != nil {
 		return err
 	}
 	if r.PostFormValue("evidence_revision") != marker.revision {
 		return sourceStale()
+	}
+	if err := a.checkOverlapEvidence(r.Context(), marker.reference, marker.revision); err != nil {
+		return err
 	}
 	sum := sha256.Sum256(evidence.Payload)
 	review := portablesource.EvidenceReview{
@@ -139,6 +152,11 @@ func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Pr
 		return err
 	}
 	defer release()
+	releaseEvidence, err := a.lockOverlapEvidence(r.Context())
+	if err != nil {
+		return err
+	}
+	defer releaseEvidence()
 	sourceConfirmGate()
 	marker, hasMarker, err := a.readIntake(r.Context(), scope)
 	if err != nil {
@@ -149,6 +167,9 @@ func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Pr
 	}
 	if r.PostFormValue("evidence_revision") != marker.revision {
 		return sourceStale()
+	}
+	if err := a.checkOverlapEvidence(r.Context(), marker.reference, marker.revision); err != nil {
+		return err
 	}
 	binding, err := a.source().Confirm(r.Context(), p, portablesource.Confirmation{
 		FirmID: install, ProfileID: marker.profile, JobID: job,

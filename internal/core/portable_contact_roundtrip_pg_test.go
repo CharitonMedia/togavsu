@@ -175,6 +175,31 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	replacementHandler := replacement.Handler()
 	dest.handler.Store(&replacementHandler)
 	confirmCommitEvidence(t, dest.admin, overlapJob)
+	overlapPage := dest.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+overlapJob, nil)
+	overlapApproval := approveAllContacts(t, dest.admin, overlapJob, overlapPage.body)
+	newJob := stageRoundTrip(t, dest.admin, archive.Bytes())
+	newEvidence := sourceIntakeForm()
+	newEvidence.Set("csrf", dest.admin.csrf)
+	newEvidence.Set("evidence_revision", reviewRevisionNext)
+	newEvidence.Set("evidence_payload", reviewNewerEvidence)
+	registeredNew := dest.admin.do("POST", sourcePath(newJob), newEvidence, "X-CSRF-Token", "")
+	if registeredNew.code != http.StatusSeeOther || !strings.Contains(registeredNew.loc, url.QueryEscape("Independent evidence saved.")) {
+		t.Fatalf("replacement evidence registration: %d %s", registeredNew.code, registeredNew.loc)
+	}
+	staleOverlap := dest.admin.do("POST", dashboard.PortableReviewPath+"/"+overlapJob+"/contacts/commit", commitFields(dest.admin.csrf, overlapApproval), "X-CSRF-Token", "")
+	if staleOverlap.code != http.StatusSeeOther || !strings.Contains(staleOverlap.loc, url.QueryEscape("The stored contact approval is no longer current.")) {
+		t.Fatalf("superseded overlap approval: %d %s", staleOverlap.code, staleOverlap.loc)
+	}
+	for _, step := range []struct{ path, notice string }{
+		{reviewPath(newJob), "Evidence review recorded."},
+		{confirmPath(newJob), "Source evidence confirmed."},
+	} {
+		response := dest.admin.do("POST", step.path, sourceRevisionForm(dest.admin.csrf, reviewRevisionNext), "X-CSRF-Token", "")
+		if response.code != http.StatusSeeOther || !strings.Contains(response.loc, url.QueryEscape(step.notice)) {
+			t.Fatalf("newer overlap evidence could not be used: %d %s", response.code, response.loc)
+		}
+	}
+	unchanged()
 	dest.handler.Store(originalHandler)
 	clearIdentity()
 	openStaging(dest.cfg.DataDir, wantInstallID)
@@ -330,6 +355,19 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("an older writer could not reserve a new source ID: %v", err)
 	}
 	openStaging(t.TempDir(), wantInstallID)
+	for _, dir := range []string{t.TempDir(), dest.cfg.DataDir} {
+		if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1, provisional = TRUE`, "provisional-restore"); err != nil {
+			t.Fatal(err)
+		}
+		// Avoid the mixed-provenance fixture below when testing a unique namespace.
+		if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, wantInstallID); err != nil {
+			t.Fatal(err)
+		}
+		openStaging(dir, wantInstallID)
+	}
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1 WHERE source_id = 'unseen-source'`, "other-install"); err != nil {
+		t.Fatal(err)
+	}
 	clearIdentity()
 	if _, err := openDatabasePortableStaging(ctx, dest.app.Pool, t.TempDir(), dest.cfg.Key); err == nil || !strings.Contains(err.Error(), "multiple legacy installation identities") {
 		t.Fatalf("ambiguous legacy backup established an identity: %v", err)

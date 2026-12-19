@@ -98,6 +98,14 @@ func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal
 	if stored.ProfileID != sel.ProfileID || stored.EvidenceReference != sel.EvidenceReference || stored.EvidenceRevision != sel.EvidenceRevision {
 		return false, commitStale()
 	}
+	releaseEvidence, err := a.lockOverlapEvidence(r.Context())
+	if err != nil {
+		return false, err
+	}
+	defer releaseEvidence()
+	if err := a.checkOverlapEvidence(r.Context(), sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+		return false, commitStale()
+	}
 	ids := make([]string, len(stored.Contacts))
 	for i, contact := range stored.Contacts {
 		if contact.SourceID == "" {

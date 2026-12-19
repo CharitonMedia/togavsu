@@ -195,13 +195,14 @@ type App struct {
 	portableDocumentApproval *portabledocumentapproval.Service
 	// portableCommit writes the stored new-contact approval. Approval stays a
 	// separate step and cannot commit.
-	portableCommit    *portablecommit.Service
-	portableOverlap   *portableReviewAdmin
-	stopAuditRecovery context.CancelFunc
-	auditRecoveryDone chan struct{}
-	stopDocs          context.CancelFunc
-	docsDone          chan struct{}
-	hold              *restoreHold
+	portableCommit         *portablecommit.Service
+	portableOverlap        *portableReviewAdmin
+	portableOverlapPrimary *portableimport.Repository
+	stopAuditRecovery      context.CancelFunc
+	auditRecoveryDone      chan struct{}
+	stopDocs               context.CancelFunc
+	docsDone               chan struct{}
+	hold                   *restoreHold
 	// bgMu orders starting the background workers against Close; bgClosed is set
 	// by Close so a hold released during shutdown starts nothing.
 	bgMu     sync.Mutex

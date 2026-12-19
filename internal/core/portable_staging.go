@@ -55,7 +55,7 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		return portableimport.OpenRepositoryWithInstallationID(root, key, id)
 	}
 	previousID := id
-	if id == "" {
+	if id == "" || provisional {
 		// Retain an unambiguous legacy provenance identity when a backup has
 		// no singleton or staging volume. Replay itself is scoped to the database.
 		var first, last sql.NullString
@@ -66,10 +66,13 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		) AS provenance`).Scan(&first, &last); err != nil {
 			return nil, err
 		}
-		if first != last {
+		if first != last && id == "" {
 			return nil, errors.New("portable import provenance has multiple legacy installation identities")
 		}
-		id = first.String
+		if first.Valid && first == last {
+			id = first.String
+			provisional = false
+		}
 	}
 	if id == "" || provisional {
 		legacy, err := portableimport.OpenLegacyRepository(root, key)
@@ -78,7 +81,14 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		}
 		if legacy != nil && (previousID == "" || candidate == legacy.InstallationID()) {
 			candidate = legacy.InstallationID()
-			id, err = legacyPortableStagingID(ctx, pool, root, key, id, legacy)
+			var current *portableimport.Repository
+			if id != "" {
+				current, err = portableimport.OpenRepositoryWithInstallationID(root, key, id)
+				if err != nil {
+					return nil, err
+				}
+			}
+			id, err = legacyPortableStagingID(ctx, pool, current, legacy)
 			if err != nil {
 				return nil, err
 			}
@@ -98,8 +108,8 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		return nil, errors.New("portable import legacy installation identity is invalid")
 	}
 	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity AS stored (installation_id, legacy_candidate, provisional) VALUES ($1, $2, $3)
-		ON CONFLICT (singleton) DO UPDATE SET installation_id = EXCLUDED.installation_id, provisional = FALSE, legacy_candidate = ''
-		WHERE stored.provisional AND stored.installation_id = $4 AND stored.legacy_candidate = EXCLUDED.installation_id`,
+		ON CONFLICT (singleton) DO UPDATE SET installation_id = EXCLUDED.installation_id, provisional = FALSE, legacy_candidate = EXCLUDED.legacy_candidate
+		WHERE stored.provisional AND stored.installation_id = $4 AND NOT EXCLUDED.provisional`,
 		id, candidate, provisional, previousID); err != nil {
 		return nil, err
 	}
@@ -109,7 +119,7 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	return portableimport.OpenRepositoryWithInstallationID(root, key, id)
 }
 
-func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key []byte, currentID string, repo *portableimport.Repository) (string, error) {
+func legacyPortableStagingID(ctx context.Context, pool *sql.DB, current, repo *portableimport.Repository) (string, error) {
 	// A staged preview proves ownership while live. Its audited intake and
 	// retained upload lock prove it after the preview and marker expire.
 	rows, err := pool.QueryContext(ctx, `SELECT entity_id, SUM(CASE WHEN field = 'source_intake' AND new_value = 'recorded' THEN 1 ELSE 0 END) > 0
@@ -119,18 +129,12 @@ func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key
 		return "", err
 	}
 	defer rows.Close()
+	currentID := current.InstallationID()
 	if !rows.Next() {
 		return currentID, rows.Err()
 	}
 	if repo.InstallationID() == currentID {
 		return currentID, nil
-	}
-	var current *portableimport.Repository
-	if currentID != "" {
-		current, err = portableimport.OpenRepositoryWithInstallationID(root, key, currentID)
-		if err != nil {
-			return "", err
-		}
 	}
 	var legacyFound bool
 	for {
@@ -190,9 +194,6 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 	if err := app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate FROM core.portable_installation_identity WHERE singleton`).Scan(&candidate); err != nil {
 		return nil, err
 	}
-	if candidate == "" {
-		return nil, nil
-	}
 	root, err := portableStagingPath(dataDir, key)
 	if err != nil {
 		return nil, err
@@ -203,6 +204,16 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 	}
 	if err != nil {
 		return nil, err
+	}
+	if repo.InstallationID() == app.portableStaging.InstallationID() {
+		return nil, nil
+	}
+	if candidate == "" {
+		matched, err := legacyPortableStagingID(ctx, app.Pool, nil, repo)
+		if err != nil || matched == "" {
+			return nil, err
+		}
+		candidate = matched
 	}
 	if repo.InstallationID() != candidate {
 		return nil, nil
@@ -220,7 +231,8 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 		return nil, err
 	}
 	return &portableReviewAdmin{app: &App{
-		Audit: app.Audit, portableStaging: repo, portableSource: source, portableApproval: approval, portableCommit: commit,
+		Pool: app.Pool, Audit: app.Audit, portableStaging: repo, portableSource: source, portableApproval: approval, portableCommit: commit,
+		portableOverlapPrimary: app.portableStaging,
 	}}, nil
 }
 

@@ -164,8 +164,7 @@ func (s *Service) auditRegistration(ctx context.Context, principal domain.Princi
 	if published {
 		field = "registration_published"
 	}
-	entityHash := sha256.Sum256([]byte(strings.Join([]string{entity, firm, reference}, "\x00")))
-	entityID := domain.ID(hex.EncodeToString(entityHash[:]))
+	entityID := registrationAuditEntityID(entity, firm, reference)
 	id, err := sourceAuditID(string(entityID), field, previous, value, fingerprint)
 	if err != nil {
 		return err
@@ -174,6 +173,16 @@ func (s *Service) auditRegistration(ctx context.Context, principal domain.Princi
 		ID: id, Entity: entity, EntityID: entityID, Field: field, Old: previous, New: value,
 		Reason: "manual source registration",
 	})
+}
+
+// EvidenceRegistrationAuditEntityID identifies audit rows for one evidence reference.
+func EvidenceRegistrationAuditEntityID(firmID, reference string) domain.ID {
+	return registrationAuditEntityID("portable_import_evidence", firmID, reference)
+}
+
+func registrationAuditEntityID(entity, firm, reference string) domain.ID {
+	sum := sha256.Sum256([]byte(strings.Join([]string{entity, firm, reference}, "\x00")))
+	return domain.ID(hex.EncodeToString(sum[:]))
 }
 
 func sourceAuditID(parts ...string) (domain.ID, error) {

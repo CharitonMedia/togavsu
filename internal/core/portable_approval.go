@@ -103,6 +103,16 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 		release()
 		return dashboard.PortableReviewPage{}, nil, approvalFailure(err)
 	}
+	releaseEvidence, err := a.lockOverlapEvidence(r.Context())
+	if err != nil {
+		release()
+		return dashboard.PortableReviewPage{}, nil, err
+	}
+	defer releaseEvidence()
+	if err := a.checkOverlapEvidence(r.Context(), sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+		release()
+		return dashboard.PortableReviewPage{}, nil, err
+	}
 	all := r.PostFormValue("selection") == "all"
 	if all {
 		sel.SourceIDs = nil

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablemycase"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
 )
 
 // portableArchiveMax matches portableimport's default archive ceiling. The
@@ -47,6 +49,70 @@ func (a *portableReviewAdmin) forJob(ctx context.Context, p domain.Principal, jo
 		return legacy
 	}
 	return a
+}
+
+func (a *portableReviewAdmin) overlapPeer() *portableimport.Repository {
+	if a.app.portableOverlap != nil {
+		return a.app.portableOverlap.repo()
+	}
+	return a.app.portableOverlapPrimary
+}
+
+// Serialize evidence registrations and their consumers across both namespaces.
+// Call after locking the upload and before taking either evidence lock.
+func (a *portableReviewAdmin) lockOverlapEvidence(ctx context.Context) (func(), error) {
+	if a.overlapPeer() == nil {
+		return func() {}, nil
+	}
+	return a.lockUpload(ctx, portableimport.Scope{Owner: "portable-import-overlap", Job: "evidence"})
+}
+
+func (a *portableReviewAdmin) checkOverlapEvidence(ctx context.Context, reference, revision string) error {
+	peer := a.overlapPeer()
+	if peer == nil {
+		return nil
+	}
+	if a.app.portableOverlap != nil {
+		verified, err := legacyPortableStagingID(ctx, a.app.Pool, nil, peer)
+		if err != nil {
+			return sourceUnavailable()
+		}
+		if verified == "" {
+			return nil
+		}
+	}
+	current, exists, err := peer.CurrentEvidenceRevision(ctx, peer.InstallationID(), reference)
+	if err != nil {
+		return sourceUnavailable()
+	}
+	if !exists {
+		return nil
+	}
+	if current != revision {
+		localAuditID := portablesource.EvidenceRegistrationAuditEntityID(a.repo().InstallationID(), reference)
+		peerAuditID := portablesource.EvidenceRegistrationAuditEntityID(peer.InstallationID(), reference)
+		var localPublished, peerPublished sql.NullInt64
+		if err := a.app.Pool.QueryRowContext(ctx, `SELECT
+			MAX(CASE WHEN entity_id = $1 AND new_value = $2 THEN created_at END),
+			MAX(CASE WHEN entity_id = $3 AND new_value = $4 THEN created_at END)
+			FROM core.audit_log WHERE entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $3)`,
+			localAuditID, revision, peerAuditID, current).Scan(&localPublished, &peerPublished); err != nil {
+			return sourceUnavailable()
+		}
+		if !localPublished.Valid || !peerPublished.Valid || localPublished.Int64 <= peerPublished.Int64 {
+			return sourceStale()
+		}
+		return nil
+	}
+	left, leftOK, leftErr := a.repo().Evidence(ctx, a.repo().InstallationID(), reference, revision)
+	right, rightOK, rightErr := peer.Evidence(ctx, peer.InstallationID(), reference, revision)
+	if leftErr != nil || rightErr != nil || !leftOK || !rightOK {
+		return sourceUnavailable()
+	}
+	if left.Namespace != right.Namespace || left.SourceSystem != right.SourceSystem || left.DatasetID != right.DatasetID || !bytes.Equal(left.Payload, right.Payload) {
+		return sourceStale()
+	}
+	return nil
 }
 
 // lockUpload is the shared per-upload exclusion on the staging volume.
