@@ -8,9 +8,10 @@ by editing them. Usage:
     module_review_docs.py CANDIDATE_DIR BASE_SHA HEAD_SHA MODULE_PRD OUT_DIR
 
 For each document it writes approved-module-prd.md or approved-module-spec.md in OUT_DIR:
-the document's text at the base; or, only when an exact tree lookup shows the document
-absent at the base and present at the head, a NEW IN THIS CHANGE marker. Any failed
-lookup or read, a document missing at both, or an empty document stops with exit 1.
+the document's text at the base; or, only when exact tree lookups show the document
+absent at the base and at the merge base and present at the head (so this pull request
+adds it), a NEW IN THIS CHANGE marker. Any failed lookup or read, a document missing at
+both, one the base removed after the branch point, or an empty document stops with exit 1.
 """
 import re
 import subprocess
@@ -40,6 +41,15 @@ def entry(repo, sha, path):
     return blob.decode()
 
 
+def merge_base(repo, base, head):
+    """The commit the pull request branched from, as the review diff (BASE...HEAD) uses it."""
+    r = git(repo, "merge-base", base, head)
+    sha = r.stdout.decode().strip()
+    if r.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise SystemExit("cannot find where %s branched from %s" % (head, base))
+    return sha
+
+
 def approved(repo, base, head, path):
     blob = entry(repo, base, path)
     if blob is not None:
@@ -51,6 +61,8 @@ def approved(repo, base, head, path):
         return r.stdout
     if entry(repo, head, path) is None:
         raise SystemExit("approved %s is missing at the base and this pull request doesn't add it" % path)
+    if entry(repo, merge_base(repo, base, head), path) is not None:
+        raise SystemExit("%s was removed on the base after this pull request branched; it isn't new in this change" % path)
     return ("NEW IN THIS CHANGE: %s does not exist at the base and this pull request adds it.\n" % path).encode()
 
 

@@ -50,6 +50,16 @@ class ModuleReviewDocsTest(unittest.TestCase):
         self.assertEqual(self.read("approved-module-prd.md"), "approved prd\n")
         self.assertEqual(self.read("approved-module-spec.md"), "approved spec\n")
 
+    def test_a_document_the_base_removed_after_branching_is_not_new(self):
+        root = self.commit({"docs/PRD-2.md": "old prd\n", "docs/SPEC.md": "approved spec\n"})
+        head = self.commit({"notes.txt": "candidate work\n"})
+        run("git", "checkout", "-q", root, cwd=self.repo)
+        base = self.commit({"docs/PRD-2.md": None})
+        r = self.prep(base, head)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("removed on the base", r.stderr)
+        self.assertFalse((self.out / "approved-module-prd.md").exists())
+
     def test_a_document_this_change_adds_is_marked_new(self):
         base = self.commit({"docs/SPEC.md": "approved spec\n"})
         head = self.commit({"docs/PRD-2.md": "new prd\n"})
