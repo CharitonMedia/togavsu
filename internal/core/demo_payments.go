@@ -3,12 +3,14 @@ package core
 import (
 	"bytes"
 	"html/template"
+	"io"
 	"net/http"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 )
 
-var demoPayScreen = template.Must(template.New("demo-pay").Parse(`<p><strong>Demo: no card is charged</strong>. Use made-up card details only.</p>
+var demoPayScreen = template.Must(template.New("demo-pay").Parse(`{{template "form" .}}<p><a href="{{.Return}}">Close</a></p>{{define "form"}}<p><strong>Demo: no card is charged</strong>. Use made-up card details only.</p>
 <form id="demo-pay-form" data-staff="{{.Staff}}" data-matter="{{.Matter}}" data-contact="{{.Contact}}" data-replenishment="{{.Replenishment}}" data-return="{{.Return}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .Staff}}<label>Consultation <select id="demo-fee"><option value="standard_consultation">Standard</option><option value="emergency_consultation">Emergency</option></select></label><p id="demo-fee-amount"></p>{{else}}<label>Deposit amount (USD) <input id="demo-amount" inputmode="decimal" required></label>{{end}}
@@ -16,20 +18,30 @@ var demoPayScreen = template.Must(template.New("demo-pay").Parse(`<p><strong>Dem
 <label>Demo expiry <input placeholder="MM/YY" autocomplete="off" required></label>
 <label>Demo CVV <input placeholder="Made-up code" autocomplete="off" required></label>
 <p>These fields stay in your browser. The demo records a fictional payment.</p>
-<p id="demo-pay-result" role="status"></p><button type="submit" id="demo-pay-submit" disabled>Record demo payment</button></form><p><a href="{{.Return}}">Close</a></p>`))
+<p id="demo-pay-result" role="status"></p><button type="submit" id="demo-pay-submit" disabled>Record demo payment</button></form>{{end}}`))
 
-func (a *App) renderDemoPaymentScreen(w http.ResponseWriter, r *http.Request, staff bool) {
+func (a *App) renderDemoPaymentScreen(w http.ResponseWriter, r *http.Request, p domain.Principal, staff bool) {
 	v := payScreenView{CSRF: csrfOf(r), Matter: r.URL.Query().Get("matter_id"), Contact: r.URL.Query().Get("contact_id"), Replenishment: r.URL.Query().Get("replenishment_request_id"), Return: payReturn(r.URL.Query().Get("return_to")), Staff: staff}
 	if staff {
 		v.Return = "/billing/payments"
 	}
 	var body bytes.Buffer
-	if err := demoPayScreen.Execute(&body, v); err != nil {
+	tpl := demoPayScreen.Execute
+	if staff {
+		// Staff see the demo form in the payment panel, the Close link below the panels.
+		tpl = func(w io.Writer, v any) error { return demoPayScreen.ExecuteTemplate(w, "form", v) }
+	}
+	if err := tpl(&body, v); err != nil {
 		writeErr(w, err)
 		return
 	}
 	page := frame.Page{Title: "Demo payment", Area: "billing", Body: template.HTML(body.String()), Scripts: []string{"/portal/pay/hostedfields.js"}}
 	if staff {
+		var err error
+		if page.Body, err = a.staffPayBody(r, p, page.Body, `<p><a href="`+template.HTMLEscapeString(v.Return)+`">Close</a></p>`); err != nil {
+			writeErr(w, err)
+			return
+		}
 		frame.Write(w, r, page)
 	} else {
 		page.RestoreNotice = true
