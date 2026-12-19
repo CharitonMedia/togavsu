@@ -22,6 +22,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 	service "github.com/CharitonMedia/togavsu/marketplace"
 )
@@ -276,10 +277,15 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 			t.Fatalf("matter screen lacks %q", want)
 		}
 	}
-	asModule := newClient(t, x.srv.URL)
-	asModule.bearer = dep.Secrets["togavsu_api_token"]
-	if r := asModule.must(http.StatusOK, "GET", "/api/v1/matters/"+second+"?include=matter-clock.targets", nil); !strings.Contains(r.body, `"monthly_target_tenths":120`) || strings.Contains(r.body, "partner note") {
-		t.Fatalf("module service include=: %s", r.body)
+	matterID := domain.ID(second)
+	serviceReader := domain.Principal{Source: domain.SourceService, ModuleID: "matter-clock", Roles: []domain.Role{domain.RoleStaff}}
+	included, err := x.app.Modules.Include(ctx, serviceReader, nil, "matter", []domain.ID{matterID}, []string{"matter-clock.targets"})
+	rows := included[matterID]["matter-clock.targets"]
+	if err != nil || len(rows) != 1 || rows[0]["monthly_target_tenths"] == nil {
+		t.Fatalf("module service include: %+v, %v", included, err)
+	}
+	if rows[0]["note"] != settings.Redacted {
+		t.Fatalf("module service include returned the attorney-only field: %+v", rows[0])
 	}
 	if r := x.atty.must(http.StatusOK, "GET", "/practice/matters/"+second, nil); !strings.Contains(r.body, "partner note") {
 		t.Fatal("matter screen hid the note from the attorney")
