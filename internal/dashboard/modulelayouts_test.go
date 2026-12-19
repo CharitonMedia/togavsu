@@ -186,3 +186,37 @@ func TestModuleLayoutCalls(t *testing.T) {
 		t.Fatalf("setup not deleted: %+v", a.Setups)
 	}
 }
+
+// Reset with no setup opens the saved default, and the standard layout when none is saved.
+func TestModuleResetUsesTheDefaultOrTheStandard(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t, nil)
+	if err := svc.AddModulePages("mod-a", []pagelayout.Page{reviewPage("mod-a")}); err != nil {
+		t.Fatal(err)
+	}
+	staffA := asModule(staffP, "mod-a")
+	if err := svc.ModulePanelOp(ctx, staffA, "mod-a", "review", "intro", PanelHide, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ModuleSaveSetup(ctx, staffA, "mod-a", "review", "Other", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ModuleReset(ctx, staffA, "mod-a", "review", ""); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := svc.ModuleArrange(ctx, staffA, "mod-a", "review"); a.Current != "Standard layout" || order(t, a) != "intro list notes |help" {
+		t.Fatalf("reset without a default opened %q %q", a.Current, order(t, a))
+	}
+	if _, err := svc.ModuleSaveSetup(ctx, staffA, "mod-a", "review", "Mine", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ModulePanelOp(ctx, staffA, "mod-a", "review", "list", PanelHide, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ModuleReset(ctx, staffA, "mod-a", "review", ""); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := svc.ModuleArrange(ctx, staffA, "mod-a", "review"); a.Current != "Mine" {
+		t.Fatalf("reset opened %q, want the saved default", a.Current)
+	}
+}

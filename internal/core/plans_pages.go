@@ -248,43 +248,60 @@ func planInput(r *http.Request) (billing.PlanInput, error) {
 	return planInputFrom(r.PostForm)
 }
 
-// planDraft is one caller's payment-plan draft. The browser only ever sees its id.
+// planDraft is one caller's payment-plan draft for one screen. The browser only ever
+// sees its id. action is /billing/plans/new or /billing/plans/{id}/edit, and planID is
+// set for an edit, so a draft cannot be opened on a different screen or plan.
 type planDraft struct {
 	owner   domain.ID
+	action  string
+	planID  domain.ID
 	in      billing.PlanInput
 	preview bool
 }
 
-// savePlanDraft stores in for owner and returns an opaque id. A later load by anyone
-// else finds nothing.
-func (a *App) savePlanDraft(owner domain.ID, in billing.PlanInput, preview bool) string {
-	id, err := domain.NewID()
-	if err != nil || owner.IsZero() {
+// planIDFromAction is the plan an edit screen changes. A new plan has none.
+func planIDFromAction(action string) domain.ID {
+	rest, ok := strings.CutPrefix(action, "/billing/plans/")
+	if !ok || rest == "new" {
 		return ""
 	}
+	id, _, _ := strings.Cut(rest, "/")
+	return domain.ID(id)
+}
+
+// savePlanDraft stores in for owner on action. currentID, when it is this caller's draft
+// for the same screen, plan and matter, is updated and returned so layout navigation
+// keeps one address. Any other visit gets a new id and does not replace that draft.
+func (a *App) savePlanDraft(owner domain.ID, action, currentID string, in billing.PlanInput, preview bool) string {
+	if owner.IsZero() || action == "" || in.MatterID.IsZero() {
+		return ""
+	}
+	planID := planIDFromAction(action)
 	a.planDraftMu.Lock()
 	defer a.planDraftMu.Unlock()
 	if a.planDrafts == nil {
 		a.planDrafts = map[string]planDraft{}
 	}
-	if len(a.planDrafts) > 200 {
-		for k := range a.planDrafts {
-			delete(a.planDrafts, k)
-			if len(a.planDrafts) <= 100 {
-				break
-			}
-		}
+	if d, ok := a.planDrafts[currentID]; ok && d.owner == owner && d.action == action && d.planID == planID && d.in.MatterID == in.MatterID {
+		d.in, d.preview = in, preview
+		a.planDrafts[currentID] = d
+		return currentID
 	}
-	a.planDrafts[string(id)] = planDraft{owner: owner, in: in, preview: preview}
-	return string(id)
+	nid, err := domain.NewID()
+	if err != nil {
+		return ""
+	}
+	a.planDrafts[string(nid)] = planDraft{owner: owner, action: action, planID: planID, in: in, preview: preview}
+	return string(nid)
 }
 
-// loadPlanDraft reads the draft id for owner. A missing or someone else's id is not found.
-func (a *App) loadPlanDraft(owner domain.ID, id string) (billing.PlanInput, bool, bool) {
+// loadPlanDraft reads id for owner on action. A missing id, someone else's draft, or a
+// draft for another screen or plan is not found.
+func (a *App) loadPlanDraft(owner domain.ID, action, id string) (billing.PlanInput, bool, bool) {
 	a.planDraftMu.Lock()
 	defer a.planDraftMu.Unlock()
 	d, ok := a.planDrafts[id]
-	if !ok || d.owner != owner {
+	if !ok || d.owner != owner || d.action != action || d.planID != planIDFromAction(action) {
 		return billing.PlanInput{}, false, false
 	}
 	return d.in, d.preview, true
@@ -292,8 +309,8 @@ func (a *App) loadPlanDraft(owner domain.ID, id string) (billing.PlanInput, bool
 
 // planDraftBack is the layout return address: the screen plus an opaque draft id.
 // Terms, the note, and record ids stay in the draft, not in the URL.
-func (a *App) planDraftBack(owner domain.ID, action string, in billing.PlanInput, preview bool) string {
-	id := a.savePlanDraft(owner, in, preview)
+func (a *App) planDraftBack(owner domain.ID, action, currentID string, in billing.PlanInput, preview bool) string {
+	id := a.savePlanDraft(owner, action, currentID, in, preview)
 	if id == "" {
 		return action
 	}
@@ -328,15 +345,20 @@ func planInputFrom(f url.Values) (billing.PlanInput, error) {
 }
 
 // planFormView fills the form's choices for the matter as p sees it.
-func (a *App) planFormView(ctx context.Context, r *http.Request, p domain.Principal, action string, in billing.PlanInput) (planFormView, error) {
+func (a *App) planFormView(ctx context.Context, r *http.Request, p domain.Principal, action string, in billing.PlanInput, keep bool) (planFormView, error) {
 	view := planFormView{Action: action, CSRF: csrfOf(r), Key: pageKey(), Matter: in.MatterID, In: in, Submit: "Send the plan", who: p,
-		page: billing.LayoutPlanEdit, back: a.planDraftBack(p.UserID, action, in, false), Editing: r.URL.Query().Get("edit") == "1"}
+		page: billing.LayoutPlanEdit, back: action, Editing: r.URL.Query().Get("edit") == "1"}
 	if action == "/billing/plans/new" {
 		view.page = billing.LayoutPlanNew
 	}
 	mv, err := a.Practice.GetMatter(ctx, p, in.MatterID)
 	if err != nil {
 		return view, err
+	}
+	// A draft is kept only for a form the matter accepted. An invalid submission does
+	// not allocate one, and a later visit to the same screen updates the same id.
+	if keep {
+		view.back = a.planDraftBack(p.UserID, action, r.URL.Query().Get("draft"), in, false)
 	}
 	view.MatterLabel = mv.Matter.Number + " " + mv.Matter.Name
 	for _, party := range mv.PartyLines {
@@ -398,38 +420,41 @@ func (a *App) newPlanPage(w http.ResponseWriter, r *http.Request) {
 		planFail(w, r, false, err)
 		return
 	}
-	in, showPreview, _ := a.planFromRequest(r, p, billing.PlanInput{MatterID: domain.ID(r.URL.Query().Get("matter_id"))})
+	in, showPreview, _ := a.planFromRequest(r, p, "/billing/plans/new", billing.PlanInput{MatterID: domain.ID(r.URL.Query().Get("matter_id"))})
 	if ok, why := a.Billing.PlansAvailable(r.Context()); !ok {
 		planOutcome(w, r, false, "New payment plan", "", domain.Conflict(why), planLink{"/practice/matters/" + string(in.MatterID), "Back to the matter"})
 		return
 	}
-	view, err := a.planFormView(r.Context(), r, p, "/billing/plans/new", in)
+	view, err := a.planFormView(r.Context(), r, p, "/billing/plans/new", in, true)
 	if err != nil {
 		planFail(w, r, false, err)
 		return
 	}
 	if showPreview {
-		a.fillPlanPreview(r.Context(), p, "/billing/plans/new", in, &view)
+		a.fillPlanPreview(r.Context(), p, "/billing/plans/new", draftID(view.back), in, &view)
 	}
 	a.renderPlanForm(w, r, "New payment plan", view)
 }
 
 // planFromRequest reads a caller-bound draft when the address carries its id. The
 // fallback is used when there is no draft, or the id belongs to someone else.
-func (a *App) planFromRequest(r *http.Request, p domain.Principal, fallback billing.PlanInput) (billing.PlanInput, bool, bool) {
+func (a *App) planFromRequest(r *http.Request, p domain.Principal, action string, fallback billing.PlanInput) (billing.PlanInput, bool, bool) {
 	id := strings.TrimSpace(r.URL.Query().Get("draft"))
 	if id == "" {
 		return fallback, false, false
 	}
-	in, preview, ok := a.loadPlanDraft(p.UserID, id)
+	in, preview, ok := a.loadPlanDraft(p.UserID, action, id)
 	if !ok {
+		return fallback, false, false
+	}
+	if matter := strings.TrimSpace(r.URL.Query().Get("matter_id")); matter != "" && matter != string(in.MatterID) {
 		return fallback, false, false
 	}
 	return in, preview, true
 }
 
 // fillPlanPreview shows the schedule for in and points layout navigation at that draft.
-func (a *App) fillPlanPreview(ctx context.Context, p domain.Principal, action string, in billing.PlanInput, view *planFormView) {
+func (a *App) fillPlanPreview(ctx context.Context, p domain.Principal, action, currentID string, in billing.PlanInput, view *planFormView) {
 	preview, err := a.Billing.PreviewPlan(ctx, p, in)
 	if err != nil {
 		view.Problem = planProblem(err)
@@ -437,7 +462,16 @@ func (a *App) fillPlanPreview(ctx context.Context, p domain.Principal, action st
 	}
 	view.Preview, view.PreviewIDs = &preview, preview.InvoiceIDs
 	view.Submit = "Send the plan to " + preview.PayerName
-	view.back = a.planDraftBack(p.UserID, action, in, true)
+	view.back = a.planDraftBack(p.UserID, action, currentID, in, true)
+}
+
+// draftID is the opaque id in a layout return address.
+func draftID(back string) string {
+	u, err := url.Parse(back)
+	if err != nil {
+		return ""
+	}
+	return u.Query().Get("draft")
 }
 
 // planFormPost previews the plan or, on the second step, saves it.
@@ -457,7 +491,7 @@ func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action
 		r.URL.RawQuery = q.Encode()
 	}
 	in, inErr := planInput(r)
-	view, err := a.planFormView(r.Context(), r, p, action, in)
+	view, err := a.planFormView(r.Context(), r, p, action, in, inErr == nil)
 	if err != nil {
 		planFail(w, r, false, err)
 		return
@@ -476,7 +510,7 @@ func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action
 		}
 		view.Preview, view.PreviewIDs = &preview, preview.InvoiceIDs
 		view.Submit = "Send the plan to " + preview.PayerName
-		view.back = a.planDraftBack(p.UserID, action, in, true)
+		view.back = a.planDraftBack(p.UserID, action, draftID(view.back), in, true)
 		a.renderPlanForm(w, r, title, view)
 		return
 	}
@@ -544,11 +578,11 @@ func (a *App) editPlanPage(w http.ResponseWriter, r *http.Request) {
 	saved := billing.PlanInput{MatterID: plan.MatterID, PayerContactID: plan.PayerContactID, TotalCents: plan.TotalCents, DownPaymentCents: plan.DownPaymentCents,
 		InstallmentCount: plan.InstallmentCount, Interval: plan.Interval, FirstOn: plan.FirstOn, Destination: plan.Destination, InvoiceIDs: plan.InvoiceIDs, Note: plan.Note}
 	action := "/billing/plans/" + string(plan.ID) + "/edit"
-	in, showPreview, found := a.planFromRequest(r, p, saved)
+	in, showPreview, found := a.planFromRequest(r, p, action, saved)
 	if !found {
 		showPreview = true
 	}
-	view, err := a.planFormView(r.Context(), r, p, action, in)
+	view, err := a.planFormView(r.Context(), r, p, action, in, true)
 	if err != nil {
 		planFail(w, r, false, err)
 		return
@@ -556,7 +590,7 @@ func (a *App) editPlanPage(w http.ResponseWriter, r *http.Request) {
 	// The saved plan is a complete draft, so Schedule and Send stay available while the
 	// page is customized. Layout navigation carries only the opaque draft id.
 	if showPreview {
-		a.fillPlanPreview(r.Context(), p, action, in, &view)
+		a.fillPlanPreview(r.Context(), p, action, draftID(view.back), in, &view)
 	}
 	a.renderPlanForm(w, r, "Change payment plan", view)
 }

@@ -509,6 +509,9 @@ func TestLayoutRepairVisualQC(t *testing.T) {
 	if strings.Contains(draftPath, "total=") || strings.Contains(draftPath, "note=") || strings.Contains(draftPath, "matter_id=") || strings.Contains(draftPath, "Synthetic") {
 		t.Fatalf("customize address carries the draft: %s", draftPath)
 	}
+	if got := e.staff.must(http.StatusOK, "GET", draftPath, nil).body; !strings.Contains(got, "Installment") || !strings.Contains(got, "Synthetic private note") {
+		t.Fatalf("draft page lost the schedule: %.400s", got)
+	}
 	out := t.TempDir()
 	runQCPlan(t, e, []qcPage{
 		{Name: "close-warning", Role: "staff", Path: "/practice/matters/" + id + "/close",

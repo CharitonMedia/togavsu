@@ -109,7 +109,13 @@ func screenBack(r *http.Request) string {
 	for _, k := range []string{"edit", "notice", "error"} {
 		q.Del(k)
 	}
-	u := url.URL{Path: r.URL.Path, RawQuery: q.Encode()}
+	// Naming and category forms POST to their own paths and, on a validation error,
+	// draw this screen in place. Layout controls must return to the admin page's GET.
+	path := r.URL.Path
+	if path == "/admin/doc-tender/naming" || path == "/admin/doc-tender/categories" {
+		path = "/admin/doc-tender"
+	}
+	u := url.URL{Path: path, RawQuery: q.Encode()}
 	return u.String()
 }
 

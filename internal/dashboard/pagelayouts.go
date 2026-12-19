@@ -29,15 +29,16 @@ const (
 
 type pageDef struct{ pagelayout.Page }
 
-// has reports a panel the page declares, or a module's panel (modules add panels to a
-// page per request through their manifests; the page decides which the viewer sees).
+// has reports a panel the page declares. The matter page also accepts a module panel,
+// because installed modules add those per request. Every other page, including a module
+// screen whose panels are fixed by its manifest, accepts only the panels it declares.
 func (d pageDef) has(id string) bool {
 	for _, p := range d.Panels {
 		if p.ID == id {
 			return true
 		}
 	}
-	return pagelayout.IsModulePanel(id)
+	return d.ID == "matter" && pagelayout.IsModulePanel(id)
 }
 
 // tabOf is the tab a panel sits on; a module panel sits on the page's first tab.

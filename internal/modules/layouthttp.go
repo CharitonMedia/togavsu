@@ -27,9 +27,12 @@ import (
 //	POST   /api/v1/modules/{module_id}/layout-pages/{page}/setups/{setup_id}/overwrite
 //	POST   /api/v1/modules/{module_id}/layout-pages/{page}/role-layout          {"role": "staff"}
 func (h *Handler) layoutRoutes(m *http.ServeMux) {
-	handlers := []handlerFunc{h.layoutGet, h.layoutPanel, h.layoutSave, h.layoutApply, h.layoutDefault, h.layoutDelete, h.layoutReset, h.layoutRename, h.layoutOverwrite, h.layoutRole}
-	for i, pattern := range LayoutRoutes {
-		m.HandleFunc(pattern, h.scoped("", handlers[i]))
+	// Reads need the approved layouts:read permission. Writes, including a role's
+	// starting layout, need layouts:write and replay an Idempotency-Key.
+	m.HandleFunc(LayoutRoutes[0], h.scoped("layouts:read", h.layoutGet))
+	writes := []handlerFunc{h.layoutPanel, h.layoutSave, h.layoutApply, h.layoutDefault, h.layoutDelete, h.layoutReset, h.layoutRename, h.layoutOverwrite, h.layoutRole}
+	for i, fn := range writes {
+		m.HandleFunc(LayoutRoutes[i+1], h.write("layouts:write", fn))
 	}
 }
 

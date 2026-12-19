@@ -31,6 +31,11 @@ container:
   port: 8080
 permissions:
   - scope: matters:read
+    reason: Read matters named on the screen.
+  - scope: layouts:read
+    reason: Read the viewer's arrangement of this module's screens.
+  - scope: layouts:write
+    reason: Change the viewer's arrangement of this module's screens.
 tabs:
   - id: review
     title: Review
@@ -128,6 +133,28 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 	for _, id := range []string{modA, modB} {
 		c.Install(build(id, "1.0.0", ""))
 		c.ApproveAll(id)
+	}
+	// A module approved only for matters:read cannot read or change layouts, including
+	// a role's starting layout.
+	c.Serve("layout-c", layoutScreen("layout-c"))
+	refusedSrc := strings.ReplaceAll(string(layoutManifest("layout-c", "1.0.0", "")), "  - scope: layouts:read\n    reason: Read the viewer's arrangement of this module's screens.\n  - scope: layouts:write\n    reason: Change the viewer's arrangement of this module's screens.\n", "")
+	refused, err := modulekit.Build(priv, map[string][]byte{modulekit.ManifestFile: []byte(refusedSrc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Install(refused)
+	c.ApproveAll("layout-c")
+	refusedTok := c.ContextFor(coretest.Staff, "layout-c", "")
+	refusedBot := c.ModuleClient("layout-c")
+	for _, call := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/modules/layout-c/layout-pages/review"},
+		{http.MethodPost, "/api/v1/modules/layout-c/layout-pages/review/panels/intro/hide"},
+		{http.MethodPost, "/api/v1/modules/layout-c/layout-pages/review/role-layout"},
+	} {
+		r := refusedBot.Do(call.method, call.path, map[string]any{}, coretest.ContextHeader, refusedTok)
+		if r.Code != http.StatusForbidden || !strings.Contains(r.Body, "layouts:") {
+			t.Fatalf("unapproved layout call %s %s: %d %s", call.method, call.path, r.Code, r.Body)
+		}
 	}
 	pageA := modulekit.LayoutPageID(modA, "review")
 	pagesListed := func(who string) string {
@@ -326,6 +353,36 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 	}
 	if a, _ := clientA.Arrangement(ctx, c.ContextFor(coretest.Staff, modA, ""), "review"); a.Current != "My queue" || hidden(a, "list") {
 		t.Fatalf("module a's page changed with module b's: %+v", a)
+	}
+	// A named-setup write publishes one event. The same Idempotency-Key returns that
+	// answer again and does not save or publish a second time. A different body conflicts.
+	staffTok := c.ContextFor(coretest.Staff, modA, "")
+	savePath := "/api/v1/modules/" + modA + "/layout-pages/review/setups"
+	botA := c.ModuleClient(modA)
+	saved := botA.Do(http.MethodPost, savePath, map[string]any{"name": "Replay queue", "default": false}, coretest.ContextHeader, staffTok, "Idempotency-Key", "layout-replay-1")
+	if saved.Code != http.StatusOK || !strings.Contains(saved.Body, "Replay queue") {
+		t.Fatalf("save setup: %d %s", saved.Code, saved.Body)
+	}
+	savedN := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.saved' AND summary LIKE '%Replay queue%'`)
+	rows := c.Count(`SELECT count(*) FROM home_layouts WHERE name = 'Replay queue'`)
+	if savedN != 1 || rows != 1 {
+		t.Fatalf("save published %d events and stored %d setups", savedN, rows)
+	}
+	replay := botA.Do(http.MethodPost, savePath, map[string]any{"name": "Replay queue", "default": false}, coretest.ContextHeader, staffTok, "Idempotency-Key", "layout-replay-1")
+	if replay.Code != saved.Code || replay.Body != saved.Body {
+		t.Fatalf("replay: %d %s", replay.Code, replay.Body)
+	}
+	if n, rows := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.saved' AND summary LIKE '%Replay queue%'`), c.Count(`SELECT count(*) FROM home_layouts WHERE name = 'Replay queue'`); n != 1 || rows != 1 {
+		t.Fatalf("replay published %d events and stored %d setups", n, rows)
+	}
+	if conflict := botA.Do(http.MethodPost, savePath, map[string]any{"name": "Other queue", "default": false}, coretest.ContextHeader, staffTok, "Idempotency-Key", "layout-replay-1"); conflict.Code != http.StatusConflict {
+		t.Fatalf("changed replay: %d %s", conflict.Code, conflict.Body)
+	}
+	if _, err := clientA.SetRoleLayout(ctx, staffTok, "review", "staff"); modulekit.Code(err) != domain.CodeForbidden {
+		t.Fatalf("staff set a role layout: %v", err)
+	}
+	if _, err := clientA.SetRoleLayout(ctx, c.ContextFor(coretest.Admin, modA, ""), "review", "staff"); err != nil {
+		t.Fatalf("admin role layout: %v", err)
 	}
 
 	// Disable drops the page from the list; enable brings it back with staff's setup.

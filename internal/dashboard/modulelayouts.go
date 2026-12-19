@@ -207,7 +207,7 @@ func (s *Service) ModuleSaveSetup(ctx context.Context, p domain.Principal, modul
 		return Layout{}, err
 	}
 	var l Layout
-	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "save", "", name, "layout.saved"), "", "Saved setup "+name+" on "+id, func(ctx context.Context) error {
+	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "save", "", name, "layout.saved"), "layout.saved", "Saved setup "+name+" on "+id, func(ctx context.Context) error {
 		var err error
 		l, err = s.SaveLayoutOn(ctx, p, id, name, ws)
 		if err != nil || !makeDefault {
@@ -227,7 +227,7 @@ func (s *Service) ModuleApplySetup(ctx context.Context, p domain.Principal, modu
 		return Layout{}, err
 	}
 	var l Layout
-	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "apply", "", string(setup), "layout.applied"), "", "Opened a setup on "+id, func(ctx context.Context) error {
+	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "apply", "", string(setup), "layout.applied"), "layout.applied", "Opened a setup on "+id, func(ctx context.Context) error {
 		var err error
 		l, err = s.ApplyLayoutOn(ctx, p, id, setup)
 		return err
@@ -243,7 +243,7 @@ func (s *Service) ModuleDefaultSetup(ctx context.Context, p domain.Principal, mo
 		return Layout{}, err
 	}
 	var l Layout
-	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "default", "", string(setup), "layout.default_set"), "", "Default setup on "+id, func(ctx context.Context) error {
+	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "default", "", string(setup), "layout.default_set"), "layout.default_set", "Default setup on "+id, func(ctx context.Context) error {
 		var err error
 		l, err = s.SetDefaultLayoutOn(ctx, p, id, setup)
 		if err != nil {
@@ -269,13 +269,13 @@ func (s *Service) ModuleDeleteSetup(ctx context.Context, p domain.Principal, mod
 	if l.Page != id {
 		return domain.NotFound("layout")
 	}
-	return s.commitLayout(ctx, p, layoutChange(p, "layout", "delete", l.Name, "", "layout.deleted"), "", "Deleted a setup on "+id, func(ctx context.Context) error {
+	return s.commitLayout(ctx, p, layoutChange(p, "layout", "delete", l.Name, "", "layout.deleted"), "layout.deleted", "Deleted a setup on "+id, func(ctx context.Context) error {
 		return s.DeleteLayout(ctx, p, setup)
 	})
 }
 
-// ModuleReset applies a Reset choice to module's page: setup, or with none the first
-// choice (the viewer's default setup, else the standard layout).
+// ModuleReset applies a Reset choice to module's page. With no setup, it opens the
+// viewer's saved default, or the role's standard layout when they have not saved one.
 func (s *Service) ModuleReset(ctx context.Context, p domain.Principal, module, page string, setup domain.ID) (Layout, error) {
 	_, id, err := s.modulePage(p, module, page)
 	if err != nil {
@@ -286,7 +286,13 @@ func (s *Service) ModuleReset(ctx context.Context, p domain.Principal, module, p
 		if err != nil {
 			return Layout{}, err
 		}
-		setup = opts[0].ID
+		setup = RoleOptionID
+		for _, o := range opts {
+			if o.Default {
+				setup = o.ID
+				break
+			}
+		}
 	}
 	return s.ModuleApplySetup(ctx, p, module, page, setup)
 }
@@ -302,7 +308,7 @@ func (s *Service) ModuleRenameSetup(ctx context.Context, p domain.Principal, mod
 		return Layout{}, err
 	}
 	var l Layout
-	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "rename", cur.Name, name, "layout.updated"), "", "Renamed a setup on "+id, func(ctx context.Context) error {
+	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "rename", cur.Name, name, "layout.updated"), "layout.updated", "Renamed a setup on "+id, func(ctx context.Context) error {
 		var err error
 		l, err = s.UpdateLayout(ctx, p, setup, &name, nil)
 		return err
@@ -325,7 +331,7 @@ func (s *Service) ModuleOverwriteSetup(ctx context.Context, p domain.Principal, 
 		return Layout{}, err
 	}
 	var l Layout
-	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "overwrite", "", string(setup), "layout.updated"), "", "Overwrote a setup on "+id, func(ctx context.Context) error {
+	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "overwrite", "", string(setup), "layout.updated"), "layout.updated", "Overwrote a setup on "+id, func(ctx context.Context) error {
 		var err error
 		l, err = s.UpdateLayout(ctx, p, setup, nil, &ws)
 		return err

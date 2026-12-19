@@ -128,7 +128,7 @@ func (a *App) consultForm(r *http.Request, p domain.Principal) template.HTML {
 	}
 	q := r.URL.Query()
 	return template.HTML(`<form method="get"><label>Matter ` + string(picks.Field("matter_id", "consult-matter", "Select matter", true, q.Get("matter_id"))) +
-		`</label><label>Client's contact id <input name="contact_id" required value="` + template.HTMLEscapeString(q.Get("contact_id")) +
+		`</label><label>Client's contact id <input id="consult-contact" name="contact_id" required value="` + template.HTMLEscapeString(q.Get("contact_id")) +
 		`"></label><button>Continue to secure card fields</button></form>`)
 }
 
@@ -202,8 +202,10 @@ const payHostedFields = `(function () {
  function el(id){return document.getElementById(id);}
  function method(){if(staff||!bankSet)return 'card';var on=form.querySelector('input[name=pay_with]:checked');return on?on.value:'card';}
  function business(){return value('bank-holder')==='business';}
+ function selectionMatches(){if(!staff)return true;var matter=document.getElementById('consult-matter'),contact=document.getElementById('consult-contact');if(!matter||!contact)return true;return matter.value===form.getAttribute('data-matter')&&contact.value===form.getAttribute('data-contact');}
+ function watchSelection(){if(!staff)return;['consult-matter','consult-contact'].forEach(function(id){var node=document.getElementById(id);if(!node)return;var note=function(){if(!selectionMatches())out.textContent='The matter or client changed. Continue to secure card fields again before paying.';else if(out.textContent.indexOf('The matter or client changed')===0)out.textContent='';showMethod();};node.addEventListener('change',note);node.addEventListener('input',note);});}
  function showMethod(){var m=method();if(bankSet&&!moduleInit){var b=business();cardSet.disabled=cardSet.hidden=m!=='card';bankSet.disabled=bankSet.hidden=m!=='bank';el('bank-person').hidden=b;el('bank-given-name').disabled=el('bank-surname').disabled=b;el('bank-company').hidden=!b;el('bank-business-name').disabled=!b;}
-  ready=readyBy[m];button.disabled=!ready||busy||attemptLocked;}
+  ready=readyBy[m]&&selectionMatches();button.disabled=!ready||busy||attemptLocked;}
  function loadBank(){if(bank||!api||!bankSet)return;try{bank=api.initializeFields({publicKey:publicKey,fields:[{selector:'#routing-number',input:{type:'routing_number'}},{selector:'#bank-account-number',input:{type:'bank_account_number'}}]},function(state){readyBy.bank=state.isReady;showMethod();});}catch(err){report('PAY-104','Payment fields could not be initialized. Please reload the page.');}}
  function bankDetails(){var extra={account_holder_type:business()?'business':'individual',account_type:value('bank-account-type')};if(business()){extra.name=value('bank-business-name');}else{extra.given_name=value('bank-given-name');extra.surname=value('bank-surname');}return extra;}
  function showFee(){var amount=fees[value('fee-type')];if(expectedField)expectedField.value=amount===undefined?'':String(amount);document.getElementById('fee-amount').textContent=amount?'$'+(amount/100).toFixed(2):'Set the consultation fee in Admin > Payments.';}
@@ -242,6 +244,7 @@ const payHostedFields = `(function () {
   out.textContent='Opening the payment module\'s page.';window.location.href=page;}
  function post(path,body,key){var headers={'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value};if(key)headers['Idempotency-Key']=key;return fetch(path,{method:'POST',headers:headers,body:JSON.stringify(body)}).then(async function(res){var data=await res.json();if(!res.ok){var error=new Error(data.error||data.message||'Payment failed');error.code=data.code;error.details=data.details;throw error;}return data;});}
  async function start(){
+  watchSelection();
   if(!staff){var init=await post('/api/v1/portal/pay/init',{purpose:'trust_deposit',matter_id:form.getAttribute('data-matter'),replenishment_request_id:form.getAttribute('data-replenishment')});if(init.processor!=='lawpay'){if(init.autopay&&init.autopay.offered){moduleInit=init;moduleForm();return;}out.textContent='The selected payment processor module is handling this payment.';return;}session=init.session_token;document.getElementById('pay-amount').value=init.amount_cents?(init.amount_cents/100).toFixed(2):'';
    // PRD 5.7: the autopay box shows only when the core offers it, with the firm's own words.
    showAutopay(init);}
@@ -255,6 +258,7 @@ const payHostedFields = `(function () {
   script.onerror=function(){report('PAY-101','Payment SDK failed to load.');};document.head.appendChild(script);
  }
  form.addEventListener('submit',async function(event){event.preventDefault();
+  if(staff&&!selectionMatches()){out.textContent='The matter or client changed. Continue to secure card fields again before paying.';button.disabled=true;return;}
   if(moduleInit){if(busy||attemptLocked||!ready)return;busy=true;button.disabled=true;try{await moduleSubmit();}catch(err){await report('PAY-105',err.message+(attemptLocked?' Please contact the firm before attempting another payment.':''));}finally{busy=false;button.disabled=!ready||attemptLocked;}return;}
   var m=method(),use=m==='bank'?bank:fields;
   if(busy||attemptLocked||!ready||!use)return;busy=true;button.disabled=true;

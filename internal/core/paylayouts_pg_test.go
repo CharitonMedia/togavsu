@@ -124,6 +124,7 @@ func TestPayScreensDrawPanels(t *testing.T) {
 		t.Fatalf("customize link: %s", link)
 	}
 	planReturnIsDraft(t, "new customize", href[1])
+	newDraft := draftQuery(t, href[1])
 	custom := f.staff.must(http.StatusOK, "GET", html.UnescapeString(href[1]), nil).body
 	if !strings.Contains(custom, "Installment") || !strings.Contains(custom, "Send the plan to") || !strings.Contains(custom, "Synthetic private note") || !strings.Contains(custom, `data-panel="schedule"`) || !strings.Contains(custom, `data-panel="send"`) {
 		t.Fatal("Customize dropped the schedule")
@@ -134,6 +135,9 @@ func TestPayScreensDrawPanels(t *testing.T) {
 		t.Fatalf("panel move %d %s", moved.code, moved.body)
 	}
 	planReturnIsDraft(t, "new panel redirect", moved.loc)
+	if back, loc := draftQuery(t, planBackField(t, custom)), draftQuery(t, moved.loc); back != newDraft || loc != newDraft {
+		t.Fatalf("layout navigation replaced the draft: %s %s %s", newDraft, back, loc)
+	}
 	if again := f.staff.must(http.StatusOK, "GET", moved.loc, nil).body; !strings.Contains(again, "Installment") || !strings.Contains(again, "Synthetic private note") {
 		t.Fatal("the panel redirect dropped the draft")
 	}
@@ -158,6 +162,17 @@ func TestPayScreensDrawPanels(t *testing.T) {
 		t.Fatalf("edit customize link: %s", editLink)
 	}
 	planReturnIsDraft(t, "edit customize", editHref[1])
+	if editDraft := draftQuery(t, editHref[1]); editDraft == "" || editDraft == newDraft {
+		t.Fatalf("edit draft %s is the new-plan draft %s", editDraft, newDraft)
+	}
+	if crossed := f.staff.must(http.StatusOK, "GET", screens[2].path+"?draft="+url.QueryEscape(newDraft), nil).body; strings.Contains(crossed, "Synthetic private note") {
+		t.Fatal("the edit screen opened the new plan's draft")
+	}
+	bad := planPageForms(t, f.staff.must(http.StatusOK, "GET", screens[0].path, nil).body, "/billing/plans/new")[0]
+	bad.Set("total", "not-money")
+	if refused := planSubmit(f.staff, "/billing/plans/new", bad); refused.code != http.StatusUnprocessableEntity || strings.Contains(refused.body, "draft=") {
+		t.Fatalf("invalid plan stored a draft: %d", refused.code)
+	}
 	editCustom := f.staff.must(http.StatusOK, "GET", html.UnescapeString(editHref[1]), nil).body
 	if !strings.Contains(editCustom, "Installment") || !strings.Contains(editCustom, "Send the plan") || !strings.Contains(editCustom, `data-panel="schedule"`) || !strings.Contains(editCustom, `data-panel="send"`) {
 		t.Fatal("Customize dropped the saved plan's schedule")
@@ -244,6 +259,15 @@ func TestPayScreensArrangeThroughTheAPI(t *testing.T) {
 
 // planReturnIsDraft requires a layout return address to carry only an opaque draft id.
 // The note, the amounts, and the record ids stay in the draft.
+func draftQuery(t *testing.T, raw string) string {
+	t.Helper()
+	u, err := url.Parse(html.UnescapeString(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.Query().Get("draft")
+}
+
 func planReturnIsDraft(t *testing.T, label, raw string) {
 	t.Helper()
 	raw = html.UnescapeString(raw)
