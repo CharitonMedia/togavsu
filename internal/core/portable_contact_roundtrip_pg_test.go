@@ -410,6 +410,19 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if lateReplacement.PortableStaging().InstallationID() != legacyID {
 		t.Fatal("opening the old volume replaced the restored provenance identity")
 	}
+	const oldOnlyRef = "previous-core-evidence"
+	legacyEvidence := portableimport.Evidence{
+		FirmID: lateRepo.InstallationID(), Reference: oldOnlyRef, Revision: reviewRevision,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset,
+		Payload: []byte(reviewEvidenceSecret),
+	}
+	oldSource, err := openPortableSource(lateRepo, dest.app.Audit, dest.app.Users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := oldSource.RegisterEvidence(ctx, roundTripAdmin(dest.adminID), legacyEvidence); err != nil {
+		t.Fatal(err)
+	}
 	lateHandler := lateReplacement.Handler()
 	dest.handler.Store(&lateHandler)
 	lateJob, err := newOpaqueJob()
@@ -431,6 +444,13 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if !strings.Contains(published.body, "Review status") || !strings.Contains(published.body, lateJob) {
 		t.Fatal("the replacement did not discover the late legacy upload")
 	}
+	var remembered string
+	if err := dest.app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate FROM portable_installation_identity WHERE singleton`).Scan(&remembered); err != nil {
+		t.Fatal(err)
+	}
+	if remembered != lateRepo.InstallationID() {
+		t.Fatal("review did not retain the audited namespace from the previous core")
+	}
 	lateEvidence := sourceIntakeForm()
 	lateEvidence.Set("csrf", dest.admin.csrf)
 	lateEvidence.Set("evidence_reference", "late-overlap-evidence")
@@ -444,6 +464,34 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	saved = dest.admin.do("POST", sourcePath(replacementJob), lateEvidence, "X-CSRF-Token", "")
 	if saved.code != http.StatusSeeOther || !strings.Contains(saved.loc, url.QueryEscape("Independent evidence saved.")) {
 		t.Fatalf("replacement evidence registration: %d %s", saved.code, saved.loc)
+	}
+	// A retained volume can contain a reference that was never registered
+	// in the restored database. Its pointer cannot veto an audited commit.
+	const foreignRef = "unrelated-volume-evidence"
+	foreignEvidence := legacyEvidence
+	foreignEvidence.Reference = foreignRef
+	foreignEvidence.Revision = reviewRevisionNext
+	if err := lateRepo.SaveEvidence(ctx, foreignEvidence); err != nil {
+		t.Fatal(err)
+	}
+	foreignJob := stageRoundTrip(t, dest.admin, raw)
+	foreignIntake := sourceIntakeForm()
+	foreignIntake.Set("csrf", dest.admin.csrf)
+	foreignIntake.Set("evidence_reference", foreignRef)
+	saved = dest.admin.do("POST", sourcePath(foreignJob), foreignIntake, "X-CSRF-Token", "")
+	if saved.code != http.StatusSeeOther || !strings.Contains(saved.loc, url.QueryEscape("Independent evidence saved.")) {
+		t.Fatalf("register evidence with an unrelated peer pointer: %d %s", saved.code, saved.loc)
+	}
+	release, err := lateReplacement.PortableStaging().HoldOverlapEvidenceAndScope(
+		portableimport.Scope{Owner: legacyID, Job: foreignJob}, foreignRef, lateRepo,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardErr := (&portableReviewAdmin{app: lateReplacement}).checkHeldCommitEvidence(ctx, foreignRef, reviewRevision)
+	release()
+	if guardErr != nil {
+		t.Fatalf("unregistered peer evidence blocked commit: %v", guardErr)
 	}
 	stalePage := dest.admin.must(http.StatusOK, "GET", lateReviewPath, nil)
 	if !strings.Contains(stalePage.body, "Save newer evidence revision") || strings.Contains(stalePage.body, reviewEvidenceSecret) {
@@ -482,6 +530,17 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	oldRevision := dest.admin.do("POST", sourcePath(restoredJob), lateEvidence, "X-CSRF-Token", "")
 	if oldRevision.code != http.StatusSeeOther || !strings.Contains(oldRevision.loc, url.QueryEscape(dashboard.PortableSourceStale)) {
 		t.Fatalf("restore accepted superseded evidence: %d %s", oldRevision.code, oldRevision.loc)
+	}
+	lateEvidence.Set("evidence_reference", oldOnlyRef)
+	lateEvidence.Set("evidence_payload", reviewNewerEvidence)
+	changedRevision := dest.admin.do("POST", sourcePath(restoredJob), lateEvidence, "X-CSRF-Token", "")
+	if changedRevision.code != http.StatusSeeOther || !strings.Contains(changedRevision.loc, url.QueryEscape(dashboard.PortableSourceStale)) {
+		t.Fatalf("restore accepted modified bytes for a current revision: %d %s", changedRevision.code, changedRevision.loc)
+	}
+	lateEvidence.Set("evidence_payload", reviewEvidenceSecret)
+	sameRevision := dest.admin.do("POST", sourcePath(restoredJob), lateEvidence, "X-CSRF-Token", "")
+	if sameRevision.code != http.StatusSeeOther || !strings.Contains(sameRevision.loc, url.QueryEscape("Independent evidence saved.")) {
+		t.Fatalf("restore rejected the original evidence bytes: %d %s", sameRevision.code, sameRevision.loc)
 	}
 }
 

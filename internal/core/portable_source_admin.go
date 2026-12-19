@@ -61,17 +61,6 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 		return err
 	}
 	defer releaseEvidence()
-	if a.app.portableOverlapPrimary != nil {
-		// Keep the audited legacy namespace in backup identity metadata so
-		// evidence history survives losing the volume during a later restore.
-		var candidate string
-		err := a.app.Pool.QueryRowContext(r.Context(), `UPDATE core.portable_installation_identity
-			SET legacy_candidate = $1 WHERE singleton AND legacy_candidate IN ('', $1)
-			RETURNING legacy_candidate`, install).Scan(&candidate)
-		if err != nil {
-			return sourceUnavailable()
-		}
-	}
 	if err := a.refuseBoundIntake(r.Context(), p, install, job); err != nil {
 		return err
 	}

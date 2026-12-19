@@ -135,6 +135,17 @@ func (a *portableReviewAdmin) checkHeldCommitEvidence(ctx context.Context, refer
 	if peer == nil {
 		return nil
 	}
+	owned, err := a.hasPeerEvidenceAudit(ctx, peer.InstallationID(), reference)
+	if err != nil {
+		return portableapproval.ErrStale
+	}
+	if !owned {
+		return nil
+	}
+	evidence, ok, _, err := a.repo().HeldEvidence(reference, revision)
+	if err != nil || !ok || a.checkOverlapRegistration(ctx, evidence) != nil {
+		return portableapproval.ErrStale
+	}
 	other, found, current, err := peer.HeldEvidence(reference, revision)
 	if err != nil || (peerPublished && !found) {
 		return portableapproval.ErrStale
@@ -147,11 +158,8 @@ func (a *portableReviewAdmin) checkHeldCommitEvidence(ctx context.Context, refer
 			return portableapproval.ErrStale
 		}
 	}
-	if found {
-		evidence, ok, _, err := a.repo().HeldEvidence(reference, revision)
-		if err != nil || !ok || !sameOverlapEvidence(evidence, other) {
-			return portableapproval.ErrStale
-		}
+	if found && !sameOverlapEvidence(evidence, other) {
+		return portableapproval.ErrStale
 	}
 	return nil
 }

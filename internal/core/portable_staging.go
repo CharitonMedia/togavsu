@@ -187,6 +187,12 @@ func hasAuditedStaging(ctx context.Context, repo *portableimport.Repository, job
 	return err == nil, err
 }
 
+func rememberLegacyStaging(ctx context.Context, pool *sql.DB, id string) error {
+	_, err := pool.ExecContext(ctx, `UPDATE core.portable_installation_identity
+		SET legacy_candidate = $1 WHERE singleton AND legacy_candidate = '' AND installation_id <> $1`, id)
+	return err
+}
+
 // openPortableOverlap supports uploads published by the previous core after
 // the replacement opened its repository. Only the recorded volume is eligible.
 func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durable, dataDir string, key []byte) (*portableReviewAdmin, error) {
@@ -212,6 +218,17 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 	// forJob checks database audit ownership before using this repository.
 	if candidate != "" && repo.InstallationID() != candidate {
 		return nil, nil
+	}
+	if candidate == "" {
+		verified, err := legacyPortableStagingID(ctx, app.Pool, nil, repo)
+		if err != nil {
+			return nil, err
+		}
+		if verified != "" {
+			if err := rememberLegacyStaging(ctx, app.Pool, verified); err != nil {
+				return nil, err
+			}
+		}
 	}
 	source, err := openPortableSource(repo, app.Audit, app.Users)
 	if err != nil {

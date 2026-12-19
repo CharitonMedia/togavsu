@@ -46,7 +46,9 @@ func (a *portableReviewAdmin) forJob(ctx context.Context, p domain.Principal, jo
 	}
 	legacy := a.app.portableOverlap
 	if scope, ok := legacy.ownedScope(ctx, p, job); ok && legacy.installOwned(scope) {
-		return legacy
+		if err := rememberLegacyStaging(ctx, a.app.Pool, scope.Owner); err == nil {
+			return legacy
+		}
 	}
 	return a
 }
@@ -92,14 +94,14 @@ func (a *portableReviewAdmin) overlapEvidenceHistory(ctx context.Context, refere
 	candidateID := portablesource.EvidenceRegistrationAuditEntityID(candidate, reference)
 	var first, newer sql.NullInt64
 	err = a.app.Pool.QueryRowContext(ctx, `WITH revisions AS (
-		SELECT new_value, MIN(created_at) AS first_published, BOOL_OR(entity_id = $3) AS on_peer
+		SELECT new_value, MIN(created_at) AS first_published, MAX(CASE WHEN entity_id = $3 THEN 1 ELSE 0 END) AS on_peer
 		FROM core.audit_log
 		WHERE entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $3, $4)
 		GROUP BY new_value
 	)
 	SELECT MAX(first_published) FILTER (WHERE new_value = $2),
 	       MAX(first_published) FILTER (WHERE new_value <> $2),
-	       COALESCE(BOOL_OR(on_peer) FILTER (WHERE new_value = $2), FALSE)
+	       COALESCE(MAX(on_peer) FILTER (WHERE new_value = $2), 0) = 1
 	FROM revisions`, localID, revision, peerID, candidateID).Scan(&first, &newer, &peerPublished)
 	return first.Valid && newer.Valid && newer.Int64 >= first.Int64, peerPublished, err
 }
@@ -116,25 +118,56 @@ func (a *portableReviewAdmin) checkOverlapEvidence(ctx context.Context, referenc
 }
 
 func (a *portableReviewAdmin) checkOverlapRegistration(ctx context.Context, evidence portableimport.Evidence) error {
-	stale, peerPublished, err := a.overlapEvidenceHistory(ctx, evidence.Reference, evidence.Revision)
+	if a.app.Pool == nil {
+		return nil
+	}
+	stale, _, err := a.overlapEvidenceHistory(ctx, evidence.Reference, evidence.Revision)
 	if err != nil {
 		return sourceUnavailable()
 	}
 	if stale {
 		return sourceStale()
 	}
-	if !peerPublished {
-		return nil
-	}
-	peer := a.overlapPeer()
-	other, ok, err := peer.Evidence(ctx, peer.InstallationID(), evidence.Reference, evidence.Revision)
-	if err != nil || !ok {
+	local, peer, candidate, err := a.evidenceAuditNamespaces(ctx)
+	if err != nil {
 		return sourceUnavailable()
 	}
-	if !sameOverlapEvidence(evidence, other) {
-		return sourceStale()
+	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, entity_id, old_value
+		FROM core.audit_log WHERE entity = 'portable_import_evidence' AND field = 'registration_published'
+		AND new_value = $1 AND entity_id IN ($2, $3, $4)`, evidence.Revision,
+		portablesource.EvidenceRegistrationAuditEntityID(local, evidence.Reference),
+		portablesource.EvidenceRegistrationAuditEntityID(peer, evidence.Reference),
+		portablesource.EvidenceRegistrationAuditEntityID(candidate, evidence.Reference))
+	if err != nil {
+		return sourceUnavailable()
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, entityID, previous string
+		if err := rows.Scan(&id, &entityID, &previous); err != nil {
+			return sourceUnavailable()
+		}
+		expected, err := portablesource.EvidencePublicationAuditID(entityID, previous, evidence)
+		if err != nil || id != string(expected) {
+			return sourceStale()
+		}
+	}
+	if rows.Err() != nil {
+		return sourceUnavailable()
 	}
 	return nil
+}
+
+// Legacy evidence is owned by this database only when a registration for the
+// reference was recorded here. An intent also covers a publisher interrupted
+// between advancing its staging pointer and recording the outcome.
+func (a *portableReviewAdmin) hasPeerEvidenceAudit(ctx context.Context, peer, reference string) (bool, error) {
+	var exists bool
+	err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM core.audit_log WHERE entity = 'portable_import_evidence'
+		AND entity_id = $1 AND field IN ('registration_intent', 'registration_published')
+	)`, portablesource.EvidenceRegistrationAuditEntityID(peer, reference)).Scan(&exists)
+	return exists, err
 }
 
 func sameOverlapEvidence(evidence, other portableimport.Evidence) bool {

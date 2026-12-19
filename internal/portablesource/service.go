@@ -148,8 +148,7 @@ func (s *Service) RegisterEvidence(ctx context.Context, principal domain.Princip
 	if !acceptable(evidence.Reference) || !acceptable(evidence.Revision) || !acceptable(evidence.Namespace) || !acceptable(evidence.SourceSystem) || !acceptable(evidence.DatasetID) {
 		return ErrUnavailable
 	}
-	payloadDigest := sha256.Sum256(evidence.Payload)
-	fingerprint := strings.Join([]string{evidence.Namespace, evidence.SourceSystem, evidence.DatasetID, hex.EncodeToString(payloadDigest[:])}, "\x00")
+	fingerprint := evidenceFingerprint(evidence)
 	err := s.store.SaveEvidenceWithAudit(ctx, evidence, func(published bool, previous string) error {
 		return s.auditRegistration(ctx, principal, published, "portable_import_evidence", evidence.FirmID, evidence.Reference, previous, evidence.Revision, fingerprint)
 	})
@@ -181,6 +180,17 @@ func ProfileRegistrationAuditIDs(profile portableimport.Profile) (domain.ID, dom
 	entityID := registrationAuditEntityID("portable_import_profile", profile.FirmID, profile.ID)
 	id, err := sourceAuditID(string(entityID), "registration_published", "", profile.Namespace, profile.SourceSystem+"\x00"+profile.DatasetID)
 	return entityID, id, err
+}
+
+// EvidencePublicationAuditID derives the original publication ID for the
+// submitted bytes and the predecessor recorded in the audit row.
+func EvidencePublicationAuditID(entityID, previous string, evidence portableimport.Evidence) (domain.ID, error) {
+	return sourceAuditID(entityID, "registration_published", previous, evidence.Revision, evidenceFingerprint(evidence))
+}
+
+func evidenceFingerprint(evidence portableimport.Evidence) string {
+	payloadDigest := sha256.Sum256(evidence.Payload)
+	return strings.Join([]string{evidence.Namespace, evidence.SourceSystem, evidence.DatasetID, hex.EncodeToString(payloadDigest[:])}, "\x00")
 }
 
 // EvidenceRegistrationAuditEntityID identifies audit rows for one evidence reference.
