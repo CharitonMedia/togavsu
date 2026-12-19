@@ -150,7 +150,7 @@ jobs:
             echo "XDG_STATE_HOME=$home/state"
             echo "XDG_CACHE_HOME=$home/cache"
           } >> "$GITHUB_ENV"
-          opencode --version
+          "$bin" --version  # GITHUB_PATH reaches later steps only.
       - name: Check Codex sign-in
         if: inputs.worker == 'codex'
         run: |
@@ -442,7 +442,8 @@ jobs:
             python3 -I -c 'import json, pathlib, sys; t = pathlib.Path(sys.argv[1]); print(json.dumps({"result": t.read_text(errors="replace") if t.exists() else "", "is_error": sys.argv[2] != "0", "subtype": "codex exit " + sys.argv[2]}))' \
               "$RUNNER_TEMP/lane-codex.txt" "$status" > "$RUNNER_TEMP/lane-claude.json"
             rm -f "$RUNNER_TEMP/lane-codex.txt"
-            [ "$status" = 0 ] || tail -c 20000 "$RUNNER_TEMP/lane-codex.log" > "$errors"
+            # Codex's log carries its build and test output too; only its last lines are its own exit message.
+            [ "$status" = 0 ] || tail -n 15 "$RUNNER_TEMP/lane-codex.log" > "$errors"
             rm -f "$RUNNER_TEMP/lane-codex.log"  # The transcript stays off the job log, as with the other workers.
             exit "$status"
           else
@@ -510,13 +511,17 @@ jobs:
               pass
           # A worker that failed on its usage limit says so in its error output or final message. Only the lines
           # that say so go to the controller, which moves the lane to the next worker; any other failure sends none.
-          LIMIT = re.compile(r"usage limit|rate[ -]?limit(?:ed)?|\bquota\b|too many requests|(?:HTTP|status|error|code)[ :]*429\b|out of credits"
-                             r"|insufficient (?:credits?|balance|funds)|credit balance|limit (?:reached|exceeded)"
-                             r"|hit (?:your|the) (?:\w+ )?limit|resource has been exhausted|exceeded your|request limit", re.I)
+          # Mirrors LIMIT_TEXT in scripts/build_controller.py: a provider's own words, not a topic the code is about.
+          LIMIT = re.compile(r"usage limit (?:reached|exceeded|hit)|(?:reached|exceeded|hit) (?:your|the) (?:\w+ )?(?:usage )?limit"
+                             r"|rate limit (?:reached|exceeded)|rate_limit_error|too many requests|(?:HTTP|status|error|code)[ :]*429\b"
+                             r"|out of credits|insufficient (?:credits?|balance|funds)|credit balance is too low"
+                             r"|resource has been exhausted|quota exceeded|exceeded your (?:\w+ )?quota", re.I)
           limit_text, retry_after = "", None
           if os.environ["CLAUDE_OUTCOME"] != "success":
               errors = (temp / "lane-errors.txt").read_text(errors="replace")[-20000:] if (temp / "lane-errors.txt").is_file() else ""
-              lines = (errors + "\n" + summary).splitlines()
+              # The CLI's own error output, and its final message only when it is a short one: a limit message is a line
+              # or two, while a summary of work done can name any topic, rate limiting included.
+              lines = (errors + ("\n" + summary if len(summary) <= 400 else "")).splitlines()
               # A worker may give its reset time on a line of its own, after the line that names the limit.
               RESET = re.compile(r"reset|try again|retry[- ]after|available again", re.I)
               limited = any(LIMIT.search(line) for line in lines)
