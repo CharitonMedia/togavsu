@@ -171,6 +171,11 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 	if form == nil {
 		form = url.Values{}
 	}
+	if !h.matterAllowed(ctx, p, form.Get("matter")) {
+		form = copyForm(form)
+		form.Del("matter")
+		form.Del("role")
+	}
 	if form.Get("idempotency_key") == "" {
 		form = copyForm(form)
 		if id, err := domain.NewID(); err == nil {

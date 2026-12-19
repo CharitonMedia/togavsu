@@ -1273,6 +1273,97 @@ func TestCaptureRestoreDropsWalledDuplicate(t *testing.T) {
 	}
 }
 
+func TestCaptureRestoreRechecksAttachedMatter(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	h := testHandler(t, f.svc)
+	code, body := postCapture(t, h, f.staff, url.Values{"text": {signatureFixture}, "kind": {"person"}})
+	if code != http.StatusOK {
+		t.Fatalf("capture %d %s", code, body)
+	}
+	capID := onlyCapture(t, h)
+	rejectedCreate := func() *httptest.ResponseRecorder {
+		t.Helper()
+		token, _ := csrf(t, h.Svc, f.staff, "/practice/contacts/new")
+		form := url.Values{
+			"csrf": {token}, "kind": {"person"}, "capture": {capID},
+			"idempotency_key": {"rejected-create"},
+			"given_name":      {"Jane"}, "family_name": {"Public"},
+			"matter": {"Estate of Vale"}, "role": {"client"},
+			"phone_1": {"12"},
+		}
+		req := authReq(http.MethodPost, "/practice/contacts", strings.NewReader(form.Encode()), f.staff)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+		res := httptest.NewRecorder()
+		h.Routes().ServeHTTP(res, req)
+		return res
+	}
+	res := rejectedCreate()
+	if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), "Estate of Vale") {
+		t.Fatalf("rejected create %d %s", res.Code, res.Body.String())
+	}
+	h.captureMu.Lock()
+	kept := h.captures[capID]
+	h.captureMu.Unlock()
+	if kept.form.Get("matter") != "Estate of Vale" || kept.form.Get("role") != "client" {
+		t.Fatalf("rejected create did not store the attached matter: %v", kept.form)
+	}
+	if got := openCapture(t, h, f.staff, capID); !strings.Contains(got, "Estate of Vale") || !strings.Contains(got, "Jane") {
+		t.Fatal("an accessible attached matter did not restore")
+	}
+	if err := f.svc.SetWall(ctx, f.admin, f.matter.ID, []domain.ID{f.attorney.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	got := openCapture(t, h, f.staff, capID)
+	if !strings.Contains(got, "Jane") {
+		t.Fatal("revoking the matter dropped the rest of the review")
+	}
+	review := got
+	if i := strings.Index(review, `id="contact-capture-review"`); i >= 0 {
+		review = review[i:]
+		if j := strings.Index(review, "</dl>"); j >= 0 {
+			review = review[:j]
+		}
+	}
+	for _, gone := range []string{"Estate of Vale", "<dt>matter</dt>", "<dt>role</dt>", `value="Estate of Vale"`} {
+		if strings.Contains(got, gone) {
+			t.Fatalf("revoked matter left %q in the restored page", gone)
+		}
+	}
+	if strings.Contains(review, "<dt>matter</dt>") || strings.Contains(review, "<dt>role</dt>") || strings.Contains(review, "Estate of Vale") {
+		t.Fatalf("restored review kept the revoked matter: %s", review)
+	}
+	h.captureMu.Lock()
+	kept = h.captures[capID]
+	h.captureMu.Unlock()
+	if _, ok := kept.form["matter"]; ok {
+		t.Fatalf("stored review kept the revoked matter: %v", kept.form)
+	}
+	if _, ok := kept.form["role"]; ok {
+		t.Fatalf("stored review kept the revoked matter role: %v", kept.form)
+	}
+	// A refused create posted with the now-revoked matter must not echo it either.
+	res = rejectedCreate()
+	if res.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("rejected create after the wall %d %s", res.Code, res.Body.String())
+	}
+	for _, gone := range []string{"Estate of Vale", "<dt>matter</dt>", "<dt>role</dt>", `value="Estate of Vale"`} {
+		if strings.Contains(res.Body.String(), gone) {
+			t.Fatalf("rejected create left revoked matter %q in the page", gone)
+		}
+	}
+	h.captureMu.Lock()
+	kept = h.captures[capID]
+	h.captureMu.Unlock()
+	if _, ok := kept.form["matter"]; ok {
+		t.Fatalf("rejected create stored the revoked matter: %v", kept.form)
+	}
+	if _, ok := kept.form["role"]; ok {
+		t.Fatalf("rejected create stored the revoked role: %v", kept.form)
+	}
+}
+
 func TestCaptureUpdateUsesCandidateKind(t *testing.T) {
 	f := newContactFixture(t)
 	ctx := context.Background()

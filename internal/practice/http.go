@@ -136,7 +136,7 @@ func (h *Handler) loadCapture(ctx context.Context, p domain.Principal, id string
 		h.captureMu.Unlock()
 		return "", nil, nil, false
 	}
-	file, version, seen := d.file, d.version, d.at
+	file, version, seen, matter := d.file, d.version, d.at, d.form.Get("matter")
 	var target domain.ID
 	if d.view != nil {
 		target = d.view.Target
@@ -163,6 +163,9 @@ func (h *Handler) loadCapture(ctx context.Context, p domain.Principal, id string
 			fresh = found
 		}
 	}
+	// An attached matter is an authorized reference too. If access was revoked, keep
+	// the review but drop the matter and its role from every copy.
+	matterAllowed := h.matterAllowed(ctx, p, matter)
 	h.captureMu.Lock()
 	defer h.captureMu.Unlock()
 	d, ok = h.captures[id]
@@ -173,6 +176,10 @@ func (h *Handler) loadCapture(ctx context.Context, p domain.Principal, id string
 	if now.Sub(d.at) > domain.SavedAnswerBackTTL {
 		delete(h.captures, id)
 		return "", nil, nil, false
+	}
+	if !matterAllowed {
+		delete(d.form, "matter")
+		delete(d.form, "role")
 	}
 	d.at = now
 	if d.view != nil {
@@ -186,6 +193,19 @@ func (h *Handler) loadCapture(ctx context.Context, p domain.Principal, id string
 		copied[k] = append([]string(nil), v...)
 	}
 	return d.kind, copied, d.view, true
+}
+
+// matterAllowed reports whether text names an open matter this caller may still read
+// and write. Blank text attaches no matter and is allowed.
+func (h *Handler) matterAllowed(ctx context.Context, p domain.Principal, text string) bool {
+	if strings.TrimSpace(text) == "" {
+		return true
+	}
+	if h == nil || h.Svc == nil {
+		return false
+	}
+	_, err := h.Svc.MatchMatter(ctx, p, text)
+	return err == nil
 }
 
 // reviewOrigin is the filed document behind a stored review. An empty id is a
