@@ -265,20 +265,6 @@ func TestPortableHistoryDigestAndPartialFailure(t *testing.T) {
 			t.Fatalf("err %v", err)
 		}
 	})
-	t.Run("canceled after earlier original", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		_, err := e.Service().ImportPortableHistory(ctx, e.Staff(), base, func(id string) (io.ReadCloser, error) {
-			if id == "ver-2" {
-				cancel()
-				return nil, ctx.Err()
-			}
-			return io.NopCloser(bytes.NewReader(first)), nil
-		})
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("err %v", err)
-		}
-	})
 	t.Run("later original", func(t *testing.T) {
 		stopped := errors.New("stopped after earlier original")
 		_, err := e.Service().ImportPortableHistory(ctx, e.Staff(), base, func(id string) (io.ReadCloser, error) {
@@ -324,6 +310,94 @@ func TestPortableHistoryDigestAndPartialFailure(t *testing.T) {
 	if readVersion(t, e, e.Staff(), got.FileID, got.Versions[0].VersionID) != string(first) || readVersion(t, e, e.Staff(), got.FileID, got.VersionID) != string(second) {
 		t.Fatal("retry did not keep both originals")
 	}
+}
+
+func TestPortableHistoryCancelRemovesStagedOriginal(t *testing.T) {
+	e := files.OpenTestEnv(t)
+	before := diskObjects(t, filepath.Join(e.Root(), "local"))
+	filesBefore := countRows(t, e, `SELECT count(*) FROM files`)
+	provenanceBefore := countRows(t, e, `SELECT count(*) FROM portable_document_provenance`)
+	versionsBefore := countRows(t, e, `SELECT count(*) FROM portable_document_version_provenance`)
+	auditsBefore := countRows(t, e, `SELECT count(*) FROM audit_log WHERE entity = 'file'`)
+	first := []byte("synthetic-cancel-v1")
+	second := []byte("synthetic-cancel-v2")
+	sum := sha256.Sum256([]byte("synthetic-cancel-archive"))
+	base := files.PortableHistory{
+		Name: "History.pdf", MatterID: e.OpenMatter(), ArchiveSHA256: hex.EncodeToString(sum[:]),
+		InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-cancel", SourceFileID: "file-1",
+		Versions: []files.PortableHistoryVersion{
+			{MediaType: "application/pdf", Size: int64(len(first)), SHA256: shaHex(first), SourceVersionID: "ver-1", SourceVersionNumber: 1},
+			{MediaType: "text/plain", Size: int64(len(second)), SHA256: shaHex(second), SourceVersionID: "ver-2", SourceVersionNumber: 2},
+		},
+	}
+	openFirst := func(id string) (io.ReadCloser, error) {
+		if id != "ver-1" {
+			t.Fatalf("opened %s before version 1 was stored", id)
+		}
+		return io.NopCloser(bytes.NewReader(first)), nil
+	}
+	t.Run("next original", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		_, err := e.Service().ImportPortableHistory(ctx, e.Staff(), base, func(id string) (io.ReadCloser, error) {
+			if id == "ver-1" {
+				return openFirst(id)
+			}
+			cancel()
+			return nil, ctx.Err()
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("reader close", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		_, err := e.Service().ImportPortableHistory(ctx, e.Staff(), base, func(id string) (io.ReadCloser, error) {
+			if id == "ver-1" {
+				return openFirst(id)
+			}
+			return cancelClose{Reader: bytes.NewReader(second), cancel: cancel}, nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err %v", err)
+		}
+	})
+	if !slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), before) {
+		t.Fatal("canceled import left a staged object")
+	}
+	if countRows(t, e, `SELECT count(*) FROM files`) != filesBefore || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != provenanceBefore || countRows(t, e, `SELECT count(*) FROM portable_document_version_provenance`) != versionsBefore {
+		t.Fatal("canceled import left a file or provenance row")
+	}
+	if countRows(t, e, `SELECT count(*) FROM audit_log WHERE entity = 'file'`) != auditsBefore {
+		t.Fatal("canceled import left a file audit")
+	}
+	got, err := e.Service().ImportPortableHistory(context.Background(), e.Staff(), base, func(id string) (io.ReadCloser, error) {
+		body := first
+		if id == "ver-2" {
+			body = second
+		}
+		return io.NopCloser(bytes.NewReader(body)), nil
+	})
+	if err != nil || got.Repeated || len(got.Versions) != 2 {
+		t.Fatalf("retry %+v %v", got, err)
+	}
+	if readVersion(t, e, e.Staff(), got.File.ID, got.Versions[0].VersionID) != string(first) || readVersion(t, e, e.Staff(), got.File.ID, got.Versions[1].VersionID) != string(second) {
+		t.Fatal("retry did not keep both originals")
+	}
+	if countRows(t, e, `SELECT count(*) FROM files`) != filesBefore+1 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != provenanceBefore+1 || countRows(t, e, `SELECT count(*) FROM portable_document_version_provenance`) != versionsBefore+2 {
+		t.Fatal("retry did not publish one history")
+	}
+}
+
+type cancelClose struct {
+	io.Reader
+	cancel context.CancelFunc
+}
+
+func (c cancelClose) Close() error {
+	c.cancel()
+	return context.Canceled
 }
 
 func assertHistory(t *testing.T, e *files.TestEnv, got portabledocuments.Imported, actor domain.Principal, folder domain.ID, parts []historyPart, archive []byte) {
