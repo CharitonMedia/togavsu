@@ -300,12 +300,16 @@ func (s *Service) allowed(ctx context.Context, p domain.Principal, record string
 		if err != nil {
 			return nil, err
 		}
-		if dec.Allow && record == "invoice" && p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) &&
+		if dec.Allow && (record == "invoice" || record == "trust_entry") && p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) &&
 			!p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAccountant) {
-			if s.d.ReadInvoice == nil {
+			read := s.d.ReadInvoice
+			if record == "trust_entry" {
+				read = s.d.ReadClientTrustEntry
+			}
+			if read == nil {
 				continue
 			}
-			if err := s.d.ReadInvoice(ctx, p, id); err != nil {
+			if err := read(ctx, p, id); err != nil {
 				var denied *domain.APIError
 				if errors.As(err, &denied) && (denied.Code == domain.CodeNotFound || denied.Code == domain.CodeForbidden) {
 					continue

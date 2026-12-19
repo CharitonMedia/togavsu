@@ -95,9 +95,9 @@ func TestAvailableDatesMatterPicker(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(html, "<strong>") || !strings.Contains(html, `name="matter_id" value="`+string(trust.ID)+`"`) {
 		t.Fatalf("picked page: %d", status)
 	}
-	// An unknown id typed into the URL is dropped, not echoed.
+	// An explicit unknown matter returns the same status as other matter reads.
 	status, html = get(t, srv.URL, f.staff, "/calendar/available-dates?matter_id="+string(missing))
-	if status != http.StatusOK || strings.Contains(html, string(missing)) {
+	if status != http.StatusNotFound || strings.Contains(html, string(missing)) {
 		t.Fatalf("unknown pick page: %d", status)
 	}
 	status, html = get(t, srv.URL, f.staff, "/calendar/available-dates?matter_q=s")

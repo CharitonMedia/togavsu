@@ -12,6 +12,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/trust"
 )
 
 // TestPGContactViewFollowsContactAccess: a contact-keyed published view shows a contact's
@@ -153,6 +154,11 @@ func TestPGClientModuleViewsFollowParentSharing(t *testing.T) {
 	raw := e.build(func(f map[string][]byte) {
 		man := string(f[modules.ManifestFile])
 		f[modules.ManifestFile] = []byte(strings.Replace(man, "  views:\n", `  views:
+    - name: trust_entry_status
+      record: trust_entry
+      key: entry_id
+      columns:
+        - name: body
     - name: note_status
       record: note
       key: note_id
@@ -168,6 +174,8 @@ func TestPGClientModuleViewsFollowParentSharing(t *testing.T) {
 CREATE TABLE invoice_status_rows (invoice_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE VIEW note_status AS SELECT note_id, body FROM note_status_rows;
 CREATE VIEW invoice_status AS SELECT invoice_id, body FROM invoice_status_rows;
+CREATE TABLE trust_entry_status_rows (entry_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE VIEW trust_entry_status AS SELECT entry_id, body FROM trust_entry_status_rows;
 `)
 	})
 	if r := e.do("POST", "/api/v1/modules", raw, e.as("admin")...); r.code != http.StatusAccepted {
@@ -225,6 +233,34 @@ CREATE VIEW invoice_status AS SELECT invoice_id, body FROM invoice_status_rows;
 			t.Fatalf("%s include returned %d rows, want %d: %v", record, len(includes[id][full]), want, err)
 		}
 	}
+	other, err := e.app.Practice.CreateContact(e.ctx, e.attorney, practice.ContactInput{Kind: practice.KindPerson, FullName: "Second Client Party"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.app.Practice.AddParty(e.ctx, e.attorney, e.open.ID, practice.PartyInput{ContactID: other.ID, Role: "client"}); err != nil {
+		t.Fatal(err)
+	}
+	account, err := e.app.Trust.CreateAccount(e.ctx, e.admin, trust.AccountInput{Bank: "Test Bank", Name: "IOLTA", IOLTA: true, LastFour: "4242"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []domain.ID{contact.ID, other.ID} {
+		entry, err := e.app.Trust.Post(e.ctx, e.admin, trust.PostInput{TrustAccountID: account.ID,
+			ClientID: owner, MatterID: e.open.ID, EntryType: "deposit", AmountCents: 10000, Method: "check", Description: "Retainer"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mdb.ExecContext(e.ctx, `INSERT INTO trust_entry_status_rows VALUES ($1, 'posted')`, entry.Entry.ID); err != nil {
+			t.Fatal(err)
+		}
+		check(e.staff, "trust_entry", entry.Entry.ID, 1)
+		want := 0
+		if owner == contact.ID {
+			want = 1
+		}
+		check(client, "trust_entry", entry.Entry.ID, want)
+	}
+
 	check(e.staff, "note", note.ID, 1)
 	check(e.staff, "invoice", invoice.ID, 1)
 	check(client, "note", note.ID, 0)

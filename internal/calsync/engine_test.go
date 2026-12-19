@@ -1597,3 +1597,44 @@ func TestQueuedCalendarUpdateResumesWhenOwnerReactivated(t *testing.T) {
 		t.Fatalf("queued update did not resume for the reactivated owner: %+v", remote)
 	}
 }
+
+func TestBusyRefreshKeepsAnEditQueuedDuringProviderPatch(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		name := "success"
+		if refused {
+			name = "refused"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.set(SettingDetail, DetailBusy)
+			event := f.hearing("Original hearing title")
+			f.pull(f.firm)
+			title := "New title while paused"
+			f.set(SettingDetail, DetailTitle)
+			f.provider = beforePatchProvider{Provider: f.fake, beforePatch: func() {
+				f.set(SettingPaused, "true")
+				if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, event.ID, calendar.EventPatch{Title: &title}); err != nil {
+					t.Fatal(err)
+				}
+				if refused {
+					f.fake.FailNext("patch", calfake.Errorf("provider refused refresh"))
+				}
+			}}
+			f.sync.Forget(f.acct.ID)
+			f.pull(f.firm)
+			pending, err := f.mem.Pending(f.ctx)
+			if err != nil || len(pending) != 1 || pending[0].Pending != OpUpdate || pending[0].Attempts != 0 {
+				t.Fatalf("paused update disappeared during refresh: %+v %v", pending, err)
+			}
+			f.provider = nil
+			f.sync.Forget(f.acct.ID)
+			f.set(SettingPaused, "false")
+			if err := f.sync.Flush(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if remote := f.remote(firmCal, event); remote.Title != title {
+				t.Fatalf("queued title did not reach outside calendar: %+v", remote)
+			}
+		})
+	}
+}

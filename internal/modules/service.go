@@ -80,6 +80,8 @@ type Deps struct {
 	FileReadable func(ctx context.Context, moduleID string, fileID domain.ID) (bool, error)
 	// ReadInvoice checks invoice visibility without marking it viewed. Nil denies client reads.
 	ReadInvoice func(context.Context, domain.Principal, domain.ID) error
+	// ReadClientTrustEntry checks that the linked contact owns a client ledger entry.
+	ReadClientTrustEntry func(context.Context, domain.Principal, domain.ID) error
 	// PaymentRecordReadable applies billing's live read policy to contact-only payment
 	// extensions and views. Nil refuses those rows.
 	PaymentRecordReadable func(context.Context, domain.Principal, domain.ID) (bool, error)

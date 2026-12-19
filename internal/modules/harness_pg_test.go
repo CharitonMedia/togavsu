@@ -190,7 +190,7 @@ func (e *env) trustKey(name string, pub ed25519.PublicKey) domain.ID {
 func (e *env) service(t *testing.T, now func() time.Time, configure ...func(*modules.Deps)) *modules.Service {
 	t.Helper()
 	app := e.app
-	deps := modules.Deps{DB: app.Pool, Key: testKey, Audit: app.Audit, Settings: app.Settings, Matters: app.Practice.Policy.Matters, Contacts: app.Practice, Signing: e.market, ReadInvoice: app.Billing.CheckInvoiceRead,
+	deps := modules.Deps{DB: app.Pool, Key: testKey, Audit: app.Audit, Settings: app.Settings, Matters: app.Practice.Policy.Matters, Contacts: app.Practice, Signing: e.market, ReadInvoice: app.Billing.CheckInvoiceRead, ReadClientTrustEntry: app.Trust.CheckClientTrustEntry,
 		Users: app.Users, Tokens: modules.IdentityTokens{Svc: app.Identity}, Help: e.help, Widgets: e.cat, Runtime: e.rt, Backups: e.backups, Now: now}
 	for _, set := range configure {
 		set(&deps)

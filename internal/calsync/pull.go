@@ -148,6 +148,7 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, win Window, r
 				return err
 			}
 			pay.IfMatch, pay.RestoreVisibility = c.ETag, true
+			before := c
 			remote, err := lk.provider.Patch(ctx, lk.link.ExternalCalendarID, c.ExternalID, pay)
 			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrPrecondition) {
 				break
@@ -156,15 +157,30 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, win Window, r
 				lk.run.lastError = plainError(e.failed(ctx, lk.link, c.EventID, err))
 				// A refresh has no pending operation. SyncNow resets its retry budget
 				// for the next pull, leaving it outside the pre-pull write queue.
-				if err := e.markFailed(ctx, c, lk.run.limit, err); err != nil {
+				c.LastError = plainError(err)
+				c.Attempts++
+				if c.Attempts >= lk.run.limit {
+					c.State = StateFailed
+				}
+				saved, err := e.d.Store.SaveRefresh(ctx, before, c)
+				if err != nil {
 					return err
+				}
+				if saved && c.State == StateFailed {
+					if err := e.auditNote(ctx, gaveUp(c)); err != nil {
+						return err
+					}
 				}
 				break
 			}
 			c.ExternalID, c.ETag, c.ExternalUpdated, c.LastPushed, c.Busy = remote.ID, remote.ETag, remote.Updated, e.now(), false
 			c.LastError, c.Attempts = "", noTries
-			if err := e.d.Store.PutCopy(ctx, c); err != nil {
+			saved, err := e.d.Store.SaveRefresh(ctx, before, c)
+			if err != nil {
 				return err
+			}
+			if !saved {
+				break
 			}
 			if err := e.auditNote(ctx, auditNote{link: lk.link.ID, field: "push", text: fmt.Sprintf("Refreshed calendar event %s", c.EventID)}); err != nil {
 				return err

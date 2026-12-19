@@ -132,6 +132,8 @@ type Store interface {
 	// CopyByExternal finds the copy of an outside event; repository.ErrNotFound if none.
 	CopyByExternal(ctx context.Context, link domain.ID, external string) (Copy, error)
 	PutCopy(ctx context.Context, c Copy) error
+	// SaveRefresh saves the result only while the reconciled copy is unchanged.
+	SaveRefresh(ctx context.Context, before, after Copy) (bool, error)
 	DeleteCopy(ctx context.Context, id domain.ID) error
 	// Pending lists not-sent copies in the order they were changed.
 	Pending(ctx context.Context) ([]Copy, error)
@@ -280,6 +282,16 @@ func (m *Memory) PutCopy(_ context.Context, c Copy) error {
 	}
 	m.copies[c.ID] = c
 	return nil
+}
+
+func (m *Memory) SaveRefresh(_ context.Context, before, after Copy) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.copies[before.ID] != before {
+		return false, nil
+	}
+	m.copies[after.ID] = after
+	return true, nil
 }
 
 func (m *Memory) DeleteCopy(_ context.Context, id domain.ID) error {
