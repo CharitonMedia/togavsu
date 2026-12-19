@@ -536,6 +536,16 @@ func (s *Service) List(ctx context.Context, p domain.Principal, q ListQuery) ([]
 		fq.Folder = &folder
 	}
 	views := map[domain.ID]domain.MatterView{}
+	if q.MatterID != "" {
+		view, err := s.policy.Matters.View(ctx, p, q.MatterID)
+		if err != nil {
+			return nil, "", err
+		}
+		if clientOnly(p) && !view.ClientMatter {
+			return nil, "", domain.NotFound("matter")
+		}
+		views[q.MatterID] = view
+	}
 	var out []FileView
 	for {
 		if q.Limit > int(zero) {

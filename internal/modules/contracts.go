@@ -356,6 +356,11 @@ func (s *Service) callContract(ctx context.Context, p domain.Principal, contract
 	if !ok {
 		return 0, nil, nil, domain.NotFound("operation")
 	}
+	if contract == smsSendContract && operation == "send" && contextToken == "" {
+		if refusal := s.authorizeAutomatedSMS(ctx, p, body); refusal != nil {
+			return http.StatusOK, http.Header{"Content-Type": {"application/json"}}, refusal, nil
+		}
+	}
 	if s.d.Runtime == nil {
 		return 0, nil, nil, domain.Conflict("module runtime is not available")
 	}

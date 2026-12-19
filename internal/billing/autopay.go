@@ -2657,6 +2657,18 @@ func (s *Service) autopayUserActive(ctx context.Context, user domain.ID) bool {
 	return err == nil
 }
 
+// autopayPayerMayReceiveDetails applies the live portal policy before disclosing
+// invoice details to the enrolled payer.
+func (s *Service) autopayPayerMayReceiveDetails(ctx context.Context, ap InvoiceAutopay) bool {
+	u, err := s.d.Practice.User(ctx, ap.ClientUserID)
+	if err != nil || !u.Active {
+		return false
+	}
+	roles, err := domain.ParseRoles(u.Roles)
+	p := domain.Principal{UserID: u.ID, Roles: roles}
+	return err == nil && ClientOnly(p) && s.autopayAccess(ctx, p, ap, domain.ActionRead) == nil
+}
+
 // autopayPayerGoneText tells staff why the payer got no autopay email. A payer who is no
 // longer a client party on the matter (autopayPayerStands, the check scheduling uses) has
 // lost portal access to it, so an autopay email to them names no invoice, amount, date or
@@ -2713,6 +2725,8 @@ func (s *Service) overLimitEmail(ctx context.Context, ap InvoiceAutopay, inv Inv
 	switch {
 	case !s.autopayPayerStands(ap):
 		told = autopayPayerGoneText
+	case !s.autopayPayerMayReceiveDetails(ctx, ap):
+		told = "The payer's client portal access is inactive, so Togavsu sent them no email about it."
 	default:
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
 			"Invoice %s from %s on %s has a balance of %s, which is over your autopay limit of %s per invoice. It won't be charged automatically. Please pay it from your client portal or contact the firm.%s",
@@ -2751,6 +2765,8 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 	switch {
 	case !s.autopayPayerStands(ap):
 		told = autopayPayerGoneText
+	case !s.autopayPayerMayReceiveDetails(ctx, ap):
+		told = "The payer's client portal access is inactive, so Togavsu sent them no email about it."
 	default:
 		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
 			"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open. %s may try the same charge again by itself over the next few days; %s%s",

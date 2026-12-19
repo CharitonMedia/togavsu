@@ -719,6 +719,43 @@ func TestCAL09MatterEventsGoOutAtTheSyncDetail(t *testing.T) {
 	}
 }
 
+func TestDeactivatedCalendarOwnerReceivesNoQueuedOrNewUpdates(t *testing.T) {
+	f := newFixture(t)
+	f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID})
+	f.set(SettingDetail, DetailFull)
+	event := f.event(f.jordan, calendar.EventInput{Title: "Motion hearing", Kind: calendar.KindCourtDate, MatterID: f.matter.ID,
+		StartsAt: f.at(23, 15), EndsAt: f.at(23, 16), Attendees: []domain.ID{f.riley.UserID}})
+	f.remote(rileyCal, event)
+	f.set(SettingPaused, "true")
+	title := "Queued hearing update"
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, event.ID, calendar.EventPatch{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	user, err := f.pm.User(f.ctx, f.riley.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user.Active = false
+	if err := f.pm.PutUser(f.ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.fake.Calls())
+	f.set(SettingPaused, "false")
+	if err := f.sync.Flush(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.remote(firmCal, event)
+	title = "New hearing update"
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, event.ID, calendar.EventPatch{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range f.fake.Calls()[before:] {
+		if call.Calendar == rileyCal && (call.Op == "insert" || call.Op == "patch") {
+			t.Fatalf("event details reached an inactive user's calendar: %+v", call)
+		}
+	}
+}
+
 // CAL-10: title_and_matter sends no notes, busy_only no title, full the notes.
 func TestCAL10DetailLevels(t *testing.T) {
 	f := newFixture(t)

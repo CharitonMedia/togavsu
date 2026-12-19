@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 type deliveryTestMailer func(context.Context, Message) error
@@ -143,5 +144,57 @@ func TestMissedChargeEmailGivesEveryRecipientTheDetails(t *testing.T) {
 	}
 	if len(attempted) != 1 || len(attempted[0].To) != 3 || !strings.Contains(attempted[0].Text, "synthetic-transaction") || !strings.Contains(attempted[0].Text, "123.45") {
 		t.Fatalf("missed-charge email: %+v", attempted)
+	}
+}
+
+func TestAutopayNoticesRequireLivePortalAccess(t *testing.T) {
+	f, _, payer, matter, contact, _ := pmsFixture(t)
+	ap := InvoiceAutopay{MatterID: matter, ContactID: contact, ClientUserID: payer.UserID}
+	inv := Invoice{Invoice: domain.Invoice{MatterID: matter, Number: "SYNTHETIC-001", BalanceDueCents: 2400}}
+	charge := AutopayCharge{AmountCents: 2400}
+	var payerMail []Message
+	f.svc.d.Mail = deliveryTestMailer(func(_ context.Context, mail Message) error {
+		for _, to := range mail.To {
+			if to == "cora@example.test" {
+				payerMail = append(payerMail, mail)
+			}
+		}
+		return nil
+	})
+	send := func() {
+		f.svc.overLimitEmail(f.ctx, ap, inv)
+		f.svc.failedEmail(f.ctx, ap, inv, charge)
+	}
+	send()
+	if len(payerMail) != 2 {
+		t.Fatalf("active payer got %d notices, want 2", len(payerMail))
+	}
+	user, err := f.pm.User(f.ctx, payer.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user.Active = false
+	if err := f.pm.PutUser(f.ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	send()
+	if len(payerMail) != 2 {
+		t.Fatalf("deactivated payer received invoice details: %v", payerMail[2:])
+	}
+	user.Active = true
+	if err := f.pm.PutUser(f.ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	row, err := f.pm.Matter(f.ctx, matter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Status, row.ClosedOn = practice.StatusClosed, "2000-01-01"
+	if err := f.pm.UpdateMatter(f.ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	send()
+	if len(payerMail) != 2 {
+		t.Fatalf("payer outside the access window received invoice details: %v", payerMail[2:])
 	}
 }

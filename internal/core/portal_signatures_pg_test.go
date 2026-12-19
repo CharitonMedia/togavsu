@@ -3,9 +3,12 @@ package core
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +31,10 @@ container:
 permissions:
   - scope: files:read
   - scope: matters:read
+  - scope: contracts:call
+    reason: Send signing reminders.
+consumes:
+  - contract: sms.send.v1
 tabs:
   - id: sign
     title: Sign
@@ -207,6 +214,8 @@ func TestCORE42SignatureLink(t *testing.T) {
 	slot(ids["attorney"], attyFile, open, avery, "awaiting_client", nil)
 	_ = otherFile
 
+	testAutomatedSigningSMS(t, x, dep.Secrets["togavsu_api_token"], open, avery, second, ids["open"], ids["unknown"])
+
 	// A module holding invoices:read gets the address; staff get the same one.
 	link := str(t, asModule.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil).json, "url")
 	want := "https://firm.example/portal/signatures/" + ids["open"]
@@ -332,5 +341,86 @@ func TestCORE42SignatureLink(t *testing.T) {
 	}
 	if r := asModule.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil); r.code != http.StatusConflict {
 		t.Errorf("signature link with the signing module off: %d %s", r.code, r.body)
+	}
+}
+
+// Exercise the existing reminder envelope and grant against a linked provider
+// that resolves the portal URL with its own bearer, as texting does.
+func testAutomatedSigningSMS(t *testing.T, x *ext, consumerToken, matter, contact, unrelated, request, missing string) {
+	t.Helper()
+	var delivered atomic.Int32
+	x.rt.Serve("texting", func(m testkit.Module) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			delivered.Add(1)
+			body, err := io.ReadAll(r.Body)
+			sender, verifyErr := modules.VerifyWebhookSender(m.WebhookSecret, r.Header, body, time.Now(), 0)
+			if err != nil || verifyErr != nil || sender != "lawpay-docuseal" || r.Header.Get(modules.ContextHeader) != "" {
+				t.Errorf("provider received unexpected request: sender=%q read=%v verify=%v", sender, err, verifyErr)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			var env struct {
+				Input struct {
+					Body     string `json:"body"`
+					LinkKind string `json:"link_kind"`
+					LinkID   string `json:"link_id"`
+				} `json:"input"`
+			}
+			if err := json.Unmarshal(body, &env); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			provider := newClient(t, x.srv.URL)
+			provider.bearer = m.Token
+			reply := provider.do("GET", "/api/v1/portal/links?kind="+env.Input.LinkKind+"&id="+env.Input.LinkID, nil)
+			if reply.code != http.StatusOK || reply.json["url"] != "https://firm.example/portal/signatures/"+request || !strings.Contains(env.Input.Body, "{link}") {
+				t.Errorf("provider signing link: %d %s", reply.code, reply.body)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":"synthetic-text","status":"sent"}}`))
+		})
+	})
+	pkg := x.build(func(f map[string][]byte) {
+		f[modules.ManifestFile] = patchManifest(f[modules.ManifestFile], "texting", "Texting fixture",
+			"  - scope: contracts:provide\n    reason: Provide SMS.\n  - scope: invoices:read\n    reason: Resolve portal links.\n",
+			"provides:\n  - contract: sms.send.v1\n    operations:\n      - name: send\n        path: /send\n")
+	})
+	if _, problem := x.tabForm(x.admin, "install", nil, pkg); problem != "" {
+		t.Fatalf("install texting fixture: %s", problem)
+	}
+	x.approveOnTab("texting")
+	x.admin.must(http.StatusCreated, "POST", "/api/v1/modules/contract-links", map[string]any{
+		"contract": "sms.send.v1", "consumer_id": "lawpay-docuseal", "provider_id": "texting",
+	})
+	consumer := newClient(t, x.srv.URL)
+	consumer.bearer = consumerToken
+	send := func(matterID, contactID string) map[string]any {
+		id, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return consumer.must(http.StatusOK, "POST", "/api/v1/modules/contracts/sms.send.v1/send", map[string]any{
+			"request_id": id,
+			"input":      map[string]string{"matter_id": matterID, "contact_id": contactID, "body": "Please sign: {link}", "kind": "reminder", "link_kind": "signature", "link_id": request},
+		}).json
+	}
+	if response := send(matter, contact); response["ok"] != true {
+		t.Fatalf("signing reminder: %v", response)
+	}
+	for _, tc := range []struct{ matter, contact, code string }{
+		{missing, contact, "not_allowed"},
+		{matter, unrelated, "invalid_input"},
+	} {
+		response := send(tc.matter, tc.contact)
+		problem, _ := response["error"].(map[string]any)
+		if response["ok"] != false || problem["code"] != tc.code {
+			t.Fatalf("refused reminder: %v, want %s", response, tc.code)
+		}
+	}
+	if got := delivered.Load(); got != 1 {
+		t.Fatalf("provider received %d requests, want 1", got)
 	}
 }

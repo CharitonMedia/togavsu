@@ -323,7 +323,14 @@ func (e *Engine) targets(ctx context.Context, row calendar.Event, copies []Copy)
 				continue
 			}
 			for _, l := range links {
-				if l.ID == c.LinkID {
+				if l.ID != c.LinkID {
+					continue
+				}
+				active, err := e.activeLinkOwner(ctx, l)
+				if err != nil {
+					return nil, err
+				}
+				if active {
 					out = append(out, target{link: l, detail: DetailTitle})
 				}
 			}
@@ -343,11 +350,34 @@ func (e *Engine) targets(ctx context.Context, row calendar.Event, copies []Copy)
 	}
 	var out []target
 	for _, l := range links {
-		if l.Firm() || people[l.OwnerUserID] {
+		if !l.Firm() && !people[l.OwnerUserID] {
+			continue
+		}
+		active, err := e.activeLinkOwner(ctx, l)
+		if err != nil {
+			return nil, err
+		}
+		if active {
 			out = append(out, target{link: l, detail: detail})
 		}
 	}
 	return out, nil
+}
+
+// activeLinkOwner keeps personal calendar delivery tied to an active account.
+func (e *Engine) activeLinkOwner(ctx context.Context, link Link) (bool, error) {
+	if link.Firm() {
+		return true, nil
+	}
+	user, err := e.d.Users.Get(ctx, link.OwnerUserID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil || !user.Active {
+		return false, err
+	}
+	_, err = domain.ParseRoles(user.Roles)
+	return err == nil, nil
 }
 
 // render cuts row to what one outside calendar may hold (calendar.sync_detail).
@@ -571,7 +601,7 @@ func (e *Engine) reconcile(ctx context.Context, prev, next calendar.Event, skip 
 		}
 	}
 	for _, c := range copies {
-		if wanted[c.LinkID] || c.LinkID == skip {
+		if wanted[c.LinkID] || c.LinkID == skip || (next.IsExternal() && c.Source) {
 			continue
 		}
 		if paused {
@@ -812,27 +842,30 @@ func (e *Engine) flushOne(ctx context.Context, c Copy, limit int) error {
 		}
 		return err
 	}
-	link, err := e.d.Store.Link(ctx, c.LinkID)
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return e.d.Store.DeleteCopy(ctx, c.ID)
-		}
-		return err
-	}
-	detail := DetailTitle
 	targets, err := e.targets(ctx, row, []Copy{c})
 	if err != nil {
 		return err
 	}
 	for _, t := range targets {
-		if t.link.ID == link.ID {
-			detail = t.detail
+		if t.link.ID != c.LinkID {
+			continue
 		}
+		if err := e.pushOne(ctx, w, c, t, calendar.Event{}, row); err != nil {
+			return e.markFailed(ctx, c, limit, err)
+		}
+		return w.Save(ctx)
 	}
-	if err := e.pushOne(ctx, w, c, target{link: link, detail: detail}, calendar.Event{}, row); err != nil {
-		return e.markFailed(ctx, c, limit, err)
+	// A queued update may outlive its intended recipient. Keep the mapping for
+	// an existing remote copy, but cancel the pending write.
+	_, err = e.d.Store.Link(ctx, c.LinkID)
+	if errors.Is(err, repository.ErrNotFound) || (err == nil && c.ExternalID == "") {
+		return e.d.Store.DeleteCopy(ctx, c.ID)
 	}
-	return w.Save(ctx)
+	if err != nil {
+		return err
+	}
+	c.State, c.Pending, c.LastError, c.Attempts = StateSent, "", "", noTries
+	return e.d.Store.PutCopy(ctx, c)
 }
 
 // markFailed records one refused try on a waiting copy, with the provider's message.

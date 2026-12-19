@@ -77,6 +77,18 @@ func TestPGEveryFirmUserReachesEveryMatter(t *testing.T) {
 			t.Fatalf("GET %s = %d", path, resp.StatusCode)
 		}
 	}
+	missing, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	absent, err := http.Get(srv.URL + "/api/v1/files?matter_id=" + string(missing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	absent.Body.Close()
+	if absent.StatusCode != http.StatusNotFound {
+		t.Fatalf("list files for missing matter: %d", absent.StatusCode)
+	}
 	resp, err := http.Get(srv.URL + "/api/v1/files?q=quokka")
 	if err != nil {
 		t.Fatal(err)
