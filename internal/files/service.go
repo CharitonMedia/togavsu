@@ -179,8 +179,7 @@ func New(cfg Config) (*Service, error) {
 		policy: domain.Policy{Walls: cfg.Walls}, mail: cfg.Mail,
 		blobKey: derive(cfg.Key, "togavsu/storage/bytes"), configKey: derive(cfg.Key, "togavsu/storage/settings"),
 		staging: cfg.StagingDir, http: cfg.HTTP, now: cfg.Now, newID: domain.NewID, onVersion: cfg.OnVersion,
-		queueArrival: cfg.QueueArrival,
-		adapters: map[domain.ID]cached{}, running: map[domain.ID]bool{}, drops: map[string]dropSeen{},
+		queueArrival: cfg.QueueArrival, adapters: map[domain.ID]cached{}, running: map[domain.ID]bool{}, drops: map[string]dropSeen{},
 		removeDrop: os.Remove,
 	}, nil
 }
