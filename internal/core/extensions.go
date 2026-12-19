@@ -112,6 +112,8 @@ func (x *extensions) openModules(a *App, cfg Config, ui *UI, now func() time.Tim
 	x.Modules = svc
 	ui.Dashboard.SetModuleQuickCreates(svc.QuickCreates)
 	x.modH = modules.NewHandler(svc, a.moduleCaller)
+	x.modH.Idem = a.layoutIdem
+	x.modH.Remember = a.rememberLayoutIdem
 	x.modH.FirmName = func(ctx context.Context) string {
 		v, err := a.Settings.Get(ctx, "firm.name")
 		if err != nil {

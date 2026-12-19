@@ -183,6 +183,8 @@
           create.id = "contact-capture-apply";
           add(create, "csrf", csrf());
           add(create, "kind", cand.kind || (field(form, "kind") ? field(form, "kind").value : "person"));
+          var cap = reviewID(data);
+          if (cap) add(create, "capture", cap);
           add(create, "idempotency_key", idem());
           Object.keys(cand.fields || {}).forEach(function (name) {
             if (cand.fields[name]) add(create, name, cand.fields[name]);

@@ -207,10 +207,17 @@ func (s *Service) ModuleSaveSetup(ctx context.Context, p domain.Principal, modul
 	if err != nil {
 		return Layout{}, err
 	}
+	nid, err := s.d.IDs()
+	if err != nil {
+		return Layout{}, err
+	}
 	var l Layout
-	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "save", "", name, "layout.created"), "layout.created", "Saved a layout setup", func(ctx context.Context) error {
+	// One record for this save, under the setup id, attributed to the module.
+	// The nested save writes the row and does not audit again.
+	change := audit.Change{Entity: "layout", EntityID: nid, Field: "save", Old: "", New: name, Reason: "layout.created"}
+	err = s.commitLayout(ctx, p, change, "layout.created", "Saved a layout setup", func(ctx context.Context) error {
 		var err error
-		l, err = s.SaveLayoutOn(ctx, p, id, name, ws)
+		l, err = s.saveLayout(ctx, p, id, name, ws, nid)
 		if err != nil || !makeDefault {
 			return err
 		}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -205,6 +206,22 @@ func (a *App) idemLookup(ctx context.Context, p domain.Principal, op, key string
 		return "", idemResult{}, false, nil
 	}
 	return hash, idemResult{Status: status, Body: json.RawMessage(response)}, true, nil
+}
+
+// rememberLayoutIdem stores a refused layout answer after the mutation's
+// transaction rolled back. A retry inside the retention window replays it.
+func (a *App) rememberLayoutIdem(ctx context.Context, p domain.Principal, op, key string, body []byte, status int, response []byte) error {
+	if key == "" || status < http.StatusBadRequest || status >= http.StatusInternalServerError {
+		return nil
+	}
+	keep, err := a.idemKeep(ctx)
+	if err != nil {
+		return err
+	}
+	_, _, err = a.idempotentTxKeep(ctx, p, op, key, body, keep, func(context.Context) (idemResult, error) {
+		return idemResult{Status: status, Body: json.RawMessage(response)}, nil
+	})
+	return err
 }
 
 // idemConflict is the refusal for a key reused with a different body.

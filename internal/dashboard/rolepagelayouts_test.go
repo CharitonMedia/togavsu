@@ -87,3 +87,29 @@ func TestRoleStartingLayoutOnAPage(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A role layout that names a panel the page no longer has is read without that
+// panel, and the panels that remain keep their places. Saving that answer succeeds.
+func TestRoleLayoutDropsARemovedPanel(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t, nil)
+	page := pagelayout.Page{ID: "role-drop", Title: "Drop", Panels: []pagelayout.Panel{{ID: "keep"}, {ID: "gone"}}}
+	if err := svc.RegisterPage(page); err != nil {
+		t.Fatal(err)
+	}
+	stored := []LayoutWidget{place("keep", false, false, 0), place("gone", true, false, 3)}
+	if _, err := svc.SetRoleLayoutOn(ctx, adminP, "staff", "role-drop", stored); err != nil {
+		t.Fatal(err)
+	}
+	page.Panels = []pagelayout.Panel{{ID: "keep"}}
+	if err := svc.RegisterPage(page); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.GetRoleLayoutOn(ctx, adminP, "staff", "role-drop")
+	if err != nil || len(got.Widgets) != 1 || got.Widgets[0].WidgetID != "keep" || got.Widgets[0].Y != 0 || got.Widgets[0].X != 0 {
+		t.Fatalf("role layout after removal %+v %v", got.Widgets, err)
+	}
+	if _, err := svc.SetRoleLayoutOn(ctx, adminP, "staff", "role-drop", got.Widgets); err != nil {
+		t.Fatalf("round trip: %v", err)
+	}
+}

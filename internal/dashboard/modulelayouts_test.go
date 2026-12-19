@@ -246,6 +246,12 @@ func TestModulePrincipalUsesOnlyItsPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := svc.ApplyLayoutOn(ctx, own, "", saved.ID); err != nil {
+		t.Fatalf("module applied its own setup by id: %v", err)
+	}
+	if _, err := svc.ApplyLayoutOn(ctx, other, "", saved.ID); code(err) != domain.CodeNotFound {
+		t.Fatalf("other module applied the setup: %v", err)
+	}
 	if _, err := svc.Layout(ctx, own, saved.ID); err != nil {
 		t.Fatal(err)
 	}

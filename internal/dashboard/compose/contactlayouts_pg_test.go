@@ -187,6 +187,60 @@ func TestContactCaptureUsesLiveForm(t *testing.T) {
 	}
 }
 
+// A refused create keeps the review when Contact details is hidden. One case
+// corrects the phone and saves. Another cancels, and the old address cannot restore it.
+func TestRejectedCaptureCreateStaysReviewable(t *testing.T) {
+	e := newEnv(t)
+	e.staff.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/form/hide?page=practice-contact-new", nil)
+	card := "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Lovelace;Ada;;;\r\nFN:Ada Lovelace\r\nEMAIL:ada.fix@example.test\r\nEND:VCARD\r\n"
+	open := func(text string) (string, string) {
+		t.Helper()
+		res := e.staff.do("POST", "/practice/contacts/capture", url.Values{"csrf": {e.staff.csrf}, "kind": {"person"}, "text": {text}}, "X-CSRF-Token", "")
+		if res.code != http.StatusOK || !strings.Contains(res.body, `id="contact-capture-apply"`) {
+			t.Fatalf("hidden review %d", res.code)
+		}
+		link := regexp.MustCompile(`id="edit-layout"[^>]*href="([^"]+)"`).FindStringSubmatch(res.body)
+		if link == nil {
+			link = regexp.MustCompile(`href="([^"]+)"[^>]*id="edit-layout"`).FindStringSubmatch(res.body)
+		}
+		if link == nil || !strings.Contains(link[1], "capture=") {
+			t.Fatal("review has no address")
+		}
+		q, _ := url.Parse(html.UnescapeString(link[1]))
+		return q.Query().Get("capture"), html.UnescapeString(link[1])
+	}
+	capID, back := open(card)
+	bad := e.staff.do("POST", "/practice/contacts", url.Values{
+		"csrf": {e.staff.csrf}, "kind": {"person"}, "capture": {capID}, "given_name": {"Ada"}, "family_name": {"Lovelace"},
+		"email": {"ada.fix@example.test"}, "phone_1": {"12"}, "idempotency_key": {"reject-create-1"},
+	}, "X-CSRF-Token", "")
+	if bad.code != http.StatusUnprocessableEntity || !strings.Contains(bad.body, "Ada Lovelace") || !strings.Contains(bad.body, "capture="+url.QueryEscape(capID)) || !strings.Contains(bad.body, `action="/practice/contacts/capture/cancel"`) {
+		t.Fatalf("rejected create %d %s", bad.code, bad.body)
+	}
+	fixed := e.staff.do("POST", "/practice/contacts", url.Values{
+		"csrf": {e.staff.csrf}, "kind": {"person"}, "capture": {capID}, "given_name": {"Ada"}, "family_name": {"Lovelace"},
+		"email": {"ada.fix@example.test"}, "phone_1": {"(660) 555-0142"}, "idempotency_key": {"reject-create-2"},
+	}, "X-CSRF-Token", "")
+	if fixed.code != http.StatusSeeOther || !strings.Contains(fixed.loc, "/practice/contacts/") {
+		t.Fatalf("corrected create %d %s %s", fixed.code, fixed.loc, fixed.body)
+	}
+	capID, back = open("BEGIN:VCARD\r\nVERSION:3.0\r\nN:Cancel;Cara;;;\r\nFN:Cara Cancel\r\nEMAIL:cara.cancel@example.test\r\nEND:VCARD\r\n")
+	refused := e.staff.do("POST", "/practice/contacts", url.Values{
+		"csrf": {e.staff.csrf}, "kind": {"person"}, "capture": {capID}, "given_name": {"Cara"}, "family_name": {"Cancel"},
+		"phone_1": {"12"}, "idempotency_key": {"reject-create-3"},
+	}, "X-CSRF-Token", "")
+	if refused.code != http.StatusUnprocessableEntity || !strings.Contains(refused.body, "Cara Cancel") {
+		t.Fatalf("second rejection %d", refused.code)
+	}
+	cancelled := e.staff.do("POST", "/practice/contacts/capture/cancel", url.Values{"csrf": {e.staff.csrf}, "capture": {capID}}, "X-CSRF-Token", "")
+	if cancelled.code != http.StatusSeeOther {
+		t.Fatalf("cancel %d %s", cancelled.code, cancelled.body)
+	}
+	if strings.Contains(e.staff.must(http.StatusOK, "GET", back, nil).body, "Cara Cancel") {
+		t.Fatal("cancel left the review at its address")
+	}
+}
+
 // A client-only user cannot read or change a contact screen's layout.
 func TestContactScreenLayoutsRefuseClients(t *testing.T) {
 	e := newEnv(t)

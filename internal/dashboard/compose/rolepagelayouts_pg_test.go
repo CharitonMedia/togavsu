@@ -245,6 +245,21 @@ func TestSharedLayoutWritesPublishOnce(t *testing.T) {
 	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity = 'layout' AND field = 'save' AND actor_id = $1`, e.staff.id).Scan(&audits); err != nil || audits != 1 {
 		t.Fatalf("save audit %d %v", audits, err)
 	}
+	setupID, _ := first.json["id"].(string)
+	var entityID, recordID string
+	if err := e.app.Pool.QueryRow(`SELECT entity_id FROM audit_log WHERE entity = 'layout' AND field = 'save' AND actor_id = $1`, e.staff.id).Scan(&entityID); err != nil || entityID != setupID {
+		t.Fatalf("save audit entity %q want %q: %v", entityID, setupID, err)
+	}
+	if err := e.app.Pool.QueryRow(`SELECT record_id FROM events WHERE action = 'layout.created' AND actor_id = $1`, e.staff.id).Scan(&recordID); err != nil || recordID != setupID {
+		t.Fatalf("save event record %q want %q: %v", recordID, setupID, err)
+	}
+	renamed := e.staff.must(http.StatusOK, "PATCH", "/api/v1/me/layouts/"+setupID, map[string]any{"name": "Private sorting revised"})
+	if renamed.json["id"] != setupID {
+		t.Fatalf("rename id %v", renamed.json["id"])
+	}
+	if err := e.app.Pool.QueryRow(`SELECT entity_id FROM audit_log WHERE entity = 'layout' AND field = 'name' AND new_value = 'Private sorting revised'`).Scan(&entityID); err != nil || entityID != setupID {
+		t.Fatalf("rename audit entity %q: %v", entityID, err)
+	}
 	if conflict := e.staff.do("POST", "/api/v1/me/layouts?page=matter-files", map[string]any{"name": "Other", "widgets": widgets}, "Idempotency-Key", "save-1"); conflict.code != http.StatusConflict {
 		t.Fatalf("changed body: %d %s", conflict.code, conflict.body)
 	}
@@ -358,6 +373,39 @@ func TestSaveLayoutOnOneConnection(t *testing.T) {
 	var n int
 	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM home_layouts WHERE page = 'matter-files'`).Scan(&n); err != nil || n != have+1 {
 		t.Fatalf("stored %d layouts, want %d: %v", n, have+1, err)
+	}
+}
+
+func TestConcurrentPanelMovesKeepBoth(t *testing.T) {
+	e := newEnv(t)
+	e.matter("Estate of Moves", nil)
+	done := make(chan resp, 2)
+	go func() {
+		done <- e.staff.do("POST", "/api/v1/me/layout/panels/upload/hide?page=matter-files", nil, "Idempotency-Key", "hide-upload")
+	}()
+	go func() {
+		done <- e.staff.do("POST", "/pages/matter-files/panels/folders/hide", url.Values{
+			"csrf": {e.staff.csrf}, "back": {"/practice/matters"},
+		}, "X-CSRF-Token", "", "Idempotency-Key", "hide-folders")
+	}()
+	for range 2 {
+		select {
+		case r := <-done:
+			if r.code >= http.StatusInternalServerError {
+				t.Fatalf("panel move: %d %s", r.code, r.body)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a panel move did not finish")
+		}
+	}
+	got := e.staff.must(http.StatusOK, "GET", "/api/v1/me/layout?page=matter-files", nil)
+	order := panelOrder(t, got)
+	if !strings.Contains(order, "-upload") || !strings.Contains(order, "-folders") {
+		t.Fatalf("one move was lost: %s", order)
+	}
+	var events int
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM events WHERE action = 'layout.updated' AND actor_id = $1 AND summary LIKE 'Panel % on matter-files'`, e.staff.id).Scan(&events); err != nil || events != 2 {
+		t.Fatalf("panel events %d %v", events, err)
 	}
 }
 

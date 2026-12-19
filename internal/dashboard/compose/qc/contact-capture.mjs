@@ -22,9 +22,11 @@ async function live(page) {
   return page.evaluate(() => {
     const form = document.getElementById("contact-form");
     const data = form ? new FormData(form) : null;
+    const cap = form ? form.querySelector('input[name="capture"]') : null;
     return {
       given: data ? data.get("given_name") : null,
       email: data ? data.get("email") : null,
+      capture: cap ? cap.value : "",
       snapshot: !!document.getElementById("contact-capture-apply"),
       liveButton: !!document.querySelector('button[form="contact-form"]'),
     };
@@ -44,7 +46,7 @@ await Promise.all([
 await page.$eval('input[name="given_name"]', (el) => { el.value = "Server Corrected"; });
 await page.$eval('input[name="email"]', (el) => { el.value = ""; });
 let got = await live(page);
-if (got.given !== "Server Corrected" || got.email !== "" || got.snapshot || !got.liveButton) {
+if (got.given !== "Server Corrected" || got.email !== "" || got.snapshot || !got.liveButton || !got.capture) {
   problems.push("server-rendered review " + JSON.stringify(got));
 } else {
   await Promise.all([
@@ -67,7 +69,7 @@ await page.waitForFunction(() => {
 await page.$eval('#contact-form input[name="given_name"]', (el) => { el.value = "Fetch Corrected"; });
 await page.$eval('#contact-form input[name="email"]', (el) => { el.value = ""; });
 got = await live(page);
-if (got.given !== "Fetch Corrected" || got.email !== "" || got.snapshot) {
+if (got.given !== "Fetch Corrected" || got.email !== "" || got.snapshot || !got.capture) {
   problems.push("fetch review " + JSON.stringify(got));
 } else {
   await Promise.all([

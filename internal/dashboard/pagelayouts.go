@@ -259,6 +259,14 @@ func (s *Service) MovePanelPast(ctx context.Context, p domain.Principal, page, p
 	if !def.has(panel) {
 		return domain.Invalid("panel", "Togavsu couldn't find that panel on this page. Reload the page and try again.")
 	}
+	// The read and the replacement share one lock, so two moves of the same
+	// arrangement cannot each restore the other's panel.
+	return s.withLayoutLock(ctx, func(ctx context.Context) error {
+		return s.movePanelLocked(ctx, p, page, panel, op, past, def)
+	})
+}
+
+func (s *Service) movePanelLocked(ctx context.Context, p domain.Principal, page, panel, op, past string, def pageDef) error {
 	ws, err := s.WorkingOn(ctx, p, page)
 	if err != nil {
 		return err

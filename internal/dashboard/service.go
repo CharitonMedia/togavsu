@@ -428,6 +428,11 @@ func (s *Service) RoleDefaultOn(ctx context.Context, role domain.Role, page stri
 	}
 	if ok {
 		l.Page = page
+		// A module update can remove a panel the role layout still names. The read
+		// keeps the surviving panels in their places, so the answer can be saved again.
+		if page != HomePage {
+			l.Widgets = s.visibleOn(domain.Principal{Roles: []domain.Role{role}}, page, l.Widgets)
+		}
 		return l, nil
 	}
 	if page == HomePage {
@@ -716,6 +721,12 @@ func (s *Service) SaveLayout(ctx context.Context, p domain.Principal, name strin
 // SaveLayoutOn saves a layout of page under a new name. Past the cap it is refused
 // with layout_limit and nothing is written.
 func (s *Service) SaveLayoutOn(ctx context.Context, p domain.Principal, page, name string, ws []LayoutWidget) (Layout, error) {
+	return s.saveLayout(ctx, p, page, name, ws, "")
+}
+
+// saveLayout saves a layout of page. preset, when set, is the setup id the caller
+// already chose so a surrounding commit can record that id.
+func (s *Service) saveLayout(ctx context.Context, p domain.Principal, page, name string, ws []LayoutWidget, preset domain.ID) (Layout, error) {
 	if err := s.pageOK(p, page); err != nil {
 		return Layout{}, err
 	}
@@ -732,9 +743,13 @@ func (s *Service) SaveLayoutOn(ctx context.Context, p domain.Principal, page, na
 	var saved Layout
 	err = s.withLayoutLock(ctx, func(ctx context.Context) error {
 		limit := s.LayoutLimit(ctx)
-		id, err := s.d.IDs()
-		if err != nil {
-			return err
+		id := preset
+		if id.IsZero() {
+			var err error
+			id, err = s.d.IDs()
+			if err != nil {
+				return err
+			}
 		}
 		now := s.d.Now().UTC()
 		for attempt := 0; attempt < fixed.SaveAttempts; attempt++ {
@@ -754,7 +769,10 @@ func (s *Service) SaveLayoutOn(ctx context.Context, p domain.Principal, page, na
 				return &domain.APIError{Code: CodeLayoutLimit, Message: fmt.Sprintf("You can save up to %d layouts on each page, and this page is full. Delete or overwrite one of its layouts first.", limit)}
 			}
 			l := Layout{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: p.UserID, UserID: p.UserID, Page: page, Name: name, Slot: slot, Widgets: cloneWidgets(ws)}
-			err = s.commitLayout(ctx, p, layoutChange(p, "layout", "save", "", name, "layout.created"), "layout.created", "Saved a layout setup", func(ctx context.Context) error {
+			// The setup's own id is the audit and event record, so a later rename
+			// or delete is the same setup. The summary does not carry the name.
+			change := audit.Change{Entity: "layout", EntityID: id, Field: "save", Old: "", New: name, Reason: "layout.created"}
+			err = s.commitLayout(ctx, p, change, "layout.created", "Saved a layout setup", func(ctx context.Context) error {
 				return s.d.Store.InsertLayout(ctx, l)
 			})
 			if errors.Is(err, ErrSlotTaken) {
@@ -938,19 +956,22 @@ func (s *Service) ApplyLayout(ctx context.Context, p domain.Principal, id domain
 // decide: a saved layout applies to its own page, RoleOptionID to home.
 func (s *Service) ApplyLayoutOn(ctx context.Context, p domain.Principal, page string, id domain.ID) (Layout, error) {
 	named := page != ""
-	if !named {
-		page = HomePage
-	}
-	if err := s.pageOK(p, page); err != nil {
-		return Layout{}, err
-	}
 	var l Layout
 	if id == RoleOptionID {
+		// The standard layout is home's when the caller does not name a page.
+		if !named {
+			page = HomePage
+		}
+		if err := s.pageOK(p, page); err != nil {
+			return Layout{}, err
+		}
 		var err error
 		if l, err = s.standardOption(ctx, p, page); err != nil {
 			return Layout{}, err
 		}
 	} else {
+		// A saved setup names its own page. Resolve it before any home fallback,
+		// so a module can apply its own setup by id.
 		var err error
 		if l, err = s.raw(ctx, p, id); err != nil {
 			return Layout{}, err
@@ -958,11 +979,9 @@ func (s *Service) ApplyLayoutOn(ctx context.Context, p domain.Principal, page st
 		if named && l.Page != page {
 			return Layout{}, domain.NotFound("layout")
 		}
-		if l.Page != page {
-			if err := s.pageOK(p, l.Page); err != nil {
-				return Layout{}, err
-			}
-			page = l.Page
+		page = l.Page
+		if err := s.pageOK(p, page); err != nil {
+			return Layout{}, err
 		}
 	}
 	// Drop widgets the catalog or the page no longer offers before validation, and

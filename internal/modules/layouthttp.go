@@ -2,12 +2,19 @@ package modules
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
+
+// errLayoutRefused rolls the mutation's transaction back while the HTTP answer
+// is kept and stored for a later retry.
+var errLayoutRefused = errors.New("layout refused")
 
 // Module screen layouts (manifest layout_pages). A module draws its screen in its frame,
 // so it reads and changes the viewer's arrangement with its API token and the frame's
@@ -37,8 +44,97 @@ func (h *Handler) layoutRoutes(m *http.ServeMux) {
 	m.HandleFunc(LayoutRoutes[0], h.scoped("layouts:read", h.layoutGet))
 	writes := []handlerFunc{h.layoutPanel, h.layoutSave, h.layoutApply, h.layoutDefault, h.layoutDelete, h.layoutReset, h.layoutRename, h.layoutOverwrite, h.layoutRole}
 	for i, fn := range writes {
-		m.HandleFunc(LayoutRoutes[i+1], h.write("layouts:write", fn))
+		m.HandleFunc(LayoutRoutes[i+1], h.layoutMutate(fn))
 	}
+}
+
+// layoutMutate is a layout write. With the core's idempotency store, the key lives
+// in that store for the retention window, including across a restart. A refused
+// answer is stored after the change rolls back. Without the store, the write runs
+// once and the process map is not used.
+func (h *Handler) layoutMutate(fn handlerFunc) http.HandlerFunc {
+	return h.scoped("layouts:write", func(w http.ResponseWriter, r *http.Request, c Caller) {
+		key := r.Header.Get("Idempotency-Key")
+		if h.Idem == nil {
+			h.memoryWrite(w, r, c, fn)
+			return
+		}
+		if key == "" {
+			fn(w, r, c)
+			return
+		}
+		if len(key) > limits().IdemKeyChars {
+			writeErr(w, invalid("Idempotency-Key", "an Idempotency-Key is at most 200 characters"))
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(r.Body, limits().MaxPackageBytes+1))
+		if err != nil {
+			writeErr(w, invalid("body", "the request body is unreadable"))
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		op := r.Method + " " + r.URL.Path
+		var rec *httptest.ResponseRecorder
+		status, out, replay, err := h.Idem(r.Context(), c.Principal, op, key, raw, func(ctx context.Context) (int, any, error) {
+			rec = httptest.NewRecorder()
+			req := r.Clone(ctx)
+			req.Body = io.NopCloser(bytes.NewReader(raw))
+			fn(rec, req, c)
+			if rec.Code >= http.StatusInternalServerError {
+				return 0, nil, errors.New("layout write failed")
+			}
+			if rec.Code >= http.StatusBadRequest {
+				return 0, nil, errLayoutRefused
+			}
+			body := append([]byte(nil), bytes.TrimSpace(rec.Body.Bytes())...)
+			if len(body) == 0 {
+				body = []byte("null")
+			}
+			return rec.Code, json.RawMessage(body), nil
+		})
+		if errors.Is(err, errLayoutRefused) && rec != nil {
+			if h.Remember != nil {
+				_ = h.Remember(r.Context(), c.Principal, op, key, raw, rec.Code, bytes.TrimSpace(rec.Body.Bytes()))
+			}
+			copyRecorded(w, rec)
+			return
+		}
+		if err != nil {
+			if rec != nil && rec.Code >= http.StatusInternalServerError {
+				copyRecorded(w, rec)
+				return
+			}
+			writeErr(w, err)
+			return
+		}
+		if replay && !hasScope(c.Scopes, "layouts:read") && status >= http.StatusOK && status < http.StatusMultipleChoices {
+			status, out = http.StatusOK, json.RawMessage("{\"acknowledged\":true}\n")
+		}
+		if replay {
+			w.Header().Set(IdempotentReplayHeader, "true")
+		}
+		w.WriteHeader(status)
+		switch body := out.(type) {
+		case json.RawMessage:
+			_, _ = w.Write(body)
+		case []byte:
+			_, _ = w.Write(body)
+		default:
+			raw, err := json.Marshal(out)
+			if err != nil {
+				return
+			}
+			_, _ = w.Write(raw)
+		}
+	})
+}
+
+func copyRecorded(w http.ResponseWriter, rec *httptest.ResponseRecorder) {
+	for k, vals := range rec.Header() {
+		w.Header()[k] = vals
+	}
+	w.WriteHeader(rec.Code)
+	_, _ = w.Write(rec.Body.Bytes())
 }
 
 // LayoutRoutes are the module layout call patterns, in layoutRoutes' order. They sit

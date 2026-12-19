@@ -271,7 +271,18 @@ func (h *Handler) newContactFailed(w http.ResponseWriter, r *http.Request, p dom
 			keep[k] = v
 		}
 	}
-	h.renderNewContact(w, r, p, kind, keep, msg, http.StatusUnprocessableEntity, nil)
+	// A refused create keeps the review it was posted from, after the document and
+	// the matched contacts are read again. The posted values stay so they can be corrected.
+	var view *CaptureView
+	if capID := strings.TrimSpace(f.Get("capture")); capID != "" {
+		if _, _, kept, ok := h.loadCapture(r.Context(), p, capID); ok {
+			view = kept
+			q := r.URL.Query()
+			q.Set("capture", capID)
+			r.URL.RawQuery = q.Encode()
+		}
+	}
+	h.renderNewContact(w, r, p, kind, keep, msg, http.StatusUnprocessableEntity, view)
 }
 
 // postedContact reads the new-contact form. A blank idempotency key is ignored.
