@@ -3,3 +3,53 @@
   {{if .Admin}}<a href="/admin/doc-tender"{{if eq .Path "/admin/doc-tender"}} class="active" aria-current="page"{{end}}>Doc Tender settings</a>{{end}}
   <a href="/doc-tender/guide"{{if eq .Path "/doc-tender/guide"}} class="active" aria-current="page"{{end}}>Guide</a>
 </nav>{{end}}
+
+{{/* The Doc Tender screens' panels, arranged as the matter page arranges its panels
+(internal/pagelayout): the setup bar, the main and side columns, and in Customize each
+panel's buttons and the hidden panels. A screen's panel bodies are its dtp-* templates. */}}
+{{define "dt-panels"}}{{$l := .Layout}}
+{{$l.Tools}}
+{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
+{{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
+<div class="matter-grid dt-grid{{if not $side}} one{{end}}">
+  <div class="matter-main">
+    {{range $i, $p := $main}}{{template "dt-panel" ($.Cell $p $i $main)}}{{else}}{{if $l.Panels}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
+  </div>
+  {{if $side}}<aside class="matter-side" aria-label="Side panels">
+    {{range $i, $p := $side}}{{template "dt-panel" ($.Cell $p $i $side)}}{{end}}
+  </aside>{{end}}
+</div>
+{{if $l.Editing}}{{$hidden := $l.HiddenIn ""}}
+<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "dt-panel-op" ($.Cell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
+</section>
+{{end}}{{end}}
+
+{{define "dt-panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+
+{{define "dt-panel"}}{{$id := .P.ID}}{{$k := .Key}}
+<section class="card panel" id="panel-{{$id}}" data-panel="{{$id}}">
+  <div class="panel-head">
+    <h2>{{.P.Title}}</h2>
+    {{if .D.Layout.Editing}}<div class="panel-ops">{{if not .Top}}{{template "dt-panel-op" .Up}}{{end}}{{if not .End}}{{template "dt-panel-op" .Down}}{{end}}{{template "dt-panel-op" .Move}}{{template "dt-panel-op" .Hide}}</div>{{end}}
+  </div>
+{{if eq $k "doctender-review/about"}}{{template "dtp-review-about" .D}}
+{{else if eq $k "doctender-review/filter"}}{{template "dtp-review-filter" .D}}
+{{else if eq $k "doctender-review/items"}}{{template "dtp-review-items" .D}}
+{{else if eq $k "doctender-item/file"}}{{template "dtp-item-file" .D}}
+{{else if eq $k "doctender-item/evidence"}}{{template "dtp-item-evidence" .D}}
+{{else if eq $k "doctender-item/best"}}{{template "dtp-item-best" .D}}
+{{else if eq $k "doctender-item/decide"}}{{template "dtp-item-decide" .D}}
+{{else if eq $k "doctender-guide/reads"}}{{template "dtp-guide-reads" .D}}
+{{else if eq $k "doctender-guide/names"}}{{template "dtp-guide-names" .D}}
+{{else if eq $k "doctender-guide/category"}}{{template "dtp-guide-category" .D}}
+{{else if eq $k "doctender-guide/queue"}}{{template "dtp-guide-queue" .D}}
+{{else if eq $k "doctender-guide/setup"}}{{template "dtp-guide-setup" .D}}
+{{else if eq $k "doctender-admin/status"}}{{template "dtp-admin-status" .D}}
+{{else if eq $k "doctender-admin/naming"}}{{template "dtp-admin-naming" .D}}
+{{else if eq $k "doctender-admin/categories"}}{{template "dtp-admin-categories" .D}}
+{{else if eq $k "doctender-admin/spend"}}{{template "dtp-admin-spend" .D}}
+{{end}}
+</section>
+{{end}}
