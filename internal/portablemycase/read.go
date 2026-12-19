@@ -665,6 +665,32 @@ func fieldsFor(kind areaKind) map[string]headerField {
 	}
 }
 
+func knownHeader(known map[string]headerField, column string) (headerField, bool) {
+	if field, ok := known[column]; ok {
+		return field, true
+	}
+	// Variants of approval-sensitive headers stay unresolved. In particular,
+	// a nonstandard header cannot replace a field from the exact export format.
+	var canonical string
+	switch memberKey(column) {
+	case "archived":
+		canonical = "Archived"
+	case "phone":
+		canonical = "Phone"
+	case "work phone":
+		canonical = "Work Phone"
+	case "home phone":
+		canonical = "Home Phone"
+	case "mobile phone":
+		canonical = "Mobile Phone"
+	default:
+		return headerField{}, false
+	}
+	field, ok := known[canonical]
+	field.mode = modeUnresolved
+	return field, ok
+}
+
 func planColumns(ctx context.Context, result *Result, spec memberSpec, header []string) ([]plannedColumn, error) {
 	known := fieldsFor(spec.kind)
 	spare := mappedHeaderBudget(known)
@@ -698,7 +724,7 @@ func planColumns(ctx context.Context, result *Result, spec memberSpec, header []
 			columns = append(columns, planned)
 			continue
 		}
-		field, ok := known[column]
+		field, ok := knownHeader(known, column)
 		planned.field = field
 		switch {
 		case ok && field.mode == modeMap && repeated[column]:
