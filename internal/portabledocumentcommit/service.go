@@ -368,6 +368,11 @@ func writeErr(err error) error {
 	if errors.Is(err, files.ErrPortableConflict) {
 		return ErrConflict
 	}
+	if errors.Is(err, files.ErrCommitUnknown) {
+		// The original may be stored. Retrying the same request replays it
+		// when it is, or writes it when it is not.
+		return fmt.Errorf("portable document commit outcome is unknown; retry the same request to settle it: %w", err)
+	}
 	if errors.Is(err, files.ErrPortableTransaction) {
 		return ErrUnavailable
 	}

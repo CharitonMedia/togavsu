@@ -2,10 +2,26 @@ package files
 
 import (
 	"context"
+	"errors"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
+
+// ErrCommitUnknown means COMMIT was sent, its reply was lost, and a lookup
+// could not show whether the write is stored. It may have been, so the stored
+// bytes are kept and no after-commit notice is sent. A portable original
+// settles on retry: a commit that landed replays, and one that did not is
+// written again. A commit that landed and was never retried is still found by
+// Doc Tender's nightly Sweep. Any other upload may already be in the matter, so
+// check before sending it again.
+var ErrCommitUnknown = errors.New("files: the commit outcome is unknown; the file may be stored")
+
+// commitBoundaryFault runs as the last step of create's transaction body,
+// after every write and callback succeeded and before audit.WithTxCommit
+// checks the context and sends COMMIT. Tests use it to cancel at that boundary.
+// Production leaves it nil.
+var commitBoundaryFault func()
 
 // commitReplyFault replaces the reply of a commit that create's own transaction
 // reached. Tests use it to model a commit PostgreSQL made durable whose
@@ -21,9 +37,9 @@ var reconcileFault func() error
 type commitOutcome int
 
 const (
-	// outcomeRolledBack: the transaction ended before commit (a write or a
-	// callback failed, or the context ended before commit was sent). Nothing
-	// refers to the stored bytes, so they are deleted.
+	// outcomeRolledBack: the transaction ended without sending COMMIT (a write
+	// or a callback failed, or the context ended before COMMIT). Nothing refers
+	// to the stored bytes, so they are deleted.
 	outcomeRolledBack commitOutcome = iota
 	// outcomeCommitted: commit was sent and its reply was lost, and the exact
 	// version and its location are stored. The write is durable and the bytes
@@ -36,10 +52,10 @@ const (
 	outcomeUnknown
 )
 
-// settle decides the outcome of create's own transaction after it returned
-// err. sent is true when the transaction body finished and commit was the
-// only step left, so err came from commit or from a cancellation that raced
-// it. Without sent, the body failed and the transaction rolled back.
+// settle decides the outcome of create's own transaction after it returned an
+// error. sent is audit.WithTxCommit's report that COMMIT reached the driver.
+// Without it the transaction rolled back, or create joined an enclosing
+// transaction that now rolls back, and nothing was written.
 func (s *Service) settle(ctx context.Context, sent bool, v domain.FileVersion, loc location) commitOutcome {
 	if !sent {
 		return outcomeRolledBack

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -13,9 +14,11 @@ type TestEnv struct {
 }
 
 // OpenTestEnv builds one synthetic firm with the file service and its database.
-func OpenTestEnv(t *testing.T) *TestEnv {
+// extra migrations, such as Doc Tender's, are applied with the core and files
+// migrations as one ordered set.
+func OpenTestEnv(t *testing.T, extra ...db.Migration) *TestEnv {
 	t.Helper()
-	return &TestEnv{e: newEnv(t)}
+	return &TestEnv{e: newEnv(t, extra...)}
 }
 
 func (x *TestEnv) Service() *Service          { return x.e.svc }
@@ -30,7 +33,11 @@ func (x *TestEnv) Accountant() domain.Principal {
 }
 func (x *TestEnv) OpenMatter() domain.ID   { return x.e.open }
 func (x *TestEnv) WalledMatter() domain.ID { return x.e.walled }
-func (x *TestEnv) Notified() int           { return len(x.e.versions) }
+func (x *TestEnv) Notified() int {
+	x.e.versionMu.Lock()
+	defer x.e.versionMu.Unlock()
+	return len(x.e.versions)
+}
 
 func (x *TestEnv) Create(p domain.Principal, name string, matter domain.ID, body string) FileView {
 	return x.e.create(p, NewFile{Name: name, MatterID: matter}, body)
@@ -41,6 +48,8 @@ func SetPortableImportFault(fn func() error) { portableImportFault = fn }
 
 // NotifiedVersions copies the after-commit version notices seen so far.
 func (x *TestEnv) NotifiedVersions() []VersionCreated {
+	x.e.versionMu.Lock()
+	defer x.e.versionMu.Unlock()
 	return append([]VersionCreated(nil), x.e.versions...)
 }
 
@@ -50,3 +59,8 @@ func SetCommitReplyFault(fn func(error) error) { commitReplyFault = fn }
 
 // SetReconcileFault makes the lost-reply lookup fail. A nil function clears it.
 func SetReconcileFault(fn func() error) { reconcileFault = fn }
+
+// SetCommitBoundaryFault runs fn as the last step of create's transaction
+// body, before the cancellation check that precedes COMMIT. A nil function
+// clears it.
+func SetCommitBoundaryFault(fn func()) { commitBoundaryFault = fn }

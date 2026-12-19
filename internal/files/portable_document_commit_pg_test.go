@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/portabledocumentapproval"
@@ -878,10 +879,12 @@ type world struct {
 	archive  []byte
 }
 
-func newWorld(t *testing.T) *world {
+// newWorld builds the synthetic firm. extra migrations, such as Doc Tender's,
+// are applied with the core and files migrations.
+func newWorld(t *testing.T, extra ...db.Migration) *world {
 	t.Helper()
 	ctx := context.Background()
-	env := files.OpenTestEnv(t)
+	env := files.OpenTestEnv(t, extra...)
 	key := bytes.Repeat([]byte{7}, 32)
 	dir := t.TempDir()
 	repo, err := portableimport.OpenRepository(dir, key)

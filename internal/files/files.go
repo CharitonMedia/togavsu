@@ -334,13 +334,13 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 			return FileView{}, err
 		}
 	}
-	// owned is true when this call begins and commits its own transaction. sent
-	// is set once the body has finished, so a later error came from commit (or a
-	// cancellation racing it) and the outcome has to be reconciled before the
-	// bytes may be deleted.
-	owned := !s.TransactionOpen(ctx)
-	sent := false
-	err = s.tx(ctx, func(ctx context.Context) error {
+	// sent is true once this call's own transaction handed COMMIT to the
+	// driver. An error after that may follow a commit PostgreSQL applied, so the
+	// outcome is reconciled before the bytes may be deleted. A failed body, a
+	// context that ended before COMMIT, or a joined enclosing transaction leaves
+	// it false: nothing this call wrote is stored, and the bytes are deleted.
+	var sent bool
+	sent, err = s.txCommit(ctx, func(ctx context.Context) error {
 		if err := s.st.insertFile(ctx, f); err != nil {
 			return err
 		}
@@ -369,24 +369,27 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 				return err
 			}
 		}
-		// A context that ended here rolls back for certain. Checking it now
-		// leaves only commit itself, or a cancellation racing it, to reconcile.
-		if err := ctx.Err(); err != nil {
-			return err
+		if commitBoundaryFault != nil {
+			commitBoundaryFault()
 		}
-		sent = owned
 		return nil
 	})
-	if owned && sent && commitReplyFault != nil {
+	if sent && commitReplyFault != nil {
 		err = commitReplyFault(err)
 	}
 	if err != nil {
 		switch s.settle(ctx, sent, v, loc) {
 		case outcomeCommitted:
 			// The commit is durable; only its reply was lost. Report the file
-			// as written, so the after-commit subscriber runs exactly once.
+			// as written, so the after-commit subscriber runs as it would have.
 		case outcomeUnknown:
-			return FileView{}, err
+			// The file may be stored. No subscriber runs, so Doc Tender does
+			// nothing before the save is known. If the commit landed, Doc
+			// Tender's nightly Sweep queues the file (reason "sweep"), and a
+			// retry of a portable original replays it without a second file
+			// or notice. That is the approved recovery for this rare case; it
+			// adds no queue inside the save.
+			return FileView{}, fmt.Errorf("%w: %w", ErrCommitUnknown, err)
 		default:
 			s.dropObject(ctx, loc)
 			return FileView{}, err

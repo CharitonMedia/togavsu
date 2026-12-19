@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"database/sql"
+	"errors"
 )
 
 // Querier is the part of *sql.DB and *sql.Tx that stores use.
@@ -31,6 +32,59 @@ type txValue struct {
 func WithTx(ctx context.Context, pool *sql.DB, fn func(ctx context.Context) error) error {
 	return withTx(ctx, pool, func() (*sql.Tx, error) { return pool.BeginTx(ctx, nil) }, fn)
 }
+
+// WithTxCommit is WithTx that also reports whether COMMIT was sent. sent is
+// false when fn failed, when ctx ended before COMMIT, or when the call joined an
+// enclosing transaction: the writes rolled back, or they belong to the outer
+// transaction. sent is true once COMMIT was handed to the driver; then err is
+// nil, or it is the commit's own error and the outcome is not known, because
+// PostgreSQL may have committed a write whose reply was lost.
+//
+// The transaction itself is begun without ctx's cancellation. Every statement
+// fn runs still uses ctx and stops when ctx ends, and the deferred rollback
+// still ends the transaction. Without this, database/sql could roll the
+// transaction back, or the driver could abandon COMMIT midway, when ctx ends
+// after the check below, and the caller could not tell a rollback from a commit
+// whose reply was lost. A COMMIT once sent waits for the server's reply.
+func WithTxCommit(ctx context.Context, pool *sql.DB, fn func(ctx context.Context) error) (sent bool, err error) {
+	if Tx(ctx, pool) != nil {
+		return false, fn(ctx)
+	}
+	tx, err := pool.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		return false, err
+	}
+	var done []func(context.Context)
+	defer func() {
+		_ = tx.Rollback()
+		for _, f := range done {
+			f(context.WithoutCancel(ctx))
+		}
+	}()
+	if err := fn(context.WithValue(ctx, txKey{}, txValue{pool: pool, tx: tx, done: &done})); err != nil {
+		return false, err
+	}
+	if beforeCommit != nil {
+		beforeCommit(ctx)
+	}
+	// A context that ended here never sends COMMIT: the deferred Rollback ends
+	// the transaction, so the caller knows nothing was written.
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	err = tx.Commit()
+	// ErrTxDone means the transaction had already ended and COMMIT was not
+	// sent. Every other commit error may follow a COMMIT the server applied.
+	if errors.Is(err, sql.ErrTxDone) {
+		return false, err
+	}
+	return true, err
+}
+
+// beforeCommit runs in WithTxCommit after fn returned and before the
+// cancellation check that precedes COMMIT. Tests use it to end the context at
+// that boundary. Production leaves it nil.
+var beforeCommit func(ctx context.Context)
 
 // WithConnTx is WithTx on conn, a connection the caller took from pool and holds,
 // such as one that keeps a session lock across several transactions. Stores that

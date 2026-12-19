@@ -3,11 +3,13 @@ package files_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/portabledocumentcommit"
@@ -193,7 +195,7 @@ func TestCommitUnknownOutcomeRetainsBytes(t *testing.T) {
 	files.SetReconcileFault(func() error { return errSyntheticLookup })
 	t.Cleanup(func() { files.SetReconcileFault(nil) })
 	_, err = w.commit.Commit(ctx, w.admin, req)
-	if !*lost || !errors.Is(err, errSyntheticReply) {
+	if !*lost || !errors.Is(err, errSyntheticReply) || !errors.Is(err, files.ErrCommitUnknown) {
 		t.Fatalf("unknown outcome: lost=%t %v", *lost, err)
 	}
 	if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
@@ -333,5 +335,161 @@ func TestPortableCallbackFreeReplayJoinsTransaction(t *testing.T) {
 	}
 	if w.env.Notified() != notified {
 		t.Fatal("a callback-free replay notified")
+	}
+}
+
+// The body finished and the context ended before COMMIT was sent. That is a
+// certain rollback, not an unknown outcome: the stored bytes are deleted, no
+// row or notice is left, and the same request then commits and notifies once.
+func TestCommitCancelledBeforeCommitDeletesBytes(t *testing.T) {
+	w := newWorld(t)
+	req := w.approve(t)
+	before := w.env.Notified()
+	objects := localObjects(t, w)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fired := false
+	files.SetCommitBoundaryFault(func() {
+		fired = true
+		cancel()
+	})
+	t.Cleanup(func() { files.SetCommitBoundaryFault(nil) })
+	_, err := w.commit.Commit(ctx, w.admin, req)
+	files.SetCommitBoundaryFault(nil)
+	if !fired || !errors.Is(err, context.Canceled) || errors.Is(err, files.ErrCommitUnknown) {
+		t.Fatalf("cancelled before COMMIT: fired=%t %v", fired, err)
+	}
+	assertNoFile(t, w)
+	if localObjects(t, w) != objects {
+		t.Fatal("a rollback before COMMIT left stored bytes")
+	}
+	if w.env.Notified() != before {
+		t.Fatal("a rollback before COMMIT sent an arrival notice")
+	}
+
+	got, err := w.commit.Commit(context.Background(), w.admin, req)
+	if err != nil || got.Repeated {
+		t.Fatalf("commit after the cancelled attempt %+v %v", got, err)
+	}
+	assertCommittedOriginal(t, w, got)
+	assertOneArrival(t, w, before, got)
+	if localObjects(t, w) != objects+1 {
+		t.Fatal("the committed original is not the only stored object")
+	}
+}
+
+// sweeper is Doc Tender with only what Sweep reads: the pool and the file
+// service. The model, settings, matter, and wall readers are never called by
+// Sweep or Enqueue, so they are left empty and would panic if used.
+func sweeper(t *testing.T, w *world) *doctender.Service {
+	t.Helper()
+	svc, err := doctender.New(doctender.Deps{
+		Pool: w.pool, Files: w.env.Service(),
+		Settings: struct{ doctender.Settings }{}, Models: struct{ doctender.Models }{},
+		Matters: struct{ doctender.Matters }{}, Walls: struct{ domain.WallReader }{},
+		System: domain.Principal{UserID: domain.SystemUserID, Source: domain.SourceSystem}, Worker: "sweep-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc
+}
+
+// The commit reply is lost and the reconciliation lookup fails, although
+// PostgreSQL committed. The file is saved first and nothing about Doc Tender
+// happens inside or before that save. No after-commit notice is sent, and an
+// intact authorized replay sends none either. Doc Tender's existing nightly
+// Sweep then finds the durably imported original and queues it once, for that
+// exact version. Further sweeps and replays add no job. This is the approved
+// recovery for a lost notice, not a queue inside the save.
+func TestCommitUnknownOutcomeIsQueuedByDocTenderSweep(t *testing.T) {
+	ctx := context.Background()
+	migrations, err := doctender.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorld(t, migrations...)
+	dt := sweeper(t, w)
+	req := w.approve(t)
+	before := w.env.Notified()
+	objects := localObjects(t, w)
+	jobs := func() int {
+		return count(t, w.pool, `SELECT count(*) FROM doc_tender_jobs`)
+	}
+	if n, err := dt.Sweep(ctx); err != nil || n != 0 {
+		t.Fatalf("sweep before the import: %d %v", n, err)
+	}
+
+	// Inside the import transaction, before COMMIT, nothing has been queued or
+	// notified.
+	inside := false
+	files.SetPortableImportFault(func() error {
+		inside = true
+		if n := jobs(); n != 0 {
+			return fmt.Errorf("%d Doc Tender jobs before the save committed", n)
+		}
+		if w.env.Notified() != before {
+			return errors.New("an arrival notice ran before the save committed")
+		}
+		return nil
+	})
+	t.Cleanup(func() { files.SetPortableImportFault(nil) })
+	lost := loseOneCommitReply(t)
+	files.SetReconcileFault(func() error { return errSyntheticLookup })
+	t.Cleanup(func() { files.SetReconcileFault(nil) })
+	_, err = w.commit.Commit(ctx, w.admin, req)
+	files.SetReconcileFault(nil)
+	files.SetPortableImportFault(nil)
+	if !inside || !*lost || !errors.Is(err, files.ErrCommitUnknown) {
+		t.Fatalf("unknown outcome: inside=%t lost=%t %v", inside, *lost, err)
+	}
+	var fileID, versionID string
+	if err := w.pool.QueryRowContext(ctx, `SELECT f.id, f.current_version_id FROM files AS f
+		JOIN portable_document_provenance AS p ON p.file_id = f.id`).Scan(&fileID, &versionID); err != nil {
+		t.Fatalf("the synthetic lost reply did not follow a durable commit: %v", err)
+	}
+	if localObjects(t, w) != objects+1 {
+		t.Fatal("an unknown commit outcome deleted the stored bytes")
+	}
+	if w.env.Notified() != before || jobs() != 0 {
+		t.Fatal("an unconfirmed commit notified or queued Doc Tender")
+	}
+
+	// An authorized replay reads the intact original and still sends nothing.
+	again, err := w.commit.Commit(ctx, w.admin, req)
+	if err != nil || !again.Repeated || string(again.FileID) != fileID || string(again.VersionID) != versionID {
+		t.Fatalf("replay after an unknown outcome %+v %v", again, err)
+	}
+	assertCommittedOriginal(t, w, again)
+	if w.env.Notified() != before || jobs() != 0 {
+		t.Fatal("the replay notified or queued Doc Tender")
+	}
+
+	// The nightly sweep queues the saved original once.
+	if n, err := dt.Sweep(ctx); err != nil || n != 1 {
+		t.Fatalf("sweep after the lost notice: %d %v", n, err)
+	}
+	var jobFile, jobMatter, reason, status string
+	if err := w.pool.QueryRowContext(ctx, `SELECT file_id, matter_id, reason, status FROM doc_tender_jobs WHERE file_version_id = $1 AND kind = 'file'`,
+		versionID).Scan(&jobFile, &jobMatter, &reason, &status); err != nil {
+		t.Fatalf("the sweep did not queue the saved original: %v", err)
+	}
+	if jobFile != fileID || jobMatter != string(w.env.OpenMatter()) || reason != "sweep" || status != doctender.StatusQueued {
+		t.Fatalf("swept job file=%s matter=%s reason=%s status=%s", jobFile, jobMatter, reason, status)
+	}
+
+	// Replays and later sweeps add nothing.
+	if again, err := w.commit.Commit(ctx, w.admin, req); err != nil || !again.Repeated {
+		t.Fatalf("replay after the sweep %+v %v", again, err)
+	}
+	if n, err := dt.Sweep(ctx); err != nil || n != 0 {
+		t.Fatalf("second sweep: %d %v", n, err)
+	}
+	if jobs() != 1 || w.env.Notified() != before {
+		t.Fatalf("duplicates after replay and sweep: %d jobs, %d notices", jobs(), w.env.Notified()-before)
+	}
+	if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 ||
+		localObjects(t, w) != objects+1 {
+		t.Fatal("replays wrote another file, provenance row, or object")
 	}
 }
