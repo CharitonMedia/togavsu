@@ -48,10 +48,6 @@ type NewFile struct {
 	// Record keeps the file as a record: its content never changes and it can't be
 	// trashed, purged or moved to another matter. Only creation sets it (REC-01).
 	Record bool
-	// skipSubscriber leaves the after-commit version subscriber uncalled. Audit
-	// rows and the timeline event inside the transaction still run. Portable
-	// import sets it so this slice does not queue a rendition or a rename.
-	skipSubscriber bool
 }
 
 // FileView is the File contract shape after access checks.
@@ -366,14 +362,10 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	if b := batchOf(ctx); b != nil {
 		// The bulk transaction has not committed yet.
 		b.rollback = append(b.rollback, func(after context.Context) { s.dropObject(context.WithoutCancel(after), loc) })
-		if !nf.skipSubscriber {
-			b.commit = append(b.commit, func(after context.Context) { s.versionCreated(after, f, v) })
-		}
+		b.commit = append(b.commit, func(after context.Context) { s.versionCreated(after, f, v) })
 		return view(f, warnings), nil
 	}
-	if !nf.skipSubscriber {
-		s.versionCreated(ctx, f, v)
-	}
+	s.versionCreated(ctx, f, v)
 	return view(f, warnings), nil
 }
 
