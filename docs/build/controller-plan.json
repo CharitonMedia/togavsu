@@ -3951,6 +3951,36 @@
       ],
       "acceptance_ids": [],
       "prompt": "Review and land only the portable archive and native MyCase migration design extracted from PR 223, leaving that PR open for implementation. Use AC-003, AC-006, AC-036, AC-038 and AC-039 as design constraints on access, ledgers, module isolation, retained data and files. Core must authorize module rows, fields and nested references before publication and recheck stored downloads. Discover disabled and retained module data and report unavailable export coverage without disclosing protected data. Specify how a partial shared payment from a matter-scoped archive is staged without posting and reconciled with a later complete archive, with a synthetic acceptance scenario for replay and conflicts. Keep all implementation and executable acceptance work pending in PR 223. This held documentation assignment claims no product acceptance results."
+    },
+    {
+      "id": "d2-core-hooks",
+      "wave": "d2-core",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "internal/modules/manifest.go",
+        "internal/modules/file_items.go",
+        "internal/modules/file_items_test.go",
+        "internal/files/",
+        "internal/core/files_pages.go",
+        "internal/core/file_items_pg_test.go",
+        "pkg/modulekit/",
+        "docs/modules/MODULE-KIT.md",
+        "docs/modules/CONTRIBUTOR-GAPS.md",
+        "api/openapi/v1/openapi.json",
+        "internal/core/portal_links.go",
+        "internal/core/portal_links_module.go",
+        "internal/core/portal_links_pg_test.go",
+        "internal/modules/portal_links.go",
+        "pkg/modulekit/events.go",
+        "pkg/modulekit/portal_links.go",
+        "docs/modules/contracts/sms.send.v1.md"
+      ],
+      "prd_sections": [
+        "9"
+      ],
+      "acceptance_ids": [],
+      "prompt": "Two core changes for Discovery 2, in one PR with a commit each. Split the work across sub-agents. (1) Discovery 2, core change C1: module file actions. Add a manifest field file_items: a list of {id, title, path, kinds (optional list of file extensions such as pdf, doc, docx), roles (optional)}. The core Documents view (the matter's file list and the file page) shows each enabled module's file actions for a file that matches, and pressing one opens the core page that frames the module path with file_id and matter_id as query parameters and a fresh context token, the same way matter_items actions open today. The kit's manifest check (togavsu-module check -installable -strict) validates the field, and pkg/modulekit/coretest can install a package that declares it and open the action. A module that declares file_items on an older core is held back by pending.yaml like any other new field. Acceptance: a coretest package with a file action for pdf files shows the action on a PDF and not on a JPG, and the framed page receives file_id. (2) Discovery 2, core change C2: module portal link kinds for CORE-42. A module declares portal_links: [{kind, client_tab, path}] in its manifest. GET /api/v1/portal/links with kind {module_id}.{kind} and a record id returns the client portal address of that module client tab path with the id, through the same client sign-in as invoice links, with walls checked for the matter the module names. Add per-record link control: POST /api/v1/portal/links/regenerate (the old address stops working, a new one is issued) and POST /api/v1/portal/links/revoke (the address stops working until regenerated), plus expires_at and last_opened_at on the GET answer. Keep invoice, plan, payment_method and signature working as they are. Update sms.send.v1 so link_kind accepts a module kind {module_id}.{kind} and texting fills {link} from this API. Acceptance in coretest: a package declaring portal_links gets an address, regenerate refuses the old one, revoke refuses it, and a walled matter's record is not_found. Read CharitonMedia/togavsu-discovery docs/PRD-2.md section 13 (public, read-only) for why the module needs this. Add the item to docs/modules/CONTRIBUTOR-GAPS.md as closed by this change and document it in docs/modules/MODULE-KIT.md. Every new action is also a JSON API endpoint in api/openapi/v1/openapi.json. Staff and attorneys get the same access; only settings, access and roles are admin-only. Plain words on every screen: no em dashes, never the word actually, never own as in your own firm. Don't name other legal software products anywhere. Tests use the synthetic fixture firm only. Set no time limit or timeout. Limit passes to fix the same issue to 3, then stop and report it. Put the CI results for your head commit in the PR body. Never edit the PRDs, .github/, controller files or review gates; never write to a module repository."
     }
   ],
   "max_repairs": 1,

@@ -55,6 +55,12 @@ assert len({t["id"] for t in module3}) == len(module3), "Duplicate batch 3 modul
 for t in module3:
     assert re.fullmatch(r"b3-[a-z0-9-]+", t["id"]) and t["id"] not in {x["id"] for x in plan["tasks"]}, t["id"]
     assert re.fullmatch(r"CharitonMedia/togavsu-[a-z0-9-]+", t["repo"]), t["id"]
+    if t.get("module_prd"):
+        # A module rebuilt under its own approved PRD (Discovery 2) names that file in the module repository
+        # and that PRD's criteria instead of batch 3 sections.
+        assert t["module_prd"].startswith("docs/") and t["module_prd"].endswith(".md") and not t["batch3_sections"], t["id"]
+        assert t["acceptance_ids"] and all(re.fullmatch(r"MOD-[A-Z]+-\d\d", a) for a in t["acceptance_ids"]), t["id"]
+        continue
     assert t["batch3_sections"] and set(t["batch3_sections"]) <= heads3, t["id"]
     assert t["acceptance_ids"] and set(t["acceptance_ids"]) <= mod_ids3, t["id"]
 tasks = {t["id"]: t for t in plan["tasks"]}
