@@ -670,13 +670,19 @@ func fieldsFor(kind areaKind) map[string]headerField {
 const phoneLabelQualifier = `(work|office|home|business|company|contact|personal|day|daytime|evening|main|primary|secondary|alternate|alternative|other|preferred|direct|number|no|extension|ext|mobile|cell|cellular|fax)`
 
 var phoneLabel = regexp.MustCompile(`^` + phoneLabelQualifier + `*(phone|telephone|tel|mobile|cell|cellular|fax)` + phoneLabelQualifier + `*$`)
-var archiveLabel = regexp.MustCompile(`^(is|was|contact|company|record)*(archive|archived|archival)(status|state|flag|indicator|yn)?$`)
+var archiveLabel = regexp.MustCompile(`^(is|was|contact|company|record|date)*(archive|archived|archival)(status|state|flag|indicator|date|yn|yesno|truefalse|boolean)?$`)
 
 func unresolvedContactHeader(key string) (headerField, bool) {
 	words := strings.FieldsFunc(key, func(r rune) bool { return !unicode.IsLetter(r) })
 	label := strings.Join(words, "")
 	if archiveLabel.MatchString(label) {
 		return headerField{field: fieldArchived, mode: modeUnresolved}, true
+	}
+	for _, word := range words {
+		// A standalone archive term can be followed by arbitrary value hints.
+		if word == "archive" || word == "archival" || strings.Contains(word, "archived") {
+			return headerField{field: fieldArchived, mode: modeUnresolved}, true
+		}
 	}
 	for _, word := range words {
 		if phoneLabel.MatchString(word) {

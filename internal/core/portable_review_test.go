@@ -395,6 +395,7 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 		{"joined fax number", "mycase_contacts", "contacts", []string{"contacts:MC-17"}, []byte("MyCase ID,First Name,FaxNumber\nMC-17," + contactName + ",555-0117\n")},
 		{"cellular phone wording", "mycase_contacts", "contacts", []string{"contacts:MC-18"}, []byte("MyCase ID,First Name,Cellular Phone\nMC-18," + contactName + ",555-0118\n")},
 		{"parenthesized phone type", "mycase_contacts", "contacts", []string{"contacts:MC-19"}, []byte("MyCase ID,First Name,Phone (Mobile)\nMC-19," + contactName + ",555-0119\n")},
+		{"archive flag with value hints", "mycase_contacts", "contacts", []string{"contacts:MC-20"}, []byte("MyCase ID,First Name,Archived (Yes/No)\nMC-20," + contactName + ",Yes\n")},
 		{"cases", "mycase_cases", "matters", []string{"matters:MC-2"}, caseCSV},
 		{"companies backup", "mycase_backup", "contacts", []string{"companies:MC-3", "companies:MC-4", "companies:MC-5"}, backup},
 	} {
