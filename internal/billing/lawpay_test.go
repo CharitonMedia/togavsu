@@ -329,10 +329,10 @@ func TestLawPayMissedChargeEmailRecipientsAndContent(t *testing.T) {
 			staffRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleStaff})
 			f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
 				return []domain.User{
-					{Meta: domain.Meta{ID: f.admin.UserID}, Email: "admin@example.test", Roles: adminRoles},
-					{Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test"},
-					{Meta: domain.Meta{ID: f.id()}, Email: "admin2@example.test", Roles: adminRoles},
-					{Meta: domain.Meta{ID: f.staff.UserID}, Email: "staff@example.test", Roles: staffRoles},
+					{Active: true, Meta: domain.Meta{ID: f.admin.UserID}, Email: "admin@example.test", Roles: adminRoles},
+					{Active: true, Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test"},
+					{Active: true, Meta: domain.Meta{ID: f.id()}, Email: "admin2@example.test", Roles: adminRoles},
+					{Active: true, Meta: domain.Meta{ID: f.staff.UserID}, Email: "staff@example.test", Roles: staffRoles},
 				}, nil
 			}
 			if _, err := f.svc.d.Settings.Set(f.ctx, "lawpay.missed_charge_email_extra", "extra@example.test; admin@example.test", f.admin); err != nil {

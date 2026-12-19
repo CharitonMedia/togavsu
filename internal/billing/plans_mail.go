@@ -90,7 +90,7 @@ func (s *Service) planStaff(ctx context.Context, matter domain.ID, who string) (
 	var ids []domain.ID
 	seen := map[string]bool{}
 	for _, u := range users {
-		if !u.Active && u.ID != m.ResponsibleAttorneyID {
+		if !u.Active {
 			continue
 		}
 		roles, _ := domain.ParseRoles(u.Roles)

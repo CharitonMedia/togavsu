@@ -72,7 +72,7 @@ func (s *Service) Expense(ctx context.Context, p domain.Principal, id domain.ID)
 
 // Expenses lists expenses on matters the caller can see.
 func (s *Service) Expenses(ctx context.Context, p domain.Principal, f ExpenseFilter) ([]Expense, error) {
-	if err := s.readBilling(ctx, p, ""); err != nil {
+	if err := s.readBilling(ctx, p, f.MatterID); err != nil {
 		return nil, err
 	}
 	rows, _, err := findOf[Expense](ctx, s.d.Store, kindExpense, Where{MatterID: f.MatterID, InvoiceID: f.InvoiceID,

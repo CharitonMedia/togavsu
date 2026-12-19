@@ -171,15 +171,16 @@ type readable struct {
 	seen map[domain.ID]bool
 }
 
-func (s *Service) reader(ctx context.Context, who domain.Principal) (*readable, error) {
-	// A client-only principal skips the firm-wide trust gate and is filtered per matter
-	// (and to the linked contact) by the list methods that use this reader (CORE-12).
-	if !clientOnly(who) {
-		if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, ""); err != nil {
+func (s *Service) reader(ctx context.Context, who domain.Principal, matter domain.ID) (*readable, error) {
+	// Client-wide lists use per-row checks instead of the firm-wide trust gate.
+	rd := &readable{s: s, who: who, seen: map[domain.ID]bool{}}
+	if !matter.IsZero() || !clientOnly(who) {
+		if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, matter); err != nil {
 			return nil, err
 		}
+		rd.seen[matter] = true
 	}
-	return &readable{s: s, who: who, seen: map[domain.ID]bool{}}, nil
+	return rd, nil
 }
 
 func (r *readable) ok(ctx context.Context, matter domain.ID) (bool, error) {

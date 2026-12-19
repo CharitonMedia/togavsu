@@ -60,6 +60,9 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 		}
 	}
 	for _, u := range users {
+		if !u.Active {
+			continue
+		}
 		roles, _ := domain.ParseRoles(u.Roles)
 		if (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) || u.ID == m.ResponsibleAttorneyID {
 			add(u.Email)

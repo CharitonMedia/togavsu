@@ -31,10 +31,6 @@ container:
 permissions:
   - scope: files:read
   - scope: matters:read
-  - scope: contracts:call
-    reason: Send signing reminders.
-consumes:
-  - contract: sms.send.v1
 tabs:
   - id: sign
     title: Sign
@@ -214,7 +210,7 @@ func TestCORE42SignatureLink(t *testing.T) {
 	slot(ids["attorney"], attyFile, open, avery, "awaiting_client", nil)
 	_ = otherFile
 
-	testAutomatedSigningSMS(t, x, dep.Secrets["togavsu_api_token"], open, avery, second, ids["open"], ids["unknown"])
+	testAutomatedSigningSMS(t, x, open, avery, second, ids["open"], ids["unknown"])
 
 	// A module holding invoices:read gets the address; staff get the same one.
 	link := str(t, asModule.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil).json, "url")
@@ -346,7 +342,7 @@ func TestCORE42SignatureLink(t *testing.T) {
 
 // Exercise the existing reminder envelope and grant against a linked provider
 // that resolves the portal URL with its own bearer, as texting does.
-func testAutomatedSigningSMS(t *testing.T, x *ext, consumerToken, matter, contact, unrelated, request, missing string) {
+func testAutomatedSigningSMS(t *testing.T, x *ext, matter, contact, unrelated, request, missing string) {
 	t.Helper()
 	var delivered atomic.Int32
 	x.rt.Serve("texting", func(m testkit.Module) http.Handler {
@@ -354,7 +350,7 @@ func testAutomatedSigningSMS(t *testing.T, x *ext, consumerToken, matter, contac
 			delivered.Add(1)
 			body, err := io.ReadAll(r.Body)
 			sender, verifyErr := modules.VerifyWebhookSender(m.WebhookSecret, r.Header, body, time.Now(), 0)
-			if err != nil || verifyErr != nil || sender != "lawpay-docuseal" || r.Header.Get(modules.ContextHeader) != "" {
+			if err != nil || verifyErr != nil || sender != "sms-consumer" || r.Header.Get(modules.ContextHeader) != "" {
 				t.Errorf("provider received unexpected request: sender=%q read=%v verify=%v", sender, err, verifyErr)
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -392,11 +388,34 @@ func testAutomatedSigningSMS(t *testing.T, x *ext, consumerToken, matter, contac
 		t.Fatalf("install texting fixture: %s", problem)
 	}
 	x.approveOnTab("texting")
+
+	x.rt.Handle("sms-consumer", http.NotFoundHandler())
+	const consumerManifest = `id: sms-consumer
+name: Signing reminder consumer
+version: "1.0.0"
+author: Example Law LLC
+container:
+  image: ghcr.io/example/signing-reminder
+  digest: sha256:7777777777777777777777777777777777777777777777777777777777777777
+  port: 8080
+permissions:
+  - scope: contracts:call
+    reason: Send signing reminders.
+consumes:
+  - contract: sms.send.v1
+`
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(consumerManifest))); problem != "" {
+		t.Fatalf("install SMS consumer: %s", problem)
+	}
+	x.approveOnTab("sms-consumer")
 	x.admin.must(http.StatusCreated, "POST", "/api/v1/modules/contract-links", map[string]any{
-		"contract": "sms.send.v1", "consumer_id": "lawpay-docuseal", "provider_id": "texting",
+		"contract": "sms.send.v1", "consumer_id": "sms-consumer", "provider_id": "texting",
 	})
 	consumer := newClient(t, x.srv.URL)
-	consumer.bearer = consumerToken
+	consumer.bearer = x.rt.Last("sms-consumer").Secrets["togavsu_api_token"]
+	if response := consumer.do("GET", "/api/v1/matters/"+matter, nil); response.code != http.StatusForbidden {
+		t.Fatalf("consumer's contract grant allows a separate matter read: %d %s", response.code, response.body)
+	}
 	send := func(matterID, contactID string) map[string]any {
 		id, err := domain.NewID()
 		if err != nil {
@@ -422,5 +441,9 @@ func testAutomatedSigningSMS(t *testing.T, x *ext, consumerToken, matter, contac
 	}
 	if got := delivered.Load(); got != 1 {
 		t.Fatalf("provider received %d requests, want 1", got)
+	}
+	audit := x.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=module_contract_call&limit=50", nil)
+	if got := strings.Count(audit.body, "consumer=sms-consumer provider=texting status=200 result=refused"); got < 2 {
+		t.Fatalf("missing audit entries for refused reminders: %s", audit.body)
 	}
 }

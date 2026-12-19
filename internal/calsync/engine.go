@@ -376,8 +376,8 @@ func (e *Engine) activeLinkOwner(ctx context.Context, link Link) (bool, error) {
 	if err != nil || !user.Active {
 		return false, err
 	}
-	_, err = domain.ParseRoles(user.Roles)
-	return err == nil, nil
+	roles, err := domain.ParseRoles(user.Roles)
+	return err == nil && staff(domain.Principal{UserID: user.ID, Roles: roles}) == nil, nil
 }
 
 // render cuts row to what one outside calendar may hold (calendar.sync_detail).

@@ -1065,3 +1065,17 @@ func TestFinanceCrossDomainTransfers(t *testing.T) {
 		t.Fatalf("AR aging after restart lacks the reopened invoice: %s", r.body)
 	}
 }
+
+func TestFinanceListsMissingMatter(t *testing.T) {
+	f := newFin(t)
+	missing, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/v1/time-entries", "/api/v1/expenses", "/api/v1/trust-ledger"} {
+		r := f.admin.do("GET", path+"?matter_id="+string(missing), nil)
+		if r.code != http.StatusNotFound || r.json["code"] != "not_found" {
+			t.Errorf("%s with missing matter: %d %s", path, r.code, r.body)
+		}
+	}
+}

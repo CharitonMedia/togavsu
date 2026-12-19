@@ -76,7 +76,7 @@ func (s *Service) TimeEntry(ctx context.Context, p domain.Principal, id domain.I
 
 // TimeEntries lists entries on matters the caller can see.
 func (s *Service) TimeEntries(ctx context.Context, p domain.Principal, f TimeFilter) ([]TimeEntry, error) {
-	if err := s.readBilling(ctx, p, ""); err != nil {
+	if err := s.readBilling(ctx, p, f.MatterID); err != nil {
 		return nil, err
 	}
 	seen := map[domain.ID]bool{}

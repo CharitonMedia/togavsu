@@ -721,11 +721,11 @@ func TestCAL09MatterEventsGoOutAtTheSyncDetail(t *testing.T) {
 
 func TestDeactivatedCalendarOwnerReceivesNoQueuedOrNewUpdates(t *testing.T) {
 	f := newFixture(t)
-	f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID})
+	link := f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID})
 	f.set(SettingDetail, DetailFull)
 	event := f.event(f.jordan, calendar.EventInput{Title: "Motion hearing", Kind: calendar.KindCourtDate, MatterID: f.matter.ID,
 		StartsAt: f.at(23, 15), EndsAt: f.at(23, 16), Attendees: []domain.ID{f.riley.UserID}})
-	f.remote(rileyCal, event)
+	remote := f.remote(rileyCal, event)
 	f.set(SettingPaused, "true")
 	title := "Queued hearing update"
 	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, event.ID, calendar.EventPatch{Title: &title}); err != nil {
@@ -745,6 +745,21 @@ func TestDeactivatedCalendarOwnerReceivesNoQueuedOrNewUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.remote(firmCal, event)
+	if err := f.fake.OutsideDelete(rileyCal, remote.ID, "riley@example-law.test"); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.pull(link); res.PutBack != 0 {
+		t.Fatalf("protected event was recreated for an inactive calendar owner: %+v", res)
+	}
+	// Reactivating the account with a client role still gives it no calendar access.
+	user.Active = true
+	user.Roles, err = domain.MarshalRoles([]domain.Role{domain.RoleClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.pm.PutUser(f.ctx, user); err != nil {
+		t.Fatal(err)
+	}
 	title = "New hearing update"
 	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, event.ID, calendar.EventPatch{Title: &title}); err != nil {
 		t.Fatal(err)

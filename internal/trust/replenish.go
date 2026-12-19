@@ -304,7 +304,7 @@ func (s *Service) Replenishments(ctx context.Context, who domain.Principal, matt
 }
 
 func (s *Service) visibleRepls(ctx context.Context, who domain.Principal, matter domain.ID, status string) ([]Replenishment, error) {
-	rd, err := s.reader(ctx, who)
+	rd, err := s.reader(ctx, who, matter)
 	if err != nil {
 		return nil, err
 	}
