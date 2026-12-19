@@ -51,7 +51,7 @@ func (w Window) Contains(start, end time.Time) bool {
 }
 
 // Payload is what Togavsu writes to an outside calendar for one event, already cut to
-// calendar.sync_detail and the walls (PRD 6.4). TogavsuID goes in Google's private
+// calendar.sync_detail (PRD 6.4). TogavsuID goes in Google's private
 // extended property or Graph's single-value extended property.
 type Payload struct {
 	Title       string
@@ -60,7 +60,7 @@ type Payload struct {
 	Start       time.Time
 	End         time.Time
 	AllDay      bool
-	// Busy shows the time as busy with nothing else (busy_only or a walled matter).
+	// Busy shows the time as busy with nothing else (busy_only).
 	Busy      bool
 	TogavsuID string
 	// TimeZone is the firm's IANA zone. An all-day event's dates are its Start and End

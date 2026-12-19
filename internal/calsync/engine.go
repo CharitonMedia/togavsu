@@ -51,8 +51,7 @@ type Deps struct {
 	Store    Store
 	Settings *settings.Registry
 	Audit    *audit.Service
-	// Policy carries the practice wall reader, so the engine sends a walled matter's
-	// event in full only to a user inside the wall (PRD 6.4).
+	// Policy carries the practice matter reader; restoring a deleted event applies it.
 	Policy domain.Policy
 	Users  calendar.Users
 	// Matter reads a matter's number and responsible attorney, as the system.
@@ -100,8 +99,8 @@ func New(d Deps) (*Engine, error) {
 		return nil, errors.New("calsync: settings registry is required")
 	case d.Audit == nil:
 		return nil, errors.New("calsync: audit service is required")
-	case d.Policy.Walls == nil:
-		return nil, errors.New("calsync: wall reader is required")
+	case d.Policy.Matters == nil:
+		return nil, errors.New("calsync: policy matter reader is required")
 	case d.Users == nil:
 		return nil, errors.New("calsync: user reader is required")
 	case d.Matter == nil:
@@ -308,8 +307,7 @@ type target struct {
 
 // targets lists where row goes: the firm calendar gets every Togavsu event; a user's
 // calendar gets the events they attend or own. An external event goes back only to the
-// calendar it came from. A walled matter's event is busy on the firm calendar and on
-// the calendar of a user outside the wall.
+// calendar it came from. Every Togavsu event goes out at calendar.sync_detail.
 func (e *Engine) targets(ctx context.Context, row calendar.Event, copies []Copy) ([]target, error) {
 	if row.ID.IsZero() {
 		return nil, nil
@@ -336,14 +334,6 @@ func (e *Engine) targets(ctx context.Context, row calendar.Event, copies []Copy)
 	if err != nil {
 		return nil, err
 	}
-	walled := false
-	if !row.MatterID.IsZero() {
-		view, err := e.d.Policy.Walls.View(ctx, system(), row.MatterID)
-		if err != nil {
-			return nil, err
-		}
-		walled = view.Walled
-	}
 	people := map[domain.ID]bool{}
 	for _, id := range row.Attendees {
 		people[id] = true
@@ -353,50 +343,11 @@ func (e *Engine) targets(ctx context.Context, row calendar.Event, copies []Copy)
 	}
 	var out []target
 	for _, l := range links {
-		if l.Firm() {
-			d := detail
-			if walled {
-				d = DetailBusy
-			}
-			out = append(out, target{link: l, detail: d})
-			continue
+		if l.Firm() || people[l.OwnerUserID] {
+			out = append(out, target{link: l, detail: detail})
 		}
-		if !people[l.OwnerUserID] {
-			continue
-		}
-		d := detail
-		if walled {
-			inside, err := e.insideWall(ctx, l.OwnerUserID, row.MatterID)
-			if err != nil {
-				return nil, err
-			}
-			if !inside {
-				d = DetailBusy
-			}
-		}
-		out = append(out, target{link: l, detail: d})
 	}
 	return out, nil
-}
-
-// insideWall reports whether user may read matter under its wall.
-func (e *Engine) insideWall(ctx context.Context, user, matter domain.ID) (bool, error) {
-	u, err := e.d.Users.Get(ctx, user)
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return false, nil
-		}
-		return false, err
-	}
-	roles, err := domain.ParseRoles(u.Roles)
-	if err != nil || !u.Active {
-		return false, nil
-	}
-	view, err := e.d.Policy.Walls.View(ctx, domain.Principal{UserID: u.ID, Roles: roles}, matter)
-	if err != nil {
-		return false, err
-	}
-	return !view.Walled || view.Allows, nil
 }
 
 // render cuts row to what one outside calendar may hold (calendar.sync_detail).

@@ -701,31 +701,20 @@ func TestCAL08OutsideOnlyEventIsBusyAndLinkable(t *testing.T) {
 	}
 }
 
-// CAL-09: a walled matter's event is Busy with no title on the firm calendar and on the
-// calendar of a user outside the wall, and in full on a calendar inside it.
-func TestCAL09WalledEventsAreBusyOutsideTheWall(t *testing.T) {
+// CAL-09: an event on any matter goes in full, at calendar.sync_detail, to the firm
+// calendar and to every attendee's calendar.
+func TestCAL09MatterEventsGoOutAtTheSyncDetail(t *testing.T) {
 	f := newFixture(t)
 	f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.jordan.UserID})
 	f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID})
-	sealed := f.newMatter("Sealed Guardianship")
-	if err := f.ps.SetWall(f.ctx, f.jordan, sealed.ID, []domain.ID{f.jordan.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	e := f.event(f.jordan, calendar.EventInput{Title: "Guardianship hearing", Kind: calendar.KindCourtDate, MatterID: sealed.ID,
-		StartsAt: f.at(23, 15), EndsAt: f.at(23, 16), Location: "Testcounty Courthouse", Notes: "Sealed",
+	guardianship := f.newMatter("Guardianship")
+	e := f.event(f.jordan, calendar.EventInput{Title: "Guardianship hearing", Kind: calendar.KindCourtDate, MatterID: guardianship.ID,
+		StartsAt: f.at(23, 15), EndsAt: f.at(23, 16), Location: "Testcounty Courthouse", Notes: "Bring the file",
 		Attendees: []domain.ID{f.jordan.UserID, f.riley.UserID}})
-	for _, cal := range []string{firmCal, rileyCal} {
+	for _, cal := range []string{firmCal, rileyCal, jordanCal} {
 		r := f.remote(cal, e)
-		if r.Title != calendar.BusyTitle || r.Location != "" || r.Description != "" {
+		if r.Title != "Guardianship hearing" || r.Location != "Testcounty Courthouse" || strings.Contains(r.Description, "Bring the file") {
 			t.Fatalf("%s holds %+v", cal, r)
-		}
-	}
-	if r := f.remote(jordanCal, e); r.Title != "Guardianship hearing" || r.Location != "Testcounty Courthouse" {
-		t.Fatalf("Jordan's calendar holds %+v", r)
-	}
-	for _, c := range f.fake.Calls() {
-		if c.Calendar != jordanCal && strings.Contains(c.Payload.Title+c.Payload.Description+c.Payload.Location, "Guardianship") {
-			t.Fatalf("%s received the walled title", c.Calendar)
 		}
 	}
 }
@@ -854,28 +843,24 @@ func TestLinkPermissions(t *testing.T) {
 	}
 }
 
-// A user outside a wall can't see or restore a walled event deleted outside.
-func TestDeletedWalledEventStaysBehindTheWall(t *testing.T) {
+// Every firm user sees and may restore an event on any matter deleted outside.
+func TestDeletedMatterEventReachesEveryFirmUser(t *testing.T) {
 	f := newFixture(t)
-	sealed := f.newMatter("Sealed Guardianship")
-	if err := f.ps.SetWall(f.ctx, f.jordan, sealed.ID, []domain.ID{f.jordan.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	e := f.event(f.jordan, calendar.EventInput{Title: "Guardianship meeting", Kind: calendar.KindClientMeeting, MatterID: sealed.ID,
+	guardianship := f.newMatter("Guardianship")
+	e := f.event(f.jordan, calendar.EventInput{Title: "Guardianship meeting", Kind: calendar.KindClientMeeting, MatterID: guardianship.ID,
 		StartsAt: f.at(23, 15), EndsAt: f.at(23, 16)})
 	r := f.remote(firmCal, e)
 	if err := f.fake.OutsideDelete(firmCal, r.ID, "riley@example-law.test"); err != nil {
 		t.Fatal(err)
 	}
 	f.pull(f.firm)
-	if gone, _ := f.sync.DeletedEvents(f.ctx, f.riley); len(gone) != 0 {
-		t.Fatal("Riley sees a walled deleted event")
+	for _, p := range []domain.Principal{f.riley, f.jordan} {
+		if gone, _ := f.sync.DeletedEvents(f.ctx, p); len(gone) != 1 {
+			t.Fatalf("%v sees %d deleted events", p.Roles, len(gone))
+		}
 	}
-	if _, err := f.sync.RestoreDeleted(f.ctx, f.riley, e.ID); code(err) != domain.CodeNotFound {
-		t.Fatalf("Riley restored a walled event: %v", err)
-	}
-	if gone, _ := f.sync.DeletedEvents(f.ctx, f.jordan); len(gone) != 1 {
-		t.Fatal("Jordan can't see it")
+	if _, err := f.sync.RestoreDeleted(f.ctx, f.riley, e.ID); err != nil {
+		t.Fatalf("Riley restore: %v", err)
 	}
 }
 
@@ -1229,13 +1214,11 @@ func (f *fixture) same(want calendar.Event) {
 // deletes only that.
 func TestForgedTogavsuIDOnUserCalendarCantReachTheEvent(t *testing.T) {
 	cases := []struct {
-		name   string
-		walled bool
-		riley  bool
+		name  string
+		riley bool
 	}{
-		{name: "walled event Riley doesn't attend", walled: true},
 		{name: "event Riley doesn't attend"},
-		{name: "walled event Riley attends outside the wall", walled: true, riley: true},
+		{name: "event Riley attends", riley: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1243,13 +1226,6 @@ func TestForgedTogavsuIDOnUserCalendarCantReachTheEvent(t *testing.T) {
 			f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.jordan.UserID})
 			riley := f.rileyLink()
 			matter := f.matter.ID
-			if tc.walled {
-				sealed := f.newMatter("Sealed Guardianship")
-				if err := f.ps.SetWall(f.ctx, f.jordan, sealed.ID, []domain.ID{f.jordan.UserID}); err != nil {
-					t.Fatal(err)
-				}
-				matter = sealed.ID
-			}
 			people := []domain.ID{f.jordan.UserID}
 			if tc.riley {
 				people = append(people, f.riley.UserID)
