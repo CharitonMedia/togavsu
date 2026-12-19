@@ -75,11 +75,11 @@ func TestDocTenderScreensArrange(t *testing.T) {
 
 	// Agents see every page a user may arrange; the admin page only for an admin.
 	for _, c := range []*client{d.atty, d.staff} {
-		pages := c.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+		pages := layoutPages(t, c)
 		dtHas(t, pages, `"id":"doctender-review"`, `"id":"doctender-item"`, `"id":"doctender-guide"`, `"id":"decide"`, `"id":"reads"`)
 		dtLacks(t, pages, `"id":"doctender-admin"`)
 	}
-	dtHas(t, d.admin.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body, `"id":"doctender-admin"`, `"id":"spend"`)
+	dtHas(t, layoutPages(t, d.admin), `"id":"doctender-admin"`, `"id":"spend"`)
 
 	// The review queue: standard order, then this attorney's arrangement.
 	review := "/doc-tender/review"

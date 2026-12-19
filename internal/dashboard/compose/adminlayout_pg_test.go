@@ -143,11 +143,11 @@ func TestAdminPagePanelsAndSetups(t *testing.T) {
 		if r := c.do("POST", "/pages/admin/panels/users/hide", url.Values{"csrf": {c.csrf}, "back": {path}}); r.code == http.StatusSeeOther && !strings.Contains(r.loc, "error=") {
 			t.Fatalf("non-admin arranged the admin page: %d %s", r.code, r.loc)
 		}
-		if body := c.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body; strings.Contains(body, `"id":"admin`) {
+		if body := layoutPages(t, c); strings.Contains(body, `"id":"admin`) {
 			t.Fatalf("layout pages offer admin pages to a non-admin: %s", body)
 		}
 	}
-	if body := e.admin.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body; !strings.Contains(body, `"id":"admin"`) || !strings.Contains(body, `"id":"admin-user"`) {
+	if body := layoutPages(t, e.admin); !strings.Contains(body, `"id":"admin"`) || !strings.Contains(body, `"id":"admin-user"`) {
 		t.Fatalf("layout pages for an admin: %s", body)
 	}
 }

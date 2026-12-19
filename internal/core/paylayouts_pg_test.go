@@ -110,25 +110,35 @@ func TestPayScreensDrawPanels(t *testing.T) {
 	v.Set("total", "300.00")
 	v.Set("installment_count", "2")
 	v.Set("first_on", planDay(3))
+	v.Set("note", "Synthetic private note")
 	preview := planSubmit(f.staff, "/billing/plans/new", v)
 	if preview.code != http.StatusOK || !strings.Contains(preview.body, `id="plan-schedule"`) {
 		t.Fatalf("preview %d", preview.code)
 	}
 	panelOrder(t, screens[0], preview.body, []string{"matter", "terms", "schedule", "send"})
-	// Customize from the preview keeps the terms and the schedule, so Schedule and Send
-	// can be shown and moved.
-	matter := strings.TrimPrefix(screens[0].path, "/billing/plans/new?")
+	// Customize from the preview keeps the terms and the schedule. The return address
+	// is an opaque draft id: the note, the amounts, and the record ids stay out of it.
 	link := regexp.MustCompile(`<a [^>]*id="edit-layout"`).FindString(preview.body)
-	if !strings.Contains(link, `href="/billing/plans/new?`) || !strings.Contains(link, matter) || !strings.Contains(link, "preview=1") || !strings.Contains(link, "total=300") {
-		t.Fatalf("the preview's Customize loses the draft: %s", link)
-	}
 	href := regexp.MustCompile(`href="([^"]+)"`).FindStringSubmatch(link)
 	if href == nil {
 		t.Fatalf("customize link: %s", link)
 	}
+	planReturnIsDraft(t, "new customize", href[1])
 	custom := f.staff.must(http.StatusOK, "GET", html.UnescapeString(href[1]), nil).body
-	if !strings.Contains(custom, "Installment") || !strings.Contains(custom, "Send the plan to") || !strings.Contains(custom, `data-panel="schedule"`) || !strings.Contains(custom, `data-panel="send"`) {
+	if !strings.Contains(custom, "Installment") || !strings.Contains(custom, "Send the plan to") || !strings.Contains(custom, "Synthetic private note") || !strings.Contains(custom, `data-panel="schedule"`) || !strings.Contains(custom, `data-panel="send"`) {
 		t.Fatal("Customize dropped the schedule")
+	}
+	planReturnIsDraft(t, "new panel back", planBackField(t, custom))
+	moved := f.staff.do("POST", "/pages/"+billing.LayoutPlanNew+"/panels/schedule/side", url.Values{"csrf": {f.staff.csrf}, "back": {html.UnescapeString(planBackField(t, custom))}})
+	if moved.code != http.StatusSeeOther {
+		t.Fatalf("panel move %d %s", moved.code, moved.body)
+	}
+	planReturnIsDraft(t, "new panel redirect", moved.loc)
+	if again := f.staff.must(http.StatusOK, "GET", moved.loc, nil).body; !strings.Contains(again, "Installment") || !strings.Contains(again, "Synthetic private note") {
+		t.Fatal("the panel redirect dropped the draft")
+	}
+	if other := f.atty.do("GET", html.UnescapeString(href[1]), nil); strings.Contains(other.body, "Synthetic private note") || strings.Contains(other.body, "300.00") || strings.Contains(other.loc, "note=") {
+		t.Fatalf("another user opened the draft: %d %s %s", other.code, other.loc, other.body)
 	}
 	f.staff.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/send/hide?page="+billing.LayoutPlanNew, nil)
 	hidden := f.staff.must(http.StatusOK, "GET", html.UnescapeString(href[1]), nil).body
@@ -139,6 +149,28 @@ func TestPayScreensDrawPanels(t *testing.T) {
 	if done := planSubmit(f.staff, "/billing/plans/new", forms[len(forms)-1]); done.code != http.StatusOK || !strings.Contains(done.body, "The plan is offered to") {
 		t.Fatalf("send %d %s", done.code, done.body)
 	}
+	// Editing an offered plan keeps the same rule: Customize and a panel move return
+	// through a draft id, and the saved terms stay on the page.
+	edit := f.staff.must(http.StatusOK, "GET", screens[2].path, nil)
+	editLink := regexp.MustCompile(`<a [^>]*id="edit-layout"`).FindString(edit.body)
+	editHref := regexp.MustCompile(`href="([^"]+)"`).FindStringSubmatch(editLink)
+	if editHref == nil {
+		t.Fatalf("edit customize link: %s", editLink)
+	}
+	planReturnIsDraft(t, "edit customize", editHref[1])
+	editCustom := f.staff.must(http.StatusOK, "GET", html.UnescapeString(editHref[1]), nil).body
+	if !strings.Contains(editCustom, "Installment") || !strings.Contains(editCustom, "Send the plan") || !strings.Contains(editCustom, `data-panel="schedule"`) || !strings.Contains(editCustom, `data-panel="send"`) {
+		t.Fatal("Customize dropped the saved plan's schedule")
+	}
+	editMoved := f.staff.do("POST", "/pages/"+billing.LayoutPlanEdit+"/panels/send/side", url.Values{"csrf": {f.staff.csrf}, "back": {html.UnescapeString(planBackField(t, editCustom))}})
+	if editMoved.code != http.StatusSeeOther {
+		t.Fatalf("edit panel move %d %s", editMoved.code, editMoved.body)
+	}
+	planReturnIsDraft(t, "edit panel redirect", editMoved.loc)
+	if again := f.staff.must(http.StatusOK, "GET", editMoved.loc, nil).body; !strings.Contains(again, "Installment") || !strings.Contains(again, `data-panel="schedule"`) {
+		t.Fatal("the edit panel redirect dropped the schedule")
+	}
+
 	// The client's portal plan page has no panels.
 	taken := strings.Split(strings.Split(screens[4].path, "?")[0], "/")[3]
 	if portal := r.client.must(http.StatusOK, "GET", "/portal/plans/"+taken, nil); strings.Contains(portal.body, "data-panel=") || !strings.Contains(portal.body, "Cancel my payment plan") {
@@ -151,7 +183,7 @@ func TestPayScreensDrawPanels(t *testing.T) {
 func TestPayScreensArrangeThroughTheAPI(t *testing.T) {
 	r, screens := payScreenRig(t)
 	f := r.f
-	pages := f.staff.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	pages := layoutPages(t, f.staff)
 	for _, s := range screens {
 		if !strings.Contains(pages, `"id":"`+s.page+`"`) {
 			t.Fatalf("layout pages lack %s", s.page)
@@ -208,4 +240,38 @@ func TestPayScreensArrangeThroughTheAPI(t *testing.T) {
 	if side := strings.Index(body, `class="matter-side"`); side < 0 || !strings.Contains(body[side:], `data-panel="payment"`) {
 		t.Fatal("the payment panel did not move to the side column")
 	}
+}
+
+// planReturnIsDraft requires a layout return address to carry only an opaque draft id.
+// The note, the amounts, and the record ids stay in the draft.
+func planReturnIsDraft(t *testing.T, label, raw string) {
+	t.Helper()
+	raw = html.UnescapeString(raw)
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("%s: %v", label, err)
+	}
+	if u.Query().Get("draft") == "" {
+		t.Fatalf("%s has no draft id: %s", label, raw)
+	}
+	for _, k := range []string{"matter_id", "payer_contact_id", "total", "down_payment", "installment_count", "interval", "first_on", "destination", "note", "invoice_ids", "preview"} {
+		if _, ok := u.Query()[k]; ok {
+			t.Fatalf("%s carries %s: %s", label, k, raw)
+		}
+	}
+	if strings.Contains(raw, "Synthetic private note") || strings.Contains(raw, "300.00") {
+		t.Fatalf("%s still carries draft contents: %s", label, raw)
+	}
+}
+
+// planBackField is a layout form's return address on a plan page.
+func planBackField(t *testing.T, body string) string {
+	t.Helper()
+	for _, m := range regexp.MustCompile(`name="back" value="([^"]+)"`).FindAllStringSubmatch(body, -1) {
+		if strings.Contains(m[1], "draft=") {
+			return m[1]
+		}
+	}
+	t.Fatal("no draft back field")
+	return ""
 }

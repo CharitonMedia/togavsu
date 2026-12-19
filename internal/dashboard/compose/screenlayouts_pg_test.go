@@ -62,7 +62,7 @@ func TestScreenLayoutsArrangePerUser(t *testing.T) {
 	}
 
 	// Agents read every screen's panels; none is an admin page, so staff get them all.
-	pages := e.staff.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	pages := layoutPages(t, e.staff)
 	for _, c := range cases {
 		has(t, pages, `"id":"`+c.page+`"`)
 		for _, p := range c.panels {

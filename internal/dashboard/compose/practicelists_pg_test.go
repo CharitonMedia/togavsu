@@ -40,7 +40,7 @@ func TestPracticeListScreensArrangement(t *testing.T) {
 		{"/practice/search?q=Wren", "practice-search", []string{"matters", "people"}},
 	}
 
-	pages := e.staff.must(http.StatusOK, "GET", "/api/v1/layout-pages?limit=200", nil).body
+	pages := layoutPages(t, e.staff)
 	for _, s := range screens {
 		has(t, pages, `"id":"`+s.page+`"`)
 	}

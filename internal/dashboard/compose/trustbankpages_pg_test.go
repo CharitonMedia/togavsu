@@ -103,7 +103,7 @@ func TestTrustBankPagesDrawPanelsAndSetupBar(t *testing.T) {
 	lacks(t, r.body, `data-panel="import-result"`)
 
 	// Every page is listed for agents.
-	listed := e.staff.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	listed := layoutPages(t, e.staff)
 	for _, pg := range []string{"trust-bank", "trust-bank-lines", "trust-bank-import", "trust-worksheet", "trust-signoff", "trust-notifications"} {
 		has(t, listed, `"id":"`+pg+`"`)
 	}

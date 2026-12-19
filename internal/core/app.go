@@ -159,6 +159,10 @@ type App struct {
 	mux     *http.ServeMux
 	ready   atomic.Bool
 	mailMu  sync.Mutex
+	// planDraftMu guards planDrafts, the caller-bound payment-plan drafts Customize
+	// returns to. The address carries only the opaque id.
+	planDraftMu sync.Mutex
+	planDrafts  map[string]planDraft
 	// dueSoon guards the daily invoices.due_soon pass.
 	dueSoon dueSoon
 	// planPoll paces the payment plan check on the minute tick.

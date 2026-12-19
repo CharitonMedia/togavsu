@@ -3,6 +3,7 @@ package coretest_test
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -130,8 +131,32 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 	}
 	pageA := modulekit.LayoutPageID(modA, "review")
 	pagesListed := func(who string) string {
-		r := c.As(who).Must(http.StatusOK, "GET", "/api/v1/layout-pages?limit=200", nil)
-		return r.Body
+		t.Helper()
+		var all string
+		path := "/api/v1/layout-pages"
+		seen := map[string]bool{}
+		for n := 0; n < 30; n++ {
+			r := c.As(who).Must(http.StatusOK, "GET", path, nil)
+			all += r.Body
+			var env struct {
+				Page struct {
+					Next *string `json:"next_cursor"`
+				} `json:"page"`
+			}
+			if err := json.Unmarshal([]byte(r.Body), &env); err != nil {
+				t.Fatal(err)
+			}
+			if env.Page.Next == nil || *env.Page.Next == "" {
+				return all
+			}
+			if seen[*env.Page.Next] {
+				t.Fatalf("layout pages repeated cursor %s", *env.Page.Next)
+			}
+			seen[*env.Page.Next] = true
+			path = "/api/v1/layout-pages?cursor=" + url.QueryEscape(*env.Page.Next)
+		}
+		t.Fatal("layout pages did not end")
+		return ""
 	}
 	if body := pagesListed(coretest.Staff); !strings.Contains(body, `"id":"`+pageA+`"`) || !strings.Contains(body, `"id":"m.layout-b.review"`) {
 		t.Fatalf("installed modules' pages are not listed: %s", body)

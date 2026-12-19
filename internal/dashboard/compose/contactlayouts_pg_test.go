@@ -28,7 +28,7 @@ func TestContactScreensArrangePerUser(t *testing.T) {
 	list, page, fresh := "/practice/contacts", "/practice/contacts/"+contact, "/practice/contacts/new"
 
 	// Every screen is listed for agents.
-	pages := e.staff.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	pages := layoutPages(t, e.staff)
 	has(t, pages, `"id":"practice-contacts"`, `"id":"practice-contact"`, `"id":"practice-contact-new"`)
 
 	// The standard setup draws each screen in its old order, with the setup bar.

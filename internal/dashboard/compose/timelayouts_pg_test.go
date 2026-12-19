@@ -70,7 +70,7 @@ func TestTimeScreensDrawPanels(t *testing.T) {
 	has(t, page, `id="time-summary"`, `id="time-filters"`, `id="time-log"`, `id="time-entries"`, `id="time-bulk"`, `class="matter-grid time-grid one"`, `<table class="time-table">`)
 	lacks(t, page, "billing-grid")
 	// The layout pages list the time screens for agents.
-	pages := e.staff.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	pages := layoutPages(t, e.staff)
 	for _, id := range []string{"billing-time", "billing-time-log", "billing-timers", "billing-time-entry", "billing-types", "billing-expense"} {
 		has(t, pages, `"id":"`+id+`"`)
 	}

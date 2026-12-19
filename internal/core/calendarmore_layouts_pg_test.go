@@ -24,7 +24,7 @@ func TestCalendarMoreScreensKeepEachUsersLayout(t *testing.T) {
 	})
 	riley, _ := enrollUser(t, d.app, d.srv.URL, d.admin, "Riley Placeholder", "riley@firm.example", domain.RoleStaff)
 
-	pages := riley.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	pages := layoutPages(t, riley)
 	for _, id := range []string{"calendar-court-proposals", "calendar-court-proposal", "calendar-connected", "calendar-connected-deleted", "calendar-connected-link"} {
 		if !strings.Contains(pages, `"id":"`+id+`"`) {
 			t.Fatalf("layout pages lack %s: %s", id, pages)
