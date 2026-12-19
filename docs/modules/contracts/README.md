@@ -109,8 +109,6 @@ only for the field or rule named. The contract's own file repeats the exception 
   This covers only the media operation, and only after deletion.
 - **sms.send.v1, Response envelope:** the `quiet_hours` error carries `message_id` and `send_at` beside `code`
   and `message`.
-- **sms.send.v1, Shared error codes:** on a send with no context token, `not_allowed` refers to the calling
-  module's service principal rather than a viewer.
 - **payment.plans.v1, Scopes and links:** no module consumes the contract, so there's no consumer manifest and
   no consumer-provider link. The module recorded on each plan, autopay and scheduled charge takes the link's
   place, and the core's `payments.processor` setting names the module new ones go to.

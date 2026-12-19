@@ -14922,12 +14922,11 @@
         "phase": 4,
         "kind": "integration",
         "title": "Markdown name and access",
-        "arrange": "Processed file example-2026-0001-motion-to-withdraw-2026-10-15.txt on a synthetic matter. Staff user assigned to no matter. Client user on another matter.",
-        "action": "Read the Markdown rendition as the staff user and as the client user.",
+        "arrange": "Processed file example-2026-0001-motion-to-withdraw-2026-10-15.txt on a synthetic matter. Staff user assigned to no matter and a client on that matter. The original file is shared with that client.",
+        "action": "Read the Markdown rendition as both users.",
         "expect": [
           "The Markdown name is example-2026-0001-motion-to-withdraw-2026-10-15.md.",
-          "The staff user can read it.",
-          "The client user cannot."
+          "The staff user and the client on the matter can both read it."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -14983,11 +14982,12 @@
       {
         "phase": 4,
         "kind": "security",
-        "title": "Another client reads the Markdown",
-        "arrange": "Client user who is not the client party on that matter.",
-        "action": "List files and try to download the Markdown.",
+        "title": "Markdown access outlasts file sharing",
+        "arrange": "An unshared original on a synthetic matter with a client on the matter and a client on another matter.",
+        "action": "Try to read the Markdown as the matter's client. Share the original and confirm access, then withdraw sharing and retry the same rendition. As the other client, try the rendition while the original is shared.",
         "expect": [
-          "A list entry or successful download fails the criterion."
+          "The matter's client can read the rendition only while the original is shared.",
+          "The other client cannot read the rendition."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."

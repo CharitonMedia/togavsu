@@ -611,7 +611,7 @@
         "backup-e2e"
       ],
       "gaps": [
-        "Product tests must show that the Markdown copy follows the original file's access rules, including client sharing."
+        "Product tests must show that a client on the matter can read the Markdown while the original is shared and loses access when sharing is withdrawn. A client on another matter is refused in either state."
       ]
     },
     "AC-051": {

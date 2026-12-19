@@ -8721,11 +8721,11 @@ The Markdown copy uses the original base name plus .md. It follows the original'
 
 Phase 4. Kind: integration. Status: pending. Expected exit code: 0.
 
-Arrange: Processed file example-2026-0001-motion-to-withdraw-2026-10-15.txt on a synthetic matter. Staff user assigned to no matter. Client user on another matter.
+Arrange: Processed file example-2026-0001-motion-to-withdraw-2026-10-15.txt on a synthetic matter. Staff user assigned to no matter and a client on that matter. The original file is shared with that client.
 
-Action: Read the Markdown rendition as the staff user and as the client user.
+Action: Read the Markdown rendition as both users.
 
-Expect: The Markdown name is example-2026-0001-motion-to-withdraw-2026-10-15.md.; The staff user can read it.; The client user cannot.
+Expect: The Markdown name is example-2026-0001-motion-to-withdraw-2026-10-15.md.; The staff user and the client on the matter can both read it.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -8755,15 +8755,15 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ### Failure
 
-#### AC-050-F1 Another client reads the Markdown
+#### AC-050-F1 Markdown access outlasts file sharing
 
 Phase 4. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Client user who is not the client party on that matter.
+Arrange: An unshared original on a synthetic matter with a client on the matter and a client on another matter.
 
-Action: List files and try to download the Markdown.
+Action: Try to read the Markdown as the matter's client. Share the original and confirm access, then withdraw sharing and retry the same rendition. As the other client, try the rendition while the original is shared.
 
-Expect: A list entry or successful download fails the criterion.
+Expect: The matter's client can read the rendition only while the original is shared.; The other client cannot read the rendition.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
