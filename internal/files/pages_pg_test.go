@@ -23,7 +23,7 @@ func TestPGFilesTabAndStoragePageRender(t *testing.T) {
 	if _, err := e.svc.MarkStatus(ctx, e.staff, ok.ID, "final"); err != nil {
 		t.Fatal(err)
 	}
-	e.create(e.attorney, NewFile{Name: "walled-secret.pdf", MatterID: e.walled}, "y")
+	e.create(e.attorney, NewFile{Name: "other-matter.pdf", MatterID: e.second}, "y")
 	page := func(who domain.Principal, path string) (int, string) {
 		h, err := NewHandler(e.svc, os.DirFS("../../web/templates/files"), func(*http.Request) (domain.Principal, error) { return who, nil })
 		if err != nil {
@@ -48,11 +48,11 @@ func TestPGFilesTabAndStoragePageRender(t *testing.T) {
 			t.Fatalf("files tab (%d) lacks %q:\n%s", code, want, body)
 		}
 	}
-	if strings.Contains(body, "walled-secret") {
-		t.Fatal("the files tab shows a walled file")
+	if strings.Contains(body, "other-matter") {
+		t.Fatal("the files tab shows another matter's file")
 	}
-	if code, _ := page(e.outsider, "/practice/matters/"+string(e.walled)+"/files"); code != http.StatusNotFound {
-		t.Fatalf("outsider walled files tab = %d", code)
+	if code, body := page(e.staff2, "/practice/matters/"+string(e.second)+"/files"); code != http.StatusOK || !strings.Contains(body, "other-matter.pdf") {
+		t.Fatalf("second staff user files tab on another matter = %d", code)
 	}
 	if code, body := page(e.admin, "/files/admin/storage"); code != http.StatusOK || !strings.Contains(body, "Local disk") || !strings.Contains(body, "Move all files") {
 		t.Fatalf("storage page = %d", code)

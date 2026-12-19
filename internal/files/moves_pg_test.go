@@ -31,7 +31,7 @@ func seedFiles(t *testing.T, e *env, n int) []stored {
 	for i := 0; i < n; i++ {
 		matter := e.open
 		if i%2 == 1 {
-			matter = e.walled
+			matter = e.second
 		}
 		f := e.create(e.attorney, NewFile{Name: fmt.Sprintf("doc-%d.pdf", i), MatterID: matter}, fmt.Sprintf("version one of %d", i))
 		body := fmt.Sprintf("version two of %d %s", i, strings.Repeat("x", i*70000))

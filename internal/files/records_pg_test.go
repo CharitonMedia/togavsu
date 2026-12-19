@@ -101,8 +101,8 @@ func TestPGREC01StaffAPICreatesARecord(t *testing.T) {
 // TestPGREC02EveryChangeToARecordIsRefused is REC-02: a new version (upload, editor,
 // Doc Tender conversion), a restored version, trash, purge and a move to another matter
 // are refused for staff, attorneys and admins, over the service and the HTTP routes,
-// with the plain sentence. Rename, folder moves, status and sharing still work, and the
-// wall still hides the record from someone outside it.
+// with the plain sentence. Rename, folder moves, status and sharing still work, and every
+// staff user still reads the record.
 func TestPGREC02EveryChangeToARecordIsRefused(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -189,17 +189,16 @@ func TestPGREC02EveryChangeToARecordIsRefused(t *testing.T) {
 	if filed, err := e.svc.UpdateMetadata(ctx, e.admin, loose.ID, Metadata{MatterID: &open}); err != nil || filed.MatterID == nil || *filed.MatterID != e.open {
 		t.Fatalf("filing a record on its first matter = %+v %v", filed, err)
 	}
-	walled := e.walled
-	if _, err := e.svc.UpdateMetadata(ctx, e.admin, loose.ID, Metadata{MatterID: &walled}); !refusedAsRecord(err) {
+	second := e.second
+	if _, err := e.svc.UpdateMetadata(ctx, e.admin, loose.ID, Metadata{MatterID: &second}); !refusedAsRecord(err) {
 		t.Fatalf("second matter move = %v", err)
 	}
-	// Walls still apply to reading a record.
-	sealed := e.create(e.attorney, NewFile{Name: "walled-text.txt", MatterID: e.walled, Record: true}, "walled synthetic text\n")
-	if _, err := e.svc.Get(ctx, e.outsider, sealed.ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider reads a walled record: %v", err)
-	}
-	if got, err := e.svc.Get(ctx, e.staff, sealed.ID); err != nil || !got.Record {
-		t.Fatalf("staff inside the wall = %+v %v", got, err)
+	// Every staff user reads a record on any matter.
+	other := e.create(e.attorney, NewFile{Name: "other-text.txt", MatterID: e.second, Record: true}, "other synthetic text\n")
+	for _, who := range []domain.Principal{e.staff, e.staff2} {
+		if got, err := e.svc.Get(ctx, who, other.ID); err != nil || !got.Record {
+			t.Fatalf("staff reads a record = %+v %v", got, err)
+		}
 	}
 }
 

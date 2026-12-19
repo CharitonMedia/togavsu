@@ -112,7 +112,7 @@ func (s *Service) moduleEnabled(ctx context.Context, module string) (bool, error
 
 // IssueGrant is issueFilePublicationGrant. Only an installed, enabled module's token
 // (the route checked files:write on it) receives a grant, for one matter its own token
-// can already write to, or unassigned. A walled or missing matter is not found. A new
+// can already write to, or unassigned. A matter it cannot reach or a missing one is not found. A new
 // grant for the same module and target replaces the one before it, which is revoked.
 // The same Idempotency-Key and body replay the grant; another body is a conflict.
 func (s *Service) IssueGrant(ctx context.Context, p domain.Principal, in GrantRequest, idemKey string) (GrantView, error) {
@@ -539,7 +539,7 @@ func (s *store) grantUploads(ctx context.Context, grant domain.ID) ([]domain.ID,
 
 // contactReachable is not found unless the contact exists and p may file to it: a
 // contact on no matter is open, as on the practice contact screens; one on matters
-// only through a matter p could file to, the check a matter grant gets. Walled and
+// only through a matter p could file to, the check a matter grant gets. Unreachable and
 // missing contacts answer alike, so the grant is no contact-ID oracle.
 func (s *Service) contactReachable(ctx context.Context, p domain.Principal, contact domain.ID) error {
 	matters, err := s.contactMatters(ctx, contact)
