@@ -5359,6 +5359,15 @@ class RolloverLaneTests(unittest.TestCase):
         with self.assertRaises(build_controller.WorkersLimited):  # Its correction waits for the slot, unsent.
             main.reroute(lane, "bc-z")
 
+    def test_a_lane_whose_last_run_ended_holds_no_slot(self):
+        remote = self.lanes(models={"openrouter": ["openrouter/free"]}, rollover=["cursor", "openrouter", "claude"],
+                            lane_limits={"openrouter": 1})
+        for end in ("rejected", "lost", "stopped", "refused", "published"):
+            with self.subTest(end=end):
+                ended = {"bc-x": {"worker": "openrouter", "runs": [{"id": "run-1", end: {"time": "t"}}]}}
+                self.assertFalse(remote.full("openrouter", ended))
+        self.assertTrue(remote.full("openrouter", {"bc-x": {"worker": "openrouter", "runs": [{"id": "run-1"}]}}))
+
     def test_a_limited_share_wraps_around_the_rollover_order(self):
         remote = self.lanes(worker="claude", shares={"claude": 1}, rollover=["zen", "claude"], model=None)
         remote.mark_limited("claude", "usage limit reached")
@@ -5598,6 +5607,17 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertNotIn("Request ID", kept)
         self.assertNotIn("<!-- togavsu-lane", kept)
         self.assertNotIn("@cursor", kept)
+
+    def test_no_re_request_goes_to_cursor_while_it_is_limited(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        agent, entry = registry[LANE_AGENT], registry[LANE_AGENT]["runs"][-1]
+        remote.mark_limited("cursor-tag", "usage limit reached")
+        posted = len(remote.comments)
+        remote.tag_rerequest(registry, agent, entry, "Your summary lacks the ID.")
+        self.assertEqual(len(remote.comments), posted)
+        self.assertNotIn("rerequested", entry)
 
     def test_a_review_or_edited_cursor_comment_is_never_a_limit_refusal(self):
         for body, edited in (("Bugbot: this handler ignores the provider's rate limit exceeded response", True),
@@ -5990,6 +6010,13 @@ class RolloverPackageTests(unittest.TestCase):
                                                      "panic: build broke\n")
         self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
         self.assertIsNone(self.result()["limit"])
+
+    def test_only_the_final_limits_retry_after_counts(self):
+        (self.runner / "lane-errors.txt").write_text("HTTP 429 Too Many Requests\nRetry-After: 3600\nretried\n"
+                                                     "Error: HTTP 429 Too Many Requests\nRetry-After: 60\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertEqual(self.result()["limit"]["retry_after"], 60)
+        self.assertNotIn("3600", self.result()["limit"]["text"])
 
     def test_an_opencode_lane_never_reads_its_final_text_for_a_limit(self):
         # The lane writes that file itself from OpenCode's exit status, so its result is the model's own words.

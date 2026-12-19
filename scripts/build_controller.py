@@ -815,7 +815,8 @@ class ActionsRemote(Remote):
                 except (OSError, ValueError):
                     return True  # Another controller's lanes can't be read: assume the slot is taken.
         running = [a for a in lanes.values() if a.get("worker") == worker and not a.get("retired")
-                   and a.get("runs") and not a["runs"][-1].get("published") and not a["runs"][-1].get("refused")]
+                   and a.get("runs") and not any(a["runs"][-1].get(end) for end in ("published", "refused", "rejected",
+                                                                                     "lost", "stopped"))]
         return len(running) >= cap
 
     def next_worker(self, current, clock=None, registry=None):
@@ -1435,6 +1436,8 @@ class ActionsRemote(Remote):
     def tag_rerequest(self, registry, agent, entry, why):
         # The one re-request a run gets when Cursor's finish or its commits lack this run's ID. Recorded before the
         # POST, so a lost response is found by its marker; a second miss stops for the operator.
+        if self.rollover and self.limited(TAG_WORKER):
+            return  # Cursor is at its usage limit (another lane found it): ask again on a later tick, after the reset.
         mark = TAG_REREQUEST_MARK.format(id=entry["id"])
         entry["rerequested"] = {"time": now(), "why": why[:300]}
         self.store(registry)
@@ -1952,6 +1955,7 @@ class Controller:
                 self.add_notice(task, record, {"run_id": "wait:" + key, "from": TAG_WORKER, "to": None,
                                                "until": error.until, "reset_given": limit.get("reset_given"),
                                                "detail": limit.get("detail", ""), "stays": True})
+            self.retry_comments(task)
             self.save()
             return
         except Exception:
@@ -3056,9 +3060,7 @@ class Controller:
         kept = next((n for n in notices if n.get("run_id") == run_id), None)
         if kept:
             # Announced already; a PR comment that failed is tried again on later ticks, as for a move.
-            if kept.get("pr") and kept.get("commented") is False and self.switch_comment(task, kept):
-                kept["commented"] = True
-                self.save()
+            self.retry_comments(task)
             return
         # A first tag's draft pull request may not be on the task record yet; the snapshot names it.
         url = next((b.get("prUrl") for b in snapshot.get("git", {}).get("branches", []) if b.get("prUrl")), "")
@@ -3108,6 +3110,14 @@ class Controller:
         if comment and notice["pr"]:
             notice["commented"] = self.switch_comment(task, notice)
         self.save()
+
+    def retry_comments(self, task):
+        # A waiting notice's PR comment that failed is tried again on later ticks, as a move's is.
+        for notice in self.state.get("rollover_notices", []):
+            if notice.get("task") == task and notice.get("pr") and notice.get("commented") is False:
+                if self.switch_comment(task, notice):
+                    notice["commented"] = True
+                    self.save()
 
     @staticmethod
     def retry_words(notice):
@@ -3376,12 +3386,16 @@ def main():
         raise SystemExit("Set alert_email in the plan or TOGAVSU_ALERT_EMAIL in the environment")
     state = Path(args.state)
     state.mkdir(parents=True, exist_ok=True)
-    with open(state / "controller.lock", "w") as lock:
+    with open(state / "controller.lock", "w") as lock, open(state.resolve().parent / "worker-rollover.lock", "w") as shared:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print("Another controller tick owns the lock")
             return
+        if plan.get("worker_rollover"):
+            # The main and batch2 controllers share provider accounts, worker limits and lane caps: one of them
+            # ticks at a time, so a limit or the one OpenRouter slot is never read and written by both at once.
+            fcntl.flock(shared, fcntl.LOCK_EX)
         remote = select_remote(plan, state, args.dry_run)
         controller = Controller(remote, plan, state, args.dry_run, Mailer())
         if args.test_alert:

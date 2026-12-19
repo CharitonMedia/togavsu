@@ -554,9 +554,10 @@ jobs:
               # (an error, a panic, a failed test, a traceback), is not why it stopped.
               ENDING = re.compile(r"^\s*(?:error|fatal|failed|panic|FAIL)\b|\berror:|exit status [1-9]|^Traceback", re.I)
               tail = lines[-5:]
-              last = next((line for line in reversed(tail) if LIMIT.search(line) or ENDING.search(line)), "")
-              limited = bool(LIMIT.search(last))
-              hits = [line.strip()[:400] for line in lines[-5:] if limited and (LIMIT.search(line) or RESET.search(line))]
+              at = next((i for i in range(len(tail) - 1, -1, -1) if LIMIT.search(tail[i]) or ENDING.search(tail[i])), None)
+              limited = at is not None and bool(LIMIT.search(tail[at]))
+              # That line and the reset lines after it only: an earlier recovered 429's Retry-After is not this one.
+              hits = [tail[at].strip()[:400]] + [line.strip()[:400] for line in tail[at + 1:] if RESET.search(line)] if limited else []
               limit_text = "\n".join(dict.fromkeys(hits))[:2000]
               # From the lines that stopped the run only, not a request the worker got past earlier.
               found = re.findall(r"retry[- ]after:?\s*(\d{1,7})\b(?!\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b)", "\n".join(hits), re.I)  # Seconds only.
