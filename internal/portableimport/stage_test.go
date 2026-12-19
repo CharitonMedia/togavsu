@@ -282,6 +282,12 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 	if file := string(jobProjection(store, "files", "file-1")); !strings.Contains(file, `"outside_scope"`) || !strings.Contains(file, `"current_version"`) {
 		t.Fatalf("document references were lost: %s", file)
 	}
+	var projected fileVersionBody
+	if err := json.Unmarshal(jobProjection(store, "file_versions", "ver-1"), &projected); err != nil ||
+		projected.Number == nil || *projected.Number != 1 || projected.SavedAt != "2026-01-01T00:00:00Z" ||
+		projected.Quarantined == nil || *projected.Quarantined || projected.MIME != "text/plain; charset=utf-8" || projected.Size != uint64(len(documentBody)) {
+		t.Fatalf("file version metadata was lost: %+v, error %v", projected, err)
+	}
 	for _, tc := range []struct{ name, from, to, code string }{
 		{"missing version target", `"id":"ver-1"`, `"id":"ver-missing"`, "missing_dependency"},
 		{"null current version", `{"entity":"file_versions","id":"ver-1"}`, `null`, "malformed_record"},
@@ -371,6 +377,8 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		}
 	})
 	for _, tc := range []struct{ name, completeness, exclusions, message string }{
+		{"null exclusion list", "partial", `null`, "invalid manifest exclusions"},
+		{"exclusion without scope", "partial", `[{"id":"ver-1","reason":"quarantine"}]`, "requires an entity or source"},
 		{"no exclusion reason", "partial", `[{"entity":"file_versions","id":"ver-1"}]`, "invalid document exclusion reason"},
 		{"complete with exclusion", "complete", `[{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`, "require partial"},
 		{"duplicate version exclusions", "partial", `[{"entity":"file_versions","id":"ver-1","reason":"quarantine"},{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`, "duplicate file version exclusion"},
@@ -438,15 +446,22 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			t.Fatalf("legacy record with canonical metadata was accepted: %+v", preview.Findings)
 		}
 	})
-	t.Run("duplicate version number", func(t *testing.T) {
-		badStreams := mapsClone(streams)
-		badStreams["file_versions"] += strings.ReplaceAll(version, "ver-1", "ver-2")
-		members := map[string]string{path: documentBody, "documents/file-1/ver-2/original": documentBody}
-		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: members}))
-		if !hasFinding(preview, "malformed_record", "file_versions", "ver-1") || !hasFinding(preview, "malformed_record", "file_versions", "ver-2") {
-			t.Fatalf("duplicate version numbers were not held: %+v", preview.Findings)
-		}
-	})
+	for _, tc := range []struct{ name, timestamp string }{
+		{"duplicate version number", "2026-01-01T00:00:00Z"},
+		{"duplicate number on malformed version", "invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badStreams := mapsClone(streams)
+			duplicate := strings.ReplaceAll(version, "ver-1", "ver-2")
+			badStreams["file_versions"] += strings.Replace(duplicate, "2026-01-01T00:00:00Z", tc.timestamp, 1)
+			members := map[string]string{path: documentBody, "documents/file-1/ver-2/original": documentBody}
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: members}))
+			if !hasFinding(preview, "malformed_record", "file_versions", "ver-1") || !hasFinding(preview, "malformed_record", "file_versions", "ver-2") ||
+				!hasFinding(preview, "malformed_record", "files", "file-1") {
+				t.Fatalf("duplicate versions and their parent file were not held: %+v", preview.Findings)
+			}
+		})
+	}
 }
 
 func TestStageModuleMembersAreExcluded(t *testing.T) {

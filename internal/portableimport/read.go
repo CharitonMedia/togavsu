@@ -279,7 +279,8 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 			if row.fileID == "" {
 				continue
 			}
-			if file := p.open[recordKey("files", row.fileID)]; file != nil {
+			file := p.open[recordKey("files", row.fileID)]
+			if file != nil {
 				if row.canonicalDoc && file.currentVersion == "" {
 					invalid[file] = "canonical file requires a current version"
 				}
@@ -295,6 +296,9 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 			if first := versions[key]; first != nil {
 				invalid[first] = "file version number is duplicated"
 				invalid[row] = "file version number is duplicated"
+				if file != nil {
+					invalid[file] = "file version number is duplicated"
+				}
 			} else {
 				versions[key] = row
 			}
@@ -374,7 +378,7 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 		return nil
 	}
 	var items []json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
+	if err := json.Unmarshal(raw, &items); err != nil || items == nil {
 		return errors.New("invalid manifest exclusions")
 	}
 	for _, item := range items {
@@ -388,6 +392,9 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 		}
 		if rawSource, ok := fields["source"]; ok && json.Unmarshal(rawSource, &source) != nil {
 			return errors.New("invalid manifest exclusion source")
+		}
+		if !documentReasonToken(entity) && !documentReasonToken(source) {
+			return errors.New("manifest exclusion requires an entity or source")
 		}
 		if entity != "documents" && entity != "file_versions" && source != "documents" {
 			continue
@@ -1295,10 +1302,19 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 	fields, field, err := decodeDocumentRecord(line, &row, "id", "file", "sha256", "size", "mime", "size_bytes", "media_type", "number", "saved_at", "quarantined", "member")
 	canonical := hasDocumentField(fields, "size_bytes", "media_type", "number", "saved_at", "quarantined", "member")
 	file, deps, code, message, ok := documentRef(fields["file"], "files", canonical)
+	var zeroVersion uint64
+	var versionNumber *uint64
+	if rawNumber := fields["number"]; rawNumber != nil {
+		// Keep the claimed number even when another field fails validation.
+		if err := json.Unmarshal(rawNumber, &versionNumber); err != nil || versionNumber == nil || *versionNumber == zeroVersion {
+			versionNumber = nil
+		}
+	}
 	defer func() {
 		if result != nil {
 			result.fileID = file.ID
 			result.canonicalDoc = canonical
+			result.versionNumber = versionNumber
 		}
 	}()
 	if err != nil {
@@ -1308,8 +1324,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 	mediaOK := validMIME(media)
 	if canonical {
 		stamp, err := time.Parse(time.RFC3339Nano, row.SavedAt)
-		var zeroVersion uint64
-		if hasDocumentField(fields, "size", "mime") || row.Number == nil || *row.Number == zeroVersion || err != nil || stamp.IsZero() ||
+		if hasDocumentField(fields, "size", "mime") || versionNumber == nil || err != nil || stamp.IsZero() ||
 			!strings.HasSuffix(row.SavedAt, "Z") || row.Quarantined == nil {
 			return heldRow("file_versions", row.ID, "malformed_record", "file version fields are invalid"), nil
 		}
@@ -1336,7 +1351,6 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 	if err != nil || body == nil {
 		return body, err
 	}
-	body.versionNumber = row.Number
 	if pathOK {
 		body.member = memberPath
 	}
