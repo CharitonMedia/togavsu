@@ -40,22 +40,6 @@ func TestMatterFieldErrorShowsBesideField(t *testing.T) {
 	}
 }
 
-// Staff posting an SSN get the app's not-allowed page, with the 403 kept.
-func TestIdentifierRefusalIsAPage(t *testing.T) {
-	f := newContactFixture(t)
-	c, err := f.svc.CreateContact(t.Context(), f.staff, ContactInput{Kind: KindPerson, GivenName: "Open", FamilyName: "Book"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, _, body := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(c.ID)+"/identifier", url.Values{"ssn_ein": {"111-22-3333"}})
-	if code != http.StatusForbidden {
-		t.Fatalf("staff set an SSN: %d", code)
-	}
-	if strings.Contains(body, `"code"`) || !strings.Contains(body, "Only an attorney or admin can add or replace an SSN or EIN.") || !strings.Contains(body, "Back to the contact") {
-		t.Fatalf("refusal is not the not-allowed page: %s", body)
-	}
-}
-
 // A field error link the app didn't make can't put its own words on the page: it
 // shows a fixed line, and a real one moved to another field does the same.
 func TestMatterFieldErrorLinkCantBeCrafted(t *testing.T) {

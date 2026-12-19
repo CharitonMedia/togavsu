@@ -194,9 +194,12 @@ type env struct {
 	sinkFail bool
 
 	admin, attorney, staff, accountant, client, other domain.Principal
-	account                                           domain.ID
-	matter                                            domain.Matter
-	clientID                                          domain.ID
+	// module is a module's service token that core gives the staff role with no person
+	// behind it. It keeps the old narrow staff reach: deposits, never withdrawals.
+	module   domain.Principal
+	account  domain.ID
+	matter   domain.Matter
+	clientID domain.ID
 }
 
 func newEnv(t *testing.T) *env {
@@ -233,6 +236,7 @@ func newEnv(t *testing.T) *env {
 	e.staff = user("Sam Staff", "sam.staff@example.test", domain.RoleStaff)
 	e.accountant = user("Cal Accountant", "cal.accountant@example.test", domain.RoleAccountant)
 	e.client = user("Cli Ent", "client@example.test", domain.RoleClient)
+	e.module = domain.Principal{Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceService, ModuleID: "synthetic-module"}
 	svc, err := New(Deps{DB: app, Audit: aud, Settings: reg, Practice: mem, Users: ids.Users(), Walls: memWalls{mem}, Events: e.events,
 		BalanceSink: func(_ context.Context, row domain.TrustBalance) error {
 			e.sunkMu.Lock()

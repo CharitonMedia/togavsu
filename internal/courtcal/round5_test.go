@@ -47,7 +47,7 @@ func TestUnfiledSourceDoesNotCopyItsTextOntoTheCalendar(t *testing.T) {
 	if err != nil || len(l.cal.events) != 1 {
 		t.Fatal(err)
 	}
-	if l.cal.events[0].Title != "Court date" || l.cal.events[0].Location != "" {
+	if l.cal.events[0].Title != "Court date" || l.cal.events[0].Location != "Courtroom 2" {
 		t.Fatalf("source text landed on the other matter: %+v", l.cal.events[0])
 	}
 	_ = ok
@@ -109,8 +109,9 @@ func TestSameDayRescheduleKeepsThePriorClock(t *testing.T) {
 	if _, err := l.svc.Accept(l.ctx, l.attorney, row.ID, seen(row, Edits{})); err != nil {
 		t.Fatal(err)
 	}
-	if eventClock(l.cal.events[0].Start().In(l.svc.d.Zone())) != "2:00 PM" {
-		t.Fatalf("event clock: %s", l.cal.events[0].Start())
+	last := l.cal.events[len(l.cal.events)-1]
+	if eventClock(last.Start().In(l.svc.d.Zone())) != "2:00 PM" {
+		t.Fatalf("new entry clock: %s", last.Start())
 	}
 }
 

@@ -584,21 +584,103 @@ func (s *Service) NewContactFields(ctx context.Context, p domain.Principal) []Sh
 	return fields
 }
 
-// IdentifierStatus says whether p may see that an SSN or EIN is on file (attorney-only
-// access) and whether one is. The value itself is never part of it.
-func (s *Service) IdentifierStatus(ctx context.Context, p domain.Principal, id domain.ID) (shown, onFile bool) {
+// IdentifierStatus says whether p may see the contact's SSN or EIN, whether one is on
+// file, and the number masked to its last four digits. The full number comes only from
+// RevealIdentifier, which logs the view.
+func (s *Service) IdentifierStatus(ctx context.Context, p domain.Principal, id domain.ID) (shown, onFile bool, masked string) {
 	if s.readableContact(ctx, p, id) != nil {
-		return false, false
+		return false, false, ""
 	}
 	d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResSensitiveContact, Action: domain.ActionRead})
 	if err != nil || d.Redact || !d.Allow {
-		return false, false
+		return false, false, ""
 	}
 	row, err := s.db.Contact(ctx, id)
 	if err != nil {
-		return false, false
+		return false, false, ""
 	}
-	return true, row.SSNEINCiphertext != ""
+	if row.SSNEINCiphertext == "" {
+		return true, false, ""
+	}
+	plain, err := openIdentifier(s.key, row.SSNEINCiphertext)
+	if err != nil {
+		return true, true, "On file"
+	}
+	return true, true, MaskIdentifier(row.Kind, plain)
+}
+
+// MaskIdentifier shows an SSN or EIN with all but its last four digits hidden:
+// ***-**-6789 for a person, **-***6789 for an organization.
+// identifierOnFile stands in for a stored number too short to mask.
+const identifierOnFile = "On file"
+
+// isMaskedIdentifier reports whether v is a masked SSN or EIN as MaskIdentifier
+// writes it, not a number someone typed.
+func isMaskedIdentifier(v string) bool {
+	return strings.Contains(v, "*") || v == identifierOnFile
+}
+
+func MaskIdentifier(kind, plain string) string {
+	var digits []rune
+	for _, r := range plain {
+		if r >= '0' && r <= '9' {
+			digits = append(digits, r)
+		}
+	}
+	if len(digits) < 4 {
+		return identifierOnFile
+	}
+	last := string(digits[len(digits)-4:])
+	if kind == KindOrganization {
+		return "**-***" + last
+	}
+	return "***-**-" + last
+}
+
+// RevealIdentifier returns the contact's full SSN or EIN to anyone who may read it, an
+// attorney, staff member or admin, and writes one row to the contact's edit history
+// for each view, so the firm can see who looked and when.
+func (s *Service) RevealIdentifier(ctx context.Context, p domain.Principal, id domain.ID) (string, error) {
+	if err := s.readableContact(ctx, p, id); err != nil {
+		return "", err
+	}
+	d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResSensitiveContact, Action: domain.ActionRead})
+	if err != nil {
+		return "", err
+	}
+	if d.Redact || !d.Allow {
+		return "", domain.Forbidden("your role can't see an SSN or EIN")
+	}
+	row, err := s.db.Contact(ctx, id)
+	if err != nil {
+		return "", missing(err, "contact")
+	}
+	if row.SSNEINCiphertext == "" {
+		return "", domain.NotFound("ssn_ein")
+	}
+	plain, err := openIdentifier(s.key, row.SSNEINCiphertext)
+	if err != nil {
+		return "", domain.Conflict("the stored SSN or EIN can't be opened with this install's key")
+	}
+	if after := domain.AfterResponseFrom(ctx); after != nil {
+		// The caller logs the view once its page is ready to go out.
+		after.Add(func(ctx context.Context) error { return s.logIdentifierView(ctx, p, row) })
+	} else if err := s.logIdentifierView(ctx, p, row); err != nil {
+		return "", err
+	}
+	return plain, nil
+}
+
+// logIdentifierView writes one history row saying p saw the contact's full SSN or EIN.
+func (s *Service) logIdentifierView(ctx context.Context, p domain.Principal, row domain.Contact) error {
+	label := "SSN"
+	if row.Kind == KindOrganization {
+		label = "EIN"
+	}
+	return s.record(ctx, p, []change{{
+		ContactID: row.ID, Entity: "contact", EntityID: row.ID, Field: "ssn_ein_viewed", New: label + " viewed", Kind: "view",
+		Action: "contact.identifier_viewed", Summary: label + " viewed",
+	}})
 }
 
 // CanSetIdentifier reports whether p may store an SSN or EIN.
@@ -607,7 +689,7 @@ func (s *Service) CanSetIdentifier(ctx context.Context, p domain.Principal) bool
 	return err == nil && d.Allow && !d.Redact
 }
 
-// SetIdentifier seals and stores an SSN or EIN. Only attorney-only access may write it.
+// SetIdentifier seals and stores an SSN or EIN. Attorneys, staff and admins may set it.
 func (s *Service) SetIdentifier(ctx context.Context, p domain.Principal, id domain.ID, value string) (domain.Contact, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {

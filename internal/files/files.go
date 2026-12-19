@@ -1204,6 +1204,9 @@ func (s *Service) History(ctx context.Context, p domain.Principal, id domain.ID)
 	if rows, err = s.historyFor(ctx, p, f, rows); err != nil {
 		return nil, err
 	}
+	if rows, err = s.historyBehindWalls(ctx, p, f, rows); err != nil {
+		return nil, err
+	}
 	out := make([]HistoryEntry, 0, len(rows))
 	for _, a := range rows {
 		kind := "field_edit"
@@ -1219,6 +1222,111 @@ func (s *Service) History(ctx context.Context, p domain.Principal, id domain.ID)
 		}
 		out = append(out, HistoryEntry{At: domain.FormatUTC(a.CreatedAt), ActorID: optID(a.ActorID), ActorKind: actorKind,
 			Kind: kind, Field: a.Field, OldValue: a.OldValue, NewValue: a.NewValue})
+	}
+	return out, nil
+}
+
+// historyBehindWalls leaves out the rows recorded while the file sat somewhere p
+// can't read: on a matter whose wall keeps p out, or, with no matter, on a contact
+// whose matters all keep p out. It blanks that side of the row that moved the file,
+// so a file moved somewhere readable doesn't carry its earlier time to people who
+// couldn't see it then. Rows run oldest first, as historyFor reads them.
+func (s *Service) historyBehindWalls(ctx context.Context, p domain.Principal, f fileRow, rows []domain.AuditEntry) ([]domain.AuditEntry, error) {
+	matter, contact := string(f.MatterID), string(f.ContactID)
+	for _, a := range rows {
+		if a.Field == "matter_id" {
+			matter = a.OldValue
+			break
+		}
+	}
+	for _, a := range rows {
+		if a.Field == "contact_id" {
+			contact = a.OldValue
+			break
+		}
+	}
+	walls := map[string]bool{}
+	matterHidden := func(m string) (bool, error) {
+		if m == "" {
+			return false, nil
+		}
+		if h, ok := walls[m]; ok {
+			return h, nil
+		}
+		view, err := s.policy.Walls.View(ctx, p, domain.ID(m))
+		if err != nil {
+			return false, err
+		}
+		walls[m] = view.Blocks(p)
+		return walls[m], nil
+	}
+	contacts := map[string]bool{}
+	contactHidden := func(c string) (bool, error) {
+		if c == "" || domain.ClientOnly(p) || p.Source == domain.SourceSystem {
+			return false, nil
+		}
+		if h, ok := contacts[c]; ok {
+			return h, nil
+		}
+		err := s.contactReadable(ctx, p, domain.ID(c), nil)
+		if err != nil && !errors.Is(err, errContactHidden) {
+			return false, err
+		}
+		contacts[c] = err != nil
+		return contacts[c], nil
+	}
+	hidden := func(m, c string) (bool, error) {
+		if m != "" {
+			return matterHidden(m)
+		}
+		return contactHidden(c)
+	}
+	out := make([]domain.AuditEntry, 0, len(rows))
+	// A field set while the file was hidden keeps that value until its next change;
+	// that change's old value is blanked.
+	stale := map[string]bool{}
+	for _, a := range rows {
+		if a.Field == "matter_id" || a.Field == "contact_id" {
+			oldM, oldC, newM, newC := matter, contact, matter, contact
+			if a.Field == "matter_id" {
+				oldM, newM = a.OldValue, a.NewValue
+			} else {
+				oldC, newC = a.OldValue, a.NewValue
+			}
+			oldHidden, err := hidden(oldM, oldC)
+			if err != nil {
+				return nil, err
+			}
+			newHidden, err := hidden(newM, newC)
+			if err != nil {
+				return nil, err
+			}
+			matter, contact = newM, newC
+			if oldHidden && newHidden {
+				continue
+			}
+			if oldHidden {
+				a.OldValue = ""
+			}
+			if newHidden {
+				a.NewValue = ""
+			}
+			out = append(out, a)
+			continue
+		}
+		h, err := hidden(matter, contact)
+		if err != nil {
+			return nil, err
+		}
+		if h {
+			stale[a.Field] = true
+			continue
+		}
+		if stale[a.Field] {
+			a.OldValue = ""
+			delete(stale, a.Field)
+		}
+		out = append(out, a)
 	}
 	return out, nil
 }

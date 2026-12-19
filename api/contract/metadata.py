@@ -1264,7 +1264,7 @@ def publish_inherited_history(spec: dict) -> None:
                 "record_type": "file",
                 "visibility": "attorney_only",
                 "effect": "omit_row",
-                "roles_denied": ["staff", "accountant", "client"],
+                "roles_denied": ["accountant", "client"],
             }
         ],
         "field_redactions": [

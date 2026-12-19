@@ -50,7 +50,7 @@ Click **Customize** to move or hide the Upload, Folders, and Files panels. **Sav
 
 ## A file {#files-file}
 <!-- template: files/file.html | path: /files/{file_id} | where: Matter screen > Documents > Open files > a file's name | keywords: summary, needs attention, process, re-run, doc tender, customize, page setups -->
-One file with its Doc Tender summary, folder, size, versions and access, and Open, Download and Edit. When Doc Tender could not finish the file, a Needs attention line names what failed; the file stays listed, viewable and downloadable. Admins and attorneys get Process with Doc Tender for a file it never ran on and Re-run naming and category for a finished one. Neither runs on a closed matter. A file kept as a record shows **Kept as record** and has no Edit; its contents never change. Every link to a file shows the file's summary when you hover over it, tab to it, or press and hold it on a phone.
+One file with its Doc Tender summary, folder, size, versions and access, and Open, Download and Edit. When Doc Tender could not finish the file, a Needs attention line names what failed; the file stays listed, viewable and downloadable. Attorneys, staff and admins get Process with Doc Tender for a file it never ran on and Re-run naming and category for a finished one. Neither runs on a closed matter. A file kept as a record shows **Kept as record** and has no Edit; its contents never change. Every link to a file shows the file's summary when you hover over it, tab to it, or press and hold it on a phone.
 
 **Customize** moves or hides the Summary, Details, and Open and download panels; see the [Matter screen](/help/topics/practice-matter) topic for setups.
 

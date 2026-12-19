@@ -17,7 +17,7 @@ import (
 
 func (e *env) server(t *testing.T) *httptest.Server {
 	t.Helper()
-	people := map[string]domain.Principal{"admin": e.admin, "attorney": e.attorney, "staff": e.staff, "accountant": e.accountant, "client": e.client, "other": e.other}
+	people := map[string]domain.Principal{"admin": e.admin, "attorney": e.attorney, "staff": e.staff, "accountant": e.accountant, "client": e.client, "other": e.other, "module": e.module}
 	h, err := NewHandler(e.svc, os.DirFS("../../web/templates/trust"), func(r *http.Request) (domain.Principal, error) {
 		p, ok := people[r.Header.Get("X-Test-As")]
 		if !ok {
@@ -94,9 +94,10 @@ func TestPGHTTPContractRoutes(t *testing.T) {
 	if code != http.StatusCreated || !bytes.Equal(again, body) {
 		t.Fatalf("replay %d %s", code, again)
 	}
-	code, body, _ = staff.do("POST", "/api/v1/trust-ledger", e.in(TypeWithdrawal, 100))
+	// Staff withdraw like attorneys now; the accountant still can't.
+	code, body, _ = accountant.do("POST", "/api/v1/trust-ledger", e.in(TypeWithdrawal, 100))
 	if code != http.StatusForbidden {
-		t.Fatalf("staff withdrawal %d %s", code, body)
+		t.Fatalf("accountant withdrawal %d %s", code, body)
 	}
 	code, body, _ = attorney.do("POST", "/api/v1/trust-ledger", e.in(TypeWithdrawal, 7500))
 	if code != http.StatusCreated {
@@ -203,7 +204,7 @@ func TestPGPagesAndForms(t *testing.T) {
 	e := newEnv(t)
 	srv := e.server(t)
 	fee := e.newMatter("2026-0020", "Flat fee will", "flat", 90000, e.clientID)
-	admin, staff, attorney := e.as(t, srv, "admin"), e.as(t, srv, "staff"), e.as(t, srv, "attorney")
+	admin, staff, attorney, accountant := e.as(t, srv, "admin"), e.as(t, srv, "staff"), e.as(t, srv, "attorney"), e.as(t, srv, "accountant")
 	form := url.Values{"trust_account_id": {string(e.account)}, "matter_id": {string(fee.ID)}, "entry_type": {"deposit"}, "amount": {"900.00"}, "method": {"check"}, "description": {"Retainer for will"}}
 	code, _, h := staff.do("POST", "/trust/ledger", form)
 	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "notice=Posted") {
@@ -216,13 +217,14 @@ func TestPGPagesAndForms(t *testing.T) {
 	if !strings.Contains(string(body), "The one holding the client's funds") {
 		t.Fatal("Apply flat fee must offer a trust account picker")
 	}
-	code, _, h = staff.do("POST", "/trust/matters/"+string(fee.ID)+"/flat-fee", url.Values{"amount": {"900.00"}})
-	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "error=") {
-		t.Fatalf("staff flat fee %d %v", code, h)
+	// The accountant can't move a flat fee; staff can, the same as an attorney.
+	code, _, h = accountant.do("POST", "/trust/matters/"+string(fee.ID)+"/flat-fee", url.Values{"amount": {"900.00"}})
+	if code == http.StatusSeeOther && !strings.Contains(h.Get("Location"), "error=") {
+		t.Fatalf("accountant flat fee %d %v", code, h)
 	}
-	code, _, h = attorney.do("POST", "/trust/matters/"+string(fee.ID)+"/flat-fee", url.Values{"amount": {"900.00"}, "trust_account_id": {string(e.account)}})
+	code, _, h = staff.do("POST", "/trust/matters/"+string(fee.ID)+"/flat-fee", url.Values{"amount": {"900.00"}, "trust_account_id": {string(e.account)}})
 	if code != http.StatusSeeOther || strings.Contains(h.Get("Location"), "error=") {
-		t.Fatalf("attorney flat fee %d %v", code, h)
+		t.Fatalf("staff flat fee %d %v", code, h)
 	}
 	if _, body, _ = attorney.do("GET", "/trust/matters/"+string(fee.ID), nil); !strings.Contains(string(body), ">Collected<") {
 		t.Fatalf("not collected: %s", body)

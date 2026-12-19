@@ -32,10 +32,17 @@ func TestFilesSearchAndMatterLink(t *testing.T) {
 			if !strings.Contains(r.body, "searchable-evidence.pdf") || !strings.Contains(r.body, target) {
 				t.Errorf("%s %s missing file target %s", route, scope, target)
 			}
-			for _, name := range []string{str(t, other, "name"), str(t, attorney, "name"), str(t, trashed, "name")} {
+			// Staff find firm-only files, as attorneys do.
+			if !strings.Contains(r.body, str(t, attorney, "name")) {
+				t.Errorf("%s %s hid a firm-only file from staff", route, scope)
+			}
+			for _, name := range []string{str(t, other, "name"), str(t, trashed, "name")} {
 				if strings.Contains(r.body, name) {
 					t.Errorf("%s leaked %s", route, name)
 				}
+			}
+			if a := d.acct.do("GET", route+"?q=searchable&scope="+scope, nil); strings.Contains(a.body, str(t, attorney, "name")) {
+				t.Errorf("%s %s showed a firm-only file to an accountant", route, scope)
 			}
 		}
 	}

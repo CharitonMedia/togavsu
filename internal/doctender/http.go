@@ -149,7 +149,7 @@ func (s *Service) Job(ctx context.Context, p domain.Principal, id domain.ID) (Jo
 // RetryJob is retryDocTenderJob (admins and attorneys).
 func (s *Service) RetryJob(ctx context.Context, p domain.Principal, id domain.ID) (JobView, error) {
 	if !reviewer(p) {
-		return JobView{}, domain.Forbidden("only admins and attorneys retry jobs")
+		return JobView{}, domain.Forbidden("your role can't retry jobs")
 	}
 	j, err := s.job(ctx, id)
 	if err != nil {
@@ -207,7 +207,7 @@ COALESCE(markdown_rendition_id, ''), confidences FROM doc_tender_results WHERE f
 		rid := domain.ID(rendition)
 		r.MarkdownRenditionID = &rid
 	}
-	if f.AttorneyOnly && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleAdmin) {
+	if f.AttorneyOnly && !domain.FirmPerson(p) {
 		r.Summary = map[string]bool{"redacted": true}
 	}
 	return r, nil
@@ -275,7 +275,7 @@ func (s *Service) fileMatterClosed(ctx context.Context, matter *domain.ID) (bool
 
 // actionFor is the viewer's button: Process for a file with no job yet, Re-run for a
 // finished one, none while a job is queued, running or held, and none on a closed
-// matter, a library file or for anyone but an admin or attorney.
+// matter, a library file or for anyone outside the firm.
 func (s *Service) actionFor(p domain.Principal, library, closed bool, status string) string {
 	if !reviewer(p) || library || closed {
 		return ""
@@ -295,7 +295,7 @@ func (s *Service) actionFor(p domain.Principal, library, closed bool, status str
 // through Reprocess, Re-run through Rerun, which keeps the file's reads.
 func (s *Service) RunFile(ctx context.Context, p domain.Principal, fileID domain.ID, action string) (domain.ID, error) {
 	if !reviewer(p) {
-		return "", domain.Forbidden("only admins and attorneys run Doc Tender on a file")
+		return "", domain.Forbidden("your role can't run Doc Tender on a file")
 	}
 	if action != ActionProcess && action != ActionRerun {
 		return "", domain.Invalid("action", "action is process or rerun")
@@ -386,7 +386,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	}))
 	m.HandleFunc("POST /api/v1/files/{file_id}/doc-tender-reprocess", h.op(http.StatusAccepted, func(r *http.Request, p domain.Principal) (any, error) {
 		if !reviewer(p) {
-			return nil, domain.Forbidden("only admins and attorneys reprocess files")
+			return nil, domain.Forbidden("your role can't reprocess files")
 		}
 		if err := h.Svc.refuseClosed(r.Context(), p, domain.ID(r.PathValue("file_id"))); err != nil {
 			return nil, err
@@ -399,7 +399,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	}))
 	m.HandleFunc("POST /api/v1/files/{file_id}/doc-tender-rerun", h.op(http.StatusAccepted, func(r *http.Request, p domain.Principal) (any, error) {
 		if !reviewer(p) {
-			return nil, domain.Forbidden("only admins and attorneys re-run naming and category")
+			return nil, domain.Forbidden("your role can't re-run naming and category")
 		}
 		if err := h.Svc.refuseClosed(r.Context(), p, domain.ID(r.PathValue("file_id"))); err != nil {
 			return nil, err

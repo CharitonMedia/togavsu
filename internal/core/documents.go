@@ -177,8 +177,8 @@ func usersWithRole(ctx context.Context, pool *sql.DB, roles ...domain.Role) ([]p
 	return out, rows.Err()
 }
 
-// reviewNotices raises Doc Tender's review-queue notification for each admin and
-// attorney in the shared notifications table (the bell and GET /api/v1/notifications).
+// reviewNotices raises Doc Tender's review-queue notification for each admin,
+// attorney and staff member in the shared notifications table (the bell and GET /api/v1/notifications).
 // A notice about a walled matter goes only to readers inside the wall and to admins,
 // whom no wall keeps out.
 type reviewNotices struct {
@@ -188,7 +188,7 @@ type reviewNotices struct {
 }
 
 func (n reviewNotices) NotifyReviewers(ctx context.Context, kind, title, link string, matter domain.ID) error {
-	people, err := usersWithRole(ctx, n.pool, domain.RoleAdmin, domain.RoleAttorney)
+	people, err := usersWithRole(ctx, n.pool, domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff)
 	if err != nil {
 		return err
 	}

@@ -200,7 +200,7 @@ func TestRealFilesExpenseReceipts(t *testing.T) {
 	if err != nil || row.FileID != ok.ID {
 		t.Fatalf("readable receipt: %+v %v", row, err)
 	}
-	for name, id := range map[string]domain.ID{"general file": general.ID, "other matter": elsewhere.ID, "attorney-only for staff": secret.ID,
+	for name, id := range map[string]domain.ID{"general file": general.ID, "other matter": elsewhere.ID,
 		"trashed": trashed.ID, "missing": r.id(), "walled matter's receipt": behindWall.ID} {
 		_, err := r.svc.CreateExpense(r.ctx, r.staff, receiptInput(r.fx, m.ID, id))
 		if ae := (*domain.APIError)(nil); !errors.As(err, &ae) || ae.Field != "receipt_file_id" {
@@ -232,7 +232,7 @@ func TestRealFilesExpenseReceipts(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got := names(r.staff); got != "courier.pdf" {
+	if got := names(r.staff); got != "courier.pdf,secret.pdf" {
 		t.Fatalf("staff picker: %q", got)
 	}
 	if got := names(r.attorney); got != "courier.pdf,secret.pdf" {

@@ -464,7 +464,7 @@ func TestContactHistoryCardAndSSNRedaction(t *testing.T) {
 	if !historyField(staffRows, "phone_e164") || !historyField(staffRows, "email") || !historyField(staffRows, "line1") || !historyField(staffRows, "tag") {
 		t.Fatal(staffRows)
 	}
-	if !historyRedacted(staffRows, "ssn_ein_ciphertext") {
+	if !historyHas(staffRows, "ssn_ein_ciphertext", "", "changed") {
 		t.Fatal(staffRows)
 	}
 	raw, err := json.Marshal(staffRows)
@@ -472,7 +472,7 @@ func TestContactHistoryCardAndSSNRedaction(t *testing.T) {
 		t.Fatal(err, string(raw))
 	}
 	status, body := getAPI(t, svc, staff, "/api/v1/contacts/"+string(contact.ID)+"/history")
-	if status != 200 || strings.Contains(body, secret) || !strings.Contains(body, `"redacted":true`) || !strings.Contains(body, "+15555550100") {
+	if status != 200 || strings.Contains(body, secret) || !strings.Contains(body, "+15555550100") {
 		t.Fatalf("contact history api %d %s", status, body)
 	}
 	page := getHTML(t, svc, staff, "/practice/contacts/"+string(contact.ID))
@@ -487,9 +487,9 @@ func TestContactHistoryCardAndSSNRedaction(t *testing.T) {
 	if err != nil || opened.SSNEINCiphertext != secret {
 		t.Fatal(err, opened.SSNEINCiphertext)
 	}
-	hiddenID, err := svc.GetContact(ctx, staff, contact.ID)
-	if err != nil || hiddenID.SSNEINCiphertext != "" {
-		t.Fatal(err, hiddenID.SSNEINCiphertext)
+	staffID, err := svc.GetContact(ctx, staff, contact.ID)
+	if err != nil || staffID.SSNEINCiphertext != secret {
+		t.Fatal(err, staffID.SSNEINCiphertext)
 	}
 	stored, err := svc.db.Contact(ctx, contact.ID)
 	if err != nil || strings.Contains(stored.SSNEINCiphertext, secret) || !strings.HasPrefix(stored.SSNEINCiphertext, sealPrefix) {
@@ -772,8 +772,8 @@ func TestConflictAuditCustomLinkAndReopenForm(t *testing.T) {
 		t.Fatal(attorneyPage)
 	}
 	staffPage := getHTML(t, svc, staff, "/practice/matters/"+string(staffMatter.ID))
-	if strings.Contains(staffPage, "Reopen matter") {
-		t.Fatal("staff saw reopen")
+	if !strings.Contains(staffPage, "Reopen matter") {
+		t.Fatal("staff don't see reopen")
 	}
 }
 
@@ -1480,6 +1480,29 @@ func TestWalledConflictHitIsHiddenOnRead(t *testing.T) {
 	if err != nil || hitMatches(staffRows, secretParty.ID) {
 		t.Fatal(err, staffRows)
 	}
+	// Staff can't decide the hidden hit either, even holding its id.
+	for _, run := range adminRows {
+		for _, hit := range run.Hits {
+			if hit.MatchedID != secretParty.ID {
+				continue
+			}
+			if _, err := svc.DecideConflict(ctx, staff, hit.ID, DecisionClear, "seen it"); err == nil {
+				t.Fatal("staff decided a hit behind a wall")
+			}
+			if _, err := svc.DecideConflict(ctx, admin, hit.ID, DecisionClear, "cleared"); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := svc.History(ctx, admin, "matter", open.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, h := range rows {
+				if h.Field == "conflict_reason" && h.Old != "" && h.Old != Redacted {
+					t.Fatalf("first decision kept the matched record's reason as its old value: %q", h.Old)
+				}
+			}
+		}
+	}
 	status, body := getAPI(t, svc, staff, "/api/v1/matters/"+string(open.ID)+"/conflict-checks")
 	if status != 200 || strings.Contains(body, string(secretParty.ID)) || strings.Contains(body, "MatterID") || !strings.Contains(body, `"matter_id"`) || !strings.Contains(body, `"hits"`) {
 		t.Fatalf("staff checks %d %s", status, body)
@@ -1874,4 +1897,93 @@ func auditHas(rows []storedAudit, entity, field string) bool {
 		}
 	}
 	return false
+}
+
+// A first decision with no reason still records the decision.
+func TestFirstConflictDecisionWithoutAReasonIsRecorded(t *testing.T) {
+	svc, db := newSvc(t)
+	ctx := context.Background()
+	admin := person(tid(1), domain.RoleAdmin)
+	staff := person(tid(3), domain.RoleStaff)
+	putUser(t, db, admin, "Admin")
+	area := makeArea(t, svc, admin, "Probate")
+	m := makeMatter(t, svc, staff, area, "Open matter", "")
+	other := makeMatter(t, svc, staff, area, "Other matter", "")
+	a, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Doe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Doe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddParty(ctx, staff, m.ID, PartyInput{ContactID: a.ID, Role: "client", Primary: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddParty(ctx, staff, other.ID, PartyInput{ContactID: b.ID, Role: "client", Primary: true}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := svc.RunConflictCheck(ctx, staff, m.ID)
+	if err != nil || len(run.Hits) == 0 {
+		t.Fatal(err, run)
+	}
+	if _, err := svc.DecideConflict(ctx, staff, run.Hits[0].ID, DecisionClear, ""); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := svc.History(ctx, staff, "matter", m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, h := range rows {
+		if h.Field == "conflict_reason" && h.Reason == DecisionClear {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("decision without a reason left no history row: %+v", rows)
+	}
+}
+
+// Rows written before this release copied a first decision's old value from the
+// matched record. Staff get it withheld unless an earlier decision on this matter
+// typed it; admins see it.
+func TestLegacyConflictReasonOldValueIsWithheld(t *testing.T) {
+	svc, db := newSvc(t)
+	ctx := context.Background()
+	admin := person(tid(1), domain.RoleAdmin)
+	staff := person(tid(3), domain.RoleStaff)
+	putUser(t, db, admin, "Admin")
+	area := makeArea(t, svc, admin, "Probate")
+	m := makeMatter(t, svc, staff, area, "Open matter", "")
+	legacy := change{MatterID: m.ID, Entity: "matter", EntityID: m.ID, Field: "conflict_reason",
+		Old: "reason from another matter", New: "typed here", Reason: DecisionEscalate, Kind: "update", AttorneyOnly: true,
+		Action: "conflict_check.decided", Summary: "Recorded a conflict decision"}
+	if err := svc.record(ctx, admin, []change{legacy}); err != nil {
+		t.Fatal(err)
+	}
+	next := legacy
+	next.Old, next.New, next.Reason = "typed here", "typed again", DecisionClear
+	if err := svc.record(ctx, admin, []change{next}); err != nil {
+		t.Fatal(err)
+	}
+	olds := func(p domain.Principal) map[string]bool {
+		rows, err := svc.History(ctx, p, "matter", m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, h := range rows {
+			if h.Field == "conflict_reason" {
+				out[h.Old] = true
+			}
+		}
+		return out
+	}
+	if got := olds(staff); got["reason from another matter"] || !got[Redacted] || !got["typed here"] {
+		t.Fatalf("staff history old values %v", got)
+	}
+	if got := olds(admin); !got["reason from another matter"] {
+		t.Fatalf("admin history old values %v", got)
+	}
 }

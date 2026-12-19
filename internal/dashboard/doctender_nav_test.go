@@ -46,7 +46,7 @@ func hasSection(nc NavContext, id string) bool {
 }
 
 // PRD 8.21 / AC-019: the review queue is the Doc Tender entry in the sidebar's Documents
-// section, with a live count, for admins and attorneys only; the count is the Doc Tender
+// section, with a live count, for admins, attorneys and staff; the count is the Doc Tender
 // service's answer for the viewer, so walled items the viewer can't read are not counted.
 func TestDocTenderSidebarEntryAndLiveCount(t *testing.T) {
 	ctx := context.Background()
@@ -82,9 +82,16 @@ func TestDocTenderSidebarEntryAndLiveCount(t *testing.T) {
 		t.Fatalf("the count must run as the viewer: %+v", q.asked)
 	}
 
-	// Staff and accountants get no entry, no count, and no empty Documents section.
+	// Staff work the queue the same as attorneys.
+	if nc, err := svc.Nav(ctx, staffP); err != nil {
+		t.Fatal(err)
+	} else if _, ok := docTenderEntry(nc); !ok {
+		t.Fatal("staff don't see the Doc Tender queue")
+	}
+
+	// Accountants get no entry, no count, and no empty Documents section.
 	q.asked = nil
-	for _, p := range []domain.Principal{staffP, acctP} {
+	for _, p := range []domain.Principal{acctP} {
 		nc, err := svc.Nav(ctx, p)
 		if err != nil {
 			t.Fatal(err)

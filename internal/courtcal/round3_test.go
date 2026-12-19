@@ -43,7 +43,7 @@ func TestAttorneyOnlyIsRecheckedAtApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if accepted.ResultEventID.IsZero() || l.cal.events[0].Title != "Court date" || l.cal.events[0].Location != "" {
+	if accepted.ResultEventID.IsZero() || l.cal.events[0].Title != "Court date" || l.cal.events[0].Location != "Courtroom 2" {
 		t.Fatalf("stale attorney-only flag: %+v %+v", accepted, l.cal.events)
 	}
 }

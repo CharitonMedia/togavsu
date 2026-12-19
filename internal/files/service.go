@@ -360,12 +360,27 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, f fileRow, act
 			}
 		}
 		in.Walled, in.WallAllows, in.ClientMatter = view.Walled, view.Allows, view.ClientMatter
-	case f.ContactID != "" && p.HasRole(domain.RoleClient) && !p.UserID.IsZero():
-		own, err := s.dir.UserContact(ctx, p.UserID)
-		if err != nil && !errors.Is(err, repository.ErrNotFound) {
-			return domain.Decision{}, err
+	case f.ContactID != "":
+		if p.HasRole(domain.RoleClient) && !p.UserID.IsZero() {
+			own, err := s.dir.UserContact(ctx, p.UserID)
+			if err != nil && !errors.Is(err, repository.ErrNotFound) {
+				return domain.Decision{}, err
+			}
+			in.ClientMatter = own != "" && own == f.ContactID
 		}
-		in.ClientMatter = own != "" && own == f.ContactID
+		// A file with only a contact follows that contact's access: anyone at the
+		// firm (a person holding a client role too included) who can read none of
+		// the contact's matters can't read its files.
+		// The system (Doc Tender and other core jobs) keeps the access rule it always
+		// had, which domain.Decide applies below.
+		if !domain.ClientOnly(p) && p.Source != domain.SourceSystem {
+			if err := s.contactReadable(ctx, p, f.ContactID, walls); err != nil {
+				if errors.Is(err, errContactHidden) {
+					return domain.Decision{Allow: false, Reason: domain.ReasonMatterWall}, nil
+				}
+				return domain.Decision{}, err
+			}
+		}
 	}
 	if own, err := s.ownUnassigned(ctx, p, f, action); err != nil || own {
 		return domain.Decision{Allow: own}, err

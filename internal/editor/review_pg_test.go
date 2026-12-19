@@ -257,7 +257,8 @@ func TestPGLockHolderIsHiddenFromThoseWhoCannotEdit(t *testing.T) {
 		want string
 	}{
 		{"outsider", e.outsider, walled.ID, domain.CodeNotFound},
-		{"staff", e.staff, secret.ID, domain.CodeNotFound},
+		{"accountant", e.accountant, secret.ID, domain.CodeForbidden},
+		{"module", e.moduleToken(), secret.ID, domain.CodeNotFound},
 		{"client", e.client, open.ID, domain.CodeForbidden},
 		{"accountant", e.accountant, open.ID, domain.CodeForbidden},
 	}
@@ -294,6 +295,10 @@ func TestPGLockHolderIsHiddenFromThoseWhoCannotEdit(t *testing.T) {
 	}
 	if _, _, err := e.svc.Document(e.ctx, e.staff, open.ID); err != nil {
 		t.Fatalf("Document by the holder = %v", err)
+	}
+	// Staff may edit a firm-only file, so they see who holds it.
+	if _, _, err := e.svc.Document(e.ctx, e.staff, secret.ID); code(err) != CodeEditLockHeld {
+		t.Fatalf("Document of a firm-only file by staff = %v, want edit_lock_held", err)
 	}
 }
 

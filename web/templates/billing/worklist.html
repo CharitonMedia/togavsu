@@ -22,7 +22,7 @@
       <label>Amount <input name="amount" value="{{money .FlatFeeCents}}" inputmode="decimal" size="9" required></label>
       <button type="submit">Apply flat fee</button>
     </form>
-  {{else if eq .Status "ready_to_apply"}}<span class="muted">An attorney or admin applies it</span>
+  {{else if eq .Status "ready_to_apply"}}<span class="muted">Your role can't apply it</span>
   {{else if eq .Status "needs_fee_amount"}}<a href="/practice/matters/{{.MatterID}}?tab=overview&amp;field=flat_fee#details">Set the flat fee</a>
   {{else if .InvoiceID}}<a href="/billing/invoices/{{.InvoiceID}}">Invoice</a>{{end}}
   </td>

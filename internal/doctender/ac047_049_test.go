@@ -169,9 +169,12 @@ func TestAC048ExceptionsStayAvailableWithAFlag(t *testing.T) {
 	if e.notes.count != 2 {
 		t.Fatalf("%d notifications", e.notes.count)
 	}
-	// Staff don't get the review queue.
-	if _, _, err := e.svc.Exceptions(e.ctx, e.staff, ExceptionQuery{}); !isCode(err, domain.CodeForbidden) {
-		t.Fatalf("staff read the queue: %v", err)
+	// Staff get the review queue like an attorney; an accountant does not.
+	if items, _, err := e.svc.Exceptions(e.ctx, e.staff, ExceptionQuery{Status: "open"}); err != nil || len(items) != 2 {
+		t.Fatalf("staff queue = %+v %v", items, err)
+	}
+	if _, _, err := e.svc.Exceptions(e.ctx, e.accountant, ExceptionQuery{}); !isCode(err, domain.CodeForbidden) {
+		t.Fatalf("accountant read the queue: %v", err)
 	}
 }
 

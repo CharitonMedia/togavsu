@@ -238,11 +238,13 @@ func TestCORE42SignatureLink(t *testing.T) {
 		}
 	}
 	x.atty.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["walled"], nil)
-	// A request on a file the firm hasn't shared with the client, or marked attorney-only,
-	// follows the file: staff get no link for the attorney-only one, the attorney does.
-	if r := x.staff.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["attorney"], nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
-		t.Errorf("attorney-only file's request link for staff: %d %s", r.code, r.body)
+	// A request on a file the firm hasn't shared with the client, or marked firm only,
+	// follows the file: the module's own token gets no link for the firm-only one; staff
+	// and the attorney do.
+	if r := asModule.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["attorney"], nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
+		t.Errorf("firm-only file's request link for the module: %d %s", r.code, r.body)
 	}
+	x.staff.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["attorney"], nil)
 	x.atty.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["attorney"], nil)
 	if r := asModule.do("GET", "/api/v1/portal/links?kind=signature&id=not-an-id", nil); r.code != http.StatusBadRequest && r.code != http.StatusUnprocessableEntity {
 		t.Errorf("bad signature id: %d %s", r.code, r.body)

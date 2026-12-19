@@ -15,7 +15,8 @@ import (
 )
 
 // A file's summary is the newest result's, read as the caller: a wall, a role and
-// attorney-only hide it exactly as they hide the file, and a client reads none.
+// attorney-only hide it exactly as they hide the file. Attorney-only means firm only,
+// so staff read it like an attorney; a client and an accountant read none.
 func TestSummariesFollowFileAccess(t *testing.T) {
 	e := newEnv(t)
 	e.ai.set(func(f *fakeAI) {
@@ -56,13 +57,16 @@ func TestSummariesFollowFileAccess(t *testing.T) {
 	if s := got(e.outsider); len(s) != 2 || s[walled.ID] != "" {
 		t.Fatalf("outsider summaries %v", s)
 	}
-	// Staff inside the wall, but not on an attorney-only file.
-	if s := got(e.staff); len(s) != 2 || s[ao.ID] != "" || s[walled.ID] == "" {
+	// Staff inside the wall read the attorney-only file's summary too.
+	if s := got(e.staff); len(s) != 3 || s[open.ID] != "First summary." || s[ao.ID] == "" || s[walled.ID] == "" {
 		t.Fatalf("staff summaries %v", s)
 	}
 	client := domain.Principal{UserID: e.staff.UserID, Roles: []domain.Role{domain.RoleClient}, Source: domain.SourceUI}
 	if s := got(client); len(s) != 0 {
 		t.Fatalf("a client read summaries %v", s)
+	}
+	if s := got(e.accountant); len(s) != 0 {
+		t.Fatalf("an accountant read summaries %v", s)
 	}
 	// The newest result wins after a reprocess.
 	e.ai.set(func(f *fakeAI) {
@@ -94,7 +98,7 @@ func TestSummariesFollowFileAccess(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Data) != 2 || out.Data[0].FileID != open.ID || out.Data[1].FileID != walled.ID {
+	if len(out.Data) != 3 || out.Data[0].FileID != open.ID || out.Data[1].FileID != ao.ID || out.Data[2].FileID != walled.ID {
 		t.Fatalf("endpoint rows %+v", out.Data)
 	}
 	if res := e.call(h, domain.Principal{UserID: "nobody"}, "GET", "/api/v1/doc-tender/summaries?file_id="+string(open.ID), ""); res.Code != http.StatusUnauthorized {
@@ -263,7 +267,7 @@ func TestNoticeAlert(t *testing.T) {
 }
 
 // The viewer's buttons: Process for a file Doc Tender never ran on, Re-run for a
-// finished one, for admins and attorneys only, and never on a closed matter.
+// finished one, for admins, attorneys and staff, and never on a closed matter.
 func TestViewerRunButtons(t *testing.T) {
 	e := newEnv(t)
 	done := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
@@ -286,12 +290,23 @@ func TestViewerRunButtons(t *testing.T) {
 	if v := tender(e.admin, never.ID); v.Action != ActionProcess || v.ActionLabel != "Process with Doc Tender" {
 		t.Fatalf("never-processed file: %+v", v)
 	}
-	if v := tender(e.staff, done.ID); v.Action != "" {
-		t.Fatalf("staff get a button: %+v", v)
+	if v := tender(e.staff, done.ID); v.Action != ActionRerun || v.ActionLabel != "Re-run naming and category" {
+		t.Fatalf("staff button: %+v", v)
 	}
-	if _, err := e.svc.RunFile(e.ctx, e.staff, done.ID, ActionRerun); !isCode(err, domain.CodeForbidden) {
-		t.Fatalf("staff ran it: %v", err)
+	if v := tender(e.staff, never.ID); v.Action != ActionProcess {
+		t.Fatalf("staff never-processed button: %+v", v)
 	}
+	if _, err := e.svc.RunFile(e.ctx, e.accountant, done.ID, ActionRerun); !isCode(err, domain.CodeForbidden) {
+		t.Fatalf("accountant ran it: %v", err)
+	}
+	staffRun := e.jobFor(done.ID)
+	if _, err := e.svc.RunFile(e.ctx, e.staff, done.ID, ActionRerun); err != nil {
+		t.Fatalf("staff could not re-run: %v", err)
+	}
+	if j := e.jobFor(done.ID); j.ID == staffRun.ID || j.Status != StatusQueued {
+		t.Fatalf("staff re-run not queued: %+v", j)
+	}
+	e.drain()
 	if _, err := e.svc.RunFile(e.ctx, e.attorney, done.ID, ActionProcess); !isCode(err, domain.CodeConflict) {
 		t.Fatalf("stale action: %v", err)
 	}
@@ -412,9 +427,13 @@ func TestRerunRoute(t *testing.T) {
 	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
 	e.drain()
 	path := "/api/v1/files/" + string(f.ID) + "/doc-tender-rerun"
-	if res := e.call(h, e.staff, "POST", path, ""); res.Code != http.StatusForbidden {
-		t.Fatalf("staff re-ran: %d", res.Code)
+	if res := e.call(h, e.accountant, "POST", path, ""); res.Code != http.StatusForbidden {
+		t.Fatalf("accountant re-ran: %d", res.Code)
 	}
+	if res := e.call(h, e.staff, "POST", path, ""); res.Code != http.StatusAccepted || !strings.Contains(res.Body.String(), `"queued"`) {
+		t.Fatalf("staff re-run %d %s", res.Code, res.Body.String())
+	}
+	e.drain()
 	res := e.call(h, e.attorney, "POST", path, "")
 	if res.Code != http.StatusAccepted || !strings.Contains(res.Body.String(), `"queued"`) {
 		t.Fatalf("attorney re-run %d %s", res.Code, res.Body.String())

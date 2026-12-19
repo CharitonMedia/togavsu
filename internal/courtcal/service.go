@@ -777,6 +777,7 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, id domain.ID, 
 				return Proposal{}, nil, err
 			}
 			cur = releaseText(cur, false, s.hideBorrowedTime(ctx, p, cur), audAPI)
+			ed.extractedTitle = cur.Title
 			applyEdits(&cur, ed)
 			if sib, ok := s.acceptedSibling(ctx, cur); ok && action == "accept" && isSetting(cur.Kind) {
 				cur.ResultEventID = sib
@@ -982,7 +983,9 @@ func (s *Service) writeCalendar(ctx context.Context, p domain.Principal, row Pro
 		// A reviewer may type a different title or place. The flag that confirms
 		// the extracted words does not copy them onto the calendar.
 		if ed.Title != nil && !ed.ConfirmCalendarText {
-			if typed := strings.TrimSpace(*ed.Title); typed != "" && typed != safe.Title {
+			// The form sends the extracted title back unchanged; only a title the
+			// reviewer typed replaces the generic one.
+			if typed := strings.TrimSpace(*ed.Title); typed != "" && typed != safe.Title && typed != strings.TrimSpace(ed.extractedTitle) {
 				safe.Title = typed
 			}
 		}
@@ -1043,6 +1046,9 @@ func (s *Service) writeCalendar(ctx context.Context, p domain.Principal, row Pro
 		}
 		row.ResultEventID = ev.ID
 	case KindReschedule:
+		// A court date changes or it doesn't. The new date goes on the calendar as
+		// its own entry, and the old entry stays, marked superseded with a link to
+		// the matter, so nobody loses the record of what was set before.
 		ev, err := s.boundEvent(ctx, p, row)
 		if err != nil {
 			return Proposal{}, err
@@ -1052,12 +1058,22 @@ func (s *Service) writeCalendar(ctx context.Context, p domain.Principal, row Pro
 			return Proposal{}, err
 		}
 		title, loc := safe.Title, safe.Location
-		patch := calendar.EventPatch{Title: &title, StartsAt: &start, EndsAt: &end, AllDay: &allDay, Location: &loc}
-		updated, err := s.d.Cal.UpdateEvent(ctx, p, ev.ID, patch)
+		// The new entry keeps the people who were on the old one.
+		who := append([]domain.ID(nil), ev.Attendees...)
+		if len(who) == 0 {
+			who = []domain.ID{s.attendee(ctx, p, row)}
+		}
+		created, err := s.d.Cal.CreateEvent(ctx, p, calendar.EventInput{
+			Title: title, Kind: calendar.KindCourtDate, StartsAt: start, EndsAt: end, AllDay: allDay,
+			MatterID: row.MatterID, Location: loc, Notes: s.notes(row), Attendees: who,
+		})
 		if err != nil {
 			return Proposal{}, err
 		}
-		row.ResultEventID = updated.ID
+		if err := s.markSuperseded(ctx, p, ev, row); err != nil {
+			return Proposal{}, err
+		}
+		row.ResultEventID = created.ID
 	default:
 		start, end, allDay, err := s.span(safe)
 		if err != nil {
@@ -1489,6 +1505,25 @@ func (s *Service) acceptedSibling(ctx context.Context, row Proposal) (domain.ID,
 	return "", false
 }
 
+// markSuperseded adds one line to ev's notes naming row's date and linking to the
+// matter. The entry itself, its date, time and place, stays as it was.
+func (s *Service) markSuperseded(ctx context.Context, p domain.Principal, ev calendar.Event, row Proposal) error {
+	when := row.Date
+	if row.Time != "" {
+		when += " at " + row.Time
+	}
+	line := calendar.SupersededPrefix + "this hearing is now set for " + when + ". See the matter: /practice/matters/" + string(row.MatterID)
+	if strings.Contains(ev.Notes, line) {
+		return nil
+	}
+	notes := line
+	if ev.Notes != "" {
+		notes = ev.Notes + "\n" + line
+	}
+	_, err := s.d.Cal.UpdateEvent(ctx, p, ev.ID, calendar.EventPatch{Notes: &notes})
+	return err
+}
+
 func (s *Service) findMarked(ctx context.Context, p domain.Principal, row Proposal, needles []string) (domain.ID, bool) {
 	if row.MatterID.IsZero() {
 		return "", false
@@ -1743,7 +1778,7 @@ func (s *Service) NoteLinked(ctx context.Context, a, b domain.ID) error {
 				}
 				winner, loser := keep[i], keep[j]
 				_, merged, err := s.d.Store.Combine(ctx, winner.ID, loser.ID, func(_ context.Context, p Proposal) (Proposal, error) {
-					if !loser.AttorneyOnly && p.Time == "" && loser.Time != "" {
+					if p.Time == "" && loser.Time != "" {
 						p.Time = loser.Time
 						p.TimeFrom = loser.FileID
 						p.Fingerprint = fingerprint(p)

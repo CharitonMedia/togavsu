@@ -257,7 +257,8 @@ func TestPGEditorAccessFollowsTheFile(t *testing.T) {
 		want string
 	}{
 		{e.outsider, walled.ID, domain.CodeNotFound},
-		{e.staff, secret.ID, domain.CodeNotFound},
+		{e.accountant, secret.ID, domain.CodeForbidden},
+		{e.moduleToken(), secret.ID, domain.CodeNotFound},
 		{e.client, open.ID, domain.CodeForbidden},
 		{e.accountant, open.ID, domain.CodeForbidden},
 		{e.staff, scan.ID, domain.CodeValidation},
@@ -276,8 +277,15 @@ func TestPGEditorAccessFollowsTheFile(t *testing.T) {
 	if _, err := e.svc.AcquireLock(e.ctx, e.attorney, walled.ID); err != nil {
 		t.Fatalf("a user on the wall: %v", err)
 	}
+	// Staff edit a firm-only file as attorneys do.
+	if _, err := e.svc.AcquireLock(e.ctx, e.staff, secret.ID); err != nil {
+		t.Fatalf("staff on a firm-only file: %v", err)
+	}
+	if err := e.svc.ReleaseLock(e.ctx, e.staff, secret.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.svc.AcquireLock(e.ctx, e.attorney, secret.ID); err != nil {
-		t.Fatalf("an attorney on an attorney-only file: %v", err)
+		t.Fatalf("an attorney on a firm-only file: %v", err)
 	}
 }
 

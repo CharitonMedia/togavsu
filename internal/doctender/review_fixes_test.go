@@ -280,11 +280,19 @@ func TestGroupedPDFTakesTheMostRestrictiveAccess(t *testing.T) {
 	if !pdf.AttorneyOnly || pdf.SharedWithClient {
 		t.Fatalf("grouped PDF attorney_only %v shared_with_client %v", pdf.AttorneyOnly, pdf.SharedWithClient)
 	}
-	if _, err := e.files.Get(e.ctx, e.staff, pdf.ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("staff reads the PDF holding an attorney-only photo: %v", err)
+	// Attorney-only means firm only: staff read the grouped PDF, and a client and an
+	// accountant do not.
+	if _, err := e.files.Get(e.ctx, e.staff, pdf.ID); err != nil {
+		t.Fatalf("staff can't read the grouped PDF: %v", err)
 	}
-	if _, _, err := e.files.MarkdownCopy(e.ctx, e.staff, pdf.ID); err == nil {
-		t.Fatal("staff reads the Markdown copy holding an attorney-only photo")
+	client := domain.Principal{UserID: e.staff.UserID, Roles: []domain.Role{domain.RoleClient}, Source: domain.SourceUI}
+	for _, who := range []domain.Principal{client, e.accountant} {
+		if _, err := e.files.Get(e.ctx, who, pdf.ID); !isCode(err, domain.CodeNotFound) {
+			t.Fatalf("%v reads the PDF holding an attorney-only photo: %v", who.Roles, err)
+		}
+		if _, _, err := e.files.MarkdownCopy(e.ctx, who, pdf.ID); err == nil {
+			t.Fatalf("%v reads the Markdown copy holding an attorney-only photo", who.Roles)
+		}
 	}
 }
 

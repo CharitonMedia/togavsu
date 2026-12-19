@@ -7,7 +7,6 @@ from contract.schemas import QUERY
 from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, TRUSTED_KEY_DESCRIPTION, finalize, version_publication
 
 ADMIN = ["admin"]
-ATTORNEY = ["admin", "attorney"]
 STAFF = ["admin", "attorney", "staff"]
 BILLING = ["admin", "attorney", "staff", "accountant"]
 FIRM = ["admin", "attorney", "staff", "accountant"]
@@ -19,9 +18,15 @@ BOOKS_SERVICE = {"module_delegation": "service_principal"}
 
 WALL = {"matter_wall": True, "access_inherits": "matter"}
 FILE_ACCESS_CASES = [
-    {"role": "staff", "attorney_only": True, "result": "not_found"},
+    {"role": "staff", "attorney_only": True, "result": "allowed"},
     {"role": "attorney", "attorney_only": True, "result": "allowed"},
+    {"role": "admin", "attorney_only": True, "result": "allowed"},
     {"role": "staff", "matter_walled": True, "on_wall": False, "result": "not_found"},
+]
+# Clients and accountants never read an attorney-only file.
+SHARED_FILE_ACCESS_CASES = FILE_ACCESS_CASES + [
+    {"role": "client", "attorney_only": True, "result": "not_found"},
+    {"role": "accountant", "attorney_only": True, "result": "not_found"},
 ]
 FILE_WALL = {
     "matter_wall": True,
@@ -35,7 +40,7 @@ SHARED = {
     "client": "shared",
     "accountant": "receipts-and-invoice-pdfs",
     "attorney_only_files": "not_found",
-    "access_cases": FILE_ACCESS_CASES,
+    "access_cases": SHARED_FILE_ACCESS_CASES,
 }
 PERSON_LOCK = {
     "fields": ["name", "category", "matter", "grouping"],
@@ -209,10 +214,10 @@ TRUST_SCOPE_CASES = [
 TRUST_ENTRY_ROLES = {
     "entry_type_roles": {
         "deposit": STAFF,
-        "withdrawal": ATTORNEY,
-        "transfer_to_operating": ATTORNEY,
-        "refund": ATTORNEY,
-        "adjustment": ATTORNEY,
+        "withdrawal": STAFF,
+        "transfer_to_operating": STAFF,
+        "refund": STAFF,
+        "adjustment": STAFF,
     },
     "entry_type_scopes": ENTRY_TYPE_SCOPES,
     "scope_combination": "per_entry_type",
@@ -1293,10 +1298,10 @@ def _practice(api: Contract) -> None:
         "/api/v1/contacts/{contact_id}/merge",
         operation_id="mergeContact",
         summary="Merge a contact",
-        description="Relinks module rows to the survivor in the same transaction and archives this contact.",
+        description="Relinks module rows to the survivor in the same transaction and archives this contact. Attorneys, staff and admins can merge.",
         tag="Contacts",
         features=["contacts", "merge"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["contacts:write"],
         body="MergeRequest",
         response="MergeResult",
@@ -1338,7 +1343,7 @@ def _practice(api: Contract) -> None:
     )
     api.spec["paths"]["/api/v1/matters/{matter_id}"]["patch"]["description"] = (
         "Patches ordinary fields. status can move among prospect, open, and on_hold. It can't set closed or "
-        "change a closed matter; use closeMatter. reopenMatter, for an attorney or admin with a reason, "
+        "change a closed matter; use closeMatter. reopenMatter, for an attorney, staff member, or admin with a reason, "
         "restores the status from before the close and emits matter.reopened."
     )
     api.add(
@@ -1402,7 +1407,7 @@ def _practice(api: Contract) -> None:
         description="Needs a reason. Restores the status from before the close. The close date and close reason stay on the record and on the timeline.",
         tag="Matters",
         features=["matter-reopen"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["matters:write"],
         body="ReopenMatter",
         response="Matter",
@@ -1417,11 +1422,12 @@ def _practice(api: Contract) -> None:
         description=(
             "Relinks module rows to the survivor in the same transaction and archives this matter. The caller "
             "must be able to see both matters. A missing survivor, or a matter behind a wall the caller is off, "
-            "returns not_found, and nothing is relinked, archived, or emitted. Neither matter is hard-deleted."
+            "returns not_found, and nothing is relinked, archived, or emitted. Neither matter is hard-deleted. "
+            "Attorneys, staff and admins can merge."
         ),
         tag="Matters",
         features=["matters", "merge"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["matters:write"],
         body="MergeRequest",
         response="MergeResult",
@@ -1711,7 +1717,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/conflict-checks/{conflict_check_id}",
         operation_id="getConflictCheck",
         summary="Get a conflict check",
-        description="One check and its hits. Reasons are redacted for a caller without attorney-only access.",
+        description="One check and its hits. Attorneys, staff and admins see the reasons; any other caller gets them redacted.",
         tag="Conflicts",
         features=["conflicts"],
         roles=STAFF,
@@ -1725,10 +1731,10 @@ def _practice(api: Contract) -> None:
         "/api/v1/conflict-checks/{conflict_check_id}/decisions",
         operation_id="decideConflictHit",
         summary="Record a conflict decision",
-        description="An attorney records clear, escalate, or no go for one hit. Staff can't call this.",
+        description="An attorney, staff member, or admin records clear, escalate, or no go for one hit.",
         tag="Conflicts",
         features=["conflicts"],
-        roles=["attorney"],
+        roles=STAFF,
         scopes=["conflicts:decide"],
         body="ConflictDecision",
         response="ConflictCheck",
@@ -2152,7 +2158,7 @@ def _billing(api: Contract) -> None:
             "The importer's invoice write. Each item needs the role and scope of the operation its status stands "
             "for: a draft follows createInvoiceDrafts (invoices:write), sent and viewed follow sendInvoice, void "
             "follows voidInvoice, a write-off follows writeOffInvoice, and an amount paid follows createPayment. "
-            "Paid also needs sendInvoice, so staff can't import a paid invoice. One item the caller can't perform "
+            "Paid also needs sendInvoice and its invoices:send scope. One item the caller can't perform "
             "rejects the whole batch before any row is written. The core validates every item, reconciles the "
             "integer cents, and checks each matter wall; any failure writes nothing. A repeated Idempotency-Key "
             "with the same body returns the original invoices and emits nothing; the same key with a different "
@@ -2269,10 +2275,10 @@ def _billing(api: Contract) -> None:
         "/api/v1/invoices/{invoice_id}/approve",
         operation_id="approveInvoice",
         summary="Approve an invoice",
-        description="An attorney or admin approves a draft.",
+        description="An attorney, staff member, or admin approves a draft.",
         tag="Billing",
         features=["invoices"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["invoices:approve"],
         response="Invoice",
         events=["invoice.approved"],
@@ -2292,7 +2298,7 @@ def _billing(api: Contract) -> None:
         extra_responses={"409": {"description": "The invoice can't be sent in its current state, or outgoing email isn't set up (mail_not_configured).", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}},
         tag="Billing",
         features=["invoices"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["invoices:send"],
         body="InvoiceSend",
         response="Invoice",
@@ -2324,7 +2330,7 @@ def _billing(api: Contract) -> None:
         description="Voids the invoice and returns its time and expenses to unbilled.",
         tag="Billing",
         features=["invoices"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["invoices:write"],
         body="Reason",
         response="Invoice",
@@ -2339,13 +2345,13 @@ def _billing(api: Contract) -> None:
         summary="Apply trust to an invoice",
         description=(
             "Posts one trust transfer to operating and a matching payment. The amount is required in the body. "
-            "Only an attorney or admin can call it. The invoice update follows the time domain, and the trust "
+            "An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust "
             "handler posts the one ledger row; a time module never posts a second. A below-zero balance still "
             "posts and flags."
         ),
         tag="Billing",
         features=["collections", "trust-ledger"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["trust:withdraw"],
         body="ApplyTrust",
         response="Payment",
@@ -2362,7 +2368,7 @@ def _billing(api: Contract) -> None:
         description="Writes off amount_cents of a sent invoice's open balance and records the reason, which is required. An amount above the balance due returns validation on amount_cents. A draft, a void invoice, or one with no balance due returns conflict.",
         tag="Billing",
         features=["invoices", "collections"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["invoices:write"],
         body="WriteOff",
         response="Invoice",
@@ -2523,7 +2529,7 @@ def _billing(api: Contract) -> None:
         ),
         tag="Billing",
         features=["payments"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["payments:write"],
         body="Reason",
         response="Payment",
@@ -2575,7 +2581,7 @@ def _billing(api: Contract) -> None:
         ),
         tag="Billing",
         features=["payments"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["payments:write"],
         body="PaymentRefundWrite",
         response="PaymentRefund",
@@ -2610,7 +2616,7 @@ def _billing(api: Contract) -> None:
         ),
         tag="Billing",
         features=["payments"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["payments:write"],
         body="PaymentRefundStatusWrite",
         response="PaymentRefund",
@@ -2648,13 +2654,13 @@ def _billing(api: Contract) -> None:
         operation_id="applyFlatFee",
         summary="Apply a flat fee from trust",
         description=(
-            "Moves the confirmed amount from trust to operating, and the row can then show Collected. Only an "
-            "attorney or admin can post it. The trust handler posts the one ledger row; a time module that holds "
+            "Moves the confirmed amount from trust to operating, and the row can then show Collected. An "
+            "attorney, staff member, or admin can post it. The trust handler posts the one ledger row; a time module that holds "
             "the domain never posts a second. A below-zero balance still posts and flags."
         ),
         tag="Billing",
         features=["billing-worklist", "trust-ledger"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["trust:withdraw"],
         body="FlatFeeApply",
         response="TrustPostResult",
@@ -2747,8 +2753,8 @@ def _trust(api: Contract) -> None:
         description=(
             "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope "
             "depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need "
-            "trust:withdraw, so a token with only trust:write is scope_denied on them. Those four also need an "
-            "attorney or admin; staff may post a deposit. An adjustment amount is signed, positive to credit the "
+            "trust:withdraw, so a token with only trust:write is scope_denied on them. Attorneys, staff, "
+            "and admins can post all five; accountants and clients can't. An adjustment amount is signed, positive to credit the "
             "client and negative to debit, with adjustment_direction set to match. An entry that leaves a client "
             "balance below zero, on the matter or overall, still posts: the core raises the trust flag "
             "trust.flag_raised once the row commits and emails the admins and the lead attorney. The flag "
@@ -2809,7 +2815,7 @@ def _trust(api: Contract) -> None:
         ),
         tag="Trust",
         features=["trust-ledger"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["trust:withdraw"],
         body="Reason",
         response="TrustPostResult",
@@ -2843,7 +2849,7 @@ def _trust(api: Contract) -> None:
         feature="trust-flags",
         singular="trust flag",
         read_roles=BILLING,
-        write_roles=ATTORNEY,
+        write_roles=STAFF,
         read_scope="trust:read",
         write_scope="trust:write",
         create=False,
@@ -2858,10 +2864,10 @@ def _trust(api: Contract) -> None:
         "/api/v1/trust-flags/{trust_flag_id}/resolve",
         operation_id="resolveTrustFlag",
         summary="Resolve a trust flag",
-        description="An attorney or admin resolves the flag with a note. The ledger entry stays.",
+        description="An attorney, staff member, or admin resolves the flag with a note. The ledger entry stays.",
         tag="Trust",
         features=["trust-flags"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["trust:write"],
         body="TrustFlagResolve",
         response="TrustFlag",
@@ -3146,7 +3152,7 @@ def _trust_signoff(api: Contract, wall_note: str) -> None:
             "Signs a reconciliation stored with POST /api/v1/trust-reconciliations. The worksheet on its statement date with its "
             "statement balance is frozen with every match group in the period in an append-only sign-off row, and the report "
             "PDF is saved on the core's files as a trust record. After that, matches in the period can't change. The caller "
-            "needs a role listed in trust.recon_signoff_roles (default attorney and admin). A reconciliation that doesn't "
+            "needs a role listed in trust.recon_signoff_roles (default attorney, staff and admin). A reconciliation that doesn't "
             "balance needs explanation, which prints on the report, and returns conflict when "
             "trust.recon_allow_unbalanced_signoff is off. A date already signed returns conflict until an admin reopens it."
             + wall_note
@@ -3557,8 +3563,8 @@ def _files(api: Contract) -> None:
         description=(
             "Sets attorney_only, shared_with_client, category, matter, or contact without adding a version. A "
             "person with files:write may change a field another person locked; Doc Tender and other automated "
-            "actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get "
-            "not_found for an attorney-only file or a file on a walled matter. Moving the file to another matter "
+            "actors get field_locked. Rename and move change the name and folder. The edit is audited. A caller "
+            "off a matter's wall gets not_found for a file on that matter. Moving the file to another matter "
             "needs access to both matters, and a flag in the request can't stand in for that check. A record file "
             "can't move to another matter (conflict); one with no matter yet can be filed on one once. record "
             "itself isn't writable here."
@@ -3630,7 +3636,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/history",
         operation_id="historyFile",
         summary="File edit and version history",
-        description="Field edits and version saves for this file, newest first. Anyone who can read the file can read its history; the admin audit log is separate. Attorney-only values are redacted. Staff get not_found for an attorney-only or walled file.",
+        description="Field edits and version saves for this file, newest first. Anyone who can read the file can read its history; the admin audit log is separate. Attorneys, staff and admins read attorney-only values; clients and accountants get not_found for an attorney-only file. A caller off a matter's wall gets not_found for a walled file.",
         tag="Files",
         features=["files", "edit-history"],
         roles=BILLING + ["client"],
@@ -4124,7 +4130,7 @@ def _files(api: Contract) -> None:
         description=(
             "Creates a new file in the requested format and a conversion_of link to the source, and returns both. "
             "The new file's first version emits file.version_created after the commit. A failed conversion writes "
-            "no file and emits nothing. Staff get not_found for an attorney-only source or a walled matter."
+            "no file and emits nothing. A caller off a matter's wall gets not_found for a source on that matter."
         ),
         tag="Editor",
         features=["conversions"],
@@ -4184,7 +4190,7 @@ def _files(api: Contract) -> None:
         description="A person approves a profile, including one an agent created.",
         tag="Editor",
         features=["court-profiles"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["files:write"],
         response="CourtProfile",
         events=["court_profile.verified"],
@@ -4315,7 +4321,7 @@ def _doc_tender(api: Contract) -> None:
         ),
         tag="Doc Tender",
         features=["doc-tender"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["doc_tender:write"],
         response="DocTenderJob",
         events=["doc_tender.retry_scheduled"],
@@ -4337,8 +4343,8 @@ def _doc_tender(api: Contract) -> None:
         tag="Doc Tender",
         feature="doc-tender",
         singular="Doc Tender exception",
-        read_roles=ATTORNEY,
-        write_roles=ATTORNEY,
+        read_roles=STAFF,
+        write_roles=STAFF,
         read_scope="doc_tender:read",
         write_scope="doc_tender:write",
         create=False,
@@ -4355,7 +4361,7 @@ def _doc_tender(api: Contract) -> None:
         description="Accept, correct, assign matter, retry, or keep. Correct and assign lock the fields the person set. The file's matter wall applies.",
         tag="Doc Tender",
         features=["doc-tender"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["doc_tender:write"],
         body="DocTenderResolve",
         response="DocTenderException",
@@ -4457,7 +4463,7 @@ def _doc_tender(api: Contract) -> None:
         ),
         tag="Doc Tender",
         features=["doc-tender"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["doc_tender:write"],
         response="DocTenderJob",
         success="202",
@@ -4478,7 +4484,7 @@ def _doc_tender(api: Contract) -> None:
         ),
         tag="Doc Tender",
         features=["doc-tender"],
-        roles=ATTORNEY,
+        roles=STAFF,
         scopes=["doc_tender:write"],
         response="DocTenderJob",
         success="202",
@@ -4643,8 +4649,8 @@ def _shell(api: Contract) -> None:
         description=(
             "Admin flag, firm short name and label, installed modules, badge counts, and the entries this user's "
             "role can see. Each badge counts only records the viewer can read: a walled matter drops out before "
-            "the count for anyone off the wall but an admin, and attorney-only records drop out for a role that can't "
-            "read them. Hiding an entry here is display only; each route still runs its own access check."
+            "the count for anyone off the wall but an admin, and attorney-only records drop out for an accountant, "
+            "who can't read them. Hiding an entry here is display only; each route still runs its access check."
         ),
         tag="Shell",
         features=["nav"],
@@ -7062,7 +7068,7 @@ def _payments(api: Contract) -> None:
     api.add("post", "/api/v1/operating/payments/{payment_id}/attach", operation_id="attachOperatingIntakePayment", summary="Attach an approved intake receipt to its matter", events=["payment.created","payment.completed"], description="Only the originating module with payments:write may attach its approved operating receipt. Delegated viewer and service principal supported. Matter walls and contact access apply. Repeating the same attachment returns the same payment. A different matter or contact returns 409. No new gateway charge. Requires Idempotency-Key.", tag="Billing", features=["payments"], roles=STAFF, scopes=["payments:write"], body_schema=obj({"matter_id":ident,"contact_id":ident},["matter_id","contact_id"]), response_schema=obj({"ok":{"type":"boolean"},"payment_id":ident,"lawpay_transaction_id":ident,"amount_cents":{"type":"integer"},"status":{"type":"string"}},["ok","payment_id","lawpay_transaction_id","amount_cents","status"]), extra_access={**WALL,"module_delegation":"delegated_viewer_or_service_principal"})
     attach = api.spec["paths"]["/api/v1/operating/payments/{payment_id}/attach"]["post"]
     attach["parameters"] = [{"name":"Idempotency-Key", "in":"header", "required":True, "schema":{"type":"string"}} if parameter.get("$ref", "").endswith("/idempotencyKey") else parameter for parameter in attach["parameters"]]
-    api.add("get", "/api/v1/matters/{matter_id}/conflict-audit-records", operation_id="listConflictAuditRecords", summary="Read sealed No-Go audit records and appended login attempts", description="Matter walls apply. Only attorneys get conflict_reason; every other role gets [redacted]. Staff can read refund outcomes and errors. Sealed records never change, except that rejected sign-ins by the deactivated No-Go Client account are appended.", tag="Practice", features=["conflicts"], roles=STAFF, scopes=["conflicts:read", "matters:read"], paginate=True, response_schema=result, extra_access={**WALL, "module_delegation":"delegated_viewer"})
+    api.add("get", "/api/v1/matters/{matter_id}/conflict-audit-records", operation_id="listConflictAuditRecords", summary="Read sealed No-Go audit records and appended login attempts", description="Matter walls apply. Attorneys, staff and admins get conflict_reason; any other caller gets [redacted]. Staff can read refund outcomes and errors. Sealed records never change, except that rejected sign-ins by the deactivated No-Go Client account are appended.", tag="Practice", features=["conflicts"], roles=STAFF, scopes=["conflicts:read", "matters:read"], paginate=True, response_schema=result, extra_access={**WALL, "module_delegation":"delegated_viewer"})
     for method, path, op, scopes in [
         ("get", "/api/v1/operating/payments/{payment_id}", "getOperatingIntakePayment", ["payments:read"]),
         ("post", "/api/v1/operating/payments/{payment_id}/write-failure", "reportOperatingIntakeWriteFailure", ["payments:write"]),

@@ -259,8 +259,8 @@ func TestAPIInvoiceFlowMatchesContract(t *testing.T) {
 	if inv["subtotal_cents"] != float64(45_00+12_34) {
 		t.Fatalf("subtotal %v", inv["subtotal_cents"])
 	}
-	if code, _, _ := a.do(f.staff, "POST", "/api/v1/invoices/"+id+"/approve", nil); code != 403 {
-		t.Fatalf("staff approve: %d", code)
+	if code, _, _ := a.do(f.accountant, "POST", "/api/v1/invoices/"+id+"/approve", nil); code != 403 {
+		t.Fatalf("accountant approve: %d", code)
 	}
 	if code, body, _ := a.do(f.attorney, "POST", "/api/v1/invoices/"+id+"/approve", nil); code != 200 {
 		t.Fatalf("approve %d %s", code, body)
@@ -533,8 +533,8 @@ func TestPagesRenderAndPost(t *testing.T) {
 	if code != 200 || !strings.Contains(body, "Ready to apply") || !strings.Contains(body, "Generate draft invoice") || strings.Contains(body, "Hidden page") {
 		t.Fatalf("worklist page %d", code)
 	}
-	if strings.Contains(body, "Apply flat fee</button>") {
-		t.Fatal("staff must not see Apply flat fee")
+	if !strings.Contains(body, "Apply flat fee</button>") {
+		t.Fatal("staff apply flat fees the same as attorneys")
 	}
 	_, body = a.page(f.attorney, "/billing")
 	if !strings.Contains(body, "Apply flat fee</button>") || !strings.Contains(body, `value="800.00"`) {
@@ -593,5 +593,37 @@ func TestPagesRenderAndPost(t *testing.T) {
 	}
 	if code, _ := a.page(f.staff, "/billing/reports/nope"); code != 404 {
 		t.Fatal("unknown report")
+	}
+}
+
+// Reversing a trust payment takes money out of trust, so a token without
+// trust:withdraw is refused before anything changes, staff key or not.
+func TestReverseTrustPaymentNeedsTrustWithdrawScope(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	m, client := f.matter("Reverse Scope Estate", billingHourly, 0, 0)
+	pay, err := f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{MatterID: m.ID, ContactID: client, Destination: DestTrust, TrustAccountID: f.account, Method: "check", AmountCents: 100_00, ReferenceNumber: "77"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.handler.Scopes = func(_ *http.Request, need ...string) error {
+		for _, s := range need {
+			if s == "trust:withdraw" {
+				return &domain.APIError{Code: "scope_denied", Message: "token lacks trust:withdraw"}
+			}
+		}
+		return nil
+	}
+	code, body, _ := a.do(f.staff, "POST", "/api/v1/payments/"+string(pay.ID)+"/reverse", map[string]any{"reason": "bounced"})
+	if code != http.StatusForbidden || !bytes.Contains(body, []byte(`"scope_denied"`)) {
+		t.Fatalf("reverse without trust:withdraw %d %s", code, body)
+	}
+	row, err := f.svc.payment(f.ctx, pay.ID)
+	if err != nil || row.Status != PayCompleted || !row.ReversalEntry.IsZero() {
+		t.Fatalf("payment changed: %v %+v", err, row)
+	}
+	a.handler.Scopes = nil
+	if code, body, _ := a.do(f.staff, "POST", "/api/v1/payments/"+string(pay.ID)+"/reverse", map[string]any{"reason": "bounced"}); code != 200 {
+		t.Fatalf("staff reverse with the scope %d %s", code, body)
 	}
 }

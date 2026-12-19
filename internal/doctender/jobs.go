@@ -806,7 +806,7 @@ WHERE job_id = ? AND status = 'failed'`, us(s.now()), j.ID); err != nil {
 // new version; fields a person locked are not changed.
 func (s *Service) Reprocess(ctx context.Context, p domain.Principal, fileID domain.ID) (domain.ID, error) {
 	if !reviewer(p) {
-		return "", domain.Forbidden("only admins and attorneys reprocess files")
+		return "", domain.Forbidden("your role can't reprocess files")
 	}
 	f, err := s.d.Files.Get(ctx, p, fileID)
 	if err != nil {
@@ -841,7 +841,7 @@ func (s *Service) Reprocess(ctx context.Context, p domain.Principal, fileID doma
 // in full.
 func (s *Service) Rerun(ctx context.Context, p domain.Principal, fileID domain.ID) (domain.ID, error) {
 	if !reviewer(p) {
-		return "", domain.Forbidden("only admins and attorneys reprocess files")
+		return "", domain.Forbidden("your role can't reprocess files")
 	}
 	f, err := s.d.Files.Get(ctx, p, fileID)
 	if err != nil {
@@ -923,8 +923,10 @@ func (s *Service) waitDelay(ctx context.Context) time.Duration {
 	return firstDelay(schedule)
 }
 
+// reviewer is a person at the firm: attorneys, staff and admins all work the review
+// queue. A module's service token with no person behind it is not one.
 func reviewer(p domain.Principal) bool {
-	return p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney)
+	return domain.FirmPerson(p)
 }
 
 func trimErr(err error) string {

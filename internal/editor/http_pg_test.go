@@ -22,7 +22,7 @@ import (
 func (e *env) server(dist fstest.MapFS) (*httptest.Server, map[string]domain.Principal) {
 	e.t.Helper()
 	who := map[string]domain.Principal{"staff": e.staff, "other": e.other, "admin": e.admin, "client": e.client, "attorney": e.attorney,
-		"outsider": e.outsider, "accountant": e.accountant}
+		"outsider": e.outsider, "accountant": e.accountant, "module": e.moduleToken()}
 	var d fs.FS
 	if dist != nil {
 		d = dist
@@ -133,8 +133,11 @@ func TestPGEditorAPIOverHTTP(t *testing.T) {
 	if err := json.Unmarshal(b, &cp); err != nil || res.StatusCode != 201 || cp.Verified {
 		t.Fatalf("create profile = %d %s", res.StatusCode, b)
 	}
-	if res, _ := call(t, srv, "staff", "POST", "/api/v1/court-profiles/"+string(cp.ID)+"/verify", nil); res.StatusCode != 403 {
-		t.Fatalf("staff verify = %d", res.StatusCode)
+	if res, _ := call(t, srv, "accountant", "POST", "/api/v1/court-profiles/"+string(cp.ID)+"/verify", nil); res.StatusCode != 403 {
+		t.Fatalf("accountant verify = %d", res.StatusCode)
+	}
+	if res, b := call(t, srv, "staff", "POST", "/api/v1/court-profiles/"+string(cp.ID)+"/verify", nil); res.StatusCode != 200 || !strings.Contains(string(b), `"verified":true`) {
+		t.Fatalf("staff verify = %d %s", res.StatusCode, b)
 	}
 	if res, b := call(t, srv, "attorney", "POST", "/api/v1/court-profiles/"+string(cp.ID)+"/verify", nil); res.StatusCode != 200 || !strings.Contains(string(b), `"verified":true`) {
 		t.Fatalf("attorney verify = %d %s", res.StatusCode, b)

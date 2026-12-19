@@ -371,14 +371,15 @@ func TestFinanceInvoiceWorkflows(t *testing.T) {
 		}
 	}
 
-	// Approve: staff cannot, an attorney can. A draft cannot be sent before approval.
-	if r := f.staff.do("POST", "/api/v1/invoices/"+invID+"/approve", nil); r.code != http.StatusForbidden {
-		t.Fatalf("staff approved: %d %s", r.code, r.body)
+	// Approve: an accountant cannot; staff can, as an attorney can. A draft cannot be
+	// sent before approval.
+	if r := f.acct.do("POST", "/api/v1/invoices/"+invID+"/approve", nil); r.code != http.StatusForbidden {
+		t.Fatalf("accountant approved: %d %s", r.code, r.body)
 	}
 	if r := f.atty.do("POST", "/api/v1/invoices/"+invID+"/send", map[string]any{"deliver": "email"}); r.code != http.StatusConflict {
 		t.Fatalf("unapproved send: %d %s", r.code, r.body)
 	}
-	f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+invID+"/approve", nil)
+	f.staff.must(http.StatusOK, "POST", "/api/v1/invoices/"+invID+"/approve", nil)
 
 	// With mail.smtp_starttls on (the default), a relay that offers no STARTTLS gets no
 	// invoice: the send fails and the invoice stays a draft.
@@ -649,14 +650,15 @@ func TestFinanceTrustInvariants(t *testing.T) {
 	if f.count(`SELECT count(*) FROM trust_ledger`) != rows {
 		t.Fatal("ledger rows changed")
 	}
-	// Reversals: the staff role cannot, an attorney can, once; the balance is restored.
-	if r := f.staff.do("POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": "keyed twice"}); r.code != http.StatusForbidden {
-		t.Fatalf("staff reversed: %d %s", r.code, r.body)
+	// Reversals: an accountant cannot; staff can, as an attorney can, once; the balance
+	// is restored.
+	if r := f.acct.do("POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": "keyed twice"}); r.code != http.StatusForbidden {
+		t.Fatalf("accountant reversed: %d %s", r.code, r.body)
 	}
-	if r := f.atty.do("POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": ""}); r.code != http.StatusBadRequest {
+	if r := f.staff.do("POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": ""}); r.code != http.StatusBadRequest {
 		t.Fatalf("reversal without a reason: %d %s", r.code, r.body)
 	}
-	rev := f.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": "keyed twice"})
+	rev := f.staff.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": "keyed twice"})
 	if num(t, rev.json, "balances", "matter_cents") != 400_00-10_00 || rev.json["entry"].(map[string]any)["entry_type"] != "reversal" {
 		t.Fatalf("reversal: %s", rev.body)
 	}

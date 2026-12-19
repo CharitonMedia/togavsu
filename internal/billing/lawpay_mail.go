@@ -97,6 +97,8 @@ func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domai
 		roles, _ := domain.ParseRoles(u.Roles)
 		if (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) || u.ID == m.ResponsibleAttorneyID {
 			add(u.Email, inside == nil || inside(domain.Principal{UserID: u.ID, Roles: roles}))
+		} else if s.assignedStaffGets(ctx, m, u.ID, roles, u.Active) {
+			add(u.Email, inside == nil || inside(domain.Principal{UserID: u.ID, Roles: roles}))
 		}
 	}
 	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {

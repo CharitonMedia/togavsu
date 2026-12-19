@@ -7663,7 +7663,7 @@
       "get": {
         "operationId": "historyContact",
         "summary": "Edit history for a contact",
-        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a caller without that access.",
+        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a client, an accountant or a module reading as itself.",
         "tags": [
           "Contacts"
         ],
@@ -7785,7 +7785,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -11382,7 +11381,7 @@
       "post": {
         "operationId": "mergeContact",
         "summary": "Merge a contact",
-        "description": "Relinks module rows to the survivor in the same transaction and archives this contact.",
+        "description": "Relinks module rows to the survivor in the same transaction and archives this contact. Attorneys, staff and admins can merge.",
         "tags": [
           "Contacts"
         ],
@@ -11451,7 +11450,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "contacts:write"
@@ -12131,7 +12131,7 @@
       "patch": {
         "operationId": "updateMatter",
         "summary": "Update a matter",
-        "description": "Patches ordinary fields. status can move among prospect, open, and on_hold. It can't set closed or change a closed matter; use closeMatter. reopenMatter, for an attorney or admin with a reason, restores the status from before the close and emits matter.reopened.",
+        "description": "Patches ordinary fields. status can move among prospect, open, and on_hold. It can't set closed or change a closed matter; use closeMatter. reopenMatter, for an attorney, staff member, or admin with a reason, restores the status from before the close and emits matter.reopened.",
         "tags": [
           "Matters"
         ],
@@ -12444,7 +12444,7 @@
       "get": {
         "operationId": "historyMatter",
         "summary": "Edit history for a matter",
-        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a caller without that access.",
+        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a client, an accountant or a module reading as itself.",
         "tags": [
           "Matters"
         ],
@@ -12568,7 +12568,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -13285,7 +13284,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "matters:write"
@@ -13363,7 +13363,7 @@
       "post": {
         "operationId": "mergeMatter",
         "summary": "Merge a matter",
-        "description": "Relinks module rows to the survivor in the same transaction and archives this matter. The caller must be able to see both matters. A missing survivor, or a matter behind a wall the caller is off, returns not_found, and nothing is relinked, archived, or emitted. Neither matter is hard-deleted.",
+        "description": "Relinks module rows to the survivor in the same transaction and archives this matter. The caller must be able to see both matters. A missing survivor, or a matter behind a wall the caller is off, returns not_found, and nothing is relinked, archived, or emitted. Neither matter is hard-deleted. Attorneys, staff and admins can merge.",
         "tags": [
           "Matters"
         ],
@@ -13432,7 +13432,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "matters:write"
@@ -13781,7 +13782,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -17296,7 +17296,7 @@
       "get": {
         "operationId": "historyFeeAgreement",
         "summary": "Edit history for a fee agreement",
-        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a caller without that access.",
+        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a client, an accountant or a module reading as itself.",
         "tags": [
           "Matters"
         ],
@@ -17416,7 +17416,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -19732,7 +19731,7 @@
       "get": {
         "operationId": "getConflictCheck",
         "summary": "Get a conflict check",
-        "description": "One check and its hits. Reasons are redacted for a caller without attorney-only access.",
+        "description": "One check and its hits. Attorneys, staff and admins see the reasons; any other caller gets them redacted.",
         "tags": [
           "Conflicts"
         ],
@@ -19867,7 +19866,7 @@
       "post": {
         "operationId": "decideConflictHit",
         "summary": "Record a conflict decision",
-        "description": "An attorney records clear, escalate, or no go for one hit. Staff can't call this.",
+        "description": "An attorney, staff member, or admin records clear, escalate, or no go for one hit.",
         "tags": [
           "Conflicts"
         ],
@@ -19931,7 +19930,9 @@
         ],
         "x-togavsu-access": {
           "roles": [
-            "attorney"
+            "admin",
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "conflicts:decide"
@@ -25949,7 +25950,7 @@
       "get": {
         "operationId": "historyTimeEntry",
         "summary": "Edit history for a time entry",
-        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a caller without that access.",
+        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a client, an accountant or a module reading as itself.",
         "tags": [
           "Billing"
         ],
@@ -26070,7 +26071,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -28344,7 +28344,7 @@
       "get": {
         "operationId": "historyExpense",
         "summary": "Edit history for a expense",
-        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a caller without that access.",
+        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a client, an accountant or a module reading as itself.",
         "tags": [
           "Billing"
         ],
@@ -28465,7 +28465,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -29304,7 +29303,7 @@
       "get": {
         "operationId": "historyInvoice",
         "summary": "Edit history for a invoice",
-        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a caller without that access.",
+        "description": "Audit rows for this record, newest first. Attorney-only values are redacted for a client, an accountant or a module reading as itself.",
         "tags": [
           "Billing"
         ],
@@ -29436,7 +29435,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -29684,7 +29682,7 @@
       "post": {
         "operationId": "bulkInvoice",
         "summary": "Create invoices in one batch",
-        "description": "The importer's invoice write. Each item needs the role and scope of the operation its status stands for: a draft follows createInvoiceDrafts (invoices:write), sent and viewed follow sendInvoice, void follows voidInvoice, a write-off follows writeOffInvoice, and an amount paid follows createPayment. Paid also needs sendInvoice, so staff can't import a paid invoice. One item the caller can't perform rejects the whole batch before any row is written. The core validates every item, reconciles the integer cents, and checks each matter wall; any failure writes nothing. A repeated Idempotency-Key with the same body returns the original invoices and emits nothing; the same key with a different body is idempotency_conflict. A committed batch emits invoice.created once per item, over HTTP and MCP alike. A client sees only InvoiceClient fields, now and on later reads. Opening imports (source form, csv, or api) also emit invoice.imported, set imported true, and can skip rows whose external_ref is already present. Preview runs the commit path in a transaction and rolls it back. Both modes return a result for every row, and one refusal rolls back the batch. A duplicate external_ref inside one file is an error, even when an earlier run imported that ref.",
+        "description": "The importer's invoice write. Each item needs the role and scope of the operation its status stands for: a draft follows createInvoiceDrafts (invoices:write), sent and viewed follow sendInvoice, void follows voidInvoice, a write-off follows writeOffInvoice, and an amount paid follows createPayment. Paid also needs sendInvoice and its invoices:send scope. One item the caller can't perform rejects the whole batch before any row is written. The core validates every item, reconciles the integer cents, and checks each matter wall; any failure writes nothing. A repeated Idempotency-Key with the same body returns the original invoices and emits nothing; the same key with a different body is idempotency_conflict. A committed batch emits invoice.created once per item, over HTTP and MCP alike. A client sees only InvoiceClient fields, now and on later reads. Opening imports (source form, csv, or api) also emit invoice.imported, set imported true, and can skip rows whose external_ref is already present. Preview runs the commit path in a transaction and rolls it back. Both modes return a result for every row, and one refusal rolls back the batch. A duplicate external_ref inside one file is an error, even when an earlier run imported that ref.",
         "tags": [
           "Billing"
         ],
@@ -29858,7 +29856,8 @@
               "operation": "sendInvoice",
               "roles": [
                 "admin",
-                "attorney"
+                "attorney",
+                "staff"
               ],
               "scopes": [
                 "invoices:send"
@@ -29868,7 +29867,8 @@
               "operation": "sendInvoice",
               "roles": [
                 "admin",
-                "attorney"
+                "attorney",
+                "staff"
               ],
               "scopes": [
                 "invoices:send"
@@ -29878,7 +29878,8 @@
               "operation": "sendInvoice",
               "roles": [
                 "admin",
-                "attorney"
+                "attorney",
+                "staff"
               ],
               "scopes": [
                 "invoices:send"
@@ -29888,7 +29889,8 @@
               "operation": "voidInvoice",
               "roles": [
                 "admin",
-                "attorney"
+                "attorney",
+                "staff"
               ],
               "scopes": [
                 "invoices:write"
@@ -29898,7 +29900,8 @@
               "operation": "writeOffInvoice",
               "roles": [
                 "admin",
-                "attorney"
+                "attorney",
+                "staff"
               ],
               "scopes": [
                 "invoices:write"
@@ -30175,7 +30178,7 @@
       "post": {
         "operationId": "approveInvoice",
         "summary": "Approve an invoice",
-        "description": "An attorney or admin approves a draft.",
+        "description": "An attorney, staff member, or admin approves a draft.",
         "tags": [
           "Billing"
         ],
@@ -30240,7 +30243,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "invoices:approve"
@@ -30374,7 +30378,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "invoices:send"
@@ -30548,7 +30553,7 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
@@ -30556,9 +30561,24 @@
               "result": "allowed"
             },
             {
+              "role": "admin",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
               "role": "staff",
               "matter_walled": true,
               "on_wall": false,
+              "result": "not_found"
+            },
+            {
+              "role": "client",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "accountant",
+              "attorney_only": true,
               "result": "not_found"
             }
           ],
@@ -30690,7 +30710,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "invoices:write"
@@ -30767,7 +30788,7 @@
       "post": {
         "operationId": "applyTrustToInvoice",
         "summary": "Apply trust to an invoice",
-        "description": "Posts one trust transfer to operating and a matching payment. The amount is required in the body. Only an attorney or admin can call it. The invoice update follows the time domain, and the trust handler posts the one ledger row; a time module never posts a second. A below-zero balance still posts and flags.",
+        "description": "Posts one trust transfer to operating and a matching payment. The amount is required in the body. An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust handler posts the one ledger row; a time module never posts a second. A below-zero balance still posts and flags.",
         "tags": [
           "Billing"
         ],
@@ -30833,7 +30854,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "trust:withdraw"
@@ -30849,19 +30871,23 @@
             ],
             "withdrawal": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "transfer_to_operating": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "refund": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "adjustment": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ]
           },
           "entry_type_scopes": {
@@ -31113,7 +31139,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "invoices:write"
@@ -32611,7 +32638,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "payments:write"
@@ -32991,7 +33019,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "payments:write"
@@ -33171,7 +33200,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "payments:write"
@@ -33388,7 +33418,7 @@
       "post": {
         "operationId": "applyFlatFee",
         "summary": "Apply a flat fee from trust",
-        "description": "Moves the confirmed amount from trust to operating, and the row can then show Collected. Only an attorney or admin can post it. The trust handler posts the one ledger row; a time module that holds the domain never posts a second. A below-zero balance still posts and flags.",
+        "description": "Moves the confirmed amount from trust to operating, and the row can then show Collected. An attorney, staff member, or admin can post it. The trust handler posts the one ledger row; a time module that holds the domain never posts a second. A below-zero balance still posts and flags.",
         "tags": [
           "Billing"
         ],
@@ -33454,7 +33484,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "trust:withdraw"
@@ -33470,19 +33501,23 @@
             ],
             "withdrawal": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "transfer_to_operating": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "refund": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "adjustment": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ]
           },
           "entry_type_scopes": {
@@ -33796,7 +33831,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -33996,7 +34030,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -34176,7 +34209,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -34367,7 +34399,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -34558,7 +34589,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -34736,7 +34766,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -34923,7 +34952,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -35123,7 +35151,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -35301,7 +35328,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -35500,7 +35526,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -36377,7 +36402,7 @@
       "post": {
         "operationId": "postTrustEntry",
         "summary": "Post a trust ledger entry",
-        "description": "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need trust:withdraw, so a token with only trust:write is scope_denied on them. Those four also need an attorney or admin; staff may post a deposit. An adjustment amount is signed, positive to credit the client and negative to debit, with adjustment_direction set to match. An entry that leaves a client balance below zero, on the matter or overall, still posts: the core raises the trust flag trust.flag_raised once the row commits and emails the admins and the lead attorney. The flag is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing.",
+        "description": "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need trust:withdraw, so a token with only trust:write is scope_denied on them. Attorneys, staff, and admins can post all five; accountants and clients can't. An adjustment amount is signed, positive to credit the client and negative to debit, with adjustment_direction set to match. An entry that leaves a client balance below zero, on the matter or overall, still posts: the core raises the trust flag trust.flag_raised once the row commits and emails the admins and the lead attorney. The flag is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing.",
         "tags": [
           "Trust"
         ],
@@ -36452,19 +36477,23 @@
             ],
             "withdrawal": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "transfer_to_operating": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "refund": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "adjustment": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ]
           },
           "entry_type_scopes": {
@@ -36859,19 +36888,23 @@
             ],
             "withdrawal": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "transfer_to_operating": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "refund": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ],
             "adjustment": [
               "admin",
-              "attorney"
+              "attorney",
+              "staff"
             ]
           },
           "entry_type_scopes": {
@@ -37119,7 +37152,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "trust:withdraw"
@@ -37721,7 +37755,7 @@
       "post": {
         "operationId": "resolveTrustFlag",
         "summary": "Resolve a trust flag",
-        "description": "An attorney or admin resolves the flag with a note. The ledger entry stays.",
+        "description": "An attorney, staff member, or admin resolves the flag with a note. The ledger entry stays.",
         "tags": [
           "Trust"
         ],
@@ -37786,7 +37820,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "trust:write"
@@ -40801,7 +40836,7 @@
       "post": {
         "operationId": "sign_reconciliation",
         "summary": "Sign a reconciliation",
-        "description": "Signs a reconciliation stored with POST /api/v1/trust-reconciliations. The worksheet on its statement date with its statement balance is frozen with every match group in the period in an append-only sign-off row, and the report PDF is saved on the core's files as a trust record. After that, matches in the period can't change. The caller needs a role listed in trust.recon_signoff_roles (default attorney and admin). A reconciliation that doesn't balance needs explanation, which prints on the report, and returns conflict when trust.recon_allow_unbalanced_signoff is off. A date already signed returns conflict until an admin reopens it. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
+        "description": "Signs a reconciliation stored with POST /api/v1/trust-reconciliations. The worksheet on its statement date with its statement balance is frozen with every match group in the period in an append-only sign-off row, and the report PDF is saved on the core's files as a trust record. After that, matches in the period can't change. The caller needs a role listed in trust.recon_signoff_roles (default attorney, staff and admin). A reconciliation that doesn't balance needs explanation, which prints on the report, and returns conflict when trust.recon_allow_unbalanced_signoff is off. A date already signed returns conflict until an admin reopens it. A caller outside the wall of any matter with money in the account gets not_found, the same as for a missing account, and nothing is stored. Someone on every wall sees the whole account.",
         "tags": [
           "Trust"
         ],
@@ -46479,7 +46514,7 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
@@ -46487,9 +46522,24 @@
               "result": "allowed"
             },
             {
+              "role": "admin",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
               "role": "staff",
               "matter_walled": true,
               "on_wall": false,
+              "result": "not_found"
+            },
+            {
+              "role": "client",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "accountant",
+              "attorney_only": true,
               "result": "not_found"
             }
           ],
@@ -46629,10 +46679,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -46840,7 +46895,7 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
@@ -46848,9 +46903,24 @@
               "result": "allowed"
             },
             {
+              "role": "admin",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
               "role": "staff",
               "matter_walled": true,
               "on_wall": false,
+              "result": "not_found"
+            },
+            {
+              "role": "client",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "accountant",
+              "attorney_only": true,
               "result": "not_found"
             }
           ],
@@ -46927,7 +46997,7 @@
       "patch": {
         "operationId": "updateFileMetadata",
         "summary": "Update file metadata",
-        "description": "Sets attorney_only, shared_with_client, category, matter, or contact without adding a version. A person with files:write may change a field another person locked; Doc Tender and other automated actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get not_found for an attorney-only file or a file on a walled matter. Moving the file to another matter needs access to both matters, and a flag in the request can't stand in for that check. A record file can't move to another matter (conflict); one with no matter yet can be filed on one once. record itself isn't writable here.",
+        "description": "Sets attorney_only, shared_with_client, category, matter, or contact without adding a version. A person with files:write may change a field another person locked; Doc Tender and other automated actors get field_locked. Rename and move change the name and folder. The edit is audited. A caller off a matter's wall gets not_found for a file on that matter. Moving the file to another matter needs access to both matters, and a flag in the request can't stand in for that check. A record file can't move to another matter (conflict); one with no matter yet can be filed on one once. record itself isn't writable here.",
         "tags": [
           "Files"
         ],
@@ -47007,10 +47077,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -47188,10 +47263,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -47389,10 +47469,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -47542,10 +47627,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -47721,10 +47811,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -47895,10 +47990,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -48056,10 +48156,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -48224,10 +48329,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -48370,10 +48480,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -48507,10 +48622,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -48716,7 +48836,7 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
@@ -48724,9 +48844,24 @@
               "result": "allowed"
             },
             {
+              "role": "admin",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
               "role": "staff",
               "matter_walled": true,
               "on_wall": false,
+              "result": "not_found"
+            },
+            {
+              "role": "client",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "accountant",
+              "attorney_only": true,
               "result": "not_found"
             }
           ],
@@ -48888,10 +49023,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -48981,7 +49121,7 @@
       "get": {
         "operationId": "historyFile",
         "summary": "File edit and version history",
-        "description": "Field edits and version saves for this file, newest first. Anyone who can read the file can read its history; the admin audit log is separate. Attorney-only values are redacted. Staff get not_found for an attorney-only or walled file.",
+        "description": "Field edits and version saves for this file, newest first. Anyone who can read the file can read its history; the admin audit log is separate. Attorneys, staff and admins read attorney-only values; clients and accountants get not_found for an attorney-only file. A caller off a matter's wall gets not_found for a walled file.",
         "tags": [
           "Files"
         ],
@@ -49090,7 +49230,7 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
@@ -49098,9 +49238,24 @@
               "result": "allowed"
             },
             {
+              "role": "admin",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
               "role": "staff",
               "matter_walled": true,
               "on_wall": false,
+              "result": "not_found"
+            },
+            {
+              "role": "client",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "accountant",
+              "attorney_only": true,
               "result": "not_found"
             }
           ],
@@ -49117,7 +49272,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -49315,7 +49469,7 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
@@ -49323,9 +49477,24 @@
               "result": "allowed"
             },
             {
+              "role": "admin",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
               "role": "staff",
               "matter_walled": true,
               "on_wall": false,
+              "result": "not_found"
+            },
+            {
+              "role": "client",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "accountant",
+              "attorney_only": true,
               "result": "not_found"
             }
           ],
@@ -49463,10 +49632,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -49702,7 +49876,7 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
@@ -49710,9 +49884,24 @@
               "result": "allowed"
             },
             {
+              "role": "admin",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
               "role": "staff",
               "matter_walled": true,
               "on_wall": false,
+              "result": "not_found"
+            },
+            {
+              "role": "client",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "accountant",
+              "attorney_only": true,
               "result": "not_found"
             }
           ],
@@ -49872,10 +50061,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -50117,10 +50311,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -50290,10 +50489,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -50521,7 +50725,7 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
@@ -50529,9 +50733,24 @@
               "result": "allowed"
             },
             {
+              "role": "admin",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
               "role": "staff",
               "matter_walled": true,
               "on_wall": false,
+              "result": "not_found"
+            },
+            {
+              "role": "client",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "accountant",
+              "attorney_only": true,
               "result": "not_found"
             }
           ],
@@ -50687,7 +50906,7 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
@@ -50695,9 +50914,24 @@
               "result": "allowed"
             },
             {
+              "role": "admin",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
               "role": "staff",
               "matter_walled": true,
               "on_wall": false,
+              "result": "not_found"
+            },
+            {
+              "role": "client",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "accountant",
+              "attorney_only": true,
               "result": "not_found"
             }
           ],
@@ -51490,7 +51724,7 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
@@ -51498,9 +51732,24 @@
               "result": "allowed"
             },
             {
+              "role": "admin",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
               "role": "staff",
               "matter_walled": true,
               "on_wall": false,
+              "result": "not_found"
+            },
+            {
+              "role": "client",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "accountant",
+              "attorney_only": true,
               "result": "not_found"
             }
           ],
@@ -52390,10 +52639,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -52530,10 +52784,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -52675,10 +52934,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -53060,10 +53324,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -53154,7 +53423,7 @@
       "post": {
         "operationId": "convertFile",
         "summary": "Convert a file",
-        "description": "Creates a new file in the requested format and a conversion_of link to the source, and returns both. The new file's first version emits file.version_created after the commit. A failed conversion writes no file and emits nothing. Staff get not_found for an attorney-only source or a walled matter.",
+        "description": "Creates a new file in the requested format and a conversion_of link to the source, and returns both. The new file's first version emits file.version_created after the commit. A failed conversion writes no file and emits nothing. A caller off a matter's wall gets not_found for a source on that matter.",
         "tags": [
           "Editor"
         ],
@@ -53234,10 +53503,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -54104,7 +54378,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "files:write"
@@ -55430,10 +55705,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -55576,10 +55856,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -55708,7 +55993,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "doc_tender:write"
@@ -55722,10 +56008,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -55902,7 +56193,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "doc_tender:read"
@@ -55916,10 +56208,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -56047,7 +56344,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "doc_tender:read"
@@ -56061,10 +56359,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -56193,7 +56496,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "doc_tender:write"
@@ -56207,10 +56511,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -56367,10 +56676,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -56502,10 +56816,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -56662,10 +56981,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -56788,7 +57112,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "doc_tender:write"
@@ -56802,10 +57127,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -56933,7 +57263,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "doc_tender:write"
@@ -56947,10 +57278,15 @@
             {
               "role": "staff",
               "attorney_only": true,
-              "result": "not_found"
+              "result": "allowed"
             },
             {
               "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "admin",
               "attorney_only": true,
               "result": "allowed"
             },
@@ -57986,7 +58322,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -58327,7 +58662,7 @@
       "get": {
         "operationId": "getNavContext",
         "summary": "Sidebar context",
-        "description": "Admin flag, firm short name and label, installed modules, badge counts, and the entries this user's role can see. Each badge counts only records the viewer can read: a walled matter drops out before the count for anyone off the wall but an admin, and attorney-only records drop out for a role that can't read them. Hiding an entry here is display only; each route still runs its own access check.",
+        "description": "Admin flag, firm short name and label, installed modules, badge counts, and the entries this user's role can see. Each badge counts only records the viewer can read: a walled matter drops out before the count for anyone off the wall but an admin, and attorney-only records drop out for an accountant, who can't read them. Hiding an entry here is display only; each route still runs its access check.",
         "tags": [
           "Shell"
         ],
@@ -59493,7 +59828,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -59670,7 +60004,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -59848,7 +60181,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -60025,7 +60357,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -60202,7 +60533,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -60379,7 +60709,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -60557,7 +60886,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -60735,7 +61063,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -60913,7 +61240,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -61090,7 +61416,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -61267,7 +61592,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -61441,7 +61765,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -65782,7 +66105,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -66322,7 +66644,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -66490,7 +66811,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -67958,7 +68278,6 @@
                 "visibility": "attorney_only",
                 "effect": "omit_row",
                 "roles_denied": [
-                  "staff",
                   "accountant",
                   "client"
                 ]
@@ -78862,7 +79181,7 @@
       "get": {
         "operationId": "listConflictAuditRecords",
         "summary": "Read sealed No-Go audit records and appended login attempts",
-        "description": "Matter walls apply. Only attorneys get conflict_reason; every other role gets [redacted]. Staff can read refund outcomes and errors. Sealed records never change, except that rejected sign-ins by the deactivated No-Go Client account are appended.",
+        "description": "Matter walls apply. Attorneys, staff and admins get conflict_reason; any other caller gets [redacted]. Staff can read refund outcomes and errors. Sealed records never change, except that rejected sign-ins by the deactivated No-Go Client account are appended.",
         "tags": [
           "Practice"
         ],
@@ -85095,7 +85414,7 @@
         "required": [
           "redacted"
         ],
-        "description": "Attorney-only text withheld from this caller. File summaries, history rows, and audit values use this same object."
+        "description": "Attorney-only text withheld from a client, an accountant or a module reading as itself. File summaries, history rows, and audit values use this same object."
       },
       "Uuid": {
         "type": "string",
@@ -85343,35 +85662,13 @@
             ]
           },
           "identifier": {
-            "description": "SSN or EIN. Redacted without attorney-only access, including for an accountant.",
             "anyOf": [
               {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "redacted"
-                ]
+                "type": "string",
+                "description": "SSN or EIN. For attorneys, staff and admins, getContact returns the full number and writes a view to the contact's history; lists and write responses show it masked to its last four digits. Null when none is on file, and for clients, accountants and a module reading as itself."
               },
               {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": false
-                  },
-                  "value": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "redacted",
-                  "value"
-                ]
+                "type": "null"
               }
             ]
           },
@@ -85507,7 +85804,7 @@
           },
           "identifier": {
             "type": "string",
-            "description": "SSN or EIN. Stored encrypted. A caller without attorney-only access never gets it in the clear."
+            "description": "SSN or EIN. Stored encrypted. Attorneys, staff and admins read it in the clear; clients, accountants and a module reading as itself never do."
           },
           "identifier_kind": {
             "anyOf": [
@@ -91116,7 +91413,7 @@
         "required": [
           "note"
         ],
-        "description": "An attorney or admin resolves the flag with a note."
+        "description": "An attorney, staff member, or admin resolves the flag with a note."
       },
       "AutopayCharge": {
         "type": "object",
@@ -102654,7 +102951,7 @@
           },
           "attorney_only": {
             "type": "boolean",
-            "description": "Redacted for roles other than attorney."
+            "description": "Shown to attorneys, staff and admins. Redacted for clients, accountants and a module reading as itself."
           }
         },
         "required": [
@@ -103631,35 +103928,13 @@
             ]
           },
           "reason": {
-            "description": "Attorney-only reason.",
             "anyOf": [
               {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "redacted"
-                ]
+                "type": "string",
+                "description": "Attorney-only reason. Shown to attorneys, staff and admins. Null when none was given. Clients, accountants and a module reading as itself get the text [redacted]."
               },
               {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": false
-                  },
-                  "value": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "redacted",
-                  "value"
-                ]
+                "type": "null"
               }
             ]
           },
@@ -103877,35 +104152,13 @@
             ]
           },
           "reason": {
-            "description": "Attorney-only decision reason.",
             "anyOf": [
               {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "redacted"
-                ]
+                "type": "string",
+                "description": "Attorney-only decision reason. Shown to attorneys, staff and admins. Null when none was given. Clients, accountants and a module reading as itself get the text [redacted]."
               },
               {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "redacted": {
-                    "const": false
-                  },
-                  "value": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "redacted",
-                  "value"
-                ]
+                "type": "null"
               }
             ]
           },
@@ -104023,7 +104276,7 @@
           "hit_id",
           "decision"
         ],
-        "description": "An attorney records one decision. Only an attorney can record No-Go; every other role sees conflict reasons redacted. No-Go won't start without a client email and configured system mail. Before it calls LawPay, the core commits a refund-started mark. No-Go then tries to refund the latest completed LawPay operating card payment for the consultation, reverses that payment right away with the reason and refund id, and emails the client. One core transaction then clears the four intake fields, locks the client's portal user (or records that none was locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and checks the conflict audit seal. If the email or that transaction fails, the core changes roll back; the refund, its reversal, and any email already sent stand. A repeated decision reuses the refund id, amount, and timestamp of the first one. If writing the reversal fails, the core logs and shows the No-Go refund id and sends the missed-charge email. A refund-started mark with no reversal records the refund outcome as unknown: check the LawPay console. The core issues no second refund and never retries or queues one."
+        "description": "An attorney, staff member, or admin records one decision, No-Go included. Attorneys, staff and admins read conflict reasons; any other caller gets them redacted. No-Go won't start without a client email and configured system mail. Before it calls LawPay, the core commits a refund-started mark. No-Go then tries to refund the latest completed LawPay operating card payment for the consultation, reverses that payment right away with the reason and refund id, and emails the client. One core transaction then clears the four intake fields, locks the client's portal user (or records that none was locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and checks the conflict audit seal. If the email or that transaction fails, the core changes roll back; the refund, its reversal, and any email already sent stand. A repeated decision reuses the refund id, amount, and timestamp of the first one. If writing the reversal fails, the core logs and shows the No-Go refund id and sends the missed-charge email. A refund-started mark with no reversal records the refund outcome as unknown: check the LawPay console. The core issues no second refund and never retries or queues one."
       },
       "PracticeArea": {
         "type": "object",
@@ -105635,7 +105888,7 @@
           },
           "identifier": {
             "type": "string",
-            "description": "SSN or EIN. Stored encrypted. A caller without attorney-only access never gets it in the clear."
+            "description": "SSN or EIN. Stored encrypted. Attorneys, staff and admins read it in the clear; clients, accountants and a module reading as itself never do."
           },
           "identifier_kind": {
             "anyOf": [
@@ -110638,10 +110891,10 @@
       "key": "trust.recon_signoff_roles",
       "type": "string",
       "tab": "trust",
-      "default": "attorney,admin",
+      "default": "attorney,staff,admin",
       "secret": false,
       "locked": false,
-      "help": "Roles that can sign a trust reconciliation, with commas and no spaces: admin, attorney, staff or accountant. Default attorney and admin. Only an admin can reopen a signed reconciliation."
+      "help": "Roles that can sign a trust reconciliation, with commas and no spaces: admin, attorney, staff or accountant. Default attorney, staff and admin. Only an admin can reopen a signed reconciliation."
     },
     {
       "key": "trust.recon_allow_unbalanced_signoff",
@@ -113267,6 +113520,7 @@
     "contact.email_added",
     "contact.email_removed",
     "contact.email_updated",
+    "contact.identifier_viewed",
     "contact.merged",
     "contact.phone_added",
     "contact.phone_changed",

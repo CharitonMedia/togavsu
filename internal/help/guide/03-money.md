@@ -2,7 +2,7 @@
 
 ## Billing / Generate {#billing-worklist}
 <!-- template: billing/worklist.html | path: /billing | where: Money > Billing / Generate | keywords: flat fee, apply flat fee, generate draft invoice -->
-The Flat-fee matters table shows each matter's status: Needs fee amount, Awaiting trust funds, Ready to apply, or Collected. When a row reads Ready to apply, its Amount box starts at the fee and **Trust account** starts at the account holding the client's funds. Pick another account if the fee should come from there, then click **Apply flat fee** to move that amount from trust to operating. A row that reads Needs fee amount has **Set the flat fee**, which opens the matter's Flat fee field under Details. Staff see "An attorney or admin applies it" in place of the box.
+The Flat-fee matters table shows each matter's status: Needs fee amount, Awaiting trust funds, Ready to apply, or Collected. When a row reads Ready to apply, its Amount box starts at the fee and **Trust account** starts at the account holding the client's funds. Pick another account if the fee should come from there, then click **Apply flat fee** to move that amount from trust to operating. A row that reads Needs fee amount has **Set the flat fee**, which opens the matter's Flat fee field under Details.
 
 The second table, Hourly and mixed matters with unbilled work, shows each matter's client and unbilled amount. Click **Generate draft invoice** on a row to draft one invoice. To draft several at once, tick the rows and click **Generate drafts for selected rows**. Each draft lands on Money > Invoices.
 
@@ -14,13 +14,13 @@ Each invoice on Money > Invoices shows its number, matter, date, status, total, 
 <!-- template: billing/invoice.html | path: /billing/invoices/{invoice_id} | where: Money > Invoices > an invoice | keywords: approve, send, pdf, collections, apply trust, write off -->
 The invoice page shows the lines, totals, payments, and balance due. **Download PDF** gets a copy at any time.
 
-A draft goes out in two steps, and both take an attorney or admin. Click **Approve** first. Then click **Send by email** to mail it, or **Mark sent (download)** to mark it sent and send it yourself.
+A draft goes out in two steps. Click **Approve** first. Then click **Send by email** to mail it, or **Mark sent (download)** to mark it sent and send it yourself.
 
 When the client portal module is on, the email also links to the invoice in the client's portal. The client has to sign in to see it; the link never signs anyone in. Modules that text or email clients use the same link.
 
 While it's a draft, **Edit draft** lets you add unbilled work on the matter, add a fee item or a line, remove lines, or set an adjustment. Click **Save draft**. Saving clears the approval; approve it again before you send it.
 
-The Collections panel handles the balance. Apply trust, Apply late interest, and Write off show only for an attorney or admin.
+The Collections panel handles the balance with Apply trust, Apply late interest, and Write off.
 
 - Apply trust moves money from a client's trust funds to the invoice.
 - Record outside payment logs a check, cash, card, ACH, or other payment you got outside Togavsu.
@@ -28,7 +28,7 @@ The Collections panel handles the balance. Apply trust, Apply late interest, and
 - Apply late interest charges the firm's late interest for days past the grace period. It shows only when the firm turns late interest on.
 - Write off takes an amount off the balance. It needs a reason.
 
-Only an attorney or admin can void an invoice. Reverse any payments on it first; the [Payments](/help/topics/billing-payments) topic says how. Then click **Void this invoice** near the bottom of the page to open the form. Type a reason and click **Void invoice**. Its time and expenses go back to unbilled.
+To void an invoice, reverse any payments on it first; the [Payments](/help/topics/billing-payments) topic says how. Then click **Void this invoice** near the bottom of the page to open the form. Type a reason and click **Void invoice**. Its time and expenses go back to unbilled.
 
 ## Time Entries {#billing-time}
 <!-- template: billing/time.html | path: /billing/time | where: Money > Time Entries | keywords: log time, timers, filters, unbilled wip, delete time, bulk entry, increments -->
@@ -112,7 +112,7 @@ To arrange this screen, click **Customize** and use the buttons on each panel to
 <!-- template: billing/payments.html | path: /billing/payments | where: Money > Payments | keywords: record payment, reverse, operating, trust -->
 Money > Payments lists payments you can see. Each row shows the date received, matter, destination (operating or trust), method, reference, status, amount, and invoice. You can't record a payment on this page. Record an outside payment from the invoice's Collections panel.
 
-A reversal undoes a payment and keeps its row, with the status changed to reversed. No screen in Togavsu has a button for it. An attorney or admin reverses a payment through the API and has to give a reason. Refund a card payment made through LawPay in the LawPay console.
+A reversal undoes a payment and keeps its row, with the status changed to reversed. No screen in Togavsu has a button for it. Reverse a payment through the API and give a reason. Refund a card payment made through LawPay in the LawPay console.
 
 Refunds also go through the API. A refund on a trust payment made by check needs the refund check's number as its reference number. Give it when you create the refund, or when you mark a pending refund completed.
 
@@ -197,9 +197,9 @@ Set **Starting invoice number** on the Time and billing tab before you import. I
 
 ## Trust overview {#trust-ledger}
 <!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal, customize, panels, page setups -->
-The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. An attorney or admin fixes one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one.
+The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. Fix one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one.
 
-To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Staff can post deposits. Withdrawals, transfers to operating, refunds, and adjustments take an attorney or admin. An adjustment also needs a direction, credit or debit.
+To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Attorneys, staff and admins post deposits, withdrawals, transfers to operating, refunds, and adjustments. An adjustment also needs a direction, credit or debit.
 
 A withdrawal or refund paid by check needs the check number. A check deposit can have one too, and other methods can't. **Check or slip date** is the date on the check or deposit slip. It starts at today. The ledger and its CSV show both. Entries posted before Togavsu kept check numbers show them blank.
 
@@ -215,19 +215,19 @@ Trust Balances lists each client's balance on each matter, worked out from the l
 
 ## Trust flags {#trust-flags}
 <!-- template: trust/flags.html | path: /trust/flags | where: Home > Trust alerts | keywords: below zero, resolve -->
-Togavsu raises a flag when an entry takes a balance below zero. The entry still posts. The flag emails the admins and the lead attorney and stays open until an attorney or admin resolves it with a note.
+Togavsu raises a flag when an entry takes a balance below zero. The entry still posts. The flag emails the admins and the lead attorney and stays open until someone at the firm resolves it with a note.
 
 The links at the top show Open, Resolved, or All flags. Each row shows when it was raised, the matter, the scope, the balance, and the status. Click a flag to open it.
 
 ## Trust flag {#trust-flag}
 <!-- template: trust/flag.html | path: /trust/flags/{trust_flag_id} | where: Trust alerts > a flag | keywords: resolve flag, note -->
-This page shows one flag and the entry that raised it. To close an open flag, type a resolution note and click **Resolve flag**. The form shows for attorneys and admins.
+This page shows one flag and the entry that raised it. To close an open flag, type a resolution note and click **Resolve flag**.
 
 ## Matter trust {#trust-matter}
 <!-- template: trust/matter.html | path: /trust/matters/{matter_id} | where: Matter screen > Trust > Open trust ledger | keywords: evergreen, flat fee, matter ledger -->
 A matter's trust page shows the client, the balance, the evergreen minimum, and, on a flat-fee matter, the fee and its status.
 
-When the flat fee reads Ready to apply, attorneys and admins get an Apply flat fee box filled in with the fee. Change the amount if you need to. Leave **Trust account** on the one holding the client's funds, or pick an account. Then click **Apply flat fee** to move it from trust to operating.
+When the flat fee reads Ready to apply, the page shows an Apply flat fee box filled in with the fee. Change the amount if you need to. Leave **Trust account** on the one holding the client's funds, or pick an account. Then click **Apply flat fee** to move it from trust to operating.
 
 Under Evergreen minimum, type the lowest balance the matter should hold, or 0 for none, and click **Save minimum**. A drop under that amount opens a replenishment request.
 
@@ -272,7 +272,7 @@ You can arrange the worksheet with **Customize**.
 <!-- template: trust/signoff.html, trust/worksheet.html | path: /trust/reconciliations/{reconciliation_id}, /trust/bank/{trust_account_id}/worksheet | where: Money > Trust > Bank statements > Worksheet > Sign off | keywords: sign off, signed, reopen, report, PDF, CSV, explanation, version -->
 When the worksheet is right, click **Sign off** at the bottom of it. Togavsu saves the reconciliation, keeps a copy of every figure and every match in the period, and saves the report as a PDF with the trust records. After that, matches in the period can't change. On the Bank statements tab, bank lines and matches in a signed period show **Signed** instead of Match, Unmatch or Create ledger entry.
 
-Attorneys and admins can sign. **Who can sign reconciliations** on the Trust tab of the Administrative page changes that. If it doesn't balance, write why in the box before you sign. The explanation prints on the report. A firm can turn off **Allow signing when it doesn't balance** to refuse sign-off until it balances.
+Attorneys, staff and admins can sign. **Who can sign reconciliations** on the Trust tab of the Administrative page changes that. If it doesn't balance, write why in the box before you sign. The explanation prints on the report. A firm can turn off **Allow signing when it doesn't balance** to refuse sign-off until it balances.
 
 Each signed reconciliation has its own page. It shows who signed and when, a link to the PDF report, and a CSV link for each section of the report. The monthly reminder to reconcile stops once last month is signed.
 

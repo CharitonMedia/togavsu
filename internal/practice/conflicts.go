@@ -209,11 +209,12 @@ func (s *Service) DecideConflictOnCheck(ctx context.Context, p domain.Principal,
 	return s.DecideConflict(ctx, p, hitID, decision, reason)
 }
 
-// DecideConflict records an attorney decision. The reason is attorney-only.
+// DecideConflict records a conflict decision by an attorney, staff member or admin.
+// Clients and accountants never see the reason.
 func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (Hit, error) {
 	if decision == DecisionNoGo {
-		if !p.HasRole(domain.RoleAttorney) {
-			return Hit{}, domain.Forbidden("only an attorney may record No-Go")
+		if !domain.FirmPerson(p) {
+			return Hit{}, domain.Forbidden("your role can't record a No-Go")
 		}
 		run, _, ok := s.db.FindHit(hitID)
 		if !ok {
@@ -267,6 +268,11 @@ func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID 
 	}); err != nil {
 		return Hit{}, err
 	}
+	// A hit the caller can't see (its matched record sits behind a wall) can't be
+	// decided either, even with an id read before the wall went up.
+	if !s.visibleHit(ctx, p, hit) {
+		return Hit{}, domain.NotFound("conflict hit")
+	}
 	meta, err := s.meta(p)
 	if err != nil {
 		return Hit{}, err
@@ -281,7 +287,13 @@ func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID 
 	if err := s.db.InsertReview(ctx, review); err != nil {
 		return Hit{}, err
 	}
-	prevReason := hit.Reason
+	// The first decision's old value would be the matched record's reason, which
+	// belongs to another matter and may sit behind its wall; history keeps only
+	// reasons typed on this matter.
+	prevReason := ""
+	if !hit.ReviewID.IsZero() {
+		prevReason = hit.Reason
+	}
 	hit.Decision = decision
 	hit.Reason = review.Reason
 	hit.ReviewID = review.ID
@@ -291,7 +303,7 @@ func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID 
 	if err := s.record(ctx, p, []change{{
 		MatterID: run.MatterID, Entity: "matter", EntityID: run.MatterID, Field: "conflict_reason",
 		Old: prevReason, New: review.Reason, Reason: decision, Kind: "update", AttorneyOnly: true,
-		Action: "conflict_check.decided", Summary: "Recorded a conflict decision",
+		Action: "conflict_check.decided", Summary: "Recorded a conflict decision", Always: true,
 	}}); err != nil {
 		return Hit{}, err
 	}
@@ -348,7 +360,7 @@ func (s *Service) visibleHit(ctx context.Context, p domain.Principal, hit Hit) b
 
 func (s *Service) redactHit(ctx context.Context, p domain.Principal, hit Hit) Hit {
 	d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionRead})
-	if err != nil || d.Redact || !d.Allow || !p.HasRole(domain.RoleAttorney) {
+	if err != nil || d.Redact || !d.Allow || !domain.FirmPerson(p) {
 		if hit.Reason != "" {
 			hit.Reason = Redacted
 		}
@@ -358,7 +370,7 @@ func (s *Service) redactHit(ctx context.Context, p domain.Principal, hit Hit) Hi
 
 func (s *Service) redactConflict(ctx context.Context, p domain.Principal, row domain.ConflictRecord) domain.ConflictRecord {
 	d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionRead, MatterID: row.MatterID})
-	if err != nil || d.Redact || !d.Allow || !p.HasRole(domain.RoleAttorney) {
+	if err != nil || d.Redact || !d.Allow || !domain.FirmPerson(p) {
 		if row.Reason != "" {
 			row.Reason = Redacted
 		}

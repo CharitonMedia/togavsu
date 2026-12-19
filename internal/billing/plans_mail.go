@@ -142,7 +142,8 @@ func (s *Service) planStaff(ctx context.Context, matter domain.ID, who string) (
 		}
 		roles, _ := domain.ParseRoles(u.Roles)
 		admin := (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin)
-		attorney := u.ID == m.ResponsibleAttorneyID
+		// The matter's people: its lead attorney and the staff member assigned to it.
+		attorney := u.ID == m.ResponsibleAttorneyID || s.assignedStaffGets(ctx, m, u.ID, roles, u.Active)
 		pick := attorney && who != settings.PlanNotifyAdmins || admin && who != settings.PlanNotifyAttorney
 		if !pick {
 			continue
@@ -258,4 +259,19 @@ func (s *Service) sendMethodUnknown(ctx context.Context, plan PaymentPlan) {
 			logPlan("notice: %v", err)
 		}
 	}
+}
+
+// assignedStaffGets reports whether user is the matter's assigned staff member and
+// should get its payment notices with the lead attorney: an active person at the firm
+// whom the matter's wall doesn't keep out.
+func (s *Service) assignedStaffGets(ctx context.Context, m domain.Matter, user domain.ID, roles []domain.Role, active bool) bool {
+	if !active || m.AssignedStaffID.IsZero() || user != m.AssignedStaffID {
+		return false
+	}
+	who := domain.Principal{UserID: user, Roles: roles}
+	if !domain.FirmPerson(who) || s.d.Walls == nil {
+		return false
+	}
+	v, err := s.d.Walls.View(ctx, who, m.ID)
+	return err == nil && !v.Blocks(who)
 }
