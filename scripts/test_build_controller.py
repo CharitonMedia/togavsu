@@ -5657,6 +5657,35 @@ class RolloverTagLaneTests(unittest.TestCase):
                 self.assertNotIn("refused", run)
                 self.assertFalse(remote.limited("cursor-tag"))
 
+    def test_silence_is_timed_from_the_tag_and_rechecked_after_the_delete(self):
+        remote = self.tag_lanes()
+        self.launch()
+        registry = remote.load()
+        run = registry[LANE_AGENT]["runs"][-1]
+        run["dispatched_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()
+        remote.store(registry)
+        tag = next(c for c in remote.comments if c["id"] == run["comment_id"])
+        tag["created_at"] = dt.datetime.now(dt.timezone.utc).isoformat()  # A slow POST: the tag is two seconds old.
+        snapshot = remote.agent(self.record)
+        self.assertNotIn("limit", snapshot)
+        self.assertNotIn("lost", remote.load()[LANE_AGENT]["runs"][-1])
+        tag["created_at"] = "2026-12-14T00:14:08Z"
+        real = remote.tag_comments
+        calls = []
+
+        def answered_late(number):
+            # Cursor answers between the controller's read and its delete: seen only on the read after the delete.
+            if tag not in remote.comments and not calls:
+                calls.append(remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x"))
+                calls[0]["id"] = 9999  # Comment IDs only grow.
+            return real(number)
+        remote.tag_comments = answered_late
+        with self.assertRaises(Exception):
+            remote.agent(self.record)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertTrue(run.get("stopped"))
+
     def test_silence_keeps_an_older_tags_instruction_before_deleting_it(self):
         remote = self.tag_lanes()
         self.launch()

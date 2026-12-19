@@ -1627,7 +1627,10 @@ class ActionsRemote(Remote):
             if unseen and self.tag_commits(agent, entry, self.branch_head(agent["branch"]))[0]:
                 bare = unseen[-1:]
         posted = entry.get("comment_id") or entry.get("tag_posted")
-        late = (parse_time(entry["dispatched_at"]) or clock) < clock - LANE_DISPATCH_GRACE
+        # Measured from the tag itself when the controller found it on the pull request (dispatched_at is recorded
+        # before the draft PR and the tag exist), else from the dispatch.
+        tagged = start if since and not rereq and entry.get("comment_id") and since.get("id") == entry["comment_id"] else None
+        late = (tagged or parse_time(entry["dispatched_at"]) or clock) < clock - LANE_DISPATCH_GRACE
         if done:
             updated = done[-1].get("updated_at")
             status = "FINISHED"
@@ -1659,8 +1662,7 @@ class ActionsRemote(Remote):
             status = "RUNNING"
         elif (posted and entry.get("comment_id") and self.rollover and not fresh and not acks
               and not entry.get("unlinked_reply") and not entry.get("lost") and not self.dry
-              and start and start < clock - LANE_DISPATCH_GRACE
-              and entry.get("base") and self.branch_head(agent["branch"]) == entry["base"]):
+              and tagged and late and entry.get("base") and self.branch_head(agent["branch"]) == entry["base"]):
             # Cursor sends no message when it is out of usage; it just never answers. Patrick (Dec 18, 2026): no answer
             # to a tag in 15 minutes means Cursor is out. Nothing was pushed since the tag, so the tag is deleted (a
             # late start can't pick it up), the run counts as refused, and Cursor is marked limited until it is tried
@@ -1672,6 +1674,12 @@ class ActionsRemote(Remote):
             except RuntimeError as error:
                 if "HTTP 404" not in str(error):
                     raise
+            # Cursor may have answered between the read above and the delete: an agent may be running, so the run
+            # keeps the operator hold rather than counting as refused.
+            if any(c["user"]["login"] == TAG_BOT and c["id"] > entry["comment_id"] for c in self.tag_comments(agent["pr"])):
+                entry["lost"] = now()
+                self.store(registry)
+                self.tag_stop(agent, entry, "Cursor answered the tag for request ID " + rid + " just as it was withdrawn")
             entry["limit"] = {"text": "Cursor did not answer the tag within 15 minutes, so it is treated as out of usage",
                               "retry_after": None}
             entry["refused"] = {"reason": "Cursor did not answer within 15 minutes", "time": now()}
