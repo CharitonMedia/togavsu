@@ -164,8 +164,16 @@ func (s *Service) UpdateMySettings(ctx context.Context, p domain.Principal, in M
 }
 
 func (s *Service) patchMySettings(ctx context.Context, p domain.Principal, in MeSettingsPatch) error {
-	s.lmu.Lock()
-	defer s.lmu.Unlock()
+	var firmIdle int
+	if in.IdleTimeoutSeconds != nil {
+		firmIdle = s.FirmIdleSeconds(ctx)
+	}
+	return s.withLayoutLock(ctx, func(ctx context.Context) error {
+		return s.writeMySettings(ctx, p, in, firmIdle)
+	})
+}
+
+func (s *Service) writeMySettings(ctx context.Context, p domain.Principal, in MeSettingsPatch, firmIdle int) error {
 	prefs, _, err := s.d.Store.Prefs(ctx, p.UserID)
 	if err != nil {
 		return err
@@ -222,8 +230,8 @@ func (s *Service) patchMySettings(ctx context.Context, p domain.Principal, in Me
 		if n < fixed.MinIdleSeconds {
 			return domain.Invalid("idle_timeout_seconds", fmt.Sprintf("at least %d seconds", fixed.MinIdleSeconds))
 		}
-		if firm := s.FirmIdleSeconds(ctx); n > firm {
-			return domain.Invalid("idle_timeout_seconds", fmt.Sprintf("the firm allows at most %d seconds", firm))
+		if n > firmIdle {
+			return domain.Invalid("idle_timeout_seconds", fmt.Sprintf("the firm allows at most %d seconds", firmIdle))
 		}
 		m.IdleTimeoutSeconds = n
 	}

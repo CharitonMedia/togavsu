@@ -282,3 +282,15 @@ const CarryoverWriteLockLimit = 15 * time.Second
 // ModuleSnapshotLock is the Postgres advisory lock shared by module decision writers
 // and taken exclusively by the supervisor through backup snapshot export.
 const ModuleSnapshotLock int64 = 6242911242958205267
+
+// Bounds on a module manifest's layout_pages (PRD 8.6, module screens): how many pages
+// a module declares, how many tabs and panels each page has, and how long an id or a
+// title may be. ModuleLayoutPanelsMax stays under the panels one saved layout holds.
+// Fixed manifest limits, not firm settings.
+const (
+	ModuleLayoutPagesMax  = 20
+	ModuleLayoutTabsMax   = 12
+	ModuleLayoutPanelsMax = 40
+	ModuleLayoutIDMaxLen  = 32
+	ModuleLayoutTitleMax  = 80
+)

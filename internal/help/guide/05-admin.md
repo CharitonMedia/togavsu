@@ -102,7 +102,7 @@ Click **Doc Tender rules and folders** at the top of this tab to open the [Doc T
 
 ## Home screen {#admin-home_screen}
 <!-- tab: home_screen | path: /admin?tab=home_screen | where: Administrative > Home screen | keywords: role default layout, saved layouts per user -->
-Each role has a default layout. Users start from it and can always reset to it. Under a role, pick a widget and click **Add**, or click **Remove** beside one; widgets sit in the order listed. Each user can save up to 10 layouts of their own by default.
+Each role has a default layout. Users start from it and can always reset to it. Under a role, pick a widget and click **Add**, or click **Remove** beside one; widgets sit in the order listed. Each user can save up to 10 layouts of their own by default. To set how another page first looks for a role, open that page, click **Customize**, and use **Use as the starting layout for**.
 
 ## Lists and search {#admin-lists_search}
 <!-- tab: lists_search | path: /admin?tab=lists_search | where: Administrative > Lists and search | keywords: search start, delay, hits per scope, feed window, page size -->
@@ -238,11 +238,11 @@ The audit log is here, with the active seat count. Problem reports users send wi
 
 ## Help & Training {#help-center}
 <!-- template: dashboard/help.html | path: /help | where: System > Help & Training, or Header > Help | keywords: guide, pdf, getting started, firm help -->
-Open the user guide as a web page in a new tab, or as a PDF. Each role has its own getting-started tutorial here, and you can search the guide. Your firm's own help sections and items show below the guides.
+Open the user guide as a web page in a new tab, or as a PDF. Each role has its own getting-started tutorial here, and you can search the guide. Your firm's own help sections and items show below the guides. **Customize** moves or hides the panels on this page; see the [Matter screen](/help/topics/practice-matter) topic for setups.
 
 ## Guide topic {#help-topic}
 <!-- template: dashboard/help_topic.html | path: /help/topics/{topic_id} | where: Any screen > ? icon | keywords: topic, help page -->
-One topic of this guide, opened from a screen's **?** icon. It explains the screen and where to find it, with links to **Open this screen** and to the same topic **In the full guide**.
+One topic of this guide, opened from a screen's **?** icon. It explains the screen and where to find it, with links to **Open this screen** and to the same topic **In the full guide**. **Customize** moves or hides the topic and its links.
 
 ## Administrative page {#admin}
 <!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default, panels, customize, page setups -->
@@ -275,7 +275,7 @@ Clients make trust deposits in the portal through a LawPay Hosted Fields dialog.
 If a card is charged but the deposit can't be recorded, the client sees the transaction number and is told to contact the firm. One email goes out through system mail. It goes to every admin and the lead attorney, plus any extra missed-charge addresses on this tab. It names the client, the matter if there is one, the amount, the trust or operating account, the transaction id, and the time. Separate extra addresses with commas or semicolons; spaces work too. Nothing retries it, and there's no recovery queue.
 
 ### Set consultation fees for intake
-Use [Take consultation payment](/billing/take-payment); the fee goes into the operating account. Charge a consultation fee at intake starts on. Standard fees start at $175 and emergency fees at $500. Change either amount or turn charging off here. Use whole dollars, at least $1. Every intake channel reads these settings. Blank and zero fees are refused and saved values stay in place. Turn charging off to stop collecting consultation fees. An approved fee that can't be recorded sends the same missed-charge email. Intake conversion and phone booking belong to their modules.
+Use [Take consultation payment](/billing/take-payment); the fee goes into the operating account. You can arrange that screen with **Customize**. Charge a consultation fee at intake starts on. Standard fees start at $175 and emergency fees at $500. Change either amount or turn charging off here. Use whole dollars, at least $1. Every intake channel reads these settings. Blank and zero fees are refused and saved values stay in place. Turn charging off to stop collecting consultation fees. An approved fee that can't be recorded sends the same missed-charge email. Intake conversion and phone booking belong to their modules.
 
 ### A conflict No-Go refunds a card-paid consultation
 Staff handle refunds in the LawPay console. The one refund Togavsu starts on its own comes with a conflict No-Go.

@@ -106,7 +106,7 @@ func TestUIHelpMediaItems(t *testing.T) {
 			t.Fatalf("/help lacks %s:\n%.3000s", want, page.body[max(i, 0):])
 		}
 	}
-	if !regexp.MustCompile(`<h3>Partner notes</h3>\s*<p class="hint">This image isn't available to you\.</p>`).MatchString(page.body) {
+	if !regexp.MustCompile(`<h4>Partner notes</h4>\s*<p class="hint">This image isn't available to you\.</p>`).MatchString(page.body) {
 		t.Fatal("the walled image does not show its note")
 	}
 	if strings.Contains(page.body, string(walledVer)) || strings.Contains(page.body, "<img src=\"https") {

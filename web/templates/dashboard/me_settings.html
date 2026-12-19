@@ -1,30 +1,42 @@
-{{define "me_settings.html"}}{{template "shell-top" .}}{{with .Page}}
-<form method="post" action="/me/settings" class="card form-grid">
+{{define "me_settings.html"}}{{template "shell-top" .}}
+{{template "screen-grid" .Page}}
+{{template "shell-bottom" .}}{{end}}
+
+{{/* The panels of My settings (screenlayouts.go). Each form posts only its own fields,
+so saving one panel leaves the others as they are. */}}
+{{define "me-settings:display"}}{{with .Page}}<form method="post" action="/me/settings" class="form-grid">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
-  <h2>Display</h2>
   <label for="mode">Light or dark</label>
   <select id="mode" name="mode">{{$m := .Settings.Mode}}<option value="firm"{{if eq $m "firm"}} selected{{end}}>Firm default</option><option value="light"{{if eq $m "light"}} selected{{end}}>Light</option><option value="dark"{{if eq $m "dark"}} selected{{end}}>Dark</option><option value="device"{{if eq $m "device"}} selected{{end}}>Follow the device</option></select>
   <label for="text_size">Text size</label>
   <select id="text_size" name="text_size">{{$t := .Settings.TextSize}}<option value="firm"{{if eq $t "firm"}} selected{{end}}>Firm default</option><option value="sm"{{if eq $t "sm"}} selected{{end}}>Small</option><option value="md"{{if eq $t "md"}} selected{{end}}>Medium</option><option value="lg"{{if eq $t "lg"}} selected{{end}}>Large</option></select>
   <label for="time_zone">Display time zone</label>
   <input id="time_zone" name="time_zone" value="{{.Settings.TimeZone}}" placeholder="Such as America/Chicago; blank uses the firm's">
-  <h2>Reminders</h2>
+  <div><button type="submit">Save display</button></div>
+</form>{{end}}{{end}}
+
+{{define "me-settings:reminders"}}{{with .Page}}<form method="post" action="/me/settings" class="form-grid">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <label for="event_reminders">Event reminders, in days before (such as 5, 1)</label>
   <input id="event_reminders" name="event_reminders" aria-describedby="event_reminders_source" value="{{range $i, $d := .Settings.EventReminderDays}}{{if $i}}, {{end}}{{$d}}{{end}}">
   <p class="hint" id="event_reminders_source">{{if .Reminders.OwnEvent}}Your own setting; the firm's is {{range $i, $d := .Reminders.FirmEventDays}}{{if $i}}, {{end}}{{$d}}{{else}}none{{end}}. Enter the firm's days to follow it again.{{else}}Following the firm's setting, so a change there reaches you. Enter other days to set your own.{{end}} Leave it blank for no reminders.</p>
   <label for="deadline_reminders">Deadline reminders, in days before (such as 5, 1)</label>
   <input id="deadline_reminders" name="deadline_reminders" aria-describedby="deadline_reminders_source" value="{{range $i, $d := .Settings.DeadlineReminderDays}}{{if $i}}, {{end}}{{$d}}{{end}}">
   <p class="hint" id="deadline_reminders_source">New deadlines you're responsible for start with these days. {{if .Reminders.OwnDeadline}}They're your own; the firm's are {{range $i, $d := .Reminders.FirmDeadlineDays}}{{if $i}}, {{end}}{{$d}}{{else}}none{{end}}. Enter the firm's days to follow it again.{{else}}They follow the firm's setting. Enter other days to set your own.{{end}} Deadlines already made keep their days. Leave it blank for no reminders.</p>
-  <h2>Connected calendar</h2>
-  <p class="hint">Your Google or Outlook calendar, if the firm uses them, is picked on <a href="/calendar/connected#mine">Connected calendars</a>.</p>
-  <h2>Sign-out</h2>
+  <div><button type="submit">Save reminders</button></div>
+</form>{{end}}{{end}}
+
+{{define "me-settings:connected-calendar"}}<p class="hint">Your Google or Outlook calendar, if the firm uses them, is picked on <a href="/calendar/connected#mine">Connected calendars</a>.</p>{{end}}
+
+{{define "me-settings:sign-out"}}{{with .Page}}<form method="post" action="/me/settings" class="form-grid">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <label for="idle_minutes">Sign me out after this many idle minutes (the firm allows at most {{.FirmIdle}})</label>
   <input id="idle_minutes" name="idle_minutes" type="number" min="1" max="{{.FirmIdle}}" value="{{idleMinutes .Settings.IdleTimeoutSeconds}}">
-  <div><button type="submit">Save settings</button></div>
-</form>
-<form method="post" action="/me/notification-preferences" class="card">
+  <div><button type="submit">Save sign-out</button></div>
+</form>{{end}}{{end}}
+
+{{define "me-settings:notification-prefs"}}{{with .Page}}<form method="post" action="/me/notification-preferences">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
-  <h2>Notifications</h2>
   <table class="prefs"><thead><tr><th>Kind</th><th>In-app</th><th>Email</th></tr></thead><tbody>
   {{$prev := ""}}{{range .Prefs}}{{if and .Group (ne .Group $prev)}}<tr><th colspan="3">{{.Group}}</th></tr>{{$prev = .Group}}{{end}}
   <tr><td>{{index $.Page.Labels .Kind}}</td>
@@ -32,5 +44,4 @@
     <td><input type="checkbox" name="{{.Kind}}.email" aria-label="{{index $.Page.Labels .Kind}} email"{{if .Email}} checked{{end}}{{if .EmailRequired}} disabled title="The trust below-zero email can't be turned off."{{end}}>{{if .EmailRequired}} <span class="muted">always on</span>{{end}}</td></tr>{{end}}
   </tbody></table>
   <button type="submit">Save notification preferences</button>
-</form>
-{{end}}{{template "shell-bottom" .}}{{end}}
+</form>{{end}}{{end}}

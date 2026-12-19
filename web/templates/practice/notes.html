@@ -1,4 +1,6 @@
-<form method="get" action="/practice/notes">
+{{template "practice-arranged" .Arranged}}
+
+{{define "pp-practice-notes-filters"}}<form method="get" action="/practice/notes">
   <label>Search <input name="q" value="{{.Query}}"></label>
   {{if .NoteMatterPick}}<label>Matter {{.NoteMatters.Field "matter" "" "All matters" false .NoteMatter}}</label>
   {{else}}<label>Matter id <input name="matter" value="{{.NoteMatter}}"></label>{{end}}
@@ -16,12 +18,13 @@
   <label>From <input name="from" value="{{.NoteFrom}}" type="date"></label>
   <label>To <input name="to" value="{{.NoteTo}}" type="date"></label>
   <button type="submit">Filter</button>
-</form>
-<ul>
+</form>{{end}}
+
+{{define "pp-practice-notes-notes"}}<ul>
 {{range .Notes}}
   <li>{{if .Pinned}}Pinned: {{end}}{{.Title}}<br><span class="pre">{{.Body}}</span></li>
 {{else}}
   <li>No notes.</li>
 {{end}}
 </ul>
-{{if .NoteNext}}<p><a href="/practice/notes?q={{.Query}}&matter={{.NoteMatter}}&author={{.NoteAuthor}}&tag={{.NoteTag}}&from={{.NoteFrom}}&to={{.NoteTo}}&cursor={{.NoteNext}}">Next page</a></p>{{end}}
+{{if .NoteNext}}<p><a href="/practice/notes?q={{.Query}}&matter={{.NoteMatter}}&author={{.NoteAuthor}}&tag={{.NoteTag}}&from={{.NoteFrom}}&to={{.NoteTo}}&cursor={{.NoteNext}}">Next page</a></p>{{end}}{{end}}

@@ -88,22 +88,21 @@ var autopayScreens = template.Must(template.New("autopay").Funcs(template.FuncMa
 			billing.AutopayChargeScheduled: "Scheduled", billing.AutopayChargePaid: "Paid",
 			billing.AutopayChargeFailed: "Failed", billing.AutopayChargeCancelled: "Cancelled"}[s]
 	},
-}).Parse(`{{define "list"}}<p>Clients turn on autopay on the pay page. Each invoice sent on the matter is then charged on its due date when it's at or under the client's limit.</p>
-{{if .Rows}}<div class="scroll"><table><thead><tr><th>Client</th><th>Matter</th><th class="num">Limit per invoice</th><th>Autopay</th><th>Turned on</th></tr></thead>
+}).Parse(`{{define "about"}}<p>Clients turn on autopay on the pay page. Each invoice sent on the matter is then charged on its due date when it's at or under the client's limit.</p>{{end}}
+{{define "list"}}{{if .Rows}}<div class="scroll"><table><thead><tr><th>Client</th><th>Matter</th><th class="num">Limit per invoice</th><th>Autopay</th><th>Turned on</th></tr></thead>
 <tbody>{{range .Rows}}<tr><td data-label="Client"><a href="/billing/autopay/{{.ID}}">{{.ContactName}}</a></td><td data-label="Matter">{{.MatterName}}</td><td data-label="Limit per invoice" class="num">{{money .CapCents}}</td><td data-label="Autopay">{{status .Status}}</td><td data-label="Turned on">{{.AuthorizedAt.Format "2006-01-02"}}</td></tr>{{end}}</tbody></table></div>
-{{else}}<p class="muted">No client has turned on autopay{{if .Matter}} on this matter{{end}}.</p>{{end}}
-<p><a href="/billing/payments">Back to payments</a></p>{{end}}
-{{define "one"}}{{with .Row}}<p>{{.ContactName}} · <a href="/practice/matters/{{.MatterID}}">{{.MatterName}}</a></p>
-<p>{{if eq .Status "active"}}Autopay is on, up to {{money .CapCents}} per invoice.{{else}}Autopay is off.{{end}}</p>
-{{if .Attention}}<p role="status" class="attention">{{.Attention}}</p>{{end}}
-<h2>What the client agreed to</h2><blockquote>{{.AuthorizationText}}</blockquote>
-<p class="meta">Agreed {{.AuthorizedAt.Format "2006-01-02 15:04 MST"}}{{if .AuthorizedIP}} from {{.AuthorizedIP}}{{end}}, with {{.ProcessorName}} charge {{.SourceChargeID}}.</p>
-<h2>Invoice charges</h2>
-{{if .Charges}}<div class="scroll"><table><thead><tr><th>Invoice</th><th>Date</th><th class="num">Amount</th><th>Status</th><th>Transaction</th></tr></thead>
+{{else}}<p class="muted">No client has turned on autopay{{if .Matter}} on this matter{{end}}.</p>{{end}}{{end}}
+{{define "list-foot"}}<p><a href="/billing/payments">Back to payments</a></p>{{end}}
+{{define "one-attention"}}{{if .Row.Attention}}<p role="status" class="attention">{{.Row.Attention}}</p>{{end}}{{end}}
+{{define "summary"}}{{with .Row}}<p>{{.ContactName}} · <a href="/practice/matters/{{.MatterID}}">{{.MatterName}}</a></p>
+<p>{{if eq .Status "active"}}Autopay is on, up to {{money .CapCents}} per invoice.{{else}}Autopay is off.{{end}}</p>{{end}}{{end}}
+{{define "agreement"}}{{with .Row}}<blockquote>{{.AuthorizationText}}</blockquote>
+<p class="meta">Agreed {{.AuthorizedAt.Format "2006-01-02 15:04 MST"}}{{if .AuthorizedIP}} from {{.AuthorizedIP}}{{end}}, with {{.ProcessorName}} charge {{.SourceChargeID}}.</p>{{end}}{{end}}
+{{define "charges"}}{{with .Row}}{{if .Charges}}<div class="scroll"><table><thead><tr><th>Invoice</th><th>Date</th><th class="num">Amount</th><th>Status</th><th>Transaction</th></tr></thead>
 <tbody>{{range .Charges}}<tr><td data-label="Invoice"><a href="/billing/invoices/{{.InvoiceID}}">{{.InvoiceNumber}}</a></td><td data-label="Date">{{.ScheduledFor}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td><td data-label="Status">{{status .Status}}{{if .FailureReason}}: {{.FailureReason}}{{end}}{{if .Attention}}<p class="attention">{{.Attention}}</p>{{if and .AttentionCode $.CanStop}}<form method="post" action="/billing/autopay/{{.AutopayID}}/charges/{{.ID}}/checked"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{if eq .AttentionCode "schedule_unknown"}}<fieldset><legend>What did the processor do with this charge?</legend><label><input type="radio" name="outcome" value="collected" required> It collected the charge. Autopay won't charge this invoice again; apply the payment you recorded.</label> <label><input type="radio" name="outcome" value="not_charged" required> It confirmed the charge won't run. Autopay may schedule this invoice again.</label></fieldset>{{end}}<button>Mark as checked</button></form>{{end}}{{end}}</td><td data-label="Transaction">{{.TransactionID}}</td></tr>{{end}}</tbody></table></div>
-{{else}}<p class="muted">No invoice has been scheduled yet.</p>{{end}}
-{{if and (eq .Status "active") $.CanStop}}<form method="post" action="/billing/autopay/{{.ID}}/stop"><input type="hidden" name="csrf" value="{{$.CSRF}}"><p>Turning off autopay cancels every charge still scheduled for it. Invoices stay open.</p><button>Turn off autopay</button></form>{{end}}
-{{end}}<p><a href="/billing/autopay?matter_id={{.Row.MatterID}}">Autopay on this matter</a> · <a href="/billing/autopay">All autopay</a></p>{{end}}
+{{else}}<p class="muted">No invoice has been scheduled yet.</p>{{end}}{{end}}{{end}}
+{{define "stop"}}{{with .Row}}{{if and (eq .Status "active") $.CanStop}}<form method="post" action="/billing/autopay/{{.ID}}/stop"><input type="hidden" name="csrf" value="{{$.CSRF}}"><p>Turning off autopay cancels every charge still scheduled for it. Invoices stay open.</p><button>Turn off autopay</button></form>{{end}}{{end}}{{end}}
+{{define "one-foot"}}<p><a href="/billing/autopay?matter_id={{.Row.MatterID}}">Autopay on this matter</a> · <a href="/billing/autopay">All autopay</a></p>{{end}}
 {{define "stopped"}}{{with .Row}}<p>Autopay for {{.ContactName}} on {{.MatterName}} is off.{{if $.Cancelled}} Cancelled {{$.Cancelled}} scheduled {{if eq $.Cancelled 1}}charge{{else}}charges{{end}}.{{end}} The matter's invoices stay open.</p>
 <p><a href="/billing/autopay/{{.ID}}">See this autopay</a> · <a href="/practice/matters/{{.MatterID}}">Open the matter</a> · <a href="/billing/autopay">All autopay</a></p>{{end}}{{end}}`))
 
@@ -114,6 +113,46 @@ type autopayView struct {
 	CSRF      string
 	CanStop   bool
 	Cancelled int
+	// who is the viewer the screen is arranged for, back where its layout forms return.
+	who  domain.Principal
+	back string
+}
+
+// autopayPanels are each autopay screen's layout page and panels (each drawn by the
+// template of its name), with the note above the panels and the links below them.
+var autopayPanels = map[string]struct {
+	page, head, foot string
+	panels           []string
+}{
+	"list": {page: billing.LayoutAutopayList, foot: "list-foot", panels: []string{"about", "list"}},
+	"one":  {page: billing.LayoutAutopay, head: "one-attention", foot: "one-foot", panels: []string{"summary", "agreement", "charges", "stop"}},
+}
+
+// autopayBody draws an autopay screen: the named template, or a screen with panels the
+// viewer arranges. back is where the layout forms return; empty is this page.
+func (a *App) autopayBody(r *http.Request, name, back string, v autopayView) (template.HTML, error) {
+	var buf bytes.Buffer
+	s, ok := autopayPanels[name]
+	if !ok {
+		err := autopayScreens.ExecuteTemplate(&buf, name, v)
+		return template.HTML(buf.String()), err
+	}
+	bodies, err := payBodies(autopayScreens, v, s.panels...)
+	if err != nil {
+		return "", err
+	}
+	if s.head != "" {
+		if err := autopayScreens.ExecuteTemplate(&buf, s.head, v); err != nil {
+			return "", err
+		}
+	}
+	panels, err := a.payPanels(r, v.who, s.page, back, bodies)
+	if err != nil {
+		return "", err
+	}
+	buf.WriteString(string(panels))
+	err = autopayScreens.ExecuteTemplate(&buf, s.foot, v)
+	return template.HTML(buf.String()), err
 }
 
 // autopayScreen draws one autopay screen in the staff shell. Errors are plain sentences.
@@ -122,12 +161,12 @@ func (a *App) autopayScreen(w http.ResponseWriter, r *http.Request, title, name 
 		a.autopayScreenError(w, r, title, err)
 		return
 	}
-	var buf bytes.Buffer
-	if err := autopayScreens.ExecuteTemplate(&buf, name, v); err != nil {
+	body, err := a.autopayBody(r, name, v.back, v)
+	if err != nil {
 		a.autopayScreenError(w, r, title, err)
 		return
 	}
-	frame.Write(w, r, frame.Page{Title: title, Area: "billing", Body: template.HTML(buf.String())})
+	frame.Write(w, r, frame.Page{Title: title, Area: "billing", Body: body})
 }
 
 func (a *App) autopayScreenError(w http.ResponseWriter, r *http.Request, title string, err error) {
@@ -156,7 +195,7 @@ func (a *App) autopayStaff(r *http.Request, scope string) (domain.Principal, err
 
 func (a *App) autopayListPage(w http.ResponseWriter, r *http.Request) {
 	p, err := a.autopayStaff(r, "payments:read")
-	v := autopayView{Matter: r.URL.Query().Get("matter_id")}
+	v := autopayView{Matter: r.URL.Query().Get("matter_id"), who: p, CSRF: csrfOf(r)}
 	if err == nil {
 		v.Rows, err = a.Billing.ListAutopay(r.Context(), p, billing.AutopayFilter{MatterID: domain.ID(v.Matter)})
 	}
@@ -165,7 +204,7 @@ func (a *App) autopayListPage(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) autopayPage(w http.ResponseWriter, r *http.Request) {
 	p, err := a.autopayStaff(r, "payments:read")
-	v := autopayView{CSRF: csrfOf(r)}
+	v := autopayView{CSRF: csrfOf(r), who: p}
 	if err == nil {
 		v.Row, err = a.Billing.GetAutopay(r.Context(), p, domain.ID(r.PathValue("autopay_id")))
 		v.CanStop = a.scopes(r, "payments:write") == nil
@@ -200,7 +239,7 @@ func (a *App) autopayStopForm(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) autopayCheckedForm(w http.ResponseWriter, r *http.Request) {
 	p, err := a.autopayStaff(r, "payments:write")
-	v := autopayView{CSRF: csrfOf(r), CanStop: true}
+	v := autopayView{CSRF: csrfOf(r), CanStop: true, who: p, back: "/billing/autopay/" + r.PathValue("autopay_id")}
 	if err == nil {
 		v.Row, err = a.Billing.MarkAutopayChargeChecked(r.Context(), p, domain.ID(r.PathValue("autopay_id")), domain.ID(r.PathValue("charge_id")), r.FormValue("outcome"))
 	}

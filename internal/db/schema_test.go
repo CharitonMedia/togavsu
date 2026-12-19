@@ -487,7 +487,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2420: "portable-contacts-commit", 2430: "portable-document-write", 2431: "portable-document-write"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2440: "portable-contacts-commit", 2450: "portable-document-write", 2451: "portable-document-write"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -1029,7 +1029,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2420, 2430, 2431}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440, 2450, 2451}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {
@@ -1153,7 +1153,7 @@ func TestContactProvenanceMigrationAllocationAndUpgrade(t *testing.T) {
 	}
 }
 
-func TestPortableDocumentVersionMigrationPreserves2430Rows(t *testing.T) {
+func TestPortableDocumentVersionMigrationPreserves2450Rows(t *testing.T) {
 	ctx := context.Background()
 	plain := openPostgres(t, "")
 	migrations, err := Embedded()
@@ -1162,13 +1162,13 @@ func TestPortableDocumentVersionMigrationPreserves2430Rows(t *testing.T) {
 	}
 	var prior []Migration
 	for _, migration := range migrations {
-		if migration.Version == 2431 {
+		if migration.Version == 2451 {
 			continue
 		}
 		prior = append(prior, migration)
 	}
 	if len(prior) != len(migrations)-1 {
-		t.Fatal("2431 missing")
+		t.Fatal("2451 missing")
 	}
 	if err := Apply(ctx, plain, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: prior}); err != nil {
 		t.Fatal(err)
@@ -1219,7 +1219,7 @@ func TestPortableDocumentVersionMigrationPreserves2430Rows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, insert, "install-kept", "file-later", "ver-later", 2, other.file, other.version, other.size, other.sha, other.media, other.matter, "Later.txt", archive, other.user); err == nil {
-		t.Fatal("2430 accepted a version number other than 1")
+		t.Fatal("2450 accepted a version number other than 1")
 	}
 	if err := Apply(ctx, db, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: migrations}); err != nil {
 		t.Fatal(err)
@@ -1230,11 +1230,11 @@ func TestPortableDocumentVersionMigrationPreserves2430Rows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if number != 1 || version != kept.version || sha != kept.sha || name != "Kept.txt" || fileID != kept.file {
-		t.Fatalf("2430 row changed: %d %s %s %s %s", number, version, sha, name, fileID)
+		t.Fatalf("2450 row changed: %d %s %s %s %s", number, version, sha, name, fileID)
 	}
 	var history int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM portable_document_version_provenance WHERE source_file_id = 'file-kept'`).Scan(&history); err != nil || history != 0 {
-		t.Fatalf("2430 row gained history %d %v", history, err)
+		t.Fatalf("2450 row gained history %d %v", history, err)
 	}
 	if _, err := db.ExecContext(ctx, insert, "install-kept", "file-zero", "ver-zero", 0, other.file, other.version, other.size, other.sha, other.media, other.matter, "Zero.txt", archive, other.user); err == nil {
 		t.Fatal("a zero source version number was stored")
@@ -1246,6 +1246,6 @@ func TestPortableDocumentVersionMigrationPreserves2430Rows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if number != 1 || version != kept.version || name != "Kept.txt" {
-		t.Fatal("a later insert rewrote the 2430 row")
+		t.Fatal("a later insert rewrote the 2450 row")
 	}
 }

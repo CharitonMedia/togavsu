@@ -1,7 +1,7 @@
 -- +goose Up
--- portable-document-write range 2430-2439, proposed for the integration lead.
+-- portable-document-write range 2450-2459, proposed for the integration lead.
 -- One row per verified source version of a document imported with its history.
--- Rows installed by 2430 stay in portable_document_provenance and are not rewritten.
+-- Rows installed by 2450 stay in portable_document_provenance and are not rewritten.
 -- This table does not store bytes, grant access, or change an existing file.
 ALTER TABLE portable_document_provenance DROP CONSTRAINT portable_document_provenance_source_version_number_check;
 

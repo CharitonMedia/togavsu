@@ -18,7 +18,7 @@ PRD 11 asks for a whole-repository audit before the phase 7 tag: apply only cuts
 | Removed the updater branch's second backup-passphrase writer (internal/core/passphrase.go and its test, plus the setup hooks). | The backup branch's `syncPassphrase` already writes the file when setup completes and again before each backup or restore. The Compose backup run and the update load test both need it. |
 | One `core migrate` and one `core healthcheck` in cmd/core, one `HEALTHCHECK` in deploy/core.Dockerfile. | Kept the sealed migrate (it seals the append-only tables) and the updater's tested health check. An unknown subcommand now exits 2. |
 | `MigrateSealed` counts applied migrations through `MigrateCount`, not with its own before-and-after `schema_migrations` queries. | Same `migrated=true/false` answer, from one place. |
-| Practice bulk endpoints are one generic handler that replays each item through its record's own create handler inside one unit of work, not ten bulk implementations. | Each item keeps its record's access, wall, validation, audit and event rules; the batch is one transaction (PRD 7). |
+| Practice bulk endpoints are one generic handler that replays each item through its record's own create handler inside one unit of work, not ten bulk implementations. | Each item keeps its record's access, validation, audit and event rules; the batch is one transaction (PRD 7). |
 
 ## Fixed during the final acceptance run
 

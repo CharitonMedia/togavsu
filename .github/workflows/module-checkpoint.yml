@@ -3,14 +3,14 @@ run-name: Module checkpoint ${{ inputs.task }} at ${{ inputs.head }}
 # Batch 3 module repositories have no checkpoint workflow or review secret of
 # their own, so this job reviews a module PR at its exact base and head SHAs
 # (PRD 13.4). Only Patrick's account may dispatch it, only public repositories
-# listed in docs/build/module-tasks-batch3.json can be reviewed, and the PR's
+# listed in docs/build/module-tasks-batch3.json or docs/build/module-tasks-layouts.json can be reviewed, and the PR's
 # current base and head must match the inputs. The integration lead records the
 # verdict as the "Codex checkpoint" status on the module PR's head.
 on:
   workflow_dispatch:
     inputs:
       task:
-        description: Module assignment id from docs/build/module-tasks-batch3.json
+        description: Module assignment id from docs/build/module-tasks-batch3.json or docs/build/module-tasks-layouts.json
         required: true
       pr:
         description: Pull request number in the module repository
@@ -53,7 +53,8 @@ jobs:
           for name in ("BASE_SHA", "HEAD_SHA"):
               if not re.fullmatch(r"[0-9a-f]{40}", env[name]):
                   sys.exit("Rejected dispatch: " + name.lower())
-          tasks = {t["id"]: t for t in json.load(open("docs/build/module-tasks-batch3.json"))["tasks"]}
+          tasks = {t["id"]: t for f in ("docs/build/module-tasks-batch3.json", "docs/build/module-tasks-layouts.json")
+                   for t in json.load(open(f))["tasks"]}
           task = tasks.get(env["TASK"])
           if task is None:
               sys.exit("Rejected dispatch: unknown task")
@@ -90,6 +91,14 @@ jobs:
           test "$(git -C candidate rev-parse HEAD)" = "$HEAD_SHA"
           git -C candidate cat-file -e "$BASE_SHA^{commit}"
           git -C candidate diff "$BASE_SHA...$HEAD_SHA" > review.diff
+          # A module_prd assignment is reviewed against the PRD and SPEC as they stand at the
+          # base, so a candidate can't approve its own scope by editing them.
+          module_prd=$(python3 -c 'import json; c=json.load(open("review-context.json")); t={t["id"]: t for f in ("docs/build/module-tasks-batch3.json", "docs/build/module-tasks-layouts.json") for t in json.load(open(f))["tasks"]}[c["task_id"]]; print(t.get("module_prd", ""))')
+          if [ -n "$module_prd" ]; then
+            case "$module_prd" in docs/*.md) ;; *) echo "Bad module_prd"; exit 1;; esac
+            # The PRD and SPEC as they stand at the exact base; see the script for the rules.
+            python3 scripts/module_review_docs.py candidate "$BASE_SHA" "$HEAD_SHA" "$module_prd" .
+          fi
       - name: Prepare review output
         run: mkdir -p "$RUNNER_TEMP/codex-review-output"
       # The same Codex review as the Codex checkpoint, on Patrick's ChatGPT

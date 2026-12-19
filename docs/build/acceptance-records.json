@@ -5,7 +5,7 @@
   },
   {
     "id": "REC-02",
-    "requirement": "Every route that would change a record file's content or remove it is refused with a plain sentence, for every caller, admins included: a new version, a restored version, trash, purge and a move to another matter, through the API, the pages, MCP tools, modules, Doc Tender, the editor and the drop folder. Renaming it and moving it between folders still work, and walls still apply to reading it."
+    "requirement": "Every route that would change a record file's content or remove it is refused with a plain sentence, for every caller, admins included: a new version, a restored version, trash, purge and a move to another matter, through the API, the pages, MCP tools, modules, Doc Tender, the editor and the drop folder. Renaming it and moving it between folders still work, and the usual role and client-scope rules apply to reading it."
   },
   {
     "id": "REC-03",

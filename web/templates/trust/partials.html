@@ -40,7 +40,7 @@
 </form>
 {{end}}
 
-{{/* The trust screens' panels (internal/pagelayout/pages_trust.go), drawn by trust-layout and trust-panel below. Each screen draws
+{{/* The trust screens' panels (internal/pagelayout/pages_trust.go and pages_trustbank.go), drawn by trust-layout and trust-panel below. Each screen draws
 its setup bar and the viewer's arrangement of its panels; trust-panel draws one panel
 by id. The bodies are the screens' own markup, unchanged in what they read or post. */}}
 {{define "trust-layout"}}{{$l := .Layout}}
@@ -49,7 +49,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 {{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
 <div class="matter-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "trust-panel" ($.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}
+    {{range $i, $p := $main}}{{template "trust-panel" ($.Cell $p $i $main)}}{{else}}{{if not $side}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "trust-panel" ($.Cell $p $i $side)}}{{end}}
@@ -90,6 +90,32 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
   {{else if eq $id "evergreen"}}{{template "panel-evergreen" $v}}
   {{else if eq $id "post-entry"}}{{template "panel-post-entry" $v}}
   {{else if eq $id "matter-ledger"}}<div class="table-wrap">{{template "entries" $v}}</div>
+  {{else if eq $id "bank-about"}}{{template "panel-bank-about" $v}}
+  {{else if eq $id "bank-accounts"}}{{template "panel-bank-accounts" $v}}
+  {{else if eq $id "match-help"}}{{template "panel-match-help" $v}}
+  {{else if eq $id "suggestions"}}{{template "panel-suggestions" $v}}
+  {{else if eq $id "unmatched-lines"}}{{template "panel-unmatched-lines" $v}}
+  {{else if eq $id "match-by-hand"}}{{template "panel-match-by-hand" $v}}
+  {{else if eq $id "matched"}}{{template "panel-matched" $v}}
+  {{else if eq $id "imports"}}{{template "panel-imports" $v}}
+  {{else if eq $id "import-result"}}{{template "panel-import-result" $v}}
+  {{else if eq $id "import-next"}}{{template "panel-import-next" $v}}
+  {{else if eq $id "import-choose"}}{{template "panel-import-choose" $v}}
+  {{else if eq $id "import-sample"}}{{template "panel-import-sample" $v}}
+  {{else if eq $id "worksheet-form"}}{{template "panel-worksheet-form" $v}}
+  {{else if eq $id "three-way"}}{{template "panel-three-way" $v}}
+  {{else if eq $id "in-transit"}}{{template "panel-in-transit" $v}}
+  {{else if eq $id "outstanding"}}{{template "panel-outstanding" $v}}
+  {{else if eq $id "client-balances"}}{{template "panel-client-balances" $v}}
+  {{else if eq $id "sign-off"}}{{template "panel-worksheet-sign" $v}}
+  {{else if eq $id "bank-only"}}{{template "panel-bank-only" $v}}
+  {{else if eq $id "reconciliation"}}{{template "panel-reconciliation" $v}}
+  {{else if eq $id "recon-sign"}}{{template "panel-recon-sign" $v}}
+  {{else if eq $id "recon-report"}}{{template "panel-recon-report" $v}}
+  {{else if eq $id "reopen"}}{{template "panel-reopen" $v}}
+  {{else if eq $id "versions"}}{{template "panel-versions" $v}}
+  {{else if eq $id "notes-actions"}}{{template "panel-notes-actions" $v}}
+  {{else if eq $id "notes-list"}}{{template "panel-notes-list" $v}}
   {{end}}
   </div>
 </section>{{end}}

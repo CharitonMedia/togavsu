@@ -32,7 +32,7 @@ func TestCalendarPagesArrangementAndNamedSetups(t *testing.T) {
 	if strings.Index(page, `data-panel="filters"`) > strings.Index(page, `data-panel="list"`) {
 		t.Fatal("default order changed")
 	}
-	pages := e.atty.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	pages := layoutPages(t, e.atty)
 	has(t, pages, `"id":"calendar"`, `"id":"calendar-deadlines"`, `"id":"calendar-available-dates"`, `"id":"calendar-feeds"`, `"id":"calendar-event"`, `"id":"calendar-deadline"`)
 
 	// Customize: hide New deadline, move Filters to the side column. A reload keeps both.

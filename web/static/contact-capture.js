@@ -2,7 +2,7 @@
 (function () {
   var form = document.getElementById("contact-capture-form");
   var main = document.querySelector("form.contact-form");
-  if (!form || !main) return;
+  if (!form) return;
   var drop = document.getElementById("contact-capture-drop");
   var text = document.getElementById("contact-capture-text");
   var fileInput = document.getElementById("contact-capture-file");
@@ -38,6 +38,7 @@
 
   function fill(fields) {
     fields = fields || {};
+    if (!main) return;
     var more = document.getElementById("contact-capture-more");
     if (more) more.textContent = "";
     main.querySelectorAll("input, select, textarea").forEach(function (el) {
@@ -65,12 +66,23 @@
     });
   }
 
+  function reviewID(data) {
+    if (data && data.capture_id) return data.capture_id;
+    try {
+      return new URL(window.location.href).searchParams.get("capture") || "";
+    } catch (e) {
+      return "";
+    }
+  }
+
   function postSelect(data, index) {
     var f = document.createElement("form");
     f.method = "post";
     f.action = form.action;
     add(f, "csrf", csrf());
     add(f, "idempotency_key", idem());
+    var cap = reviewID(data);
+    if (cap) add(f, "capture", cap);
     add(f, "capture_select", "1");
     add(f, "selected", String(index));
     add(f, "candidates_json", JSON.stringify(data.candidates || []));
@@ -78,7 +90,29 @@
     f.submit();
   }
 
-  function updateContact(dup) {
+  function updateContact(dup, cand) {
+    var fields = (cand && cand.fields) || {};
+    var kind = (cand && cand.kind) || "";
+    if (!main) {
+      var posted = document.createElement("form");
+      posted.method = "post";
+      posted.action = dup.update_path;
+      add(posted, "csrf", csrf());
+      add(posted, "kind", kind);
+      var cap = reviewID(null);
+      if (cap) add(posted, "capture", cap);
+      add(posted, "idempotency_key", idem());
+      add(posted, "update_idempotency_key", dup.key || "");
+      Object.keys(fields).forEach(function (name) {
+        if (name === "kind" || !fields[name]) return;
+        add(posted, name, fields[name]);
+      });
+      document.body.appendChild(posted);
+      posted.submit();
+      return;
+    }
+    var kindEl = field(main, "kind");
+    if (kindEl && kind) kindEl.value = kind;
     var ssn = field(main, "ssn_ein");
     var matter = field(main, "matter");
     if ((ssn && ssn.value.trim()) || (matter && matter.value.trim())) {
@@ -124,9 +158,44 @@
         article.appendChild(p);
       });
       if (index === 0) {
-        var here = document.createElement("p");
-        here.textContent = "These values are in the form.";
-        article.appendChild(here);
+        var review = document.createElement("dl");
+        review.id = "contact-capture-review";
+        Object.keys(cand.fields || {}).forEach(function (name) {
+          if (!cand.fields[name]) return;
+          var row = document.createElement("div");
+          var term = document.createElement("dt");
+          term.textContent = name;
+          var value = document.createElement("dd");
+          value.textContent = cand.fields[name];
+          row.appendChild(term);
+          row.appendChild(value);
+          review.appendChild(row);
+        });
+        article.appendChild(review);
+        if (main) {
+          var here = document.createElement("p");
+          here.textContent = "These values are in the form.";
+          article.appendChild(here);
+        } else {
+          var create = document.createElement("form");
+          create.method = "post";
+          create.action = "/practice/contacts";
+          create.id = "contact-capture-apply";
+          add(create, "csrf", csrf());
+          add(create, "kind", cand.kind || (field(form, "kind") ? field(form, "kind").value : "person"));
+          var cap = reviewID(data);
+          if (cap) add(create, "capture", cap);
+          add(create, "idempotency_key", idem());
+          Object.keys(cand.fields || {}).forEach(function (name) {
+            if (cand.fields[name]) add(create, name, cand.fields[name]);
+          });
+          var submit = document.createElement("button");
+          submit.type = "submit";
+          submit.className = "primary";
+          submit.textContent = cand.kind === "organization" ? "Create organization" : "Create person";
+          create.appendChild(submit);
+          article.appendChild(create);
+        }
       } else {
         var button = document.createElement("button");
         button.type = "button";
@@ -155,7 +224,7 @@
         var button = document.createElement("button");
         button.type = "button";
         button.textContent = "Update " + (dup.name || "this contact");
-        button.addEventListener("click", function () { updateContact(dup); });
+        button.addEventListener("click", function () { updateContact(dup, data.candidates[0] || {}); });
         article.appendChild(button);
       } else {
         var kindNote = document.createElement("p");
@@ -171,7 +240,29 @@
     }
   }
 
+  function withCapture(href, id) {
+    if (href == null) href = "";
+    var url = new URL(href || window.location.href, window.location.href);
+    url.searchParams.set("capture", id);
+    return url.pathname + url.search;
+  }
+
+  function remember(id) {
+    if (!id) return;
+    document.querySelectorAll('input[name="capture"]').forEach(function (el) { el.value = id; });
+    document.querySelectorAll('input[name="back"]').forEach(function (el) {
+      el.value = withCapture(el.value, id);
+    });
+    ["edit-layout", "edit-done"].forEach(function (name) {
+      var link = document.getElementById(name);
+      if (link && link.href) link.href = withCapture(link.href, id);
+    });
+    var next = withCapture(window.location.pathname + window.location.search, id);
+    if (window.history && history.replaceState) history.replaceState(null, "", next);
+  }
+
   function resetUpdate() {
+    if (!main) return;
     main.action = "/practice/contacts";
     var key = field(main, "update_idempotency_key");
     if (key) key.value = "";
@@ -190,14 +281,17 @@
     say(data.notice || data.error || "");
     var cands = data.candidates || [];
     if (!cands.length) return;
-    var kind = field(main, "kind");
-    if (kind && cands[0].kind && cands[0].kind !== kind.value) {
+    var posted = field(form, "kind");
+    var shown = main && field(main, "kind");
+    var recognized = cands[0].kind;
+    if (recognized && ((posted && recognized !== posted.value) || (shown && recognized !== shown.value))) {
       postSelect(data, 0);
       return;
     }
     fill(cands[0].fields);
     resetUpdate();
     render(data);
+    remember(data.capture_id);
   }
 
   var captureSeq = 0;
