@@ -67,7 +67,7 @@ type env struct {
 	staff    domain.Principal
 	attorney domain.Principal
 	open     domain.Matter
-	walled   domain.Matter
+	other    domain.Matter
 	activity domain.ID
 	dbs      []*sql.DB
 }
@@ -128,10 +128,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.open = e.matter("Open Estate", area.ID)
-	e.walled = e.matter("Walled Estate", area.ID)
-	if err := app.Practice.SetWall(ctx, e.admin, e.walled.ID, []domain.ID{e.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
+	e.other = e.matter("Other Estate", area.ID)
 	name := "Drafting"
 	activity, err := app.Billing.CreateType(ctx, e.admin, false, billing.TypeInput{Name: &name})
 	if err != nil {
@@ -189,11 +186,11 @@ func (e *env) trustKey(name string, pub ed25519.PublicKey) domain.ID {
 }
 
 // service is a module runtime over the env's database and fakes, with clock now
-// (nil for the wall clock).
+// (nil for the real clock).
 func (e *env) service(t *testing.T, now func() time.Time, configure ...func(*modules.Deps)) *modules.Service {
 	t.Helper()
 	app := e.app
-	deps := modules.Deps{DB: app.Pool, Key: testKey, Audit: app.Audit, Settings: app.Settings, Walls: app.Practice.Policy.Walls, Contacts: app.Practice, Signing: e.market,
+	deps := modules.Deps{DB: app.Pool, Key: testKey, Audit: app.Audit, Settings: app.Settings, Matters: app.Practice.Policy.Matters, Contacts: app.Practice, Signing: e.market,
 		Users: app.Users, Tokens: modules.IdentityTokens{Svc: app.Identity}, Help: e.help, Widgets: e.cat, Runtime: e.rt, Backups: e.backups, Now: now}
 	for _, set := range configure {
 		set(&deps)

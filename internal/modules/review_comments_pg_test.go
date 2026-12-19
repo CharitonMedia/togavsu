@@ -11,10 +11,10 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
-// TestPGContactViewFollowsContactWalls: a contact-keyed published view shows a contact's
-// rows only when the core contact rule lets the viewer see that contact. A contact that
-// is only on a walled matter is hidden from staff outside the wall.
-func TestPGContactViewFollowsContactWalls(t *testing.T) {
+// TestPGContactViewFollowsContactAccess: a contact-keyed published view shows a contact's
+// rows when the core contact rule lets the viewer see that contact. Every firm user sees
+// contacts on every matter.
+func TestPGContactViewFollowsContactAccess(t *testing.T) {
 	e := newEnv(t)
 	raw := e.build(func(f map[string][]byte) {
 		man := string(f[modules.ManifestFile])
@@ -46,20 +46,20 @@ CREATE VIEW contact_notes AS
 		}
 		return c
 	}
-	loose, onOpen, walledOnly := contact("Loose Contact"), contact("Open Party"), contact("Walled Party")
-	for m, c := range map[domain.ID]domain.ID{e.open.ID: onOpen.ID, e.walled.ID: walledOnly.ID} {
+	loose, onOpen, otherOnly := contact("Loose Contact"), contact("Open Party"), contact("Other Party")
+	for m, c := range map[domain.ID]domain.ID{e.open.ID: onOpen.ID, e.other.ID: otherOnly.ID} {
 		if _, err := e.app.Practice.AddParty(e.ctx, e.attorney, m, practice.PartyInput{ContactID: c, Role: "client", Primary: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	dep := e.rt.Last("matter-clock")
 	mdb := e.moduleDB(dep.Secrets["togavsu_db_role"], dep.Secrets["togavsu_db_password"])
-	for _, c := range []domain.ID{loose.ID, onOpen.ID, walledOnly.ID} {
+	for _, c := range []domain.ID{loose.ID, onOpen.ID, otherOnly.ID} {
 		if _, err := mdb.ExecContext(e.ctx, `INSERT INTO contact_note_rows (contact_id, body) VALUES ($1, $2)`, string(c), "note on "+string(c)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ids := []domain.ID{loose.ID, onOpen.ID, walledOnly.ID}
+	ids := []domain.ID{loose.ID, onOpen.ID, otherOnly.ID}
 	seen := func(p domain.Principal) map[string]bool {
 		rows, err := e.svc.ReadView(e.ctx, p, nil, false, "matter-clock", "contact_notes", ids)
 		if err != nil {
@@ -71,12 +71,11 @@ CREATE VIEW contact_notes AS
 		}
 		return out
 	}
-	staff := seen(e.staff)
-	if !staff[string(loose.ID)] || !staff[string(onOpen.ID)] || staff[string(walledOnly.ID)] {
-		t.Fatalf("staff outside the wall: %v", staff)
+	if staff := seen(e.staff); len(staff) != len(ids) {
+		t.Fatalf("staff: %v", staff)
 	}
 	if att := seen(e.attorney); len(att) != len(ids) {
-		t.Fatalf("attorney on the wall: %v", att)
+		t.Fatalf("attorney: %v", att)
 	}
 }
 
