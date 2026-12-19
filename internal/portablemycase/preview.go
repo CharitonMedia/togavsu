@@ -80,12 +80,13 @@ type Report struct {
 }
 
 type canonicalContact struct {
-	ID         string  `json:"id"`
-	Kind       string  `json:"kind"`
-	FullName   *string `json:"full_name,omitempty"`
-	GivenName  *string `json:"given_name,omitempty"`
-	MiddleName *string `json:"middle_name,omitempty"`
-	FamilyName *string `json:"family_name,omitempty"`
+	ID                     string   `json:"id"`
+	Kind                   string   `json:"kind"`
+	FullName               *string  `json:"full_name,omitempty"`
+	GivenName              *string  `json:"given_name,omitempty"`
+	MiddleName             *string  `json:"middle_name,omitempty"`
+	FamilyName             *string  `json:"family_name,omitempty"`
+	UnresolvedSourceFields []string `json:"unresolved_source_fields,omitempty"`
 }
 
 type canonicalMatter struct {
@@ -253,6 +254,12 @@ func draftPerson(row Contact) previewDraft {
 		draft.gaps = append(draft.gaps, identityGap(areaContacts, row))
 		return draft
 	}
+	if row.Archived != nil || row.archivedUnmapped {
+		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "archived")
+	}
+	if row.WorkPhone != nil || row.HomePhone != nil || row.MobilePhone != nil || row.phonesUnmapped {
+		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "phones")
+	}
 	full, mapped := personFullName(row)
 	record.GivenName = row.GivenName
 	record.MiddleName = row.MiddleName
@@ -272,7 +279,8 @@ func draftCompany(row Company) previewDraft {
 	draft := previewDraft{record: record, ref: RecordRef{
 		CanonicalID: id, Area: areaCompanies, SourceID: row.SourceID, Kind: "organization", Row: row.Row,
 	}}
-	if row.Archived != nil {
+	if row.Archived != nil || row.archivedUnmapped {
+		record.UnresolvedSourceFields = []string{"archived"}
 		draft.gaps = append(draft.gaps, Gap{Code: gapArchived, Area: areaCompanies, Row: row.Row, Field: fieldArchived, SourceID: row.SourceID})
 	}
 	if !stageableSourceID(areaCompanies, row.SourceID) {
@@ -670,6 +678,6 @@ Records outside contacts, companies, and matters are not canonical records.
 Completeness is partial. This archive does not post or approve domain records.
 `
 
-const contactsPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string"},"full_name":{"type":"string"},"given_name":{"type":"string"},"middle_name":{"type":"string"},"family_name":{"type":"string"}},"additionalProperties":false}`
+const contactsPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string"},"full_name":{"type":"string"},"given_name":{"type":"string"},"middle_name":{"type":"string"},"family_name":{"type":"string"},"unresolved_source_fields":{"type":"array","items":{"enum":["archived","phones"]},"minItems":1,"uniqueItems":true}},"additionalProperties":false}`
 
 const mattersPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1}},"additionalProperties":false}`

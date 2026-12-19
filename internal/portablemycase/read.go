@@ -116,6 +116,9 @@ type Contact struct {
 	MobilePhone *string `json:"mobile_phone,omitempty"`
 	Archived    *string `json:"archived,omitempty"`
 	Row         int     `json:"row"`
+
+	archivedUnmapped bool
+	phonesUnmapped   bool
 }
 
 // Company is a company row with a unique MyCase ID.
@@ -124,6 +127,8 @@ type Company struct {
 	Name     *string `json:"name,omitempty"`
 	Archived *string `json:"archived,omitempty"`
 	Row      int     `json:"row"`
+
+	archivedUnmapped bool
 }
 
 // Matter is a case row with a unique MyCase ID. No other case column is mapped.
@@ -727,7 +732,17 @@ func applyRow(ctx context.Context, result *Result, spec memberSpec, row int, col
 	var sawContact, sawCompany, sawMatter bool
 	for i, value := range raw {
 		column := columns[i]
-		if !utf8.ValidString(value) {
+		validText := utf8.ValidString(value)
+		if !column.mapped || !validText {
+			switch column.field.field {
+			case fieldArchived:
+				contact.archivedUnmapped = true
+				company.archivedUnmapped = true
+			case fieldWorkPhone, fieldHomePhone, fieldMobile:
+				contact.phonesUnmapped = true
+			}
+		}
+		if !validText {
 			if err := addFinding(ctx, result, Finding{Kind: kindCellNotUTF8, Area: spec.area, Row: row, Column: column.column}); err != nil {
 				return err
 			}

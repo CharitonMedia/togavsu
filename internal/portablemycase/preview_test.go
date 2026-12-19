@@ -15,6 +15,26 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
+func TestPreviewMarksUnmappedContactFields(t *testing.T) {
+	for _, tc := range []struct {
+		name, csv, field string
+	}{
+		{"repeated phones", "MyCase ID,First Name,Work Phone,Work Phone\nMC-1,Ada,555-0101,555-0102\n", "phones"},
+		{"invalid archived cell", "MyCase ID,First Name,Archived\nMC-1,Ada,\xff\n", "archived"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			archive, _, err := PreviewContactsExport(context.Background(), strings.NewReader(tc.csv), previewMeta())
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields, ok := contactLine(t, archive, "contacts:MC-1")["unresolved_source_fields"].([]any)
+			if !ok || len(fields) != 1 || fields[0] != tc.field {
+				t.Fatalf("unresolved fields: %v", fields)
+			}
+		})
+	}
+}
+
 func TestPreviewContactsExportStagesAcceptedRowsAndReplays(t *testing.T) {
 	const csv = "MyCase ID,First Name,Last Name,Work Phone,Archived\n" +
 		"MC-7301,Ida,Kept,555-0177,no\n"
@@ -35,6 +55,10 @@ func TestPreviewContactsExportStagesAcceptedRowsAndReplays(t *testing.T) {
 	assertAcceptedContact(t, archive, "contacts:MC-7301", "person", "Ida Kept", map[string]string{
 		"given_name": "Ida", "family_name": "Kept",
 	})
+	fields, ok := contactLine(t, archive, "contacts:MC-7301")["unresolved_source_fields"].([]any)
+	if !ok || len(fields) != 2 || fields[0] != "archived" || fields[1] != "phones" {
+		t.Fatalf("unresolved fields: %v", fields)
+	}
 	assertArchiveHides(t, archive, "555-0177", "Harbor Link", "togavsu")
 	assertManifestSource(t, archive, "mycase", "synthetic-mycase-preview-1")
 	if !hasGap(report, "phone_not_staged", "MC-7301") || !hasGap(report, "archived_not_staged", "MC-7301") {

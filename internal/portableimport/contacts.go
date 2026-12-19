@@ -1,7 +1,9 @@
 package portableimport
 
 import (
+	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -43,6 +45,7 @@ type contactInput struct {
 	Tags              *[]contactTag         `json:"tags"`
 	CustomFields      *[]contactCustomField `json:"custom_fields"`
 	History           *contactWithheld      `json:"history"`
+	UnresolvedFields  json.RawMessage       `json:"unresolved_source_fields"`
 	SSNEIN            *string               `json:"ssn_ein"`
 }
 
@@ -242,6 +245,18 @@ func normalizeContact(row contactInput) (map[string]any, string) {
 	}
 	if fields != nil {
 		body["custom_fields"] = fields
+	}
+	if row.UnresolvedFields != nil {
+		var fields []string
+		if json.Unmarshal(row.UnresolvedFields, &fields) != nil || len(fields) == 0 {
+			return nil, "contact unresolved fields are invalid"
+		}
+		for i, field := range fields {
+			if (field != "archived" && field != "phones") || slices.Contains(fields[:i], field) {
+				return nil, "contact unresolved fields are invalid"
+			}
+		}
+		body["unresolved_source_fields"] = fields
 	}
 	putText(body, "ssn_ein", row.SSNEIN)
 	return body, ""

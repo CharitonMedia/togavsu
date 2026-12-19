@@ -24,6 +24,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablemycase"
 	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 )
@@ -316,6 +317,44 @@ func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
 			_, err = fx.approval.deriveFrom(ctx, selection, blocked)
 			if !errors.Is(err, ErrDenied) {
 				t.Fatalf("expected approval denial, got %v", err)
+			}
+		})
+	}
+}
+
+func TestContactWithUnresolvedSourceFieldsCannotBeApproved(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1",
+		`{"id":"c-unresolved","kind":"person","full_name":"Synthetic Contact","unresolved_source_fields":["archived","phones"]}`,
+		contactLine("c-ready", secretName, ""),
+	))
+	offer, err := fx.approval.Offer(ctx, fx.admin, fx.selection())
+	if err != nil || len(offer.Eligible) != 1 || offer.Eligible[0] != "c-ready" {
+		t.Fatalf("offer %+v %v", offer, err)
+	}
+	if _, err := fx.approval.Revision(ctx, fx.admin, fx.selection("c-unresolved")); denial(t, err).Reason != ReasonUnmapped {
+		t.Fatalf("unresolved contact approval: %v", err)
+	}
+}
+
+func TestMyCaseUnreadableContactFieldsBlockApproval(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ name, csv string }{
+		{"repeated phones", "MyCase ID,First Name,Work Phone,Work Phone\nMC-1,Ada,555-0101,555-0102\n"},
+		{"invalid archive status", "MyCase ID,First Name,Archived\nMC-1,Ada,\xff\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _, err := portablemycase.PreviewContactsExport(ctx, strings.NewReader(tc.csv), portablemycase.PreviewMeta{
+				System: verifiedSys, DatasetID: verifiedSet, ExportID: "export-1",
+				ApplicationVersion: "test", CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fx := newFixture(t, raw)
+			_, err = fx.approval.Revision(ctx, fx.admin, fx.selection("contacts:MC-1"))
+			if denial(t, err).Reason != ReasonUnmapped {
+				t.Fatalf("unresolved MyCase contact approval: %v", err)
 			}
 		})
 	}
