@@ -198,7 +198,10 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 		t.Fatalf("install on the tab: %q %q", notice, problem)
 	}
 	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	for _, want := range []string{`id="module-matter-clock"`, "awaiting_approval", `name="scope:matters:read"`, `name="scope:time:read"`, `name="scope:events:read"`} {
+	for _, want := range []string{
+		`id="module-matter-clock"`, "awaiting_approval", `data-approve-all hidden>Approve all</button>`,
+		`name="scope:matters:read"`, `name="scope:time:read"`, `name="scope:events:read"`,
+	} {
 		if !strings.Contains(tab.body, want) {
 			t.Fatalf("modules tab lacks %q", want)
 		}
@@ -207,6 +210,10 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 		t.Fatal("the module ran before approval")
 	}
 	x.approveOnTab("matter-clock")
+	tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	if strings.Contains(tab.body, "data-approve-all") {
+		t.Fatal("the modules tab still offers bulk approval after saving decisions")
+	}
 	dep := x.rt.Last("matter-clock")
 	if dep.Secrets["togavsu_api_token"] == "" || dep.Secrets["togavsu_db_role"] == "" {
 		t.Fatalf("deployment: %+v", dep)

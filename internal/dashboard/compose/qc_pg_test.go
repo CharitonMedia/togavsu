@@ -168,6 +168,11 @@ func TestUIVisualQC(t *testing.T) {
 	// Desk-fix marketplace catalog: Modules tab at phone width with three listings.
 	seedMarketplaceListings(t, e)
 	add(qcPage{Name: "modules-marketplace-phone", Role: "admin", Path: "/admin?tab=modules", Width: 390, Height: 844, Full: true})
+	add(qcPage{Name: "module-permissions-desktop", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Full: true})
+	add(qcPage{Name: "module-permissions-narrow-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "narrow", Full: true})
+	add(qcPage{Name: "module-permissions-intermediate-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "intermediate", Full: true})
+	add(qcPage{Name: "module-permissions-compact-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "compact", Full: true})
+	add(qcPage{Name: "module-permissions-phone", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Width: 390, Height: 844, Full: true})
 	// Billing screens at phone width, standard and Customize: every table row, control
 	// and fieldset stays inside its panel. The invoice is a draft so Edit draft shows.
 	lark, _, _ := e.matter("Estate of Lark", nil)
@@ -365,6 +370,16 @@ price: %q
 		}
 	}
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": market.URL})
+	e.admin.must(http.StatusCreated, "POST", "/api/v1/trusted-signing-keys", map[string]any{
+		"name": "QC publisher", "public_key_pem": marketplace.PublicKeyPEM(pub),
+	})
+	for _, id := range []string{"qc-mod-one", "qc-mod-two"} {
+		e.admin.form("/admin/modules/install-listing", url.Values{"listing_id": {id}, "version": {"1.0.0"}})
+	}
+	page := e.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	if strings.Count(page.body, "data-approve-all") != 2 {
+		t.Fatal("QC requires two modules awaiting permission approval")
+	}
 }
 
 // TestRestoreOutageInBrowser runs qc/restore-outage.mjs in headless Chrome: a staff
