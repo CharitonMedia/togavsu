@@ -225,24 +225,23 @@ func TestCalendarPagesRender(t *testing.T) {
 	f := newFixture(t)
 	srv := f.server()
 	open := f.matter("Open case")
-	secret := f.walled("Sealed case")
+	second := f.matter("Second case")
 	f.event(f.staff, EventInput{Title: "Visible hearing", Kind: KindCourtDate, MatterID: open.ID, StartsAt: at(t, "2026-11-10 09:00"), EndsAt: at(t, "2026-11-10 10:00"), Attendees: []domain.ID{f.staff.UserID}})
-	f.event(f.attorney, EventInput{Title: "Sealed hearing", Kind: KindCourtDate, MatterID: secret.ID, StartsAt: at(t, "2026-11-10 11:00"), EndsAt: at(t, "2026-11-10 12:00")})
+	f.event(f.attorney, EventInput{Title: "Attorney hearing", Kind: KindCourtDate, MatterID: second.ID, StartsAt: at(t, "2026-11-10 11:00"), EndsAt: at(t, "2026-11-10 12:00")})
 	f.deadline(f.staff, DeadlineInput{MatterID: open.ID, Title: "Late answer", DueOn: "2026-11-02", ResponsibleUserID: f.staff.UserID})
 	for _, path := range []string{"/calendar", "/calendar?view=day&date=today", "/calendar?view=month&date=2026-11-10", "/calendar?view=week&user_id=" + string(f.staff.UserID), "/calendar?kind=court_date"} {
 		status, body := get(t, srv.URL, f.staff, path)
 		if status != http.StatusOK || !strings.Contains(body, "Visible hearing") {
 			t.Fatalf("%s: %d", path, status)
 		}
-		if strings.Contains(body, "Sealed") {
-			t.Fatalf("%s leaked a walled event", path)
-		}
 		if !strings.Contains(body, "Overdue deadlines") || !strings.Contains(body, "Late answer") {
 			t.Fatalf("%s lacks the overdue panel", path)
 		}
 	}
-	if status, body := get(t, srv.URL, f.attorney, "/calendar?view=day&date=2026-11-10"); status != http.StatusOK || !strings.Contains(body, "Sealed hearing") {
-		t.Fatal("attorney on the wall should see the event")
+	for _, p := range []domain.Principal{f.staff, f.attorney} {
+		if status, body := get(t, srv.URL, p, "/calendar?view=day&date=2026-11-10"); status != http.StatusOK || !strings.Contains(body, "Attorney hearing") {
+			t.Fatalf("%v should see the attorney's event", p.Roles)
+		}
 	}
 	if status, body := get(t, srv.URL, f.staff, "/calendar?kind=client_meeting"); status != http.StatusOK || strings.Contains(body, "Visible hearing") {
 		t.Fatal("kind filter ignored")

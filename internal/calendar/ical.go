@@ -169,7 +169,7 @@ func (s *Service) RevokeFeed(ctx context.Context, p domain.Principal, id domain.
 
 // Download renders the feed behind secret. A revoked or unknown secret, an inactive
 // owner, or feeds switched off are all not_found. Events and deadlines on matters the
-// owner cannot see now are omitted; the firm feed omits every walled matter.
+// owner cannot see now are omitted; the firm feed carries every matter.
 func (s *Service) Download(ctx context.Context, secret string) ([]byte, error) {
 	on, err := s.icalEnabled(ctx)
 	if err != nil {
@@ -186,13 +186,7 @@ func (s *Service) Download(ctx context.Context, secret string) ([]byte, error) {
 	var see func(matter domain.ID) bool
 	name := "Firm calendar"
 	if f.OwnerUserID.IsZero() {
-		see = func(matter domain.ID) bool {
-			if matter.IsZero() {
-				return true
-			}
-			v, err := s.d.Policy.Walls.View(ctx, domain.Principal{}, matter)
-			return err == nil && !v.Walled
-		}
+		see = func(domain.ID) bool { return true }
 	} else {
 		u, err := s.d.Users.Get(ctx, f.OwnerUserID)
 		if err != nil {
@@ -205,8 +199,7 @@ func (s *Service) Download(ctx context.Context, secret string) ([]byte, error) {
 		name = u.Name + " calendar"
 		see = func(matter domain.ID) bool { return s.visible(ctx, owner, matter) }
 		// A feed someone made for another user carries only matters its maker can also
-		// see, because the maker holds its secret URL. An admin passes every wall, so
-		// for an admin maker this trims nothing a wall would.
+		// see, because the maker holds its secret URL.
 		if by := f.CreatedBy; !by.IsZero() && by != f.OwnerUserID {
 			var creator domain.Principal
 			ok := false

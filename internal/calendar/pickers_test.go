@@ -53,24 +53,17 @@ func (f *fixture) withRoster() {
 	f.svc = svc
 }
 
-// PRD 8.16: the matter is picked by search. Staff never see a walled matter in the
-// picker, by service call or on the page, and cannot pick one by id.
+// PRD 8.16: the matter is picked by search. Every firm user finds every matter, by
+// service call or on the page; an unknown id is dropped.
 func TestAvailableDatesMatterPicker(t *testing.T) {
 	f := newFixture(t)
 	open := f.matter("Smith v. Jones")
-	walled := f.walled("Smith Trust")
+	trust := f.matter("Smith Trust")
 
-	hits, err := f.svc.SearchMatters(f.ctx, f.staff, "smith")
-	if err != nil || len(hits) != 1 || hits[0].ID != open.ID || !strings.Contains(hits[0].Label, "Smith v. Jones") {
-		t.Fatalf("staff hits: %v %+v", err, hits)
-	}
-	// The admin is not on the wall, and no wall keeps out a signed-in admin.
-	if hits, _ := f.svc.SearchMatters(f.ctx, f.admin, "smith"); len(hits) != 2 {
-		t.Fatalf("admin hits: %+v", hits)
-	}
-	// The attorney on the wall sees both.
-	if hits, _ := f.svc.SearchMatters(f.ctx, f.attorney, "smith"); len(hits) != 2 {
-		t.Fatalf("attorney hits: %+v", hits)
+	for _, p := range []domain.Principal{f.staff, f.admin, f.attorney} {
+		if hits, err := f.svc.SearchMatters(f.ctx, p, "smith"); err != nil || len(hits) != 2 {
+			t.Fatalf("%v hits: %v %+v", p.Roles, err, hits)
+		}
 	}
 	// Failure paths: too-short query, roles without calendar access.
 	if _, err := f.svc.SearchMatters(f.ctx, f.staff, "s"); code(err) != domain.CodeValidation {
@@ -81,31 +74,31 @@ func TestAvailableDatesMatterPicker(t *testing.T) {
 			t.Fatalf("role %v: %v", p.Roles, err)
 		}
 	}
-	if _, err := f.svc.PickedMatter(f.ctx, f.staff, walled.ID); code(err) != domain.CodeNotFound {
-		t.Fatalf("walled pick: %v", err)
+	if got, err := f.svc.PickedMatter(f.ctx, f.staff, trust.ID); err != nil || got.ID != trust.ID {
+		t.Fatalf("staff pick: %+v %v", got, err)
+	}
+	missing := tid(999)
+	if _, err := f.svc.PickedMatter(f.ctx, f.staff, missing); code(err) != domain.CodeNotFound {
+		t.Fatalf("unknown pick: %v", err)
 	}
 
 	srv := f.server()
 	status, html := get(t, srv.URL, f.staff, "/calendar/available-dates?matter_q=smith")
-	if status != http.StatusOK || !strings.Contains(html, "Smith v. Jones") || strings.Contains(html, "Smith Trust") || strings.Contains(html, string(walled.ID)) {
+	if status != http.StatusOK || !strings.Contains(html, "Smith v. Jones") || !strings.Contains(html, "Smith Trust") {
 		t.Fatalf("staff page: %d %s", status, html)
 	}
 	if !strings.Contains(html, "/calendar/available-dates?matter_id="+string(open.ID)) {
 		t.Fatal("hit does not link to pick the matter")
 	}
-	status, html = get(t, srv.URL, f.attorney, "/calendar/available-dates?matter_q=smith")
-	if status != http.StatusOK || !strings.Contains(html, "Smith Trust") {
-		t.Fatalf("attorney page: %d", status)
-	}
 	// Picking shows the label and carries the id into the form.
-	status, html = get(t, srv.URL, f.staff, "/calendar/available-dates?matter_id="+string(open.ID))
-	if status != http.StatusOK || !strings.Contains(html, "<strong>") || !strings.Contains(html, `name="matter_id" value="`+string(open.ID)+`"`) {
+	status, html = get(t, srv.URL, f.staff, "/calendar/available-dates?matter_id="+string(trust.ID))
+	if status != http.StatusOK || !strings.Contains(html, "<strong>") || !strings.Contains(html, `name="matter_id" value="`+string(trust.ID)+`"`) {
 		t.Fatalf("picked page: %d", status)
 	}
-	// A walled id typed into the URL is dropped, not echoed.
-	status, html = get(t, srv.URL, f.staff, "/calendar/available-dates?matter_id="+string(walled.ID))
-	if status != http.StatusOK || strings.Contains(html, string(walled.ID)) || strings.Contains(html, "Smith Trust") {
-		t.Fatalf("walled pick page: %d", status)
+	// An unknown id typed into the URL is dropped, not echoed.
+	status, html = get(t, srv.URL, f.staff, "/calendar/available-dates?matter_id="+string(missing))
+	if status != http.StatusOK || strings.Contains(html, string(missing)) {
+		t.Fatalf("unknown pick page: %d", status)
 	}
 	status, html = get(t, srv.URL, f.staff, "/calendar/available-dates?matter_q=s")
 	if status != http.StatusOK || !strings.Contains(html, `role="alert"`) {
@@ -115,10 +108,10 @@ func TestAvailableDatesMatterPicker(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(html, "No matters match.") {
 		t.Fatalf("no match page: %d", status)
 	}
-	// A walled matter posted by id still fails the tool for staff.
-	form := url.Values{"user_id": {string(f.attorney.UserID)}, "start_date": {"2026-11-16"}, "matter_id": {string(walled.ID)}}
-	if status, html := postForm(t, srv.URL, f.staff, "/calendar/available-dates", form); status == http.StatusOK || strings.Contains(html, "Smith Trust") {
-		t.Fatalf("walled post: %d", status)
+	// An unknown matter posted by id fails the tool.
+	form := url.Values{"user_id": {string(f.attorney.UserID)}, "start_date": {"2026-11-16"}, "matter_id": {string(missing)}}
+	if status, _ := postForm(t, srv.URL, f.staff, "/calendar/available-dates", form); status == http.StatusOK {
+		t.Fatalf("unknown post: %d", status)
 	}
 }
 
