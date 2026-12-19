@@ -169,14 +169,10 @@ func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, a
 		return DocumentApproval{}, err
 	}
 	pending, pendingOK, err := r.readDocumentApproval(scope, body.SnapshotDigest, fileDocumentApprovalPending)
-	if err != nil && !errors.Is(err, ErrCorrupt) {
+	if err != nil {
+		// An unreadable or invalid pending seal may still hold a recorded
+		// intent. Leave the file in place and do not invent an outcome.
 		return DocumentApproval{}, err
-	}
-	if errors.Is(err, ErrCorrupt) {
-		if err := r.discardDocumentPending(scope); err != nil {
-			return DocumentApproval{}, err
-		}
-		pendingOK = false
 	}
 	if pendingOK && currentOK && pending.EvidenceRevision != current {
 		if err := phase(ApprovalPhaseAbandoned, pending); err != nil {

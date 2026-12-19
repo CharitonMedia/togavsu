@@ -356,6 +356,77 @@ func TestRecoverPublishedSealDoesNotAbandonIt(t *testing.T) {
 	}
 }
 
+func TestUnreadablePendingSealKeepsItsIntent(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, originalArchive(t, secretBody, "folder-1"), destID(t, 1), destID(t, 2))
+	req := interruptForRetry(t, fx)
+	path := pendingPath(t, fx.dir)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.approval.Approve(ctx, fx.admin, req); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("unreadable pending: %v", err)
+	}
+	if err := fx.repo.Cancel(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job}); err == nil {
+		t.Fatal("cancel removed an unreadable pending seal")
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("unreadable pending seal was replaced or removed")
+	}
+	if countField(t, fx, "approval_intent") != 1 || countField(t, fx, "approval_published") != none || countField(t, fx, "approval_abandoned") != none {
+		t.Fatalf("audit changed intent %d published %d abandoned %d", countField(t, fx, "approval_intent"), countField(t, fx, "approval_published"), countField(t, fx, "approval_abandoned"))
+	}
+	granted, err := fx.approval.Approve(ctx, fx.admin, req)
+	if err != nil || granted.Revision != req.Revision || granted.CommitAllowed || granted.DomainWrites != none {
+		t.Fatalf("retry %+v %v", granted, err)
+	}
+	if countField(t, fx, "approval_intent") != 1 || countField(t, fx, "approval_published") != 1 || countField(t, fx, "approval_abandoned") != none {
+		t.Fatalf("retry audit intent %d published %d abandoned %d", countField(t, fx, "approval_intent"), countField(t, fx, "approval_published"), countField(t, fx, "approval_abandoned"))
+	}
+}
+
+func TestDamagedPendingSealIsNotDiscarded(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, originalArchive(t, secretBody, "folder-1"), destID(t, 1), destID(t, 2))
+	req := interruptForRetry(t, fx)
+	path := pendingPath(t, fx.dir)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("damaged-pending-seal"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.approval.Approve(ctx, fx.admin, req); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("damaged pending: %v", err)
+	}
+	damaged, err := os.ReadFile(path)
+	if err != nil || string(damaged) != "damaged-pending-seal" {
+		t.Fatal("damaged pending seal was discarded")
+	}
+	if countField(t, fx, "approval_intent") != 1 || countField(t, fx, "approval_published") != none || countField(t, fx, "approval_abandoned") != none {
+		t.Fatalf("damaged audit intent %d published %d abandoned %d", countField(t, fx, "approval_intent"), countField(t, fx, "approval_published"), countField(t, fx, "approval_abandoned"))
+	}
+	if err := os.WriteFile(path, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	granted, err := fx.approval.Approve(ctx, fx.admin, req)
+	if err != nil || granted.Revision != req.Revision || granted.CommitAllowed {
+		t.Fatalf("restored retry %+v %v", granted, err)
+	}
+	if countField(t, fx, "approval_intent") != 1 || countField(t, fx, "approval_published") != 1 || countField(t, fx, "approval_abandoned") != none {
+		t.Fatalf("restored audit intent %d published %d abandoned %d", countField(t, fx, "approval_intent"), countField(t, fx, "approval_published"), countField(t, fx, "approval_abandoned"))
+	}
+}
+
 func TestRefuseHeldUnsupportedAndUnbound(t *testing.T) {
 	matter, folder := destID(t, 1), destID(t, 2)
 	held := newFixture(t, heldArchive(t, secretBody), matter, folder)
@@ -892,6 +963,11 @@ func countField(t *testing.T, fx *fixture, field string) int {
 
 func interruptApproval(t *testing.T, fx *fixture) {
 	t.Helper()
+	_ = interruptForRetry(t, fx)
+}
+
+func interruptForRetry(t *testing.T, fx *fixture) Request {
+	t.Helper()
 	req := fx.request()
 	revision, err := fx.approval.Revision(context.Background(), fx.admin, req)
 	if err != nil {
@@ -904,6 +980,22 @@ func interruptApproval(t *testing.T, fx *fixture) {
 		t.Fatal("approval unexpectedly completed")
 	}
 	portableimport.SetDocumentApprovalBarrier(nil)
+	return req
+}
+
+func pendingPath(t *testing.T, root string) string {
+	t.Helper()
+	var found string
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry != nil && entry.Name() == "document-approval.pending" {
+			found = path
+		}
+		return nil
+	})
+	if found == "" {
+		t.Fatal("pending seal missing")
+	}
+	return found
 }
 
 func namedFile(root, name string) bool {
