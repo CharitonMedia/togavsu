@@ -1283,6 +1283,15 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("stalled", self.record)
         self.assertFalse(self.posts())
 
+    def test_an_unobserved_lane_with_two_live_cursor_runs_holds_two_slots(self):
+        def two_live(record):
+            raise build_controller.ObservationError("Cursor answered a withdrawn tag as its retry went out", 2)
+        self.remote.agent = two_live
+        self.restart()
+        self.remote.agent = two_live
+        self.controller.tick()
+        self.assertEqual(self.controller.occupied, 2)
+
     def test_continuation_after_observed_run_is_an_active_worker_not_an_unobserved_dispatch(self):
         self.record.update(last_dispatched_run="R3", last_dispatch_source_run="R2",
             last_dispatch_at="2026-11-08T00:00:00+00:00")
@@ -5756,6 +5765,9 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertIn(1003, new["acks"])  # Kept before the stop, which later ticks only repeat.
         self.assertTrue(old.get("stopped"))  # Saved in the same write as the restored hold.
         self.assertTrue(new.get("stopped"))
+        with self.assertRaises(build_controller.ObservationError) as again:  # Later ticks: two Cursor runs may be live.
+            remote.agent(self.record)
+        self.assertEqual(again.exception.slots, 2)
         self.assertEqual(len(remote.tag_unanswered(remote.load()[LANE_AGENT])), 2)
 
     def test_a_push_that_fails_the_retrys_branch_check_holds_the_withdrawn_run(self):
@@ -5775,6 +5787,24 @@ class RolloverTagLaneTests(unittest.TestCase):
         run = remote.load()[LANE_AGENT]["runs"][-1]
         self.assertNotIn("refused", run)
         self.assertTrue(run.get("stopped"))
+
+    def test_a_late_reply_holds_the_lane_even_when_the_branch_cannot_be_read(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        late = remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 9999
+        real = remote.tag_branch_check
+
+        def unreadable(branch):
+            raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+        remote.tag_branch_check = lambda agent: real(agent)
+        remote.branch_head = unreadable
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.live)
+        run = remote.load()[LANE_AGENT]["runs"][-1]
+        self.assertNotIn("refused", run)
+        self.assertIn(9999, run["acks"])
 
     def test_the_retry_tag_goes_out_when_cursor_stayed_silent(self):
         remote = self.silent_refusal()

@@ -107,6 +107,10 @@ class DispatchRefused(RuntimeError):
 class ObservationError(ValueError):
     """The response cannot establish worker execution state; observe again later."""
 
+    def __init__(self, message="", slots=1):
+        super().__init__(message)
+        self.slots = slots  # Worker slots the unobserved lane may be using: two when two Cursor runs may be live.
+
 
 def validate_snapshot(snapshot):
     if not isinstance(snapshot, dict):
@@ -1436,7 +1440,12 @@ class ActionsRemote(Remote):
                 if run.get("id") == entry["id"]:
                     run["stopped"] = entry["stopped"]
             self.store(fresh)
-        raise ObservationError(message)
+        raise ObservationError(message, self.tag_slots(agent))
+
+    @staticmethod
+    def tag_slots(agent):
+        # The newest run plus any earlier run held alongside it because Cursor answered it as the newer tag went out.
+        return 1 + sum(1 for r in agent.get("runs", [])[:-1] if r.get("held_with") and not r.get("published"))
 
     def tag_own(self, comments, entry, key, marker):
         # The controller's own comment carrying MARKER, recovered when its POST response was lost.
@@ -1485,6 +1494,8 @@ class ActionsRemote(Remote):
         for c in late:
             if TAG_WORKING in (c.get("body") or "") and c["id"] not in acks:
                 acks.append(c["id"])
+        if late:
+            return True  # Settled by the reply alone; a failed branch read can't undo it.
         head = self.branch_head(agent["branch"]) if entry.get("base") else entry.get("base")
         moved = head != entry.get("base") and (gone or head is not None)
         return bool(late or moved)
@@ -1508,6 +1519,7 @@ class ActionsRemote(Remote):
                   + entry["id"] + " was tagged")
         prev.pop("refused")
         prev["lost"] = prev.get("lost") or now()
+        prev["held_with"] = entry["id"]  # Counted as a second live run on this lane.
         self.tag_stop_note(agent, prev, reason)
         entry["lost"] = entry.get("lost") or now()
         self.tag_stop_note(agent, entry, reason)
@@ -1523,6 +1535,8 @@ class ActionsRemote(Remote):
         try:
             answered = self.tag_late_answer(agent, last, self.tag_comments(agent["pr"]))
         except (RuntimeError, subprocess.TimeoutExpired, ObservationError) as error:
+            # The comments could not be read, or the branch could not after none answered: nothing is known to be
+            # running, and nothing is sent.
             raise DispatchRefused("Could not recheck the withdrawn tag of request ID " + last["id"] + " on pull request #"
                                   + str(agent["pr"]) + ", nothing was sent: " + str(error)[-200:]) from error
         if answered:
@@ -1592,7 +1606,7 @@ class ActionsRemote(Remote):
     def tag_run(self, registry, agent, entry):
         status, updated = "CREATING", None
         if entry.get("stopped"):
-            raise ObservationError(entry["stopped"]["reason"])
+            raise ObservationError(entry["stopped"]["reason"], self.tag_slots(agent))
         if not agent.get("pr"):
             prs = self.gh("pulls?state=all&head=CharitonMedia:" + urllib.parse.quote(agent["branch"], safe=""))
             if len(prs) == 1:
@@ -2965,7 +2979,9 @@ class Controller:
                     self.halt(task, record, "Cursor agent unavailable; verify existing worker before recovery")
                 continue
             except Exception as error:
-                self.occupied += 1  # Includes run-endpoint 404 and every unknown observation outcome.
+                # Includes run-endpoint 404 and every unknown observation outcome; a tag lane whose withdrawn run was
+                # answered as its retry went out may have two Cursor agents working.
+                self.occupied += getattr(error, "slots", 1)
                 if not record.get("submitted"):
                     record["launch_uncertain"] = True
                 record["last_error"] = observation_error(error)
