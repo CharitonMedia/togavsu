@@ -1110,7 +1110,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		MIME        string          `json:"mime"`
 		SizeBytes   *uint64         `json:"size_bytes"`
 		MediaType   string          `json:"media_type"`
-		Number      uint64          `json:"number"`
+		Number      *uint64         `json:"number"`
 		SavedAt     string          `json:"saved_at"`
 		Quarantined *bool           `json:"quarantined"`
 		Member      string          `json:"member"`
@@ -1119,9 +1119,10 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		return heldDecode("file_versions", line, field, err)
 	}
 	size, media := row.Size, row.MIME
-	if row.SizeBytes != nil || row.MediaType != "" || row.Number != 0 || row.SavedAt != "" || row.Quarantined != nil || row.Member != "" {
+	if row.SizeBytes != nil || row.MediaType != "" || row.Number != nil || row.SavedAt != "" || row.Quarantined != nil || row.Member != "" {
 		stamp, err := time.Parse(time.RFC3339Nano, row.SavedAt)
-		if row.Size != nil || row.MIME != "" || row.Number == 0 || err != nil || stamp.IsZero() ||
+		var zeroVersion uint64
+		if row.Size != nil || row.MIME != "" || row.Number == nil || *row.Number == zeroVersion || err != nil || stamp.IsZero() ||
 			!strings.HasSuffix(row.SavedAt, "Z") || row.Quarantined == nil {
 			return heldRow("file_versions", row.ID, "malformed_record", "file version fields are invalid"), nil
 		}
@@ -1291,7 +1292,7 @@ type fileVersionBody struct {
 	Size        uint64        `json:"size"`
 	MIME        string        `json:"mime"`
 	Member      string        `json:"member,omitempty"`
-	Number      uint64        `json:"number,omitempty"`
+	Number      *uint64       `json:"number,omitempty"`
 	SavedAt     string        `json:"saved_at,omitempty"`
 	Quarantined *bool         `json:"quarantined,omitempty"`
 }
