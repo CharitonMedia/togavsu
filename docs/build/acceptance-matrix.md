@@ -296,9 +296,9 @@ Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
 Arrange: Client user who is the client party on one matter. A second matter has another client.
 
-Action: As that client user, read the portal list and call the API for the second matter.
+Action: As that client user, call GET /api/v1/matters and GET /api/v1/matters/{id} for the second matter.
 
-Expect: Any item from the second matter fails the criterion.; A read of the second matter that answers anything but not found fails the criterion.
+Expect: The list includes the client's own matter and excludes the second matter.; A read of the second matter that answers anything but not found fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 

@@ -135,7 +135,7 @@ FIRM_ROLES = frozenset({"admin", "attorney", "staff"})
 
 
 def matter_visible(roles: set[str] | frozenset[str], is_client_party: bool) -> bool:
-    """Staff, attorneys and admins see every matter. A client user sees a matter only as its client party."""
+    """Check firm roles and client-party membership. Closed-matter access windows are outside this oracle."""
     if set(roles) & FIRM_ROLES:
         return True
     if "client" in roles:

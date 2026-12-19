@@ -461,9 +461,9 @@
         "kind": "security",
         "title": "A client user sees a matter that is not theirs",
         "arrange": "Client user who is the client party on one matter. A second matter has another client.",
-        "action": "As that client user, read the portal list and call the API for the second matter.",
+        "action": "As that client user, call GET /api/v1/matters and GET /api/v1/matters/{id} for the second matter.",
         "expect": [
-          "Any item from the second matter fails the criterion.",
+          "The list includes the client's own matter and excludes the second matter.",
           "A read of the second matter that answers anything but not found fails the criterion."
         ],
         "evidence": [
