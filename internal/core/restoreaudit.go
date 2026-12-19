@@ -309,7 +309,7 @@ func (b *backups) recoverRestoreAudit(ctx context.Context) (int, error) {
 // Keep audit history imported from the outgoing database, but mark rows
 // absent from the backup so they cannot authenticate staged portable work.
 func (b *backups) recoverAuditRow(ctx context.Context, row domain.AuditEntry) (bool, error) {
-	if b.app.Pool == nil || !strings.HasPrefix(row.Entity, "portable_import_") {
+	if b.app.Pool == nil || (!strings.HasPrefix(row.Entity, "portable_import_") && row.Entity != "portable_contact_approval") {
 		return b.app.Audit.Recover(ctx, row)
 	}
 	var added bool

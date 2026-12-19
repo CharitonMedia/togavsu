@@ -501,12 +501,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableStaging = staging
-	source, err := openPortableSource(staging, aud, users)
+	portableAudit := portableAuditRecorder{Service: aud, pool: pool}
+	source, err := openPortableSource(staging, portableAudit, users)
 	if err != nil {
 		return fail(err)
 	}
 	app.portableSource = source
-	contactApproval, err := openPortableApproval(staging, aud, users)
+	contactApproval, err := openPortableApproval(staging, portableAudit, users)
 	if err != nil {
 		return fail(err)
 	}

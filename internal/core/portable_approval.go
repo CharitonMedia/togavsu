@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
@@ -18,7 +17,7 @@ import (
 // openPortableApproval wires the contacts approval service to the encrypted
 // staging repository. A nil contract reader uses the installed contacts
 // contract. This does not add a schema migration or a domain write.
-func openPortableApproval(repo *portableimport.Repository, aud *audit.Service, users interface {
+func openPortableApproval(repo *portableimport.Repository, aud portableapproval.Recorder, users interface {
 	Get(context.Context, domain.ID) (domain.User, error)
 }) (*portableapproval.Service, error) {
 	if repo == nil || aud == nil || users == nil {

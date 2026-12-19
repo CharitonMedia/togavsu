@@ -90,7 +90,7 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 		if fields.profile != marker.profile || fields.reference != marker.reference || fields.revision != marker.revision {
 			return sourceConflict()
 		}
-		return a.sameIntake(r.Context(), install, marker, fields)
+		return a.sameIntake(r.Context(), p, install, marker, fields)
 	}
 	return a.saveNewerRevision(r, p, scope, install, marker)
 }
@@ -422,7 +422,7 @@ func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profil
 	return nil
 }
 
-func (a *portableReviewAdmin) sameIntake(ctx context.Context, install string, marker sourceIntake, in intakeFields) error {
+func (a *portableReviewAdmin) sameIntake(ctx context.Context, p domain.Principal, install string, marker sourceIntake, in intakeFields) error {
 	if in.namespace == "" || in.system == "" || in.dataset == "" {
 		return sourceConflict()
 	}
@@ -439,6 +439,11 @@ func (a *portableReviewAdmin) sameIntake(ctx context.Context, install string, ma
 	}
 	if profile.Namespace != in.namespace || profile.SourceSystem != in.system || profile.DatasetID != in.dataset {
 		return sourceConflict()
+	}
+	if a.checkSourceEvidence(ctx, marker.profile, marker.reference, marker.revision) != nil {
+		// The retained intake can outlive the database publication. An
+		// explicit retry may reattest to these exact bytes and coordinates.
+		return a.registerIntake(ctx, p, install, in)
 	}
 	return nil
 }

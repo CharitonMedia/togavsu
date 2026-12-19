@@ -16,7 +16,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableapproval"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
@@ -595,6 +597,73 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	sameRevision := dest.admin.do("POST", sourcePath(restoredJob), lateEvidence, "X-CSRF-Token", "")
 	if sameRevision.code != http.StatusSeeOther || !strings.Contains(sameRevision.loc, url.QueryEscape("Independent evidence saved.")) {
 		t.Fatalf("restore rejected the original evidence bytes: %d %s", sameRevision.code, sameRevision.loc)
+	}
+
+	// The encrypted staging volume can retain files written after the
+	// backup. Simulate the recovery classification at each audit boundary.
+	const retryProfile = "restore-retry-profile"
+	const retryReference = "restore-retry-evidence"
+	retryJob := stageRoundTrip(t, dest.admin, raw)
+	retryForm := sourceIntakeForm()
+	retryForm.Set("csrf", dest.admin.csrf)
+	retryForm.Set("profile_id", retryProfile)
+	retryForm.Set("evidence_reference", retryReference)
+	postRetry := func(path string, form url.Values, notice string) {
+		t.Helper()
+		response := dest.admin.do("POST", path, form, "X-CSRF-Token", "")
+		if response.code != http.StatusSeeOther || !strings.Contains(response.loc, url.QueryEscape(notice)) {
+			t.Fatalf("restore retry at %s: %d %s", path, response.code, response.loc)
+		}
+	}
+	postRetry(sourcePath(retryJob), retryForm, "Independent evidence saved.")
+	retryProfileEntity, _, err := portablesource.ProfileRegistrationAuditIDs(portableimport.Profile{
+		FirmID: legacyID, ID: retryProfile, Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryEvidenceEntity := portablesource.EvidenceRegistrationAuditEntityID(legacyID, retryReference)
+	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
+		SELECT id FROM audit_log WHERE entity_id IN ($1, $2)`, retryProfileEntity, retryEvidenceEntity); err != nil {
+		t.Fatal(err)
+	}
+	postRetry(sourcePath(retryJob), retryForm, "Independent evidence saved.")
+	revisionForm := sourceRevisionForm(dest.admin.csrf, reviewRevision)
+	reviewsBefore, err := dest.app.Audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_evidence_review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousReviews := make(map[domain.ID]bool)
+	for _, row := range reviewsBefore {
+		previousReviews[row.ID] = true
+	}
+	postRetry(reviewPath(retryJob), revisionForm, "Evidence review recorded.")
+	reviewsAfter, err := dest.app.Audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_evidence_review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range reviewsAfter {
+		if !previousReviews[row.ID] {
+			if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id) VALUES ($1)`, row.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	postRetry(confirmPath(retryJob), revisionForm, dashboard.PortableSourceUnavailable)
+	postRetry(reviewPath(retryJob), revisionForm, "Evidence review recorded.")
+	postRetry(confirmPath(retryJob), revisionForm, "Source evidence confirmed.")
+	binding, found, err := restored.PortableStaging().Association(ctx, portableimport.Scope{Owner: legacyID, Job: retryJob})
+	if err != nil || !found {
+		t.Fatalf("restored test binding unavailable: %v", err)
+	}
+	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id) VALUES ($1)`, binding.OutcomeAuditID); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := restored.PortableApproval().Offer(ctx, roundTripAdmin(dest.adminID), portableapproval.Selection{
+		FirmID: legacyID, JobID: retryJob, ProfileID: retryProfile, EvidenceReference: retryReference, EvidenceRevision: reviewRevision,
+	})
+	if err == nil && offer.Current {
+		t.Fatal("an outgoing binding authorized an approval after restore")
 	}
 
 	// Use a separate established namespace after the legacy adoption fixture.

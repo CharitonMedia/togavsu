@@ -236,11 +236,12 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 }
 
 func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer *portableimport.Repository) (*portableReviewAdmin, error) {
-	source, err := openPortableSource(repo, app.Audit, app.Users)
+	portableAudit := portableAuditRecorder{Service: app.Audit, pool: app.Pool}
+	source, err := openPortableSource(repo, portableAudit, app.Users)
 	if err != nil {
 		return nil, err
 	}
-	approval, err := openPortableApproval(repo, app.Audit, app.Users)
+	approval, err := openPortableApproval(repo, portableAudit, app.Users)
 	if err != nil {
 		return nil, err
 	}
