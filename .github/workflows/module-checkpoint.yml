@@ -90,6 +90,14 @@ jobs:
           test "$(git -C candidate rev-parse HEAD)" = "$HEAD_SHA"
           git -C candidate cat-file -e "$BASE_SHA^{commit}"
           git -C candidate diff "$BASE_SHA...$HEAD_SHA" > review.diff
+          # A module_prd assignment is reviewed against the PRD and SPEC as they stand at the
+          # base, so a candidate can't approve its own scope by editing them.
+          module_prd=$(python3 -c 'import json; c=json.load(open("review-context.json")); t={t["id"]: t for t in json.load(open("docs/build/module-tasks-batch3.json"))["tasks"]}[c["task_id"]]; print(t.get("module_prd", ""))')
+          if [ -n "$module_prd" ]; then
+            case "$module_prd" in docs/*.md) ;; *) echo "Bad module_prd"; exit 1;; esac
+            git -C candidate show "$BASE_SHA:$module_prd" > approved-module-prd.md 2>/dev/null || : > approved-module-prd.md
+            git -C candidate show "$BASE_SHA:docs/SPEC.md" > approved-module-spec.md 2>/dev/null || : > approved-module-spec.md
+          fi
       - name: Prepare review output
         run: mkdir -p "$RUNNER_TEMP/codex-review-output"
       # The same Codex review as the Codex checkpoint, on Patrick's ChatGPT
