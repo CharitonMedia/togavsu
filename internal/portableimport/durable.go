@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -150,10 +152,16 @@ func OpenRepository(dir string, key []byte) (*Repository, error) {
 // OpenRepositoryWithInstallationID uses the destination identity restored with
 // the database. Preview files on the data volume are scoped to that identity.
 func OpenRepositoryWithInstallationID(dir string, key []byte, id string) (*Repository, error) {
-	if parsed, err := parseInstallID([]byte(id)); err != nil || parsed != id {
+	if !ValidInstallationID(id) {
 		return nil, errors.New("portable import installation identity is invalid")
 	}
 	return openRepository(dir, key, id)
+}
+
+// ValidInstallationID accepts generated identities and legacy document provenance tokens.
+func ValidInstallationID(id string) bool {
+	return id != "" && id != "." && id != ".." && len(id) <= 1<<8-1 && utf8.ValidString(id) &&
+		!strings.ContainsAny(id, `/\`) && strings.IndexFunc(id, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) < int(0)
 }
 
 func openRepository(dir string, key []byte, id string) (*Repository, error) {

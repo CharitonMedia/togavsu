@@ -54,6 +54,30 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if source.app.PortableStaging().InstallationID() == dest.app.PortableStaging().InstallationID() {
 		t.Fatal("unrelated databases share an installation identity")
 	}
+	wantInstallID := dest.app.PortableStaging().InstallationID()
+	clearIdentity := func() {
+		t.Helper()
+		if _, err := dest.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	openStaging := func(dataDir, want string) {
+		t.Helper()
+		reopened, err := openDatabasePortableStaging(ctx, dest.app.Pool, dataDir, dest.cfg.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reopened.InstallationID() != want {
+			t.Fatal("portable staging opened under the wrong installation identity")
+		}
+		if _, err := openPortableSource(reopened, dest.app.Audit, dest.app.Users); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An older installation may have staged previews, but no committed provenance.
+	clearIdentity()
+	openStaging(dest.cfg.DataDir, wantInstallID)
+	openStaging(t.TempDir(), wantInstallID)
 	sourceAdmin := roundTripAdmin(source.adminID)
 	created := createRoundTripContacts(t, ctx, source.app.Practice, sourceAdmin)
 	for _, saved := range created {
@@ -186,22 +210,22 @@ func TestPortableContactRoundTrip(t *testing.T) {
 
 	// A database restore can start with a fresh core data volume. The current
 	// database retains its identity, and an older backup can recover it from provenance.
-	wantInstallID := dest.app.PortableStaging().InstallationID()
-	checkRestoredIdentity := func() {
-		t.Helper()
-		restored, err := openDatabasePortableStaging(ctx, dest.app.Pool, t.TempDir(), dest.cfg.Key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if restored.InstallationID() != wantInstallID || dest.count(`SELECT COUNT(*) FROM portable_contact_provenance WHERE installation_id = $1`, restored.InstallationID()) != 3 {
-			t.Fatal("a fresh data volume lost access to existing contact provenance")
-		}
-	}
-	checkRestoredIdentity()
-	if _, err := dest.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
+	openStaging(t.TempDir(), wantInstallID)
+	clearIdentity()
+	openStaging(t.TempDir(), wantInstallID)
+	const legacyID = "install-1"
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, legacyID); err != nil {
 		t.Fatal(err)
 	}
-	checkRestoredIdentity()
+	clearIdentity()
+	openStaging(t.TempDir(), legacyID)
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1 WHERE source_id = $2`, "other-install", string(created[0].row.ID)); err != nil {
+		t.Fatal(err)
+	}
+	clearIdentity()
+	if _, err := openDatabasePortableStaging(ctx, dest.app.Pool, t.TempDir(), dest.cfg.Key); err == nil || !strings.Contains(err.Error(), "multiple legacy installation identities") {
+		t.Fatalf("conflicting provenance namespaces were not refused: %v", err)
+	}
 }
 
 type roundTripSaved struct {

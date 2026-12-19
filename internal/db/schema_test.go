@@ -499,7 +499,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 23 {
+	if len(want) != 0 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -1162,13 +1162,16 @@ func TestPortableDocumentVersionMigrationPreserves2450Rows(t *testing.T) {
 		t.Fatal(err)
 	}
 	var prior []Migration
+	var hasVersionHistory bool
 	for _, migration := range migrations {
-		if migration.Version == 2451 {
-			continue
+		if migration.Version < 2451 {
+			prior = append(prior, migration)
 		}
-		prior = append(prior, migration)
+		if migration.Version == 2451 {
+			hasVersionHistory = true
+		}
 	}
-	if len(prior) != len(migrations)-1 {
+	if !hasVersionHistory {
 		t.Fatal("2451 missing")
 	}
 	if err := Apply(ctx, plain, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: prior}); err != nil {

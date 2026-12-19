@@ -263,7 +263,7 @@ func (a *portableReviewAdmin) legacyScope(p domain.Principal, job string) (porta
 
 func (a *portableReviewAdmin) installOwned(scope portableimport.Scope) bool {
 	repo := a.repo()
-	return repo != nil && validInstallID(scope.Owner) && scope.Owner == repo.InstallationID()
+	return repo != nil && portableimport.ValidInstallationID(scope.Owner) && scope.Owner == repo.InstallationID()
 }
 
 func (a *portableReviewAdmin) scopePresent(ctx context.Context, scope portableimport.Scope) (bool, error) {
@@ -289,7 +289,7 @@ func (a *portableReviewAdmin) installScope(job string) (portableimport.Scope, bo
 		return portableimport.Scope{}, false
 	}
 	install := repo.InstallationID()
-	if !validInstallID(install) {
+	if !portableimport.ValidInstallationID(install) {
 		return portableimport.Scope{}, false
 	}
 	return portableimport.Scope{Owner: install, Job: job}, true
@@ -331,11 +331,6 @@ func reviewAdmin(p domain.Principal) error {
 		return domain.Forbidden("admin role is required")
 	}
 	return nil
-}
-
-func validInstallID(id string) bool {
-	decoded, err := hex.DecodeString(id)
-	return err == nil && len(decoded) == sha256.Size>>1 && hex.EncodeToString(decoded) == id
 }
 
 func validReviewJob(id string) bool {

@@ -73,6 +73,9 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		}
 		id = legacy.InstallationID()
 	}
+	if !portableimport.ValidInstallationID(id) {
+		return nil, errors.New("portable import legacy installation identity is invalid")
+	}
 	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity (installation_id) VALUES ($1)
 		ON CONFLICT (singleton) DO NOTHING`, id); err != nil {
 		return nil, err
