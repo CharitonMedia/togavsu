@@ -268,6 +268,16 @@ func spaces(value string) bool {
 	return false
 }
 
+// SupportedOriginal reports the single verified source version 1 original
+// this slice can approve. It does not write a file, a row, or a byte.
+func SupportedOriginal(handoff *Handoff, review Review) (DocumentPlan, VersionPlan, error) {
+	document, versions, err := selectedOriginals(handoff, review)
+	if err != nil || len(versions) != one {
+		return DocumentPlan{}, VersionPlan{}, ErrRejected
+	}
+	return document, versions[0], nil
+}
+
 func selectedOriginals(handoff *Handoff, review Review) (DocumentPlan, []VersionPlan, error) {
 	if handoff == nil || handoff.CommitAllowed || !handoff.ReviewBlocked || handoff.DomainWrites != none {
 		return DocumentPlan{}, nil, ErrRejected

@@ -58,6 +58,8 @@
 // both files are ready to insert and share one destination matter. Plan does
 // not write a file, a database row, a route, a permission, or a retention change.
 //
+// SupportedOriginal reports the single verified source version 1 from a
+// handoff and does not write. A longer history stays on Import.
 // Import is the one write in this package. It accepts a handoff with exactly
 // one new matter document whose originals are a contiguous verified history:
 // source numbers 1, 2, 3, and so on, with no gaps, and whose current version
