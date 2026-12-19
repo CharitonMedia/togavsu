@@ -20,6 +20,7 @@ const (
 	gapPhone             = "phone_not_staged"
 	gapArchived          = "archived_not_staged"
 	gapName              = "name_unmapped"
+	gapInvalidName       = "name_invalid"
 	gapCollision         = "identity_collision"
 	gapMalformed         = "identity_malformed"
 	gapUnusable          = "identity_unusable"
@@ -110,6 +111,8 @@ func (r Report) UploadProblem() string {
 			return identityProblem
 		case gapName:
 			return "MyCase contacts and companies must have a nonblank name."
+		case gapInvalidName:
+			return "A MyCase contact or company name contains unsupported text."
 		}
 	}
 	if len(r.Records) == 0 {
@@ -303,7 +306,9 @@ func draftPerson(row Contact) previewDraft {
 	record.MiddleName = row.MiddleName
 	record.FamilyName = row.FamilyName
 	record.FullName = personFullName(row)
-	if record.FullName == nil {
+	if !validContactNames(record.GivenName, record.MiddleName, record.FamilyName, record.FullName) {
+		draft.gaps = append(draft.gaps, Gap{Code: gapInvalidName, Area: areaContacts, Row: row.Row, SourceID: row.SourceID})
+	} else if record.FullName == nil {
 		draft.gaps = append(draft.gaps, Gap{Code: gapName, Area: areaContacts, Row: row.Row, SourceID: row.SourceID})
 	}
 	draft.record = record
@@ -331,7 +336,9 @@ func draftCompany(row Company) previewDraft {
 	if row.Name != nil {
 		record.FullName = normalizedFullName(*row.Name)
 	}
-	if record.FullName == nil {
+	if !validContactNames(row.Name) {
+		draft.gaps = append(draft.gaps, Gap{Code: gapInvalidName, Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
+	} else if record.FullName == nil {
 		draft.gaps = append(draft.gaps, Gap{Code: gapName, Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
 	}
 	draft.record = record
@@ -383,6 +390,15 @@ func normalizedFullName(name string) *string {
 		return nil
 	}
 	return &name
+}
+
+func validContactNames(parts ...*string) bool {
+	for _, part := range parts {
+		if part != nil && !portabledata.ValidContactText(*part) {
+			return false
+		}
+	}
+	return true
 }
 
 func canonicalID(area, sourceID string) string {
@@ -567,6 +583,7 @@ func previewWarnings(report Report) []previewWarning {
 		gapPhone:           "MyCase phone text is not a verified E.164 value and has no source phone identity.",
 		gapArchived:        "MyCase archived text has no verified boolean encoding.",
 		gapName:            "No mapped name was available for the canonical full name.",
+		gapInvalidName:     "A mapped MyCase contact or company name contains unsupported text.",
 		gapCollision:       "Rows that share a MyCase area and ID were left out of the canonical stream.",
 		gapMalformed:       "A MyCase ID was not a usable canonical identity.",
 		gapUnusable:        "A MyCase row had no usable ID.",

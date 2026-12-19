@@ -15,6 +15,11 @@ import (
 
 const contactsSchemaPath = "schemas/contacts.schema.json"
 
+// ValidContactText reports whether a value can be staged as portable contact text.
+func ValidContactText(value string) bool {
+	return !strings.ContainsAny(value, "\r\n\x00") && !strings.Contains(value, "enc:v1:")
+}
+
 const contactsSchema = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",

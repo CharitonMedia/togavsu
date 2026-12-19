@@ -368,7 +368,7 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 	paddedPhoneCSV := []byte("MyCase ID,First Name,Work Phone \nMC-6," + contactName + ",555-0106\n")
 	paddedArchivedCSV := []byte("MyCase ID,First Name,Archived \nMC-7," + contactName + ",yes\n")
 	caseCSV := []byte("MyCase ID,Open Date\nMC-2,01/01/2026\n")
-	backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company,Work Phone,Work Phone\nMC-3,"+companyName+",,\nMC-4,"+heldCompany+",555-0103,555-0104\n")
+	backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company,Work Phone,Work Phone,Automobile\nMC-3,"+companyName+",,,Sedan\nMC-4,"+heldCompany+",555-0103,555-0104,\n")
 
 	for _, tc := range []struct {
 		name, format, entity string
@@ -386,6 +386,9 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 		{"joined archive alias", "mycase_contacts", "contacts", []string{"contacts:MC-12"}, []byte("MyCase ID,First Name,IsArchived\nMC-12," + contactName + ",yes\n")},
 		{"numbered tel alias", "mycase_contacts", "contacts", []string{"contacts:MC-13"}, []byte("MyCase ID,First Name,Tel1\nMC-13," + contactName + ",555-0113\n")},
 		{"cell number alias", "mycase_contacts", "contacts", []string{"contacts:MC-14"}, []byte("MyCase ID,First Name,Cell Number\nMC-14," + contactName + ",555-0114\n")},
+		{"joined work cell", "mycase_contacts", "contacts", []string{"contacts:MC-15"}, []byte("MyCase ID,First Name,WorkCell\nMC-15," + contactName + ",555-0115\n")},
+		{"joined office tel", "mycase_contacts", "contacts", []string{"contacts:MC-16"}, []byte("MyCase ID,First Name,OfficeTel\nMC-16," + contactName + ",555-0116\n")},
+		{"joined fax number", "mycase_contacts", "contacts", []string{"contacts:MC-17"}, []byte("MyCase ID,First Name,FaxNumber\nMC-17," + contactName + ",555-0117\n")},
 		{"cases", "mycase_cases", "matters", []string{"matters:MC-2"}, caseCSV},
 		{"companies backup", "mycase_backup", "contacts", []string{"companies:MC-3", "companies:MC-4"}, backup},
 	} {
@@ -482,6 +485,8 @@ func TestNativeMyCaseUploadRejectsAmbiguousIdentitiesAndNames(t *testing.T) {
 		{"duplicate name header", "MyCase ID,First Name,Last Name,Last Name\nMC-1,Ada,One,Two\n", "name is ambiguous or unreadable"},
 		{"duplicate name header with different casing and whitespace", "MyCase ID,First Name,Last Name,last  name \nMC-1,Ada,One,Two\n", "name is ambiguous or unreadable"},
 		{"invalid name", "MyCase ID,First Name,Last Name\nMC-1,Ada,\xff\n", "name is ambiguous or unreadable"},
+		{"line break in name", "MyCase ID,First Name\nMC-1,\"Ada\nSynthetic\"\nMC-2,Valid\n", "name contains unsupported text"},
+		{"NUL in name part", "MyCase ID,First Name,Middle Name\nMC-1,Ada,A\x00B\nMC-2,Valid,\n", "name contains unsupported text"},
 		{"blank name", "MyCase ID,First Name\nMC-1,\nMC-2,Valid\n", "must have a nonblank name"},
 		{"whitespace name", "MyCase ID,First Name,Last Name\nMC-1, ,\t\n", "must have a nonblank name"},
 		{"missing name column", "MyCase ID\nMC-1\n", "must have a nonblank name"},
@@ -496,12 +501,19 @@ func TestNativeMyCaseUploadRejectsAmbiguousIdentitiesAndNames(t *testing.T) {
 	}
 }
 
-func TestNativeMyCaseBackupRejectsBlankCompanyName(t *testing.T) {
-	backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company\nMC-1,\nMC-2,Valid Ltd\n")
-	upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: backup}
-	archive, err := upload.canonicalArchive(context.Background(), "job")
-	if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), "must have a nonblank name") {
-		t.Fatalf("blank company name produced a preview: %d bytes, error %v", len(archive), err)
+func TestNativeMyCaseBackupRejectsInvalidCompanyNames(t *testing.T) {
+	for _, tc := range []struct{ name, cell, problem string }{
+		{"blank", "", "must have a nonblank name"},
+		{"NUL", "Invalid\x00Ltd", "name contains unsupported text"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company\nMC-1,"+tc.cell+"\nMC-2,Valid Ltd\n")
+			upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: backup}
+			archive, err := upload.canonicalArchive(context.Background(), "job")
+			if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), tc.problem) {
+				t.Fatalf("invalid company name produced a preview: %d bytes, error %v", len(archive), err)
+			}
+		})
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -666,17 +667,19 @@ func fieldsFor(kind areaKind) map[string]headerField {
 	}
 }
 
+const phoneLabelQualifier = `(work|office|home|business|company|contact|personal|day|daytime|evening|main|primary|secondary|alternate|alternative|other|preferred|direct|number|no|extension|ext)`
+
+var phoneLabel = regexp.MustCompile(`^` + phoneLabelQualifier + `*(phone|telephone|tel|mobile|mobilephone|cell|cellular|cellphone|fax)` + phoneLabelQualifier + `*$`)
+
 func unresolvedContactHeader(key string) (headerField, bool) {
-	for _, word := range strings.FieldsFunc(key, func(r rune) bool {
-		return !unicode.IsLetter(r)
-	}) {
-		switch {
-		case strings.Contains(word, "archiv"):
+	words := strings.FieldsFunc(key, func(r rune) bool { return !unicode.IsLetter(r) })
+	for _, word := range words {
+		if strings.Contains(word, "archiv") {
 			return headerField{field: fieldArchived, mode: modeUnresolved}, true
-		case strings.Contains(word, "phone"), strings.Contains(word, "mobile"), strings.HasPrefix(word, "cell"),
-			word == "tel", word == "telno", word == "telnumber", word == "worktel", word == "hometel", word == "daytel", word == "eveningtel", word == "fax":
-			return headerField{field: fieldWorkPhone, mode: modeUnresolved}, true
 		}
+	}
+	if phoneLabel.MatchString(strings.Join(words, "")) {
+		return headerField{field: fieldWorkPhone, mode: modeUnresolved}, true
 	}
 	return headerField{}, false
 }
