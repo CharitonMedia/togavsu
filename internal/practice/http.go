@@ -538,6 +538,13 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 	// to the next; the list shows number, name and status, so its rows need no parties.
 	q := r.URL.Query()
 	matter := domain.ID(q.Get("matter_id"))
+	unchecked := q.Get("conflicts") == "unchecked"
+	if unchecked {
+		if _, err := h.Svc.gate(r.Context(), p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead}); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	if !matter.IsZero() {
 		if err := h.Svc.gateMatter(r.Context(), p, matter, domain.ActionRead); err != nil {
 			writeErr(w, err)
@@ -546,7 +553,7 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, more, err := h.Svc.ListMattersPage(r.Context(), p, MatterQuery{Status: q.Get("status"), Bare: true, Offset: from, Max: limit,
 		Keep: func(m domain.Matter) bool {
-			return (matter.IsZero() || m.ID == matter) && keep(m.Archived) && (q.Get("conflicts") != "unchecked" || h.Svc.unchecked(m.ID))
+			return (matter.IsZero() || m.ID == matter) && keep(m.Archived) && (!unchecked || h.Svc.unchecked(m.ID))
 		}})
 	if err != nil {
 		writeErr(w, err)

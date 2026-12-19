@@ -235,6 +235,28 @@ func TestPGRebuildRetriesAFailedCheck(t *testing.T) {
 		t.Fatalf("flags, checks after a second failed raise %v", n)
 	}
 
+	// Firm ledger and account totals still include the entry while its practice
+	// record is missing.
+	for _, who := range []domain.Principal{e.admin, e.accountant} {
+		filter := EntryFilter{TrustAccountID: e.account}
+		ledger, err := e.svc.Entries(e.ctx, who, filter)
+		if err != nil || len(ledger.Items) != 1 || ledger.Items[0].ID != carried {
+			t.Fatalf("carried-over ledger row missing: %+v %v", ledger, err)
+		}
+		balances, err := e.svc.Balances(e.ctx, who, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range balances {
+			if b.Scope == ScopeAccount && b.BalanceCents != -700 {
+				t.Fatalf("carried-over account total: %+v", b)
+			}
+		}
+		if len(balances) != 3 {
+			t.Fatalf("carried-over balance rows: %+v", balances)
+		}
+	}
+
 	// The cause is fixed; the ledger and the cache are unchanged.
 	now := time.Now().UTC()
 	if _, err := e.practice.InsertMatter(e.ctx, domain.Matter{Meta: domain.Meta{ID: missing, CreatedAt: now, UpdatedAt: now, CreatedBy: domain.SystemUserID},

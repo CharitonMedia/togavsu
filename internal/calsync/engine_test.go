@@ -781,10 +781,51 @@ func TestSyncRefreshesAnExistingBusyCopy(t *testing.T) {
 		t.Fatalf("expected Busy placeholder: %+v", previous)
 	}
 	f.set(SettingDetail, DetailTitle)
+	f.set(SettingPaused, "true")
 	f.pull(f.firm)
+	f.clock.Add(time.Minute)
+	moved := f.at(15, 16)
+	if err := f.fake.OutsideEdit(firmCal, previous.ID, "riley@example-law.test", func(r *Remote) {
+		r.Start, r.End = moved, moved.Add(time.Hour)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.pull(f.firm)
+	stored, err := f.cal.StoredEvent(f.ctx, event.ID)
+	if err != nil || stored.Title != event.Title || stored.Location != event.Location || !stored.Start().Equal(moved) {
+		t.Fatalf("outside move of a Busy copy changed private details: %+v %v", stored, err)
+	}
+	f.set(SettingPaused, "false")
+	if err := f.sync.Flush(f.ctx); err != nil {
+		t.Fatal(err)
+	}
 	current := f.remote(firmCal, event)
-	if current.ID != previous.ID || current.Title != event.Title {
+	if current.ID != previous.ID || current.Title != event.Title || current.Location != event.Location {
 		t.Fatalf("copy after refresh: %+v", current)
+	}
+}
+
+func TestSyncRefreshesBusyCopyOfLinkedExternalEvent(t *testing.T) {
+	f := newFixture(t)
+	start := f.at(16, 15)
+	outside := f.fake.OutsideAdd(firmCal, Remote{Title: "Imported appointment", Start: start, End: start.Add(time.Hour)}, "riley@example-law.test")
+	f.pull(f.firm)
+	rows, err := f.cal.ListEvents(f.ctx, f.jordan, calendar.EventFilter{Origin: calendar.OriginExternal})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("imported events: %+v %v", rows, err)
+	}
+	f.set(SettingDetail, DetailBusy)
+	linked, err := f.sync.LinkEvent(f.ctx, f.jordan, rows[0].ID, f.matter.ID, calendar.KindClientMeeting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old := f.remote(firmCal, linked); old.ID != outside.ID || old.Title != calendar.BusyTitle {
+		t.Fatalf("expected original copy with Busy title: %+v", old)
+	}
+	f.set(SettingDetail, DetailTitle)
+	f.pull(f.firm)
+	if current := f.remote(firmCal, linked); current.ID != outside.ID || current.Title != linked.Title {
+		t.Fatalf("linked imported copy after refresh: %+v", current)
 	}
 }
 

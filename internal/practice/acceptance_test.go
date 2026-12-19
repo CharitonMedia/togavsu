@@ -982,3 +982,12 @@ func postForm(t *testing.T, svc *Service, p domain.Principal, path string, form 
 	h.Routes().ServeHTTP(res, req)
 	return res.Code, res.Body.String()
 }
+
+func TestMatterListRefusesClientConflictFilter(t *testing.T) {
+	svc := New(NewMemory(), nil)
+	caller := person(tid(9), domain.RoleClient)
+	status, body := getAPI(t, svc, caller, "/practice/matters?conflicts=unchecked")
+	if status < 400 || status >= 500 {
+		t.Fatalf("client conflict filter: %d %s", status, body)
+	}
+}

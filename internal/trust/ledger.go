@@ -55,7 +55,7 @@ func (s *Service) visibleEntries(ctx context.Context, who domain.Principal, f En
 	if f.ToDate != "" && !validDate(f.ToDate) {
 		return nil, domain.Invalid("to_date", "use YYYY-MM-DD")
 	}
-	rd, err := s.reader(ctx, who, f.MatterID)
+	rd, err := s.ledgerReader(ctx, who, f.MatterID)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +92,7 @@ func (s *Service) NewestEntries(ctx context.Context, who domain.Principal, f Ent
 // skipping from of them, at most n, and whether more follow. It reads newest-first
 // batches until it has them rather than the whole ledger.
 func (s *Service) ledgerPage(ctx context.Context, who domain.Principal, f EntryFilter, from, n int) ([]Entry, bool, error) {
-	rd, err := s.reader(ctx, who, f.MatterID)
+	rd, err := s.ledgerReader(ctx, who, f.MatterID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -139,7 +139,7 @@ func (s *Service) Balances(ctx context.Context, who domain.Principal, f EntryFil
 	if clientOnly(who) {
 		return nil, domain.NotFound("trust")
 	}
-	rd, err := s.reader(ctx, who, f.MatterID)
+	rd, err := s.ledgerReader(ctx, who, f.MatterID)
 	if err != nil {
 		return nil, err
 	}

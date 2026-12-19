@@ -120,7 +120,7 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, res *PullResu
 		return err
 	}
 	for _, c := range copies {
-		if !c.Busy || c.Source || c.State != StateSent || c.Pending != "" {
+		if !c.Busy || c.State != StateSent || c.Pending != "" {
 			continue
 		}
 		row, err := e.cal.StoredEvent(ctx, c.EventID)
@@ -129,6 +129,9 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, res *PullResu
 		}
 		if err != nil {
 			return err
+		}
+		if row.IsExternal() {
+			continue
 		}
 		targets, err := e.targets(ctx, row, nil)
 		if err != nil {
@@ -140,7 +143,7 @@ func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, res *PullResu
 			}
 			w := &write{e: e, pull: lk.run}
 			if paused {
-				err = e.queue(ctx, w, c, OpUpdate, false)
+				err = e.queue(ctx, w, c, OpUpdate)
 			} else {
 				err = e.pushOne(ctx, w, c, t, calendar.Event{}, row)
 			}
@@ -195,7 +198,7 @@ func (e *Engine) backfill(ctx context.Context, lk linked, win Window, res *PullR
 				return err
 			}
 			if paused {
-				err = e.queue(ctx, w, c, OpCreate, t.detail == DetailBusy)
+				err = e.queue(ctx, w, c, OpCreate)
 			} else {
 				err = e.pushOne(ctx, w, c, t, calendar.Event{}, row)
 			}
@@ -529,7 +532,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 		return err
 	}
 	if paused {
-		err = e.queue(ctx, w, c, OpCreate, destination.detail == DetailBusy)
+		err = e.queue(ctx, w, c, OpCreate)
 	} else {
 		err = e.pushOne(ctx, w, c, destination, calendar.Event{}, row)
 	}

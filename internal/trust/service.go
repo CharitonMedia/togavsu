@@ -166,9 +166,10 @@ func (s *Service) allow(ctx context.Context, who domain.Principal, res domain.Re
 // readable is one caller's per-matter read check for list filtering: roles for firm
 // users, client scope for a client.
 type readable struct {
-	s    *Service
-	who  domain.Principal
-	seen map[domain.ID]bool
+	s          *Service
+	who        domain.Principal
+	seen       map[domain.ID]bool
+	firmLedger bool
 }
 
 func (s *Service) reader(ctx context.Context, who domain.Principal, matter domain.ID) (*readable, error) {
@@ -183,8 +184,20 @@ func (s *Service) reader(ctx context.Context, who domain.Principal, matter domai
 	return rd, nil
 }
 
+// ledgerReader keeps the financial ledger authoritative for firm readers even
+// while a carried-over matter is waiting to be restored. Explicit matter filters
+// still go through reader's existence and access check.
+func (s *Service) ledgerReader(ctx context.Context, who domain.Principal, matter domain.ID) (*readable, error) {
+	rd, err := s.reader(ctx, who, matter)
+	if err != nil {
+		return nil, err
+	}
+	rd.firmLedger = !clientOnly(who)
+	return rd, nil
+}
+
 func (r *readable) ok(ctx context.Context, matter domain.ID) (bool, error) {
-	if matter.IsZero() {
+	if matter.IsZero() || r.firmLedger {
 		return true, nil
 	}
 	if v, hit := r.seen[matter]; hit {
