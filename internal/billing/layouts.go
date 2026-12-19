@@ -131,11 +131,12 @@ var screenDecls = []screenDecl{
 // Layouts lists the billing screens whose panels users arrange, for the core to register
 // with the dashboard's layout store.
 func Layouts() []pagelayout.Page {
-	out := make([]pagelayout.Page, 0, len(screenDecls))
+	out := make([]pagelayout.Page, 0, len(screenDecls)+len(payScreens))
 	for _, s := range screenDecls {
 		out = append(out, s.Page)
 	}
-	return out
+	// The payment screens the core draws (planlayouts.go).
+	return append(out, PayLayouts()...)
 }
 
 func layoutFor(tpl string) (screenDecl, bool) {
