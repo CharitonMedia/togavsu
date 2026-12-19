@@ -116,7 +116,7 @@ func (p *Provider) ListChanges(ctx context.Context, calendarID, state string, w 
 // in the firm's zone.
 func (p *Provider) remote(_ context.Context, _ string, ev Event) (calsync.Remote, error) {
 	r := calsync.Remote{ID: ev.ID, ETag: ev.ETag, SeriesID: ev.RecurringEventID, Title: ev.Summary, Description: ev.Description,
-		Location: ev.Location, Visibility: ev.Visibility, TogavsuID: ev.TogavsuID(), Deleted: ev.Cancelled()}
+		Location: ev.Location, TogavsuID: ev.TogavsuID(), Deleted: ev.Cancelled()}
 	// The Events resource names no editor (Event.ChangedBy); ListChanges says how the
 	// history line for a change made in Google names one (PRD 6.5, CAL-05).
 	r.ChangedBy = ev.ChangedBy()
@@ -192,10 +192,6 @@ func event(pay calsync.Payload) Event {
 	ev := Event{Summary: pay.Title, Description: pay.Description, Location: pay.Location, Transparency: "opaque"}
 	if pay.Busy {
 		ev.Visibility = "private"
-	} else if pay.Visibility != "" {
-		ev.Visibility = pay.Visibility
-	} else if pay.RestoreVisibility {
-		ev.Visibility = "default"
 	}
 	if pay.AllDay {
 		loc := time.UTC

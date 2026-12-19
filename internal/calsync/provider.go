@@ -66,10 +66,6 @@ type Payload struct {
 	// TimeZone is the firm's IANA zone. An all-day event's dates are its Start and End
 	// (exclusive) in this zone.
 	TimeZone string
-	// RestoreVisibility clears the privacy assigned by a Togavsu Busy copy.
-	RestoreVisibility bool
-	// Visibility preserves the provider value when compensating for a write.
-	Visibility string
 }
 
 // Remote is one event as an outside calendar holds it. An event of a recurring series
@@ -78,9 +74,7 @@ type Remote struct {
 	ID       string
 	ETag     string
 	SeriesID string
-	// Visibility is the provider visibility, when returned by the provider.
-	Visibility string
-	Title      string
+	Title    string
 	// Description is read for the record only; Togavsu never takes notes from outside.
 	Description string
 	Location    string

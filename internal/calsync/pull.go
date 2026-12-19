@@ -138,7 +138,7 @@ func (e *Engine) backfill(ctx context.Context, lk linked, win Window, res *PullR
 				return err
 			}
 			if paused {
-				err = e.queue(ctx, w, c, OpCreate)
+				err = e.queue(ctx, w, c, OpCreate, t.detail == DetailBusy)
 			} else {
 				err = e.pushOne(ctx, w, c, t, calendar.Event{}, row)
 			}
@@ -371,19 +371,7 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 		}
 		next.Location = r.Location
 	}
-	c.ETag, c.ExternalUpdated, c.LastPushed = r.ETag, r.Updated, now
-	// Reading outside changes cannot deliver a queued change in disclosure level.
-	keepUpdate := false
-	if c.Pending == OpUpdate {
-		detail, err := e.setting(ctx, SettingDetail)
-		if err != nil {
-			return err
-		}
-		keepUpdate = c.Busy != (detail == DetailBusy)
-	}
-	if !keepUpdate {
-		c.State, c.Pending, c.LastError, c.Attempts = StateSent, "", "", noTries
-	}
+	c.ETag, c.ExternalUpdated, c.LastPushed, c.State, c.Pending, c.LastError, c.Attempts = r.ETag, r.Updated, now, StateSent, "", "", noTries
 	if sameFields(row, next) {
 		res.Unneeded++
 		return e.d.Store.PutCopy(ctx, c)
@@ -484,7 +472,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 		return err
 	}
 	if paused {
-		err = e.queue(ctx, w, c, OpCreate)
+		err = e.queue(ctx, w, c, OpCreate, destination.detail == DetailBusy)
 	} else {
 		err = e.pushOne(ctx, w, c, destination, calendar.Event{}, row)
 	}
