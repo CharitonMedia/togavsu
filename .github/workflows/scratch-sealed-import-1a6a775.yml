@@ -1,0 +1,113 @@
+# Temporary scratch workflow: hosted checks of candidate 1a6a775ab12bcd673100f31070e24993cda92cc3.
+# Runs only on its own scratch branch, on GitHub-hosted runners, against synthetic Postgres.
+# The branch is deleted after the run.
+name: Scratch sealed import 1a6a775
+on:
+  push:
+    branches: ['scratch/sealed-import-1a6a775-20261219144119']
+permissions:
+  contents: read
+env:
+  CANDIDATE: 1a6a775ab12bcd673100f31070e24993cda92cc3
+  WORKFLOW_FILE: .github/workflows/scratch-sealed-import-1a6a775.yml
+jobs:
+  checks:
+    name: Candidate checks
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: togavsu
+          POSTGRES_PASSWORD: synthetic-postgres-password
+          POSTGRES_DB: togavsu
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U togavsu -d togavsu"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the tree is the candidate plus this workflow only
+        id: verify
+        run: |
+          set -eu
+          echo "HEAD $(git rev-parse HEAD)"
+          parent=$(git rev-parse HEAD^)
+          echo "parent $parent"
+          test "$parent" = "$CANDIDATE" || { echo "parent is not the candidate" >&2; exit 1; }
+          changed=$(git diff --name-only "$CANDIDATE" HEAD)
+          echo "changed vs candidate: $changed"
+          test "$changed" = "$WORKFLOW_FILE" || { echo "tree differs from the candidate beyond this workflow" >&2; exit 1; }
+          test -z "$(git status --porcelain)"
+      - name: Prepared transactions on in Postgres
+        run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }}
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.27"
+      - name: gofmt
+        id: gofmt
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        run: |
+          out=$(gofmt -l cmd internal api web)
+          if [ -n "$out" ]; then echo "$out"; echo "gofmt found unformatted files" >&2; exit 1; fi
+          echo "gofmt clean"
+      - name: go vet
+        id: vet
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        run: go vet ./...
+      - name: Encryption off - single, history, replay, unknown outcome
+        id: sealed
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        run: |
+          set -u
+          go test -count=1 -timeout 0 -v -run '^(TestPGPortableOriginalIsSealedWithEncryptionOff|TestPGPortableHistoryIsSealedWithEncryptionOff)$' ./internal/files/ >sealed.log 2>&1; rc=$?
+          cat sealed.log
+          for n in TestPGPortableOriginalIsSealedWithEncryptionOff TestPGPortableHistoryIsSealedWithEncryptionOff; do
+            grep -q -- "--- PASS: $n " sealed.log || { echo "$n did not pass" >&2; rc=1; }
+          done
+          if grep -E -- '--- SKIP' sealed.log; then echo "a test was skipped" >&2; rc=1; fi
+          exit $rc
+      - name: Retained-adapter cleanup
+        id: cleanup
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        run: |
+          set -u
+          go test -count=1 -timeout 0 -v -run '^TestDropObject' ./internal/files/ >cleanup.log 2>&1; rc=$?
+          cat cleanup.log
+          for n in TestDropObjectUsesTheCarriedAdapter TestDropObjectLogsAFailedDelete; do
+            grep -q -- "--- PASS: $n " cleanup.log || { echo "$n did not pass" >&2; rc=1; }
+          done
+          if grep -E -- '--- SKIP' cleanup.log; then echo "a test was skipped" >&2; rc=1; fi
+          exit $rc
+      - name: Affected files and portable packages (full)
+        id: packages
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        run: |
+          set -u
+          pkgs=$(go list ./internal/files/ ./internal/portable... ./pkg/modulekit/)
+          echo "$pkgs"
+          go test -count=1 -timeout 0 -v $pkgs >packages.log 2>&1; rc=$?
+          grep -E -- '^(ok|FAIL|---|\?)' packages.log | grep -v -- '--- PASS' || true
+          echo "=== failures"; grep -E -- '--- FAIL' packages.log || echo none
+          echo "=== skips"; grep -E -A2 -- '--- SKIP' packages.log || echo none
+          echo "=== pass count: $(grep -c -- '--- PASS' packages.log)"
+          if [ "$rc" -ne 0 ]; then echo "=== full log of failing run"; cat packages.log; fi
+          exit $rc
+      - name: Targeted race (files portable and cleanup tests)
+        id: race
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        run: |
+          set -u
+          go test -count=1 -timeout 0 -race -short -v -run 'Portable|DropObject|Sealed' ./internal/files/ >race.log 2>&1; rc=$?
+          grep -E -- '^(ok|FAIL|--- FAIL|--- SKIP|WARNING: DATA RACE)' race.log || true
+          echo "=== pass count: $(grep -c -- '--- PASS' race.log)"
+          if [ "$rc" -ne 0 ]; then cat race.log; fi
+          exit $rc
