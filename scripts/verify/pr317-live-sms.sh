@@ -12,11 +12,11 @@ checkout() {
 checkout baseline https://github.com/CharitonMedia/togavsu.git 88fc32c9648b3ce21bc5af9089325073651a30ff
 checkout texting https://github.com/CharitonMedia/togavsu-texting.git 5667658baade44c747ebe6df294d0ec2c9041970
 checkout signing https://github.com/CharitonMedia/togavsu-lawpay-docuseal.git a6bae47ef5a76c8b8e227d7ad7bebbfa1058a6fe
-checkout candidate-source https://github.com/CharitonMedia/togavsu.git b012882bdf4df7563f861a1cb40a3b4bc952bb33
+checkout candidate-source https://github.com/CharitonMedia/togavsu.git f384be68238c8075fda91d4b85fd2bd47dee4a72
 mkdir -p "$build/candidate-source/cmd/pr317-sms-upgrade"
 cp "$root/cmd/pr317-sms-upgrade/main.go" "$build/candidate-source/cmd/pr317-sms-upgrade/main.go"
 (cd "$build/candidate-source" && go build -o "$build/candidate" ./cmd/pr317-sms-upgrade)
-(cd "$build/candidate-source" && go test -count=1 -v ./internal/calsync ./internal/practice ./internal/trust -run '^(TestSyncRefreshesAnExistingBusyCopy|TestSyncRefreshesBusyCopyOfLinkedExternalEvent|TestMatterListRefusesClientConflictFilter|TestPGRebuildRetriesAFailedCheck)$')
+(cd "$build/candidate-source" && go test -count=1 -v ./internal/calsync ./internal/practice ./internal/trust -run '^(TestSyncRefreshesAnExistingBusyCopy|TestSyncRefreshesBusyCopyOfLinkedExternalEvent|TestMatterListRefusesClientConflictFilter|TestPGRebuildRetriesAFailedCheck|TestPGReports|TestSyncDoesNotRefreshAnOutOfWindowBusyCopy)$')
 export SMS_CANDIDATE="$build/candidate"
 cd "$build/signing"
 go mod edit -replace "github.com/CharitonMedia/togavsu=$build/baseline"
