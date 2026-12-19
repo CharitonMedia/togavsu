@@ -1,0 +1,22 @@
+# Temporary scratch workflow: show gofmt's diff for candidate 1a6a775. Deleted after the run.
+name: Scratch gofmt diff 1a6a775
+on:
+  push:
+    branches: ['scratch/sealed-import-1a6a775-gofmt-20261219144703']
+permissions:
+  contents: read
+jobs:
+  gofmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          test "$(git rev-parse HEAD^)" = 1a6a775ab12bcd673100f31070e24993cda92cc3
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/scratch-sealed-import-1a6a775-gofmt.yml
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.27"
+      - run: go version; gofmt -l cmd internal api web; gofmt -d internal/files/drop_object_test.go
