@@ -1,15 +1,15 @@
 {{template "practice-arranged" .Arranged}}
 
 {{define "pp-practice-activity-tabs"}}<nav class="tabs" aria-label="Activity tabs">
-  <a href="/practice/activity?tab=all{{if .Feed.MatterID}}&matter_id={{.Feed.MatterID}}{{end}}">All ({{.Feed.All}})</a>
-  <a href="/practice/activity?tab=clients{{if .Feed.MatterID}}&matter_id={{.Feed.MatterID}}{{end}}">Clients ({{.Feed.Clients}})</a>
-  <a href="/practice/activity?tab=staff{{if .Feed.MatterID}}&matter_id={{.Feed.MatterID}}{{end}}">Staff ({{.Feed.Staff}})</a>
-  <a href="/practice/activity?tab=agents{{if .Feed.MatterID}}&matter_id={{.Feed.MatterID}}{{end}}">Agents ({{.Feed.Agents}})</a>
+  <a href="/practice/activity?tab=all">All ({{.Feed.All}})</a>
+  <a href="/practice/activity?tab=clients">Clients ({{.Feed.Clients}})</a>
+  <a href="/practice/activity?tab=staff">Staff ({{.Feed.Staff}})</a>
+  <a href="/practice/activity?tab=agents">Agents ({{.Feed.Agents}})</a>
 </nav>{{end}}
 
 {{define "pp-practice-activity-people"}}<p>
 {{range .Feed.People}}
-  <a href="/practice/activity?tab=staff&user={{.ID}}{{if $.Feed.MatterID}}&matter_id={{$.Feed.MatterID}}{{end}}">{{.Name}} ({{.Count}})</a>
+  <a href="/practice/activity?tab=staff&user={{.ID}}">{{.Name}} ({{.Count}})</a>
 {{end}}
 </p>{{end}}
 
@@ -27,4 +27,4 @@
 {{else}}
   <p>No activity for this tab or person in the feed's date range. An admin sets the range under Administrative &gt; Lists and search.</p>
 {{end}}
-{{if .Feed.Next}}<p><a href="/practice/activity?tab={{.Feed.Tab}}&user={{.Feed.UserID}}&cursor={{.Feed.Next}}{{if .Feed.MatterID}}&matter_id={{.Feed.MatterID}}{{end}}">Next page</a></p>{{end}}{{end}}
+{{if .Feed.Next}}<p><a href="/practice/activity?tab={{.Feed.Tab}}&user={{.Feed.UserID}}&cursor={{.Feed.Next}}">Next page</a></p>{{end}}{{end}}

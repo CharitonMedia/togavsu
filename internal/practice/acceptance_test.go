@@ -87,30 +87,6 @@ func TestAC003EveryFirmUserSeesEveryMatter(t *testing.T) {
 	if status != 200 || !strings.Contains(apiBody, string(second.ID)) {
 		t.Fatalf("api list %d %s", status, apiBody)
 	}
-	unassigned := makeMatter(t, svc, admin, area, "Unassigned open matter", "")
-	archived := makeMatter(t, svc, admin, area, "Archived open matter", staff.UserID)
-	if _, err := svc.ArchiveMatter(ctx, admin, archived.ID); err != nil {
-		t.Fatal(err)
-	}
-	widget, err = svc.OpenMattersWidget(ctx, staff)
-	if err != nil || widgetHas(widget, unassigned.ID) || widgetHas(widget, archived.ID) || len(widget.Rows) != 2 {
-		t.Fatalf("widget rows: %+v %v", widget.Rows, err)
-	}
-	filters := url.Values{}
-	for k, v := range widget.Query {
-		filters.Set(k, v)
-	}
-	drilldown := getHTML(t, svc, staff, widget.PagePath+"?"+filters.Encode())
-	for _, visible := range []string{openMatter.Name, second.Name} {
-		if !strings.Contains(drilldown, visible) {
-			t.Fatalf("widget destination omitted %q", visible)
-		}
-	}
-	for _, hidden := range []string{unassigned.Name, archived.Name} {
-		if strings.Contains(drilldown, hidden) {
-			t.Fatalf("widget destination included %q", hidden)
-		}
-	}
 	// A client who is not a party on the matter keeps client scope.
 	if _, err := svc.GetMatter(ctx, person(tid(9), domain.RoleClient), second.ID); !isCode(err, domain.CodeNotFound) {
 		t.Fatalf("client get: %v", err)
@@ -1005,13 +981,4 @@ func postForm(t *testing.T, svc *Service, p domain.Principal, path string, form 
 	res := httptest.NewRecorder()
 	h.Routes().ServeHTTP(res, req)
 	return res.Code, res.Body.String()
-}
-
-func TestMatterListRefusesClientConflictFilter(t *testing.T) {
-	svc := New(NewMemory(), nil)
-	caller := person(tid(9), domain.RoleClient)
-	status, body := getAPI(t, svc, caller, "/practice/matters?conflicts=unchecked")
-	if status < 400 || status >= 500 {
-		t.Fatalf("client conflict filter: %d %s", status, body)
-	}
 }

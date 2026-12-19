@@ -203,31 +203,6 @@ source = EXCLUDED.source, attempts = EXCLUDED.attempts`,
 	return err
 }
 
-func (p *Postgres) SaveRefresh(ctx context.Context, before, after Copy) (bool, error) {
-	var id string
-	err := p.q(ctx).QueryRowContext(ctx, `UPDATE calendar_event_copies
-SET external_event_id = $2, external_etag = $3, external_updated_at = $4, last_pushed_at = $5,
-    state = $6, last_error = $7, busy = $8, attempts = $9
-WHERE id = $1 AND external_event_id = $10 AND external_etag = $11 AND last_pushed_at IS NOT DISTINCT FROM $12
-  AND state = $13 AND pending_op = $14 AND pending_seq = $15 AND busy = $16 AND attempts = $17 RETURNING id`,
-		string(before.ID), nullText(after.ExternalID), after.ETag, nullTime(after.ExternalUpdated), nullTime(after.LastPushed),
-		after.State, after.LastError, bit(after.Busy), after.Attempts,
-		before.ExternalID, before.ETag, nullTime(before.LastPushed), before.State, before.Pending, before.Seq, bit(before.Busy), before.Attempts).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-func (p *Postgres) AckQueuedRefresh(ctx context.Context, before, after Copy) error {
-	_, err := p.q(ctx).ExecContext(ctx, `UPDATE calendar_event_copies
-SET external_event_id = $2, external_etag = $3, external_updated_at = $4, busy = $5
-WHERE id = $1 AND external_event_id = $6 AND external_etag = $7 AND pending_seq > $8 AND pending_op <> ''`,
-		string(before.ID), nullText(after.ExternalID), after.ETag, nullTime(after.ExternalUpdated), bit(after.Busy),
-		before.ExternalID, before.ETag, before.Seq)
-	return err
-}
-
 func (p *Postgres) DeleteCopy(ctx context.Context, id domain.ID) error {
 	_, err := p.q(ctx).ExecContext(ctx, `DELETE FROM calendar_event_copies WHERE id = $1`, string(id))
 	return err

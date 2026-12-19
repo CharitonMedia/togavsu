@@ -356,11 +356,11 @@ func TestLawPayMissedChargeEmailRecipientsAndContent(t *testing.T) {
 			if !errors.As(err, &pe) || pe.TransactionID == "" || !strings.Contains(pe.Message, "contact the firm") {
 				t.Fatalf("charged failure %v", err)
 			}
-			if len(f.mail.sent) != 2 || !reflect.DeepEqual(f.mail.sent[1].To, []string{"extra@example.test"}) {
-				t.Fatalf("sent %+v", f.mail.sent)
+			if len(f.mail.sent) != 1 {
+				t.Fatalf("sent %d messages", len(f.mail.sent))
 			}
 			msg := f.mail.sent[0]
-			want := []string{"admin2@example.test", "admin@example.test", "attorney@example.test"}
+			want := []string{"admin2@example.test", "admin@example.test", "attorney@example.test", "extra@example.test"}
 			sort.Strings(msg.To)
 			if !reflect.DeepEqual(msg.To, want) {
 				t.Fatalf("recipients %v", msg.To)

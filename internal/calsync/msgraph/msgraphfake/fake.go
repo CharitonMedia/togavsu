@@ -882,10 +882,6 @@ func (s *Server) oneEvent(w http.ResponseWriter, r *http.Request, c *calendar, i
 		}
 		writeJSON(w, http.StatusOK, out)
 	case http.MethodPatch:
-		if tag := r.Header.Get("If-Match"); tag != "" && tag != eventETag(e) {
-			graphError(w, http.StatusPreconditionFailed, "ErrorIrresolvableConflict", "The change key does not match the current event.")
-			return
-		}
 		if isOcc {
 			graphError(w, http.StatusBadRequest, "ErrorInvalidRequest", "The fake doesn't edit single occurrences.")
 			return
@@ -937,10 +933,6 @@ func expandedProperty(v string) string {
 	return ""
 }
 
-func eventETag(e *Event) string {
-	return `W/"` + e.ChangeKey + `"`
-}
-
 // eventJSON renders an event or one instance of it. Extended properties
 // appear only when $expand names one that is set, as in Graph.
 func (s *Server) eventJSON(e *Event, start, end time.Time, typ, series string, utc bool, prop string) map[string]any {
@@ -953,7 +945,7 @@ func (s *Server) eventJSON(e *Event, start, end time.Time, typ, series string, u
 		zone, loc = mailboxZone, time.FixedZone("PST", -8*3600)
 	}
 	out := map[string]any{
-		"@odata.etag":          eventETag(e),
+		"@odata.etag":          `W/"` + e.ChangeKey + `"`,
 		"id":                   e.ID,
 		"createdDateTime":      e.Created.Format("2006-01-02T15:04:05.0000000Z"),
 		"lastModifiedDateTime": e.LastModified.Format("2006-01-02T15:04:05.0000000Z"),

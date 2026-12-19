@@ -68,12 +68,12 @@ func TestNoGoMarkBeforeRefundAndReversalFailure(t *testing.T) {
 	if !strings.Contains(diagnostic.String(), id) || !strings.Contains(diagnostic.String(), "No-Go refund") {
 		t.Fatal("process log omitted refund receipt", diagnostic.String())
 	}
-	if countKind(t, f, "payment_error_log") != 1 || len(f.mail.sent) != 2 || !reflect.DeepEqual(f.mail.sent[1].To, []string{"extra@example.test"}) {
+	if countKind(t, f, "payment_error_log") != 1 || len(f.mail.sent) != 1 {
 		t.Fatal("missing diagnostic or missed-charge email")
 	}
 	msg := f.mail.sent[0]
 	sort.Strings(msg.To)
-	if !reflect.DeepEqual(msg.To, []string{"admin@example.test", "attorney@example.test"}) {
+	if !reflect.DeepEqual(msg.To, []string{"admin@example.test", "attorney@example.test", "extra@example.test"}) {
 		t.Fatalf("recipients %v", msg.To)
 	}
 	for _, value := range []string{"No-Go refund", id, string(matter), string(contact), "17500", "operating"} {

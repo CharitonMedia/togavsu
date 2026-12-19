@@ -91,9 +91,6 @@ func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error)
 			return res, e.failed(ctx, link, "", err)
 		}
 	}
-	if err := e.refreshBusyCopies(ctx, lk, win, &res); err != nil {
-		return res, e.failed(ctx, link, "", err)
-	}
 	if link, err = e.d.Store.Link(ctx, id); err != nil {
 		return res, err
 	}
@@ -103,98 +100,6 @@ func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error)
 	}
 	return res, e.auditNote(ctx, auditNote{link: link.ID, field: "pull", text: fmt.Sprintf("Read %s: %d added, %d changed, %d removed, %d put back",
 		lk.label(), res.Added, res.Changed, res.Removed, res.PutBack)})
-}
-
-// refreshBusyCopies replaces stale Busy placeholders on still-eligible links.
-func (e *Engine) refreshBusyCopies(ctx context.Context, lk linked, win Window, res *PullResult) error {
-	detail, err := e.setting(ctx, SettingDetail)
-	if err != nil || detail == DetailBusy {
-		return err
-	}
-	paused, err := e.Paused(ctx)
-	if err != nil || paused {
-		return err
-	}
-	copies, err := e.d.Store.LinkCopies(ctx, lk.link.ID)
-	if err != nil {
-		return err
-	}
-	for _, c := range copies {
-		if !c.Busy || c.State != StateSent || c.Pending != "" || c.ExternalID == "" || c.ETag == "" {
-			continue
-		}
-		row, err := e.cal.StoredEvent(ctx, c.EventID)
-		if isMissing(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if row.IsExternal() || !win.Contains(row.Start(), row.End()) {
-			continue
-		}
-		targets, err := e.targets(ctx, row, nil)
-		if err != nil {
-			return err
-		}
-		for _, t := range targets {
-			if t.link.ID != lk.link.ID || t.detail == DetailBusy {
-				continue
-			}
-			// This is a refresh of an existing copy, never a new event or a
-			// queued edit. The next pull re-evaluates it after any outside changes.
-			pay, err := e.render(ctx, row, t.detail)
-			if err != nil {
-				return err
-			}
-			pay.IfMatch, pay.RestoreVisibility = c.ETag, true
-			before := c
-			remote, err := lk.provider.Patch(ctx, lk.link.ExternalCalendarID, c.ExternalID, pay)
-			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrPrecondition) {
-				break
-			}
-			if err != nil {
-				lk.run.lastError = plainError(e.failed(ctx, lk.link, c.EventID, err))
-				// A refresh has no pending operation. SyncNow resets its retry budget
-				// for the next pull, leaving it outside the pre-pull write queue.
-				c.LastError = plainError(err)
-				c.Attempts++
-				if c.Attempts >= lk.run.limit {
-					c.State = StateFailed
-				}
-				saved, err := e.d.Store.SaveRefresh(ctx, before, c)
-				if err != nil {
-					return err
-				}
-				if saved && c.State == StateFailed {
-					if err := e.auditNote(ctx, gaveUp(c)); err != nil {
-						return err
-					}
-				}
-				break
-			}
-			c.ExternalID, c.ETag, c.ExternalUpdated, c.LastPushed, c.Busy = remote.ID, remote.ETag, remote.Updated, e.now(), false
-			c.LastError, c.Attempts = "", noTries
-			saved, err := e.d.Store.SaveRefresh(ctx, before, c)
-			if err != nil {
-				return err
-			}
-			if !saved {
-				// The next pull must recognize our own write without consuming a
-				// local edit that was queued while the provider call was in flight.
-				if err := e.d.Store.AckQueuedRefresh(ctx, before, c); err != nil {
-					return err
-				}
-				break
-			}
-			if err := e.auditNote(ctx, auditNote{link: lk.link.ID, field: "push", text: fmt.Sprintf("Refreshed calendar event %s", c.EventID)}); err != nil {
-				return err
-			}
-			res.Sent++
-			break
-		}
-	}
-	return nil
 }
 
 // backfill sends Togavsu's events in the window to a calendar linked for the first time.
@@ -233,7 +138,7 @@ func (e *Engine) backfill(ctx context.Context, lk linked, win Window, res *PullR
 				return err
 			}
 			if paused {
-				err = e.queue(ctx, w, c, OpCreate)
+				err = e.queue(ctx, w, c, OpCreate, t.detail == DetailBusy)
 			} else {
 				err = e.pushOne(ctx, w, c, t, calendar.Event{}, row)
 			}
@@ -567,7 +472,7 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 		return err
 	}
 	if paused {
-		err = e.queue(ctx, w, c, OpCreate)
+		err = e.queue(ctx, w, c, OpCreate, destination.detail == DetailBusy)
 	} else {
 		err = e.pushOne(ctx, w, c, destination, calendar.Event{}, row)
 	}

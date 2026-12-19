@@ -12,28 +12,25 @@ import (
 // OpenMattersWidget lists the caller's open matters.
 func (s *Service) OpenMattersWidget(ctx context.Context, p domain.Principal) (Widget, error) {
 	var every int
-	return s.OpenMattersWidgetTop(ctx, p, "", every)
+	return s.OpenMattersWidgetTop(ctx, p, every)
 }
 
 // OpenMattersWidgetTop is OpenMattersWidget's first max rows in list order (zero is every
 // row); it stops checking matters once it has them.
-func (s *Service) OpenMattersWidgetTop(ctx context.Context, p domain.Principal, matter domain.ID, max int) (Widget, error) {
-	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matter}); err != nil {
+func (s *Service) OpenMattersWidgetTop(ctx context.Context, p domain.Principal, max int) (Widget, error) {
+	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead}); err != nil {
 		return Widget{}, err
 	}
 	widget := Widget{
 		ID: "my-open-matters", Title: "My open matters", PagePath: "/practice/matters",
-		Query: map[string]string{"status": StatusOpen, "mine": "true"}, Rows: []WidgetRow{},
-	}
-	if !matter.IsZero() {
-		widget.Query["matter_id"] = string(matter)
+		Query: map[string]string{"status": StatusOpen}, Rows: []WidgetRow{},
 	}
 	s.eachMatterInOrder(func(k *MatterKey) bool {
-		if (!matter.IsZero() && k.ID != matter) || k.Status != StatusOpen || !matterAssignedTo(p.UserID, k.ResponsibleAttorneyID, k.AssignedStaffID) || !s.visibleMatter(ctx, p, k.ID) {
+		if k.Status != StatusOpen || k.ResponsibleAttorneyID != p.UserID && k.AssignedStaffID != p.UserID || !s.visibleMatter(ctx, p, k.ID) {
 			return true
 		}
 		row, err := s.db.Matter(ctx, k.ID)
-		if err != nil || row.Archived {
+		if err != nil {
 			return true
 		}
 		widget.Rows = append(widget.Rows, WidgetRow{
@@ -43,10 +40,6 @@ func (s *Service) OpenMattersWidgetTop(ctx context.Context, p domain.Principal, 
 		return len(widget.Rows) != max
 	})
 	return widget, nil
-}
-
-func matterAssignedTo(user, attorney, staff domain.ID) bool {
-	return !user.IsZero() && (user == attorney || user == staff)
 }
 
 // eachMatterInOrder calls fn with every matter's key in list order (open first, newest
@@ -100,27 +93,24 @@ func (h *matterHeap) Pop() any {
 // ConflictWidget lists matters with an unchecked party.
 func (s *Service) ConflictWidget(ctx context.Context, p domain.Principal) (Widget, error) {
 	var every int
-	return s.ConflictWidgetTop(ctx, p, "", every)
+	return s.ConflictWidgetTop(ctx, p, every)
 }
 
 // ConflictWidgetTop is ConflictWidget's first max rows in list order (zero is every row).
-func (s *Service) ConflictWidgetTop(ctx context.Context, p domain.Principal, matter domain.ID, max int) (Widget, error) {
-	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matter}); err != nil {
+func (s *Service) ConflictWidgetTop(ctx context.Context, p domain.Principal, max int) (Widget, error) {
+	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead}); err != nil {
 		return Widget{}, err
 	}
 	widget := Widget{
 		ID: "pending-conflict-checks", Title: "Pending conflict checks", PagePath: "/practice/matters",
 		Query: map[string]string{"conflicts": "unchecked"}, Rows: []WidgetRow{},
 	}
-	if !matter.IsZero() {
-		widget.Query["matter_id"] = string(matter)
-	}
 	s.eachMatterInOrder(func(k *MatterKey) bool {
-		if (!matter.IsZero() && k.ID != matter) || !s.unchecked(k.ID) || !s.visibleMatter(ctx, p, k.ID) {
+		if !s.unchecked(k.ID) || !s.visibleMatter(ctx, p, k.ID) {
 			return true
 		}
 		row, err := s.db.Matter(ctx, k.ID)
-		if err != nil || row.Archived {
+		if err != nil {
 			return true
 		}
 		widget.Rows = append(widget.Rows, WidgetRow{

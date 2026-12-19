@@ -343,9 +343,6 @@ func (f *Fake) Patch(_ context.Context, calendarID, eventID string, p calsync.Pa
 	if !ok || ev.r.Deleted {
 		return calsync.Remote{}, calsync.ErrNotFound
 	}
-	if p.IfMatch != "" && p.IfMatch != ev.r.ETag {
-		return calsync.Remote{}, calsync.ErrPrecondition
-	}
 	return f.put(calendarID, eventID, p), nil
 }
 

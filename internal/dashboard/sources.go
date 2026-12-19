@@ -146,25 +146,21 @@ func money(v any) string {
 func (c CoreServices) Sources() map[string]Source {
 	src := map[string]Source{}
 	if c.Practice != nil {
-		src["my-open-matters"] = func(ctx context.Context, p domain.Principal, filters map[string]string) (Widget, error) {
-			w, err := c.Practice.OpenMattersWidgetTop(ctx, p, domain.ID(filters["matter_id"]), fixed.WidgetRows)
+		src["my-open-matters"] = func(ctx context.Context, p domain.Principal, _ map[string]string) (Widget, error) {
+			w, err := c.Practice.OpenMattersWidgetTop(ctx, p, fixed.WidgetRows)
 			return practiceWidget(w), err
 		}
-		src["pending-conflict-checks"] = func(ctx context.Context, p domain.Principal, filters map[string]string) (Widget, error) {
-			w, err := c.Practice.ConflictWidgetTop(ctx, p, domain.ID(filters["matter_id"]), fixed.WidgetRows)
+		src["pending-conflict-checks"] = func(ctx context.Context, p domain.Principal, _ map[string]string) (Widget, error) {
+			w, err := c.Practice.ConflictWidgetTop(ctx, p, fixed.WidgetRows)
 			return practiceWidget(w), err
 		}
-		src["recent-activity"] = func(ctx context.Context, p domain.Principal, filters map[string]string) (Widget, error) {
-			matter := domain.ID(filters["matter_id"])
-			feed, err := c.Practice.Activity(ctx, p, practice.ActivityQuery{MatterID: matter})
+		src["recent-activity"] = func(ctx context.Context, p domain.Principal, _ map[string]string) (Widget, error) {
+			groups, err := c.Practice.ActivityFeed(ctx, p, "")
 			if err != nil {
 				return Widget{}, err
 			}
 			w := Widget{Title: "Recent activity", Target: Target{Path: "/practice/activity", Query: map[string]string{}}}
-			if !matter.IsZero() {
-				w.Target.Query["matter_id"] = string(matter)
-			}
-			for _, g := range feed.Groups {
+			for _, g := range groups {
 				for _, r := range g.Rows {
 					if len(w.Rows) >= fixed.ActivityRows {
 						break

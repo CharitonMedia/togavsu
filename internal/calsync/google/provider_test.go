@@ -1,7 +1,6 @@
 package google_test
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -151,37 +150,5 @@ func TestProviderEditorLookupAsksAgainAfterARefusal(t *testing.T) {
 	got = finder.FindEditors(ctx, firmCal, []calsync.EditorChange{change})
 	if len(got) != 1 || got[0].Email != riley {
 		t.Fatalf("after the scope was granted %+v", got)
-	}
-}
-
-func TestProviderRestoresBusyVisibilityConditionally(t *testing.T) {
-	e := newEnv(t)
-	p := connectAs(t, e, "")
-	busy, err := p.Insert(ctx, firmCal, calsync.Payload{Title: "Busy", Start: start, End: start.Add(time.Hour), Busy: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if event, _ := e.fake.Event(firmCal, busy.ID); event.Visibility != "private" {
-		t.Fatalf("Busy copy visibility = %q, want private", event.Visibility)
-	}
-	moved, err := e.fake.EditEvent(firmCal, busy.ID, jordan, func(event *googlefake.Event) {
-		event.Start.DateTime, event.End.DateTime = start.Add(time.Hour).Format(time.RFC3339), start.Add(2*time.Hour).Format(time.RFC3339)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pay := calsync.Payload{Title: "Motion hearing", Start: start, End: start.Add(time.Hour), IfMatch: busy.ETag, RestoreVisibility: true}
-	if _, err := p.Patch(ctx, firmCal, busy.ID, pay); !errors.Is(err, calsync.ErrPrecondition) {
-		t.Fatalf("patch using stale ETag returned %v", err)
-	}
-	if event, _ := e.fake.Event(firmCal, busy.ID); event.ETag != moved.ETag || event.Visibility != "private" {
-		t.Fatalf("patch using stale ETag changed the event: %+v", event)
-	}
-	pay.IfMatch, pay.Start, pay.End = moved.ETag, start.Add(time.Hour), start.Add(2*time.Hour)
-	if _, err := p.Patch(ctx, firmCal, busy.ID, pay); err != nil {
-		t.Fatal(err)
-	}
-	if event, _ := e.fake.Event(firmCal, busy.ID); event.Visibility != "default" || event.Summary != pay.Title {
-		t.Fatalf("visibility and title after refresh: %+v", event)
 	}
 }

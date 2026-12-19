@@ -123,8 +123,9 @@ func TestAutopayIgnoresResendOfInvoiceDeliveredBeforeEnrollment(t *testing.T) {
 	}
 }
 
-// Mandatory recipients get the details for both kinds of alerts even if an extra address is rejected.
-func TestMissedChargeEmailsDeliverToStaffWhenExtraIsRejected(t *testing.T) {
+// The missed-charge email goes once to the admins, the responsible attorney and the
+// extra addresses, each with the client, matter, amount and transaction.
+func TestMissedChargeEmailGivesEveryRecipientTheDetails(t *testing.T) {
 	f, _, _, matter, contact, _ := pmsFixture(t)
 	roles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
 	attorneyRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAttorney})
@@ -134,29 +135,16 @@ func TestMissedChargeEmailsDeliverToStaffWhenExtraIsRejected(t *testing.T) {
 	if _, err := f.svc.d.Settings.Set(f.ctx, "lawpay.missed_charge_email_extra", "bookkeeper@example.test", f.admin); err != nil {
 		t.Fatal(err)
 	}
-	rejected := errors.New("extra address rejected")
-	var attempted, delivered []Message
+	var attempted []Message
 	f.svc.d.Mail = deliveryTestMailer(func(_ context.Context, m Message) error {
 		attempted = append(attempted, m)
-		for _, to := range m.To {
-			if to == "bookkeeper@example.test" {
-				return rejected
-			}
-		}
-		delivered = append(delivered, m)
 		return nil
 	})
-	if err := f.svc.missedChargeEmailReference(f.ctx, contact, matter, "", 12345, DestTrust, "synthetic-transaction"); !errors.Is(err, rejected) {
-		t.Fatalf("optional delivery error: %v", err)
+	if err := f.svc.missedChargeEmailReference(f.ctx, contact, matter, "", 12345, DestTrust, "synthetic-transaction"); err != nil {
+		t.Fatal(err)
 	}
-	f.svc.sendPlanMissedCharge(f.ctx, PaymentPlan{MatterID: matter, PayerContactID: contact}, 12345, "synthetic-transaction")
-	if len(attempted) != 4 || len(delivered) != 2 {
-		t.Fatalf("attempted %+v and delivered %+v", attempted, delivered)
-	}
-	for _, m := range delivered {
-		if len(m.To) != 2 || !strings.Contains(m.Text, "synthetic-transaction") || !strings.Contains(m.Text, "123.45") {
-			t.Fatalf("missed-charge email: %+v", m)
-		}
+	if len(attempted) != 1 || len(attempted[0].To) != 3 || !strings.Contains(attempted[0].Text, "synthetic-transaction") || !strings.Contains(attempted[0].Text, "123.45") {
+		t.Fatalf("missed-charge email: %+v", attempted)
 	}
 }
 

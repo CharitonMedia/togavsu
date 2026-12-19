@@ -2,7 +2,6 @@ package billing
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -69,8 +68,10 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 			add(u.Email)
 		}
 	}
-	extra := s.missedChargeExtraRecipients(ctx, to)
-	if len(to) == 0 && len(extra) == 0 {
+	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
+		add(addr)
+	}
+	if len(to) == 0 {
 		return domain.Conflict("missed-charge recipients unavailable")
 	}
 	subject, description := "LawPay charge could not be recorded", "LawPay approved this charge, but Togavsu or a module could not record it, and nothing retries it. Before you record anything by hand, compare the transaction in the LawPay console with this client's payments in Togavsu, so the money isn't entered twice."
@@ -84,40 +85,7 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 	} else if reference != "" {
 		matterLine = "Intake reference: " + reference + "\n"
 	}
-	return s.sendChargeAlert(ctx, to, extra, Message{Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s\n%sAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, matterLine, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
-}
-
-func (s *Service) missedChargeExtraRecipients(ctx context.Context, required []string) []string {
-	seen := make(map[string]bool, len(required))
-	for _, addr := range required {
-		seen[strings.ToLower(addr)] = true
-	}
-	var extra []string
-	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
-		key := strings.ToLower(addr)
-		if !seen[key] {
-			seen[key] = true
-			extra = append(extra, addr)
-		}
-	}
-	return extra
-}
-
-// sendChargeAlert isolates required recipients from an SMTP rejection of an extra address.
-func (s *Service) sendChargeAlert(ctx context.Context, required, extra []string, msg Message) error {
-	if s.d.Mail == nil || len(required) == 0 && len(extra) == 0 {
-		return domain.Conflict("system mail or recipients unavailable")
-	}
-	var err error
-	if len(required) > 0 {
-		msg.To = required
-		err = s.d.Mail.Send(ctx, msg)
-	}
-	if len(extra) > 0 {
-		msg.To = extra
-		err = errors.Join(err, s.d.Mail.Send(ctx, msg))
-	}
-	return err
+	return s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s\n%sAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, matterLine, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
 }
 
 func activeBillingStaff(u domain.User, roles []domain.Role) bool {

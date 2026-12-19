@@ -33,8 +33,6 @@ var (
 	ErrSyncTokenExpired = errors.New("calsync: sync token expired, resync")
 	// ErrNotFound means the event or calendar doesn't exist (404 or 410).
 	ErrNotFound = errors.New("calsync: not found")
-	// ErrPrecondition means the event changed since the supplied ETag.
-	ErrPrecondition = errors.New("calsync: event version changed")
 )
 
 // Window bounds a full list and the instances a recurring series is expanded into
@@ -68,10 +66,6 @@ type Payload struct {
 	// TimeZone is the firm's IANA zone. An all-day event's dates are its Start and End
 	// (exclusive) in this zone.
 	TimeZone string
-	// IfMatch makes a patch conditional on the last reconciled ETag.
-	IfMatch string
-	// RestoreVisibility clears the privacy set by a Togavsu Busy copy.
-	RestoreVisibility bool
 }
 
 // Remote is one event as an outside calendar holds it. An event of a recurring series

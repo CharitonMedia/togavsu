@@ -537,25 +537,8 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 	// The screen shows a page of matters, as the notes and invoices screens do, with a link
 	// to the next; the list shows number, name and status, so its rows need no parties.
 	q := r.URL.Query()
-	matter := domain.ID(q.Get("matter_id"))
-	unchecked := q.Get("conflicts") == "unchecked"
-	mine := q.Get("mine") == "true"
-	if unchecked {
-		if _, err := h.Svc.gate(r.Context(), p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead}); err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
-	if !matter.IsZero() {
-		if err := h.Svc.gateMatter(r.Context(), p, matter, domain.ActionRead); err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
 	rows, more, err := h.Svc.ListMattersPage(r.Context(), p, MatterQuery{Status: q.Get("status"), Bare: true, Offset: from, Max: limit,
-		Keep: func(m domain.Matter) bool {
-			return (matter.IsZero() || m.ID == matter) && keep(m.Archived) && (!mine || matterAssignedTo(p.UserID, m.ResponsibleAttorneyID, m.AssignedStaffID)) && (!unchecked || h.Svc.unchecked(m.ID))
-		}})
+		Keep: func(m domain.Matter) bool { return keep(m.Archived) }})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -563,7 +546,7 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 	pg := page{Title: "Matters", CSRF: h.csrf(w, r), Matters: rows}
 	if more {
 		next := url.Values{}
-		for _, k := range []string{"status", "archived", "conflicts", "matter_id", "mine", "limit"} {
+		for _, k := range []string{"status", "archived", "limit"} {
 			if v := q.Get(k); v != "" {
 				next.Set(k, v)
 			}
@@ -792,7 +775,7 @@ func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	feed, err := h.Svc.Activity(r.Context(), p, ActivityQuery{
-		Tab: q.Get("tab"), UserID: domain.ID(q.Get("user")), MatterID: domain.ID(q.Get("matter_id")), Cursor: q.Get("cursor"),
+		Tab: q.Get("tab"), UserID: domain.ID(q.Get("user")), Cursor: q.Get("cursor"),
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -1150,15 +1133,13 @@ func (h *Handler) report(w http.ResponseWriter, r *http.Request, load func(domai
 
 func (h *Handler) widgetOpen(w http.ResponseWriter, r *http.Request) {
 	h.widget(w, r, func(p domain.Principal) (Widget, error) {
-		var every int
-		return h.Svc.OpenMattersWidgetTop(r.Context(), p, domain.ID(r.URL.Query().Get("matter_id")), every)
+		return h.Svc.OpenMattersWidget(r.Context(), p)
 	})
 }
 
 func (h *Handler) widgetConflicts(w http.ResponseWriter, r *http.Request) {
 	h.widget(w, r, func(p domain.Principal) (Widget, error) {
-		var every int
-		return h.Svc.ConflictWidgetTop(r.Context(), p, domain.ID(r.URL.Query().Get("matter_id")), every)
+		return h.Svc.ConflictWidget(r.Context(), p)
 	})
 }
 

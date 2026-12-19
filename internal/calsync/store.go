@@ -91,7 +91,7 @@ type Copy struct {
 	// Pending is the operation a not-sent copy waits to send; Seq orders them.
 	Pending string
 	Seq     int64
-	// Busy records whether the last successful send omitted the title.
+	// Busy is set when the copy was sent as busy with no title.
 	Busy bool
 	// Source marks the copy an external event came in from.
 	Source bool
@@ -132,10 +132,6 @@ type Store interface {
 	// CopyByExternal finds the copy of an outside event; repository.ErrNotFound if none.
 	CopyByExternal(ctx context.Context, link domain.ID, external string) (Copy, error)
 	PutCopy(ctx context.Context, c Copy) error
-	// SaveRefresh saves the result only while the reconciled copy is unchanged.
-	SaveRefresh(ctx context.Context, before, after Copy) (bool, error)
-	// AckQueuedRefresh records a successful remote write alongside a newer queued operation.
-	AckQueuedRefresh(ctx context.Context, before, after Copy) error
 	DeleteCopy(ctx context.Context, id domain.ID) error
 	// Pending lists not-sent copies in the order they were changed.
 	Pending(ctx context.Context) ([]Copy, error)
@@ -283,27 +279,6 @@ func (m *Memory) PutCopy(_ context.Context, c Copy) error {
 		}
 	}
 	m.copies[c.ID] = c
-	return nil
-}
-
-func (m *Memory) SaveRefresh(_ context.Context, before, after Copy) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.copies[before.ID] != before {
-		return false, nil
-	}
-	m.copies[after.ID] = after
-	return true, nil
-}
-
-func (m *Memory) AckQueuedRefresh(_ context.Context, before, after Copy) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	c, ok := m.copies[before.ID]
-	if ok && c.Pending != "" && c.Seq > before.Seq && c.ExternalID == before.ExternalID && c.ETag == before.ETag {
-		c.ExternalID, c.ETag, c.ExternalUpdated, c.Busy = after.ExternalID, after.ETag, after.ExternalUpdated, after.Busy
-		m.copies[c.ID] = c
-	}
 	return nil
 }
 

@@ -148,7 +148,7 @@ func remote(ev Event) calsync.Remote {
 // input is the Graph body for a payload. Attendees are never sent.
 func input(pay calsync.Payload) EventInput {
 	in := EventInput{TogavsuID: pay.TogavsuID, Subject: pay.Title, Notes: pay.Description, Location: pay.Location,
-		Start: pay.Start, End: pay.End, IsAllDay: pay.AllDay, ShowAs: "busy", Private: pay.Busy, IfMatch: pay.IfMatch}
+		Start: pay.Start, End: pay.End, IsAllDay: pay.AllDay, ShowAs: "busy", Private: pay.Busy}
 	if in.End.Before(in.Start) {
 		in.End = in.Start
 	}
@@ -184,10 +184,6 @@ func (p *Provider) Patch(ctx context.Context, linked, eventID string, pay calsyn
 		return calsync.Remote{}, err
 	}
 	ev, err := p.c.PatchEvent(ctx, user, cal, eventID, input(pay))
-	var graphErr *Error
-	if errors.As(err, &graphErr) && graphErr.Status == http.StatusPreconditionFailed {
-		return calsync.Remote{}, calsync.ErrPrecondition
-	}
 	if errors.Is(err, ErrNotFound) {
 		return calsync.Remote{}, calsync.ErrNotFound
 	}
