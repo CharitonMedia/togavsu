@@ -77,14 +77,10 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 		t.Fatalf("existing file changed: %q", keptBody)
 	}
 
-	tenderFolder, err := e.Service().FolderByName(ctx, e.Staff(), e.OpenMatter(), "Correspondence")
-	if err != nil {
-		t.Fatal(err)
-	}
 	tender := e.Admin()
 	tender.Source = domain.SourceSystem
-	filed, err := e.Service().ApplyTender(ctx, tender, got.FileID, files.TenderUpdate{Name: "Tender Letter.pdf", Folder: "Correspondence"})
-	if err != nil || filed.File.Name != "Tender Letter.pdf" || filed.File.FolderID == nil || *filed.File.FolderID != tenderFolder.ID {
+	filed, err := e.Service().ApplyTender(ctx, tender, got.FileID, files.TenderUpdate{Name: "Tender Letter.pdf"})
+	if err != nil || filed.File.Name != "Tender Letter.pdf" || filed.File.FolderID == nil || *filed.File.FolderID != folder.ID {
 		t.Fatalf("Doc Tender filing: %+v %v", filed, err)
 	}
 	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)

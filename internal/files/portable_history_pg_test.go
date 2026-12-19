@@ -57,14 +57,10 @@ func TestPortableHistoryOrderedOriginalsAndReplay(t *testing.T) {
 		t.Fatal("history import wrote a link, rendition, or upload")
 	}
 	assertHistory(t, e, got, e.Staff(), folder.ID, parts, body)
-	tenderFolder, err := e.Service().FolderByName(ctx, e.Staff(), e.OpenMatter(), "Correspondence")
-	if err != nil {
-		t.Fatal(err)
-	}
 	tender := e.Admin()
 	tender.Source = domain.SourceSystem
-	filed, err := e.Service().ApplyTender(ctx, tender, got.FileID, files.TenderUpdate{Name: "Tender History.pdf", Folder: "Correspondence"})
-	if err != nil || filed.File.Name != "Tender History.pdf" || filed.File.FolderID == nil || *filed.File.FolderID != tenderFolder.ID {
+	filed, err := e.Service().ApplyTender(ctx, tender, got.FileID, files.TenderUpdate{Name: "Tender History.pdf"})
+	if err != nil || filed.File.Name != "Tender History.pdf" || filed.File.FolderID == nil || *filed.File.FolderID != folder.ID {
 		t.Fatalf("Doc Tender filing: %+v %v", filed, err)
 	}
 	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
@@ -85,12 +81,13 @@ func TestPortableHistoryOrderedOriginalsAndReplay(t *testing.T) {
 	if countRows(t, e, `SELECT count(*) FROM files`) != 1 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 1 || countRows(t, e, `SELECT count(*) FROM portable_document_version_provenance`) != 3 || countRows(t, e, `SELECT count(*) FROM file_versions WHERE file_id = $1`, string(got.FileID)) != 3 {
 		t.Fatal("replay wrote another file or version")
 	}
-	movedTo, err := e.Service().CreateFolder(ctx, e.Staff(), e.OpenMatter(), "Person selected", 0)
-	if err != nil {
+	otherMatter, originalMatter := e.WalledMatter(), e.OpenMatter()
+	if _, err := e.Service().UpdateMetadata(ctx, e.Admin(), got.FileID, files.Metadata{MatterID: &otherMatter}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Service().MoveToFolder(ctx, e.Staff(), got.FileID, movedTo.ID); err != nil {
-		t.Fatal(err)
+	returned, err := e.Service().UpdateMetadata(ctx, e.Admin(), got.FileID, files.Metadata{MatterID: &originalMatter})
+	if err != nil || returned.FolderID != nil || slices.Contains(returned.LockedFields, "folder") {
+		t.Fatalf("return to original matter should clear the folder without locking it: %+v %v", returned, err)
 	}
 	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req); !errors.Is(err, files.ErrPortableConflict) {
 		t.Fatalf("replay after a person's filing change: %v", err)

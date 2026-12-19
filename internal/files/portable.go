@@ -291,12 +291,11 @@ func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal)
 	return row, true, nil
 }
 
-// Doc Tender can change unlocked names and folders. The reviewed name stays
-// in ArrivedName and provenance, and the request still has to match provenance.
+// Doc Tender can change an unlocked name. The reviewed name stays in
+// ArrivedName and provenance, and the request still has to match provenance.
 func matchesPortableFiling(f fileRow, name, folder string) bool {
-	return f.ArrivedName == name &&
-		(f.Name == name || !isLocked(f, "name")) &&
-		(f.Folder == folder || !isLocked(f, "folder"))
+	return f.ArrivedName == name && f.Folder == folder &&
+		(f.Name == name || !isLocked(f, "name"))
 }
 
 func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal, row storedOriginal) (FileView, error) {
