@@ -140,7 +140,11 @@ func New(repo *portableimport.Repository, users UserDirectory, destinations Dest
 	if err != nil {
 		return nil, err
 	}
-	return &Service{repo: repo, users: users, destinations: destinations, gate: gate, recorder: recorder, installID: repo.InstallationID()}, nil
+	svc := &Service{repo: repo, users: users, destinations: destinations, gate: gate, recorder: recorder, installID: repo.InstallationID()}
+	repo.SetDocumentApprovalAbandon(func(ctx context.Context, scope portableimport.Scope, approval portableimport.DocumentApproval) error {
+		return svc.auditPhase(ctx, domain.Principal{}, portableimport.ApprovalPhaseAbandoned, approval)
+	})
+	return svc, nil
 }
 
 // Revision derives the preview revision for this destination. It does not

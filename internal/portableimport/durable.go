@@ -113,6 +113,9 @@ type Repository struct {
 	key       []byte
 	now       func() time.Time
 	installID string
+	// abandonDocument records a terminal audit row for a pending document
+	// approval before that seal is discarded. A nil hook keeps the seal.
+	abandonDocument func(context.Context, Scope, DocumentApproval) error
 }
 
 type durableBody struct {
@@ -441,6 +444,9 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 	if err := checkDocumentApprovalRemoval(dir); err != nil {
 		return err
 	}
+	if err := r.abandonDocumentPendingLocked(ctx, scope); err != nil {
+		return err
+	}
 	if err := writeStamp(dir, fileCancelled, stateCancelled, r.clock()); err != nil {
 		return err
 	}
@@ -501,7 +507,7 @@ func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResu
 		if err != nil {
 			return result, err
 		}
-		job, partial, cleanErr := cleanupDir(dir, cutoff)
+		job, partial, cleanErr := r.cleanupDir(ctx, dir, cutoff)
 		release()
 		if cleanErr != nil {
 			return result, cleanErr
@@ -1126,7 +1132,7 @@ func scopeDirName(name string) bool {
 	return err == nil
 }
 
-func cleanupDir(dir string, cutoff time.Time) (bool, bool, error) {
+func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Time) (bool, bool, error) {
 	if err := checkContactApprovalRemoval(dir); errors.Is(err, ErrApprovalAuditPending) {
 		return false, false, nil
 	} else if err != nil {
@@ -1139,6 +1145,12 @@ func cleanupDir(dir string, cutoff time.Time) (bool, bool, error) {
 	}
 	if at, ok := markerTime(dir); ok {
 		if at.Before(cutoff) {
+			if err := r.releaseExpiredDocumentPending(ctx, dir); err != nil {
+				if errors.Is(err, ErrDocumentApprovalIntentPending) {
+					return false, false, nil
+				}
+				return false, false, err
+			}
 			if err := removeScopeDir(dir); err != nil {
 				return false, false, err
 			}
@@ -1149,6 +1161,12 @@ func cleanupDir(dir string, cutoff time.Time) (bool, bool, error) {
 	}
 	if at, ok := publishedTime(dir); ok {
 		if at.Before(cutoff) {
+			if err := r.releaseExpiredDocumentPending(ctx, dir); err != nil {
+				if errors.Is(err, ErrDocumentApprovalIntentPending) {
+					return false, false, nil
+				}
+				return false, false, err
+			}
 			if err := removeScopeDir(dir); err != nil {
 				return false, false, err
 			}

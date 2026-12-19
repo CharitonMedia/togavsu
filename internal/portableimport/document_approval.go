@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"mime"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ const (
 	fileDocumentApproval        = "document-approval"
 	fileDocumentApprovalPending = "document-approval.pending"
 	fileDocumentApprovalAudited = "document-approval.audited"
+	fileDocumentApprovalScope   = "document-approval.scope"
 
 	// DocumentApprovalNone means this scope has no document-approval seal.
 	DocumentApprovalNone = "none"
@@ -32,6 +34,10 @@ var ErrDocumentApprovalConflict = errors.New("portable import document approval 
 // ErrDocumentApprovalAuditPending means cancellation must wait for the
 // document approval audit recovery.
 var ErrDocumentApprovalAuditPending = errors.New("portable import document approval audit is pending")
+
+// ErrDocumentApprovalIntentPending means a pending document approval still
+// needs its terminal audit row. The seal stays in place.
+var ErrDocumentApprovalIntentPending = errors.New("portable import document approval intent is pending")
 
 // DocumentApproval is the sealed record of one explicit original approval.
 // It carries the source identity, the original digest, and the reviewed
@@ -204,6 +210,9 @@ func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, a
 		pendingOK = false
 	}
 	if pendingOK && !sameDocumentApproval(pending, approval) {
+		if err := phase(ApprovalPhaseAbandoned, pending); err != nil {
+			return DocumentApproval{}, err
+		}
 		if err := r.discardDocumentPending(scope); err != nil {
 			return DocumentApproval{}, err
 		}
@@ -225,7 +234,16 @@ func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, a
 		return published, nil
 	}
 	if publishedOK && !sameDocumentApproval(published, approval) && documentApprovalStillLive(published, approval, current, currentOK) {
-		return DocumentApproval{}, ErrDocumentApprovalConflict
+		if err := authorize(); err != nil {
+			return DocumentApproval{}, err
+		}
+		lost, err := authorityLost(canAbandon, published)
+		if err != nil {
+			return DocumentApproval{}, err
+		}
+		if !lost {
+			return DocumentApproval{}, ErrDocumentApprovalConflict
+		}
 	}
 	if !currentOK || current != approval.EvidenceRevision {
 		return DocumentApproval{}, ErrEvidenceNotCurrent
@@ -263,7 +281,11 @@ func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, a
 		return DocumentApproval{}, err
 	}
 	if publishedNowOK && !sameDocumentApproval(publishedNow, staged) {
-		if documentApprovalStillLive(publishedNow, staged, current, currentOK) {
+		lost, err := authorityLost(canAbandon, publishedNow)
+		if err != nil {
+			return DocumentApproval{}, err
+		}
+		if documentApprovalStillLive(publishedNow, staged, current, currentOK) && !lost {
 			return DocumentApproval{}, ErrDocumentApprovalConflict
 		}
 		if err := phase(ApprovalPhaseOutcome, publishedNow); err != nil {
@@ -284,11 +306,61 @@ func (r *Repository) writeDocumentPending(scope Scope, approval DocumentApproval
 	if err != nil {
 		return ErrCorrupt
 	}
+	if err := writeDocumentScope(r.scopePath(scope), scope); err != nil {
+		return err
+	}
 	sealed, err := sealWith(r.key, documentApprovalAAD(scope, approval.ArchiveDigest), raw)
 	if err != nil {
 		return err
 	}
 	return replaceSealed(r.scopePath(scope), r.root, fileDocumentApprovalPending, sealed)
+}
+
+// SetDocumentApprovalAbandon registers the audit step used when a pending
+// document approval will not be published. A nil function keeps that seal.
+func (r *Repository) SetDocumentApprovalAbandon(abandon func(context.Context, Scope, DocumentApproval) error) {
+	if r == nil {
+		return
+	}
+	r.abandonDocument = abandon
+}
+
+func (r *Repository) abandonPendingSeal(ctx context.Context, scope Scope, pending DocumentApproval) error {
+	if r.abandonDocument == nil {
+		return ErrDocumentApprovalIntentPending
+	}
+	if err := r.abandonDocument(ctx, scope, pending); err != nil {
+		return fmt.Errorf("%w: %w", ErrDocumentApprovalIntentPending, err)
+	}
+	return r.discardDocumentPending(scope)
+}
+
+func (r *Repository) abandonDocumentPendingLocked(ctx context.Context, scope Scope) error {
+	body, ok, err := r.publishedBody(scope)
+	if err != nil || !ok {
+		return err
+	}
+	pending, pendingOK, err := r.readDocumentApproval(scope, body.SnapshotDigest, fileDocumentApprovalPending)
+	if err != nil || !pendingOK {
+		return err
+	}
+	return r.abandonPendingSeal(ctx, scope, pending)
+}
+
+func (r *Repository) releaseExpiredDocumentPending(ctx context.Context, dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, fileDocumentApprovalPending)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	scope, ok, err := readDocumentScope(dir)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrDocumentApprovalIntentPending
+	}
+	return r.abandonDocumentPendingLocked(ctx, scope)
 }
 
 func (r *Repository) discardDocumentPending(scope Scope) error {
@@ -299,7 +371,62 @@ func (r *Repository) discardDocumentPending(scope Scope) error {
 	if err := removeIfExists(filepath.Join(dir, fileDocumentApprovalPending+stampPartialExt)); err != nil {
 		return err
 	}
+	if err := removeIfExists(filepath.Join(dir, fileDocumentApprovalScope)); err != nil {
+		return err
+	}
 	return persistDir(dir)
+}
+
+func writeDocumentScope(dir string, scope Scope) error {
+	raw, err := json.Marshal(struct {
+		FirmID string `json:"firm_id"`
+		JobID  string `json:"job_id"`
+	}{FirmID: scope.Owner, JobID: scope.Job})
+	if err != nil {
+		return err
+	}
+	return writeStampFile(dir, fileDocumentApprovalScope, raw)
+}
+
+func readDocumentScope(dir string) (Scope, bool, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, fileDocumentApprovalScope))
+	if errors.Is(err, os.ErrNotExist) {
+		return Scope{}, false, nil
+	}
+	if err != nil {
+		return Scope{}, false, err
+	}
+	var mark struct {
+		FirmID string `json:"firm_id"`
+		JobID  string `json:"job_id"`
+	}
+	if json.Unmarshal(raw, &mark) != nil || mark.FirmID == "" || mark.JobID == "" {
+		return Scope{}, false, ErrCorrupt
+	}
+	return Scope{Owner: mark.FirmID, Job: mark.JobID}, true, nil
+}
+
+func writeStampFile(dir, name string, raw []byte) error {
+	path := filepath.Join(dir, name)
+	tmp := path + stampPartialExt
+	if err := removeIfExists(tmp); err != nil {
+		return err
+	}
+	if err := writeNewFile(tmp, raw); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return persistDir(dir)
+}
+
+func authorityLost(canAbandon func(DocumentApproval) (bool, error), approval DocumentApproval) (bool, error) {
+	if canAbandon == nil {
+		return false, nil
+	}
+	return canAbandon(approval)
 }
 
 func (r *Repository) publishDocumentPending(scope Scope, approval DocumentApproval) error {
@@ -366,6 +493,8 @@ func (r *Repository) removeDocumentApprovals(dir string) error {
 		fileDocumentApprovalPending + stampPartialExt,
 		fileDocumentApprovalAudited,
 		fileDocumentApprovalAudited + stampPartialExt,
+		fileDocumentApprovalScope,
+		fileDocumentApprovalScope + stampPartialExt,
 	} {
 		if err := removeIfExists(filepath.Join(dir, name)); err != nil {
 			return err
@@ -374,9 +503,9 @@ func (r *Repository) removeDocumentApprovals(dir string) error {
 	return nil
 }
 
-// documentApprovalStillLive reports that the stored seal is still the approval
-// for the current evidence. A different original or destination stays in place
-// until that evidence revision changes.
+// documentApprovalStillLive reports that the stored seal still matches the
+// current evidence. A different approval stays in place while that is true
+// and the original approver still has authority.
 func documentApprovalStillLive(published, next DocumentApproval, current string, currentOK bool) bool {
 	return currentOK && published.EvidenceRevision == current && next.EvidenceRevision == current
 }

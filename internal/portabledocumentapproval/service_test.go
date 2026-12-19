@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -177,6 +178,181 @@ func TestRevokedPendingApproverCanBeReplaced(t *testing.T) {
 	}
 	if countField(t, fx, "approval_intent") != 2 || countField(t, fx, "approval_abandoned") != 1 || countField(t, fx, "approval_published") != 1 {
 		t.Fatalf("intent %d abandoned %d published %d", countField(t, fx, "approval_intent"), countField(t, fx, "approval_abandoned"), countField(t, fx, "approval_published"))
+	}
+}
+
+func TestRevokedPublishedApproverNeedsAFreshApproval(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, originalArchive(t, secretBody, "folder-1"), destID(t, 1), destID(t, 2))
+	req := fx.approve(t)
+	other := testPrincipal(t, 13)
+	fx.user(other, domain.RoleAdmin, true)
+	staff := other
+	staff.Roles = []domain.Role{domain.RoleStaff}
+	if _, err := fx.approval.Approve(ctx, staff, req); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("staff takeover: %v", err)
+	}
+	if _, err := fx.approval.Approve(ctx, other, req); !errors.Is(err, ErrConflict) {
+		t.Fatalf("active approver: %v", err)
+	}
+	fx.deactivate(fx.admin.UserID)
+	if _, err := fx.approval.Revalidate(ctx, other, req); !errors.Is(err, ErrStale) || strings.Contains(err.Error(), secretName) {
+		t.Fatalf("commit after revoke: %v", err)
+	}
+	granted, err := fx.approval.Approve(ctx, other, req)
+	if err != nil || granted.Revision != req.Revision || granted.CommitAllowed || granted.DomainWrites != none {
+		t.Fatalf("fresh approval %+v %v", granted, err)
+	}
+	stored, ok, err := fx.repo.DocumentApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job})
+	if err != nil || !ok || stored.AdministratorID != string(other.UserID) || stored.Revision != req.Revision {
+		t.Fatalf("replacement seal ok=%v admin=%s err=%v", ok, stored.AdministratorID, err)
+	}
+	if countField(t, fx, "approval_intent") != 2 || countField(t, fx, "approval_published") != 2 || countField(t, fx, "approval_abandoned") != none {
+		t.Fatalf("history intent %d published %d abandoned %d", countField(t, fx, "approval_intent"), countField(t, fx, "approval_published"), countField(t, fx, "approval_abandoned"))
+	}
+	if !auditActor(t, fx, "approval_published", fx.admin.UserID) || !auditActor(t, fx, "approval_published", other.UserID) {
+		t.Fatal("old publication was dropped or the replacement has no actor")
+	}
+	reopened, err := portableimport.OpenRepository(fx.dir, fx.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.repo = reopened
+	fx.approval = fx.service(t)
+	checked, err := fx.approval.Revalidate(ctx, other, req)
+	if err != nil || checked.Revision != req.Revision || checked.CommitAllowed || checked.DomainWrites != none {
+		t.Fatalf("reopen %+v %v", checked, err)
+	}
+}
+
+func TestChangedReviewAbandonsTheUnpublishedIntent(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, originalArchive(t, secretBody, "folder-1"), destID(t, 1), destID(t, 2))
+	req := fx.request()
+	revision, err := fx.approval.Revision(ctx, fx.admin, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Revision = revision
+	t.Cleanup(func() { portableimport.SetDocumentApprovalBarrier(nil) })
+	portableimport.SetDocumentApprovalBarrier(func() error { return errors.New("stopped") })
+	if _, err := fx.approval.Approve(ctx, fx.admin, req); err == nil {
+		t.Fatal("first approval unexpectedly completed")
+	}
+	portableimport.SetDocumentApprovalBarrier(nil)
+	changed := req
+	changed.MatterID = destID(t, 3)
+	changed.Revision = ""
+	fresh, err := fx.approval.Revision(ctx, fx.admin, changed)
+	if err != nil || fresh == revision {
+		t.Fatalf("fresh %s err %v", fresh, err)
+	}
+	changed.Revision = fresh
+	granted, err := fx.approval.Approve(ctx, fx.admin, changed)
+	if err != nil || granted.Revision != fresh || granted.MatterID != changed.MatterID || granted.CommitAllowed {
+		t.Fatalf("changed review %+v %v", granted, err)
+	}
+	if _, err := fx.approval.Approve(ctx, fx.admin, changed); err != nil {
+		t.Fatal(err)
+	}
+	if countField(t, fx, "approval_abandoned") != 1 || countField(t, fx, "approval_intent") != 2 || countField(t, fx, "approval_published") != 1 {
+		t.Fatalf("abandoned %d intent %d published %d", countField(t, fx, "approval_abandoned"), countField(t, fx, "approval_intent"), countField(t, fx, "approval_published"))
+	}
+}
+
+func TestAbandonFailureKeepsThePendingSeal(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, originalArchive(t, secretBody, "folder-1"), destID(t, 1), destID(t, 2))
+	wrap := &blockingRecorder{base: fx.audit}
+	svc, err := New(fx.repo, fx.users, fx.gate, wrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.approval = svc
+	req := fx.request()
+	revision, err := fx.approval.Revision(ctx, fx.admin, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Revision = revision
+	t.Cleanup(func() { portableimport.SetDocumentApprovalBarrier(nil) })
+	portableimport.SetDocumentApprovalBarrier(func() error { return errors.New("stopped") })
+	if _, err := fx.approval.Approve(ctx, fx.admin, req); err == nil {
+		t.Fatal("first approval unexpectedly completed")
+	}
+	portableimport.SetDocumentApprovalBarrier(nil)
+	wrap.blockAbandoned = true
+	changed := req
+	changed.MatterID = destID(t, 4)
+	changed.Revision, err = fx.approval.Revision(ctx, fx.admin, changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.approval.Approve(ctx, fx.admin, changed); err == nil || !namedFile(fx.dir, "document-approval.pending") {
+		t.Fatalf("abandon failure err=%v pending=%v", err, namedFile(fx.dir, "document-approval.pending"))
+	}
+	if countField(t, fx, "approval_abandoned") != none {
+		t.Fatal("failed abandon wrote a terminal row")
+	}
+	wrap.blockAbandoned = false
+	if _, err := fx.approval.Approve(ctx, fx.admin, changed); err != nil {
+		t.Fatal(err)
+	}
+	if countField(t, fx, "approval_abandoned") != 1 || countField(t, fx, "approval_published") != 1 || namedFile(fx.dir, "document-approval.pending") {
+		t.Fatalf("retry abandoned %d published %d pending %v", countField(t, fx, "approval_abandoned"), countField(t, fx, "approval_published"), namedFile(fx.dir, "document-approval.pending"))
+	}
+}
+
+func TestCancelAndCleanupAbandonAPendingIntent(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, originalArchive(t, secretBody, "folder-1"), destID(t, 1), destID(t, 2))
+	interruptApproval(t, fx)
+	scope := portableimport.Scope{Owner: fx.install, Job: fx.job}
+	if err := fx.repo.Cancel(ctx, scope); err != nil {
+		t.Fatal(err)
+	}
+	if namedFile(fx.dir, "document-approval.pending") || countField(t, fx, "approval_abandoned") != 1 || countField(t, fx, "approval_published") != none {
+		t.Fatalf("cancel abandoned %d published %d pending %v", countField(t, fx, "approval_abandoned"), countField(t, fx, "approval_published"), namedFile(fx.dir, "document-approval.pending"))
+	}
+	if err := fx.repo.Cancel(ctx, scope); err != nil || countField(t, fx, "approval_abandoned") != 1 {
+		t.Fatalf("repeat cancel err=%v abandoned %d", err, countField(t, fx, "approval_abandoned"))
+	}
+
+	kept := newFixture(t, originalArchive(t, secretBody, "folder-1"), destID(t, 5), destID(t, 6))
+	wrap := &blockingRecorder{base: kept.audit}
+	svc, err := New(kept.repo, kept.users, kept.gate, wrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept.approval = svc
+	interruptApproval(t, kept)
+	wrap.blockAbandoned = true
+	if _, err := kept.repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if !namedFile(kept.dir, "document-approval.pending") || countField(t, kept, "approval_abandoned") != none {
+		t.Fatal("cleanup discarded a pending intent whose outcome could not be recorded")
+	}
+	wrap.blockAbandoned = false
+	result, err := kept.repo.Cleanup(ctx, time.Now().Add(time.Hour))
+	if err != nil || result.RemovedJobs == none || namedFile(kept.dir, "document-approval.pending") || countField(t, kept, "approval_abandoned") != 1 {
+		t.Fatalf("cleanup result %+v err=%v abandoned %d", result, err, countField(t, kept, "approval_abandoned"))
+	}
+}
+
+func TestRecoverPublishedSealDoesNotAbandonIt(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, originalArchive(t, secretBody, "folder-1"), destID(t, 1), destID(t, 2))
+	req := fx.approve(t)
+	if !removeNamed(fx.dir, "document-approval.audited") {
+		t.Fatal("audited stamp missing")
+	}
+	checked, err := fx.approval.Revalidate(ctx, fx.admin, req)
+	if err != nil || checked.Revision != req.Revision || checked.CommitAllowed {
+		t.Fatalf("recover %+v %v", checked, err)
+	}
+	if countField(t, fx, "approval_abandoned") != none || countField(t, fx, "approval_published") != 1 {
+		t.Fatalf("abandoned %d published %d", countField(t, fx, "approval_abandoned"), countField(t, fx, "approval_published"))
 	}
 }
 
@@ -712,4 +888,70 @@ func countField(t *testing.T, fx *fixture, field string) int {
 		}
 	}
 	return n
+}
+
+func interruptApproval(t *testing.T, fx *fixture) {
+	t.Helper()
+	req := fx.request()
+	revision, err := fx.approval.Revision(context.Background(), fx.admin, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Revision = revision
+	t.Cleanup(func() { portableimport.SetDocumentApprovalBarrier(nil) })
+	portableimport.SetDocumentApprovalBarrier(func() error { return errors.New("stopped") })
+	if _, err := fx.approval.Approve(context.Background(), fx.admin, req); err == nil {
+		t.Fatal("approval unexpectedly completed")
+	}
+	portableimport.SetDocumentApprovalBarrier(nil)
+}
+
+func namedFile(root, name string) bool {
+	found := false
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry != nil && entry.Name() == name {
+			found = true
+		}
+		return nil
+	})
+	return found
+}
+
+func removeNamed(root, name string) bool {
+	removed := false
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry != nil && entry.Name() == name {
+			if os.Remove(path) == nil {
+				removed = true
+			}
+		}
+		return nil
+	})
+	return removed
+}
+
+func auditActor(t *testing.T, fx *fixture, field string, actor domain.ID) bool {
+	t.Helper()
+	for _, row := range fx.rows(t) {
+		if row.Entity == auditEntity && row.Field == field && row.ActorID == actor {
+			return true
+		}
+	}
+	return false
+}
+
+type blockingRecorder struct {
+	base           Recorder
+	blockAbandoned bool
+}
+
+func (b *blockingRecorder) Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error) {
+	return b.base.Get(ctx, id)
+}
+
+func (b *blockingRecorder) Record(ctx context.Context, principal domain.Principal, change audit.Change) (domain.AuditEntry, error) {
+	if b.blockAbandoned && change.Field == "approval_abandoned" {
+		return domain.AuditEntry{}, errors.New("abandoned stopped")
+	}
+	return b.base.Record(ctx, principal, change)
 }
