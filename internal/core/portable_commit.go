@@ -103,7 +103,7 @@ func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal
 		return false, err
 	}
 	defer releaseEvidence()
-	if err := a.checkOverlapEvidence(r.Context(), sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+	if err := a.checkSourceEvidence(r.Context(), sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
 		return false, commitStale()
 	}
 	ids := make([]string, len(stored.Contacts))
@@ -116,7 +116,7 @@ func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal
 	sel.SourceIDs = ids
 	sel.Revision = stored.Revision
 	result, err := a.commit().CommitWithEvidenceCheck(r.Context(), p, sel, a.overlapPeer(), func() error {
-		return a.checkHeldCommitEvidence(r.Context(), sel.EvidenceReference, sel.EvidenceRevision)
+		return a.checkHeldCommitEvidence(r.Context(), sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision)
 	})
 	if err != nil {
 		return false, commitFailure(err)
@@ -126,9 +126,14 @@ func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal
 
 // Called under both evidence exclusions. A previous core can have finished
 // publishing while the commit was still acquiring those locks.
-func (a *portableReviewAdmin) checkHeldCommitEvidence(ctx context.Context, reference, revision string) error {
+func (a *portableReviewAdmin) checkHeldCommitEvidence(ctx context.Context, profileID, reference, revision string) error {
 	stale, peerPublished, err := a.overlapEvidenceHistory(ctx, reference, revision)
 	if err != nil || stale {
+		return portableapproval.ErrStale
+	}
+	evidence, ok, _, err := a.repo().HeldEvidence(reference, revision)
+	if err != nil || !ok || a.checkEvidencePublication(ctx, evidence, true) != nil ||
+		a.checkEvidenceProfile(ctx, profileID, evidence) != nil {
 		return portableapproval.ErrStale
 	}
 	peer := a.overlapPeer()
@@ -141,10 +146,6 @@ func (a *portableReviewAdmin) checkHeldCommitEvidence(ctx context.Context, refer
 	}
 	if !owned {
 		return nil
-	}
-	evidence, ok, _, err := a.repo().HeldEvidence(reference, revision)
-	if err != nil || !ok || a.checkOverlapRegistration(ctx, evidence) != nil {
-		return portableapproval.ErrStale
 	}
 	other, found, current, err := peer.HeldEvidence(reference, revision)
 	if err != nil || (peerPublished && !found) {

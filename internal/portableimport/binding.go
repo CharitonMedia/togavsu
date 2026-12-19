@@ -1056,7 +1056,8 @@ func (r *Repository) HoldEvidenceAndScope(scope Scope, reference string) (func()
 }
 
 // HoldOverlapEvidenceAndScope additionally excludes the previous core's evidence
-// writer on the same volume. Both evidence locks precede the scope lock.
+// writer on the same volume. The root stays locked through commit to exclude
+// profile registration by the previous core.
 func (r *Repository) HoldOverlapEvidenceAndScope(scope Scope, reference string, peer *Repository) (func(), error) {
 	if err := r.available(); err != nil {
 		return nil, err
@@ -1139,8 +1140,8 @@ func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func()
 }
 
 func (r *Repository) lockEvidenceAndScopePair(scope Scope, reference, peerID string) (func(), error) {
-	// Root, then the evidence reference, then the scope. Drop root once both
-	// later locks are held so cleanup can take root and wait on the scope.
+	// Root precedes the evidence and scope locks. An overlap commit keeps
+	// root held to exclude profile registrations by older processes.
 	releaseRoot, err := lockDir(r.root)
 	if err != nil {
 		return nil, err
@@ -1193,12 +1194,16 @@ func (r *Repository) lockEvidenceAndScopePair(scope Scope, reference, peerID str
 		return nil, err
 	}
 	rootHeld = false
-	releaseRoot()
+	if peerID == "" {
+		releaseRoot()
+		releaseRoot = func() {}
+	}
 	heldEvidence = false
 	return func() {
 		releaseScope()
 		releasePeer()
 		releaseEvidence()
+		releaseRoot()
 	}, nil
 }
 

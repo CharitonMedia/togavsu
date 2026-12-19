@@ -120,7 +120,7 @@ func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Pri
 	if r.PostFormValue("evidence_revision") != marker.revision {
 		return sourceStale()
 	}
-	if err := a.checkOverlapEvidence(r.Context(), marker.reference, marker.revision); err != nil {
+	if err := a.checkSourceEvidence(r.Context(), marker.profile, marker.reference, marker.revision); err != nil {
 		return err
 	}
 	sum := sha256.Sum256(evidence.Payload)
@@ -168,7 +168,7 @@ func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Pr
 	if r.PostFormValue("evidence_revision") != marker.revision {
 		return sourceStale()
 	}
-	if err := a.checkOverlapEvidence(r.Context(), marker.reference, marker.revision); err != nil {
+	if err := a.checkSourceEvidence(r.Context(), marker.profile, marker.reference, marker.revision); err != nil {
 		return err
 	}
 	binding, err := a.source().Confirm(r.Context(), p, portablesource.Confirmation{
@@ -314,7 +314,7 @@ func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Princi
 		Namespace: profile.Namespace, SourceSystem: profile.SourceSystem, DatasetID: profile.DatasetID,
 		Payload: payload,
 	}
-	if err := a.checkOverlapRegistration(r.Context(), evidence); err != nil {
+	if err := a.checkEvidencePublication(r.Context(), evidence, false); err != nil {
 		return err
 	}
 	if err := a.registerEvidence(r.Context(), p, evidence); err != nil {
@@ -356,10 +356,10 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 		Namespace: in.namespace, SourceSystem: in.system, DatasetID: in.dataset,
 		Payload: in.payload,
 	}
-	if err := a.checkOverlapRegistration(ctx, evidence); err != nil {
+	if err := a.checkEvidencePublication(ctx, evidence, false); err != nil {
 		return err
 	}
-	if err := a.checkRegisteredProfile(ctx, profile); err != nil {
+	if err := a.checkRegisteredProfile(ctx, profile, false); err != nil {
 		return err
 	}
 	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
@@ -386,7 +386,7 @@ func (a *portableReviewAdmin) registerEvidence(ctx context.Context, p domain.Pri
 	return a.source().RegisterEvidenceAfter(ctx, p, evidence, predecessors)
 }
 
-func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profile portableimport.Profile) error {
+func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profile portableimport.Profile, requireLocal bool) error {
 	if a.app.Pool == nil {
 		return nil
 	}
@@ -403,16 +403,20 @@ func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profil
 		if err != nil {
 			return sourceUnavailable()
 		}
-		var conflict bool
-		err = a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM core.audit_log WHERE entity = 'portable_import_profile'
-			AND field = 'registration_published' AND entity_id = $1 AND id <> $2
-		)`, entityID, expected).Scan(&conflict)
+		var published, conflict bool
+		err = a.app.Pool.QueryRowContext(ctx, `SELECT
+			COALESCE(MAX(CASE WHEN id = $2 THEN 1 ELSE 0 END), 0) > 0,
+			COALESCE(MAX(CASE WHEN id <> $2 THEN 1 ELSE 0 END), 0) > 0
+			FROM core.audit_log WHERE entity = 'portable_import_profile'
+			AND field = 'registration_published' AND entity_id = $1`, entityID, expected).Scan(&published, &conflict)
 		if err != nil {
 			return sourceUnavailable()
 		}
 		if conflict {
 			return sourceConflict()
+		}
+		if requireLocal && namespace == local && !published {
+			return sourceUnavailable()
 		}
 	}
 	return nil

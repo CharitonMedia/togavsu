@@ -41,14 +41,40 @@ type portableReviewAdmin struct {
 }
 
 func (a *portableReviewAdmin) forJob(ctx context.Context, p domain.Principal, job string) *portableReviewAdmin {
-	if a == nil || a.app == nil || a.app.portableOverlap == nil || !validReviewJob(job) {
+	if a == nil || a.app == nil || !validReviewJob(job) {
 		return a
 	}
-	legacy := a.app.portableOverlap
-	if scope, ok := legacy.ownedScope(ctx, p, job); ok && legacy.installOwned(scope) {
-		return legacy
+	if legacy := a.app.portableOverlap; legacy != nil {
+		if scope, ok := legacy.ownedScope(ctx, p, job); ok && legacy.installOwned(scope) {
+			return legacy
+		}
+	}
+	if a.app.Pool != nil && a.app.Store != nil && a.app.portableOverlapPrimary == nil {
+		var id string
+		err := a.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`).Scan(&id)
+		if err == nil && id != a.repo().InstallationID() {
+			if current, err := a.forInstallation(id); err == nil {
+				if scope, ok := current.ownedScope(ctx, p, job); ok && current.installOwned(scope) {
+					return current
+				}
+			}
+		}
 	}
 	return a
+}
+
+func (a *portableReviewAdmin) forInstallation(id string) (*portableReviewAdmin, error) {
+	if id == a.repo().InstallationID() {
+		return a, nil
+	}
+	if overlap := a.app.portableOverlap; overlap != nil && overlap.repo().InstallationID() == id {
+		return overlap, nil
+	}
+	repo, err := a.repo().WithInstallationID(id)
+	if err != nil {
+		return nil, err
+	}
+	return openPortableReviewNamespace(a.app, a.app.Store, repo, a.repo())
 }
 
 func (a *portableReviewAdmin) overlapPeer() *portableimport.Repository {
@@ -104,6 +130,11 @@ func (h evidenceHistory) heads() []string {
 
 func (h evidenceHistory) stale(revision string) bool {
 	if _, published := h.previous[revision]; !published {
+		for _, predecessors := range h.previous {
+			if slices.Contains(predecessors, revision) {
+				return true
+			}
+		}
 		return false
 	}
 	if !slices.Equal(h.heads(), []string{revision}) {
@@ -167,7 +198,7 @@ func (a *portableReviewAdmin) overlapEvidenceHistory(ctx context.Context, refere
 	return history.stale(revision), history.onPeer[revision], nil
 }
 
-func (a *portableReviewAdmin) checkOverlapEvidence(ctx context.Context, reference, revision string) error {
+func (a *portableReviewAdmin) checkSourceEvidence(ctx context.Context, profileID, reference, revision string) error {
 	if a.app.Pool == nil {
 		return nil
 	}
@@ -175,10 +206,20 @@ func (a *portableReviewAdmin) checkOverlapEvidence(ctx context.Context, referenc
 	if err != nil || !ok {
 		return sourceUnavailable()
 	}
-	return a.checkOverlapRegistration(ctx, evidence)
+	if err := a.checkEvidencePublication(ctx, evidence, true); err != nil {
+		return err
+	}
+	return a.checkEvidenceProfile(ctx, profileID, evidence)
 }
 
-func (a *portableReviewAdmin) checkOverlapRegistration(ctx context.Context, evidence portableimport.Evidence) error {
+func (a *portableReviewAdmin) checkEvidenceProfile(ctx context.Context, profileID string, evidence portableimport.Evidence) error {
+	return a.checkRegisteredProfile(ctx, portableimport.Profile{
+		FirmID: evidence.FirmID, ID: profileID, Namespace: evidence.Namespace,
+		SourceSystem: evidence.SourceSystem, DatasetID: evidence.DatasetID,
+	}, true)
+}
+
+func (a *portableReviewAdmin) checkEvidencePublication(ctx context.Context, evidence portableimport.Evidence, requireLocal bool) error {
 	if a.app.Pool == nil {
 		return nil
 	}
@@ -193,16 +234,18 @@ func (a *portableReviewAdmin) checkOverlapRegistration(ctx context.Context, evid
 	if err != nil {
 		return sourceUnavailable()
 	}
+	localID := portablesource.EvidenceRegistrationAuditEntityID(local, evidence.Reference)
 	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, entity_id, old_value
 		FROM core.audit_log WHERE entity = 'portable_import_evidence' AND field = 'registration_published'
 		AND new_value = $1 AND entity_id IN ($2, $3, $4)`, evidence.Revision,
-		portablesource.EvidenceRegistrationAuditEntityID(local, evidence.Reference),
+		localID,
 		portablesource.EvidenceRegistrationAuditEntityID(peer, evidence.Reference),
 		portablesource.EvidenceRegistrationAuditEntityID(candidate, evidence.Reference))
 	if err != nil {
 		return sourceUnavailable()
 	}
 	defer rows.Close()
+	var publishedLocally bool
 	for rows.Next() {
 		var id, entityID, previous string
 		if err := rows.Scan(&id, &entityID, &previous); err != nil {
@@ -212,8 +255,9 @@ func (a *portableReviewAdmin) checkOverlapRegistration(ctx context.Context, evid
 		if err != nil || id != string(expected) {
 			return sourceStale()
 		}
+		publishedLocally = publishedLocally || entityID == string(localID)
 	}
-	if rows.Err() != nil {
+	if rows.Err() != nil || requireLocal && !publishedLocally {
 		return sourceUnavailable()
 	}
 	return nil
@@ -310,10 +354,6 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	if err != nil {
 		return "", reviewRejected()
 	}
-	scope, ok := a.installScope(job)
-	if !ok {
-		return "", reviewRejected()
-	}
 	archive, err := upload.canonicalArchive(r.Context(), job)
 	if err != nil {
 		return "", err
@@ -321,9 +361,18 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	if a.app.Pool != nil {
 		var installationID string
 		if err := a.app.Pool.QueryRowContext(r.Context(), `UPDATE core.portable_installation_identity SET provisional = FALSE
-			WHERE singleton AND installation_id = $1 RETURNING installation_id`, scope.Owner).Scan(&installationID); err != nil {
+			WHERE singleton RETURNING installation_id`).Scan(&installationID); err != nil {
 			return "", reviewUnavailable()
 		}
+		a, err = a.forInstallation(installationID)
+		if err != nil {
+			return "", reviewUnavailable()
+		}
+		repo = a.repo()
+	}
+	scope, ok := a.installScope(job)
+	if !ok {
+		return "", reviewRejected()
 	}
 	if err := a.recordTransition(r.Context(), p, job, "stage_requested"); err != nil {
 		return "", err

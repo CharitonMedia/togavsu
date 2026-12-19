@@ -58,6 +58,10 @@ func TestEvidenceHistoryFollowsPublishedPredecessors(t *testing.T) {
 	if !history.stale("revision A") || !history.stale("revision B") || !history.stale("revision C") {
 		t.Fatal("a fork must not authorize any already published revision")
 	}
+	delete(history.previous, "revision A")
+	if !history.stale("revision A") {
+		t.Fatal("a missing publication cannot erase a recorded supersession")
+	}
 	history.previous["revision D"] = []string{"revision C", "revision B"}
 	if history.stale("revision D") || !history.stale("revision C") || !history.stale("revision B") {
 		t.Fatal("the new publication must supersede both branches")

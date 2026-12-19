@@ -213,6 +213,14 @@ func openRepository(dir string, key []byte, id string) (*Repository, error) {
 	return repo, nil
 }
 
+// WithInstallationID opens another namespace on the same staging volume.
+func (r *Repository) WithInstallationID(id string) (*Repository, error) {
+	if err := r.available(); err != nil {
+		return nil, err
+	}
+	return OpenRepositoryWithInstallationID(r.root, r.key, id)
+}
+
 // InstallationID is the stable destination identity for this repository.
 func (r *Repository) InstallationID() string {
 	if r == nil {

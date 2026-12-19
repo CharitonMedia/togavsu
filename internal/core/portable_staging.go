@@ -227,6 +227,10 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 			return nil, err
 		}
 	}
+	return openPortableReviewNamespace(app, durable, repo, app.portableStaging)
+}
+
+func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer *portableimport.Repository) (*portableReviewAdmin, error) {
 	source, err := openPortableSource(repo, app.Audit, app.Users)
 	if err != nil {
 		return nil, err
@@ -241,7 +245,7 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 	}
 	return &portableReviewAdmin{app: &App{
 		Pool: app.Pool, Audit: app.Audit, portableStaging: repo, portableSource: source, portableApproval: approval, portableCommit: commit,
-		portableOverlapPrimary: app.portableStaging,
+		portableOverlapPrimary: peer,
 	}}, nil
 }
 

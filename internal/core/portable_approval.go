@@ -109,7 +109,7 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 		return dashboard.PortableReviewPage{}, nil, err
 	}
 	defer releaseEvidence()
-	if err := a.checkOverlapEvidence(r.Context(), sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+	if err := a.checkSourceEvidence(r.Context(), sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
 		release()
 		return dashboard.PortableReviewPage{}, nil, err
 	}

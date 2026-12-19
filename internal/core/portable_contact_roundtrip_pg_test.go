@@ -252,6 +252,12 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	openStaging(dest.cfg.DataDir, restoredIdentity)
+	reconciledJob := stageRoundTrip(t, dest.admin, raw)
+	reconciled := dest.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+reconciledJob, nil)
+	if !strings.Contains(reconciled.body, "Review status") {
+		t.Fatal("running core could not reopen an upload under the reconciled database identity")
+	}
+
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET legacy_candidate = $1, provisional = TRUE`, wantInstallID); err != nil {
 		t.Fatal(err)
 	}
@@ -473,6 +479,16 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if saved.code != http.StatusSeeOther || !strings.Contains(saved.loc, url.QueryEscape("Independent evidence saved.")) {
 		t.Fatalf("replacement evidence registration: %d %s", saved.code, saved.loc)
 	}
+	unaudited := legacyEvidence
+	unaudited.FirmID = legacyID
+	unaudited.Reference = "retained-evidence-without-audit"
+	if err := lateReplacement.PortableStaging().SaveEvidence(ctx, unaudited); err != nil {
+		t.Fatal(err)
+	}
+	freshAdmin := &portableReviewAdmin{app: lateReplacement}
+	if err := freshAdmin.checkSourceEvidence(ctx, reviewProfileID, unaudited.Reference, unaudited.Revision); err == nil {
+		t.Fatal("retained evidence without a database publication was accepted")
+	}
 	// A retained volume can contain a reference that was never registered
 	// in the restored database. Its pointer cannot veto an audited commit.
 	const foreignRef = "unrelated-volume-evidence"
@@ -486,6 +502,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	foreignIntake := sourceIntakeForm()
 	foreignIntake.Set("csrf", dest.admin.csrf)
 	foreignIntake.Set("evidence_reference", foreignRef)
+	foreignIntake.Set("profile_id", "profile-cutover-conflict")
 	saved = dest.admin.do("POST", sourcePath(foreignJob), foreignIntake, "X-CSRF-Token", "")
 	if saved.code != http.StatusSeeOther || !strings.Contains(saved.loc, url.QueryEscape("Independent evidence saved.")) {
 		t.Fatalf("register evidence with an unrelated peer pointer: %d %s", saved.code, saved.loc)
@@ -496,10 +513,19 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	guardErr := (&portableReviewAdmin{app: lateReplacement}).checkHeldCommitEvidence(ctx, foreignRef, reviewRevision)
+	guardErr := (&portableReviewAdmin{app: lateReplacement}).checkHeldCommitEvidence(ctx, "profile-cutover-conflict", foreignRef, reviewRevision)
 	release()
 	if guardErr != nil {
 		t.Fatalf("unregistered peer evidence blocked commit: %v", guardErr)
+	}
+	if err := oldSource.RegisterProfile(ctx, roundTripAdmin(dest.adminID), portableimport.Profile{
+		FirmID: lateRepo.InstallationID(), ID: "profile-cutover-conflict", Namespace: reviewNamespace,
+		SourceSystem: reviewSystem, DatasetID: "other-dataset",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := freshAdmin.checkSourceEvidence(ctx, "profile-cutover-conflict", foreignRef, reviewRevision); err == nil {
+		t.Fatal("the previous core published a conflicting profile that could still be used")
 	}
 	stalePage := dest.admin.must(http.StatusOK, "GET", lateReviewPath, nil)
 	if !strings.Contains(stalePage.body, "Save newer evidence revision") || strings.Contains(stalePage.body, reviewEvidenceSecret) {
