@@ -59,11 +59,14 @@ type PortableOriginal struct {
 	// error rolls the file, version, provenance, and audit back and deletes
 	// the stored bytes.
 	BeforeCommit func(context.Context) error
-	// NotifyArrival runs the after-commit version subscriber (Doc Tender's
-	// arrival processing, file.version_created) once, after this call's own
-	// transaction has durably committed a new file. A replay, a rollback, or a
-	// refusal never notifies. Only the approved single-original commit sets
-	// it; a lower-level import stays silent.
+	// NotifyArrival makes the new file owe its arrival notice: the after-commit
+	// version subscriber (Doc Tender's arrival processing,
+	// file.version_created). The import transaction records the debt with the
+	// file. The notice is sent after this call's own transaction commits, or by
+	// a later replay of the same original when that commit's outcome was not
+	// known, and is not sent again once delivered. A rollback or a refusal
+	// never notifies. Only the approved single-original commit sets it; a
+	// lower-level import stays silent.
 	NotifyArrival bool
 }
 
@@ -148,10 +151,13 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 			_ = c.Close()
 		}
 	}()
+	var newVersion domain.FileVersion
 	view, err := s.create(ctx, p, NewFile{
 		Name: in.Name, MatterID: in.MatterID, FolderID: in.FolderID,
 		MediaType: in.MediaType, Source: "importer", How: "upload", Origin: "firm",
-		skipSubscriber: !in.NotifyArrival,
+		// The arrival notice is sent from the recorded debt below, so a replay
+		// can finish a notice that a lost commit reply left unsent.
+		skipSubscriber: true,
 	}, r, in.Size, in.SHA256, func(ctx context.Context, f fileRow, v domain.FileVersion) error {
 		if v.Number != int(zero)+1 || v.SHA256 != in.SHA256 || v.SizeBytes != in.Size || f.MatterID != in.MatterID || f.Name != in.Name {
 			return ErrPortableConflict
@@ -162,6 +168,12 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 		if err := s.st.insertDocumentProvenance(ctx, in, f, v); err != nil {
 			return err
 		}
+		if in.NotifyArrival {
+			if err := s.st.owePortableArrival(ctx, f, v); err != nil {
+				return err
+			}
+		}
+		newVersion = v
 		if portableImportFault != nil {
 			if err := portableImportFault(); err != nil {
 				return err
@@ -187,6 +199,9 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 			return s.finishReplay(ctx, p, in, again)
 		}
 		return PortableImported{}, err
+	}
+	if in.NotifyArrival {
+		s.deliverPortableArrival(ctx, newVersion.FileID, newVersion.ID)
 	}
 	return PortableImported{File: view}, nil
 }
@@ -331,6 +346,7 @@ func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in Porta
 		if err != nil {
 			return PortableImported{}, err
 		}
+		s.finishArrival(ctx, in, row)
 		return PortableImported{File: view, Repeated: true}, nil
 	}
 	// The authorization lock runs before either a conflict or a stored file is
@@ -358,7 +374,19 @@ func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in Porta
 	if err != nil {
 		return PortableImported{}, err
 	}
+	s.finishArrival(ctx, in, row)
 	return PortableImported{File: view, Repeated: true}, nil
+}
+
+// finishArrival sends an arrival notice the stored original still owes, after
+// a replay that authorized and verified it. That happens when the first
+// import's commit landed but its outcome was not known to that call, or when
+// the call ended before it sent the notice. A notice already delivered is not
+// sent again.
+func (s *Service) finishArrival(ctx context.Context, in PortableOriginal, row storedOriginal) {
+	if in.NotifyArrival {
+		s.deliverPortableArrival(ctx, domain.ID(row.FileID), domain.ID(row.VersionID))
+	}
 }
 
 func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal, row storedOriginal) (FileView, error) {

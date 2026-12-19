@@ -221,7 +221,10 @@ type env struct {
 	clock    *clock
 	reg      *settings.Registry
 	root     string
-	versions []VersionCreated
+	// versionMu guards versions and versionErrs: concurrent writes can each
+	// run the version callback.
+	versionMu sync.Mutex
+	versions  []VersionCreated
 	// versionErrs are queries a version callback could not run on its context.
 	versionErrs []error
 
@@ -312,11 +315,14 @@ VALUES (?,?,?,?,?,?,?,?,'','','','','','','','','hourly',0,0,?)`, m, at, at, sys
 		Pool: pool, Audit: aud, Settings: reg, Directory: e.dir, Walls: e.dir, Mail: e.mail, Key: key,
 		StagingDir: e.root + "/staging", Now: e.clock.now,
 		OnVersion: func(ctx context.Context, ev VersionCreated) {
-			e.versions = append(e.versions, ev)
 			// A subscriber (Doc Tender) writes through audit.Conn: the callback must not
 			// carry a transaction that is already over.
 			var one int
-			if err := audit.Conn(ctx, pool).QueryRowContext(ctx, `SELECT 1`).Scan(&one); err != nil {
+			err := audit.Conn(ctx, pool).QueryRowContext(ctx, `SELECT 1`).Scan(&one)
+			e.versionMu.Lock()
+			defer e.versionMu.Unlock()
+			e.versions = append(e.versions, ev)
+			if err != nil {
 				e.versionErrs = append(e.versionErrs, err)
 			}
 		},

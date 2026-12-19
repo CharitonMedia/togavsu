@@ -30,7 +30,11 @@ func (x *TestEnv) Accountant() domain.Principal {
 }
 func (x *TestEnv) OpenMatter() domain.ID   { return x.e.open }
 func (x *TestEnv) WalledMatter() domain.ID { return x.e.walled }
-func (x *TestEnv) Notified() int           { return len(x.e.versions) }
+func (x *TestEnv) Notified() int {
+	x.e.versionMu.Lock()
+	defer x.e.versionMu.Unlock()
+	return len(x.e.versions)
+}
 
 func (x *TestEnv) Create(p domain.Principal, name string, matter domain.ID, body string) FileView {
 	return x.e.create(p, NewFile{Name: name, MatterID: matter}, body)
@@ -41,6 +45,8 @@ func SetPortableImportFault(fn func() error) { portableImportFault = fn }
 
 // NotifiedVersions copies the after-commit version notices seen so far.
 func (x *TestEnv) NotifiedVersions() []VersionCreated {
+	x.e.versionMu.Lock()
+	defer x.e.versionMu.Unlock()
 	return append([]VersionCreated(nil), x.e.versions...)
 }
 

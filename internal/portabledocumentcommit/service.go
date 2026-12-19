@@ -383,5 +383,10 @@ func writeErr(err error) error {
 			return portabledocumentapproval.Denial{Reason: portabledocumentapproval.ReasonRejected}
 		}
 	}
+	if errors.Is(err, files.ErrCommitUnknown) {
+		// COMMIT was sent and its outcome is not known. The original may be
+		// stored; retrying the same approved commit replays it if so.
+		return fmt.Errorf("portable document commit outcome is unknown; the original may be stored, so retry the commit to confirm: %w", err)
+	}
 	return fmt.Errorf("portable document commit was not stored: %w", err)
 }

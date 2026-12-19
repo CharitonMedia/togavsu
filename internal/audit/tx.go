@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"database/sql"
+	"errors"
 )
 
 // Querier is the part of *sql.DB and *sql.Tx that stores use.
@@ -29,6 +30,18 @@ type txValue struct {
 // Conn(ctx, pool) joins it, so every write fn makes commits or rolls back together.
 // A call inside another WithTx on the same pool joins the outer transaction.
 func WithTx(ctx context.Context, pool *sql.DB, fn func(ctx context.Context) error) error {
+	_, err := withTx(ctx, pool, func() (*sql.Tx, error) { return pool.BeginTx(ctx, nil) }, fn)
+	return err
+}
+
+// WithTxCommit is WithTx that also reports whether COMMIT may have reached the
+// server. sent is false when fn failed, when ctx ended before COMMIT, when the
+// transaction was already rolled back, or when the call joined an enclosing
+// transaction: the writes are rolled back or belong to the outer transaction.
+// sent is true when COMMIT was handed to the driver. Then err is nil, or err is
+// the commit's own error and the outcome is not known: PostgreSQL may have
+// committed a write whose reply was lost.
+func WithTxCommit(ctx context.Context, pool *sql.DB, fn func(ctx context.Context) error) (sent bool, err error) {
 	return withTx(ctx, pool, func() (*sql.Tx, error) { return pool.BeginTx(ctx, nil) }, fn)
 }
 
@@ -36,16 +49,22 @@ func WithTx(ctx context.Context, pool *sql.DB, fn func(ctx context.Context) erro
 // such as one that keeps a session lock across several transactions. Stores that
 // read their connection with Conn(ctx, pool) join it the same way.
 func WithConnTx(ctx context.Context, pool *sql.DB, conn *sql.Conn, fn func(ctx context.Context) error) error {
-	return withTx(ctx, pool, func() (*sql.Tx, error) { return conn.BeginTx(ctx, nil) }, fn)
+	_, err := withTx(ctx, pool, func() (*sql.Tx, error) { return conn.BeginTx(ctx, nil) }, fn)
+	return err
 }
 
-func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn func(ctx context.Context) error) error {
+// beforeCommit runs after fn returned and before the cancellation check that
+// precedes COMMIT. Tests use it to end the context at that boundary.
+// Production leaves it nil.
+var beforeCommit func(ctx context.Context)
+
+func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn func(ctx context.Context) error) (bool, error) {
 	if Tx(ctx, pool) != nil {
-		return fn(ctx)
+		return false, fn(ctx)
 	}
 	tx, err := begin()
 	if err != nil {
-		return err
+		return false, err
 	}
 	var done []func(context.Context)
 	defer func() {
@@ -55,12 +74,25 @@ func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn
 		}
 	}()
 	if err := fn(context.WithValue(ctx, txKey{}, txValue{pool: pool, tx: tx, done: &done})); err != nil {
-		return err
+		return false, err
 	}
+	if beforeCommit != nil {
+		beforeCommit(ctx)
+	}
+	// A context that ended here never sends COMMIT: the deferred Rollback ends
+	// the transaction, so the caller knows nothing was written.
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	err = tx.Commit()
+	// database/sql returns ErrTxDone, without sending COMMIT, when the
+	// transaction already ended: its context was cancelled after the check
+	// above and database/sql rolled it back. Every other commit error may
+	// follow a COMMIT the server applied.
+	if errors.Is(err, sql.ErrTxDone) {
+		return false, err
+	}
+	return true, err
 }
 
 // OnFinish registers f to run once the WithTx transaction tx has committed or rolled

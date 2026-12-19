@@ -3,7 +3,10 @@ package files_test
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -176,9 +179,18 @@ func TestCommitLostReplyAfterDurableCommitKeepsOriginal(t *testing.T) {
 	}
 }
 
+func pendingArrivals(t *testing.T, w *world) (owed, delivered int) {
+	t.Helper()
+	owed = count(t, w.pool, `SELECT count(*) FROM portable_document_arrivals WHERE delivered_at = 0`)
+	delivered = count(t, w.pool, `SELECT count(*) FROM portable_document_arrivals WHERE delivered_at > 0`)
+	return owed, delivered
+}
+
 // The reply was lost and the lookup cannot decide. The bytes stay and the call
-// fails without a notice. The commit had landed, so a retry replays the intact
-// original instead of finding provenance with no object.
+// fails as an unknown outcome without a notice. The commit had landed, so the
+// arrival notice it owes is recorded. An unauthorized replay does not send it.
+// Concurrent authorized retries replay the intact original and exactly one of
+// them sends the notice; later retries send nothing.
 func TestCommitUnknownOutcomeRetainsBytes(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -193,8 +205,11 @@ func TestCommitUnknownOutcomeRetainsBytes(t *testing.T) {
 	files.SetReconcileFault(func() error { return errSyntheticLookup })
 	t.Cleanup(func() { files.SetReconcileFault(nil) })
 	_, err = w.commit.Commit(ctx, w.admin, req)
-	if !*lost || !errors.Is(err, errSyntheticReply) {
+	if !*lost || !errors.Is(err, errSyntheticReply) || !errors.Is(err, files.ErrCommitUnknown) {
 		t.Fatalf("unknown outcome: lost=%t %v", *lost, err)
+	}
+	if !strings.Contains(err.Error(), "outcome is unknown") || strings.Contains(err.Error(), "was not stored") {
+		t.Fatalf("unknown outcome reported as %q", err)
 	}
 	if count(t, w.pool, `SELECT count(*) FROM files`) != 1 || count(t, w.pool, `SELECT count(*) FROM portable_document_provenance`) != 1 {
 		t.Fatal("the synthetic lost reply did not follow a durable commit")
@@ -205,15 +220,56 @@ func TestCommitUnknownOutcomeRetainsBytes(t *testing.T) {
 	if w.env.Notified() != before {
 		t.Fatal("an unconfirmed commit sent an arrival notice")
 	}
+	if owed, delivered := pendingArrivals(t, w); owed != 1 || delivered != 0 {
+		t.Fatalf("durable commit recorded arrivals owed=%d delivered=%d, want 1 owed", owed, delivered)
+	}
 	files.SetReconcileFault(nil)
 
-	again, err := w.commit.Commit(ctx, w.admin, req)
-	if err != nil || !again.Repeated {
-		t.Fatalf("replay after an unknown outcome %+v %v", again, err)
+	// A replay that fails its authorization sends nothing.
+	refused := w.replayOriginal(w.env.Staff())
+	refused.NotifyArrival = true
+	if _, err := w.env.Service().ImportPortableOriginal(ctx, w.env.Staff(), refused, nil); err == nil {
+		t.Fatal("an unauthorized replay succeeded")
 	}
-	assertCommittedOriginal(t, w, again)
-	if localObjects(t, w) != objects+1 || w.env.Notified() != before {
-		t.Fatal("replay stored more bytes or notified")
+	if w.env.Notified() != before {
+		t.Fatal("an unauthorized replay sent the arrival notice")
+	}
+
+	const retries = 4
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	results := make([]portabledocumentcommit.Result, retries)
+	errs := make([]error, retries)
+	for i := 0; i < retries; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			results[i], errs[i] = w.commit.Commit(ctx, w.admin, req)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i := range errs {
+		if errs[i] != nil || !results[i].Repeated || results[i].FileID != results[0].FileID || results[i].VersionID != results[0].VersionID {
+			t.Fatalf("retry %d after an unknown outcome %+v %v", i, results[i], errs[i])
+		}
+	}
+	assertCommittedOriginal(t, w, results[0])
+	assertOneArrival(t, w, before, results[0])
+	if owed, delivered := pendingArrivals(t, w); owed != 0 || delivered != 1 {
+		t.Fatalf("after delivery owed=%d delivered=%d", owed, delivered)
+	}
+
+	again, err := w.commit.Commit(ctx, w.admin, req)
+	if err != nil || !again.Repeated || again.FileID != results[0].FileID {
+		t.Fatalf("replay after delivery %+v %v", again, err)
+	}
+	if localObjects(t, w) != objects+1 || w.env.Notified() != before+1 {
+		t.Fatal("replay stored more bytes or notified again")
+	}
+	if committedVersion(t, w, w.admin, again.FileID, again.VersionID) != originalBody {
+		t.Fatal("the stored original changed")
 	}
 	after, err := w.env.Service().Alerts(ctx, w.admin)
 	if err != nil {
@@ -221,6 +277,86 @@ func TestCommitUnknownOutcomeRetainsBytes(t *testing.T) {
 	}
 	if len(after) != len(alerts) {
 		t.Fatalf("intact replay raised a storage alert: %+v", after)
+	}
+}
+
+// A notice another delivery has claimed within its lease is left to it. A
+// claim that lapsed without being marked delivered (the process stopped) is
+// taken over by the next replay, which sends the notice once.
+func TestCommitArrivalClaimLapseIsRecovered(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	req := w.approve(t)
+	before := w.env.Notified()
+	lost := loseOneCommitReply(t)
+	files.SetReconcileFault(func() error { return errSyntheticLookup })
+	t.Cleanup(func() { files.SetReconcileFault(nil) })
+	if _, err := w.commit.Commit(ctx, w.admin, req); !*lost || !errors.Is(err, files.ErrCommitUnknown) {
+		t.Fatalf("unknown outcome: %v", err)
+	}
+	files.SetReconcileFault(nil)
+
+	// Another delivery holds the claim: a replay leaves it alone.
+	// The service clock is synthetic, so the held claim ends at the largest time.
+	if _, err := w.pool.ExecContext(ctx, `UPDATE portable_document_arrivals SET claimed_until = $1`, int64(math.MaxInt64)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.commit.Commit(ctx, w.admin, req)
+	if err != nil || !got.Repeated {
+		t.Fatalf("replay during a held claim %+v %v", got, err)
+	}
+	if w.env.Notified() != before {
+		t.Fatal("a replay sent a notice another delivery had claimed")
+	}
+
+	// That delivery stopped before marking it: its claim lapses.
+	if _, err := w.pool.ExecContext(ctx, `UPDATE portable_document_arrivals SET claimed_until = 1`); err != nil {
+		t.Fatal(err)
+	}
+	got, err = w.commit.Commit(ctx, w.admin, req)
+	if err != nil || !got.Repeated {
+		t.Fatalf("replay after a lapsed claim %+v %v", got, err)
+	}
+	assertOneArrival(t, w, before, got)
+	if _, err := w.commit.Commit(ctx, w.admin, req); err != nil || w.env.Notified() != before+1 {
+		t.Fatalf("replay after recovery notified again: %v", err)
+	}
+}
+
+// A context that ends after the transaction body finished and before COMMIT
+// is a certain rollback, not an unknown outcome: the bytes are deleted and no
+// file, provenance, arrival debt, or notice is left.
+func TestPortableImportCancelledBeforeCommitDeletesBytes(t *testing.T) {
+	w := newWorld(t)
+	before := w.env.Notified()
+	objects := localObjects(t, w)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	in := w.replayOriginal(w.admin)
+	in.NotifyArrival = true
+	authorize := in.BeforeCommit
+	in.BeforeCommit = func(ctx context.Context) error {
+		if err := authorize(ctx); err != nil {
+			return err
+		}
+		// The last step of the body succeeds and the request ends: WithTx
+		// sees the cancellation before COMMIT.
+		cancel()
+		return nil
+	}
+	_, err := w.env.Service().ImportPortableOriginal(ctx, w.admin, in, strings.NewReader(originalBody))
+	if !errors.Is(err, context.Canceled) || errors.Is(err, files.ErrCommitUnknown) {
+		t.Fatalf("cancelled before commit: %v", err)
+	}
+	assertNoFile(t, w)
+	if count(t, w.pool, `SELECT count(*) FROM portable_document_arrivals`) != 0 {
+		t.Fatal("a rolled-back import left an arrival debt")
+	}
+	if localObjects(t, w) != objects {
+		t.Fatal("a confirmed rollback left stored bytes")
+	}
+	if w.env.Notified() != before {
+		t.Fatal("a rolled-back import sent an arrival notice")
 	}
 }
 

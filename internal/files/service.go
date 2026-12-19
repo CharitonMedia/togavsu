@@ -229,6 +229,12 @@ func (s *Service) tx(ctx context.Context, fn func(ctx context.Context) error) er
 	return audit.WithTx(ctx, s.st.pool, fn)
 }
 
+// txCommit is tx that also reports whether COMMIT was sent (audit.WithTxCommit).
+// It is false when the call joined an enclosing transaction or rolled back.
+func (s *Service) txCommit(ctx context.Context, fn func(ctx context.Context) error) (bool, error) {
+	return audit.WithTxCommit(ctx, s.st.pool, fn)
+}
+
 // TransactionOpen reports whether ctx already carries this service's file
 // transaction. A caller that owns a different transaction uses it to refuse
 // joining that transaction.

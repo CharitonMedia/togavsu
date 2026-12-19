@@ -50,8 +50,9 @@ type NewFile struct {
 	Record bool
 	// skipSubscriber leaves the after-commit version subscriber uncalled. Audit
 	// rows and the timeline event inside the transaction still run. A portable
-	// import sets it unless it carries NotifyArrival: a lower-level import
-	// queues no rendition or rename, and the approved commit is notified.
+	// import always sets it: a lower-level import queues no rendition or
+	// rename, and the approved commit sends its notice from the arrival debt
+	// it records (deliverPortableArrival), so a replay can finish it.
 	skipSubscriber bool
 }
 
@@ -334,13 +335,13 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 			return FileView{}, err
 		}
 	}
-	// owned is true when this call begins and commits its own transaction. sent
-	// is set once the body has finished, so a later error came from commit (or a
-	// cancellation racing it) and the outcome has to be reconciled before the
-	// bytes may be deleted.
-	owned := !s.TransactionOpen(ctx)
-	sent := false
-	err = s.tx(ctx, func(ctx context.Context) error {
+	// sent is true once this call's own transaction handed COMMIT to the
+	// driver. A later error then may follow a commit PostgreSQL applied, so the
+	// outcome is reconciled before the bytes may be deleted. A rollback, a
+	// context that ended before COMMIT, or a joined enclosing transaction
+	// leaves it false.
+	var sent bool
+	sent, err = s.txCommit(ctx, func(ctx context.Context) error {
 		if err := s.st.insertFile(ctx, f); err != nil {
 			return err
 		}
@@ -365,28 +366,20 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 			return err
 		}
 		if extra != nil {
-			if err := extra(ctx, f, v); err != nil {
-				return err
-			}
+			return extra(ctx, f, v)
 		}
-		// A context that ended here rolls back for certain. Checking it now
-		// leaves only commit itself, or a cancellation racing it, to reconcile.
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		sent = owned
 		return nil
 	})
-	if owned && sent && commitReplyFault != nil {
+	if sent && commitReplyFault != nil {
 		err = commitReplyFault(err)
 	}
 	if err != nil {
 		switch s.settle(ctx, sent, v, loc) {
 		case outcomeCommitted:
 			// The commit is durable; only its reply was lost. Report the file
-			// as written, so the after-commit subscriber runs exactly once.
+			// as written, so the after-commit subscriber runs as it would have.
 		case outcomeUnknown:
-			return FileView{}, err
+			return FileView{}, fmt.Errorf("%w: %w", ErrCommitUnknown, err)
 		default:
 			s.dropObject(ctx, loc)
 			return FileView{}, err
