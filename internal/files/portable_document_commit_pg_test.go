@@ -187,6 +187,85 @@ func TestCommitRefusesWithoutAWrite(t *testing.T) {
 	})
 }
 
+func TestCommitUnauthorizedIsUniform(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	staff := w.env.Staff()
+	absent := portabledocumentcommit.Request{FirmID: w.install, JobID: "job-1", Revision: commitSHA([]byte("missing"))}
+	stale := portabledocumentcommit.Request{FirmID: w.install, JobID: "job-1", Revision: commitSHA([]byte("other-revision"))}
+	for _, req := range []portabledocumentcommit.Request{absent, stale} {
+		if _, err := w.commit.Commit(ctx, staff, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || errors.Is(err, portabledocumentapproval.ErrStale) {
+			t.Fatalf("unauthorized before approval: %v", err)
+		}
+	}
+	req := w.approve(t)
+	if _, err := w.commit.Commit(ctx, staff, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || errors.Is(err, portabledocumentapproval.ErrStale) {
+		t.Fatalf("unauthorized with approval: %v", err)
+	}
+	wrong := req
+	wrong.Revision = commitSHA([]byte("other-revision"))
+	if _, err := w.commit.Commit(ctx, staff, wrong); !errors.Is(err, portabledocumentapproval.ErrUnavailable) || errors.Is(err, portabledocumentapproval.ErrStale) {
+		t.Fatalf("unauthorized stale revision: %v", err)
+	}
+	if _, err := w.pool.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = $1`, string(w.admin.UserID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.commit.Commit(ctx, w.admin, req); !errors.Is(err, portabledocumentapproval.ErrUnavailable) {
+		t.Fatalf("inactive caller: %v", err)
+	}
+	assertNoFile(t, w)
+}
+
+func TestCommitReplacementWithoutPublicationAudit(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	req := w.approve(t)
+	scope := portableimport.Scope{Owner: w.install, Job: "job-1"}
+	stored, ok, err := w.repo.DocumentApproval(ctx, scope)
+	if err != nil || !ok || stored.OutcomeAuditID == "" || stored.OperationID == "" {
+		t.Fatalf("approval %+v ok=%v %v", stored, ok, err)
+	}
+	before := storedObjects(t, w.env.Root())
+	replacement, intent, outcome := newLabel(t), newLabel(t), newLabel(t)
+	portabledocumentcommit.SetBeforeHold(func() error {
+		return w.repo.ReplaceDocumentOperation(scope, replacement, intent, outcome)
+	})
+	t.Cleanup(func() { portabledocumentcommit.SetBeforeHold(nil) })
+	if _, err := w.commit.Commit(ctx, w.admin, req); !errors.Is(err, portabledocumentapproval.ErrStale) {
+		t.Fatalf("replacement: %v", err)
+	}
+	assertNoFile(t, w)
+	if storedObjects(t, w.env.Root()) != before {
+		t.Fatal("replacement left stored bytes")
+	}
+	if count(t, w.pool, `SELECT count(*) FROM audit_log WHERE id = $1`, outcome) != 0 {
+		t.Fatal("replacement inherited or received a publication audit")
+	}
+	if count(t, w.pool, `SELECT count(*) FROM audit_log WHERE id = $1`, stored.OutcomeAuditID) != 1 {
+		t.Fatal("the recovered operation's publication audit was removed")
+	}
+	held, ok, err := w.repo.DocumentApproval(ctx, scope)
+	if err != nil || !ok || held.OperationID != replacement || held.Revision != stored.Revision || held.OutcomeAuditID != outcome {
+		t.Fatalf("held replacement %+v ok=%v %v", held, ok, err)
+	}
+}
+
+func TestCommitCallbackCancellationLeavesNoBytes(t *testing.T) {
+	w := newWorld(t)
+	req := w.approve(t)
+	before := storedObjects(t, w.env.Root())
+	ctx, cancel := context.WithCancel(context.Background())
+	portabledocumentcommit.SetAuthorizationBarrier(cancel)
+	t.Cleanup(func() { portabledocumentcommit.SetAuthorizationBarrier(nil) })
+	if _, err := w.commit.Commit(ctx, w.admin, req); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled callback: %v", err)
+	}
+	assertNoFile(t, w)
+	if storedObjects(t, w.env.Root()) != before {
+		t.Fatal("cancelled callback left stored bytes")
+	}
+}
+
 func TestCommitHoldsExclusionThroughWrite(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -864,6 +943,36 @@ func mustCommitErr(t *testing.T, _ portabledocumentcommit.Result, err error) err
 		t.Fatal("expected an error")
 	}
 	return err
+}
+
+func newLabel(t *testing.T) string {
+	t.Helper()
+	id, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(id)
+}
+
+func storedObjects(t *testing.T, root string) int {
+	t.Helper()
+	n := 0
+	err := filepath.WalkDir(filepath.Join(root, "local"), func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			n++
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func reason(t *testing.T, err error) string {

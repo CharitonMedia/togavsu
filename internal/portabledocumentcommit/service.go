@@ -76,14 +76,18 @@ func New(repo *portableimport.Repository, approval *portabledocumentapproval.Ser
 // non-committing. A failed revalidation writes nothing.
 //
 // Order:
-//  1. Revalidate on a detached context. A missing approval audit commits in
+//  1. Check this installation and the caller's current authority. An
+//     unauthorized caller gets the uniform unavailable response and no
+//     revision-specific result. This step does not read the upload.
+//  2. Revalidate on a detached context. A missing approval audit commits in
 //     its own transaction before the file write, so a later file rollback
-//     cannot remove that audit.
-//  2. HoldEvidenceAndScope. Nothing after this takes those locks again.
-//  3. Recheck authority, the evidence pointer, the approval, and the staged
-//     original without writing.
-//  4. Import through the file service while the exclusion is held. The file
-//     transaction rechecks once more before it commits.
+//     cannot remove that audit. The grant keeps that operation's identity.
+//  3. HoldEvidenceAndScope. Nothing after this takes those locks again.
+//  4. Recheck authority, the evidence pointer, the approval, the held
+//     operation, and its publication audit without writing.
+//  5. Import through the file service while the exclusion is held. The file
+//     transaction locks authority and rechecks the held operation once more
+//     before it commits.
 func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Request) (Result, error) {
 	if s == nil || s.documents == nil {
 		return Result{}, ErrUnavailable
@@ -94,7 +98,13 @@ func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Re
 	if s.documents.TransactionOpen(ctx) {
 		return Result{}, ErrUnavailable
 	}
-	if req.FirmID == "" || req.FirmID != s.repo.InstallationID() || req.JobID == "" || req.Revision == "" {
+	if req.FirmID == "" || req.FirmID != s.repo.InstallationID() || req.JobID == "" {
+		return Result{}, ErrUnavailable
+	}
+	if err := s.approval.AuthorizeCaller(ctx, principal); err != nil {
+		return Result{}, err
+	}
+	if req.Revision == "" {
 		return Result{}, ErrUnavailable
 	}
 	scope := portableimport.Scope{Owner: req.FirmID, Job: req.JobID}
@@ -110,6 +120,9 @@ func (s *Service) Commit(ctx context.Context, principal domain.Principal, req Re
 		return Result{}, err
 	}
 	if err := grantReady(grant, req); err != nil {
+		return Result{}, err
+	}
+	if err := fireBeforeHold(); err != nil {
 		return Result{}, err
 	}
 	unlock, err := s.repo.HoldEvidenceAndScope(scope, grant.EvidenceReference)
@@ -167,7 +180,7 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 				return err
 			}
 			fireAuthorizationBarrier()
-			return nil
+			return ctx.Err()
 		},
 	})
 	if err != nil {
@@ -217,6 +230,9 @@ func grantReady(grant portabledocumentapproval.Grant, req Request) error {
 	if grant.SourceSystem == "" || grant.DatasetID == "" || grant.ArchiveDigest == "" || grant.SourceFileID == "" || grant.SourceVersionID == "" || grant.OriginalSHA256 == "" || grant.MatterID == "" || grant.DisplayName == "" || grant.EvidenceReference == "" || grant.EvidenceRevision == "" {
 		return portabledocumentapproval.ErrStale
 	}
+	if grant.AdministratorID == "" || grant.OperationID == "" || grant.IntentAuditID == "" || grant.OutcomeAuditID == "" {
+		return portabledocumentapproval.ErrStale
+	}
 	return nil
 }
 
@@ -239,6 +255,9 @@ func (s *Service) recheck(ctx context.Context, principal domain.Principal, req R
 	}
 	if !sameHeld(held.Approval, grant) {
 		return portabledocuments.Mappings{}, nil, portabledocumentapproval.ErrStale
+	}
+	if err := s.approval.ConfirmHeldPublication(ctx, grant, held.Approval); err != nil {
+		return portabledocuments.Mappings{}, nil, err
 	}
 	assoc := held.Association
 	if assoc.OutcomeAuditID == "" || assoc.SourceSystem != grant.SourceSystem || assoc.DatasetID != grant.DatasetID || assoc.ProfileID != grant.ProfileID || assoc.Namespace != grant.Namespace || assoc.EvidenceReference != grant.EvidenceReference || assoc.EvidenceRevision != grant.EvidenceRevision || assoc.ArchiveDigest != grant.ArchiveDigest {
@@ -304,7 +323,9 @@ func sameHeld(stored portableimport.DocumentApproval, grant portabledocumentappr
 		stored.ArchiveDigest == grant.ArchiveDigest && stored.SourceFileID == grant.SourceFileID &&
 		stored.SourceVersionID == grant.SourceVersionID && stored.OriginalSHA256 == grant.OriginalSHA256 &&
 		stored.SizeBytes == grant.SizeBytes && stored.MediaType == grant.MediaType && stored.MatterID == grant.MatterID &&
-		stored.FolderID == grant.FolderID && stored.DisplayName == grant.DisplayName && stored.Revision == grant.Revision
+		stored.FolderID == grant.FolderID && stored.DisplayName == grant.DisplayName && stored.Revision == grant.Revision &&
+		stored.AdministratorID == grant.AdministratorID && stored.OperationID == grant.OperationID &&
+		stored.IntentAuditID == grant.IntentAuditID && stored.OutcomeAuditID == grant.OutcomeAuditID
 }
 
 func planErr(err error) error {

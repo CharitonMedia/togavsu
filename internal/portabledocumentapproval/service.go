@@ -111,8 +111,16 @@ type Grant struct {
 	MatterID          string
 	FolderID          string
 	DisplayName       string
-	CommitAllowed     bool
-	DomainWrites      int
+	// AdministratorID, OperationID, IntentAuditID, and OutcomeAuditID identify
+	// the operation whose publication audit Revalidate recovered. A later write
+	// has to hold that same seal. A replacement with the same revision and a
+	// different operation does not inherit this audit.
+	AdministratorID string
+	OperationID     string
+	IntentAuditID   string
+	OutcomeAuditID  string
+	CommitAllowed   bool
+	DomainWrites    int
 }
 
 // Service approves one verified original on a bound portable upload.
@@ -227,7 +235,52 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, re
 	if err := s.authorizeDestination(ctx, approver, derived.approval.MatterID, derived.approval.FolderID); err != nil {
 		return Grant{}, ErrStale
 	}
+	// The derived facts omit the operation. The grant keeps the seal whose
+	// publication audit this call just recovered.
+	derived.approval.AdministratorID = stored.AdministratorID
+	derived.approval.OperationID = stored.OperationID
+	derived.approval.IntentAuditID = stored.IntentAuditID
+	derived.approval.OutcomeAuditID = stored.OutcomeAuditID
 	return grantFrom(derived), nil
+}
+
+// ConfirmHeldPublication checks that held is the operation grant recovered and
+// that this operation's intent and publication rows are durable for that seal.
+// A different operation, or a publication row that is missing or records
+// someone else, is stale. This does not write an audit or a file.
+func (s *Service) ConfirmHeldPublication(ctx context.Context, grant Grant, held portableimport.DocumentApproval) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s == nil || grant.AdministratorID == "" || grant.OperationID == "" || grant.IntentAuditID == "" || grant.OutcomeAuditID == "" {
+		return ErrStale
+	}
+	if held.AdministratorID != grant.AdministratorID || held.OperationID != grant.OperationID || held.IntentAuditID != grant.IntentAuditID || held.OutcomeAuditID != grant.OutcomeAuditID {
+		return ErrStale
+	}
+	if held.Revision != grant.Revision || held.FirmID != grant.FirmID || held.JobID != grant.JobID {
+		return ErrStale
+	}
+	trace, err := s.approvalTrace(ctx, held)
+	if err != nil {
+		return publicationErr(err)
+	}
+	entityID := approvalEntityID(held.FirmID, held.JobID)
+	intent, err := s.recorder.Get(ctx, domain.ID(held.IntentAuditID))
+	if err != nil {
+		return publicationErr(err)
+	}
+	if intent.ActorID != domain.ID(held.AdministratorID) || intent.Entity != auditEntity || intent.EntityID != entityID || intent.Field != "approval_intent" || intent.NewValue != trace {
+		return ErrStale
+	}
+	outcome, err := s.recorder.Get(ctx, domain.ID(held.OutcomeAuditID))
+	if err != nil {
+		return publicationErr(err)
+	}
+	if outcome.ActorID != domain.ID(held.AdministratorID) || outcome.Entity != auditEntity || outcome.EntityID != entityID || outcome.Field != "approval_published" || outcome.NewValue != trace {
+		return ErrStale
+	}
+	return nil
 }
 
 // AuthorizeCommit rechecks the caller, the recorded approver, and the current
@@ -495,6 +548,8 @@ func grantFrom(derived material) Grant {
 		ArchiveDigest: approval.ArchiveDigest, SourceFileID: approval.SourceFileID, SourceVersionID: approval.SourceVersionID,
 		OriginalSHA256: approval.OriginalSHA256, SizeBytes: approval.SizeBytes, MediaType: approval.MediaType,
 		MatterID: approval.MatterID, FolderID: approval.FolderID, DisplayName: approval.DisplayName,
+		AdministratorID: approval.AdministratorID, OperationID: approval.OperationID,
+		IntentAuditID: approval.IntentAuditID, OutcomeAuditID: approval.OutcomeAuditID,
 		CommitAllowed: false, DomainWrites: int(0),
 	}
 }
@@ -640,6 +695,13 @@ func (s *Service) record(ctx context.Context, principal domain.Principal, change
 		return fmt.Errorf("portable document approval audit failed: %w", err)
 	}
 	return nil
+}
+
+func publicationErr(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return ErrStale
 }
 
 func lookupErr(err error) error {

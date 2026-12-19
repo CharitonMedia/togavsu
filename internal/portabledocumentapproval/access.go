@@ -25,6 +25,16 @@ func administrator(principal domain.Principal) bool {
 		(principal.Source == domain.SourceUI || principal.Source == domain.SourceAPIToken)
 }
 
+// AuthorizeCaller reports whether principal is a current trusted administrator
+// of this installation. It does not read an upload, an approval, or a
+// revision. A refusal is ErrUnavailable.
+func (s *Service) AuthorizeCaller(ctx context.Context, principal domain.Principal) error {
+	if s == nil {
+		return ErrUnavailable
+	}
+	return s.authorizeActor(ctx, principal)
+}
+
 func (s *Service) authorizeActor(ctx context.Context, principal domain.Principal) error {
 	if err := ctx.Err(); err != nil {
 		return err

@@ -226,9 +226,12 @@ func longerThan(r io.Reader) bool {
 }
 
 // dropObject deletes stored bytes; used to undo a put whose record did not commit.
+// Adapter lookup and the delete both ignore cancellation. A commit callback that
+// fails because the request was cancelled still has to remove those bytes.
 func (s *Service) dropObject(ctx context.Context, loc location) {
+	ctx = context.WithoutCancel(ctx)
 	if raw, _, err := s.adapter(ctx, loc.Backend); err == nil {
-		_ = raw.Delete(context.WithoutCancel(ctx), loc.Key)
+		_ = raw.Delete(ctx, loc.Key)
 	}
 }
 

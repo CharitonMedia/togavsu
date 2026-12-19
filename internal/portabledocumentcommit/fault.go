@@ -29,6 +29,27 @@ func fireBeforeWrite() error {
 	return box.fn()
 }
 
+// beforeHold runs after Revalidate has recovered the approval operation and
+// before HoldEvidenceAndScope. Tests replace that seal here. Production
+// leaves it empty.
+var beforeHold atomic.Value
+
+// SetBeforeHold installs that barrier. A nil function clears it.
+func SetBeforeHold(fn func() error) {
+	if fn == nil {
+		fn = func() error { return nil }
+	}
+	beforeHold.Store(faultBox{fn: fn})
+}
+
+func fireBeforeHold() error {
+	box, _ := beforeHold.Load().(faultBox)
+	if box.fn == nil {
+		return nil
+	}
+	return box.fn()
+}
+
 // authorizationBarrier runs inside the file transaction after the user and
 // folder rows are locked and the staged original still matches, and before
 // that transaction commits. Production leaves it empty.
