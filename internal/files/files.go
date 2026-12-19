@@ -541,7 +541,7 @@ func (s *Service) List(ctx context.Context, p domain.Principal, q ListQuery) ([]
 		if err != nil {
 			return nil, "", err
 		}
-		if clientOnly(p) && !view.ClientMatter {
+		if clientOnly(p) && !p.HasRole(domain.RoleAccountant) && !view.ClientMatter {
 			return nil, "", domain.NotFound("matter")
 		}
 		views[q.MatterID] = view

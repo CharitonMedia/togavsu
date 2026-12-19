@@ -371,7 +371,11 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 		}
 		next.Location = r.Location
 	}
-	c.ETag, c.ExternalUpdated, c.LastPushed, c.State, c.Pending, c.LastError, c.Attempts = r.ETag, r.Updated, now, StateSent, "", "", noTries
+	c.ETag, c.ExternalUpdated, c.LastPushed = r.ETag, r.Updated, now
+	// Reading an outside edit to a Busy copy does not deliver the queued local details.
+	if !c.Busy || c.Pending != OpUpdate {
+		c.State, c.Pending, c.LastError, c.Attempts = StateSent, "", "", noTries
+	}
 	if sameFields(row, next) {
 		res.Unneeded++
 		return e.d.Store.PutCopy(ctx, c)

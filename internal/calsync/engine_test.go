@@ -1420,4 +1420,12 @@ func TestPausedDetailUpdateKeepsBusyCopyFieldsPrivate(t *testing.T) {
 	if err != nil || stored.Title != title || stored.Location != event.Location || !stored.Start().Equal(moved) {
 		t.Fatalf("outside move of a Busy copy replaced details: %+v %v", stored, err)
 	}
+	f.set(SettingPaused, "false")
+	if err := f.sync.Flush(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if updated := f.remote(firmCal, event); updated.ID != remote.ID || updated.Title != title ||
+		updated.Location != event.Location || !updated.Start.Equal(moved) {
+		t.Fatalf("resumed delivery lost the outside move or queued details: %+v", updated)
+	}
 }

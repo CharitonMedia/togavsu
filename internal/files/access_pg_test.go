@@ -128,6 +128,16 @@ func TestPGRolesAttorneyOnlyAccountantAndClient(t *testing.T) {
 	if err != nil || len(acct) != 1 || acct[0].ID != receipt.ID {
 		t.Fatalf("accountant list = %v %v", acct, err)
 	}
+	otherReceipt := e.create(e.staff, NewFile{Name: "other-receipt.pdf", MatterID: e.second, FinancialClass: "receipt"}, "receipt")
+	mixed := e.client
+	mixed.Roles = []domain.Role{domain.RoleClient, domain.RoleAccountant}
+	listed, _, err := e.svc.List(ctx, mixed, ListQuery{MatterID: e.second})
+	if err != nil || len(listed) != 1 || listed[0].ID != otherReceipt.ID {
+		t.Fatalf("mixed-role accountant list = %v %v", listed, err)
+	}
+	if _, _, err := e.svc.List(ctx, e.client, ListQuery{MatterID: e.second}); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("client list on unrelated matter = %v", err)
+	}
 	if _, err := e.svc.Get(ctx, e.accountant, plain.ID); !isCode(err, domain.CodeNotFound) {
 		t.Fatalf("accountant general file = %v", err)
 	}
