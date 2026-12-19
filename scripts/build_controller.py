@@ -647,7 +647,9 @@ def limit_reset(text, retry_after=None, clock=None):
     if isinstance(retry_after, (int, float)) and not isinstance(retry_after, bool) and retry_after > 0:
         found.append(clock + dt.timedelta(seconds=retry_after))
     text = str(text or "")
-    for match in re.finditer(r"retry[- ]after:?\s*(\d{1,7})\b", text, re.I):
+    # A bare number after "retry after" is Retry-After seconds; one with a unit ("retry after 30 minutes") is read
+    # with the relative times below.
+    for match in re.finditer(r"retry[- ]after:?\s*(\d{1,7})\b(?!\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b)", text, re.I):
         found.append(clock + dt.timedelta(seconds=int(match.group(1))))
     for match in re.finditer(r"\b(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)", text):
         stamp = parse_time(match.group(1).replace(" ", "T"))
@@ -655,7 +657,7 @@ def limit_reset(text, retry_after=None, clock=None):
             found.append(stamp)
     for match in re.finditer(r"(?:\||reset[s]?(?: at)?\s+)(1[6-9]\d{8})\b", text, re.I):
         found.append(dt.datetime.fromtimestamp(int(match.group(1)), dt.timezone.utc))
-    for match in re.finditer(r"\bin\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,and]*)+)",
+    for match in re.finditer(r"\b(?:in|after)\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,and]*)+)",
                              text, re.I):
         total = 0
         for amount, unit in re.findall(r"(\d+)\s*([a-z]+)", match.group(1), re.I):
@@ -2670,6 +2672,7 @@ class Controller:
             # Nothing was recorded or sent: every worker is at its usage limit. Launch on a later tick.
             self.occupied -= 1
             record["waiting"] = "Every build worker is at its usage limit; launch after " + error.until
+            record["launch_unsent"] = True  # Known unsent: no worker is asked about this agent ID until it launches.
             self.save()
             return
         except DispatchRefused as error:
@@ -2691,6 +2694,7 @@ class Controller:
             record["submitted"] = True
             record.pop("launch_refusals", None)
             record.pop("launch_refused", None)
+            record.pop("launch_unsent", None)
             record.pop("waiting", None)
             record["url"] = "https://cursor.com/agents/" + record["agent_id"]
             self.save()
@@ -2747,6 +2751,8 @@ class Controller:
         for task, record in list(self.tasks.items()):
             if task not in specs or record.get("completed"):
                 continue
+            if record.get("launch_unsent") and not record.get("submitted"):
+                continue  # Its launch found every worker limited and sent nothing; the launch step retries it.
             try:
                 snapshot = self.remote.agent(record)
                 validate_snapshot(snapshot)
@@ -3040,7 +3046,11 @@ class Controller:
         notice["pr"] = notice.get("pr") or record.get("pr")
         notices = self.state.setdefault("rollover_notices", [])
         notices.append(notice)
-        del notices[:-50]  # Keep the recent history only.
+        # Keep the recent history only, and every notice whose email has not gone yet: its move is already marked
+        # noticed, so a dropped unsent notice could not be rebuilt.
+        sent = [n for n in notices if n.get("sent")]
+        keep = {id(n) for n in sent[-50:]}
+        notices[:] = [n for n in notices if not n.get("sent") or id(n) in keep]
         name, target = WORKER_NAMES.get(notice["from"], notice["from"]), notice.get("to")
         self.event(task, name + " reached its usage limit; " + ("moved to " + WORKER_NAMES.get(target, target)
                    if target else "waiting for a free worker") + "; " + name + " is tried again " + self.retry_words(notice))

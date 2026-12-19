@@ -535,7 +535,7 @@ jobs:
               limited = any(LIMIT.search(line) for line in lines)
               hits = [line.strip()[:400] for line in lines if LIMIT.search(line) or (limited and RESET.search(line))]
               limit_text = "\n".join(dict.fromkeys(hits))[:2000]
-              found = re.findall(r"retry[- ]after:?\s*(\d{1,7})\b", errors, re.I)
+              found = re.findall(r"retry[- ]after:?\s*(\d{1,7})\b(?!\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b)", errors, re.I)  # Seconds only.
               retry_after = max(int(f) for f in found) if found and limit_text else None
           forms = set()
           values = [os.environ.get(name, "") for name in ("SECRET_OAUTH", "SECRET_CURSOR", "SECRET_NVIDIA",

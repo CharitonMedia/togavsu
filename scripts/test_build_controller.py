@@ -5287,6 +5287,8 @@ class LimitResetTests(unittest.TestCase):
         self.assertEqual(self.reset("You've hit your usage limit. Try again in 2 days 3 hours."),
                          self.CLOCK + dt.timedelta(days=2, hours=3))
         self.assertEqual(self.reset("Provider request failed with HTTP 429. Retry-After: 3600"), self.CLOCK + hour)
+        self.assertEqual(self.reset("Rate limit exceeded. Retry after 30 minutes."), self.CLOCK + hour / 2)  # Not 30 s.
+        self.assertEqual(self.reset("Rate limit exceeded. Retry after 90 seconds."), self.CLOCK + dt.timedelta(seconds=90))
         self.assertEqual(self.reset("Your limit resets at 2026-12-19T09:00:00Z"), self.CLOCK + 6 * hour)
         self.assertEqual(self.reset("Too many requests", retry_after=120), self.CLOCK + dt.timedelta(minutes=2))
 
@@ -5760,6 +5762,31 @@ class RolloverControllerTests(unittest.TestCase):
         self.assertEqual(len(self.controller.state["rollover_notices"]), 1)  # Once per stopped run.
         self.controller.send_rollover_notices()
         self.assertIn("waiting for the next free worker", self.mailer.sent[0][2])
+
+    def test_a_launch_that_finds_every_worker_limited_is_known_unsent(self):
+        del self.controller.tasks["one"]
+
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00")
+        self.remote.cursor = limited
+        self.controller.launch(SPEC, BASE)
+        record = self.controller.tasks["one"]
+        self.assertTrue(record["launch_unsent"])  # So no tick asks Cursor about an agent ID nothing was sent for.
+        self.assertNotIn("submitted", record)
+        self.assertEqual(self.controller.occupied, 0)
+        self.remote.cursor = lambda method, path, body=None: {"id": record["agent_id"], "status": "CREATING"}
+        self.controller.launch(SPEC, BASE)
+        self.assertNotIn("launch_unsent", record)
+        self.assertTrue(record["submitted"])
+
+    def test_unsent_notices_outlive_the_history_cap(self):
+        notices = self.controller.state.setdefault("rollover_notices", [])
+        notices.append({"task": "one", "from": "cursor-tag", "to": "zen", "until": "u", "sent": False})
+        notices.extend({"task": "x", "from": "cursor-tag", "to": "zen", "until": "u", "sent": True} for _ in range(60))
+        self.controller.add_notice("one", self.record, {"from": "cursor-tag", "to": "zen", "until": "u"}, comment=False)
+        kept = self.controller.state["rollover_notices"]
+        self.assertEqual(len([n for n in kept if n["sent"]]), 50)
+        self.assertEqual(len([n for n in kept if not n["sent"]]), 2)  # Both unsent emails still go out.
 
     def test_finished_run_with_a_limit_note_is_not_rolled_over(self):
         snapshot = self.limited_snapshot()
