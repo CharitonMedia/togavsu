@@ -326,13 +326,6 @@ func (s *Service) ListConflictChecks(ctx context.Context, p domain.Principal, ma
 	return out, nil
 }
 
-func (s *Service) MatterWall(ctx context.Context, p domain.Principal, id domain.ID) ([]domain.MatterWall, error) {
-	if err := s.gateMatter(ctx, p, id, domain.ActionRead); err != nil {
-		return nil, err
-	}
-	return s.db.Walls(id), nil
-}
-
 func (s *Service) ListFields(ctx context.Context, p domain.Principal, recordType string, area domain.ID) ([]FieldDef, error) {
 	if err := s.canReadCatalog(ctx, p); err != nil {
 		return nil, err

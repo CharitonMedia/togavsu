@@ -26,7 +26,9 @@ func TestPendingStaysHonest(t *testing.T) {
 	}
 }
 
-func TestAC003WallHidesMatter(t *testing.T) {
+// TestAC003EveryFirmUserSeesEveryMatter: staff, attorneys and admins reach every matter
+// on every surface (decision of Dec 19, 2026). A client who is not a party is refused.
+func TestAC003EveryFirmUserSeesEveryMatter(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
 	admin := person(tid(1), domain.RoleAdmin)
@@ -36,111 +38,58 @@ func TestAC003WallHidesMatter(t *testing.T) {
 	putUser(t, db, staff, "Sam Staff")
 	area := makeArea(t, svc, admin, "Probate")
 	openMatter := makeMatter(t, svc, staff, area, "Visible matter", staff.UserID)
-	secret := makeMatter(t, svc, staff, area, "Walled estate", staff.UserID)
-	if err := svc.SetWall(ctx, admin, secret.ID, []domain.ID{attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	db.PutInvoice(ctx, domain.Invoice{Meta: domain.Meta{ID: tid(20)}, MatterID: secret.ID, Number: "INV-WALL", Status: "sent", BalanceDueCents: 500, IssuedOn: "2026-06-01"})
-	db.PutTrust(ctx, domain.TrustBalance{Meta: domain.Meta{ID: tid(21)}, MatterID: secret.ID, BalanceCents: 800})
+	second := makeMatter(t, svc, admin, area, "Second estate", staff.UserID)
+	db.PutInvoice(ctx, domain.Invoice{Meta: domain.Meta{ID: tid(20)}, MatterID: second.ID, Number: "INV-SECOND", Status: "sent", BalanceDueCents: 500, IssuedOn: "2026-06-01"})
+	db.PutTrust(ctx, domain.TrustBalance{Meta: domain.Meta{ID: tid(21)}, MatterID: second.ID, BalanceCents: 800})
 
-	for _, caller := range []domain.Principal{staff} {
+	for _, caller := range []domain.Principal{staff, attorney, admin} {
 		views, err := svc.ListMatters(ctx, caller, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if hasMatter(views, secret.ID) || !hasMatter(views, openMatter.ID) {
-			t.Fatalf("list leaked or dropped a matter for %v", caller.Roles)
+		if !hasMatter(views, second.ID) || !hasMatter(views, openMatter.ID) {
+			t.Fatalf("list dropped a matter for %v", caller.Roles)
 		}
-		if _, err := svc.GetMatter(ctx, caller, secret.ID); !isCode(err, domain.CodeNotFound) {
-			t.Fatalf("get: %v", err)
+		if got, err := svc.GetMatter(ctx, caller, second.ID); err != nil || got.Matter.Name != "Second estate" {
+			t.Fatalf("get for %v: %v", caller.Roles, err)
 		}
 		for _, scope := range []string{ScopeMatters, ScopeAll} {
-			result, err := svc.Search(ctx, caller, secret.Number, scope)
-			if err != nil {
-				t.Fatal(err)
+			result, err := svc.Search(ctx, caller, second.Number, scope)
+			if err != nil || !searchHas(result, second.ID) {
+				t.Fatalf("search %s for %v: %v", scope, caller.Roles, err)
 			}
-			if searchHas(result, secret.ID) {
-				t.Fatalf("search %s leaked %s", scope, caller.Roles)
-			}
-		}
-		widget, err := svc.OpenMattersWidget(ctx, caller)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if widgetHas(widget, secret.ID) {
-			t.Fatalf("widget leaked to %v", caller.Roles)
-		}
-		if caller.UserID == staff.UserID && !widgetHas(widget, openMatter.ID) {
-			t.Fatalf("widget dropped the open matter %v", widget.Rows)
 		}
 		report, err := svc.MattersReport(ctx, caller)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if tableHas(report, string(secret.ID)) || !tableHas(report, string(openMatter.ID)) {
-			t.Fatalf("report leaked")
+		if err != nil || !tableHas(report, string(second.ID)) || !tableHas(report, string(openMatter.ID)) {
+			t.Fatalf("report for %v: %v", caller.Roles, err)
 		}
 		aging, err := svc.ARAging(ctx, caller, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if tableHas(aging, string(secret.ID)) {
-			t.Fatal("ar aging leaked")
+		if err != nil || !tableHas(aging, string(second.ID)) {
+			t.Fatalf("ar aging for %v: %v", caller.Roles, err)
 		}
 		trust, err := svc.TrustBalancesReport(ctx, caller)
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || !tableHas(trust, string(second.ID)) {
+			t.Fatalf("trust report for %v: %v", caller.Roles, err)
 		}
-		if tableHas(trust, string(secret.ID)) {
-			t.Fatal("trust report leaked")
+		if status, apiBody := getAPI(t, svc, caller, "/api/v1/matters/"+string(second.ID)); status != 200 || !strings.Contains(apiBody, "Second estate") {
+			t.Fatalf("api get for %v: %d %s", caller.Roles, status, apiBody)
 		}
 	}
-	seen, err := svc.GetMatter(ctx, attorney, secret.ID)
-	if err != nil || seen.Matter.Name != "Walled estate" {
-		t.Fatal(err, seen.Matter.Name)
+	widget, err := svc.OpenMattersWidget(ctx, staff)
+	if err != nil || !widgetHas(widget, second.ID) || !widgetHas(widget, openMatter.ID) {
+		t.Fatalf("staff widget: %v %v", err, widget.Rows)
 	}
 	body := getHTML(t, svc, staff, "/practice/matters")
-	if strings.Contains(body, string(secret.ID)) || strings.Contains(body, "Walled estate") {
-		t.Fatal("matter list page leaked the wall")
-	}
-	if !strings.Contains(body, "Visible matter") {
-		t.Fatal("visible matter missing from the page")
+	if !strings.Contains(body, "Visible matter") || !strings.Contains(body, "Second estate") {
+		t.Fatal("matter list page dropped a matter")
 	}
 	status, apiBody := getAPI(t, svc, staff, "/api/v1/matters")
-	if status != 200 || strings.Contains(apiBody, string(secret.ID)) {
+	if status != 200 || !strings.Contains(apiBody, string(second.ID)) {
 		t.Fatalf("api list %d %s", status, apiBody)
 	}
-	status, apiBody = getAPI(t, svc, staff, "/api/v1/matters/"+string(secret.ID))
-	if status != 404 || strings.Contains(apiBody, "Walled estate") {
-		t.Fatalf("api get %d %s", status, apiBody)
-	}
-
-	// No wall keeps out a signed-in admin: the admin, off the wall, sees the walled
-	// matter on every surface the staff user is refused.
-	views, err := svc.ListMatters(ctx, admin, "", "")
-	if err != nil || !hasMatter(views, secret.ID) || !hasMatter(views, openMatter.ID) {
-		t.Fatalf("admin list: %v", err)
-	}
-	if got, err := svc.GetMatter(ctx, admin, secret.ID); err != nil || got.Matter.Name != "Walled estate" {
-		t.Fatalf("admin get: %v", err)
-	}
-	for _, scope := range []string{ScopeMatters, ScopeAll} {
-		result, err := svc.Search(ctx, admin, secret.Number, scope)
-		if err != nil || !searchHas(result, secret.ID) {
-			t.Fatalf("admin search %s: %v", scope, err)
-		}
-	}
-	if report, err := svc.MattersReport(ctx, admin); err != nil || !tableHas(report, string(secret.ID)) {
-		t.Fatalf("admin report: %v", err)
-	}
-	if aging, err := svc.ARAging(ctx, admin, ""); err != nil || !tableHas(aging, string(secret.ID)) {
-		t.Fatalf("admin ar aging: %v", err)
-	}
-	if trust, err := svc.TrustBalancesReport(ctx, admin); err != nil || !tableHas(trust, string(secret.ID)) {
-		t.Fatalf("admin trust report: %v", err)
-	}
-	if status, apiBody := getAPI(t, svc, admin, "/api/v1/matters/"+string(secret.ID)); status != 200 || !strings.Contains(apiBody, "Walled estate") {
-		t.Fatalf("admin api get %d %s", status, apiBody)
+	// A client who is not a party on the matter keeps client scope.
+	if _, err := svc.GetMatter(ctx, person(tid(9), domain.RoleClient), second.ID); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("client get: %v", err)
 	}
 }
 
@@ -191,7 +140,7 @@ func TestAC009CloseWarnsAndStillCloses(t *testing.T) {
 	}
 }
 
-func TestAC020SearchScopesAndWall(t *testing.T) {
+func TestAC020SearchScopes(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
 	admin := person(tid(1), domain.RoleAdmin)
@@ -267,32 +216,33 @@ func TestAC020SearchScopesAndWall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	secret := makeMatter(t, svc, staff, area, "Hidden file", "")
-	hiddenPerson, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Hidden", FamilyName: "Party"})
+	// A matter another user opened is found by staff on every scope.
+	other := makeMatter(t, svc, admin, area, "Second file", "")
+	otherPerson, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, GivenName: "Second", FamilyName: "Party"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.AddPhone(ctx, staff, hiddenPerson.ID, "mobile", "+15555550199", "2026-01-01", true); err != nil {
+	if _, err := svc.AddPhone(ctx, admin, otherPerson.ID, "mobile", "+15555550199", "2026-01-01", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.AddParty(ctx, staff, secret.ID, PartyInput{ContactID: hiddenPerson.ID, Role: "client", Primary: true}); err != nil {
+	if _, err := svc.AddParty(ctx, admin, other.ID, PartyInput{ContactID: otherPerson.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
-	db.PutInvoice(ctx, domain.Invoice{Meta: domain.Meta{ID: tid(41)}, MatterID: secret.ID, Number: "INV-HIDE", Status: "sent", BalanceDueCents: 10, IssuedOn: "2026-06-03"})
-	if err := svc.SetWall(ctx, admin, secret.ID, []domain.ID{attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	for _, query := range []struct{ q, scope string }{
-		{secret.Number, ScopeMatters}, {secret.Number, ScopeAll},
-		{"+15555550199", ScopePeople}, {"+15555550199", ScopeAll},
-		{"INV-HIDE", ScopeInvoices}, {"INV-HIDE", ScopeAll},
+	db.PutInvoice(ctx, domain.Invoice{Meta: domain.Meta{ID: tid(41)}, MatterID: other.ID, Number: "INV-OTHER", Status: "sent", BalanceDueCents: 10, IssuedOn: "2026-06-03"})
+	for _, query := range []struct {
+		q, scope string
+		id       domain.ID
+	}{
+		{other.Number, ScopeMatters, other.ID}, {other.Number, ScopeAll, other.ID},
+		{"+15555550199", ScopePeople, otherPerson.ID}, {"+15555550199", ScopeAll, otherPerson.ID},
+		{"INV-OTHER", ScopeInvoices, tid(41)}, {"INV-OTHER", ScopeAll, tid(41)},
 	} {
 		result, err := svc.Search(ctx, staff, query.q, query.scope)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if searchHas(result, secret.ID) || searchHas(result, hiddenPerson.ID) || searchHas(result, tid(41)) {
-			t.Fatalf("walled search %s %s leaked", query.scope, query.q)
+		if !searchHas(result, query.id) {
+			t.Fatalf("staff search %s %s missed %s", query.scope, query.q, query.id)
 		}
 	}
 }

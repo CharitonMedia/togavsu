@@ -8,11 +8,10 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// TestCountMattersBatchMatchesEachMatter: CountMatters reads walls and client parties
-// once per call and shares the store's matter key list (AC-017 performance). For every
-// role, a wall member, a walled-out user and a client, the count must equal a per-matter
-// visibleMatter count, and a wall, party or matter write made after the key list and a
-// count exist must change the very next count (AC-003 walls).
+// TestCountMattersBatchMatchesEachMatter: CountMatters reads client parties once per
+// call and shares the store's matter key list (AC-017 performance). For every role and
+// a client, the count must equal a per-matter visibleMatter count, and a party or matter
+// write made after the key list and a count exist must change the very next count.
 func TestCountMattersBatchMatchesEachMatter(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
@@ -26,7 +25,7 @@ func TestCountMattersBatchMatchesEachMatter(t *testing.T) {
 	putUser(t, db, staff, "Sam Staff")
 	area := makeArea(t, svc, admin, "Probate")
 	other := makeArea(t, svc, admin, "Family")
-	open1 := makeMatter(t, svc, staff, area, "Open one", staff.UserID)
+	makeMatter(t, svc, staff, area, "Open one", staff.UserID)
 	open2 := makeMatter(t, svc, staff, area, "Open two", staff.UserID)
 	family := makeMatter(t, svc, staff, other, "Family open", staff.UserID)
 	closed := makeMatter(t, svc, staff, area, "Closed one", staff.UserID)
@@ -48,9 +47,6 @@ func TestCountMattersBatchMatchesEachMatter(t *testing.T) {
 		}
 	}
 	if _, err := svc.AddParty(ctx, staff, open2.ID, PartyInput{ContactID: contact.ID, Role: "client", Primary: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.SetWall(ctx, admin, open1.ID, []domain.ID{attorney.UserID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -94,17 +90,8 @@ func TestCountMattersBatchMatchesEachMatter(t *testing.T) {
 			}
 		}
 	}
-	// open1 is walled to the attorney: staff see open2 and family; the attorney sees all
-	// three open matters, and so does the admin off the wall, since no wall keeps out a
-	// signed-in admin.
-	check("walled", map[string]int{"staff": 2, "attorney": 3, "admin": 3, "staff+client": 2})
-
-	// The attorney, who is also an admin, moves the wall to staff: the next count follows
-	// it, and as an admin the attorney still counts every matter.
-	if err := svc.SetWall(ctx, attorney, open1.ID, []domain.ID{staff.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	check("wall moved", map[string]int{"staff": 3, "attorney": 3, "admin": 3})
+	// Every staff, attorney and admin user counts every open matter.
+	check("first", map[string]int{"staff": 3, "attorney": 3, "admin": 3, "staff+client": 3})
 
 	// A reopened matter, then a new one, each after the shared key list was built. The
 	// new matter has no staff assignment, so only InsertMatter writes it.
@@ -116,18 +103,17 @@ func TestCountMattersBatchMatchesEachMatter(t *testing.T) {
 	makeMatter(t, svc, staff, area, "Open three", "")
 	check("new", map[string]int{"staff": 5, "attorney": 5, "admin": 5})
 
-	// A wall over the client's own matter hides it from the client, too.
-	if err := svc.SetWall(ctx, admin, open2.ID, []domain.ID{attorney.UserID}); err != nil {
+	// A client party added after the counts above reaches the client's next count.
+	if _, err := svc.AddParty(ctx, staff, family.ID, PartyInput{ContactID: contact.ID, Role: "client"}); err != nil {
 		t.Fatal(err)
 	}
-	check("client walled", map[string]int{"staff": 4, "attorney": 5, "admin": 5, "staff+client": 3})
-	_ = family
+	check("client party added", map[string]int{"staff": 5, "attorney": 5, "admin": 5, "staff+client": 5})
 }
 
-// TestBatchWallsRefusesAnotherPrincipal: the batch holds one user's wall rows, so a view
-// asked for anyone else fails closed instead of answering with those rows.
-func TestBatchWallsRefusesAnotherPrincipal(t *testing.T) {
-	b := &batchWalls{user: tid(1), walled: map[domain.ID]bool{tid(9): true}, allows: map[domain.ID]bool{tid(9): true}, client: map[domain.ID]bool{}}
+// TestBatchViewRefusesAnotherPrincipal: the batch holds one user's client parties, so a
+// view asked for anyone else fails closed instead of answering with those rows.
+func TestBatchViewRefusesAnotherPrincipal(t *testing.T) {
+	b := &batchView{user: tid(1), client: map[domain.ID]bool{tid(9): true}}
 	if _, err := b.View(context.Background(), person(tid(2), domain.RoleStaff), tid(9)); !errors.Is(err, errBatchPrincipal) {
 		t.Fatalf("view for another user: %v", err)
 	}
@@ -137,28 +123,28 @@ func TestBatchWallsRefusesAnotherPrincipal(t *testing.T) {
 	}
 }
 
-// TestCountMattersUsesInjectedWallReader: a Policy whose walls come from elsewhere is
-// never bypassed by the batch path.
-func TestCountMattersUsesInjectedWallReader(t *testing.T) {
+// TestCountMattersUsesInjectedMatterReader: a Policy whose matter reader comes from
+// elsewhere is never bypassed by the batch path.
+func TestCountMattersUsesInjectedMatterReader(t *testing.T) {
 	svc, _ := newSvc(t)
 	admin := person(tid(1), domain.RoleAdmin)
 	staff := person(tid(3), domain.RoleStaff)
 	area := makeArea(t, svc, admin, "Probate")
 	makeMatter(t, svc, admin, area, "Open one", "")
-	svc.Policy = domain.Policy{Walls: denyAll{}}
+	svc.Policy = domain.Policy{Matters: failReader{}}
 	n, err := svc.CountMatters(context.Background(), staff, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
-		t.Fatalf("count %d through a wall reader that denies everything", n)
+		t.Fatalf("count %d through a matter reader that fails every read", n)
 	}
 }
 
-type denyAll struct{}
+type failReader struct{}
 
-func (denyAll) View(context.Context, domain.Principal, domain.ID) (domain.WallView, error) {
-	return domain.WallView{Walled: true}, nil
+func (failReader) View(context.Context, domain.Principal, domain.ID) (domain.MatterView, error) {
+	return domain.MatterView{}, errors.New("synthetic reader failure")
 }
 
 // TestMatterKeysFollowReload: a reload (Durable.load adopting a fresh Memory) replaces

@@ -38,8 +38,6 @@ type Store interface {
 	UpdateParty(ctx context.Context, row domain.MatterParty) error
 	Party(_ context.Context, id domain.ID) (domain.MatterParty, error)
 	Parties(matter, contact domain.ID) []domain.MatterParty
-	ReplaceWalls(ctx context.Context, matter domain.ID, rows []domain.MatterWall) error
-	Walls(matter domain.ID) []domain.MatterWall
 	InsertArea(ctx context.Context, row domain.PracticeArea) error
 	UpdateArea(ctx context.Context, row domain.PracticeArea) error
 	Area(_ context.Context, id domain.ID) (domain.PracticeArea, error)

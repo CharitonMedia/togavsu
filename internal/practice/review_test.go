@@ -19,7 +19,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
-func TestWalledContactHiddenFromConflictCheck(t *testing.T) {
+func TestConflictCheckFindsContactOnAnyMatter(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
 	admin := person(tid(1), domain.RoleAdmin)
@@ -28,8 +28,8 @@ func TestWalledContactHiddenFromConflictCheck(t *testing.T) {
 	putUser(t, db, attorney, "Ada Attorney")
 	area := makeArea(t, svc, admin, "Probate")
 	open := makeMatter(t, svc, staff, area, "Open check", "")
-	walled := makeMatter(t, svc, staff, area, "Behind the wall", "")
-	hidden, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, FullName: "Visible Twin"})
+	other := makeMatter(t, svc, attorney, area, "Other estate", "")
+	elsewhere, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, FullName: "Visible Twin"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestWalledContactHiddenFromConflictCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.AddParty(ctx, staff, walled.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
+	if _, err := svc.AddParty(ctx, staff, other.ID, PartyInput{ContactID: elsewhere.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.AddParty(ctx, staff, open.ID, PartyInput{ContactID: twin.ID, Role: "client", Primary: true}); err != nil {
@@ -46,26 +46,23 @@ func TestWalledContactHiddenFromConflictCheck(t *testing.T) {
 	if _, err := svc.CreateConflict(ctx, attorney, ConflictInput{Name: "Visible Twin", Relationship: "prior client"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetWall(ctx, admin, walled.ID, []domain.ID{attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
 	for _, caller := range []domain.Principal{staff, admin} {
 		run, err := svc.RunConflictCheck(ctx, caller, open.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		foundRecord, foundHidden := false, false
+		foundRecord, foundElsewhere := false, false
 		for _, hit := range run.Hits {
-			if hit.MatchedID == hidden.ID {
-				foundHidden = true
+			if hit.MatchedID == elsewhere.ID {
+				foundElsewhere = true
 			}
 			if hit.MatchedRecordType == "conflict_record" {
 				foundRecord = true
 			}
 		}
-		// No wall keeps out a signed-in admin; staff off the wall never see the contact.
-		if wantHidden := caller.HasRole(domain.RoleAdmin); foundHidden != wantHidden {
-			t.Fatalf("%v walled contact in hits: %v, want %v", caller.Roles, foundHidden, wantHidden)
+		// Staff and admins alike see the contact on the other matter.
+		if !foundElsewhere {
+			t.Fatalf("%v missed the contact on the other matter", caller.Roles)
 		}
 		if !foundRecord {
 			t.Fatal("expected the firm conflict record to score")
@@ -348,7 +345,7 @@ func TestPracticePagesHaveNoInlineScript(t *testing.T) {
 	}
 }
 
-func TestActivityFeedHidesWalledContact(t *testing.T) {
+func TestActivityFeedShowsContactsOnEveryMatter(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
 	admin := person(tid(1), domain.RoleAdmin)
@@ -356,47 +353,28 @@ func TestActivityFeedHidesWalledContact(t *testing.T) {
 	staff := person(tid(3), domain.RoleStaff)
 	putUser(t, db, attorney, "Ada Attorney")
 	area := makeArea(t, svc, admin, "Probate")
-	public, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Public", FamilyName: "Person"})
+	if _, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Public", FamilyName: "Person"}); err != nil {
+		t.Fatal(err)
+	}
+	party, err := svc.CreateContact(ctx, attorney, ContactInput{Kind: KindPerson, GivenName: "Quist", FamilyName: "Party"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = public
-	hidden, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Hidden", FamilyName: "Party"})
-	if err != nil {
+	if _, err := svc.AddPhone(ctx, attorney, party.ID, "mobile", "+15555550199", "2026-01-01", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.AddPhone(ctx, staff, hidden.ID, "mobile", "+15555550199", "2026-01-01", true); err != nil {
+	matter := makeMatter(t, svc, attorney, area, "Quist matter", "")
+	if _, err := svc.AddParty(ctx, attorney, matter.ID, PartyInput{ContactID: party.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
-	matter := makeMatter(t, svc, staff, area, "Walled matter", "")
-	if _, err := svc.AddParty(ctx, staff, matter.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.SetWall(ctx, admin, matter.ID, []domain.ID{attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	for _, caller := range []domain.Principal{staff} {
+	for _, caller := range []domain.Principal{staff, attorney, admin} {
 		feed, err := svc.ActivityFeed(ctx, caller, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if feedHas(feed, "Hidden Party") || feedHas(feed, "+15555550199") {
-			t.Fatalf("%v still sees the walled contact: %+v", caller.Roles, feed)
-		}
-		if !feedHas(feed, "Public Person") {
-			t.Fatal("public contact disappeared from the feed")
-		}
-		page := getHTML(t, svc, caller, "/practice/activity")
-		if strings.Contains(page, "Hidden Party") || strings.Contains(page, "15555550199") {
-			t.Fatal(page)
-		}
-	}
-	// The attorney on the wall, and the admin off it, see the walled contact.
-	for _, caller := range []domain.Principal{attorney, admin} {
-		feed, err := svc.ActivityFeed(ctx, caller, "")
-		if err != nil || !feedHas(feed, "Hidden Party") || !feedHas(feed, "+15555550199") {
+		if err != nil || !feedHas(feed, "Quist Party") || !feedHas(feed, "+15555550199") || !feedHas(feed, "Public Person") {
 			t.Fatal(caller.Roles, err, feed)
 		}
+	}
+	if page := getHTML(t, svc, staff, "/practice/activity"); !strings.Contains(page, "Quist Party") {
+		t.Fatal(page)
 	}
 }
 
@@ -502,7 +480,7 @@ func TestContactHistoryCardAndSSNRedaction(t *testing.T) {
 	}
 }
 
-func TestHiddenContactCannotBeAddedToAVisibleMatter(t *testing.T) {
+func TestContactOnOneMatterCanBeAddedToAnother(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
 	admin := person(tid(1), domain.RoleAdmin)
@@ -511,34 +489,30 @@ func TestHiddenContactCannotBeAddedToAVisibleMatter(t *testing.T) {
 	putUser(t, db, attorney, "Ada Attorney")
 	area := makeArea(t, svc, admin, "Probate")
 	open := makeMatter(t, svc, staff, area, "Open matter", "")
-	walled := makeMatter(t, svc, staff, area, "Secret matter", "")
-	hidden, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Secret", FamilyName: "Client"})
+	theirs := makeMatter(t, svc, attorney, area, "Attorney matter", "")
+	client, err := svc.CreateContact(ctx, attorney, ContactInput{Kind: KindPerson, GivenName: "Quist", FamilyName: "Client"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.AddParty(ctx, staff, walled.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
+	if _, err := svc.AddParty(ctx, attorney, theirs.ID, PartyInput{ContactID: client.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetWall(ctx, admin, walled.ID, []domain.ID{attorney.UserID}); err != nil {
+	// Staff reach the attorney's client and may put that contact on another matter.
+	if _, err := svc.GetContact(ctx, staff, client.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.AddParty(ctx, staff, open.ID, PartyInput{ContactID: hidden.ID, Role: "witness"}); !isCode(err, domain.CodeNotFound) {
+	if _, err := svc.AddParty(ctx, staff, open.ID, PartyInput{ContactID: client.ID, Role: "witness"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.CreateNote(ctx, staff, NoteInput{MatterID: open.ID, ContactID: hidden.ID, Title: "Leak", Body: "no"}); !isCode(err, domain.CodeNotFound) {
+	if _, err := svc.CreateNote(ctx, staff, NoteInput{MatterID: open.ID, ContactID: client.ID, Title: "Call", Body: "Called the witness"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.GetContact(ctx, staff, hidden.ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatal(err)
-	}
+	linked := false
 	for _, party := range svc.db.Parties(open.ID, domain.ID("")) {
-		if party.ContactID == hidden.ID {
-			t.Fatal("hidden contact was linked")
-		}
+		linked = linked || party.ContactID == client.ID
 	}
-	// No wall keeps out a signed-in admin, so the admin may link the contact.
-	if _, err := svc.AddParty(ctx, admin, open.ID, PartyInput{ContactID: hidden.ID, Role: "witness"}); err != nil {
-		t.Fatalf("admin off the wall could not link the contact: %v", err)
+	if !linked {
+		t.Fatal("the contact was not linked")
 	}
 }
 
@@ -704,7 +678,7 @@ func TestConflictAuditCustomLinkAndReopenForm(t *testing.T) {
 	}
 	_ = record
 	staffMatter := makeMatter(t, svc, staff, area, "Visible", "")
-	hiddenMatter := makeMatter(t, svc, staff, area, "Hidden matter", "")
+	hiddenMatter := makeMatter(t, svc, attorney, area, "Attorney matter", "")
 	hidden, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Hidden", FamilyName: "Link"})
 	if err != nil {
 		t.Fatal(err)
@@ -716,14 +690,12 @@ func TestConflictAuditCustomLinkAndReopenForm(t *testing.T) {
 	if _, err := svc.AddParty(ctx, staff, hiddenMatter.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetWall(ctx, admin, hiddenMatter.ID, []domain.ID{attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
 	field, err := svc.CreateField(ctx, admin, FieldDef{RecordType: RecordMatter, Label: "Related", FieldType: FieldContact})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetCustomFields(ctx, staff, RecordMatter, staffMatter.ID, area, []CustomInput{{DefinitionID: field.ID, Value: string(hidden.ID)}}); !isCode(err, domain.CodeNotFound) {
+	// Staff may link a contact who is a party on another user's matter.
+	if err := svc.SetCustomFields(ctx, staff, RecordMatter, staffMatter.ID, area, []CustomInput{{DefinitionID: field.ID, Value: string(hidden.ID)}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.AddParty(ctx, staff, staffMatter.ID, PartyInput{ContactID: visible.ID, Role: "client", Primary: true}); err != nil {
@@ -777,7 +749,7 @@ func TestConflictAuditCustomLinkAndReopenForm(t *testing.T) {
 	}
 }
 
-func TestHiddenContactLinkDoesNotPersist(t *testing.T) {
+func TestMissingContactLinkDoesNotPersist(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
 	admin := person(tid(1), domain.RoleAdmin)
@@ -785,17 +757,8 @@ func TestHiddenContactLinkDoesNotPersist(t *testing.T) {
 	staff := person(tid(3), domain.RoleStaff)
 	putUser(t, db, attorney, "Ada Attorney")
 	area := makeArea(t, svc, admin, "Probate")
-	hiddenMatter := makeMatter(t, svc, staff, area, "Hidden matter", "")
-	hidden, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Hidden", FamilyName: "Link"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.AddParty(ctx, staff, hiddenMatter.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.SetWall(ctx, admin, hiddenMatter.ID, []domain.ID{attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
+	// A contact id that names no contact: every link to it fails and leaves no trace.
+	missing := tid(999)
 	matterField, err := svc.CreateField(ctx, admin, FieldDef{RecordType: RecordMatter, Label: "Related", FieldType: FieldContact})
 	if err != nil {
 		t.Fatal(err)
@@ -813,13 +776,13 @@ func TestHiddenContactLinkDoesNotPersist(t *testing.T) {
 	auditsBefore := len(svc.db.Audits())
 	if _, err := svc.CreateMatter(ctx, staff, MatterInput{
 		Name: "Should not exist", PracticeAreaID: area, BillingType: BillingHourly,
-		Custom: []CustomInput{{DefinitionID: textField.ID, Value: "kept"}, {DefinitionID: matterField.ID, Value: string(hidden.ID)}},
+		Custom: []CustomInput{{DefinitionID: textField.ID, Value: "kept"}, {DefinitionID: matterField.ID, Value: string(missing)}},
 	}); !isCode(err, domain.CodeNotFound) {
 		t.Fatal(err)
 	}
 	if _, err := svc.CreateContact(ctx, staff, ContactInput{
 		Kind: KindPerson, GivenName: "Also", FamilyName: "Hidden",
-		Custom: []CustomInput{{DefinitionID: contactField.ID, Value: string(hidden.ID)}},
+		Custom: []CustomInput{{DefinitionID: contactField.ID, Value: string(missing)}},
 	}); !isCode(err, domain.CodeNotFound) {
 		t.Fatal(err)
 	}
@@ -834,13 +797,13 @@ func TestHiddenContactLinkDoesNotPersist(t *testing.T) {
 	auditsBefore = len(svc.db.Audits())
 	if _, err := svc.UpdateMatter(ctx, staff, open.ID, MatterInput{
 		Name: "Renamed", PracticeAreaID: area, BillingType: BillingHourly,
-		Custom: []CustomInput{{DefinitionID: textField.ID, Value: "nope"}, {DefinitionID: matterField.ID, Value: string(hidden.ID)}},
+		Custom: []CustomInput{{DefinitionID: textField.ID, Value: "nope"}, {DefinitionID: matterField.ID, Value: string(missing)}},
 	}); !isCode(err, domain.CodeNotFound) {
 		t.Fatal(err)
 	}
 	if _, err := svc.UpdateContact(ctx, staff, personRow.ID, ContactInput{
 		Kind: KindPerson, GivenName: "Patricia", FamilyName: "Lee",
-		Custom: []CustomInput{{DefinitionID: contactField.ID, Value: string(hidden.ID)}},
+		Custom: []CustomInput{{DefinitionID: contactField.ID, Value: string(missing)}},
 	}); !isCode(err, domain.CodeNotFound) {
 		t.Fatal(err)
 	}
@@ -1086,7 +1049,7 @@ func TestIdempotencyReserveIsAtomic(t *testing.T) {
 	}
 }
 
-func TestWalledNoteStaysOutOfContactHistory(t *testing.T) {
+func TestNoteOnAnyMatterReachesContactHistory(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
 	admin := person(tid(1), domain.RoleAdmin)
@@ -1095,7 +1058,7 @@ func TestWalledNoteStaysOutOfContactHistory(t *testing.T) {
 	putUser(t, db, attorney, "Ada Attorney")
 	area := makeArea(t, svc, admin, "Probate")
 	visible := makeMatter(t, svc, staff, area, "Visible matter", "")
-	walled := makeMatter(t, svc, staff, area, "Walled matter", "")
+	theirs := makeMatter(t, svc, attorney, area, "Attorney matter", "")
 	contact, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Shared", FamilyName: "Person"})
 	if err != nil {
 		t.Fatal(err)
@@ -1103,31 +1066,25 @@ func TestWalledNoteStaysOutOfContactHistory(t *testing.T) {
 	if _, err := svc.AddParty(ctx, staff, visible.ID, PartyInput{ContactID: contact.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.AddParty(ctx, attorney, walled.ID, PartyInput{ContactID: contact.ID, Role: "client", Primary: true}); err != nil {
+	if _, err := svc.AddParty(ctx, attorney, theirs.ID, PartyInput{ContactID: contact.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetWall(ctx, admin, walled.ID, []domain.ID{attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	note, err := svc.CreateNote(ctx, attorney, NoteInput{MatterID: walled.ID, ContactID: contact.ID, Title: "Secret title", Body: "secret body"})
+	note, err := svc.CreateNote(ctx, attorney, NoteInput{MatterID: theirs.ID, ContactID: contact.ID, Title: "Call title", Body: "first body"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.UpdateNote(ctx, attorney, note.ID, NoteInput{Title: "Secret title", Body: "updated secret"}); err != nil {
+	if _, err := svc.UpdateNote(ctx, attorney, note.ID, NoteInput{Title: "Call title", Body: "updated body"}); err != nil {
 		t.Fatal(err)
 	}
-	staffRows, err := svc.History(ctx, staff, "contact", contact.ID)
-	if err != nil {
-		t.Fatal(err)
+	for _, who := range []domain.Principal{staff, attorney} {
+		rows, err := svc.History(ctx, who, "contact", contact.ID)
+		if err != nil || !historyHas(rows, "body", "first body", "updated body") {
+			t.Fatal(who.Roles, err, rows)
+		}
 	}
-	page := getHTML(t, svc, staff, "/practice/contacts/"+string(contact.ID))
 	apiStatus, apiBody := getAPI(t, svc, staff, "/api/v1/contacts/"+string(contact.ID)+"/history")
-	if apiStatus != 200 || strings.Contains(apiBody, "updated secret") || strings.Contains(apiBody, "Secret title") || strings.Contains(page, "updated secret") || historyHas(staffRows, "body", "secret body", "updated secret") {
-		t.Fatal(apiBody, page, staffRows)
-	}
-	attorneyRows, err := svc.History(ctx, attorney, "contact", contact.ID)
-	if err != nil || !historyHas(attorneyRows, "body", "secret body", "updated secret") {
-		t.Fatal(err, attorneyRows)
+	if apiStatus != 200 || !strings.Contains(apiBody, "updated body") {
+		t.Fatal(apiStatus, apiBody)
 	}
 }
 
@@ -1404,45 +1361,7 @@ func eventHas(svc *Service, action string) bool {
 	return false
 }
 
-func TestReopenReplayChecksTheWall(t *testing.T) {
-	svc, db := newSvc(t)
-	admin := person(tid(1), domain.RoleAdmin)
-	attorney := person(tid(2), domain.RoleAttorney)
-	staff := person(tid(3), domain.RoleStaff)
-	putUser(t, db, admin, "Admin")
-	putUser(t, db, attorney, "Ada Attorney")
-	area := makeArea(t, svc, admin, "Probate")
-	matter := makeMatter(t, svc, staff, area, "Walled replay", "")
-	if _, _, err := svc.CloseMatter(context.Background(), staff, matter.ID, CloseInput{Reason: "done", Acknowledge: true}); err != nil {
-		t.Fatal(err)
-	}
-	h := testHandler(t, svc)
-	token, _ := csrf(t, svc, attorney, "/practice/matters")
-	body := `{"reason":"back"}`
-	first := httptest.NewRecorder()
-	req := authReq(http.MethodPost, "/api/v1/matters/"+string(matter.ID)+"/reopen", strings.NewReader(body), attorney)
-	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
-	req.Header.Set("X-CSRF-Token", token)
-	req.Header.Set("Idempotency-Key", "reopen-wall")
-	h.Routes().ServeHTTP(first, req)
-	if first.Code != 200 {
-		t.Fatal(first.Body.String())
-	}
-	if err := svc.SetWall(context.Background(), admin, matter.ID, []domain.ID{admin.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	second := httptest.NewRecorder()
-	req = authReq(http.MethodPost, "/api/v1/matters/"+string(matter.ID)+"/reopen", strings.NewReader(body), attorney)
-	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
-	req.Header.Set("X-CSRF-Token", token)
-	req.Header.Set("Idempotency-Key", "reopen-wall")
-	h.Routes().ServeHTTP(second, req)
-	if second.Code == 200 || strings.Contains(second.Body.String(), "Walled replay") {
-		t.Fatalf("replay leaked %d %s", second.Code, second.Body.String())
-	}
-}
-
-func TestWalledConflictHitIsHiddenOnRead(t *testing.T) {
+func TestConflictHitOnAnyMatterShowsOnRead(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
 	admin := person(tid(1), domain.RoleAdmin)
@@ -1450,38 +1369,33 @@ func TestWalledConflictHitIsHiddenOnRead(t *testing.T) {
 	putUser(t, db, admin, "Admin")
 	area := makeArea(t, svc, admin, "Probate")
 	open := makeMatter(t, svc, staff, area, "Open matter", "")
-	walled := makeMatter(t, svc, staff, area, "Walled matter", "")
+	theirs := makeMatter(t, svc, admin, area, "Admin matter", "")
 	visible, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Doe"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Doe"})
+	twin, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Doe"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.AddParty(ctx, staff, open.ID, PartyInput{ContactID: visible.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
-	secretParty, err := svc.AddParty(ctx, admin, walled.ID, PartyInput{ContactID: secret.ID, Role: "client", Primary: true})
+	twinParty, err := svc.AddParty(ctx, admin, theirs.ID, PartyInput{ContactID: twin.ID, Role: "client", Primary: true})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.SetWall(ctx, admin, walled.ID, []domain.ID{admin.UserID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.RunConflictCheck(ctx, admin, open.ID); err != nil {
 		t.Fatal(err)
 	}
-	adminRows, err := svc.ConflictChecks(ctx, admin, open.ID)
-	if err != nil || !hitMatches(adminRows, secretParty.ID) {
-		t.Fatal(err, adminRows)
-	}
-	staffRows, err := svc.ConflictChecks(ctx, staff, open.ID)
-	if err != nil || hitMatches(staffRows, secretParty.ID) {
-		t.Fatal(err, staffRows)
+	for _, who := range []domain.Principal{admin, staff} {
+		rows, err := svc.ConflictChecks(ctx, who, open.ID)
+		if err != nil || !hitMatches(rows, twinParty.ID) {
+			t.Fatal(who.Roles, err, rows)
+		}
 	}
 	status, body := getAPI(t, svc, staff, "/api/v1/matters/"+string(open.ID)+"/conflict-checks")
-	if status != 200 || strings.Contains(body, string(secretParty.ID)) || strings.Contains(body, "MatterID") || !strings.Contains(body, `"matter_id"`) || !strings.Contains(body, `"hits"`) {
+	if status != 200 || !strings.Contains(body, string(twinParty.ID)) || strings.Contains(body, "MatterID") || !strings.Contains(body, `"matter_id"`) || !strings.Contains(body, `"hits"`) {
 		t.Fatalf("staff checks %d %s", status, body)
 	}
 	status, body = getAPI(t, svc, staff, "/api/v1/matters/"+string(open.ID)+"/timeline")
@@ -1494,10 +1408,6 @@ func TestWalledConflictHitIsHiddenOnRead(t *testing.T) {
 	status, body = getAPI(t, svc, staff, "/api/v1/counties")
 	if status != 200 || strings.Contains(body, "CreatedAt") || !strings.Contains(body, `"created_at"`) || !strings.Contains(body, `"state"`) {
 		t.Fatalf("counties %d %s", status, body)
-	}
-	status, body = getAPI(t, svc, staff, "/api/v1/matters/"+string(open.ID)+"/wall")
-	if status != 200 || strings.Contains(body, "UserID") || !strings.Contains(body, `"user_ids"`) {
-		t.Fatalf("wall %d %s", status, body)
 	}
 }
 

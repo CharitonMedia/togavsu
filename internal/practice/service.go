@@ -39,10 +39,11 @@ type Service struct {
 	runningPlans func(ctx context.Context, matter domain.ID) ([]string, error)
 }
 
-type wallSource struct{ s *Service }
+// matterSource resolves client scope for the policy from this service's store.
+type matterSource struct{ s *Service }
 
-func (w wallSource) View(ctx context.Context, p domain.Principal, matterID domain.ID) (domain.WallView, error) {
-	return w.s.viewWall(ctx, p, matterID)
+func (m matterSource) View(ctx context.Context, p domain.Principal, matterID domain.ID) (domain.MatterView, error) {
+	return domain.MatterView{ClientMatter: m.s.clientMatter(ctx, p, matterID)}, nil
 }
 
 type quietAudit struct{}
@@ -61,7 +62,7 @@ func NewWithKey(db Store, reg *settings.Registry, key []byte) *Service {
 		key = identifierKey()
 	}
 	s := &Service{db: db, settings: reg, now: time.Now, newID: domain.NewID, key: append([]byte(nil), key...)}
-	s.Policy = domain.Policy{Walls: wallSource{s}}
+	s.Policy = domain.Policy{Matters: matterSource{s}}
 	return s
 }
 
@@ -170,7 +171,7 @@ func (s *Service) gate(ctx context.Context, p domain.Principal, ref domain.Resou
 	switch d.Reason {
 	case domain.ReasonUnauthenticated:
 		return d, domain.Unauthenticated("sign in required")
-	case domain.ReasonMatterWall, domain.ReasonClientScope:
+	case domain.ReasonClientScope:
 		return d, domain.NotFound(string(ref.Resource))
 	default:
 		return d, domain.Forbidden(d.Reason)
@@ -192,35 +193,6 @@ func (s *Service) gateMatterShared(ctx context.Context, p domain.Principal, id d
 		SharedWithClient: shared,
 	})
 	return err
-}
-
-func (s *Service) viewWall(ctx context.Context, p domain.Principal, matterID domain.ID) (domain.WallView, error) {
-	walls := s.db.Walls(matterID)
-	view := domain.WallView{ClientMatter: s.clientMatter(ctx, p, matterID)}
-	if len(walls) == 0 {
-		return view, nil
-	}
-	view.Walled = true
-	view.Allows = domain.PassesWalls(p) // an admin is never walled out
-	for _, wall := range walls {
-		if wall.UserID == p.UserID {
-			view.Allows = true
-			break
-		}
-	}
-	_ = ctx
-	return view, nil
-}
-
-// WallOn reports whether matter id has a wall now and whether that wall lets p in. A
-// matter that isn't there has no wall. The carry-over list uses it to apply walls to
-// work saved before a restore, so it reads the walls the same way every check does.
-func (s *Service) WallOn(ctx context.Context, p domain.Principal, id domain.ID) (walled, allows bool) {
-	v, err := s.viewWall(ctx, p, id)
-	if err != nil {
-		return true, false
-	}
-	return v.Walled, v.Allows
 }
 
 func (s *Service) clientMatter(ctx context.Context, p domain.Principal, matterID domain.ID) bool {
@@ -252,41 +224,32 @@ func ClientOnly(p domain.Principal) bool {
 		!p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAccountant)
 }
 
-// batchWalls answers WallReader for one principal from one read of every wall and of the
-// principal's client parties, so a check across all matters does not lock the store
-// several times per matter. It lives for one call (CountMatters builds a new one each
-// time) and holds the rows it read, never a decision: each matter is still decided by
-// Policy.Authorize, exactly as visibleMatter decides it.
-type batchWalls struct {
-	user                   domain.ID
-	walled, allows, client map[domain.ID]bool
+// batchView answers MatterReader for one principal from one read of the principal's
+// client parties, so a check across all matters does not lock the store several times
+// per matter. It lives for one call (CountMatters builds a new one each time) and holds
+// the rows it read, never a decision: each matter is still decided by Policy.Authorize,
+// exactly as visibleMatter decides it.
+type batchView struct {
+	user   domain.ID
+	client map[domain.ID]bool
 }
 
-var errBatchPrincipal = errors.New("practice: wall batch read for another user")
+var errBatchPrincipal = errors.New("practice: matter batch read for another user")
 
-func (b *batchWalls) View(_ context.Context, p domain.Principal, matterID domain.ID) (domain.WallView, error) {
+func (b *batchView) View(_ context.Context, p domain.Principal, matterID domain.ID) (domain.MatterView, error) {
 	if p.UserID != b.user {
-		return domain.WallView{}, errBatchPrincipal // fail closed: the rows are p's alone
+		return domain.MatterView{}, errBatchPrincipal // fail closed: the rows are p's alone
 	}
-	walled := b.walled[matterID]
-	return domain.WallView{Walled: walled, Allows: b.allows[matterID] || (walled && domain.PassesWalls(p)), ClientMatter: b.client[matterID]}, nil
+	return domain.MatterView{ClientMatter: b.client[matterID]}, nil
 }
 
-// batchWallsFor reads what viewWall and clientMatter read for p, for every matter at
-// once. ok is false when the store cannot list walls in one read, or when Policy reads
-// walls from somewhere other than this service's store.
-func (s *Service) batchWallsFor(ctx context.Context, p domain.Principal) (*batchWalls, bool) {
-	if w, own := s.Policy.Walls.(wallSource); !own || w.s != s {
+// batchViewFor reads what clientMatter reads for p, for every matter at once. ok is
+// false when Policy reads matters from somewhere other than this service's store.
+func (s *Service) batchViewFor(ctx context.Context, p domain.Principal) (*batchView, bool) {
+	if m, own := s.Policy.Matters.(matterSource); !own || m.s != s {
 		return nil, false
 	}
-	src, ok := s.db.(interface {
-		WallMembers(user domain.ID) (walled, allows map[domain.ID]bool)
-	})
-	if !ok {
-		return nil, false
-	}
-	b := &batchWalls{user: p.UserID, client: map[domain.ID]bool{}}
-	b.walled, b.allows = src.WallMembers(p.UserID)
+	b := &batchView{user: p.UserID, client: map[domain.ID]bool{}}
 	if user, err := s.db.User(ctx, p.UserID); err == nil && !user.ContactID.IsZero() {
 		for _, party := range s.db.Parties(domain.ID(""), user.ContactID) {
 			if party.Role != "client" && party.Role != "authorized user" {
@@ -300,10 +263,10 @@ func (s *Service) batchWallsFor(ctx context.Context, p domain.Principal) (*batch
 	return b, true
 }
 
-// visibleIn is visibleMatter with the walls read from b: the same reference, the same
-// Policy.Authorize, so the same decision.
-func (s *Service) visibleIn(ctx context.Context, b *batchWalls, p domain.Principal, id domain.ID) bool {
-	d, err := domain.Policy{Walls: b}.Authorize(ctx, p, domain.ResourceRef{
+// visibleIn is visibleMatter with client scope read from b: the same reference, the
+// same Policy.Authorize, so the same decision.
+func (s *Service) visibleIn(ctx context.Context, b *batchView, p domain.Principal, id domain.ID) bool {
+	d, err := domain.Policy{Matters: b}.Authorize(ctx, p, domain.ResourceRef{
 		Resource:         domain.ResMatter,
 		Action:           domain.ActionRead,
 		MatterID:         id,

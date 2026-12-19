@@ -8,7 +8,7 @@ import (
 
 // matterScoped are the practice entities whose rows belong to a matter or a contact.
 // A ledger row of one of these kinds that practice did not record cannot be placed
-// behind its wall, so AuditLog drops it rather than guess.
+// behind its matter, so AuditLog drops it rather than guess.
 var matterScoped = map[string]bool{
 	"matter": true, "matter_party": true, "note": true, "contact": true, "contact_phone": true,
 	"contact_email": true, "contact_address": true, "contact_tag": true, "conflict_record": true,
@@ -23,9 +23,9 @@ func (s *Service) SetAuditMatter(check func(ctx context.Context, entity string, 
 }
 
 // AuditLog applies the practice read scope to shared ledger rows, in the given order.
-// A row about a matter the caller cannot read (wall, role) is dropped, as is a row about
+// A row about a matter the caller cannot read (role, client scope) is dropped, as is a row about
 // a contact who exists only on such matters. A row SetAuditMatter places on a matter keeps
-// that matter's wall, and is dropped when its matter can't be found. Attorney-only values
+// that matter's access check, and is dropped when its matter can't be found. Attorney-only values
 // are redacted exactly as History redacts them. Other rows from other services (settings,
 // users, tokens) pass through.
 func (s *Service) AuditLog(ctx context.Context, p domain.Principal, entries []domain.AuditEntry) []HistoryRow {

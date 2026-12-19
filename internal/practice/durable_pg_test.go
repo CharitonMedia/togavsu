@@ -112,7 +112,7 @@ func count(t *testing.T, pool *sql.DB, q string, args ...any) int {
 }
 
 // TestDurableSurvivesRestart writes through the service, reopens the store from
-// Postgres and finds the same matters, contacts, walls, history and closes.
+// Postgres and finds the same matters, contacts, history and closes.
 func TestDurableSurvivesRestart(t *testing.T) {
 	ctx := context.Background()
 	pool := requirePG(t)
@@ -133,9 +133,6 @@ func TestDurableSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetWall(ctx, admin, m.ID, []domain.ID{admin.UserID}); err != nil {
-		t.Fatal(err)
-	}
 	before := len(store.Audits())
 	if before == 0 {
 		t.Fatal("no audit rows")
@@ -152,9 +149,6 @@ func TestDurableSurvivesRestart(t *testing.T) {
 	if err != nil || got.Number != m.Number || got.Name != "Durable matter" {
 		t.Fatal(err, got)
 	}
-	if len(again.Walls(m.ID)) != 1 {
-		t.Fatal("wall lost on restart", again.Walls(m.ID))
-	}
 	if len(again.Audits()) != before {
 		t.Fatalf("history %d after restart, %d before", len(again.Audits()), before)
 	}
@@ -163,17 +157,19 @@ func TestDurableSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	putUser(t, again.Memory, staff, "Sam Staff")
-	if _, err := svc2.GetMatter(ctx, staff, m.ID); err == nil {
-		t.Fatal("wall did not hold after restart")
+	if _, err := svc2.GetMatter(ctx, staff, m.ID); err != nil {
+		t.Fatal("staff lost the matter after restart", err)
 	}
 	list, err := svc2.ListMatters(ctx, staff, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	listed := false
 	for _, v := range list {
-		if v.Matter.ID == m.ID {
-			t.Fatal("walled matter listed to staff after restart")
-		}
+		listed = listed || v.Matter.ID == m.ID
+	}
+	if !listed {
+		t.Fatal("matter not listed to staff after restart")
 	}
 }
 

@@ -115,7 +115,7 @@ func (s *Service) ListNotes(ctx context.Context, p domain.Principal, filter Note
 		limit = s.intSetting(ctx, "notes.page_size", domain.NotesPageSize)
 	}
 	query := strings.ToLower(strings.TrimSpace(filter.Query))
-	// The filters come first and the note gate (role, wall, contact) runs only on the notes
+	// The filters come first and the note gate (role, client scope, contact) runs only on the notes
 	// this page reaches, in list order: every note returned is still checked.
 	rows := s.db.Notes()
 	idx := make([]int, 0, len(rows))

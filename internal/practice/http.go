@@ -154,7 +154,7 @@ func (h *Handler) loadCapture(ctx context.Context, p domain.Principal, id string
 			return "", nil, nil, false
 		}
 	}
-	// Matches are checked again, including a pasted review, so a wall raised after
+	// Matches are checked again, including a pasted review, so access lost after
 	// the read is not shown from the stored list.
 	var fresh []CaptureMatch
 	if d.view != nil && len(d.view.Candidates) > 0 && h.Svc != nil {
@@ -270,8 +270,8 @@ func (h *Handler) dropCapture(id string, owner domain.ID, seen time.Time) {
 	}
 }
 
-// recheckFiled repeats the filed-document read. A different version, a lost
-// wall, or a quarantine refuses the stored review.
+// recheckFiled repeats the filed-document read. A different version, lost
+// access, or a quarantine refuses the stored review.
 func (h *Handler) recheckFiled(ctx context.Context, p domain.Principal, file, version domain.ID) error {
 	if h == nil || h.Source == nil {
 		return domain.NotFound("markdown copy")
@@ -859,7 +859,7 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 // matterLookupJSON is GET /api/v1/matters/lookup: the matters the caller can read whose
 // number, name or client's name holds q, or whose number or id is q (those come first),
 // for the matter pickers' search box and for agents. pickable=true leaves out the matters the pickers' pickable list leaves out.
-// The practice service checks the gate, walls and roles.
+// The practice service checks the gate, roles and client scope.
 func (h *Handler) matterLookupJSON(w http.ResponseWriter, r *http.Request) {
 	p, err := h.principal(r)
 	if err != nil {

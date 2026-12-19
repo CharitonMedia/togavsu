@@ -18,7 +18,7 @@ func (s *Service) SetFileSearch(search func(context.Context, domain.Principal, s
 }
 
 // Search finds matters, people, invoices and files when the files service is mounted.
-// A walled matter, its invoice, and a person who appears only on walled matters are omitted.
+// A matter, invoice or person the caller cannot read (role, client scope) is omitted.
 // Attorney-only values are not searched for a caller who cannot read them.
 func (s *Service) Search(ctx context.Context, p domain.Principal, query, scope string) (SearchResult, error) {
 	ctx = withSettingsMemo(ctx)
@@ -116,7 +116,7 @@ func (s *Service) searchMatters(ctx context.Context, p domain.Principal, query s
 	q := strings.ToLower(query)
 	var rows []domain.Matter
 	// The text test comes first: it is cheap, and every matching matter is still checked
-	// for walls and role before it is a hit. Only matching matters are read whole.
+	// for role and client scope before it is a hit. Only matching matters are read whole.
 	for _, id := range s.mattersMatching([]byte(q)) {
 		if !s.visibleMatter(ctx, p, id) {
 			continue
@@ -179,14 +179,8 @@ func (s *Service) searchPeople(ctx context.Context, p domain.Principal, query st
 func (s *Service) searchInvoices(ctx context.Context, p domain.Principal, query string, limit int) []SearchHit {
 	q := strings.ToLower(query)
 	var rows []domain.Invoice
-	// The number test comes first; every matching invoice is still checked for its
-	// matter's wall.
-	for _, row := range s.invoicesMatching([]byte(q)) {
-		if s.hiddenByWall(ctx, p, row.MatterID) {
-			continue
-		}
-		rows = append(rows, row)
-	}
+	// The search scope's role check already ran; every matching invoice is a hit.
+	rows = append(rows, s.invoicesMatching([]byte(q))...)
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].IssuedOn > rows[j].IssuedOn })
 	if len(rows) > limit {
 		rows = rows[:limit]
