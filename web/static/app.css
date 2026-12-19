@@ -323,6 +323,8 @@ td.nowrap{white-space:nowrap}
 .contact-kind a{padding:6px 16px;text-decoration:none}
 .contact-kind a[aria-current]{background:var(--sidebar);color:var(--sidebar-text);font-weight:600}
 .contact-form-layout{display:grid;grid-template-columns:minmax(0,1fr) 16rem;gap:16px;align-items:start;max-width:72rem}
+.contact-form-layout.one,.contact-hub.one{grid-template-columns:minmax(0,1fr)}
+.contact-form-main,.contact-form-rail{min-width:0}
 .area-practice .contact-form{max-width:none;margin:0}
 .contact-form fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:14px 0 6px;min-width:0}
 .contact-form fieldset:first-of-type{border-top:0;padding-top:0}

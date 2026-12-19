@@ -1,4 +1,20 @@
-<p class="page-actions"><a class="button primary" href="/practice/contacts/new">New person</a></p>
+{{template "contact-layout-head" .}}
+{{$l := .ContactScreen.Layout}}{{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
+<div class="matter-grid contacts-grid{{if not $side}} one{{end}}">
+  <div class="matter-main">
+    {{range $i, $p := $main}}{{template "contact-panel" ($.ContactCell $p $i $main)}}{{else}}{{template "contact-all-hidden" $}}{{end}}
+  </div>
+  {{if $side}}<aside class="matter-side" aria-label="Side panels">
+    {{range $i, $p := $side}}{{template "contact-panel" ($.ContactCell $p $i $side)}}{{end}}
+  </aside>{{end}}
+</div>
+{{template "contact-hidden-panels" .}}
+
+{{define "contacts-new"}}
+<p class="page-actions"><a class="button primary" href="/practice/contacts/new">New person</a> <a class="button" href="/practice/contacts/new?kind=organization">New organization</a></p>
+{{end}}
+
+{{define "contacts-list"}}
 <table>
   <thead><tr><th>Name</th><th>Kind</th></tr></thead>
   <tbody>
@@ -9,3 +25,42 @@
   {{end}}
   </tbody>
 </table>
+{{end}}
+
+{{/*
+The contact screens' layout blocks (contacts list, contact page, new contact): the setup
+bar and Customize hint, a panel's Customize buttons, the hidden panels list, and the
+panel card that draws each panel's body. They reuse the matter page's panel-op form.
+*/}}
+{{define "contact-layout-head"}}{{$l := .ContactScreen.Layout}}{{$l.Tools}}
+{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}{{end}}
+
+{{define "contact-all-hidden"}}{{$l := .ContactScreen.Layout}}{{if $l.Panels}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
+
+{{define "contact-panel-ops"}}{{if .Editing}}<div class="panel-ops">{{if not .Top}}{{template "panel-op" .Up}}{{end}}{{if not .End}}{{template "panel-op" .Down}}{{end}}{{template "panel-op" .Move}}{{template "panel-op" .Hide}}</div>{{end}}{{end}}
+
+{{define "contact-hidden-panels"}}{{$l := .ContactScreen.Layout}}{{if $l.Editing}}{{$hidden := $l.HiddenIn ""}}
+<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "panel-op" ($.ContactCell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
+</section>
+{{end}}{{end}}
+
+{{define "contact-panel"}}{{$k := .Key}}
+{{if eq $k "practice-contact/contact.identity"}}{{template "contact_panel_identity" .}}
+{{else if eq $k "practice-contact/contact.info"}}{{template "contact_panel_info" .}}
+{{else if eq $k "practice-contact/contact.custom_fields"}}{{template "contact_panel_custom_fields" .}}
+{{else if eq $k "practice-contact/contact.matters"}}{{template "contact_panel_matters" .}}
+{{else if eq $k "practice-contact/contact.history"}}{{template "contact_panel_history" .}}
+{{else if eq $k "practice-contact-new/capture"}}{{template "contact-new-capture" .}}
+{{else}}
+<section class="card panel contact-layout-panel" id="panel-{{.ContactScreen.LayoutID}}-{{.P.ID}}" data-panel="{{.P.ID}}">
+  <div class="panel-head"><h2>{{.P.Title}}</h2>{{template "contact-panel-ops" .}}</div>
+  {{if eq $k "practice-contacts/new"}}{{template "contacts-new" .}}
+  {{else if eq $k "practice-contacts/list"}}{{template "contacts-list" .}}
+  {{else if eq $k "practice-contact-new/form"}}{{template "contact-new-form" .}}
+  {{else if eq $k "practice-contact-new/tips"}}{{template "contact-new-tips" .}}
+  {{else if eq $k "practice-contact-new/sensitive"}}{{template "contact-new-sensitive" .}}
+  {{end}}
+</section>
+{{end}}{{end}}

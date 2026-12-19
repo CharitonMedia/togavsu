@@ -523,7 +523,12 @@ func (h *Handler) contactsPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "contacts.html", page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows})
+	pg := page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows}
+	if err := h.arrangeContact(r, p, &pg.ContactScreen, ContactsPageID, "/practice/contacts", nil); err != nil {
+		writeErr(w, err)
+		return
+	}
+	h.render(w, r, "contacts.html", pg)
 }
 
 func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
