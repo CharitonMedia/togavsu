@@ -2,16 +2,10 @@ package files
 
 import (
 	"context"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
-
-// reconcileWait bounds the lookup that decides a commit whose reply was lost.
-// The lookup ignores the caller's cancellation, because the request that lost
-// the reply is often the one that was cancelled.
-const reconcileWait = time.Minute
 
 // commitReplyFault replaces the reply of a commit that create's own transaction
 // reached. Tests use it to model a commit PostgreSQL made durable whose
@@ -59,10 +53,11 @@ func (s *Service) settle(ctx context.Context, sent bool, v domain.FileVersion, l
 
 // versionStored reports whether the version row and its location row are
 // stored exactly as create wrote them. It reads on a fresh connection outside
-// any transaction and ignores the caller's cancellation.
+// any transaction and ignores the caller's cancellation, as dropObject does,
+// because the request that lost the reply is often the one that was
+// cancelled. A lookup that fails leaves the outcome unknown and the bytes kept.
 func (s *Service) versionStored(ctx context.Context, v domain.FileVersion, loc location) (bool, error) {
-	ctx, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), reconcileWait)
-	defer cancel()
+	ctx = audit.Detach(context.WithoutCancel(ctx))
 	if reconcileFault != nil {
 		if err := reconcileFault(); err != nil {
 			return false, err
