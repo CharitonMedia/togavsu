@@ -50,6 +50,45 @@ func (x *TestEnv) NotifiedVersions() []VersionCreated {
 	return append([]VersionCreated(nil), x.e.versions...)
 }
 
+// Arrivals returns the arrival jobs QueueArrival queued in a transaction that
+// committed: those whose doc_tender_jobs row exists. A rolled-back import's
+// job row is gone with its file, so it is not counted.
+func (x *TestEnv) Arrivals(t *testing.T) []VersionCreated {
+	t.Helper()
+	x.e.versionMu.Lock()
+	all := append([]VersionCreated(nil), x.e.arrivals...)
+	x.e.versionMu.Unlock()
+	var out []VersionCreated
+	for _, ev := range all {
+		var n int
+		if err := x.e.pool.QueryRow(`SELECT count(*) FROM doc_tender_jobs WHERE file_version_id = $1`, string(ev.VersionID)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// ArrivalJobs counts the doc_tender_jobs rows written for versionID.
+func (x *TestEnv) ArrivalJobs(t *testing.T, versionID domain.ID) int {
+	t.Helper()
+	var n int
+	if err := x.e.pool.QueryRow(`SELECT count(*) FROM doc_tender_jobs WHERE file_version_id = $1`, string(versionID)).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// SetArrivalFault makes QueueArrival fail after it wrote its job row. A nil
+// function clears it.
+func (x *TestEnv) SetArrivalFault(fn func() error) {
+	x.e.versionMu.Lock()
+	defer x.e.versionMu.Unlock()
+	x.e.arrivalFault = fn
+}
+
 // SetCommitReplyFault replaces the reply of a commit that create's own
 // transaction reached. A nil function clears it.
 func SetCommitReplyFault(fn func(error) error) { commitReplyFault = fn }

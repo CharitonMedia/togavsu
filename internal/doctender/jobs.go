@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 )
@@ -249,8 +250,41 @@ VALUES (?,?,?,?,?,?,?,0,?,'','',0,?,?,?,?) ON CONFLICT DO NOTHING`, id, at, at, 
 			versionID, kind).Scan(&existing)
 		return existing, err
 	}
-	s.signal()
+	s.signalAfter(ctx)
 	return id, nil
+}
+
+// signalAfter wakes the worker for a job just queued. A job queued inside a caller's
+// transaction is not visible to the worker until that transaction ends, so the wake is
+// sent then (a rollback only wakes a worker that finds nothing new).
+func (s *Service) signalAfter(ctx context.Context) {
+	if tx := audit.Tx(ctx, s.d.Pool); tx != nil && audit.OnFinish(ctx, tx, func(context.Context) { s.signal() }) {
+		return
+	}
+	s.signal()
+}
+
+// errArrivalTransaction means QueueArrival was called outside a transaction on Doc
+// Tender's pool, so its job could not commit or roll back with the file.
+var errArrivalTransaction = errors.New("doctender: an arrival job must be queued inside the file transaction on Doc Tender's pool")
+
+// QueueArrival is files.Config.QueueArrival: it queues an approved portable original's
+// arrival job inside the import transaction ctx carries, on that transaction's
+// connection, so the job commits or rolls back with the file. It applies OnVersion's
+// rules for what is never read. The file was created in this same transaction, so Doc
+// Tender has published nothing for it and the job is an arrival, not an edit. The
+// one-open-job-per-version index makes a repeat a no-op, and a replay of the stored
+// original never calls it, so a published arrival is not queued again. An error is
+// returned to roll the import back rather than leave a file with no job.
+func (s *Service) QueueArrival(ctx context.Context, ev files.VersionCreated) error {
+	if audit.Tx(ctx, s.d.Pool) == nil {
+		return errArrivalTransaction
+	}
+	if derivedVersion(ev) || ev.How == "grouping" || ev.Library || ev.FinancialClass == string(domain.FileTrustRecord) {
+		return nil
+	}
+	_, err := s.enqueue(ctx, kindFile, ev.FileID, ev.VersionID, ev.MatterID, reasonArrival)
+	return err
 }
 
 // OnVersion is files.Config.OnVersion: file.version_created queues the version's job

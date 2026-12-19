@@ -51,9 +51,9 @@ type Review struct {
 // originals. BeforeCommit is supported for a single original and runs inside
 // the file transaction after the provenance row is staged. A returned error
 // rolls the file, provenance, and audit back. NotifyArrival is supported for
-// a single original: the file service records the arrival notice with the new
-// original and sends it once that commit is confirmed, by this call or by a
-// later replay when the commit's outcome was unknown. A request
+// a single original: the file service queues the new original's arrival job
+// (Doc Tender) inside the import transaction, so the job commits with the file
+// and a replay queues nothing. A request
 // with either one must not run inside a transaction on the file service's
 // pool; the file service refuses it with files.ErrPortableTransaction.
 type ImportRequest struct {

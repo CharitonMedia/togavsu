@@ -227,6 +227,10 @@ type env struct {
 	versions  []VersionCreated
 	// versionErrs are queries a version callback could not run on its context.
 	versionErrs []error
+	// arrivals are the arrival jobs QueueArrival wrote, committed or not, and
+	// arrivalFault, when set, fails QueueArrival after its job row was written.
+	arrivals     []VersionCreated
+	arrivalFault func() error
 
 	admin, attorney, staff, outsider, accountant, client domain.Principal
 	open, walled, closed                                 domain.ID
@@ -325,6 +329,33 @@ VALUES (?,?,?,?,?,?,?,?,'','','','','','','','','hourly',0,0,?)`, m, at, at, sys
 			if err != nil {
 				e.versionErrs = append(e.versionErrs, err)
 			}
+		},
+		// QueueArrival writes a Doc Tender job row as Doc Tender's own QueueArrival
+		// does: through the import transaction only, never through another pool
+		// connection, so the row commits or rolls back with the file.
+		QueueArrival: func(ctx context.Context, ev VersionCreated) error {
+			tx := audit.Tx(ctx, pool)
+			if tx == nil {
+				return errors.New("test: QueueArrival ran outside the import transaction")
+			}
+			job, err := domain.NewID()
+			if err != nil {
+				return err
+			}
+			at := domain.UnixMicroUTC(e.clock.now())
+			if _, err := tx.ExecContext(ctx, `INSERT INTO doc_tender_jobs (id, created_at, updated_at, created_by, file_version_id, stage, status,
+attempts, next_attempt_at, last_error, lease_owner, lease_until) VALUES ($1,$2,$2,$3,$4,'check','queued',0,$2,'','',0)`,
+				string(job), at, string(domain.SystemUserID), string(ev.VersionID)); err != nil {
+				return err
+			}
+			e.versionMu.Lock()
+			e.arrivals = append(e.arrivals, ev)
+			fault := e.arrivalFault
+			e.versionMu.Unlock()
+			if fault != nil {
+				return fault()
+			}
+			return nil
 		},
 	}
 	e.svc, err = New(e.cfg)

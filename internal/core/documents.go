@@ -231,7 +231,8 @@ type documentsConfig struct {
 // receipts and invoice PDFs in it (billing.FileLink). It writes the System user and turns
 // on practice's relational projection first: file rows reference matters, contacts and
 // users by foreign key. Each new file version queues its Doc Tender job through
-// OnVersion once openDocuments has made Doc Tender.
+// OnVersion, or QueueArrival for an approved portable original, once openDocuments has
+// made Doc Tender.
 func openFiles(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *settings.Registry, store *practice.Durable,
 	walls domain.WallReader, key []byte, dataDir string, now func() time.Time, mail *systemMailer) (*documents, error) {
 	if err := ensureSystemUser(ctx, pool, now()); err != nil {
@@ -248,6 +249,14 @@ func openFiles(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *setti
 			if d.DocTender != nil {
 				d.DocTender.OnVersion(ctx, ev)
 			}
+		},
+		// An approved portable original queues its Doc Tender job inside its import
+		// transaction, so the job commits with the file (files.Config.QueueArrival).
+		QueueArrival: func(ctx context.Context, ev files.VersionCreated) error {
+			if d.DocTender != nil {
+				return d.DocTender.QueueArrival(ctx, ev)
+			}
+			return nil
 		},
 	})
 	if err != nil {

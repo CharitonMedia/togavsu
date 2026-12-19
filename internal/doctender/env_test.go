@@ -265,6 +265,11 @@ type env struct {
 
 	admin, attorney, staff, outsider, system domain.Principal
 	open, walled, closed, other              domain.ID
+
+	// arrivalMu guards arrivalFault, which, when set, fails QueueArrival after Doc
+	// Tender queued the job in the import transaction.
+	arrivalMu    sync.Mutex
+	arrivalFault func() error
 }
 
 func id(t *testing.T) domain.ID {
@@ -364,6 +369,21 @@ VALUES (?,?,?,?,?,?,?,?,'',?,'','','','','','','hourly',0,0,?)`, m, at, at, sys,
 			if svc != nil {
 				svc.OnVersion(ctx, ev)
 			}
+		},
+		QueueArrival: func(ctx context.Context, ev files.VersionCreated) error {
+			if svc == nil {
+				return nil
+			}
+			if err := svc.QueueArrival(ctx, ev); err != nil {
+				return err
+			}
+			e.arrivalMu.Lock()
+			fault := e.arrivalFault
+			e.arrivalMu.Unlock()
+			if fault != nil {
+				return fault()
+			}
+			return nil
 		},
 	})
 	if err != nil {

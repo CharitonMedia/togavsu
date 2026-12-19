@@ -182,10 +182,9 @@ func (s *Service) write(ctx context.Context, principal domain.Principal, req Req
 			fireAuthorizationBarrier()
 			return ctx.Err()
 		},
-		// The approved original is a new arrival: once its own transaction
-		// has durably committed, the file service runs the normal
-		// file.version_created subscriber (Doc Tender) exactly once. A replay
-		// or a rollback does not.
+		// The approved original is a new arrival: its Doc Tender job is
+		// queued inside the import transaction and commits with the file. A
+		// replay or a rollback queues none.
 		NotifyArrival: true,
 	})
 	if err != nil {

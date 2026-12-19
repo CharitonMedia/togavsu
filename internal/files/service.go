@@ -94,6 +94,14 @@ type Config struct {
 	Now        func() time.Time
 	// OnVersion runs after every version commits. Errors are the subscriber's to keep.
 	OnVersion func(ctx context.Context, ev VersionCreated)
+	// QueueArrival queues the durable arrival work (Doc Tender's job) for an
+	// approved portable original inside the import transaction: ctx carries
+	// that transaction, and the work must be written through it, on its
+	// connection, without taking another one from the pool. The job then
+	// commits or rolls back with the file, so it exists exactly when the file
+	// does, also after a commit whose reply was lost. A returned error rolls
+	// the import back. Nil queues nothing, as a nil OnVersion notifies nothing.
+	QueueArrival func(ctx context.Context, ev VersionCreated) error
 }
 
 // Service is the one file store. Every method checks the caller in this layer, so the
@@ -114,6 +122,7 @@ type Service struct {
 	now          func() time.Time
 	newID        func() (domain.ID, error)
 	onVersion    func(ctx context.Context, ev VersionCreated)
+	queueArrival func(ctx context.Context, ev VersionCreated) error
 	// onLink runs inside the attachment-link transaction. Nil does nothing.
 	onLink func(ctx context.Context, from, to domain.ID, relationship string) error
 	// moduleOn reports whether a module is installed and enabled; nil refuses every
@@ -170,6 +179,7 @@ func New(cfg Config) (*Service, error) {
 		policy: domain.Policy{Walls: cfg.Walls}, mail: cfg.Mail,
 		blobKey: derive(cfg.Key, "togavsu/storage/bytes"), configKey: derive(cfg.Key, "togavsu/storage/settings"),
 		staging: cfg.StagingDir, http: cfg.HTTP, now: cfg.Now, newID: domain.NewID, onVersion: cfg.OnVersion,
+		queueArrival: cfg.QueueArrival,
 		adapters: map[domain.ID]cached{}, running: map[domain.ID]bool{}, drops: map[string]dropSeen{},
 		removeDrop: os.Remove,
 	}, nil

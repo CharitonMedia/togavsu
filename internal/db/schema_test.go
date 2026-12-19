@@ -126,8 +126,7 @@ var laterRangeTables = map[string]bool{"practice_records": true, "core_file_shar
 	"invoice_autopay": true, "invoice_autopay_charges": true, "invoice_autopay_module_calls": true,
 	"invoice_autopay_module_events": true, "invoice_autopay_sync": true, "invoice_autopay_deposits": true,
 	"invoice_autopay_grant_payments": true, "invoice_autopay_transaction_payments": true,
-	"portable_contact_provenance": true, "portable_document_provenance": true, "portable_document_version_provenance": true,
-	"portable_document_arrivals": true}
+	"portable_contact_provenance": true, "portable_document_provenance": true, "portable_document_version_provenance": true}
 
 func TestSchemaContract(t *testing.T) {
 	sqlText, err := SchemaSQL()
@@ -488,7 +487,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2420: "portable-contacts-commit", 2430: "portable-document-write", 2431: "portable-document-write", 2432: "portable-document-write"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2420: "portable-contacts-commit", 2430: "portable-document-write", 2431: "portable-document-write"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -499,7 +498,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 24 {
+	if len(want) != 0 || len(ms) != 23 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -1030,7 +1029,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2420, 2430, 2431, 2432}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2420, 2430, 2431}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {
@@ -1161,19 +1160,14 @@ func TestPortableDocumentVersionMigrationPreserves2430Rows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 2431 and every later migration apply on top of rows 2430 accepted.
 	var prior []Migration
-	found := false
 	for _, migration := range migrations {
 		if migration.Version == 2431 {
-			found = true
-		}
-		if migration.Version >= 2431 {
 			continue
 		}
 		prior = append(prior, migration)
 	}
-	if !found {
+	if len(prior) != len(migrations)-1 {
 		t.Fatal("2431 missing")
 	}
 	if err := Apply(ctx, plain, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: prior}); err != nil {

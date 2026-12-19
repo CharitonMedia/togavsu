@@ -28,8 +28,8 @@ var ErrPortableAuthorization = errors.New("files: portable authorization require
 // NotifyArrival was called inside a transaction on this service's pool, or
 // inside a bulk or AfterCommit batch. Such an import must begin and commit its
 // own transaction: its authorization locks, its held storage alerts, and its
-// after-commit notice all depend on knowing when that transaction really
-// ends. Nothing is stored or locked.
+// arrival job all depend on knowing when that transaction really ends.
+// Nothing is stored or locked.
 var ErrPortableTransaction = errors.New("files: a portable import with a commit callback or arrival notice must own its transaction")
 
 // portableImportFault runs inside the import transaction after the provenance
@@ -59,13 +59,13 @@ type PortableOriginal struct {
 	// error rolls the file, version, provenance, and audit back and deletes
 	// the stored bytes.
 	BeforeCommit func(context.Context) error
-	// NotifyArrival makes the new file owe its arrival notice: the after-commit
-	// version subscriber (Doc Tender's arrival processing,
-	// file.version_created). The import transaction records the debt with the
-	// file. The notice is sent after this call's own transaction commits, or by
-	// a later replay of the same original when that commit's outcome was not
-	// known, and is not sent again once delivered. A rollback or a refusal
-	// never notifies. Only the approved single-original commit sets it; a
+	// NotifyArrival queues the new file's arrival work (Doc Tender's arrival
+	// job, as file.version_created would) inside the import transaction,
+	// through Config.QueueArrival, after BeforeCommit has passed. The job
+	// commits or rolls back with the file, so it exists exactly when the
+	// file does, including after a commit whose reply was lost, and a replay
+	// of a stored original queues nothing. A rollback or a refusal queues
+	// nothing. Only the approved single-original commit sets it; a
 	// lower-level import stays silent.
 	NotifyArrival bool
 }
@@ -151,12 +151,11 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 			_ = c.Close()
 		}
 	}()
-	var newVersion domain.FileVersion
 	view, err := s.create(ctx, p, NewFile{
 		Name: in.Name, MatterID: in.MatterID, FolderID: in.FolderID,
 		MediaType: in.MediaType, Source: "importer", How: "upload", Origin: "firm",
-		// The arrival notice is sent from the recorded debt below, so a replay
-		// can finish a notice that a lost commit reply left unsent.
+		// The arrival job is queued inside the transaction below, so it is
+		// never owed after a commit whose outcome was not known.
 		skipSubscriber: true,
 	}, r, in.Size, in.SHA256, func(ctx context.Context, f fileRow, v domain.FileVersion) error {
 		if v.Number != int(zero)+1 || v.SHA256 != in.SHA256 || v.SizeBytes != in.Size || f.MatterID != in.MatterID || f.Name != in.Name {
@@ -168,19 +167,20 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 		if err := s.st.insertDocumentProvenance(ctx, in, f, v); err != nil {
 			return err
 		}
-		if in.NotifyArrival {
-			if err := s.st.owePortableArrival(ctx, f, v); err != nil {
-				return err
-			}
-		}
-		newVersion = v
 		if portableImportFault != nil {
 			if err := portableImportFault(); err != nil {
 				return err
 			}
 		}
 		if in.BeforeCommit != nil {
-			return in.BeforeCommit(ctx)
+			if err := in.BeforeCommit(ctx); err != nil {
+				return err
+			}
+		}
+		if in.NotifyArrival && s.queueArrival != nil {
+			// The same transaction and connection: no second pool connection
+			// is taken while this one is held.
+			return s.queueArrival(ctx, versionEvent(f, v))
 		}
 		return nil
 	})
@@ -199,9 +199,6 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 			return s.finishReplay(ctx, p, in, again)
 		}
 		return PortableImported{}, err
-	}
-	if in.NotifyArrival {
-		s.deliverPortableArrival(ctx, newVersion.FileID, newVersion.ID)
 	}
 	return PortableImported{File: view}, nil
 }
@@ -346,7 +343,6 @@ func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in Porta
 		if err != nil {
 			return PortableImported{}, err
 		}
-		s.finishArrival(ctx, in, row)
 		return PortableImported{File: view, Repeated: true}, nil
 	}
 	// The authorization lock runs before either a conflict or a stored file is
@@ -374,19 +370,7 @@ func (s *Service) finishReplay(ctx context.Context, p domain.Principal, in Porta
 	if err != nil {
 		return PortableImported{}, err
 	}
-	s.finishArrival(ctx, in, row)
 	return PortableImported{File: view, Repeated: true}, nil
-}
-
-// finishArrival sends an arrival notice the stored original still owes, after
-// a replay that authorized and verified it. That happens when the first
-// import's commit landed but its outcome was not known to that call, or when
-// the call ended before it sent the notice. A notice already delivered is not
-// sent again.
-func (s *Service) finishArrival(ctx context.Context, in PortableOriginal, row storedOriginal) {
-	if in.NotifyArrival {
-		s.deliverPortableArrival(ctx, domain.ID(row.FileID), domain.ID(row.VersionID))
-	}
 }
 
 func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal, row storedOriginal) (FileView, error) {

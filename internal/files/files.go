@@ -51,8 +51,8 @@ type NewFile struct {
 	// skipSubscriber leaves the after-commit version subscriber uncalled. Audit
 	// rows and the timeline event inside the transaction still run. A portable
 	// import always sets it: a lower-level import queues no rendition or
-	// rename, and the approved commit sends its notice from the arrival debt
-	// it records (deliverPortableArrival), so a replay can finish it.
+	// rename, and the approved commit queues its arrival job inside its own
+	// transaction (Config.QueueArrival), so the job commits with the file.
 	skipSubscriber bool
 }
 
@@ -405,10 +405,14 @@ func versionNote(v domain.FileVersion) string {
 
 func (s *Service) versionCreated(ctx context.Context, f fileRow, v domain.FileVersion) {
 	if s.onVersion != nil {
-		s.onVersion(context.WithoutCancel(ctx), VersionCreated{
-			FileID: f.ID, VersionID: v.ID, MatterID: f.MatterID, Number: v.Number, How: v.How, Source: f.Source, Library: f.Library,
-			FinancialClass: f.FinancialClass,
-		})
+		s.onVersion(context.WithoutCancel(ctx), versionEvent(f, v))
+	}
+}
+
+func versionEvent(f fileRow, v domain.FileVersion) VersionCreated {
+	return VersionCreated{
+		FileID: f.ID, VersionID: v.ID, MatterID: f.MatterID, Number: v.Number, How: v.How, Source: f.Source, Library: f.Library,
+		FinancialClass: f.FinancialClass,
 	}
 }
 
