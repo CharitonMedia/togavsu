@@ -158,6 +158,26 @@ func OpenRepositoryWithInstallationID(dir string, key []byte, id string) (*Repos
 	return openRepository(dir, key, id)
 }
 
+// OpenLegacyRepository opens staging under an existing volume identity.
+// A volume without an identity returns os.ErrNotExist without creating one.
+func OpenLegacyRepository(dir string, key []byte) (*Repository, error) {
+	if len(key) != sha256.Size {
+		return nil, ErrKeyUnavailable
+	}
+	if dir == "" {
+		return nil, errors.New("portable import staging directory is required")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, fileInstallID))
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseInstallID(raw)
+	if err != nil {
+		return nil, err
+	}
+	return openRepository(dir, key, id)
+}
+
 // ValidInstallationID accepts generated identities and legacy document provenance tokens.
 func ValidInstallationID(id string) bool {
 	return id != "" && id != "." && id != ".." && len(id) <= 1<<8-1 && utf8.ValidString(id) &&
@@ -222,7 +242,7 @@ func loadInstallID(root string) (string, error) {
 	if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	id, err := newInstallID()
+	id, err := NewInstallationID()
 	if err != nil {
 		return "", err
 	}
@@ -251,7 +271,8 @@ func loadInstallID(root string) (string, error) {
 	return id, nil
 }
 
-func newInstallID() (string, error) {
+// NewInstallationID generates an opaque destination namespace.
+func NewInstallationID() (string, error) {
 	buf := make([]byte, sha256.Size>>1)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err

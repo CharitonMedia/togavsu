@@ -7,6 +7,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -74,9 +76,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// An older installation may have staged previews, but no committed provenance.
-	clearIdentity()
-	openStaging(dest.cfg.DataDir, wantInstallID)
+	// A database with no prior imports keeps its identity on a fresh volume.
 	openStaging(t.TempDir(), wantInstallID)
 	sourceAdmin := roundTripAdmin(source.adminID)
 	created := createRoundTripContacts(t, ctx, source.app.Practice, sourceAdmin)
@@ -145,6 +145,35 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	unchanged()
 
 	job := stageRoundTrip(t, dest.admin, archive.Bytes())
+	// Recreate the legacy identity file. The matched audit entry and preview
+	// establish that this database owned the volume before the upgrade.
+	legacyPath := filepath.Join(dest.cfg.DataDir, portableImportDir, "install-id")
+	if err := os.WriteFile(legacyPath, []byte(wantInstallID+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clearIdentity()
+	openStaging(dest.cfg.DataDir, wantInstallID)
+
+	// Even a database with its own staged-job audit history cannot adopt a
+	// different firm's local identity without a matching staged preview.
+	unrelatedJob, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelatedReview := &portableReviewAdmin{app: source.app}
+	if err := unrelatedReview.recordTransition(ctx, sourceAdmin, unrelatedJob, "staged"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
+		t.Fatal(err)
+	}
+	unrelated, err := openDatabasePortableStaging(ctx, source.app.Pool, dest.cfg.DataDir, source.cfg.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unrelated.InstallationID() == wantInstallID {
+		t.Fatal("an unrelated database adopted the legacy volume identity")
+	}
 	unchanged()
 	confirmCommitEvidence(t, dest.admin, job)
 	unchanged()

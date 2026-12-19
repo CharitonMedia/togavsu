@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
@@ -67,11 +68,16 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	if first.Valid {
 		id = first.String
 	} else {
-		legacy, err := openPortableStaging(dataDir, key)
+		id, err = legacyPortableStagingID(ctx, pool, root, key)
 		if err != nil {
 			return nil, err
 		}
-		id = legacy.InstallationID()
+		if id == "" {
+			id, err = portableimport.NewInstallationID()
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	if !portableimport.ValidInstallationID(id) {
 		return nil, errors.New("portable import legacy installation identity is invalid")
@@ -84,6 +90,46 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		return nil, err
 	}
 	return portableimport.OpenRepositoryWithInstallationID(root, key, id)
+}
+
+func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key []byte) (string, error) {
+	// A reused volume is not evidence of ownership. A published preview must
+	// match an opaque job recorded as staged in this database.
+	rows, err := pool.QueryContext(ctx, `SELECT DISTINCT entity_id FROM core.audit_log
+		WHERE entity = 'portable_import_stage' AND field = 'state' AND new_value = 'staged'`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return "", rows.Err()
+	}
+	repo, err := portableimport.OpenLegacyRepository(root, key)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	for {
+		var job string
+		if err := rows.Scan(&job); err != nil {
+			return "", err
+		}
+		if validReviewJob(job) {
+			_, err := repo.Resume(ctx, portableimport.Scope{Owner: repo.InstallationID(), Job: job})
+			switch {
+			case err == nil:
+				return repo.InstallationID(), nil
+			case errors.Is(err, portableimport.ErrNotPublished), errors.Is(err, portableimport.ErrCancelled):
+			default:
+				return "", err
+			}
+		}
+		if !rows.Next() {
+			return "", rows.Err()
+		}
+	}
 }
 
 // PortableStaging returns the encrypted preview repository opened with the
