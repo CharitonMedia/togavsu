@@ -136,16 +136,13 @@ func widgetOffered(t *testing.T, c *client, id string) bool {
 // AC-014, AC-033, AC-036, AC-037, AC-038) on the running core: signature refusals, a
 // local install from the admin tab with its permission decisions, the widget, tab,
 // sidebar entry and guide appearing with no restart, include= on the matter screen and
-// API inside walls, event webhooks, a second module's published view behind approval,
+// API for every firm user, event webhooks, a second module's published view behind approval,
 // refused migrations, calendar replacement and back, and uninstall with Delete data.
 func TestExtensionsModuleLifecycle(t *testing.T) {
 	x := newExt(t)
 	ctx := context.Background()
 	open, _ := x.matter("Estate of Harlow", "", nil)
-	walled, _ := x.matter("Estate of Quist", "", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
+	second, _ := x.matter("Estate of Quist", "", nil)
 
 	// AC-013: unsigned, tampered and untrusted packages are refused before anything runs.
 	signed := x.build(nil)
@@ -248,7 +245,7 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 
 	// AC-036: the module's own login writes its target; it can't read core contacts.
 	mdb := x.moduleDB(dep.Secrets["togavsu_db_role"], dep.Secrets["togavsu_db_password"])
-	for _, m := range []string{open, walled} {
+	for _, m := range []string{open, second} {
 		if err := matterclock.SetTarget(ctx, mdb, m, 120, "partner note", time.Now()); err != nil {
 			t.Fatal(err)
 		}
@@ -256,21 +253,21 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 	if _, err := mdb.ExecContext(ctx, `SELECT 1 FROM core.contacts LIMIT 1`); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("module login read core contacts: %v", err)
 	}
-	// include= on the API: staff sees the target, not the attorney-only note; the walled
-	// matter is not found for staff and shows its row to the attorney inside the wall.
+	// include= on the API: staff sees the target, not the attorney-only note, on every
+	// matter; the attorney sees the note too.
 	inc := x.staff.must(http.StatusOK, "GET", "/api/v1/matters/"+open+"?include=matter-clock.targets", nil)
 	if !strings.Contains(inc.body, `"monthly_target_tenths":120`) || strings.Contains(inc.body, "partner note") {
 		t.Fatalf("staff include=: %s", inc.body)
 	}
-	if r := x.staff.do("GET", "/api/v1/matters/"+walled+"?include=matter-clock.targets", nil); r.code != http.StatusNotFound || strings.Contains(r.body, "120") {
-		t.Fatalf("staff outside the wall: %d %s", r.code, r.body)
+	if r := x.staff.must(http.StatusOK, "GET", "/api/v1/matters/"+second+"?include=matter-clock.targets", nil); !strings.Contains(r.body, `"monthly_target_tenths":120`) || strings.Contains(r.body, "partner note") {
+		t.Fatalf("staff include= on the second matter: %s", r.body)
 	}
-	if r := x.atty.must(http.StatusOK, "GET", "/api/v1/matters/"+walled+"?include=matter-clock.targets", nil); !strings.Contains(r.body, "partner note") {
-		t.Fatalf("attorney inside the wall: %s", r.body)
+	if r := x.atty.must(http.StatusOK, "GET", "/api/v1/matters/"+second+"?include=matter-clock.targets", nil); !strings.Contains(r.body, "partner note") {
+		t.Fatalf("attorney include=: %s", r.body)
 	}
 	list := x.staff.must(http.StatusOK, "GET", "/api/v1/matters?include=matter-clock.targets", nil)
-	if strings.Contains(list.body, walled) {
-		t.Fatal("a walled matter's row reached staff through a list include")
+	if !strings.Contains(list.body, second) {
+		t.Fatal("the second matter is missing from staff's list include")
 	}
 	// The matter screen shows the target through include= and frames the matter tab.
 	screen := x.staff.must(http.StatusOK, "GET", "/practice/matters/"+open, nil)
@@ -282,8 +279,8 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 	if strings.Contains(screen.body, "partner note") {
 		t.Fatal("matter screen showed the attorney-only note to staff")
 	}
-	if r := x.atty.must(http.StatusOK, "GET", "/practice/matters/"+walled, nil); !strings.Contains(r.body, "partner note") {
-		t.Fatal("matter screen hid the note from the attorney inside the wall")
+	if r := x.atty.must(http.StatusOK, "GET", "/practice/matters/"+second, nil); !strings.Contains(r.body, "partner note") {
+		t.Fatal("matter screen hid the note from the attorney")
 	}
 
 	// The module's framed page calls the core with its token and the viewer's context: a

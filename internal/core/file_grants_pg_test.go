@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // intakeManifest is a mail intake module: it writes files in the background and hears
@@ -35,7 +33,7 @@ events:
 // TestFileGrantsBulkAndUnassignedReview is AC-002's background file publication on the
 // running core with real module tokens: issueFilePublicationGrant, createFileUpload with
 // no matter, bulkFile and reviewUnassignedFile over HTTP and /mcp; a staff session and a
-// walled matter get no grant; another module neither reviews the file nor receives the
+// missing matter get no grant; another module neither reviews the file nor receives the
 // grant, which is delivered only to its module on file.background_authorized.
 func TestFileGrantsBulkAndUnassignedReview(t *testing.T) {
 	x := newExt(t)
@@ -53,10 +51,6 @@ func TestFileGrantsBulkAndUnassignedReview(t *testing.T) {
 		}
 	}
 	matter, _ := d.matter("Example Intake", "", nil)
-	walled, _ := d.matter("Sealed Intake", "", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
 	mods := map[string]*client{}
 	for _, id := range []string{"mail-intake", "other-intake"} {
@@ -74,8 +68,8 @@ func TestFileGrantsBulkAndUnassignedReview(t *testing.T) {
 	if r := d.staff.do("POST", "/api/v1/files/publication-grants", map[string]any{"assignment": "unassigned", "source": "email"}); r.code != http.StatusForbidden {
 		t.Fatalf("a staff session's grant: %d %s", r.code, r.body)
 	}
-	if r := mod.do("POST", "/api/v1/files/publication-grants", map[string]any{"assignment": "matter", "matter_id": walled, "source": "email"}); r.code != http.StatusNotFound {
-		t.Fatalf("a walled matter grant: %d %s", r.code, r.body)
+	if r := mod.do("POST", "/api/v1/files/publication-grants", map[string]any{"assignment": "matter", "matter_id": string(mustID(t)), "source": "email"}); r.code != http.StatusNotFound {
+		t.Fatalf("a missing matter grant: %d %s", r.code, r.body)
 	}
 	if r := mod.do("POST", "/api/v1/file-uploads", map[string]any{"file_name": "x.eml", "size_bytes": 1}); r.code != http.StatusForbidden {
 		t.Fatalf("an ungranted unassigned upload: %d %s", r.code, r.body)

@@ -55,8 +55,8 @@ type dueSoon struct {
 
 // PublishInvoicesDueSoon queues invoices.due_soon for each open invoice due today or in
 // the next modules.InvoicesDueSoonDays days, once per invoice per firm-local day
-// (CORE-41). Each subscribed module with events:read and invoices:read gets it, outside
-// walled matters, like any other core event. It returns how many deliveries it queued.
+// (CORE-41). Each subscribed module with events:read and invoices:read gets it, like any
+// other core event. It returns how many deliveries it queued.
 func (a *App) PublishInvoicesDueSoon(ctx context.Context) (int, error) {
 	if a.Billing == nil || a.ext == nil || a.ext.Modules == nil {
 		return 0, nil

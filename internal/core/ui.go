@@ -56,7 +56,7 @@ type UIOptions struct {
 }
 
 // FileVersions adapts the files service to help.Files: Get runs as the viewer, so a
-// wall, role or attorney-only rule that hides the file hides the help media too.
+// role, client or attorney-only rule that hides the file hides the help media too.
 type FileVersions struct{ Svc *files.Service }
 
 // CurrentVersion is the file's current version id, or the files service's error.
@@ -157,7 +157,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	}
 	dh.Accounts = &dashboard.Accounts{
 		Identity: app.Identity, Users: writer, List: func(ctx context.Context) ([]domain.User, error) { return ListUsers(ctx, app) },
-		Audit: app.Audit, WallSvc: app.Practice, Profiles: dashboard.PG{DB: app.Pool}, Now: now,
+		Audit: app.Audit, Profiles: dashboard.PG{DB: app.Pool}, Now: now,
 	}
 	dh.Accounts.EmailChange, dh.Accounts.ConfirmEmail = app.emailChangeTx()
 	u.Accounts = dh.Accounts
@@ -443,8 +443,8 @@ func ListUsers(ctx context.Context, app *App) ([]domain.User, error) {
 
 // AuditRows is the System tab's recent audit log as the requesting admin may read it.
 // The rows pass through practice's audit scope exactly as GET /api/v1/audit-log does:
-// a row about a matter behind a wall p is not on, or about a contact only on such
-// matters, is dropped, and attorney-only values are redacted for p. The limit applies
+// attorney-only values are redacted for p, and a row p's scope doesn't reach is
+// dropped. The limit applies
 // after that filter, so hidden rows never take a visible row's place.
 func AuditRows(ctx context.Context, p domain.Principal, ledger *audit.Postgres, app *App, limit int) ([]dashboard.AuditRow, error) {
 	// ponytail: ceiling: reads the whole ledger page per System tab view, like core's unfiltered audit-log.

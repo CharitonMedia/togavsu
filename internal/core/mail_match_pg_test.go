@@ -13,7 +13,7 @@ import (
 )
 
 // TestPGMailMatchAndFilingGrant covers CORE-26 matchMail and CORE-27 filing grants:
-// body caps, contacts_by_address, via ranking, walls for service vs viewer, match_token,
+// body caps, contacts_by_address, via ranking, every matter for service and viewer, match_token,
 // filing grant issuance + mail.filing_authorized, and note create under the grant.
 func TestPGMailMatchAndFilingGrant(t *testing.T) {
 	x := newExt(t)
@@ -39,19 +39,16 @@ func TestPGMailMatchAndFilingGrant(t *testing.T) {
 	x.approveOnTab("matter-clock")
 
 	open, openClient := x.matter("Open Estate", "party.open@client.example", map[string]any{"case_number": "23AR-CV00100"})
-	walled, _ := x.matter("Walled Estate", "party.walled@client.example", map[string]any{"case_number": "99AR-CV00999"})
+	second, _ := x.matter("Second Estate", "party.second@client.example", map[string]any{"case_number": "99AR-CV00999"})
 	openRow, err := x.app.Practice.GetMatter(ctx, x.adminP(), domain.ID(open))
 	if err != nil {
 		t.Fatalf("get open matter: %v", err)
 	}
-	wallRow, err := x.app.Practice.GetMatter(ctx, x.adminP(), domain.ID(walled))
+	secondRow, err := x.app.Practice.GetMatter(ctx, x.adminP(), domain.ID(second))
 	if err != nil {
-		t.Fatalf("get walled matter: %v", err)
+		t.Fatalf("get second matter: %v", err)
 	}
-	openNum, wallNum := openRow.Matter.Number, wallRow.Matter.Number
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
+	openNum, secondNum := openRow.Matter.Number, secondRow.Matter.Number
 
 	bot := newClient(t, x.srv.URL)
 	bot.bearer = x.rt.Last("matter-clock").Secrets["togavsu_api_token"]
@@ -65,13 +62,13 @@ func TestPGMailMatchAndFilingGrant(t *testing.T) {
 		t.Fatalf("cap: %d %s", r.code, r.body)
 	}
 
-	// Service match: open matter via address + case number; walled omitted; match_token present.
+	// Service match: open matter via address + case number; the second matter too; match_token present.
 	match := bot.do("POST", "/api/v1/mail/matches", map[string]any{
 		"addresses":        []string{"party.open@client.example", "nobody@example.com"},
-		"matter_numbers":   []string{openNum, wallNum},
+		"matter_numbers":   []string{openNum, secondNum},
 		"case_numbers":     []string{"23AR-CV00100"},
 		"name_tokens":      []string{},
-		"known_matter_ids": []string{walled},
+		"known_matter_ids": []string{second},
 	})
 	if match.code != http.StatusOK {
 		t.Fatalf("match: %d %s", match.code, match.body)
@@ -108,8 +105,8 @@ func TestPGMailMatchAndFilingGrant(t *testing.T) {
 		m := row.(map[string]any)
 		ids[str(t, m, "id")] = str(t, m, "via")
 	}
-	if _, ok := ids[walled]; ok {
-		t.Fatalf("service match returned walled matter: %s", match.body)
+	if _, ok := ids[second]; !ok {
+		t.Fatalf("service match missed the second matter: %s", match.body)
 	}
 	if ids[open] == "" {
 		t.Fatalf("open matter missing: %s", match.body)
@@ -123,11 +120,11 @@ func TestPGMailMatchAndFilingGrant(t *testing.T) {
 		t.Fatalf("service match missing match_token: %s", match.body)
 	}
 
-	// Viewer match: staff sees open, not walled; no match_token.
+	// Viewer match: staff sees both matters; no match_token.
 	ct := x.staff.must(http.StatusCreated, "POST", "/api/v1/modules/matter-clock/context-tokens", map[string]any{})
 	viewer := bot.do("POST", "/api/v1/mail/matches", map[string]any{
-		"matter_numbers":   []string{openNum, wallNum},
-		"known_matter_ids": []string{open, walled},
+		"matter_numbers":   []string{openNum, secondNum},
+		"known_matter_ids": []string{open, second},
 	}, modules.ContextHeader, str(t, ct.json, "token"))
 	if viewer.code != http.StatusOK {
 		t.Fatalf("viewer match: %d %s", viewer.code, viewer.body)
@@ -139,16 +136,11 @@ func TestPGMailMatchAndFilingGrant(t *testing.T) {
 	for _, row := range viewer.json["matters"].([]any) {
 		vids[str(t, row.(map[string]any), "id")] = true
 	}
-	if !vids[open] || vids[walled] {
-		t.Fatalf("viewer walls: %s", viewer.body)
+	if !vids[open] || !vids[second] {
+		t.Fatalf("viewer matters: %s", viewer.body)
 	}
 
-	// Filing grant: wrong matter → not_found; walled → not_found; ok → 201 + event.
-	if r := bot.do("POST", "/api/v1/mail/filing-grants", map[string]any{
-		"match_token": tok, "matter_id": walled, "message_key": "msg-1",
-	}); r.code != http.StatusNotFound {
-		t.Fatalf("walled filing grant: %d %s", r.code, r.body)
-	}
+	// Filing grant: wrong matter → not_found; ok → 201 + event.
 	bogusMatter := "00000000-0000-4000-8000-000000000099"
 	if r := bot.do("POST", "/api/v1/mail/filing-grants", map[string]any{
 		"match_token": tok, "matter_id": bogusMatter, "message_key": "msg-1",

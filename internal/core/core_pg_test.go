@@ -344,9 +344,9 @@ func csrfFrom(t *testing.T, c *client) string {
 	return ""
 }
 
-// TestWallsRolesAuditAndRestart covers AC-003, AC-004, AC-018 (audit) and AC-024 on the
+// TestRolesAuditAndRestart covers AC-003, AC-004, AC-018 (audit) and AC-024 on the
 // composed core over real Postgres, then restarts the core on the same database.
-func TestWallsRolesAuditAndRestart(t *testing.T) {
+func TestRolesAuditAndRestart(t *testing.T) {
 	dsn := testDSN(t)
 	app, srv := start(t, dsn)
 	admin := firstRun(t, srv.URL)
@@ -363,46 +363,39 @@ func TestWallsRolesAuditAndRestart(t *testing.T) {
 	area := admin.must(http.StatusCreated, "POST", "/api/v1/practice-areas", map[string]any{"name": "Probate", "stages": []string{"Intake"}})
 	areaID := str(t, area.json, "id")
 	open := admin.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{"name": "Open Estate of Rivera", "practice_area_id": areaID, "billing_type": "hourly"})
-	walled := admin.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{"name": "Walled Estate of Quist", "practice_area_id": areaID, "billing_type": "hourly"})
-	openID, walledID := str(t, open.json, "id"), str(t, walled.json, "id")
-	walledNumber := str(t, walled.json, "number")
-	admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walledID+"/wall", map[string]any{"user_ids": []string{adminID}})
-	admin.must(http.StatusOK, "PATCH", "/api/v1/matters/"+walledID, map[string]any{"name": "Walled Estate of Quist II"})
+	second := admin.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{"name": "Second Estate of Quist", "practice_area_id": areaID, "billing_type": "hourly"})
+	openID, secondID := str(t, open.json, "id"), str(t, second.json, "id")
+	secondNumber := str(t, second.json, "number")
+	admin.must(http.StatusOK, "PATCH", "/api/v1/matters/"+secondID, map[string]any{"name": "Second Estate of Quist II"})
 
-	hidden := func(c *client, who string) {
+	// AC-003: every firm user reaches every matter on every surface.
+	shown := func(c *client, who string) {
 		t.Helper()
 		for _, path := range []string{
-			"/api/v1/matters", "/api/v1/search?q=Quist", "/api/v1/search?q=" + url.QueryEscape(walledNumber) + "&scope=matters",
+			"/api/v1/matters", "/api/v1/search?q=Quist", "/api/v1/search?q=" + url.QueryEscape(secondNumber) + "&scope=matters",
 			"/api/v1/reports/matters", "/api/v1/widgets/my-open-matters", "/practice/matters", "/practice/search?q=Quist",
 		} {
-			r := c.do("GET", path, nil)
-			if r.code >= 500 {
+			if r := c.do("GET", path, nil); r.code >= 500 {
 				t.Fatalf("%s %s: %d %s", who, path, r.code, r.body)
 			}
-			// Search echoes the query, so look for the matter's own name and id.
-			if strings.Contains(r.body, walledID) || strings.Contains(r.body, "Estate of Quist") || strings.Contains(r.body, walledNumber) && !strings.Contains(path, url.QueryEscape(walledNumber)) {
-				t.Fatalf("%s sees the walled matter at %s: %s", who, path, r.body)
+		}
+		for _, path := range []string{"/api/v1/matters", "/api/v1/search?q=Quist"} {
+			if r := c.must(http.StatusOK, "GET", path, nil); !strings.Contains(r.body, secondID) {
+				t.Fatalf("%s does not see the second matter at %s: %s", who, path, r.body)
 			}
 		}
-		for _, path := range []string{"/api/v1/matters/" + walledID, "/api/v1/matters/" + walledID + "/history", "/practice/matters/" + walledID} {
-			r := c.do("GET", path, nil)
-			if r.code < 400 || strings.Contains(r.body, "Estate of Quist") {
-				t.Fatalf("%s opened the walled matter at %s: %d", who, path, r.code)
-			}
+		for _, path := range []string{"/api/v1/matters/" + secondID, "/api/v1/matters/" + secondID + "/history", "/practice/matters/" + secondID} {
+			c.must(http.StatusOK, "GET", path, nil)
 		}
-		call := mcpCall(c, toolName(t, "GET", "/api/v1/matters/{matter_id}"), map[string]any{"path": map[string]string{"matter_id": walledID}})
-		if call.code != http.StatusOK || !strings.Contains(call.body, `"isError":true`) || strings.Contains(call.body, "Estate of Quist") {
-			t.Fatalf("%s read the walled matter over MCP: %s", who, call.body)
+		call := mcpCall(c, toolName(t, "GET", "/api/v1/matters/{matter_id}"), map[string]any{"path": map[string]string{"matter_id": secondID}})
+		if call.code != http.StatusOK || strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, "Estate of Quist") {
+			t.Fatalf("%s reading the second matter over MCP: %s", who, call.body)
 		}
 	}
-	hidden(staff, "staff")
+	shown(staff, "staff")
+	shown(admin, "admin")
 	if r := staff.must(http.StatusOK, "GET", "/api/v1/matters", nil); !strings.Contains(r.body, openID) {
 		t.Fatal("staff cannot see the open matter")
-	}
-	for _, path := range []string{"/api/v1/matters", "/api/v1/search?q=Quist", "/api/v1/reports/matters"} {
-		if r := admin.must(http.StatusOK, "GET", path, nil); !strings.Contains(r.body, "Quist") {
-			t.Fatalf("admin inside the wall cannot see it at %s", path)
-		}
 	}
 
 	// AC-004 on the core: the accountant reads trust and billing reports and writes nothing.
@@ -423,14 +416,14 @@ func TestWallsRolesAuditAndRestart(t *testing.T) {
 		}
 	}
 
-	// AC-024: the edit history shows old and new values to someone inside the wall.
-	hist := admin.must(http.StatusOK, "GET", "/api/v1/matters/"+walledID+"/history", nil)
-	if !strings.Contains(hist.body, "Walled Estate of Quist II") || !strings.Contains(hist.body, `Walled Estate of Quist"`) {
+	// AC-024: the edit history shows old and new values.
+	hist := staff.must(http.StatusOK, "GET", "/api/v1/matters/"+secondID+"/history", nil)
+	if !strings.Contains(hist.body, "Second Estate of Quist II") || !strings.Contains(hist.body, `Second Estate of Quist"`) {
 		t.Fatalf("history lacks old and new names: %s", hist.body)
 	}
 
 	// AC-018 (audit half): every write is in audit_log with actor and source.
-	logRows := admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=matter&entity_id="+walledID, nil)
+	logRows := admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=matter&entity_id="+secondID, nil)
 	rows, _ := logRows.json["data"].([]any)
 	if len(rows) == 0 {
 		t.Fatal("no audit rows for the matter", logRows.body)
@@ -445,26 +438,25 @@ func TestWallsRolesAuditAndRestart(t *testing.T) {
 		t.Fatalf("staff read the audit log: %d", r.code)
 	}
 	var ledger int
-	if err := app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity_id = $1`, walledID).Scan(&ledger); err != nil || ledger != len(rows) {
+	if err := app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity_id = $1`, secondID).Scan(&ledger); err != nil || ledger != len(rows) {
 		t.Fatal(err, ledger, len(rows))
 	}
 
-	// The audit log keeps each row's matter wall, and no wall keeps out a signed-in admin:
-	// an admin left off the wall still gets the walled matter's rows, its party contact's
-	// and its note's, by API and MCP. Staff cannot read the audit log at all.
+	// Every admin gets every matter's audit rows, its party contact's and its note's, by
+	// API and MCP. Staff cannot read the audit log at all.
 	heir := admin.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "Zebulon", "family_name": "Hiddenheir"})
 	heirID := str(t, heir.json, "id")
-	admin.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": walledID, "contact_id": heirID, "role": "client"})
-	admin.must(http.StatusCreated, "POST", "/api/v1/notes", map[string]any{"matter_id": walledID, "title": "Walled memo", "body": "walled-note-body-7e1"})
-	outsider, _ := enrollUser(t, app, srv.URL, admin, "Otto Outside", "otto@firm.example", domain.RoleAdmin)
+	admin.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": secondID, "contact_id": heirID, "role": "client"})
+	admin.must(http.StatusCreated, "POST", "/api/v1/notes", map[string]any{"matter_id": secondID, "title": "Second memo", "body": "second-note-body-7e1"})
+	other, _ := enrollUser(t, app, srv.URL, admin, "Otto Other", "otto@firm.example", domain.RoleAdmin)
 	auditShown := func(c *client, who string) {
 		t.Helper()
 		auditTool := toolName(t, "GET", "/api/v1/audit-log")
 		var bodies []string
-		for _, q := range []string{"", "?entity_type=matter", "?entity_type=matter&entity_id=" + walledID, "?entity_type=contact&entity_id=" + heirID, "?entity_type=note", "?entity_type=matter_party"} {
+		for _, q := range []string{"", "?entity_type=matter", "?entity_type=matter&entity_id=" + secondID, "?entity_type=contact&entity_id=" + heirID, "?entity_type=note", "?entity_type=matter_party"} {
 			bodies = append(bodies, c.must(http.StatusOK, "GET", "/api/v1/audit-log"+q, nil).body)
 		}
-		for _, q := range []map[string]any{{}, {"entity_type": "matter", "entity_id": walledID}, {"entity_type": "contact", "entity_id": heirID}} {
+		for _, q := range []map[string]any{{}, {"entity_type": "matter", "entity_id": secondID}, {"entity_type": "contact", "entity_id": heirID}} {
 			call := mcpCall(c, auditTool, map[string]any{"query": q})
 			if call.code != http.StatusOK || strings.Contains(call.body, `"isError":true`) {
 				t.Fatalf("%s audit log over MCP: %d %s", who, call.code, call.body)
@@ -472,36 +464,36 @@ func TestWallsRolesAuditAndRestart(t *testing.T) {
 			bodies = append(bodies, call.body)
 		}
 		all := strings.Join(bodies, "\n")
-		for _, want := range []string{walledID, heirID, "Estate of Quist", "Zebulon", "Walled memo"} {
+		for _, want := range []string{secondID, heirID, "Estate of Quist", "Zebulon", "Second memo"} {
 			if !strings.Contains(all, want) {
-				t.Fatalf("%s outside the wall lost %q from the audit log", who, want)
+				t.Fatalf("%s lost %q from the audit log", who, want)
 			}
 		}
 		if !strings.Contains(bodies[0], openID) || !strings.Contains(bodies[0], "Open Estate of Rivera") || !strings.Contains(bodies[6], openID) {
 			t.Fatalf("%s lost readable audit rows: %s", who, bodies[0])
 		}
 	}
-	auditShown(outsider, "admin")
-	for _, want := range []string{walledID, heirID, "Walled memo"} {
+	auditShown(other, "admin")
+	for _, want := range []string{secondID, heirID, "Second memo"} {
 		if r := admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil); !strings.Contains(r.body, want) {
-			t.Fatalf("admin on the wall lost audit row %q", want)
+			t.Fatalf("the first admin lost audit row %q", want)
 		}
 	}
 
-	// Restart on the same database: records, walls and sessions survive.
+	// Restart on the same database: records and sessions survive.
 	app2, srv2 := start(t, dsn)
 	_ = app2
-	for _, c := range []*client{admin, staff, outsider} {
+	for _, c := range []*client{admin, staff, other} {
 		c.base = srv2.URL
 		u1, _ := url.Parse(srv.URL)
 		u2, _ := url.Parse(srv2.URL)
 		c.http.Jar.SetCookies(u2, c.http.Jar.Cookies(u1))
 	}
-	if r := admin.must(http.StatusOK, "GET", "/api/v1/matters/"+walledID, nil); !strings.Contains(r.body, "Quist II") {
+	if r := admin.must(http.StatusOK, "GET", "/api/v1/matters/"+secondID, nil); !strings.Contains(r.body, "Quist II") {
 		t.Fatal("matter lost on restart")
 	}
-	hidden(staff, "staff after restart")
-	auditShown(outsider, "admin after restart")
+	shown(staff, "staff after restart")
+	auditShown(other, "admin after restart")
 	_ = staffID
 }
 

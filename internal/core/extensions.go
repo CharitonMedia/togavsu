@@ -102,7 +102,7 @@ func (x *extensions) openModules(a *App, cfg Config, ui *UI, now func() time.Tim
 			backups = sup
 		}
 	}
-	svc, err := modules.New(modules.Deps{DB: a.Pool, Key: cfg.Key, Audit: a.Audit, Settings: a.Settings, Walls: a.Practice.Policy.Walls,
+	svc, err := modules.New(modules.Deps{DB: a.Pool, Key: cfg.Key, Audit: a.Audit, Settings: a.Settings, Matters: a.Practice.Policy.Matters,
 		PaymentRecordReadable: a.paymentRecordReadable, PaymentReadable: a.paymentReadableForModule, RecordProcessorPayment: a.recordProcessorReceipt, Phone: a.Practice.GetPhone, Contacts: a.Practice, BooksContactOK: a.booksContactReadableForModule, FileReadable: a.fileReadableForModule, EventDetail: a.moduleEventDetail, Signing: x.Market, Users: a.Users, Tokens: modules.IdentityTokens{Svc: a.Identity}, Help: ui.Help,
 		Widgets: ui.Catalog, Nav: ui.Dashboard, Pages: ui.Dashboard, Runtime: rt, Backups: backups, Now: now})
 	if err != nil {
@@ -200,7 +200,7 @@ func bearerOf(r *http.Request) string {
 }
 
 // delegate applies a module's context token: a module calling with its own token and the
-// signed context of the user looking at its frame runs as that user, so walls, roles and
+// signed context of the user looking at its frame runs as that user, so roles, client scope and
 // attorney-only redaction are the viewer's (PRD 9.4). Without the header p is unchanged.
 func (a *App) delegate(r *http.Request, p domain.Principal) (domain.Principal, error) {
 	tok := r.Header.Get(modules.ContextHeader)
@@ -360,8 +360,7 @@ func moduleRow(name string, row modules.Row) practice.ModuleRow {
 }
 
 // recordProcessorReceipt receives only a locked, approved broker receipt. Reuse
-// practice visibility before the trusted billing sink; service callers stay
-// outside walls. The receipt binding and billing/audit/event rows commit together.
+// practice visibility before the trusted billing sink. The receipt binding and billing/audit/event rows commit together.
 func (a *App) recordProcessorReceipt(ctx context.Context, p domain.Principal, in modules.ProcessorPaymentRecord, provider string, result modules.ProcessorPaymentResult, existing json.RawMessage) (json.RawMessage, error) {
 	p.Roles = []domain.Role{domain.RoleStaff}
 	if !in.MatterID.IsZero() {

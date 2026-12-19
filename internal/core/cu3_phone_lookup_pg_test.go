@@ -1,15 +1,12 @@
 package core
 
 import (
-	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
-
-	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // phoneLookupRows reads a lookup-phone answer as contact name to matter numbers.
@@ -46,14 +43,13 @@ func phoneLookupRows(t *testing.T, body string) map[string][]string {
 }
 
 // TestCU304PhoneLookup: CORE-43 phone lookup on the synthetic firm returns Avery Sample
-// with matter 2026-0001 Sample v. Placeholder for her number. With the matter walled, a
-// caller outside the wall (a staff user, or a module's own token) gets Avery Sample with
-// no matter, and a caller inside the wall still sees it. Closed matters never come back,
+// with matter 2026-0001 Sample v. Placeholder for her number, the same for staff, an
+// attorney and a module's own token. With no open matter left, Avery Sample comes back
+// with no matter. Closed matters never come back,
 // on-hold ones do, a number that isn't E.164 is refused on e164, and a module without
 // contacts:read is refused.
 func TestCU304PhoneLookup(t *testing.T) {
 	x := newExt(t)
-	ctx := context.Background()
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
 	for id, extra := range map[string]string{"phonebook": "  - scope: contacts:read\n", "nophone": ""} {
 		if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(watcherManifest(id, extra)))); problem != "" {
@@ -93,7 +89,7 @@ func TestCU304PhoneLookup(t *testing.T) {
 		rows := phoneLookupRows(t, c.must(http.StatusOK, "GET", path, nil).body)
 		got, ok := rows["Avery Sample"]
 		if len(rows) != 1 || !ok || len(got) != 2 || !samePhoneSet(got, want) {
-			t.Fatalf("%s before the wall: %v", name, rows)
+			t.Fatalf("%s: %v", name, rows)
 		}
 	}
 	if r := x.staff.must(http.StatusOK, "GET", path, nil); !strings.Contains(r.body, `"number":"`+number.(string)+`"`) {
@@ -104,30 +100,21 @@ func TestCU304PhoneLookup(t *testing.T) {
 		t.Fatalf("unencoded plus: %v", rows)
 	}
 
-	// Wall 2026-0001 with only the attorney inside.
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(sample), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
-	for name, c := range map[string]*client{"staff": x.staff, "module": bot} {
-		r := c.must(http.StatusOK, "GET", path, nil)
-		rows := phoneLookupRows(t, r.body)
-		got, ok := rows["Avery Sample"]
-		if !ok || len(got) != 1 || got[0] != "Sample Hold v. Placeholder" || strings.Contains(r.body, sample) {
-			t.Fatalf("%s outside the wall: %s", name, r.body)
+	// Closing the matters leaves Avery Sample with the open one, then with none.
+	x.admin.must(http.StatusOK, "POST", "/api/v1/matters/"+held+"/close", map[string]any{"reason": "done", "acknowledge": true})
+	for name, c := range map[string]*client{"staff": x.staff, "attorney": x.atty, "module": bot} {
+		rows := phoneLookupRows(t, c.must(http.StatusOK, "GET", path, nil).body)
+		if got := rows["Avery Sample"]; len(got) != 1 || got[0] != "Sample v. Placeholder" {
+			t.Fatalf("%s after the hold closed: %v", name, rows)
 		}
 	}
-	if rows := phoneLookupRows(t, x.atty.must(http.StatusOK, "GET", path, nil).body); !samePhoneSet(rows["Avery Sample"], want) {
-		t.Fatalf("attorney inside the wall: %v", rows)
-	}
-	// With only the walled matter left, Avery Sample still comes back with no matter.
-	x.admin.must(http.StatusOK, "POST", "/api/v1/matters/"+held+"/close", map[string]any{"reason": "done", "acknowledge": true})
+	x.admin.must(http.StatusOK, "POST", "/api/v1/matters/"+sample+"/close", map[string]any{"reason": "done", "acknowledge": true})
 	for name, c := range map[string]*client{"staff": x.staff, "module": bot} {
 		rows := phoneLookupRows(t, c.must(http.StatusOK, "GET", path, nil).body)
 		if got, ok := rows["Avery Sample"]; !ok || len(got) != 0 {
-			t.Fatalf("%s outside the wall, walled matter only: %v", name, rows)
+			t.Fatalf("%s with no open matter: %v", name, rows)
 		}
 	}
-
 	// A number with nobody on it returns an empty list.
 	if rows := phoneLookupRows(t, x.staff.must(http.StatusOK, "GET", "/api/v1/contacts/lookup-phone?e164=%2B15555550111", nil).body); len(rows) != 0 {
 		t.Fatalf("unknown number: %v", rows)

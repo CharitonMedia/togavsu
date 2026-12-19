@@ -49,13 +49,12 @@ func TestInvoiceSearchOpensEachInvoice(t *testing.T) {
 			}
 		}
 	}
-	// A wall removes the same hits for this staff viewer, including All.
-	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": []string{f.attyID}})
+	// Staff find the same hits through the API, including All.
 	for _, scope := range []string{"invoices", "all"} {
 		for _, number := range numbers {
 			r := f.staff.must(http.StatusOK, "GET", "/api/v1/search?q="+number+"&scope="+scope, nil)
-			if strings.Contains(r.body, number) && strings.Contains(r.body, `"record_type":"invoice"`) {
-				t.Errorf("wall leaked invoice: %s", r.body)
+			if !strings.Contains(r.body, number) || !strings.Contains(r.body, `"record_type":"invoice"`) {
+				t.Errorf("staff search missed invoice %s: %s", number, r.body)
 			}
 		}
 	}

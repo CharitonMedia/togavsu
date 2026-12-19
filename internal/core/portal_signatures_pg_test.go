@@ -124,8 +124,8 @@ func sigPortalClient(t *testing.T, x *ext, grantor *client, contact, email, link
 // address for a signature request; the page sends a signed-out browser to the sign-in
 // page, opens the signing module's sign tab only for a signed-in client who is a signer
 // on an open request, and shows a plain refusal to another client, to staff, and for a
-// finished, declined, voided or expired request. A walled matter's request gets no
-// address for a module or staff user outside the wall.
+// finished, declined, voided or expired request. A request on any matter gets its
+// address for the module, staff and the attorney alike.
 func TestCORE42SignatureLink(t *testing.T) {
 	x := newExt(t)
 	ctx := context.Background()
@@ -140,23 +140,20 @@ func TestCORE42SignatureLink(t *testing.T) {
 
 	open, avery := x.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
 	other, second := x.matter("Placeholder Estate", "second.client@client.example", nil)
-	walled, walledClient := x.matter("Walled v. Placeholder", "walled.client@client.example", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
+	third, thirdClient := x.matter("Third v. Placeholder", "third.client@client.example", nil)
 	openFile := str(t, x.upload(x.staff, open, "engagement.pdf", "application/pdf", []byte("%PDF-1.4 engagement"), nil), "id")
 	otherFile := str(t, x.upload(x.staff, other, "release.pdf", "application/pdf", []byte("%PDF-1.4 release"), nil), "id")
-	walledFile := str(t, x.upload(x.atty, walled, "walled.pdf", "application/pdf", []byte("%PDF-1.4 walled"), nil), "id")
+	thirdFile := str(t, x.upload(x.atty, third, "third.pdf", "application/pdf", []byte("%PDF-1.4 third"), nil), "id")
 	// The signing module files the copy the client signs as shared with the client.
 	x.staff.must(http.StatusOK, "PATCH", "/api/v1/files/"+openFile, map[string]any{"shared_with_client": true})
-	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+walledFile, map[string]any{"shared_with_client": true})
+	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+thirdFile, map[string]any{"shared_with_client": true})
 	unsharedFile := str(t, x.upload(x.staff, open, "unshared.pdf", "application/pdf", []byte("%PDF-1.4 unshared"), nil), "id")
 	attyFile := str(t, x.upload(x.atty, open, "attorney.pdf", "application/pdf", []byte("%PDF-1.4 attorney only"), nil), "id")
 	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+attyFile, map[string]any{"shared_with_client": true})
 	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+attyFile, map[string]any{"attorney_only": true})
 
 	ids := map[string]string{}
-	for _, k := range []string{"open", "signed", "completed", "declined", "void", "expired", "walled", "unknown", "unshared", "attorney"} {
+	for _, k := range []string{"open", "signed", "completed", "declined", "void", "expired", "third", "unknown", "unshared", "attorney"} {
 		id, err := domain.NewID()
 		if err != nil {
 			t.Fatal(err)
@@ -205,7 +202,7 @@ func TestCORE42SignatureLink(t *testing.T) {
 	slot(ids["declined"], openFile, open, avery, "declined", nil)
 	slot(ids["void"], openFile, open, avery, "void", nil)
 	slot(ids["expired"], openFile, open, avery, "awaiting_client", now-3600)
-	slot(ids["walled"], walledFile, walled, walledClient, "awaiting_client", nil)
+	slot(ids["third"], thirdFile, third, thirdClient, "awaiting_client", nil)
 	slot(ids["unshared"], unsharedFile, open, avery, "awaiting_client", nil)
 	slot(ids["attorney"], attyFile, open, avery, "awaiting_client", nil)
 	_ = otherFile
@@ -219,25 +216,22 @@ func TestCORE42SignatureLink(t *testing.T) {
 	if got := str(t, x.staff.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil).json, "url"); got != link {
 		t.Errorf("staff got %q, the module %q", got, link)
 	}
-	// The same operation over MCP: getPortalLink with kind signature, walls applied.
+	// The same operation over MCP: getPortalLink with kind signature.
 	mcp := mcpCall(x.staff, "getPortalLink", map[string]any{"query": map[string]any{"kind": "signature", "id": ids["open"]}})
 	if res, ok := mcp.json["result"].(map[string]any); mcp.code != http.StatusOK || !ok || res["isError"] == true || !strings.Contains(mcpText(res), link) {
 		t.Errorf("getPortalLink over MCP: %d %s", mcp.code, mcp.body)
 	}
-	mcp = mcpCall(x.staff, "getPortalLink", map[string]any{"query": map[string]any{"kind": "signature", "id": ids["walled"]}})
-	if res, ok := mcp.json["result"].(map[string]any); mcp.code == http.StatusOK && ok && res["isError"] != true || strings.Contains(mcp.body, "/portal/signatures/") {
-		t.Errorf("getPortalLink over MCP for staff outside the wall: %d %s", mcp.code, mcp.body)
+	mcp = mcpCall(x.staff, "getPortalLink", map[string]any{"query": map[string]any{"kind": "signature", "id": ids["third"]}})
+	if res, ok := mcp.json["result"].(map[string]any); mcp.code != http.StatusOK || !ok || res["isError"] == true || !strings.Contains(mcp.body, "/portal/signatures/"+ids["third"]) {
+		t.Errorf("getPortalLink over MCP for staff on the third matter: %d %s", mcp.code, mcp.body)
 	}
 	if r := asModule.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["unknown"], nil); r.code != http.StatusNotFound {
 		t.Errorf("unknown signature request: %d %s", r.code, r.body)
 	}
-	// Walls: the module's service principal and staff sit outside the wall; the attorney inside it.
-	for name, c := range map[string]*client{"module": asModule, "staff": x.staff} {
-		if r := c.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["walled"], nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
-			t.Errorf("walled request link for the %s outside the wall: %d %s", name, r.code, r.body)
-		}
+	// Every matter: the module's service principal, staff and the attorney get the link.
+	for _, c := range []*client{asModule, x.staff, x.atty} {
+		c.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["third"], nil)
 	}
-	x.atty.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["walled"], nil)
 	// A request on a file the firm hasn't shared with the client, or marked attorney-only,
 	// follows the file: staff get no link for the attorney-only one, the attorney does.
 	if r := x.staff.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["attorney"], nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
@@ -300,7 +294,7 @@ func TestCORE42SignatureLink(t *testing.T) {
 		}
 	}
 	// A request the client isn't a signer on, and one they can't see.
-	for _, k := range []string{"walled", "unknown", "unshared", "attorney"} {
+	for _, k := range []string{"third", "unknown", "unshared", "attorney"} {
 		if got := averyClient.raw("GET", pathOf(k), nil); got.code != http.StatusNotFound || !strings.Contains(got.body, "for your account") {
 			t.Errorf("%s request for Avery Sample: %d location=%q %s", k, got.code, got.loc, got.body)
 		}
@@ -314,11 +308,10 @@ func TestCORE42SignatureLink(t *testing.T) {
 	if got := secondClient.raw("GET", path, nil); got.code != http.StatusNotFound || got.loc != "" || !strings.Contains(got.body, "for your account") {
 		t.Errorf("another client on the open request: %d location=%q %s", got.code, got.loc, got.body)
 	}
-	// The core's wall covers every reader not on it, the matter's own client included, so
-	// the walled matter's signer is refused like any other read of that matter.
-	walledPortal := sigPortalClient(t, x, x.atty, walledClient, "walled.client@client.example", "")
-	if got := walledPortal.raw("GET", pathOf("walled"), nil); got.code != http.StatusNotFound || got.loc != "" || strings.Contains(got.body, "/m/lawpay-docuseal") {
-		t.Errorf("the walled matter's client on its request: %d location=%q %s", got.code, got.loc, got.body)
+	// The third matter's own client, a signer there, gets its sign tab.
+	thirdPortal := sigPortalClient(t, x, x.atty, thirdClient, "third.client@client.example", "")
+	if got := thirdPortal.raw("GET", pathOf("third"), nil); got.code != http.StatusSeeOther || got.loc != "/portal/lawpay-docuseal/sign?signing_request_id="+ids["third"] {
+		t.Errorf("the third matter's client on its request: %d location=%q %s", got.code, got.loc, got.body)
 	}
 	// Staff signed in to the firm get the plain page, not the signing tab.
 	if got := x.staff.raw("GET", path, nil); got.code != http.StatusNotFound || got.loc != "" || !strings.Contains(got.body, "for clients") {

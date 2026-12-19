@@ -30,10 +30,6 @@ func TestCheckpoint8ClientAndStaffPaymentErrorLogging(t *testing.T) {
 	body := map[string]any{"matter_id": matter, "error_code": "PAY-105"}
 	f.acct.must(403, "POST", "/api/v1/portal/pay/client-error", body)
 	f.staff.must(400, "POST", "/api/v1/portal/pay/client-error", map[string]any{"error_code": "PAY-INIT"})
-	f.admin.must(200, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": []string{string(testkit.Caller(t, f.app.Identity, f.atty.kit()).Principal.UserID)}})
-	if r := f.staff.do("POST", "/api/v1/portal/pay/client-error", body); r.code == 204 {
-		t.Fatal("staff logged against walled matter")
-	}
 	if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log'`) != 16 {
 		t.Fatal("denied errors were stored")
 	}

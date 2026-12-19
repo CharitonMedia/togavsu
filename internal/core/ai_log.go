@@ -24,7 +24,7 @@ type aiCallLogPanel struct {
 }
 
 // aiCallPanel reads the panel through the module runtime's AICalls, the same service
-// call GET /api/v1/ai/calls makes, so the admin role and matter walls are checked there.
+// call GET /api/v1/ai/calls makes, so the admin role is checked there.
 // The page size is api.page_size.
 func aiCallPanel(r *http.Request, p domain.Principal, svc *modules.Service, reg *settings.Registry) (any, error) {
 	q := r.URL.Query()

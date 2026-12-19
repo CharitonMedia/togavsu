@@ -52,8 +52,9 @@ func TestRolePageLayoutUpgradeKeepsHomeContract(t *testing.T) {
 	if !slices.ContainsFunc(before, func(m db.Migration) bool { return m.Version == 2412 }) {
 		t.Fatal("baseline must include the reviewed base through migration 2412")
 	}
+	slices.Sort(want)
 	if !slices.Equal(want, []int{rolePageLayoutMigration, 2440}) {
-		t.Fatalf("upgrade should apply only %d, got %v", rolePageLayoutMigration, want)
+		t.Fatalf("upgrade should apply only %d and 2440, got %v", rolePageLayoutMigration, want)
 	}
 	pool, err := db.OpenPostgres(dsn, "core")
 	if err != nil {
