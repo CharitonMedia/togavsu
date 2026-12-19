@@ -51,6 +51,8 @@ CREATE SCHEMA core AUTHORIZATION carry_test_portable_app;
 SET ROLE carry_test_portable_app;
 CREATE TABLE core.portable_contact_provenance (source_id text PRIMARY KEY, installation_id text NOT NULL);
 CREATE TABLE core.portable_document_provenance (source_id text PRIMARY KEY, installation_id text NOT NULL);
+CREATE TABLE core.portable_installation_identity (singleton boolean PRIMARY KEY, installation_id text NOT NULL);
+INSERT INTO core.portable_installation_identity VALUES (true, 'new-installation');
 INSERT INTO core.portable_contact_provenance VALUES ('new-contact', 'new-installation');
 RESET ROLE;`)
 	db.App = "carry_test_portable_app"
@@ -65,6 +67,13 @@ RESET ROLE;`)
 		t.Fatalf("failed carry-over left a provenance row: %v", got)
 	}
 	exec(`DELETE FROM core.portable_contact_provenance`)
+	if err := db.Apply(t.Context(), carryTestJobID(), []CarryItem{item}, nil); err == nil || !strings.Contains(err.Error(), "different installation") {
+		t.Fatalf("carry-over ignored the restored identity with no provenance: %v", err)
+	}
+	if got := carryQuery(t, db, "SELECT installation_id FROM core.portable_installation_identity"); len(got) != 1 || got[0] != "new-installation" {
+		t.Fatalf("carry-over changed the restored identity: %v", got)
+	}
+	exec(`DELETE FROM core.portable_installation_identity`)
 	if err := db.Apply(t.Context(), carryTestJobID(), []CarryItem{item}, nil); err != nil {
 		t.Fatalf("carry-over into an empty provenance namespace was refused: %v", err)
 	}

@@ -145,6 +145,22 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	unchanged()
 
+	repo := dest.app.PortableStaging()
+	cancelledJob := stageRoundTrip(t, dest.admin, archive.Bytes())
+	cancelledScope := portableimport.Scope{Owner: wantInstallID, Job: cancelledJob}
+	if err := repo.Cancel(ctx, cancelledScope); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(dest.cfg.DataDir, portableImportDir, "install-id")
+	if err := os.WriteFile(legacyPath, []byte(wantInstallID+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clearIdentity()
+	openStaging(dest.cfg.DataDir, wantInstallID)
+	if _, err := repo.Resume(ctx, cancelledScope); !errors.Is(err, portableimport.ErrCancelled) {
+		t.Fatalf("legacy cancellation was lost: %v", err)
+	}
+
 	expiredJob := stageRoundTrip(t, dest.admin, archive.Bytes())
 	intake := sourceIntakeForm()
 	intake.Set("csrf", dest.admin.csrf)
@@ -152,13 +168,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if registered.code != http.StatusSeeOther || !strings.Contains(registered.loc, url.QueryEscape("Independent evidence saved.")) {
 		t.Fatalf("evidence registration: %d %s", registered.code, registered.loc)
 	}
-	repo := dest.app.PortableStaging()
-	// Recreate the older core's volume identity and a provisional database
-	// identity left behind by a failed cutover before the first import.
-	legacyPath := filepath.Join(dest.cfg.DataDir, portableImportDir, "install-id")
-	if err := os.WriteFile(legacyPath, []byte(wantInstallID+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// Simulate a provisional database identity left by a failed cutover.
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1`, "provisional-staging"); err != nil {
 		t.Fatal(err)
 	}
@@ -282,18 +292,22 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("duplicate source ID under another namespace was not refused: %v", err)
 	}
 	openStaging(t.TempDir(), wantInstallID)
+	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_contact_provenance
+		SELECT (jsonb_populate_record(p, jsonb_build_object('installation_id', 'other-install', 'source_id', 'unseen-source', 'contact_id', ''))).*
+		FROM portable_contact_provenance p LIMIT 1`); err == nil || !strings.Contains(err.Error(), "provenance belongs to a different installation") {
+		t.Fatalf("a new source ID under another namespace was not refused: %v", err)
+	}
 	const legacyID = "install-1"
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1`, legacyID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, legacyID); err != nil {
 		t.Fatal(err)
 	}
 	clearIdentity()
 	openStaging(t.TempDir(), legacyID)
-	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1 WHERE source_id = $2`, "other-install", string(created[0].row.ID)); err != nil {
-		t.Fatal(err)
-	}
-	clearIdentity()
-	if _, err := openDatabasePortableStaging(ctx, dest.app.Pool, t.TempDir(), dest.cfg.Key); err == nil || !strings.Contains(err.Error(), "multiple legacy installation identities") {
-		t.Fatalf("conflicting provenance namespaces were not refused: %v", err)
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1 WHERE source_id = $2`, "other-install", string(created[0].row.ID)); err == nil || !strings.Contains(err.Error(), "provenance belongs to a different installation") {
+		t.Fatalf("a change to another provenance namespace was not refused: %v", err)
 	}
 }
 

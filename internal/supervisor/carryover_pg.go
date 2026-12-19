@@ -1133,7 +1133,7 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 	const contactProvenance = "core.portable_contact_provenance"
 	const documentProvenance = "core.portable_document_provenance"
 	if work[contactProvenance] != nil || work[documentProvenance] != nil {
-		for _, name := range []string{contactProvenance, documentProvenance} {
+		for _, name := range []string{contactProvenance, documentProvenance, "core.portable_installation_identity"} {
 			if rel, ok := rels[name]; ok {
 				if _, locked := locks[name]; !locked {
 					locks[name] = false

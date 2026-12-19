@@ -163,7 +163,10 @@ func hasAuditedStaging(ctx context.Context, repo *portableimport.Repository, job
 		}
 	}
 	_, err := repo.Resume(ctx, scope)
-	if errors.Is(err, portableimport.ErrNotPublished) || errors.Is(err, portableimport.ErrCancelled) || errors.Is(err, portableimport.ErrCorrupt) {
+	if errors.Is(err, portableimport.ErrCancelled) {
+		return true, nil
+	}
+	if errors.Is(err, portableimport.ErrNotPublished) || errors.Is(err, portableimport.ErrCorrupt) {
 		return false, nil
 	}
 	return err == nil, err
