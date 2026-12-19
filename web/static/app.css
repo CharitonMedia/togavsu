@@ -244,6 +244,14 @@ tr.changed td:first-child{border-left:3px solid var(--accent)}
 img.avatar.large{width:96px;height:96px;border-radius:50%;object-fit:cover}
 .form-grid fieldset{grid-column:1/-1;border:1px solid var(--line,#ccc);border-radius:6px;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px 18px}
 .form-grid fieldset.scope-list{flex-direction:column;flex-wrap:nowrap;max-height:320px;overflow:auto}
+.permissions [data-approve-all][hidden]{display:none}
+.permissions fieldset{display:block;min-width:0;overflow-wrap:anywhere}
+.permission-row{display:grid;grid-template-columns:minmax(0,1fr) max-content max-content;gap:6px 18px;align-items:center}
+.permission-row p{margin:0}
+@media (max-width:700px){
+  .permission-row p{grid-column:1/-1}
+  .permission-row label:first-of-type{grid-column:2}
+}
 label.check{display:inline-flex;gap:6px;align-items:baseline}
 code.secret{word-break:break-all;font-size:1.05em;padding:4px 6px;background:rgba(127,127,127,.15);border-radius:4px}
 .card.issued{border-left:4px solid var(--accent)}
