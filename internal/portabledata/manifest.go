@@ -50,10 +50,11 @@ func verifiedManifestFields(ctx context.Context, input io.ReaderAt, size int64, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return readJSONObject(contents.Bytes(), "manifest")
+	return ReadJSONObject(contents.Bytes(), "manifest")
 }
 
-func readJSONObject(contents []byte, label string) (map[string]json.RawMessage, error) {
+// ReadJSONObject reads one UTF-8 JSON object and rejects duplicate keys.
+func ReadJSONObject(contents []byte, label string) (map[string]json.RawMessage, error) {
 	if !utf8.Valid(contents) {
 		return nil, fmt.Errorf("%s must be UTF-8", label)
 	}
