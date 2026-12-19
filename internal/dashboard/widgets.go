@@ -242,7 +242,7 @@ func (c *Catalog) For(p domain.Principal) []WidgetDef {
 }
 
 // Load runs one widget's source as p. A widget p cannot see is forbidden before the
-// source runs; the source applies record-level access (walls, attorney-only) itself.
+// source runs; the source applies record-level access (client scope, attorney-only) itself.
 func (c *Catalog) Load(ctx context.Context, p domain.Principal, id string, filters map[string]string) (Widget, error) {
 	c.mu.RLock()
 	d, ok := c.defs[id]

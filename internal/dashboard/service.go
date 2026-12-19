@@ -63,7 +63,7 @@ type SearchGroup struct {
 	Hits  []SearchHit `json:"hits"`
 }
 
-// Searcher is the practice search service: roles, walls and attorney-only fields are its
+// Searcher is the practice search service: roles, client scope and attorney-only fields are its
 // job. The header box only presents its answer.
 type Searcher interface {
 	Search(ctx context.Context, p domain.Principal, q, scope string) ([]SearchGroup, error)
