@@ -129,7 +129,6 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 	view, err := s.create(ctx, p, NewFile{
 		Name: in.Name, MatterID: in.MatterID, FolderID: in.FolderID,
 		MediaType: in.MediaType, Source: "importer", How: "upload", Origin: "firm",
-		skipSubscriber: true,
 	}, r, in.Size, in.SHA256, func(ctx context.Context, f fileRow, v domain.FileVersion) error {
 		if v.Number != int(zero)+1 || v.SHA256 != in.SHA256 || v.SizeBytes != in.Size || f.MatterID != in.MatterID || f.Name != in.Name {
 			return ErrPortableConflict

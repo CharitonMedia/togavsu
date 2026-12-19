@@ -46,8 +46,12 @@ func TestPortableHistoryOrderedOriginalsAndReplay(t *testing.T) {
 	if got.VersionID != got.Versions[2].VersionID || got.SHA256 != shaHex([]byte(parts[2].body)) || got.SizeBytes != int64(len(parts[2].body)) {
 		t.Fatalf("current %+v", got)
 	}
-	if e.Notified() != notified || countRows(t, e, `SELECT count(*) FROM users`) != users {
-		t.Fatal("history import queued a subscriber or synthesized a user")
+	events := e.VersionNotifications()
+	if len(events) != notified+1 || events[notified].FileID != got.FileID || events[notified].VersionID != got.VersionID || events[notified].Source != "importer" {
+		t.Fatalf("expected one arrival for the current imported version: %+v", events)
+	}
+	if countRows(t, e, `SELECT count(*) FROM users`) != users {
+		t.Fatal("history import synthesized a user")
 	}
 	if countRows(t, e, `SELECT count(*) FROM file_links`) != 0 || countRows(t, e, `SELECT count(*) FROM file_renditions`) != 0 || countRows(t, e, `SELECT count(*) FROM file_uploads`) != 0 {
 		t.Fatal("history import wrote a link, rendition, or upload")
@@ -56,6 +60,9 @@ func TestPortableHistoryOrderedOriginalsAndReplay(t *testing.T) {
 	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if e.Notified() != notified+1 {
+		t.Fatal("replay emitted a duplicate arrival")
 	}
 	if !again.Repeated || again.FileID != got.FileID || again.VersionID != got.VersionID || len(again.Versions) != 3 {
 		t.Fatalf("replay %+v", again)
@@ -301,6 +308,9 @@ func TestPortableHistoryDigestAndPartialFailure(t *testing.T) {
 	}
 	if !slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), before) || countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
 		t.Fatal("interrupted history left a file or object")
+	}
+	if e.Notified() != 0 {
+		t.Fatal("rolled-back import emitted an arrival")
 	}
 	files.SetPortableImportFault(nil)
 	got, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)

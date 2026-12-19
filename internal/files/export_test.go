@@ -32,6 +32,10 @@ func (x *TestEnv) OpenMatter() domain.ID   { return x.e.open }
 func (x *TestEnv) WalledMatter() domain.ID { return x.e.walled }
 func (x *TestEnv) Notified() int           { return len(x.e.versions) }
 
+func (x *TestEnv) VersionNotifications() []VersionCreated {
+	return append([]VersionCreated(nil), x.e.versions...)
+}
+
 func (x *TestEnv) Create(p domain.Principal, name string, matter domain.ID, body string) FileView {
 	return x.e.create(p, NewFile{Name: name, MatterID: matter}, body)
 }

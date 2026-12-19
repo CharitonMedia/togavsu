@@ -212,13 +212,18 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		}
 		return PortableHistoryImported{}, err
 	}
+	success = true
+	// The file arrives with its current version. Earlier versions remain history.
+	current := rows[len(rows)-1]
 	if b := batchOf(ctx); b != nil {
 		for _, item := range staged {
 			loc := item.loc
 			b.rollback = append(b.rollback, func(after context.Context) { s.dropObject(context.WithoutCancel(after), loc) })
 		}
+		b.commit = append(b.commit, func(after context.Context) { s.versionCreated(after, f, current) })
+	} else {
+		s.versionCreated(ctx, f, current)
 	}
-	success = true
 	return PortableHistoryImported{File: view(f, warnings), Versions: historyViews(rows, in.Versions)}, nil
 }
 

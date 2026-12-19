@@ -61,8 +61,9 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 	if got.Repeated || got.SourceFileID != "file-1" || got.SourceVersionID != "ver-1" || got.SHA256 != shaHex([]byte(portableBody)) || got.SizeBytes != int64(len(portableBody)) {
 		t.Fatalf("imported %+v", got)
 	}
-	if e.Notified() != notified {
-		t.Fatalf("import queued a subscriber: %d to %d", notified, e.Notified())
+	events := e.VersionNotifications()
+	if len(events) != notified+1 || events[notified].FileID != got.FileID || events[notified].VersionID != got.VersionID || events[notified].Source != "importer" {
+		t.Fatalf("expected one arrival for the current imported version: %+v", events)
 	}
 	if countRows(t, e, `SELECT count(*) FROM users`) != users {
 		t.Fatal("import synthesized a user")
@@ -79,6 +80,9 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if e.Notified() != notified+1 {
+		t.Fatal("replay emitted a duplicate arrival")
 	}
 	if !again.Repeated || again.FileID != got.FileID || again.VersionID != got.VersionID {
 		t.Fatalf("replay %+v", again)
@@ -189,6 +193,9 @@ func TestPortableOriginalInterruptedWrite(t *testing.T) {
 	}
 	if countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
 		t.Fatal("failed write left a row")
+	}
+	if e.Notified() != 0 {
+		t.Fatal("rolled-back import emitted an arrival")
 	}
 	files.SetPortableImportFault(nil)
 	got, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
