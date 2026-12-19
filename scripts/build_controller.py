@@ -98,10 +98,11 @@ class AgentNotFound(Exception):
 class DispatchRefused(RuntimeError):
     """GitHub refused the dispatch, so nothing was sent; halt says a retry would not help."""
 
-    def __init__(self, message, halt=False, live=False):
+    def __init__(self, message, halt=False, live=False, pushed=False):
         super().__init__(message)
         self.halt = halt
         self.live = live  # An earlier run on the lane may be working after all: it keeps its worker slot.
+        self.pushed = pushed  # The lane's branch holds commits nobody accounted for.
 
 
 class ObservationError(ValueError):
@@ -1307,8 +1308,12 @@ class ActionsRemote(Remote):
         self.tag_recheck_silent(registry, agent)
         try:
             head = self.tag_branch_check(agent)
-        except DispatchRefused:
+        except DispatchRefused as error:
             # A push answering the withdrawn tag fails the branch check: that run holds the lane and keeps its slot.
+            # The check's own finding is the evidence; no second read is needed for it.
+            if error.pushed:
+                self.tag_hold_silent(registry, agent, "Lane branch " + agent["branch"] + " moved after its tag was withdrawn "
+                                     "as silent; nothing new was sent")
             self.tag_recheck_silent(registry, agent)
             raise
         self.tag_recheck_silent(registry, agent)  # The last read before the tag goes out.
@@ -1339,11 +1344,11 @@ class ActionsRemote(Remote):
         if unstarted:
             raise DispatchRefused("Lane branch " + agent["branch"] + " has commits no request ID check covered before "
                                   "its first published run; inspect pull request #" + str(agent.get("pr")) + ", close it, "
-                                  "then retire the lane with --rehome", halt=True)
+                                  "then retire the lane with --rehome", halt=True, pushed=True)
         if unvalidated:
             raise DispatchRefused("Lane branch " + agent["branch"] + " has commits pushed after run " + published["id"]
                                   + " was published; inspect pull request #" + str(agent.get("pr")) + ", close it, then "
-                                  "retire the lane with --rehome", halt=True)
+                                  "retire the lane with --rehome", halt=True, pushed=True)
         return head
 
     def tag_post(self, registry, agent_id, prompt, head, run_id, lead, split, instruction):
@@ -1490,15 +1495,20 @@ class ActionsRemote(Remote):
         # deleted branch as moved.
         tag = entry.get("comment_id") or 0
         late = [c for c in comments if c["user"]["login"] == TAG_BOT and c["id"] > tag]
-        acks = entry.setdefault("acks", [])
-        for c in late:
-            if TAG_WORKING in (c.get("body") or "") and c["id"] not in acks:
-                acks.append(c["id"])
+        self.tag_collect_acks(entry, late)
         if late:
             return True  # Settled by the reply alone; a failed branch read can't undo it.
         head = self.branch_head(agent["branch"]) if entry.get("base") else entry.get("base")
         moved = head != entry.get("base") and (gone or head is not None)
         return bool(late or moved)
+
+    @staticmethod
+    def tag_collect_acks(entry, comments):
+        # Cursor's "Taking a look" replies among COMMENTS, kept on ENTRY. Reads nothing, so it can't fail.
+        acks = entry.setdefault("acks", [])
+        for c in comments:
+            if c["user"]["login"] == TAG_BOT and TAG_WORKING in (c.get("body") or "") and c["id"] not in acks:
+                acks.append(c["id"])
 
     def tag_between(self, registry, agent, entry, comments):
         # The tag before this one was withdrawn as silent and rechecked right before this one went out, but Cursor
@@ -1510,11 +1520,14 @@ class ActionsRemote(Remote):
         prev = next((r for r in reversed(runs) if r.get("comment_id") or r.get("tag_posted")), None)
         if not prev or prev.get("refused", {}).get("reason") != TAG_SILENT or not prev.get("comment_id"):
             return
-        between = [c for c in comments if c["user"]["login"] == TAG_BOT and prev["comment_id"] < c["id"] < entry["comment_id"]]
+        # Also any later Cursor comment carrying the withdrawn request's ID: it answers that request whenever it came.
+        between = [c for c in comments if c["user"]["login"] == TAG_BOT and c["id"] > prev["comment_id"]
+                   and (c["id"] < entry["comment_id"] or prev["id"] in TAG_REQUEST.findall(c.get("body") or ""))]
         if not between:
             return
-        self.tag_late_answer(agent, prev, between)
-        self.tag_late_answer(agent, entry, comments)  # The retry's own "Taking a look", if Cursor took it up too.
+        self.tag_collect_acks(prev, between)
+        mine = [c for c in comments if c["id"] > entry["comment_id"] and c not in between]
+        self.tag_collect_acks(entry, mine)  # The retry's own "Taking a look", if Cursor took it up too.
         reason = ("Cursor answered request ID " + prev["id"] + " after its tag was withdrawn as silent, just as request ID "
                   + entry["id"] + " was tagged")
         prev.pop("refused")
@@ -1540,12 +1553,20 @@ class ActionsRemote(Remote):
             raise DispatchRefused("Could not recheck the withdrawn tag of request ID " + last["id"] + " on pull request #"
                                   + str(agent["pr"]) + ", nothing was sent: " + str(error)[-200:]) from error
         if answered:
-            last.pop("refused")
-            last["lost"] = last.get("lost") or now()
-            self.tag_stop_note(agent, last, "Cursor answered request ID " + last["id"] + " after its tag was withdrawn as "
-                               "silent; nothing new was sent")
-            self.store(registry)
-            raise DispatchRefused(last["stopped"]["reason"], halt=True, live=True)
+            self.tag_hold_silent(registry, agent, "Cursor answered request ID " + last["id"] + " after its tag was "
+                                 "withdrawn as silent; nothing new was sent")
+
+    def tag_hold_silent(self, registry, agent, reason):
+        # The newest tag withdrawn as silent was answered after all: it gets its hold and its worker slot back, saved
+        # in one write, and nothing new is sent.
+        last = next((r for r in reversed(agent["runs"]) if r.get("comment_id") or r.get("tag_posted")), None)
+        if not last or last.get("refused", {}).get("reason") != TAG_SILENT or self.dry:
+            return
+        last.pop("refused")
+        last["lost"] = last.get("lost") or now()
+        self.tag_stop_note(agent, last, reason)
+        self.store(registry)
+        raise DispatchRefused(last["stopped"]["reason"], halt=True, live=True)
 
     def tag_rerequest(self, registry, agent, entry, why):
         # The one re-request a run gets when Cursor's finish or its commits lack this run's ID. Recorded before the

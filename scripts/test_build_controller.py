@@ -5806,6 +5806,71 @@ class RolloverTagLaneTests(unittest.TestCase):
         self.assertNotIn("refused", run)
         self.assertIn(9999, run["acks"])
 
+    def retry_with_answer_between(self, remote):
+        real = remote.gh
+
+        def answered_first(path, method="GET", payload=None, binary=False):
+            if path == "issues/41/comments" and method == "POST":
+                remote.bot("Taking a look! " + build_controller.TAG_AGENT_LINK + "x")["id"] = 1001  # Just before the tag.
+                tag = real(path, method, payload, binary)
+                tag["id"] = 1002
+                return tag
+            return real(path, method, payload, binary)
+        remote.gh = answered_first
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        remote.gh = real
+
+    def test_an_answer_between_the_tags_holds_both_even_when_the_branch_cannot_be_read(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        self.retry_with_answer_between(remote)
+
+        def unreadable(branch):
+            raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+        remote.branch_head = unreadable
+        with self.assertRaises(build_controller.ObservationError) as stopped:
+            remote.agent(self.record)
+        self.assertEqual(stopped.exception.slots, 2)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertTrue(old.get("stopped") and new.get("stopped"))
+
+    def test_a_reply_carrying_the_withdrawn_requests_id_after_the_retry_holds_both(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        old_id = remote.load()[LANE_AGENT]["runs"][-1]["id"]
+        remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        late = remote.bot("Taking a look! Request ID: " + old_id + " " + build_controller.TAG_AGENT_LINK + "x")
+        late["id"] = 5000  # After the retry tag.
+        with self.assertRaises(build_controller.ObservationError) as stopped:
+            remote.agent(self.record)
+        self.assertEqual(stopped.exception.slots, 2)
+        old, new = remote.load()[LANE_AGENT]["runs"][-2:]
+        self.assertNotIn("refused", old)
+        self.assertIn(5000, old["acks"])
+        self.assertNotIn(5000, new.get("acks", []))
+
+    def test_a_push_that_fails_the_branch_check_holds_without_another_read(self):
+        remote = self.silent_refusal()
+        remote.limits_path.write_text("{}")
+        real_check, real_comments = remote.tag_branch_check, remote.tag_comments
+        reads = []
+
+        def pushed_first(agent):
+            remote.push("Work on the withdrawn request")
+            return real_check(agent)
+
+        def once(number):
+            reads.append(number)
+            if len(reads) > 1:
+                raise RuntimeError("gh: Bad Gateway (HTTP 502)")
+            return real_comments(number)
+        remote.tag_branch_check, remote.tag_comments = pushed_first, once
+        with self.assertRaises(build_controller.DispatchRefused) as refused:
+            remote.cursor("POST", "/agents/" + LANE_AGENT + "/runs", {"prompt": {"text": "carry on"}})
+        self.assertTrue(refused.exception.live)
+        self.assertNotIn("refused", remote.load()[LANE_AGENT]["runs"][-1])
+
     def test_the_retry_tag_goes_out_when_cursor_stayed_silent(self):
         remote = self.silent_refusal()
         remote.limits_path.write_text("{}")
