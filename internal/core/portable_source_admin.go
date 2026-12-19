@@ -61,6 +61,17 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 		return err
 	}
 	defer releaseEvidence()
+	if a.app.portableOverlapPrimary != nil {
+		// Keep the audited legacy namespace in backup identity metadata so
+		// evidence history survives losing the volume during a later restore.
+		var candidate string
+		err := a.app.Pool.QueryRowContext(r.Context(), `UPDATE core.portable_installation_identity
+			SET legacy_candidate = $1 WHERE singleton AND legacy_candidate IN ('', $1)
+			RETURNING legacy_candidate`, install).Scan(&candidate)
+		if err != nil {
+			return sourceUnavailable()
+		}
+	}
 	if err := a.refuseBoundIntake(r.Context(), p, install, job); err != nil {
 		return err
 	}
@@ -359,11 +370,46 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 	if err := a.checkOverlapRegistration(ctx, evidence); err != nil {
 		return err
 	}
+	if err := a.checkRegisteredProfile(ctx, profile); err != nil {
+		return err
+	}
 	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
 		return sourceFailure(err)
 	}
 	if err := a.source().RegisterEvidence(ctx, p, evidence); err != nil {
 		return sourceFailure(err)
+	}
+	return nil
+}
+
+func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profile portableimport.Profile) error {
+	if a.app.Pool == nil {
+		return nil
+	}
+	local, peer, candidate, err := a.evidenceAuditNamespaces(ctx)
+	if err != nil {
+		return sourceUnavailable()
+	}
+	for _, namespace := range []string{local, peer, candidate} {
+		if namespace == "" {
+			continue
+		}
+		profile.FirmID = namespace
+		entityID, expected, err := portablesource.ProfileRegistrationAuditIDs(profile)
+		if err != nil {
+			return sourceUnavailable()
+		}
+		var conflict bool
+		err = a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM core.audit_log WHERE entity = 'portable_import_profile'
+			AND field = 'registration_published' AND entity_id = $1 AND id <> $2
+		)`, entityID, expected).Scan(&conflict)
+		if err != nil {
+			return sourceUnavailable()
+		}
+		if conflict {
+			return sourceConflict()
+		}
 	}
 	return nil
 }

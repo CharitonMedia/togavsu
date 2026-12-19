@@ -67,31 +67,45 @@ func (a *portableReviewAdmin) lockOverlapEvidence(ctx context.Context) (func(), 
 	return a.lockUpload(ctx, portableimport.Scope{Owner: "portable-import-overlap", Job: "evidence"})
 }
 
+// The saved candidate can still have audit history after its volume is gone.
+func (a *portableReviewAdmin) evidenceAuditNamespaces(ctx context.Context) (local, peer, candidate string, err error) {
+	local = a.repo().InstallationID()
+	if repo := a.overlapPeer(); repo != nil {
+		peer = repo.InstallationID()
+	}
+	err = a.app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate FROM core.portable_installation_identity WHERE singleton`).Scan(&candidate)
+	return local, peer, candidate, err
+}
+
 // A revision keeps its first publication time when copied into the other
 // namespace. A later revision supersedes it in both namespaces.
 func (a *portableReviewAdmin) overlapEvidenceHistory(ctx context.Context, reference, revision string) (stale, peerPublished bool, err error) {
-	peer := a.overlapPeer()
-	if peer == nil {
+	if a.app.Pool == nil {
 		return false, false, nil
 	}
-	localID := portablesource.EvidenceRegistrationAuditEntityID(a.repo().InstallationID(), reference)
-	peerID := portablesource.EvidenceRegistrationAuditEntityID(peer.InstallationID(), reference)
+	local, peer, candidate, err := a.evidenceAuditNamespaces(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	localID := portablesource.EvidenceRegistrationAuditEntityID(local, reference)
+	peerID := portablesource.EvidenceRegistrationAuditEntityID(peer, reference)
+	candidateID := portablesource.EvidenceRegistrationAuditEntityID(candidate, reference)
 	var first, newer sql.NullInt64
 	err = a.app.Pool.QueryRowContext(ctx, `WITH revisions AS (
 		SELECT new_value, MIN(created_at) AS first_published, BOOL_OR(entity_id = $3) AS on_peer
 		FROM core.audit_log
-		WHERE entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $3)
+		WHERE entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $3, $4)
 		GROUP BY new_value
 	)
 	SELECT MAX(first_published) FILTER (WHERE new_value = $2),
 	       MAX(first_published) FILTER (WHERE new_value <> $2),
 	       COALESCE(BOOL_OR(on_peer) FILTER (WHERE new_value = $2), FALSE)
-	FROM revisions`, localID, revision, peerID).Scan(&first, &newer, &peerPublished)
+	FROM revisions`, localID, revision, peerID, candidateID).Scan(&first, &newer, &peerPublished)
 	return first.Valid && newer.Valid && newer.Int64 >= first.Int64, peerPublished, err
 }
 
 func (a *portableReviewAdmin) checkOverlapEvidence(ctx context.Context, reference, revision string) error {
-	if a.overlapPeer() == nil {
+	if a.app.Pool == nil {
 		return nil
 	}
 	evidence, ok, err := a.repo().Evidence(ctx, a.repo().InstallationID(), reference, revision)
@@ -117,11 +131,15 @@ func (a *portableReviewAdmin) checkOverlapRegistration(ctx context.Context, evid
 	if err != nil || !ok {
 		return sourceUnavailable()
 	}
-	if evidence.Namespace != other.Namespace || evidence.SourceSystem != other.SourceSystem ||
-		evidence.DatasetID != other.DatasetID || !bytes.Equal(evidence.Payload, other.Payload) {
+	if !sameOverlapEvidence(evidence, other) {
 		return sourceStale()
 	}
 	return nil
+}
+
+func sameOverlapEvidence(evidence, other portableimport.Evidence) bool {
+	return evidence.Namespace == other.Namespace && evidence.SourceSystem == other.SourceSystem &&
+		evidence.DatasetID == other.DatasetID && bytes.Equal(evidence.Payload, other.Payload)
 }
 
 // lockUpload is the shared per-upload exclusion on the staging volume.

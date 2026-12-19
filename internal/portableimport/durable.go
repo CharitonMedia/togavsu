@@ -280,13 +280,16 @@ func NewInstallationID() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
+// ErrInvalidLegacyInstallationID identifies a malformed staging identity file.
+var ErrInvalidLegacyInstallationID = errors.New("portable import installation identity is invalid")
+
 func parseInstallID(raw []byte) (string, error) {
 	id := strings.TrimSuffix(string(raw), "\n")
 	if len(id) != hex.EncodedLen(sha256.Size>>1) || strings.TrimSpace(id) != id {
-		return "", errors.New("portable import installation identity is invalid")
+		return "", ErrInvalidLegacyInstallationID
 	}
 	if _, err := hex.DecodeString(id); err != nil {
-		return "", errors.New("portable import installation identity is invalid")
+		return "", ErrInvalidLegacyInstallationID
 	}
 	return id, nil
 }

@@ -14,6 +14,55 @@ import (
 	"time"
 )
 
+func TestOverlapHoldBlocksPreviousCoreEvidenceWriter(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	scope := Scope{Owner: repo.InstallationID(), Job: "overlap-job"}
+	assoc := stagedAssociation(t, repo, scope)
+	peer, err := OpenRepositoryWithInstallationID(repo.root, repo.key, "previous-install")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := repo.HoldOverlapEvidenceAndScope(scope, assoc.EvidenceReference, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(unlock)
+	defer release()
+
+	waiting := make(chan struct{}, 1)
+	restore := SetLockWaitObserver(func() {
+		select {
+		case waiting <- struct{}{}:
+		default:
+		}
+	})
+	defer restore()
+	written := make(chan error, 1)
+	go func() {
+		written <- peer.SaveEvidence(ctx, Evidence{
+			FirmID: peer.InstallationID(), Reference: assoc.EvidenceReference, Revision: "rev-2",
+			Namespace: assoc.Namespace, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID,
+		})
+	}()
+	select {
+	case <-waiting:
+	case err := <-written:
+		t.Fatalf("previous core wrote without waiting for the commit: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("previous core did not reach the evidence lock")
+	}
+	release()
+	select {
+	case err := <-written:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("previous core could not publish after the commit released its locks")
+	}
+}
+
 func TestRecoveredPublicationSyncsBeforeOutcome(t *testing.T) {
 	repo := newStagingRepo(t)
 	scope := testScope()

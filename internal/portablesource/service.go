@@ -175,6 +175,14 @@ func (s *Service) auditRegistration(ctx context.Context, principal domain.Princi
 	})
 }
 
+// ProfileRegistrationAuditIDs identify the profile and the immutable
+// registration outcome for these exact source coordinates.
+func ProfileRegistrationAuditIDs(profile portableimport.Profile) (domain.ID, domain.ID, error) {
+	entityID := registrationAuditEntityID("portable_import_profile", profile.FirmID, profile.ID)
+	id, err := sourceAuditID(string(entityID), "registration_published", "", profile.Namespace, profile.SourceSystem+"\x00"+profile.DatasetID)
+	return entityID, id, err
+}
+
 // EvidenceRegistrationAuditEntityID identifies audit rows for one evidence reference.
 func EvidenceRegistrationAuditEntityID(firmID, reference string) domain.ID {
 	return registrationAuditEntityID("portable_import_evidence", firmID, reference)

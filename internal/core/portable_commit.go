@@ -115,11 +115,45 @@ func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal
 	}
 	sel.SourceIDs = ids
 	sel.Revision = stored.Revision
-	result, err := a.commit().Commit(r.Context(), p, sel)
+	result, err := a.commit().CommitWithEvidenceCheck(r.Context(), p, sel, a.overlapPeer(), func() error {
+		return a.checkHeldCommitEvidence(r.Context(), sel.EvidenceReference, sel.EvidenceRevision)
+	})
 	if err != nil {
 		return false, commitFailure(err)
 	}
 	return result.Repeated, nil
+}
+
+// Called under both evidence exclusions. A previous core can have finished
+// publishing while the commit was still acquiring those locks.
+func (a *portableReviewAdmin) checkHeldCommitEvidence(ctx context.Context, reference, revision string) error {
+	stale, peerPublished, err := a.overlapEvidenceHistory(ctx, reference, revision)
+	if err != nil || stale {
+		return portableapproval.ErrStale
+	}
+	peer := a.overlapPeer()
+	if peer == nil {
+		return nil
+	}
+	other, found, current, err := peer.HeldEvidence(reference, revision)
+	if err != nil || (peerPublished && !found) {
+		return portableapproval.ErrStale
+	}
+	if current != "" && current != revision {
+		// An interrupted writer may have advanced the pointer before recording
+		// publication. Only a known superseded peer pointer is safe to ignore.
+		superseded, onPeer, err := a.overlapEvidenceHistory(ctx, reference, current)
+		if err != nil || !superseded || !onPeer {
+			return portableapproval.ErrStale
+		}
+	}
+	if found {
+		evidence, ok, _, err := a.repo().HeldEvidence(reference, revision)
+		if err != nil || !ok || !sameOverlapEvidence(evidence, other) {
+			return portableapproval.ErrStale
+		}
+	}
+	return nil
 }
 
 func acceptedCommitForm(r *http.Request) bool {

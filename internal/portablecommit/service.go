@@ -104,6 +104,13 @@ func New(repo *portableimport.Repository, approval *portableapproval.Service, co
 //     mutation exclusion is held. Commit returns only after that transaction
 //     commits or rolls back, and only then releases the filesystem exclusion.
 func (s *Service) Commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection) (Result, error) {
+	return s.CommitWithEvidenceCheck(ctx, principal, sel, nil, nil)
+}
+
+// CommitWithEvidenceCheck runs check while holding the evidence exclusion for
+// both repositories and keeps that exclusion through the contact transaction.
+// check must not acquire a repository lock.
+func (s *Service) CommitWithEvidenceCheck(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, peer *portableimport.Repository, check func() error) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -123,11 +130,22 @@ func (s *Service) Commit(ctx context.Context, principal domain.Principal, sel po
 	if err := grantReady(grant, sel); err != nil {
 		return Result{}, err
 	}
-	unlock, err := s.repo.HoldEvidenceAndScope(portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}, sel.EvidenceReference)
+	scope := portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}
+	var unlock func()
+	if peer == nil {
+		unlock, err = s.repo.HoldEvidenceAndScope(scope, sel.EvidenceReference)
+	} else {
+		unlock, err = s.repo.HoldOverlapEvidenceAndScope(scope, sel.EvidenceReference, peer)
+	}
 	if err != nil {
 		return Result{}, holdErr(err)
 	}
 	defer unlock()
+	if check != nil {
+		if err := check(); err != nil {
+			return Result{}, err
+		}
+	}
 	if _, err := s.recheck(ctx, principal, sel, grant); err != nil {
 		return Result{}, err
 	}

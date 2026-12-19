@@ -415,6 +415,10 @@ func (r *Repository) Evidence(ctx context.Context, firmID, reference, revision s
 		return Evidence{}, false, err
 	}
 	defer unlock()
+	return r.readEvidence(firmID, reference, revision)
+}
+
+func (r *Repository) readEvidence(firmID, reference, revision string) (Evidence, bool, error) {
 	raw, ok, err := readSealed(r.key, evidenceAAD(firmID, reference, revision), filepath.Join(r.evidenceDir(firmID, reference), idHash(revision)))
 	if err != nil || !ok {
 		return Evidence{}, false, err
@@ -1051,6 +1055,29 @@ func (r *Repository) HoldEvidenceAndScope(scope Scope, reference string) (func()
 	return r.lockEvidenceAndScope(scope, reference)
 }
 
+// HoldOverlapEvidenceAndScope additionally excludes the previous core's evidence
+// writer on the same volume. Both evidence locks precede the scope lock.
+func (r *Repository) HoldOverlapEvidenceAndScope(scope Scope, reference string, peer *Repository) (func(), error) {
+	if err := r.available(); err != nil {
+		return nil, err
+	}
+	if !validLabel(reference) || peer == nil || peer.root != r.root || peer.installID == scope.Owner {
+		return nil, ErrScope
+	}
+	return r.lockEvidenceAndScopePair(scope, reference, peer.installID)
+}
+
+// HeldEvidence reads a revision and its pointer without acquiring the root.
+// The caller must already hold this repository's evidence exclusion.
+func (r *Repository) HeldEvidence(reference, revision string) (Evidence, bool, string, error) {
+	current, _, err := r.currentRevision(r.installID, reference)
+	if err != nil {
+		return Evidence{}, false, "", err
+	}
+	evidence, ok, err := r.readEvidence(r.installID, reference, revision)
+	return evidence, ok, current, err
+}
+
 // HeldSource is the evidence pointer and staged approval visible to a caller
 // that already holds HoldEvidenceAndScope. Projections are keyed by contact
 // source id.
@@ -1108,6 +1135,10 @@ func (r *Repository) ReadHeld(scope Scope, evidenceReference string) (HeldSource
 }
 
 func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func(), error) {
+	return r.lockEvidenceAndScopePair(scope, reference, "")
+}
+
+func (r *Repository) lockEvidenceAndScopePair(scope Scope, reference, peerID string) (func(), error) {
 	// Root, then the evidence reference, then the scope. Drop root once both
 	// later locks are held so cleanup can take root and wait on the scope.
 	releaseRoot, err := lockDir(r.root)
@@ -1130,6 +1161,18 @@ func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func()
 			releaseEvidence()
 		}
 	}()
+	releasePeer := func() {}
+	if peerID != "" {
+		releasePeer, err = r.lockEvidenceFile(peerID, reference)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if heldEvidence {
+				releasePeer()
+			}
+		}()
+	}
 	locks := filepath.Join(r.root, scopeLockDir)
 	if err := mkdirDurable(locks, r.root); err != nil {
 		return nil, err
@@ -1154,6 +1197,7 @@ func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func()
 	heldEvidence = false
 	return func() {
 		releaseScope()
+		releasePeer()
 		releaseEvidence()
 	}, nil
 }

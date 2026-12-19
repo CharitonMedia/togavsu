@@ -178,6 +178,14 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	overlapPage := dest.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+overlapJob, nil)
 	overlapApproval := approveAllContacts(t, dest.admin, overlapJob, overlapPage.body)
 	newJob := stageRoundTrip(t, dest.admin, archive.Bytes())
+	conflictingProfile := sourceIntakeForm()
+	conflictingProfile.Set("csrf", dest.admin.csrf)
+	conflictingProfile.Set("dataset_id", "different-dataset")
+	conflictingProfile.Set("evidence_reference", "different-reference")
+	conflict := dest.admin.do("POST", sourcePath(newJob), conflictingProfile, "X-CSRF-Token", "")
+	if conflict.code != http.StatusSeeOther || !strings.Contains(conflict.loc, url.QueryEscape(dashboard.PortableSourceConflict)) {
+		t.Fatalf("conflicting profile accepted across namespaces: %d %s", conflict.code, conflict.loc)
+	}
 	newEvidence := sourceIntakeForm()
 	newEvidence.Set("csrf", dest.admin.csrf)
 	newEvidence.Set("evidence_revision", reviewRevisionNext)
@@ -449,6 +457,31 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	refreshedPage := dest.admin.must(http.StatusOK, "GET", lateReviewPath, nil)
 	if !strings.Contains(refreshedPage.body, reviewNewerEvidence) || !strings.Contains(refreshedPage.body, "Record evidence review") {
 		t.Fatal("the refreshed evidence was unavailable for review")
+	}
+
+	// After restore the database retains the evidence audit, and the fresh
+	// volume contains neither the old evidence files nor a usable legacy ID.
+	restoredCfg := lateCfg
+	restoredCfg.DataDir = t.TempDir()
+	if _, err := openPortableStaging(restoredCfg.DataDir, restoredCfg.Key); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoredCfg.DataDir, portableImportDir, "install-id"), []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(ctx, restoredCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restored.Close() })
+	restoredHandler := restored.Handler()
+	dest.handler.Store(&restoredHandler)
+	restoredJob := stageRoundTrip(t, dest.admin, raw)
+	lateEvidence.Set("evidence_revision", reviewRevision)
+	lateEvidence.Set("evidence_payload", reviewEvidenceSecret)
+	oldRevision := dest.admin.do("POST", sourcePath(restoredJob), lateEvidence, "X-CSRF-Token", "")
+	if oldRevision.code != http.StatusSeeOther || !strings.Contains(oldRevision.loc, url.QueryEscape(dashboard.PortableSourceStale)) {
+		t.Fatalf("restore accepted superseded evidence: %d %s", oldRevision.code, oldRevision.loc)
 	}
 }
 

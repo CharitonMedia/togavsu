@@ -199,7 +199,7 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 		return nil, err
 	}
 	repo, err := portableimport.OpenLegacyRepository(root, key)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, portableimport.ErrInvalidLegacyInstallationID) {
 		return nil, nil
 	}
 	if err != nil {
