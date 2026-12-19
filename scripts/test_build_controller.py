@@ -5340,6 +5340,11 @@ class RolloverLaneTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.lanes(models={"openrouter": ["openrouter/free"]}, rollover=["cursor", "openrouter"], lane_limits=bad)
 
+    def test_a_limited_share_wraps_around_the_rollover_order(self):
+        remote = self.lanes(worker="claude", shares={"claude": 1}, rollover=["zen", "claude"], model=None)
+        remote.mark_limited("claude", "usage limit reached")
+        self.assertEqual(remote.pick({}), "zen")
+
     def test_opencode_workers_need_an_ordered_model_list(self):
         for models in ({}, {"zen": []}, {"zen": ["ok", "ok"]}, {"zen": ["bad model"]}, {"zen": ["m"] * 9}):
             with self.subTest(models=models), self.assertRaises(ValueError):
@@ -5760,6 +5765,19 @@ class RolloverControllerTests(unittest.TestCase):
         self.assertEqual(self.controller.state["rollover_notices"][0]["pr"], 7)
         self.assertEqual(len(self.comments()), 1)
 
+    def test_a_failed_waiting_comment_is_tried_again(self):
+        def limited(*args, **kwargs):
+            raise build_controller.WorkersLimited("2026-12-19T07:00:00+00:00", stays=True)
+        self.remote.cursor = limited
+        real = self.remote.gh
+        self.remote.gh = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("gh: Server Error (HTTP 502)"))
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        self.assertIs(self.controller.state["rollover_notices"][0]["commented"], False)
+        self.remote.gh = real
+        self.controller.process(SPEC, self.record, self.limited_snapshot(), BASE)
+        self.assertIs(self.controller.state["rollover_notices"][0]["commented"], True)
+        self.assertEqual(len(self.comments()), 1)
+
     def test_a_launch_that_finds_every_worker_limited_is_known_unsent(self):
         del self.controller.tasks["one"]
 
@@ -5927,6 +5945,12 @@ class RolloverPackageTests(unittest.TestCase):
         self.assertIsNone(self.result()["limit"])
         shutil.rmtree(self.runner / "lane-pack")
         (self.runner / "lane-errors.txt").write_text("panic: nil pointer\n")
+        self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
+        self.assertIsNone(self.result()["limit"])
+
+    def test_a_recovered_429_before_another_failure_is_not_a_limit(self):
+        (self.runner / "lane-errors.txt").write_text("Error: HTTP 429 Too Many Requests, retrying\nretried\n"
+                                                     "Error: build failed: undefined: Store\n")
         self.assertEqual(self.package(CLAUDE_OUTCOME="failure").returncode, 0)
         self.assertIsNone(self.result()["limit"])
 

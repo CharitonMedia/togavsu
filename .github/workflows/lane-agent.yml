@@ -544,11 +544,17 @@ jobs:
                   failed = False
               # The final message counts only when the worker itself reported an error (its limit message), never
               # when it finished and described the work.
-              lines = (errors + ("\n" + summary if failed and len(summary) <= 400 else "")).splitlines()
+              lines = [line for line in (errors + ("\n" + summary if failed and len(summary) <= 400 else "")).splitlines()
+                       if line.strip()]
               # A worker may give its reset time on a line of its own, after the line that names the limit.
               RESET = re.compile(r"reset|try again|retry[- ]after|available again", re.I)
-              limited = any(LIMIT.search(line) for line in lines)
-              hits = [line.strip()[:400] for line in lines if LIMIT.search(line) or (limited and RESET.search(line))]
+              # The limit must be why the run stopped: the last error line, among the last five lines, names it. A 429
+              # the worker recovered from, followed by another failure, is not a limit.
+              ERROR = re.compile(r"^\s*(?:error|fatal|failed)\b|\berror:", re.I)
+              tail = lines[-5:]
+              last = next((line for line in reversed(tail) if LIMIT.search(line) or ERROR.search(line)), "")
+              limited = bool(LIMIT.search(last))
+              hits = [line.strip()[:400] for line in tail if limited and (LIMIT.search(line) or RESET.search(line))]
               limit_text = "\n".join(dict.fromkeys(hits))[:2000]
               found = re.findall(r"retry[- ]after:?\s*(\d{1,7})\b(?!\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b)", errors, re.I)  # Seconds only.
               retry_after = max(int(f) for f in found) if found and limit_text else None

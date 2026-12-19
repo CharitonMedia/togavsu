@@ -879,7 +879,8 @@ class ActionsRemote(Remote):
         open_shares = {}
         for name, weight in self.shares.items():
             if self.limited(name, clock) or self.full(name, registry):
-                order = self.rollover[self.rollover.index(name) + 1:] if name in self.rollover else self.rollover
+                at = self.rollover.index(name) + 1 if name in self.rollover else 0
+                order = self.rollover[at:] + self.rollover[:at]  # Wraps, as next_worker does.
                 name = next((w for w in order if w != name and not self.limited(w, clock)
                              and not self.full(w, registry)), None)
                 if name is None:
@@ -1422,7 +1423,8 @@ class ActionsRemote(Remote):
         # The one re-request a run gets when Cursor's finish or its commits lack this run's ID. Recorded before the
         # POST, so a lost response is found by its marker; a second miss stops for the operator.
         mark = TAG_REREQUEST_MARK.format(id=entry["id"])
-        entry["rerequested"] = {"time": now(), "why": why[:300]}
+        # The branch as the re-request found it: a limit reply to the re-request counts only if nothing moved since.
+        entry["rerequested"] = {"time": now(), "why": why[:300], "head": self.branch_head(agent["branch"])}
         self.store(registry)
         comment = self.gh("issues/" + str(agent["pr"]) + "/comments", "POST", {"body": "@cursor Request ID: " + entry["id"]
             + "\n\n" + why + TAG_ID_RULE.format(id=entry["id"]) + "\n\n" + mark})
@@ -1547,7 +1549,9 @@ class ActionsRemote(Remote):
             refusal = next((c for c in first if TAG_WORKING not in body(c) and not ids(c) and TAG_LIMIT_TEXT.search(body(c))
                             and "bugbot" not in body(c).lower() and TAG_AGENT_LINK not in body(c)
                             and c.get("updated_at") in (None, c.get("created_at"))), None)
-            if refusal and entry.get("base") and self.branch_head(agent["branch"]) != entry["base"]:
+            # Nothing pushed since the tag (or the re-request) it answers: the branch is where it was then.
+            since_head = rereq.get("head") if rereq else entry.get("base")
+            if refusal and (not since_head or self.branch_head(agent["branch"]) != since_head):
                 refusal = None
             if refusal and not entry.get("prompt_z") and entry.get("comment_id"):
                 # A run tagged by an older controller kept no copy of its instruction: keep the tag's own text before
@@ -3031,7 +3035,12 @@ class Controller:
         if not str(record.get("waiting", "")).startswith(("Every build worker", "Cursor's GitHub app")):
             return  # Queued for a worker slot: the switch is announced once it is sent.
         notices = self.state.setdefault("rollover_notices", [])
-        if any(n.get("run_id") == run_id for n in notices):
+        kept = next((n for n in notices if n.get("run_id") == run_id), None)
+        if kept:
+            # Announced already; a PR comment that failed is tried again on later ticks, as for a move.
+            if kept.get("pr") and kept.get("commented") is False and self.switch_comment(task, kept):
+                kept["commented"] = True
+                self.save()
             return
         # A first tag's draft pull request may not be on the task record yet; the snapshot names it.
         url = next((b.get("prUrl") for b in snapshot.get("git", {}).get("branches", []) if b.get("prUrl")), "")
@@ -3079,7 +3088,7 @@ class Controller:
         self.event(task, name + " reached its usage limit; " + ("moved to " + WORKER_NAMES.get(target, target)
                    if target else "waiting for a free worker") + "; " + name + " is tried again " + self.retry_words(notice))
         if comment and notice["pr"]:
-            self.switch_comment(task, notice)
+            notice["commented"] = self.switch_comment(task, notice)
         self.save()
 
     @staticmethod
