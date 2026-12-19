@@ -57,6 +57,10 @@ func MigrationRanges() []MigrationRange {
 		{Task: "carry-over", Min: 2390, Max: 2399},
 		{Task: "module-isolation", Min: 2400, Max: 2409},
 		{Task: "court-calendaring", Min: 2410, Max: 2419},
+		// 2420 continues page-layouts. 2051 is below installs that have already applied
+		// 2412, and goose refuses a lower version that arrives later. 2413-2419 stay
+		// with court-calendaring.
+		{Task: "page-layouts", Min: 2420, Max: 2429},
 	}
 }
 

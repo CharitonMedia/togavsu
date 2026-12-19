@@ -13,12 +13,13 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // Contact page panels. Each panel is its own template block ("contact_panel_<name>")
 // drawn in a section whose id is "panel-contact-<name>" and whose data-panel is the
 // stable panel id below, so a page layout can place and hide them.
-var ContactPanels = []string{"contact.identity", "contact.info", "contact.matters", "contact.custom_fields", "contact.history"}
+var ContactPanels = []string{ContactPanelIdentity, ContactPanelInfo, ContactPanelMatters, ContactPanelCustomFields, ContactPanelHistory}
 
 // ContactScreen is what the new contact form and the contact page draw beyond the
 // contact itself.
@@ -46,6 +47,8 @@ type ContactScreen struct {
 	// tool is on the form. Capture is the review of one read, when there is one.
 	CanCapture bool
 	Capture    *CaptureView
+	// CaptureID is the stored review, so choosing another candidate keeps its source.
+	CaptureID string
 	// FormAction and FormSubmit are the save button. An update that was refused
 	// posts back to that contact instead of creating a new one.
 	FormAction string
@@ -55,6 +58,16 @@ type ContactScreen struct {
 	// Updating is an explicit capture update. That form does not offer an SSN,
 	// an EIN, or a matter attachment, because this action does not save them.
 	Updating bool
+	// Layout is the viewer's arrangement of the contact screen's panels, and LayoutID
+	// the screen's layout page id (contactlayouts.go).
+	Layout   pagelayout.Arrangement
+	LayoutID string
+}
+
+// DetailsShown reports whether the editable contact form is on the page. A capture
+// then submits that form. A hidden form keeps its own snapshot of the review.
+func (s ContactScreen) DetailsShown() bool {
+	return s.Layout.Visible(NewContactPanelForm)
 }
 
 // ShownInput is one extra editable capture field.
@@ -144,6 +157,12 @@ func (h *Handler) newContactPage(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("kind") == KindOrganization {
 		kind = KindOrganization
 	}
+	if id := strings.TrimSpace(r.URL.Query().Get("capture")); id != "" {
+		if keptKind, form, view, ok := h.loadCapture(r.Context(), p, id); ok {
+			h.renderNewContact(w, r, p, keptKind, form, "", http.StatusOK, view)
+			return
+		}
+	}
 	h.renderNewContact(w, r, p, kind, url.Values{}, "", http.StatusOK, nil)
 }
 
@@ -152,13 +171,18 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 	if form == nil {
 		form = url.Values{}
 	}
+	if !h.matterAllowed(ctx, p, form.Get("matter")) {
+		form = copyForm(form)
+		form.Del("matter")
+		form.Del("role")
+	}
 	if form.Get("idempotency_key") == "" {
 		form = copyForm(form)
 		if id, err := domain.NewID(); err == nil {
 			form.Set("idempotency_key", string(id))
 		}
 	}
-	screen := ContactScreen{Kind: kind, Form: form, CanSetID: h.Svc.CanSetIdentifier(ctx, p), CanCapture: h.Svc.CanWriteContact(ctx, p), Capture: capture}
+	screen := ContactScreen{Kind: kind, Form: form, CanSetID: h.Svc.CanSetIdentifier(ctx, p), CanCapture: h.Svc.CanWriteContact(ctx, p), Capture: capture, CaptureID: r.URL.Query().Get("capture")}
 	screen.FormAction = "/practice/contacts"
 	screen.FormSubmit = "Create person"
 	if kind == KindOrganization {
@@ -188,6 +212,25 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 	var scripts []string
 	if screen.CanCapture {
 		scripts = []string{"/ui/static/contact-capture.js"}
+	}
+	back := "/practice/contacts/new"
+	q := url.Values{}
+	if kind == KindOrganization {
+		q.Set("kind", KindOrganization)
+	}
+	if capture != nil {
+		if id := h.keepCapture(p.UserID, r.URL.Query().Get("capture"), kind, form, capture, captureOrigin{}); id != "" {
+			q.Set("capture", id)
+		}
+	}
+	if len(q) > 0 {
+		back += "?" + q.Encode()
+	}
+	// The paste and drop panel is offered only to a person who may create contacts.
+	keep := func(id string) bool { return id != NewContactPanelCapture || screen.CanCapture }
+	if err := h.arrangeContact(r, p, &screen, ContactNewPageID, back, keep); err != nil {
+		writeErr(w, err)
+		return
 	}
 	h.renderFramed(w, r, "contact_new.html", page{Title: title, CSRF: h.csrf(w, r), ContactScreen: screen, Error: msg, Status: status}, scripts, false)
 }
@@ -233,7 +276,18 @@ func (h *Handler) newContactFailed(w http.ResponseWriter, r *http.Request, p dom
 			keep[k] = v
 		}
 	}
-	h.renderNewContact(w, r, p, kind, keep, msg, http.StatusUnprocessableEntity, nil)
+	// A refused create keeps the review it was posted from, after the document and
+	// the matched contacts are read again. The posted values stay so they can be corrected.
+	var view *CaptureView
+	if capID := strings.TrimSpace(f.Get("capture")); capID != "" {
+		if _, _, kept, ok := h.loadCapture(r.Context(), p, capID); ok {
+			view = kept
+			q := r.URL.Query()
+			q.Set("capture", capID)
+			r.URL.RawQuery = q.Encode()
+		}
+	}
+	h.renderNewContact(w, r, p, kind, keep, msg, http.StatusUnprocessableEntity, view)
 }
 
 // postedContact reads the new-contact form. A blank idempotency key is ignored.
@@ -422,6 +476,10 @@ func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	screen.Subline = contactSubline(row, city, h.Svc.clock())
+	if err := h.arrangeContact(r, p, &screen, ContactPageID, "/practice/contacts/"+string(id), nil); err != nil {
+		writeErr(w, err)
+		return
+	}
 	h.render(w, r, "contact.html", page{
 		Title: row.FullName, CSRF: h.csrf(w, r), Contact: row, History: history, ContactFields: fields,
 		PhoneRows: phoneRows, ContactScreen: screen,

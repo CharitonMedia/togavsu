@@ -14,7 +14,7 @@ type Memory struct {
 	mu       sync.Mutex
 	working  map[workKey][]LayoutWidget
 	layouts  map[domain.ID]Layout
-	roles    map[domain.Role]RoleLayout
+	roles    map[roleKey]RoleLayout
 	prefs    map[domain.ID]Prefs
 	notify   map[domain.ID][]NotificationPref
 	problems []ProblemReport
@@ -25,7 +25,7 @@ type Memory struct {
 func NewMemory() *Memory {
 	return &Memory{
 		working: map[workKey][]LayoutWidget{}, layouts: map[domain.ID]Layout{},
-		roles: map[domain.Role]RoleLayout{}, prefs: map[domain.ID]Prefs{}, notify: map[domain.ID][]NotificationPref{},
+		roles: map[roleKey]RoleLayout{}, prefs: map[domain.ID]Prefs{}, notify: map[domain.ID][]NotificationPref{},
 		profiles: map[domain.ID]Profile{},
 	}
 }
@@ -126,10 +126,16 @@ func (m *Memory) SetDefault(_ context.Context, user domain.ID, page string, id d
 	return nil
 }
 
-func (m *Memory) RoleLayout(_ context.Context, role domain.Role) (RoleLayout, bool, error) {
+// roleKey is a role layout's place: one per role and page.
+type roleKey struct {
+	role domain.Role
+	page string
+}
+
+func (m *Memory) RoleLayout(_ context.Context, role domain.Role, page string) (RoleLayout, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	l, ok := m.roles[role]
+	l, ok := m.roles[roleKey{role, page}]
 	l.Widgets = cloneWidgets(l.Widgets)
 	return l, ok, nil
 }
@@ -138,7 +144,8 @@ func (m *Memory) PutRoleLayout(_ context.Context, l RoleLayout) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	l.Widgets = cloneWidgets(l.Widgets)
-	m.roles[l.Role] = l
+	l.Page = rolePage(l.Page)
+	m.roles[roleKey{l.Role, l.Page}] = l
 	return nil
 }
 

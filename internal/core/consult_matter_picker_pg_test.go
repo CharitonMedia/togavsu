@@ -22,7 +22,7 @@ func TestConsultPaymentMatterPicker(t *testing.T) {
 		!strings.Contains(field, `<option value="`+open+`">`) || strings.Contains(field, closed) {
 		t.Fatalf("consult picker: %q", field)
 	}
-	if !strings.Contains(page, `<input name="contact_id" required value="">`) {
+	if !strings.Contains(page, `<input id="consult-contact" name="contact_id" required value="">`) {
 		t.Fatal("the contact id box is gone")
 	}
 

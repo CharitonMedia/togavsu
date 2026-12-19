@@ -1,8 +1,11 @@
-<p>Open matters with a court, or a name that looks like a docket number, but no case number. Click one to fill in its case number. This list never changes a matter.</p>
-<ul>
+{{template "practice-arranged" .Arranged}}
+
+{{define "pp-practice-needs-case-number-about"}}<p>Open matters with a court, or a name that looks like a docket number, but no case number. Click one to fill in its case number. This list never changes a matter.</p>{{end}}
+
+{{define "pp-practice-needs-case-number-matters"}}<ul>
 {{range .Needs}}
   <li><a href="/practice/matters/{{.ID}}">{{.Number}} {{.Name}}</a></li>
 {{else}}
   <li>No open matters are missing a case number.</li>
 {{end}}
-</ul>
+</ul>{{end}}

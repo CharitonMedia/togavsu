@@ -12,6 +12,7 @@ func TestDocumentPagesRegistry(t *testing.T) {
 	want := map[string]string{
 		MatterFilesPageID: "upload folders files",
 		FileStoragePageID: "backends moves alerts",
+		FilePageID:        "file-summary file-details file-actions",
 	}
 	seen := map[string]bool{}
 	for _, pg := range DocumentPages() {

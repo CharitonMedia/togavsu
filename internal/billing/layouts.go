@@ -11,7 +11,8 @@ import (
 // The billing screens are arranged the way the matter page is (internal/pagelayout):
 // each screen declares its panels, each user shows, hides and reorders them and moves
 // them between the main and side columns, and keeps named setups of the screen. The
-// time entry screens are not here; they keep their own layout.
+// time screens (timelayouts.go) are arranged the same way; their panels keep the time
+// page's section ids and its phone layout for the entries table.
 
 // Billing layout page ids, as /api/v1/layout-pages lists them.
 const (
@@ -31,6 +32,15 @@ type screenLayout struct {
 	LayoutID string
 	fold     map[string]bool
 	class    map[string]string
+	grid     string
+}
+
+// GridClass is the panel grid's class: billing-grid, or the screen's own grid class.
+func (l screenLayout) GridClass() string {
+	if l.grid != "" {
+		return l.grid
+	}
+	return "billing-grid"
 }
 
 // screenDecl is one arrangeable billing screen: its declared panels, the template
@@ -43,6 +53,8 @@ type screenDecl struct {
 	has   func(pg *page, id string) bool
 	fold  map[string]bool
 	class map[string]string
+	// grid replaces billing-grid on the panel grid, for a screen with its own phone layout.
+	grid string
 }
 
 func panel(id, title string) pagelayout.Panel { return pagelayout.Panel{ID: id, Title: title} }
@@ -126,16 +138,18 @@ var screenDecls = []screenDecl{
 		has:  func(pg *page, id string) bool { return id != "bulk" || pg.CanWrite },
 		fold: map[string]bool{"bulk": true},
 	},
+	timeDecl, timeLogDecl, timersDecl, timeEntryDecl, typesDecl, expenseDecl,
 }
 
 // Layouts lists the billing screens whose panels users arrange, for the core to register
 // with the dashboard's layout store.
 func Layouts() []pagelayout.Page {
-	out := make([]pagelayout.Page, 0, len(screenDecls))
+	out := make([]pagelayout.Page, 0, len(screenDecls)+len(payScreens))
 	for _, s := range screenDecls {
 		out = append(out, s.Page)
 	}
-	return out
+	// The payment screens the core draws (planlayouts.go).
+	return append(out, PayLayouts()...)
 }
 
 func layoutFor(tpl string) (screenDecl, bool) {
@@ -173,7 +187,7 @@ func (h *Handler) arrange(r *http.Request, p domain.Principal, pg *page, tpl str
 		}
 	}
 	back := screenBack(r)
-	pg.LayoutID, pg.fold, pg.class = s.Page.ID, s.fold, s.class
+	pg.LayoutID, pg.fold, pg.class, pg.grid = s.Page.ID, s.fold, s.class, s.grid
 	if h.Layouts == nil || ClientOnly(p) {
 		pg.Layout = pagelayout.Default(view, back)
 		return nil

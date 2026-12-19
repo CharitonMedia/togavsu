@@ -1,16 +1,17 @@
 {{template "subnav" .}}
-{{with .Cost}}
+{{template "billing-panels" .}}
+
+{{define "bp-expense-summary"}}{{with .Cost}}
 <p class="meta"><a href="/practice/matters/{{.MatterID}}">{{index $.MatterNames .MatterID}}</a> · {{.IncurredOn}} · {{money .AmountCents}}{{if or $.MarkupOn .MarkupPercent}} plus {{.MarkupPercent}}% markup{{end}}
 {{if not .Billable}} · <span class="tag">non-billable</span>{{end}}
 · {{if .InvoiceID}}<a href="/billing/invoices/{{.InvoiceID}}">billed</a>{{else}}unbilled{{end}}</p>
 <p>{{.Description}}</p>
 <p class="muted">Type: {{index $.TypeNames .ExpenseType}} · Source: {{.Source}}{{if .FileID}} · <a href="/files/{{.FileID}}" data-file-id="{{.FileID}}">Receipt on file</a>{{end}}</p>
-{{end}}
-{{$e := .Cost}}
-{{if and .CanWrite (not $e.InvoiceID)}}
-<section class="card" aria-labelledby="edit-h">
-<h2 id="edit-h">Edit expense</h2>
-<form method="post" action="/billing/expenses/{{$e.ID}}" class="grid">
+{{if .InvoiceID}}<p class="muted">This expense is billed. It can change only after its invoice is voided.</p>{{end}}
+{{end}}{{end}}
+
+{{define "bp-expense-edit"}}{{$e := .Cost}}
+<form method="post" action="/billing/expenses/{{$e.ID}}" class="grid" aria-label="Edit expense">
   {{template "csrf" .CSRF}}
   <label>Matter {{.Matters.Pickable.Field "matter_id" "expense-matter" "Select matter" true (print .Cost.MatterID)}}</label>
   <label>Date <input type="date" name="incurred_on" value="{{$e.IncurredOn}}" required></label>
@@ -23,18 +24,16 @@
     <option value="">No receipt</option>
     {{range .Receipts}}<option value="{{.ID}}" {{if eq .ID $e.FileID}}selected{{end}}>{{.Name}}</option>{{end}}
   </select></label>
-  {{if not .Receipts}}<p class="muted wide">No receipt files on this matter yet. Upload one below.</p>{{end}}{{end}}
+  {{if not .Receipts}}<p class="muted wide">No receipt files on this matter yet. Upload one under Upload a receipt.</p>{{end}}{{end}}
   {{if and (not .MarkupOn) $e.MarkupPercent}}<p class="muted wide">This expense keeps the {{$e.MarkupPercent}}% markup it was recorded with. Expense markup is off now, so you can't change it here.</p>{{end}}
   <button type="submit">Save expense</button>
 </form>
-{{if .ReceiptsOn}}
+{{end}}
+
+{{define "bp-expense-receipt"}}{{$e := .Cost}}
 <form method="post" action="/billing/expenses/{{$e.ID}}/receipt" enctype="multipart/form-data" class="grid">
   {{template "csrf" .CSRF}}
   <label class="wide">Upload a receipt <input type="file" name="receipt" required></label>
   <button type="submit">Upload and attach</button>
 </form>
 {{end}}
-</section>
-{{else if $e.InvoiceID}}<p class="muted">This expense is billed. It can change only after its invoice is voided.</p>
-{{end}}
-{{template "history" .History}}
