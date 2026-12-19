@@ -15,8 +15,8 @@ import (
 
 // TestMatterClockThroughHarness is the kit's proof on the core's own sample module, the
 // way a module repository's acceptance suite runs: the composed core, a signed package
-// from pkg/modulekit, install and approval as the admin, a tab call as a viewer inside
-// the walls, the module's own database login, and uninstall with its data deleted.
+// from pkg/modulekit, install and approval as the admin, a tab call as a viewer, the
+// module's own database login, and uninstall with its data deleted.
 func TestMatterClockThroughHarness(t *testing.T) {
 	c := coretest.New(t)
 	for _, role := range []string{coretest.Admin, coretest.Attorney, coretest.Staff, coretest.ClientRole, coretest.Accountant} {
@@ -58,7 +58,8 @@ func TestMatterClockThroughHarness(t *testing.T) {
 	// The module's own login writes its schema and can't read core contacts.
 	ctx := context.Background()
 	mdb := c.ModuleDB(matterclock.ID)
-	for _, m := range []string{c.Open, c.Walled} {
+	other, _ := c.Matter("Estate of Quist", "", nil)
+	for _, m := range []string{c.Open, other} {
 		if err := matterclock.SetTarget(ctx, mdb, m, 120, "partner note", time.Now()); err != nil {
 			t.Fatal(err)
 		}
@@ -67,16 +68,16 @@ func TestMatterClockThroughHarness(t *testing.T) {
 		t.Fatalf("module login read core contacts: %v", err)
 	}
 
-	// A tab call as a viewer: staff see the open matter's hours, not the walled one; the
-	// attorney inside the wall sees the walled matter's target and the attorney-only note.
+	// A tab call as a viewer: staff see both matters' hours; the attorney sees the other
+	// matter's target and the attorney-only note.
 	c.LogTime(coretest.Staff, c.Open, 5)
-	c.LogTime(coretest.Attorney, c.Walled, 3)
+	c.LogTime(coretest.Attorney, other, 3)
 	home := c.Tab(coretest.Staff, matterclock.ID, "hours", "")
-	if home.Code != http.StatusOK || !strings.Contains(home.Body, `data-matter="`+c.Open+`"`) || strings.Contains(home.Body, c.Walled) {
+	if home.Code != http.StatusOK || !strings.Contains(home.Body, `data-matter="`+c.Open+`"`) || !strings.Contains(home.Body, other) {
 		t.Fatalf("staff home tab: %d %s", home.Code, home.Body)
 	}
-	if r := c.Tab(coretest.Attorney, matterclock.ID, "matter", c.Walled); r.Code != http.StatusOK || !strings.Contains(r.Body, "partner note") {
-		t.Fatalf("attorney's walled matter tab: %d %s", r.Code, r.Body)
+	if r := c.Tab(coretest.Attorney, matterclock.ID, "matter", other); r.Code != http.StatusOK || !strings.Contains(r.Body, "partner note") {
+		t.Fatalf("attorney's matter tab: %d %s", r.Code, r.Body)
 	}
 
 	// Context and agent tokens: the module verifies a viewer's context with its own token;
@@ -87,9 +88,7 @@ func TestMatterClockThroughHarness(t *testing.T) {
 		t.Fatalf("context verify: %d %s", r.Code, r.Body)
 	}
 	agent := c.AgentToken(coretest.Staff, "matters:read")
-	if r := agent.Do("GET", "/api/v1/matters/"+c.Walled, nil); r.Code != http.StatusNotFound {
-		t.Fatalf("staff's agent reached the walled matter: %d", r.Code)
-	}
+	agent.Must(http.StatusOK, "GET", "/api/v1/matters/"+other, nil)
 	agent.Must(http.StatusOK, "GET", "/api/v1/matters/"+c.Open, nil)
 
 	c.Uninstall(matterclock.ID, true)

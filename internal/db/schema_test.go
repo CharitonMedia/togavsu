@@ -172,6 +172,21 @@ func TestSchemaContract(t *testing.T) {
 		}
 		bodies[m[1]] += "\n  " + m[2] + " " + m[3]
 	}
+	// A table a later migration's Up section drops is gone from the schema.
+	ms, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropTable := regexp.MustCompile(`(?im)^DROP TABLE\s+(?:IF EXISTS\s+)?(?:core\.)?([a-z_]+)\s*;`)
+	for _, m := range ms {
+		up := m.SQL
+		if i := strings.Index(up, "-- +goose Down"); i >= 0 {
+			up = up[:i]
+		}
+		for _, d := range dropTable.FindAllStringSubmatch(up, -1) {
+			delete(bodies, d[1])
+		}
+	}
 	seen := map[string]bool{}
 	for _, rec := range domain.RecordTypes() {
 		name := rec.TableName()
@@ -194,7 +209,7 @@ func TestSchemaContract(t *testing.T) {
 			t.Errorf("unexpected table %s", name)
 		}
 	}
-	if len(seen) != 54 {
+	if len(seen) != 53 {
 		t.Fatal(len(seen))
 	}
 }
@@ -486,7 +501,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2440: "open-matter-access"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -497,7 +512,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 20 {
+	if len(want) != 0 || len(ms) != 21 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -1028,7 +1043,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {

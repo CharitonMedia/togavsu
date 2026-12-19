@@ -18,7 +18,7 @@ SCOPES = {
     "contacts:read": "Read contacts and their channels.",
     "contacts:write": "Write contacts and their channels.",
     "matters:read": "Read matters, parties, and fee agreements.",
-    "matters:write": "Write matters, parties, walls, and fee agreements.",
+    "matters:write": "Write matters, parties, and fee agreements.",
     "markers:write": "Register, update, or revoke marker definitions in the calling module's own namespace.",
     "notes:read": "Read notes.",
     "notes:write": "Write notes.",
@@ -77,7 +77,7 @@ SCOPES = {
     "client_access:write": "Grant, reset, deactivate, or reactivate client portal access for a client contact.",
     "books:read": (
         "Read the firm's invoices, payments, expenses, trust accounts, and trust ledger, "
-        "and the billing details of billed contacts, firm-wide except walled matters and without a viewer, "
+        "and the billing details of billed contacts, firm-wide and without a viewer, "
         "for a module's background money work."
     ),
     "contracts:call": (

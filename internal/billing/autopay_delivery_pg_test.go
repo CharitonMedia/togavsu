@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 type deliveryTestMailer func(context.Context, Message) error
@@ -122,32 +123,91 @@ func TestAutopayIgnoresResendOfInvoiceDeliveredBeforeEnrollment(t *testing.T) {
 	}
 }
 
-func TestWalledMissedChargeNoticesSurviveOutsideRecipientFailure(t *testing.T) {
+// Mandatory recipients get the details for both kinds of alerts even if an extra address is rejected.
+func TestMissedChargeEmailsDeliverToStaffWhenExtraIsRejected(t *testing.T) {
 	f, _, _, matter, contact, _ := pmsFixture(t)
 	roles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	attorneyRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAttorney})
 	f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
-		return []domain.User{{Meta: domain.Meta{ID: f.admin.UserID}, Roles: roles, Email: "admin@example.test"}, {Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test"}}, nil
+		return []domain.User{{Active: true, Meta: domain.Meta{ID: f.admin.UserID}, Roles: roles, Email: "admin@example.test"}, {Active: true, Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test", Roles: attorneyRoles}, {Roles: roles, Email: "inactive-admin@example.test"}}, nil
 	}
-	if _, err := f.svc.d.Settings.Set(f.ctx, "lawpay.missed_charge_email_extra", "outside@example.test", f.admin); err != nil {
+	if _, err := f.svc.d.Settings.Set(f.ctx, "lawpay.missed_charge_email_extra", "bookkeeper@example.test", f.admin); err != nil {
 		t.Fatal(err)
 	}
-	rejected := errors.New("synthetic rejection of outside recipient")
-	var attempted []Message
+	rejected := errors.New("extra address rejected")
+	var attempted, delivered []Message
 	f.svc.d.Mail = deliveryTestMailer(func(_ context.Context, m Message) error {
 		attempted = append(attempted, m)
-		if len(attempted) == 1 {
-			return rejected
+		for _, to := range m.To {
+			if to == "bookkeeper@example.test" {
+				return rejected
+			}
+		}
+		delivered = append(delivered, m)
+		return nil
+	})
+	if err := f.svc.missedChargeEmailReference(f.ctx, contact, matter, "", 12345, DestTrust, "synthetic-transaction"); !errors.Is(err, rejected) {
+		t.Fatalf("optional delivery error: %v", err)
+	}
+	f.svc.sendPlanMissedCharge(f.ctx, PaymentPlan{MatterID: matter, PayerContactID: contact}, 12345, "synthetic-transaction")
+	if len(attempted) != 4 || len(delivered) != 2 {
+		t.Fatalf("attempted %+v and delivered %+v", attempted, delivered)
+	}
+	for _, m := range delivered {
+		if len(m.To) != 2 || !strings.Contains(m.Text, "synthetic-transaction") || !strings.Contains(m.Text, "123.45") {
+			t.Fatalf("missed-charge email: %+v", m)
+		}
+	}
+}
+
+func TestAutopayNoticesRequireLivePortalAccess(t *testing.T) {
+	f, _, payer, matter, contact, _ := pmsFixture(t)
+	ap := InvoiceAutopay{MatterID: matter, ContactID: contact, ClientUserID: payer.UserID}
+	inv := Invoice{Invoice: domain.Invoice{MatterID: matter, Number: "SYNTHETIC-001", BalanceDueCents: 2400}}
+	charge := AutopayCharge{AmountCents: 2400}
+	var payerMail []Message
+	f.svc.d.Mail = deliveryTestMailer(func(_ context.Context, mail Message) error {
+		for _, to := range mail.To {
+			if to == "cora@example.test" {
+				payerMail = append(payerMail, mail)
+			}
 		}
 		return nil
 	})
-	err := f.svc.missedChargeEmailTo(f.ctx, contact, matter, "", 12345, DestTrust, "synthetic-transaction", func(p domain.Principal) bool { return !p.UserID.IsZero() })
-	if !errors.Is(err, rejected) || len(attempted) != 2 {
-		t.Fatalf("both deliveries must be attempted: %d %v", len(attempted), err)
+	send := func() {
+		f.svc.overLimitEmail(f.ctx, ap, inv)
+		f.svc.failedEmail(f.ctx, ap, inv, charge)
 	}
-	if len(attempted[0].To) != 1 || attempted[0].To[0] != "outside@example.test" || strings.Contains(attempted[0].Text, "synthetic-transaction") || strings.Contains(attempted[0].Text, "123.45") {
-		t.Fatalf("outside notice is not redacted: %+v", attempted[0])
+	send()
+	if len(payerMail) != 2 {
+		t.Fatalf("active payer got %d notices, want 2", len(payerMail))
 	}
-	if len(attempted[1].To) != 2 || !strings.Contains(attempted[1].Text, "synthetic-transaction") || !strings.Contains(attempted[1].Text, "123.45") {
-		t.Fatalf("authorized notice missing: %+v", attempted[1])
+	user, err := f.pm.User(f.ctx, payer.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user.Active = false
+	if err := f.pm.PutUser(f.ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	send()
+	if len(payerMail) != 2 {
+		t.Fatalf("deactivated payer received invoice details: %v", payerMail[2:])
+	}
+	user.Active = true
+	if err := f.pm.PutUser(f.ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	row, err := f.pm.Matter(f.ctx, matter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Status, row.ClosedOn = practice.StatusClosed, "2000-01-01"
+	if err := f.pm.UpdateMatter(f.ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	send()
+	if len(payerMail) != 2 {
+		t.Fatalf("payer outside the access window received invoice details: %v", payerMail[2:])
 	}
 }

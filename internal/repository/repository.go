@@ -89,13 +89,6 @@ type MatterParties interface {
 	List(ctx context.Context, filter Filter) (Page[domain.MatterParty], error)
 }
 
-// MatterWalls stores the users allowed into a walled matter.
-type MatterWalls interface {
-	Insert(ctx context.Context, row domain.MatterWall) error
-	Delete(ctx context.Context, id domain.ID) error
-	List(ctx context.Context, filter Filter) (Page[domain.MatterWall], error)
-}
-
 // PracticeAreas stores the admin practice-area list.
 type PracticeAreas interface {
 	Insert(ctx context.Context, row domain.PracticeArea) error

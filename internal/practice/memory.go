@@ -35,7 +35,6 @@ type Memory struct {
 	tags      map[domain.ID]domain.ContactTag
 	matters   map[domain.ID]domain.Matter
 	parties   map[domain.ID]domain.MatterParty
-	walls     map[domain.ID]domain.MatterWall
 	areas     map[domain.ID]domain.PracticeArea
 	counties  map[domain.ID]domain.County
 	referrals map[domain.ID]domain.ReferralSource
@@ -87,7 +86,6 @@ func NewMemory() *Memory {
 		tags:      map[domain.ID]domain.ContactTag{},
 		matters:   map[domain.ID]domain.Matter{},
 		parties:   map[domain.ID]domain.MatterParty{},
-		walls:     map[domain.ID]domain.MatterWall{},
 		areas:     map[domain.ID]domain.PracticeArea{},
 		counties:  map[domain.ID]domain.County{},
 		referrals: map[domain.ID]domain.ReferralSource{},
@@ -499,21 +497,6 @@ func (m *Memory) MatterKeys() []MatterKey {
 	return m.keys
 }
 
-// WallMembers reads every wall once: walled holds each walled matter, allows each walled
-// matter user is a member of. It is what Walls(matter) answers for user, for all matters.
-func (m *Memory) WallMembers(user domain.ID) (walled, allows map[domain.ID]bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	walled, allows = map[domain.ID]bool{}, map[domain.ID]bool{}
-	for _, row := range m.walls {
-		walled[row.MatterID] = true
-		if row.UserID == user {
-			allows[row.MatterID] = true
-		}
-	}
-	return walled, allows
-}
-
 func (m *Memory) Matters() []domain.Matter {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -576,31 +559,6 @@ func (m *Memory) Parties(matter, contact domain.ID) []domain.MatterParty {
 		out = append(out, row)
 	}
 	return out
-}
-
-func (m *Memory) ReplaceWalls(ctx context.Context, matter domain.ID, rows []domain.MatterWall) error {
-	if err := ready(ctx); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for id, row := range m.walls {
-		if row.MatterID == matter {
-			delete(m.walls, id)
-			m.idx = nil
-		}
-	}
-	for _, row := range rows {
-		m.walls[row.ID] = row
-		m.idx = nil
-	}
-	return nil
-}
-
-func (m *Memory) Walls(matter domain.ID) []domain.MatterWall {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return pick(m.walls, m.children().walls[matter])
 }
 
 func (m *Memory) InsertArea(ctx context.Context, row domain.PracticeArea) error {

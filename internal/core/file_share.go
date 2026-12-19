@@ -68,7 +68,7 @@ type FileShareLink struct {
 }
 
 // CreateFileShareLink makes a share link for file id as p. p must be able to read the
-// file (walls and attorney-only rules, in the files service) and the file must be live
+// file (role, client scope and attorney-only rules, in the files service) and the file must be live
 // and not quarantined.
 func (a *App) CreateFileShareLink(ctx context.Context, p domain.Principal, id domain.ID) (FileShareLink, error) {
 	if !shareRoleOK(p) {
@@ -257,7 +257,7 @@ func (a *App) peekFileShare(ctx context.Context, token string) (files.Download, 
 	return info, nil
 }
 
-// shareFileErr maps a file that is walled, trashed, purged or quarantined since the
+// shareFileErr maps a file that is unreadable, trashed, purged or quarantined since the
 // link was made to 410.
 func shareFileErr(err error) error {
 	var api *domain.APIError

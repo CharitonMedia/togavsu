@@ -148,7 +148,7 @@ func (s *Service) mattersCSV(views []MatterView) string {
 type CustomTarget struct {
 	RecordType string
 	RecordID   domain.ID
-	// MatterID is the matter the record belongs to (its walls guard the event); for a
+	// MatterID is the matter the record belongs to (its access check guards the event); for a
 	// matter it is the matter itself. Area is that matter's practice area.
 	MatterID  domain.ID
 	ContactID domain.ID

@@ -69,12 +69,10 @@ func TestAdminUserPatchInitialsAndNullClears(t *testing.T) {
 
 // Codex PR #41 finding 3: PATCH /api/v1/me takes profile_file_id. A file the caller can
 // read becomes their picture through the files service's checks, null removes it, and a
-// walled file is refused without changing the picture.
+// missing file is refused without changing the picture.
 func TestMeProfileFileID(t *testing.T) {
 	d := newDocs(t)
 	open, _ := d.matter("Picture Estate", "", nil)
-	walled, _ := d.matter("Sealed Picture", "", nil)
-	d.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{d.adminID, d.attyID}})
 
 	var buf bytes.Buffer
 	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
@@ -83,7 +81,7 @@ func TestMeProfileFileID(t *testing.T) {
 		t.Fatal(err)
 	}
 	mine := str(t, d.upload(d.staff, open, "me.png", "image/png", buf.Bytes(), nil), "id")
-	sealed := str(t, d.upload(d.atty, walled, "sealed.png", "image/png", buf.Bytes(), nil), "id")
+	missing := string(mustID(t))
 	text := str(t, d.upload(d.staff, open, "notes.txt", "text/plain", []byte("not a picture"), nil), "id")
 	pictures := func(ctype string) int {
 		return d.count(`SELECT count(*) FROM user_profiles WHERE user_id = $1 AND picture_type = $2`, d.staffID, ctype)
@@ -97,10 +95,10 @@ func TestMeProfileFileID(t *testing.T) {
 		t.Fatalf("picture change not audited: %s", r.body)
 	}
 
-	// A walled file is not found for staff, and a file that is not an image is refused;
+	// A missing file is not found, and a file that is not an image is refused;
 	// neither touches the picture or the other fields in the same request.
-	if r := d.staff.do("PATCH", "/api/v1/me", map[string]any{"profile_file_id": sealed, "initials": "ZZ"}); r.code != http.StatusNotFound {
-		t.Fatalf("walled file as picture: %d %s", r.code, r.body)
+	if r := d.staff.do("PATCH", "/api/v1/me", map[string]any{"profile_file_id": missing, "initials": "ZZ"}); r.code != http.StatusNotFound {
+		t.Fatalf("missing file as picture: %d %s", r.code, r.body)
 	}
 	if r := d.staff.do("PATCH", "/api/v1/me", map[string]any{"profile_file_id": text}); r.code != http.StatusBadRequest {
 		t.Fatalf("text file as picture: %d %s", r.code, r.body)

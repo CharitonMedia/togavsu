@@ -17,7 +17,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
-	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 )
 
@@ -48,14 +47,6 @@ type UserWriter interface {
 type Recorder interface {
 	Record(ctx context.Context, who domain.Principal, change audit.Change) (domain.AuditEntry, error)
 	Atomic(ctx context.Context, fn func(ctx context.Context) error) error
-}
-
-// WallService is practice's matter wall API, called as the admin. Practice decides which
-// matters the admin can see and who may change a wall.
-type WallService interface {
-	ListMatters(ctx context.Context, p domain.Principal, status string, area domain.ID) ([]practice.MatterView, error)
-	MatterWall(ctx context.Context, p domain.Principal, id domain.ID) ([]domain.MatterWall, error)
-	SetWallMember(ctx context.Context, p domain.Principal, matter, user domain.ID, on bool) error
 }
 
 // Profile is the part of a user's profile the users table has no column for: phone,
@@ -93,7 +84,6 @@ type Accounts struct {
 	// List returns every user, active or not.
 	List     func(ctx context.Context) ([]domain.User, error)
 	Audit    Recorder
-	WallSvc  WallService
 	Profiles ProfileStore
 	Now      func() time.Time
 	// EmailChange and ConfirmEmail are the core's verified email change, each with its
@@ -535,63 +525,6 @@ func (a *Accounts) DeactivateUser(ctx context.Context, p domain.Principal, id do
 		_, err := a.Audit.Record(ctx, p, audit.Change{Entity: "user", EntityID: id, Field: "active", Old: "true", New: "false", Reason: "user.deactivated"})
 		return err
 	})
-}
-
-// WallRow is one walled matter on a user's edit screen.
-type WallRow struct {
-	MatterID domain.ID
-	Number   string
-	Name     string
-	Members  int
-	OnWall   bool
-}
-
-// Walls lists every walled matter (no wall keeps an admin out), marking those the user
-// is on. Being on a wall matters for the other roles; an admin passes every wall.
-// Matters without a wall are open to every staff role and are not listed.
-func (a *Accounts) Walls(ctx context.Context, p domain.Principal, user domain.ID) ([]WallRow, error) {
-	if err := admin(p); err != nil {
-		return nil, err
-	}
-	if a.WallSvc == nil {
-		return nil, nil
-	}
-	ms, err := a.WallSvc.ListMatters(ctx, p, "", "")
-	if err != nil {
-		return nil, err
-	}
-	var out []WallRow
-	for _, m := range ms {
-		ws, err := a.WallSvc.MatterWall(ctx, p, m.Matter.ID)
-		if err != nil || len(ws) == 0 {
-			continue
-		}
-		row := WallRow{MatterID: m.Matter.ID, Number: m.Matter.Number, Name: m.Matter.Name, Members: len(ws)}
-		for _, w := range ws {
-			if w.UserID == user {
-				row.OnWall = true
-			}
-		}
-		out = append(out, row)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Number < out[j].Number })
-	return out, nil
-}
-
-// SetOnWall adds the user to, or removes them from, an existing matter wall through
-// practice (admin only, audited there). A matter's wall is created on the matter
-// itself; removing the last person is refused here, since an empty wall opens the matter.
-func (a *Accounts) SetOnWall(ctx context.Context, p domain.Principal, user, matter domain.ID, on bool) error {
-	if err := admin(p); err != nil {
-		return err
-	}
-	if a.WallSvc == nil {
-		return domain.Invalid("matter_id", "matter walls are not available")
-	}
-	if _, err := a.Users.Get(ctx, user); err != nil {
-		return missingUser(err)
-	}
-	return a.WallSvc.SetWallMember(ctx, p, matter, user, on)
 }
 
 // MyProfile is the signed-in user's profile.

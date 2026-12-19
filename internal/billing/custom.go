@@ -22,7 +22,7 @@ type CustomFields interface {
 }
 
 // CustomTarget authorizes a custom field write on time entry or expense id for p (the
-// same role, scope and wall checks as editing the record) and returns its target.
+// same role and scope checks as editing the record) and returns its target.
 func (s *Service) CustomTarget(ctx context.Context, p domain.Principal, recordType string, id domain.ID) (practice.CustomTarget, error) {
 	if s.d.Custom == nil {
 		return practice.CustomTarget{}, domain.Conflict("custom fields are not configured")

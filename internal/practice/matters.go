@@ -91,7 +91,7 @@ func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.I
 	return s.matterView(ctx, p, row)
 }
 
-// ListMatters returns matters the caller can see. Walled matters are absent.
+// ListMatters returns matters the caller can see.
 func (s *Service) ListMatters(ctx context.Context, p domain.Principal, status string, area domain.ID) ([]MatterView, error) {
 	rows, _, err := s.ListMattersPage(ctx, p, MatterQuery{Status: status, Area: area})
 	return rows, err
@@ -101,7 +101,7 @@ func (s *Service) ListMatters(ctx context.Context, p domain.Principal, status st
 type MatterQuery struct {
 	Status string
 	Area   domain.ID
-	// Keep, when set, drops matters before the wall check.
+	// Keep, when set, drops matters before the access check.
 	Keep func(domain.Matter) bool
 	// Offset skips that many readable matters; Max returns at most that many (zero is
 	// every one).
@@ -111,7 +111,7 @@ type MatterQuery struct {
 }
 
 // ListMattersPage lists the matters p can read in list order (open first, newest opened,
-// then number), checking the wall of each matter it reaches and building views only for
+// then number), checking access to each matter it reaches and building views only for
 // the page it returns. more reports whether readable matters follow the page.
 func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q MatterQuery) (out []MatterView, more bool, err error) {
 	ctx = withSettingsMemo(ctx)
@@ -163,7 +163,7 @@ func (s *Service) CountMatters(ctx context.Context, p domain.Principal, status s
 		return 0, err
 	}
 	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
-	if b, ok := s.batchWallsFor(ctx, p); ok {
+	if b, ok := s.batchViewFor(ctx, p); ok {
 		visible = func(id domain.ID) bool { return s.visibleIn(ctx, b, p, id) }
 	}
 	var n int
@@ -311,7 +311,7 @@ type replayMatter struct {
 // ReopenMatter restores the pre-close status. The close date and reason stay.
 // PRD 8.12 and the OpenAPI reopen roles are admin and attorney. domain.Policy has no
 // reopen action. ActionConflictDecide is the existing decision that allows those two
-// roles, denies staff, and still applies the matter wall.
+// roles, denies staff, and still applies client scope.
 func (s *Service) ReopenMatter(ctx context.Context, p domain.Principal, id domain.ID, reason string) (_ domain.Matter, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
@@ -350,86 +350,6 @@ func (s *Service) ReopenMatter(ctx context.Context, p domain.Principal, id domai
 		return domain.Matter{}, err
 	}
 	return next, nil
-}
-
-// SetWall replaces the users allowed into a matter. An empty list removes the wall.
-// Any admin may change it: no wall keeps an admin out (domain.PassesWalls), and no
-// other role may write settings.
-func (s *Service) SetWall(ctx context.Context, p domain.Principal, matter domain.ID, users []domain.ID) (err error) {
-	ctx, done := s.unit(ctx)
-	defer func() { err = done(err) }()
-	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResSettings, Action: domain.ActionWrite}); err != nil {
-		return err
-	}
-	if _, err := s.db.Matter(ctx, matter); err != nil {
-		return missing(err, "matter")
-	}
-	if err := s.gateMatter(ctx, p, matter, domain.ActionRead); err != nil {
-		return err
-	}
-	rows := make([]domain.MatterWall, 0, len(users))
-	seen := map[domain.ID]bool{}
-	for _, user := range users {
-		if user.IsZero() || seen[user] {
-			continue
-		}
-		seen[user] = true
-		if _, err := s.db.User(ctx, user); err != nil {
-			return domain.Invalid("user_id", "unknown user")
-		}
-		meta, err := s.meta(p)
-		if err != nil {
-			return err
-		}
-		rows = append(rows, domain.MatterWall{Meta: meta, MatterID: matter, UserID: user})
-	}
-	if err := s.db.ReplaceWalls(ctx, matter, rows); err != nil {
-		return err
-	}
-	return s.record(ctx, p, []change{{
-		MatterID: matter, Entity: "matter", EntityID: matter, Field: "wall",
-		New: fmt.Sprintf("%d", len(rows)), Kind: "update", Action: "matter.wall_set",
-		Summary: "Updated the matter wall",
-	}})
-}
-
-// SetWallMember changes one member of an existing wall. Read, authorization and
-// replacement share the unit so an account form cannot overwrite a concurrent edit.
-// Removing the last member is reserved for SetWall's explicit clear operation.
-func (s *Service) SetWallMember(ctx context.Context, p domain.Principal, matter, user domain.ID, on bool) (err error) {
-	ctx, done := s.unit(ctx)
-	defer func() { err = done(err) }()
-	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResSettings, Action: domain.ActionWrite}); err != nil {
-		return err
-	}
-	ws, err := s.MatterWall(ctx, p, matter)
-	if err != nil {
-		return err
-	}
-	if len(ws) == 0 {
-		return domain.Invalid("matter_id", "this matter has no wall; set one on the matter first")
-	}
-	var ids []domain.ID
-	found := false
-	for _, w := range ws {
-		if w.UserID == user {
-			found = true
-			if !on {
-				continue
-			}
-		}
-		ids = append(ids, w.UserID)
-	}
-	if on == found {
-		return nil
-	}
-	if on {
-		ids = append(ids, user)
-	}
-	if len(ids) == 0 {
-		return domain.Invalid("matter_id", "this is the last person on the wall; remove the wall on the matter instead")
-	}
-	return s.SetWall(ctx, p, matter, ids)
 }
 
 // NeedsCaseNumber lists open matters with a court or a docket-shaped name and no case number.
@@ -580,7 +500,7 @@ func (s *Service) GetMarker(ctx context.Context, p domain.Principal, id domain.I
 	if !ok {
 		return MatterMarker{}, domain.NotFound("marker")
 	}
-	if err := s.gateMatter(ctx, p, row.MatterID, domain.ActionRead); err != nil {
+	if err := s.gateMatterShared(ctx, p, row.MatterID, domain.ActionRead, false); err != nil {
 		return MatterMarker{}, err
 	}
 	return row, nil
@@ -589,7 +509,7 @@ func (s *Service) GetMarker(ctx context.Context, p domain.Principal, id domain.I
 // ListMarkers returns pinned markers on matters the caller can see.
 func (s *Service) ListMarkers(ctx context.Context, p domain.Principal, matter domain.ID) ([]MatterMarker, error) {
 	if !matter.IsZero() {
-		if err := s.gateMatter(ctx, p, matter, domain.ActionRead); err != nil {
+		if err := s.gateMatterShared(ctx, p, matter, domain.ActionRead, false); err != nil {
 			return nil, err
 		}
 		return s.db.MatterMarkers(matter), nil
@@ -1045,7 +965,7 @@ func intakeText(v *string) string {
 func intakeList(v []string) string { raw, _ := marshalStrings(v); return raw }
 
 // ReadableMatters is every matter p can read now: each one p passes the same
-// Policy.Authorize (domain.Decide) that every matter read applies, walls included.
+// Policy.Authorize (domain.Decide) that every matter read applies, client scope included.
 // A page made earlier is shown to p later only while what p could read then is still
 // readable. A principal no matter list is open to reads none.
 func (s *Service) ReadableMatters(ctx context.Context, p domain.Principal) (map[domain.ID]bool, error) {
@@ -1059,7 +979,7 @@ func (s *Service) ReadableMatters(ctx context.Context, p domain.Principal) (map[
 		return nil, err
 	}
 	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
-	if b, ok := s.batchWallsFor(ctx, p); ok {
+	if b, ok := s.batchViewFor(ctx, p); ok {
 		visible = func(id domain.ID) bool { return s.visibleIn(ctx, b, p, id) }
 	}
 	keys := s.matterKeys()

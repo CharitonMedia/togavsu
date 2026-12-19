@@ -22,9 +22,8 @@ import (
 // check, the backups:admin scope and the audit log, as the restore routes do, and add a
 // matter name and a plain label to each item for display.
 //
-// Carry-over is admin-only and applies no matter walls: a restore puts back every
-// matter, walled ones included, and the admin who runs it sees and brings back the work
-// on every matter (docs/decisions/2026-12-11-carryover-admin-walls.md).
+// Carry-over is admin-only: a restore puts back every matter, and the admin who runs it
+// sees and brings back the work on every matter.
 
 func (b *backups) mountCarryovers(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/carryovers", b.listCarryovers)
@@ -424,7 +423,7 @@ func (b *backups) deleteCarryover(w http.ResponseWriter, r *http.Request) {
 }
 
 // shownCarry is the list as the admin sees it: each item gets the plain label for its
-// kind of record and the name and number of its matter, walled or not. A matter that
+// kind of record and the name and number of its matter. A matter that
 // isn't in the database now, such as one added after the backup, gets no name.
 func (b *backups) shownCarry(ctx context.Context, d supCarryDetail) supCarryDetail {
 	d.Job.clean()
@@ -442,8 +441,8 @@ func (b *backups) shownCarry(ctx context.Context, d supCarryDetail) supCarryDeta
 	return d
 }
 
-// matterNames reads the matters the items name from the store, with no wall applied:
-// carry-over is admin-only and shows the admin every matter's work. A matter the store
+// matterNames reads the matters the items name from the store: carry-over is
+// admin-only and shows the admin every matter's work. A matter the store
 // doesn't hold is left off; the list still shows.
 func (b *backups) matterNames(ctx context.Context, items []supCarryItem) map[domain.ID]domain.Matter {
 	out := map[domain.ID]domain.Matter{}
@@ -468,7 +467,7 @@ func (b *backups) matterNames(ctx context.Context, items []supCarryItem) map[dom
 var carryKinds = map[string]map[string]string{
 	"practice_records": {
 		"contact": "contact", "address": "contact address", "email": "contact email", "phone": "contact phone",
-		"tag": "contact tag", "matter": "matter", "party": "matter party", "wall": "matter wall",
+		"tag": "contact tag", "matter": "matter", "party": "matter party",
 		"area": "practice area", "county": "county", "referral": "referral source", "note": "note",
 		"note_tag": "note tag", "conflict": "conflict record", "review": "conflict review", "invoice": "invoice",
 		"trust": "trust entry", "time": "time entry", "user": "user", "field": "custom field", "marker": "marker",
@@ -496,7 +495,7 @@ var carryTables = map[string]string{
 	"payment_plan_occurrences": "payment plan installment", "fee_agreements": "fee agreement",
 	"contacts": "contact", "contact_addresses": "contact address", "contact_emails": "contact email",
 	"contact_phones": "contact phone", "contact_tags": "contact tag", "matters": "matter",
-	"matter_parties": "matter party", "matter_walls": "matter wall", "notes": "note", "note_tags": "note tag",
+	"matter_parties": "matter party", "notes": "note", "note_tags": "note tag",
 	"calendar_events": "calendar event", "calendar_event_attendees": "calendar attendee", "deadlines": "deadline",
 	"files": "file", "file_versions": "file version", "file_renditions": "file copy", "file_links": "file link",
 	"folders": "folder", "events": "timeline event", "audit_log": "history row", "users": "user",

@@ -617,9 +617,9 @@ func TestAutopayModulePushCantSendAnotherModulesCall(t *testing.T) {
 	}
 }
 
-// TestAutopayModuleWalls: only the client in their own session can tick the box, walls
-// apply to reads and the checked action, and a module without the setup can't push.
-func TestAutopayModuleWalls(t *testing.T) {
+// TestAutopayModuleAccess: only the client in their own session can tick the box, every
+// firm user reads the autopay, and a module without the setup can't push.
+func TestAutopayModuleAccess(t *testing.T) {
 	c, pp := planModuleFixture(t)
 	init := c.Client.Must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": c.Open})
 	offer, _ := init.JSON["autopay"].(map[string]any)
@@ -645,12 +645,8 @@ func TestAutopayModuleWalls(t *testing.T) {
 	pp.FailNext("cancel_scheduled", "outcome_unknown")
 	c.Client.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/stop", nil)
 	ch := autopayCharge(t, c, autopay, invoice)
-	c.Wall(c.Open, c.Attorney, c.Client)
-	if r := c.Staff.Do("GET", "/api/v1/invoice-autopay/"+autopay, nil); r.Code != http.StatusNotFound {
-		t.Fatalf("staff outside the wall read: %d", r.Code)
-	}
-	if r := c.Staff.Do("POST", "/api/v1/invoice-autopay/"+autopay+"/charges/"+ch["id"].(string)+"/checked", nil); r.Code != http.StatusNotFound {
-		t.Fatalf("staff outside the wall marked checked: %d %s", r.Code, r.Body)
+	if r := c.Staff.Do("GET", "/api/v1/invoice-autopay/"+autopay, nil); r.Code != http.StatusOK {
+		t.Fatalf("staff read: %d %s", r.Code, r.Body)
 	}
 	c.Handle("synthetic-not-plans", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	install2d(t, c, "synthetic-not-plans", []string{"contracts:provide", "payments:write"}, "")
@@ -664,7 +660,7 @@ func TestAutopayModuleWalls(t *testing.T) {
 	if c.Count(`SELECT count(*) FROM core.payments WHERE reference_number = 'synthetic-not-plans-tx'`) != 0 {
 		t.Fatal("a push from a module without the setup was recorded")
 	}
-	// Inside the wall, the attorney marks it checked.
+	// The attorney marks it checked.
 	c.Attorney.Must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+autopay+"/charges/"+ch["id"].(string)+"/checked", nil)
 }
 
@@ -883,8 +879,8 @@ func autopayPush(t *testing.T, pp *coretest.PlanProcessor, want int, paid bool, 
 // scheduled for the autopay the event names. A charge from an ended schedule (one the
 // core cancelled when the invoice changed or the client turned autopay off), a second
 // transaction on a paid charge are each set aside: money is recorded once as a trust deposit on the
-// matter and never applied to the invoice, the charge is flagged, and staff inside the
-// wall get one email and one notice per push, sent after the recording commits. A
+// matter and never applied to the invoice, the charge is flagged, and the firm's
+// recipients get one email and one notice per push, sent after the recording commits. A
 // cancelled charge the module ran anyway is marked paid, so it holds its invoice, and the
 // replacement the core scheduled for that invoice is cancelled with the module: the
 // invoice is collected once, never a second time. Mark as checked clears the flag and
@@ -1039,19 +1035,18 @@ func TestAutopayModuleSetsAsideChargesItDoesntHold(t *testing.T) {
 		t.Fatal("a refused push was recorded")
 	}
 
-	// Administrators retain notices regardless of the matter wall.
+	// Administrators and the attorney get a notice for each set-aside push.
 	admin := autopayNotices(c, autopay, c.Admin.ID)
 	attorney := autopayNotices(c, autopay, c.Attorney.ID)
 	if admin == 0 {
-		t.Fatal("the admin got no notice before the wall")
+		t.Fatal("the admin got no notice")
 	}
-	c.Wall(c.Open, c.Attorney, c.Client)
 	autopayPush(t, pp, http.StatusNoContent, true, autopay, second, current.ID, current.ScheduledFor, "synthetic-third-tx", current.AmountCents)
 	if autopayNotices(c, autopay, c.Admin.ID) != admin+1 || autopayNotices(c, autopay, c.Attorney.ID) != attorney+1 {
-		t.Fatal("a permitted recipient missed the set-aside notice")
+		t.Fatal("a recipient missed the set-aside notice")
 	}
-	if r := c.Staff.Do("GET", "/api/v1/invoice-autopay/"+autopay, nil); r.Code != http.StatusNotFound {
-		t.Fatalf("staff outside the wall read the autopay: %d", r.Code)
+	if r := c.Staff.Do("GET", "/api/v1/invoice-autopay/"+autopay, nil); r.Code != http.StatusOK {
+		t.Fatalf("staff read the autopay: %d %s", r.Code, r.Body)
 	}
 }
 
@@ -1374,8 +1369,7 @@ func TestAutopayModuleTransactionOnceAcrossCharges(t *testing.T) {
 // TestAutopayModuleConflictNamesNoOtherMatter: when the module reports a transaction
 // already deposited on another matter, the charge's audit rows, the payment error log
 // and the staff email say only that it is on another matter. None of them carries the
-// other matter's id, number or name, since a reader of this matter may be outside that
-// matter's wall.
+// other matter's id, number or name.
 func TestAutopayModuleConflictNamesNoOtherMatter(t *testing.T) {
 	c, pp := planModuleFixture(t)
 	matterA := c.Open

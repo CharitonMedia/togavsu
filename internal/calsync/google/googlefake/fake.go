@@ -1371,7 +1371,7 @@ func parseRule(lines []string) (rule, error) {
 
 // nth is the i-th candidate start, counted from the series start rather than stepped from
 // the one before, so a skipped or shifted candidate never moves the ones after it. Days,
-// weeks and months are calendar steps in start's zone, so a series keeps its wall-clock
+// weeks and months are calendar steps in start's zone, so a series keeps its local clock
 // time across a daylight saving change, as Google expands it. A candidate that falls in a
 // spring-forward gap (02:30 on the day clocks jump from 02:00 to 03:00) is a choice the
 // fake makes: it keeps the instance at Go's normalization of that local time (in

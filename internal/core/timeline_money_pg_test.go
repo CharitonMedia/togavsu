@@ -23,7 +23,7 @@ var moneyRecordTypes = map[string]bool{
 // TestTimelineAndFeedHideMoneyWithoutPaymentsRead: a matter timeline and the Activities
 // feed show payment and payment plan entries only to a caller whose payment read allows
 // them. A module token with events:read and no payments:read, with no staff viewer, sees
-// the matter's other entries and no money entries on an unwalled matter; the same module
+// the matter's other entries and no money entries; the same module
 // with payments:read and no viewer still sees none, since a viewerless module reads a
 // payment or trust entry only with books:read and a plan only through a viewer; one with
 // payments:read, trust:read and books:read sees payment and trust entries and no plans.

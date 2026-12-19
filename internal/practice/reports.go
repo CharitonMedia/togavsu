@@ -9,7 +9,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// OpenMattersWidget lists the caller's open matters. A walled matter is absent.
+// OpenMattersWidget lists the caller's open matters.
 func (s *Service) OpenMattersWidget(ctx context.Context, p domain.Principal) (Widget, error) {
 	var every int
 	return s.OpenMattersWidgetTop(ctx, p, every)
@@ -122,7 +122,7 @@ func (s *Service) ConflictWidgetTop(ctx context.Context, p domain.Principal, max
 	return widget, nil
 }
 
-// MattersReport lists visible matters. A walled matter is absent.
+// MattersReport lists visible matters.
 func (s *Service) MattersReport(ctx context.Context, p domain.Principal) (ReportTable, error) {
 	views, err := s.ListMatters(ctx, p, "", domain.ID(""))
 	if err != nil {
@@ -144,7 +144,7 @@ func (s *Service) MattersReport(ctx context.Context, p domain.Principal) (Report
 }
 
 // ARAging lists unpaid invoices on matters the caller can see.
-// A zero-fee matter is omitted. A walled matter is omitted.
+// A zero-fee matter is omitted.
 func (s *Service) ARAging(ctx context.Context, p domain.Principal, asOf string) (ReportTable, error) {
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResBillingReport, Action: domain.ActionRead}); err != nil {
 		return ReportTable{}, err
@@ -163,9 +163,6 @@ func (s *Service) ARAging(ctx context.Context, p domain.Principal, asOf string) 
 			continue
 		}
 		if s.ZeroFee(invoice.MatterID) {
-			continue
-		}
-		if s.hiddenByWall(ctx, p, invoice.MatterID) {
 			continue
 		}
 		age := 0
@@ -192,27 +189,13 @@ func (s *Service) ARAging(ctx context.Context, p domain.Principal, asOf string) 
 	return table, nil
 }
 
-func (s *Service) hiddenByWall(ctx context.Context, p domain.Principal, id domain.ID) bool {
-	if id.IsZero() {
-		return false
-	}
-	view, err := s.viewWall(ctx, p, id)
-	if err != nil {
-		return true
-	}
-	return view.Walled && !view.Allows
-}
-
-// TrustBalancesReport lists cached trust balances the caller can see. A walled matter is absent.
+// TrustBalancesReport lists cached trust balances for a caller who may read trust.
 func (s *Service) TrustBalancesReport(ctx context.Context, p domain.Principal) (ReportTable, error) {
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResTrust, Action: domain.ActionRead}); err != nil {
 		return ReportTable{}, err
 	}
 	table := ReportTable{Report: "trust-balances", Columns: []string{"matter_id", "client_id", "balance_cents"}}
 	for _, row := range s.db.TrustBalances() {
-		if s.hiddenByWall(ctx, p, row.MatterID) {
-			continue
-		}
 		table.Rows = append(table.Rows, map[string]string{
 			"matter_id":     string(row.MatterID),
 			"client_id":     string(row.ClientID),

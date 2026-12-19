@@ -104,7 +104,7 @@ func (b invoiceImportBody) input(i int) (InvoiceImport, error) {
 }
 
 // bulkInvoices is bulkInvoice. The token needs each item's own scopes (ImportScopes) before
-// the service checks roles, walls and reconciliation; one failure writes nothing.
+// the service checks roles and reconciliation; one failure writes nothing.
 // preview=true validates and returns per-row results without writing (CORE-37 CSV preview).
 func (h *Handler) bulkInvoices(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {

@@ -523,7 +523,7 @@ func TestCORE05SupervisorNoticeKeepsRecipientsAfterFailureAnswer(t *testing.T) {
 }
 
 // heldAlerts counts the admin notices about held mail id. A notice names only the mail
-// id: the held mail's subject and recipient stay out, since it may be a walled matter's.
+// id: the held mail's subject and recipient stay out.
 // A notice also says nothing went by SMTP.
 func heldAlerts(t *testing.T, x *ext, id, to string) int {
 	t.Helper()

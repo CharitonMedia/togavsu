@@ -27,17 +27,17 @@ type Gate struct {
 }
 
 // New returns a gate. reader may be nil only for checks that have no matter id.
-func New(reader domain.WallReader) Gate {
-	return Gate{Policy: domain.Policy{Walls: reader}}
+func New(reader domain.MatterReader) Gate {
+	return Gate{Policy: domain.Policy{Matters: reader}}
 }
 
-// Decide resolves the wall and the role.
+// Decide resolves client scope and the role.
 func (g Gate) Decide(ctx context.Context, who domain.Principal, ref domain.ResourceRef) (domain.Decision, error) {
 	return g.Policy.Authorize(ctx, who, ref)
 }
 
 // Allow returns a client error when Decide does not allow the call.
-// A matter wall and an attorney-only file use the same not-found result as a missing row.
+// Client scope and an attorney-only file use the same not-found result as a missing row.
 func (g Gate) Allow(ctx context.Context, who domain.Principal, ref domain.ResourceRef) error {
 	d, err := g.Decide(ctx, who, ref)
 	if err != nil {
@@ -54,8 +54,6 @@ func Denial(ref domain.ResourceRef, d domain.Decision) error {
 	switch d.Reason {
 	case domain.ReasonUnauthenticated:
 		return domain.Unauthenticated("sign in is required")
-	case domain.ReasonMatterWall:
-		return domain.NotFound(string(ref.Resource))
 	case domain.ReasonAttorneyOnly:
 		if ref.Resource == domain.ResFile || ref.Action != domain.ActionRead {
 			return domain.NotFound(string(ref.Resource))
@@ -84,7 +82,7 @@ func (g Gate) VisibleMatter(ctx context.Context, who domain.Principal, matterID 
 	return g.Allow(ctx, who, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matterID})
 }
 
-// FilterMatters drops matters the caller cannot see. One wall check per id.
+// FilterMatters drops matters the caller cannot see. One check per id.
 func (g Gate) FilterMatters(ctx context.Context, who domain.Principal, matters []domain.Matter) ([]domain.Matter, error) {
 	var out []domain.Matter
 	for _, matter := range matters {

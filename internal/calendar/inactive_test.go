@@ -74,13 +74,6 @@ func TestDeadlineInactiveResponsibleCanClose(t *testing.T) {
 	if got, err := f.svc.UpdateDeadline(f.ctx, f.staff, d.ID, DeadlinePatch{ResponsibleUserID: &staff}); err != nil || got.ResponsibleUserID != staff {
 		t.Fatalf("reassign to active: %+v %v", got, err)
 	}
-	// Walls still apply: an off-wall user cannot close a walled deadline of a departed attorney.
-	secret := f.walled("Sealed")
-	sd := f.deadline(f.attorney, DeadlineInput{MatterID: secret.ID, Title: "Sealed", DueOn: "2026-11-05", ResponsibleUserID: f.attorney.UserID})
-	f.deactivate(f.attorney.UserID)
-	if _, err := f.svc.UpdateDeadline(f.ctx, f.staff, sd.ID, DeadlinePatch{Status: &done}); code(err) != domain.CodeNotFound {
-		t.Fatalf("walled close: %v", err)
-	}
 }
 
 func TestDeadlineStatusFormInactiveResponsible(t *testing.T) {

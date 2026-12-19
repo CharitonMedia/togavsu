@@ -99,7 +99,8 @@ func TestCoreUpdate2IMigrationAllocation(t *testing.T) {
 func TestCoreUpdate2IBusyViewerIndependent(t *testing.T) {
 	c := coretest.New(t)
 	install2d(t, c, "busy-fix-booking", []string{"calendar:read"}, "")
-	body := map[string]any{"title": "Private", "kind": "block", "matter_id": c.Walled, "starts_at": "2026-11-24T10:00:00Z", "ends_at": "2026-11-24T11:00:00Z"}
+	other, _ := c.Matter("Estate of Quist", "", nil)
+	body := map[string]any{"title": "Private", "kind": "block", "matter_id": other, "starts_at": "2026-11-24T10:00:00Z", "ends_at": "2026-11-24T11:00:00Z"}
 	event := c.Attorney.Must(201, "POST", "/api/v1/calendar-events", body)
 	body["matter_id"] = c.Open
 	c.Attorney.Must(201, "POST", "/api/v1/calendar-events", body)
@@ -128,12 +129,12 @@ func TestCoreUpdate2IBusyViewerIndependent(t *testing.T) {
 	if !reflect.DeepEqual(got, occupancy) || !reflect.DeepEqual(mcp["data"], occupancy) {
 		t.Fatalf("unassigned intervals missing from occupancy: REST %v MCP %v", got, mcp)
 	}
-	// Busy still includes a walled interval assigned to the requested user.
+	// Busy includes an interval assigned to the requested user, on any matter.
 	c.Attorney.Must(200, "PATCH", "/api/v1/calendar-events/"+str(t, event.JSON, "id"), map[string]any{"attendee_user_ids": []string{c.Admin.ID}})
 	assigned := c.Staff.Must(200, "GET", path, nil).JSON["data"]
 	if !reflect.DeepEqual(assigned, occupancy[:1]) {
 		t.Fatalf("assigned busy interval missing: %v", assigned)
 	}
-	c.Staff.Must(404, "GET", "/api/v1/calendar-events/"+str(t, event.JSON, "id"), nil)
+	c.Staff.Must(200, "GET", "/api/v1/calendar-events/"+str(t, event.JSON, "id"), nil)
 	c.Attorney.Must(200, "GET", "/api/v1/calendar-events/"+str(t, event.JSON, "id"), nil)
 }

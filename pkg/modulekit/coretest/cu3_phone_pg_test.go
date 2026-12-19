@@ -8,8 +8,8 @@ import (
 )
 
 // TestCU304PhoneLookupFromModule: a module with contacts:read looks a number up through
-// the kit (REST and MCP). Its own token sits outside every wall, so the walled matter
-// is left out and the open one comes back by number and name.
+// the kit (REST and MCP). Every matter the contact is a client on comes back by number
+// and name.
 func TestCU304PhoneLookupFromModule(t *testing.T) {
 	c := coretest.New(t)
 	const id = "phone-matcher"
@@ -17,18 +17,28 @@ func TestCU304PhoneLookupFromModule(t *testing.T) {
 	install2d(t, c, id, []string{"contacts:read"}, "")
 	c.Admin.Must(http.StatusCreated, "POST", "/api/v1/contact-phones", map[string]any{
 		"contact_id": c.ClientContact, "label": "mobile", "e164": "+15555550100", "primary": true})
+	other, _ := c.Matter("Estate of Quist", "", nil)
 	c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{
-		"matter_id": c.Walled, "contact_id": c.ClientContact, "role": "client"})
+		"matter_id": other, "contact_id": c.ClientContact, "role": "client"})
 
 	got := c.LookupPhone(id, "+15555550100")
-	if len(got) != 1 || string(got[0].ContactID) != c.ClientContact || len(got[0].Matters) != 1 ||
-		string(got[0].Matters[0].ID) != c.Open || got[0].Matters[0].Name != "Estate of Harlow" || got[0].Matters[0].Number == "" {
+	if len(got) != 1 || string(got[0].ContactID) != c.ClientContact || len(got[0].Matters) != 2 {
 		t.Fatalf("lookup: %+v", got)
 	}
-	// The attorney inside the wall sees both matters.
-	r := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/contacts/lookup-phone?e164=%2B15555550100", nil)
+	names := map[string]bool{}
+	for _, m := range got[0].Matters {
+		if m.Number == "" {
+			t.Fatalf("lookup matter without a number: %+v", m)
+		}
+		names[string(m.ID)+" "+m.Name] = true
+	}
+	if !names[c.Open+" Estate of Harlow"] || !names[other+" Estate of Quist"] {
+		t.Fatalf("lookup matters: %+v", got[0].Matters)
+	}
+	// Staff see both matters too.
+	r := c.Staff.Must(http.StatusOK, "GET", "/api/v1/contacts/lookup-phone?e164=%2B15555550100", nil)
 	if n := len(r.JSON["data"].([]any)[0].(map[string]any)["matters"].([]any)); n != 2 {
-		t.Fatalf("attorney inside the wall: %s", r.Body)
+		t.Fatalf("staff lookup: %s", r.Body)
 	}
 	// MCP parity: the same operation as a tool.
 	out := toolResult2d(t, c.ModuleClient(id), "lookupContactPhone", map[string]any{"query": map[string]string{"e164": "+15555550100"}}, false)

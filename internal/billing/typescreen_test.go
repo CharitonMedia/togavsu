@@ -32,7 +32,7 @@ func TestSeedStarterTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := New(Deps{Store: NewMemory(), Practice: f.pm, Walls: f.ps.Policy.Walls, Audit: aud})
+	fresh, err := New(Deps{Store: NewMemory(), Practice: f.pm, Matters: f.ps.Policy.Matters, Audit: aud})
 	if err != nil {
 		t.Fatal(err)
 	}

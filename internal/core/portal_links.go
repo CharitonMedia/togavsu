@@ -53,7 +53,7 @@ func (a *App) invoicePortalLink(ctx context.Context, id domain.ID) string {
 
 // PortalLink is the client portal address for one record (CORE-42): the invoice page the
 // invoice email links to, or the core's plan and payment method pages. p must be able to
-// read the record; walls apply. The address needs the client to sign in.
+// read the record; client scope applies. The address needs the client to sign in.
 func (a *App) PortalLink(ctx context.Context, p domain.Principal, kind string, id domain.ID) (string, error) {
 	if billing.ClientOnly(p) {
 		return "", domain.Forbidden("portal links are for firm staff and modules")

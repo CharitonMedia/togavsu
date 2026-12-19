@@ -215,7 +215,7 @@ func TestPGFoldersAndMetadataLocks(t *testing.T) {
 	if err != nil || moved.FolderID == nil || *moved.FolderID != folders[1].ID {
 		t.Fatalf("move = %+v %v", moved, err)
 	}
-	other, _ := e.svc.Folders(ctx, e.attorney, e.walled)
+	other, _ := e.svc.Folders(ctx, e.attorney, e.second)
 	if _, err := e.svc.MoveToFolder(ctx, e.staff, f.ID, other[0].ID); !isCode(err, domain.CodeValidation) {
 		t.Fatalf("move into another matter's folder = %v", err)
 	}
@@ -238,8 +238,8 @@ func TestPGFoldersAndMetadataLocks(t *testing.T) {
 	if _, err := e.svc.MarkStatus(ctx, e.staff, f.ID, "approved"); !isCode(err, domain.CodeValidation) {
 		t.Fatalf("bad status = %v", err)
 	}
-	// Moving the file to the walled matter needs access there; the staff member is on it.
-	if _, err := e.svc.UpdateMetadata(ctx, e.outsider, f.ID, Metadata{MatterID: &e.walled}); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider moves file into walled matter = %v", err)
+	// Any staff user moves the file to another matter.
+	if got, err := e.svc.UpdateMetadata(ctx, e.staff2, f.ID, Metadata{MatterID: &e.second}); err != nil || got.MatterID == nil || *got.MatterID != e.second {
+		t.Fatalf("second staff user moves file to another matter = %+v %v", got, err)
 	}
 }

@@ -31,7 +31,7 @@ type Handler struct {
 	Static fs.FS
 	// Accounts backs Users and roles, the Agents and API token panel and My profile.
 	Accounts *Accounts
-	// Audit returns recent audit rows as p may read them (walls, attorney-only redaction).
+	// Audit returns recent audit rows as p may read them (attorney-only redaction).
 	Audit func(r *http.Request, p domain.Principal, limit int) ([]AuditRow, error)
 	// Modules backs the Modules and marketplace tab; nil shows its settings only.
 	Modules ModulesAdmin
@@ -42,8 +42,8 @@ type Handler struct {
 	// Banners returns CORE-34 staff banner HTML for the shell; nil skips the slot.
 	Banners func(ctx context.Context) (template.HTML, error)
 	// AICalls returns the AI call log panel on the AI and inference tab for p (rendered
-	// by admin.html under .AICalls); the core's module runtime checks the admin role and
-	// matter walls, as GET /api/v1/ai/calls does. Nil shows the tab's settings only.
+	// by admin.html under .AICalls); the core's module runtime checks the admin role, as
+	// GET /api/v1/ai/calls does. Nil shows the tab's settings only.
 	AICalls func(r *http.Request, p domain.Principal) (any, error)
 	// Idem runs one write once per caller, operation and Idempotency-Key, replaying the
 	// stored response and refusing a reused key whose body changed. The core sets it to

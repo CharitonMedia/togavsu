@@ -298,7 +298,7 @@ func (a *App) updateMeJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 // pictureFromFile reads the current version of a file the caller may see, through the
-// files service's wall, role and quarantine checks, for use as their profile picture. The
+// files service's role, client and quarantine checks, for use as their profile picture. The
 // profile keeps a copy of the bytes (the users table has no profile_file_id column yet; see dashboard.Accounts).
 func (a *App) pictureFromFile(ctx context.Context, p domain.Principal, id domain.ID) ([]byte, error) {
 	if a.Files == nil {

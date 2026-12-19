@@ -232,16 +232,6 @@ func TestModuleClientInvitations(t *testing.T) {
 		for _, bot := range []*client{service, public} {
 			refuse(bot, mcp, used, "conflict", 409)
 		}
-		walled := makeContact(public, fmt.Sprintf("walled-%t@example.com", mcp))
-		matter, _ := x.matter("Private intake", "", nil)
-		x.admin.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{
-			"matter_id": matter, "contact_id": walled, "role": "client",
-		})
-		if err := x.app.Practice.SetWall(context.Background(), x.adminP(), domain.ID(matter), []domain.ID{domain.ID(x.attyID)}); err != nil {
-			t.Fatal(err)
-		}
-		refuse(service, mcp, walled, "not_found", 404)
-		refuse(public, mcp, walled, "not_found", 404)
 	}
 	// Parallel API/MCP calls may create only once. A loser cannot refresh the winner.
 	concurrentEmail := "concurrent-invite@example.com"

@@ -124,8 +124,8 @@ type ProcessorInit struct {
 	// only in the answer to the client's browser and is never stored, logged or audited.
 	AuthorizationURL string `json:"-"`
 	// SetAsideAt is when the module reported this grant's payment completed after its
-	// client lost standing on the matter (setAsideCheckoutIn): turned off, taken off the
-	// matter or walled out. The money was recorded once where the module sent it (a trust
+	// client lost standing on the matter (setAsideCheckoutIn): turned off or taken off the
+	// matter. The money was recorded once where the module sent it (a trust
 	// deposit for a trust payment) and applied to nothing, no autopay turns on from it, and
 	// staff were told to check it.
 	SetAsideAt *time.Time `json:"set_aside_at,omitempty"`
@@ -418,7 +418,7 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 }
 
 // clientPaymentAccess is the access a client's own processor payment needs: matter is
-// shared with the client and inside any wall around it, the client's user is linked to
+// shared with the client, the client's user is linked to
 // contact, and contact is a party on matter. An Idempotency-Key replay of an autopay
 // submission checks it again for the caller making the replay (ReopenAutopayCheckout).
 func (s *Service) clientPaymentAccess(ctx context.Context, p domain.Principal, matter, contact domain.ID) error {
@@ -447,11 +447,11 @@ func (s *Service) clientPaymentAccess(ctx context.Context, p domain.Principal, m
 // amount, destination, the reserved payment id and its one recording).
 //
 // The standing of the person who authorized it is separate. A staff member's grant carries
-// that person's current access: they must still be active, and roles and walls apply to
+// that person's current access: they must still be active, and roles apply to
 // the bound payment. A client's grant runs as a grant-scoped system principal, because a
 // client stays read-only in domain.Decide (CORE-23). The client's current standing (still
 // an active user, still linked to the bound contact, the matter still shared with them as a
-// client and inside any wall) is checked for an opened autopay checkout or bound trust
+// client) is checked for an opened autopay checkout or bound trust
 // deposit. Ordinary grants still require an active user; ordinary operating grants keep
 // their invoice binding. Collected trust funds are set aside, not applied or enrolled,
 // when the eligible client lost standing (setAsideCheckoutIn).
@@ -673,7 +673,7 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	})
 	var gc *grantDepositConflict
 	if errors.As(err, &gc) {
-		// The other matter may be walled from whoever reads the log, so it isn't named.
+		// The log names the transaction, not the other matter.
 		s.logPaymentError(context.WithoutCancel(ctx), grant.MatterID, "PAY-AUTOPAY-ASIDE", s.autopayProcessorName(ctx, grant.ProcessorModuleID)+" reported charge "+row.ReferenceNumber+
 			" for processor initialization "+string(grant.ID)+", but Togavsu already recorded that transaction as an autopay trust deposit that "+gc.Why+
 			". Nothing more was recorded. Check the charge with the payment module.")
@@ -818,7 +818,7 @@ func (s *Service) claimGrantTransaction(t *txn, row Payment, payment domain.ID) 
 
 // grantTransactionTaken answers a grant's report of a transaction another payment already
 // holds (claimTransactionPayment) as a conflict, never a server error. It names neither the
-// payment nor its matter, which may be walled from the module.
+// payment nor its matter.
 func (s *Service) grantTransactionTaken(t *txn, taken *transactionTaken) error {
 	var bound bool
 	if err := s.apConn(t.ctx).QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM invoice_autopay_grant_payments WHERE payment_id = $1)`,
@@ -912,8 +912,8 @@ func grantDepositMisfit(grant ProcessorInit, row, dep Payment) string {
 }
 
 // errCheckoutClientGone refuses a new pending or failed payment under a client's grant once
-// the client lost standing on the matter (processorGrant): turned off, taken off the matter
-// or walled out since the payment started. Only money the module already collected is
+// the client lost standing on the matter (processorGrant): turned off or taken off the
+// matter since the payment started. Only money the module already collected is
 // recorded then, set aside (setAsideCheckoutIn).
 func errCheckoutClientGone() error {
 	return domain.Forbidden("the client who started this payment can no longer pay on this matter; this authorization records only a payment the processor already completed")
@@ -940,7 +940,7 @@ func (s *Service) setAsideCheckoutIn(t *txn, id domain.ID) error {
 }
 
 // checkoutAsideAttention logs a set-aside processor payment and tells the matter's
-// responsible attorney and admins inside the wall, once the recording commits. The client
+// responsible attorney and admins, once the recording commits. The client
 // gets nothing: they can no longer see the matter.
 func (s *Service) checkoutAsideAttention(ctx context.Context, grant ProcessorInit, pay Payment) {
 	ctx = context.WithoutCancel(ctx)
@@ -955,7 +955,7 @@ func (s *Service) checkoutAsideAttention(ctx context.Context, grant ProcessorIni
 	s.logPaymentError(ctx, grant.MatterID, "PAY-AUTOPAY-ASIDE", name+" reported charge "+pay.ReferenceNumber+" completed for the "+kind+" of processor initialization "+string(grant.ID)+
 		", but the client who started it can no longer pay on this matter. Togavsu recorded it as "+kept+", applied it to nothing"+off+", and set it aside for staff to check.")
 	text := "The client started " + started + " on " + name + "'s page, then lost access to this matter before " + name + " reported the charge: their account was turned off, " +
-		"they were taken off the matter, or they were walled out of it. " + name + " charged " + dollars(pay.AmountCents) + ", so Togavsu recorded it once as " + kept +
+		"or they were taken off the matter. " + name + " charged " + dollars(pay.AmountCents) + ", so Togavsu recorded it once as " + kept +
 		" on the matter in their name, but didn't apply it to any invoice"
 	if grant.Autopay != nil {
 		text += " and didn't turn on autopay"

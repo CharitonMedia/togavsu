@@ -642,8 +642,8 @@ type availableData struct {
 }
 
 // pickers fills the matter and attorney pickers. Search errors show beside the
-// search box; a picked matter the caller cannot see is dropped from the form.
-func (h *Handler) pickers(r *http.Request, p domain.Principal, d *availableData) {
+// search box. An invalid explicit selection is returned to the caller.
+func (h *Handler) pickers(r *http.Request, p domain.Principal, d *availableData) error {
 	ctx := r.Context()
 	if d.MatterQ != "" {
 		d.Searched = true
@@ -659,13 +659,16 @@ func (h *Handler) pickers(r *http.Request, p domain.Principal, d *availableData)
 		}
 	}
 	if id := domain.ID(d.Form["matter_id"]); !id.IsZero() {
-		if m, err := h.Svc.PickedMatter(ctx, p, id); err == nil {
-			d.Picked = &m
+		m, err := h.Svc.PickedMatter(ctx, p, id)
+		if err != nil {
+			return err
 		}
+		d.Picked = &m
 	}
 	if list, ok, err := h.Svc.Attorneys(ctx, p); err == nil && ok {
 		d.Attorneys, d.HasRoster = list, true
 	}
+	return nil
 }
 
 func (h *Handler) availablePage(w http.ResponseWriter, r *http.Request) {
@@ -683,9 +686,9 @@ func (h *Handler) availablePage(w http.ResponseWriter, r *http.Request) {
 		form["user_id"] = u
 	}
 	data := availableData{Form: form, MatterQ: strings.TrimSpace(q.Get("matter_q"))}
-	h.pickers(r, p, &data)
-	if data.Picked == nil {
-		form["matter_id"] = ""
+	if err := h.pickers(r, p, &data); err != nil {
+		h.pageErr(w, r, err)
+		return
 	}
 	v := view{Title: "Available dates", Data: data}
 	h.chrome(r, p, &v)
@@ -738,7 +741,10 @@ func (h *Handler) availablePost(w http.ResponseWriter, r *http.Request) {
 	} else {
 		data.Result = &res
 	}
-	h.pickers(r, p, &data)
+	if err := h.pickers(r, p, &data); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	v.Data = data
 	h.chrome(r, p, &v)
 	if err := h.arrange(r, p, &v, PageAvailable); err != nil {

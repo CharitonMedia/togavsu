@@ -238,28 +238,14 @@ func TestUIUsersAndRoles(t *testing.T) {
 		t.Fatal("the last admin lost the role or was deactivated")
 	}
 
-	// Matter walls: the admin is on the wall, so practice shows it here.
-	m, num, _ := e.matter("Estate of Wallace", nil)
-	e.wall(m, e.admin.id, e.atty.id)
+	// Every firm user reads every matter.
+	m, _, _ := e.matter("Estate of Openshaw", nil)
 	oc := e.signIn("Olive Owens", "olive@firm.example")
-	if r := oc.do("GET", "/api/v1/matters/"+m, nil); r.code == http.StatusOK {
-		t.Fatal("Olive read the walled matter before being added")
-	}
-	page = e.admin.must(http.StatusOK, "GET", "/admin/users/"+olive, nil).body
-	if !strings.Contains(page, num) || !strings.Contains(page, "Not on the wall") {
-		t.Fatalf("walls panel: %s", between(page, `id="walls"`, "</section>"))
-	}
-	formErr(t, e.staff, "/admin/users/"+olive+"/walls", url.Values{"matter_id": {m}}, "")
-	formOK(t, e.admin, "/admin/users/"+olive+"/walls", url.Values{"matter_id": {m}})
 	oc.must(http.StatusOK, "GET", "/api/v1/matters/"+m, nil)
-	formOK(t, e.admin, "/admin/users/"+olive+"/walls/"+m+"/remove", nil)
-	if r := oc.do("GET", "/api/v1/matters/"+m, nil); r.code == http.StatusOK {
-		t.Fatal("Olive still reads the matter after leaving the wall")
+	page = e.admin.must(http.StatusOK, "GET", "/admin/users/"+olive, nil).body
+	if !strings.Contains(page, `id="edit-user"`) || !strings.Contains(page, `id="deactivate"`) {
+		t.Fatalf("user page: %s", page)
 	}
-	formOK(t, e.admin, "/admin/users/"+e.atty.id+"/walls/"+m+"/remove", nil)
-	formErr(t, e.admin, "/admin/users/"+e.admin.id+"/walls/"+m+"/remove", nil, "last person")
-	open, _, _ := e.matter("Estate of Openshaw", nil)
-	formErr(t, e.admin, "/admin/users/"+olive+"/walls", url.Values{"matter_id": {open}}, "no wall")
 
 	// Deactivate: the session and a bearer token stop at once; audited.
 	tok := render(t, e.admin, "/admin/api-tokens", url.Values{"name": {"olive agent"}, "owner_user_id": {olive}, "scopes": {"matters:read"}})

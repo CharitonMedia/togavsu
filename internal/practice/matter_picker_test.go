@@ -8,10 +8,10 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// PickerMatters reads walls once for every matter and gives the same readable list
-// ListMattersPage does. Pickable drops closed, archived and no-go matters; each list stops
-// at api.max_page_size and says so.
-func TestPickerMattersWallsPickableAndCap(t *testing.T) {
+// PickerMatters gives the same readable list ListMattersPage does, with every matter any
+// firm user opened. Pickable drops closed, archived and no-go matters; each list stops at
+// api.max_page_size and says so.
+func TestPickerMattersEveryMatterPickableAndCap(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
 	admin := person(tid(1), domain.RoleAdmin)
@@ -32,10 +32,7 @@ func TestPickerMattersWallsPickableAndCap(t *testing.T) {
 	closed := set("Closed estate", func(m *domain.Matter) { m.Status = StatusClosed })
 	archived := set("Archived estate", func(m *domain.Matter) { m.Archived = true })
 	noGo := set("No-go estate", func(m *domain.Matter) { m.Status = StatusConflictNoGo })
-	walled := makeMatter(t, svc, staff, area, "Walled estate", staff.UserID)
-	if err := svc.SetWall(ctx, admin, walled.ID, []domain.ID{attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
+	theirs := makeMatter(t, svc, attorney, area, "Attorney estate", "")
 	ids := func(l MatterList) map[domain.ID]bool {
 		out := map[domain.ID]bool{}
 		for _, c := range l.Choices {
@@ -65,20 +62,20 @@ func TestPickerMattersWallsPickableAndCap(t *testing.T) {
 			t.Fatalf("%s missing from the readable list", m.Name)
 		}
 	}
-	if read[walled.ID] || pick[walled.ID] {
-		t.Fatal("staff off the wall got the walled matter")
+	if !read[theirs.ID] || !pick[theirs.ID] {
+		t.Fatal("staff can't pick a matter the attorney opened")
 	}
-	if !pick[open.ID] || pick[closed.ID] || pick[archived.ID] || pick[noGo.ID] || len(pick) != 1 {
+	if !pick[open.ID] || pick[closed.ID] || pick[archived.ID] || pick[noGo.ID] || len(pick) != 2 {
 		t.Fatalf("pickable list: %+v", lists.Pickable)
 	}
-	if lists, _ := svc.PickerMatters(ctx, attorney); !ids(lists.Pickable)[walled.ID] {
-		t.Fatal("the attorney on the wall can't pick the walled matter")
+	if lists, _ := svc.PickerMatters(ctx, attorney); !ids(lists.Pickable)[open.ID] {
+		t.Fatal("the attorney can't pick a matter staff opened")
 	}
 	if _, err := svc.settings.Set(ctx, "api.max_page_size", "2", admin); err != nil {
 		t.Fatal(err)
 	}
 	lists, _ = svc.PickerMatters(ctx, staff)
-	if len(lists.Readable.Choices) != 2 || !lists.Readable.Full || lists.Pickable.Full || len(lists.Pickable.Choices) != 1 {
+	if len(lists.Readable.Choices) != 2 || !lists.Readable.Full || lists.Pickable.Full || len(lists.Pickable.Choices) != 2 {
 		t.Fatalf("capped lists: %+v", lists)
 	}
 }
