@@ -36,7 +36,7 @@ its own Codex sign-in.
 - `job-started.sh` is installed at `/opt/github-runner/guard/job-started.sh`
   and set as the runner's `ACTIONS_RUNNER_HOOK_JOB_STARTED`. It runs before
   every job and fails the job unless it is `codex-checkpoint.yml` on a pull
-  request into main, or `module-checkpoint.yml` dispatched on main, and that
+  request into any branch, or `module-checkpoint.yml` dispatched on main, and that
   workflow file matches the copy on main. Any error, including a failed fetch,
   refuses the job. A refused job's Runner.Worker process is ended at once,
   because a failed hook alone would still let steps marked always() run.
