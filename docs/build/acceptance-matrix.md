@@ -1920,7 +1920,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-024
 
-The edit history card shows every change to a matter with old and new values; attorney-only values show redacted to staff.
+The edit history card shows every change to a matter with old and new values; attorney-only values show to attorneys, staff and admins and redacted to accountants and clients.
 
 Phases in scope: 1, 2, 5, 7.
 Full behavior phase: 5.
