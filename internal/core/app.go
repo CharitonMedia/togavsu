@@ -592,6 +592,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 			return fail(err)
 		}
 		ph.Layouts = ui.dashH
+		if err := wireContactLayouts(ui); err != nil {
+			return fail(err)
+		}
 		if err := wireCalendarLayouts(ui, docs.calH); err != nil {
 			return fail(err)
 		}

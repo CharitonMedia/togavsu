@@ -13,12 +13,13 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // Contact page panels. Each panel is its own template block ("contact_panel_<name>")
 // drawn in a section whose id is "panel-contact-<name>" and whose data-panel is the
 // stable panel id below, so a page layout can place and hide them.
-var ContactPanels = []string{"contact.identity", "contact.info", "contact.matters", "contact.custom_fields", "contact.history"}
+var ContactPanels = []string{ContactPanelIdentity, ContactPanelInfo, ContactPanelMatters, ContactPanelCustomFields, ContactPanelHistory}
 
 // ContactScreen is what the new contact form and the contact page draw beyond the
 // contact itself.
@@ -55,6 +56,10 @@ type ContactScreen struct {
 	// Updating is an explicit capture update. That form does not offer an SSN,
 	// an EIN, or a matter attachment, because this action does not save them.
 	Updating bool
+	// Layout is the viewer's arrangement of the contact screen's panels, and LayoutID
+	// the screen's layout page id (contactlayouts.go).
+	Layout   pagelayout.Arrangement
+	LayoutID string
 }
 
 // ShownInput is one extra editable capture field.
@@ -188,6 +193,16 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 	var scripts []string
 	if screen.CanCapture {
 		scripts = []string{"/ui/static/contact-capture.js"}
+	}
+	back := "/practice/contacts/new"
+	if kind == KindOrganization {
+		back += "?kind=" + KindOrganization
+	}
+	// The paste and drop panel is offered only to a person who may create contacts.
+	keep := func(id string) bool { return id != NewContactPanelCapture || screen.CanCapture }
+	if err := h.arrangeContact(r, p, &screen, ContactNewPageID, back, keep); err != nil {
+		writeErr(w, err)
+		return
 	}
 	h.renderFramed(w, r, "contact_new.html", page{Title: title, CSRF: h.csrf(w, r), ContactScreen: screen, Error: msg, Status: status}, scripts, false)
 }
@@ -422,6 +437,10 @@ func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	screen.Subline = contactSubline(row, city, h.Svc.clock())
+	if err := h.arrangeContact(r, p, &screen, ContactPageID, "/practice/contacts/"+string(id), nil); err != nil {
+		writeErr(w, err)
+		return
+	}
 	h.render(w, r, "contact.html", page{
 		Title: row.FullName, CSRF: h.csrf(w, r), Contact: row, History: history, ContactFields: fields,
 		PhoneRows: phoneRows, ContactScreen: screen,

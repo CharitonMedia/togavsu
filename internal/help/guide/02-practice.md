@@ -45,7 +45,7 @@ This list shows open matters with no case number that have a court set or a name
 
 ## Contacts {#practice-contacts}
 <!-- template: practice/contacts.html | path: /practice/contacts | where: Sidebar > Contacts | keywords: people, organizations, create contact, archive -->
-Sidebar > Contacts lists people and organizations by name and kind. Archived contacts come after the active ones, and search still finds them. Click a name to open the contact. To add someone, use **New person**.
+Sidebar > Contacts lists people and organizations by name and kind. Archived contacts come after the active ones, and search still finds them. Click a name to open the contact. To add someone, use **New person** or **New organization**. Click **Customize** to move or hide this screen's panels. Only your screen changes.
 
 ## New person {#practice-contact-new}
 <!-- template: practice/contact_new.html | path: /practice/contacts/new | where: Sidebar > Contacts > New person, or New in the top bar | keywords: create contact, add person, organization, date of birth, custom fields, attach to matter, paste signature, business card, vcard, duplicate -->
@@ -67,7 +67,7 @@ Add an email, a phone with its label, and an address if you have them. Type a ph
 
 Attorneys and admins can type the SSN or EIN here. Togavsu encrypts it and never shows it again.
 
-Click **Create person** or **Create organization**. Togavsu saves the contact and opens the contact screen. If it refuses a value, it saves nothing and shows the form again with the problem at the top. Everything you typed stays except the SSN or EIN. **Cancel** goes back to the list.
+Click **Create person** or **Create organization**. Togavsu saves the contact and opens the contact screen. If it refuses a value, it saves nothing and shows the form again with the problem at the top. Everything you typed stays except the SSN or EIN. **Cancel** goes back to the list. Click **Customize** to move or hide this screen's panels. Only your screen changes.
 
 ## Contact screen {#practice-contact}
 <!-- template: practice/contact.html | path: /practice/contacts/{contact_id} | where: Sidebar > Contacts > a contact | keywords: phones, emails, addresses, custom fields, ssn, date of birth, date of death, link to matter -->
@@ -83,7 +83,7 @@ The Matters panel lists the matters where the contact is the client, then the on
 
 The SSN or EIN shows only as On file or Not on file, and only to attorneys and admins. They can click **Set** or **Replace** to type a new one. Everyone else sees a line saying only attorneys and admins can see or set it.
 
-Edit history lists every change, with when, who, and the old and new values.
+Edit history lists every change, with when, who, and the old and new values. Click **Customize** to move or hide this screen's panels. Only your screen changes.
 
 ## Notes {#practice-notes}
 <!-- template: practice/notes.html | path: /practice/notes | where: Communications > Notes | keywords: search notes, pinned, tags -->

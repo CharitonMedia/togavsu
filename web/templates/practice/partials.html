@@ -1,7 +1,8 @@
 {{/*
 Contact page panels. Each panel is one block with a stable id (data-panel) so a page
 layout can place or hide it: contact.identity, contact.info, contact.matters,
-contact.custom_fields and contact.history. Each block takes the page data.
+contact.custom_fields and contact.history. Each block takes the panel's cell
+(contactCell), which reads the page data and draws the Customize buttons.
 */}}
 
 {{define "contact_unset"}}<span class="muted">Not set</span>{{end}}
@@ -14,7 +15,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
 {{define "contact_phone_labels"}}{{$cur := .}}{{if not (or (eq $cur "") (eq $cur "cell") (eq $cur "home") (eq $cur "work") (eq $cur "fax") (eq $cur "other"))}}<option selected>{{$cur}}</option>{{end}}<option value="cell"{{if or (eq $cur "cell") (eq $cur "")}} selected{{end}}>Cell</option><option value="home"{{if eq $cur "home"}} selected{{end}}>Home</option><option value="work"{{if eq $cur "work"}} selected{{end}}>Work</option><option value="fax"{{if eq $cur "fax"}} selected{{end}}>Fax</option><option value="other"{{if eq $cur "other"}} selected{{end}}>Other</option>{{end}}
 
 {{define "contact_panel_identity"}}{{$s := .ContactScreen}}{{$c := .Contact}}{{$act := printf "/practice/contacts/%s" $c.ID}}
-<section class="card contact-panel" id="panel-contact-identity" data-panel="contact.identity">
+<section class="card contact-panel" id="panel-contact-identity" data-panel="contact.identity">{{template "contact-panel-ops" .}}
   <h2>Identity</h2>
   <dl class="id-rows">
   {{if eq $c.Kind "organization"}}
@@ -98,7 +99,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
 {{end}}
 
 {{define "contact_panel_info"}}{{$s := .ContactScreen}}{{$c := .Contact}}{{$act := printf "/practice/contacts/%s" $c.ID}}
-<section class="card contact-panel" id="panel-contact-info" data-panel="contact.info">
+<section class="card contact-panel" id="panel-contact-info" data-panel="contact.info">{{template "contact-panel-ops" .}}
   <h2>Contact info</h2>
   <h3>Email</h3>
   <ul class="channels">
@@ -179,7 +180,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
 {{end}}
 
 {{define "contact_panel_matters"}}{{$s := .ContactScreen}}{{$c := .Contact}}
-<section class="card contact-panel" id="panel-contact-matters" data-panel="contact.matters">
+<section class="card contact-panel" id="panel-contact-matters" data-panel="contact.matters">{{template "contact-panel-ops" .}}
   <h2>Matters</h2>
   <h3>As client</h3>
   <ul class="matter-links">
@@ -206,7 +207,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
 {{end}}
 
 {{define "contact_panel_custom_fields"}}{{$c := .Contact}}
-<section class="card contact-panel" id="panel-contact-custom-fields" data-panel="contact.custom_fields">
+<section class="card contact-panel" id="panel-contact-custom-fields" data-panel="contact.custom_fields">{{template "contact-panel-ops" .}}
   <h2 id="custom-fields">Custom fields</h2>
   {{if .ContactFields}}
   <p class="muted small">The firm's contact custom fields show under Identity. Edit them all at once here.</p>
@@ -226,7 +227,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
 {{end}}
 
 {{define "contact_panel_history"}}
-<section class="card contact-panel" id="panel-contact-history" data-panel="contact.history">
+<section class="card contact-panel" id="panel-contact-history" data-panel="contact.history">{{template "contact-panel-ops" .}}
 <details id="edit-history">
   <summary>Edit history</summary>
   <div class="scroll">
