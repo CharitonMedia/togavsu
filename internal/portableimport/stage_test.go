@@ -392,6 +392,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		{"exclusion without scope", "partial", `[{"id":"ver-1","reason":"quarantine"}]`, "requires an entity or source"},
 		{"no exclusion reason", "partial", `[{"entity":"file_versions","id":"ver-1"}]`, "invalid document exclusion reason"},
 		{"complete with exclusion", "complete", `[{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`, "require partial"},
+		{"complete with unavailable documents", "complete", `[{"source":"documents","reason":"unavailable"}]`, "require partial"},
 		{"duplicate version exclusions", "partial", `[{"entity":"file_versions","id":"ver-1","reason":"quarantine"},{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`, "duplicate file version exclusion"},
 		{"scope exclusion with ID", "partial", `[{"entity":"documents","id":"ver-1","reason":"not_requested"}]`, "scope exclusion cannot name a record"},
 	} {
@@ -402,6 +403,24 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			}
 		})
 	}
+	t.Run("complete within the requested scope", func(t *testing.T) {
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+			streams: map[string]string{"contacts": streams["contacts"]}, completeness: "complete",
+			exclusions: json.RawMessage(`[{"source":"documents","reason":"not_requested"}]`),
+		}))
+		if findRecord(t, preview, "contacts", "c1").Disposition != "inserted" {
+			t.Fatal("planned document omission held an unrelated contact")
+		}
+	})
+	t.Run("unrelated namespaced exclusion", func(t *testing.T) {
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+			streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",
+			exclusions: json.RawMessage(`[{"entity":"discovery.requests","reason":"unavailable"}]`),
+		}))
+		if findRecord(t, preview, "files", "file-1").Disposition != "inserted" {
+			t.Fatal("namespaced exclusion held an unrelated document")
+		}
+	})
 	t.Run("malformed canonical version requires current version", func(t *testing.T) {
 		badStreams := mapsClone(streams)
 		badStreams["files"] = jsonl(`{"id":"file-1","name":"retainer.pdf","matter":{"entity":"matters","id":"matter-1"}}`)

@@ -391,7 +391,7 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 		if rawSource, ok := fields["source"]; ok && json.Unmarshal(rawSource, &source) != nil {
 			return errors.New("invalid manifest exclusion source")
 		}
-		if !documentReasonToken(entity) && !documentReasonToken(source) {
+		if strings.TrimSpace(entity) == "" && strings.TrimSpace(source) == "" {
 			return errors.New("manifest exclusion requires an entity or source")
 		}
 		if entity != "documents" && entity != "file_versions" && source != "documents" {
@@ -404,7 +404,8 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 		if err := json.Unmarshal(fields["reason"], &reason); err != nil || !documentReasonToken(reason) {
 			return errors.New("invalid document exclusion reason")
 		}
-		if (entity == "documents" || entity == "file_versions") && p.completeness != "partial" {
+		plannedOmission := source == "documents" && reason == "not_requested"
+		if !plannedOmission && p.completeness != "partial" {
 			return errors.New("document exclusions require partial archive coverage")
 		}
 		switch {
