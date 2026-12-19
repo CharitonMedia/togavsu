@@ -87,9 +87,9 @@ for (const pg of plan.pages) {
       const first = "#module-qc-mod-one .permissions";
       const second = "#module-qc-mod-two .permissions";
       const compact = pg.query === "compact";
-      if (compact || pg.query === "narrow") {
-        const width = compact ? "134px" : "300px";
-        await page.$eval(first, (form, width) => { form.style.inlineSize = width; }, width);
+      const panelWidth = { compact: "134px", intermediate: "210px", narrow: "300px" }[pg.query];
+      if (panelWidth) {
+        await page.$eval(first, (form, width) => { form.style.inlineSize = width; }, panelWidth);
       }
       const before = page.url();
       await page.click(first + ' input[value="decline"]');
@@ -107,7 +107,7 @@ for (const pg of plan.pages) {
       }
       const rows = await page.$$eval(first + " .permission-row", rows => rows.map(row =>
         [row, ...row.children].map(element => element.getBoundingClientRect().toJSON())));
-      const stacked = compact || pg.query === "narrow" || pg.width === 390;
+      const stacked = panelWidth || pg.width === 390;
       if (rows.length !== 2 || rows.some(([row, reason, approve, decline]) =>
         approve.left < row.left || decline.left < row.left ||
         approve.right > row.right + 1 || decline.right > row.right + 1 ||
@@ -116,6 +116,9 @@ for (const pg of plan.pages) {
         (stacked ? reason.bottom > approve.top : reason.right > approve.left))) {
         problems.push("Permission choices did not align or fit inside their row");
       }
+      const overflow = await page.$$eval(first + " .permission-row label", labels =>
+        labels.some(label => label.scrollWidth > label.clientWidth + 1));
+      if (overflow) problems.push("A permission label overflows its column");
       await page.click(first + ' [data-approve-all]');
     } else if (pg.action === "collapse") {
       await page.click("#sidebar-toggle");

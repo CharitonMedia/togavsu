@@ -250,12 +250,11 @@ img.avatar.large{width:96px;height:96px;border-radius:50%;object-fit:cover}
 .permission-row{display:grid;grid-template-columns:minmax(0,1fr) max-content max-content;gap:6px 18px;align-items:center}
 .permission-row p{margin:0}
 @container module-permissions (max-width:28rem){
+  .permission-row{grid-template-columns:repeat(2,minmax(0,1fr))}
   .permission-row p{grid-column:1/-1}
-  .permission-row label:first-of-type{grid-column:2}
 }
 @container module-permissions (max-width:13rem){
   .permission-row{grid-template-columns:minmax(0,1fr)}
-  .permission-row label:first-of-type{grid-column:1}
 }
 label.check{display:inline-flex;gap:6px;align-items:baseline}
 code.secret{word-break:break-all;font-size:1.05em;padding:4px 6px;background:rgba(127,127,127,.15);border-radius:4px}

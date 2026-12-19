@@ -170,6 +170,7 @@ func TestUIVisualQC(t *testing.T) {
 	add(qcPage{Name: "modules-marketplace-phone", Role: "admin", Path: "/admin?tab=modules", Width: 390, Height: 844, Full: true})
 	add(qcPage{Name: "module-permissions-desktop", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Full: true})
 	add(qcPage{Name: "module-permissions-narrow-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "narrow", Full: true})
+	add(qcPage{Name: "module-permissions-intermediate-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "intermediate", Full: true})
 	add(qcPage{Name: "module-permissions-compact-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "compact", Full: true})
 	add(qcPage{Name: "module-permissions-phone", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Width: 390, Height: 844, Full: true})
 	// Billing screens at phone width, standard and Customize: every table row, control
