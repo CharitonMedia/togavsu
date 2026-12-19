@@ -667,9 +667,9 @@ func fieldsFor(kind areaKind) map[string]headerField {
 	}
 }
 
-const phoneLabelQualifier = `(work|office|home|business|company|contact|personal|day|daytime|evening|main|primary|secondary|alternate|alternative|other|preferred|direct|number|no|extension|ext|mobile|cell|cellular|fax)`
+const phoneLabelQualifier = `(work|office|home|business|company|contact|personal|day|daytime|evening|main|primary|secondary|alternate|alternative|other|preferred|direct|numbers?|nos?|extensions?|exts?|mobiles?|cells?|cellular|fax(es)?)`
 
-var phoneLabel = regexp.MustCompile(`^` + phoneLabelQualifier + `*(phone|telephone|tel|mobile|cell|cellular|fax)` + phoneLabelQualifier + `*$`)
+var phoneLabel = regexp.MustCompile(`^` + phoneLabelQualifier + `*(phones?|telephones?|tels?|mobiles?|cells?|cellular|fax(es)?)` + phoneLabelQualifier + `*$`)
 var archiveLabel = regexp.MustCompile(`^(is|was|contact|company|record|date)*(archive|archived|archival)(status|state|flag|indicator|date|yn|yesno|truefalse|boolean)?$`)
 
 func unresolvedContactHeader(key string) (headerField, bool) {

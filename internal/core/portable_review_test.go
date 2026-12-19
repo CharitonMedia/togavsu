@@ -364,15 +364,17 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 	const companyName = "Synthetic Native Organization"
 	const heldCompany = "Synthetic Organization With Unmapped Phones"
 	const heldMobileCompany = "Synthetic Organization With Unmapped Mobile"
+	const heldPluralCompany = "Synthetic Organization With Work Phones"
 	contactCSV := []byte("MyCase ID,First Name,Work Phone,Work Phone\nMC-1," + contactName + ",555-0101,555-0102\n")
 	genericPhoneCSV := []byte("MyCase ID,First Name,Phone\nMC-5," + contactName + ",555-0105\n")
 	paddedPhoneCSV := []byte("MyCase ID,First Name,Work Phone \nMC-6," + contactName + ",555-0106\n")
 	paddedArchivedCSV := []byte("MyCase ID,First Name,Archived \nMC-7," + contactName + ",yes\n")
 	caseCSV := []byte("MyCase ID,Open Date\nMC-2,01/01/2026\n")
-	backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company,Work Phone,Work Phone,Phone (Mobile),Automobile,Archivist\n"+
-		"MC-3,"+companyName+",,,,Sedan,Ada\n"+
-		"MC-4,"+heldCompany+",555-0103,555-0104,,,\n"+
-		"MC-5,"+heldMobileCompany+",,,555-0105,,\n")
+	backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company,Work Phone,Work Phone,Phone (Mobile),Work Phones,Automobile,Archivist\n"+
+		"MC-3,"+companyName+",,,,,Sedan,Ada\n"+
+		"MC-4,"+heldCompany+",555-0103,555-0104,,,,\n"+
+		"MC-5,"+heldMobileCompany+",,,555-0105,,,\n"+
+		"MC-6,"+heldPluralCompany+",,,,555-0106,,\n")
 
 	for _, tc := range []struct {
 		name, format, entity string
@@ -396,8 +398,9 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 		{"cellular phone wording", "mycase_contacts", "contacts", []string{"contacts:MC-18"}, []byte("MyCase ID,First Name,Cellular Phone\nMC-18," + contactName + ",555-0118\n")},
 		{"parenthesized phone type", "mycase_contacts", "contacts", []string{"contacts:MC-19"}, []byte("MyCase ID,First Name,Phone (Mobile)\nMC-19," + contactName + ",555-0119\n")},
 		{"archive flag with value hints", "mycase_contacts", "contacts", []string{"contacts:MC-20"}, []byte("MyCase ID,First Name,Archived (Yes/No)\nMC-20," + contactName + ",Yes\n")},
+		{"plural phone label", "mycase_contacts", "contacts", []string{"contacts:MC-21"}, []byte("MyCase ID,First Name,Phones\nMC-21," + contactName + ",555-0121\n")},
 		{"cases", "mycase_cases", "matters", []string{"matters:MC-2"}, caseCSV},
-		{"companies backup", "mycase_backup", "contacts", []string{"companies:MC-3", "companies:MC-4", "companies:MC-5"}, backup},
+		{"companies backup", "mycase_backup", "contacts", []string{"companies:MC-3", "companies:MC-4", "companies:MC-5", "companies:MC-6"}, backup},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rh := newReviewHarness(t)
@@ -463,9 +466,9 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 				if tc.format == "mycase_backup" && (!strings.Contains(page, companyName) || !strings.Contains(page, "Approve every eligible contact")) {
 					t.Fatal("valid company missing from contact approval after evidence confirmation")
 				}
-				if tc.format == "mycase_backup" && (strings.Contains(page, heldCompany) || strings.Contains(page, heldMobileCompany) ||
-					strings.Contains(page, "555-0103") || strings.Contains(page, "555-0105") ||
-					!strings.Contains(page, "Contacts with source fields this importer cannot map: <strong>2</strong>")) {
+				if tc.format == "mycase_backup" && (strings.Contains(page, heldCompany) || strings.Contains(page, heldMobileCompany) || strings.Contains(page, heldPluralCompany) ||
+					strings.Contains(page, "555-0103") || strings.Contains(page, "555-0105") || strings.Contains(page, "555-0106") ||
+					!strings.Contains(page, "Contacts with source fields this importer cannot map: <strong>3</strong>")) {
 					t.Fatal("company with unresolved phones was not excluded from contact approval")
 				}
 			}
