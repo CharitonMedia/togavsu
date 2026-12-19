@@ -148,6 +148,41 @@ func TestAgentMovesPanelsOnAPage(t *testing.T) {
 	}
 }
 
+// A repeated movePanel with the same Idempotency-Key returns the stored layout and does
+// not move, audit, or publish again. The same key with a different body conflicts.
+func TestMovePanelReplaysStoredResponse(t *testing.T) {
+	e := newEnv(t)
+	e.matter("Estate of Reed", nil)
+	path := "/api/v1/me/layout/panels/files/up?page=matter-files"
+	body := map[string]any{"past": "folders"}
+	first := e.staff.do("POST", path, body, "Idempotency-Key", "move-1")
+	if first.code != http.StatusOK {
+		t.Fatalf("move: %d %s", first.code, first.body)
+	}
+	order := panelOrder(t, first)
+	again := e.staff.do("POST", path, body, "Idempotency-Key", "move-1")
+	if again.code != http.StatusOK || panelOrder(t, again) != order {
+		t.Fatalf("replay %d %s", again.code, again.body)
+	}
+	if got := panelOrder(t, e.staff.must(http.StatusOK, "GET", "/api/v1/me/layout?page=matter-files", nil)); got != order {
+		t.Fatalf("replay moved the panel again: %s want %s", got, order)
+	}
+	conflict := e.staff.do("POST", path, map[string]any{"past": "upload"}, "Idempotency-Key", "move-1")
+	if conflict.code != http.StatusConflict || !strings.Contains(conflict.body, "idempotency_conflict") {
+		t.Fatalf("changed body: %d %s", conflict.code, conflict.body)
+	}
+	if got := panelOrder(t, e.staff.must(http.StatusOK, "GET", "/api/v1/me/layout?page=matter-files", nil)); got != order {
+		t.Fatalf("conflict moved the panel: %s", got)
+	}
+	var events, audits int
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM events WHERE action = 'layout.updated' AND actor_id = $1`, e.staff.id).Scan(&events); err != nil || events != 1 {
+		t.Fatalf("layout.updated events %d %v", events, err)
+	}
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity = 'layout' AND field = 'matter-files/files/up' AND actor_id = $1`, e.staff.id).Scan(&audits); err != nil || audits != 1 {
+		t.Fatalf("panel audit rows %d %v", audits, err)
+	}
+}
+
 // An admin customizes a page and saves the arrangement as the layout staff start from.
 // A new staff user sees it; a staff user cannot set or read role layouts; home's role
 // layouts are unchanged; the setup bar offers the picker to admins only.
@@ -224,22 +259,30 @@ func TestAdminSetsRoleStartingLayoutForAPage(t *testing.T) {
 	if !strings.Contains(homeBefore, `"page":"home"`) || !strings.Contains(homeBefore, "upcoming-deadlines") {
 		t.Fatalf("home role layout %s", homeBefore)
 	}
+	var audited int
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity = 'role_layout' AND field = 'staff/matter-files' AND actor_id = $1`, e.admin.id).Scan(&audited); err != nil || audited < 1 {
+		t.Fatalf("role layout audit rows %d %v", audited, err)
+	}
+	var published int
+	if err := e.app.Pool.QueryRow(`SELECT count(*) FROM events WHERE action = 'setting.updated' AND summary = 'Starting layout for staff on matter-files'`).Scan(&published); err != nil || published < 1 {
+		t.Fatalf("role layout events %d %v", published, err)
+	}
 
-	// Migration 2051 down keeps home's role layouts and drops the pages'; up again
-	// gives the kept rows page home.
+	// Migration 2420 down drops page role layouts and keeps home's. Up creates the
+	// page table again; home still reads from role_layouts.
 	ms, err := dashboard.Migrations()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var up, down string
 	for _, m := range ms {
-		if m.Version == 2051 {
+		if m.Version == 2420 {
 			parts := strings.SplitN(m.SQL, "-- +goose Down", 2)
 			up, down = strings.TrimPrefix(parts[0], "-- +goose Up"), parts[1]
 		}
 	}
 	if up == "" || down == "" {
-		t.Fatal("migration 2051 has no up and down")
+		t.Fatal("migration 2420 has no up and down")
 	}
 	pool, err := db.OpenPostgres(e.dsn, "core")
 	if err != nil {
@@ -255,22 +298,22 @@ func TestAdminSetsRoleStartingLayoutForAPage(t *testing.T) {
 		}
 		return n
 	}
-	if n := count(`SELECT count(*) FROM role_layouts WHERE page = 'matter-files'`); n != 2 {
+	if n := count(`SELECT count(*) FROM role_page_layouts WHERE page = 'matter-files'`); n != 2 {
 		t.Fatalf("page role layouts before down: %d", n)
 	}
 	if _, err := pool.ExecContext(ctx, down); err != nil {
 		t.Fatalf("down: %v", err)
 	}
-	if n := count(`SELECT count(*) FROM role_layouts`); n != 1 {
-		t.Fatalf("role layouts after down: %d", n)
+	if n := count(`SELECT count(*) FROM role_layouts WHERE role = 'staff' AND widgets LIKE '%upcoming-deadlines%'`); n != 1 {
+		t.Fatalf("home role layouts after down: %d", n)
 	}
-	if n := count(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'role_layouts' AND column_name = 'page'`); n != 0 {
-		t.Fatal("page column left after down")
+	if n := count(`SELECT count(*) FROM information_schema.tables WHERE table_name = 'role_page_layouts'`); n != 0 {
+		t.Fatal("role_page_layouts left after down")
 	}
 	if _, err := pool.ExecContext(ctx, up); err != nil {
 		t.Fatalf("up: %v", err)
 	}
-	if n := count(`SELECT count(*) FROM role_layouts WHERE role = 'staff' AND page = 'home' AND widgets LIKE '%upcoming-deadlines%'`); n != 1 {
+	if n := count(`SELECT count(*) FROM role_layouts WHERE role = 'staff' AND widgets LIKE '%upcoming-deadlines%'`); n != 1 {
 		t.Fatalf("home row after up: %d", n)
 	}
 	if got := e.admin.must(http.StatusOK, "GET", "/api/v1/role-layouts/staff", nil).body; got != homeBefore {

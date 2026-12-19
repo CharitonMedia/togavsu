@@ -15,6 +15,15 @@
 
 {{define "pp-practice-matter-close-close"}}<form method="post" action="/practice/matters/{{.Matter.Matter.ID}}/close">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{if .Warnings}}
+  <section class="warn" id="close-warning">
+    <h3>Money is still owed or held on this matter</h3>
+    <ul>
+    {{range .Warnings}}<li data-warning="{{.Code}}">{{.Detail}}</li>{{end}}
+    </ul>
+    <p>You can still close it.</p>
+  </section>
+  {{end}}
   <input type="hidden" name="acknowledge" value="1">
   <p><label>Close reason (optional)<br><input name="reason"></label></p>
   <button type="submit">Close matter</button>

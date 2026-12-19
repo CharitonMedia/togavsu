@@ -149,7 +149,7 @@ var payPanels = template.Must(template.New("pay-panels").Parse(`{{$l := .Layout}
 {{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
 <div class="matter-grid billing-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "pay-panel" ($.Cell $p $i $main)}}{{else}}{{if $l.Panels}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
+    {{range $i, $p := $main}}{{template "pay-panel" ($.Cell $p $i $main)}}{{else}}{{if and $l.Panels (not $side)}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "pay-panel" ($.Cell $p $i $side)}}{{end}}

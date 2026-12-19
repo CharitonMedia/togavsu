@@ -25,7 +25,7 @@
 {{$l := $s.Layout}}{{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
 <div class="contact-hub{{if not $side}} one{{end}}">
   <div class="contact-col">
-    {{range $i, $p := $main}}{{template "contact-panel" ($.ContactCell $p $i $main)}}{{else}}{{template "contact-all-hidden" $}}{{end}}
+    {{range $i, $p := $main}}{{template "contact-panel" ($.ContactCell $p $i $main)}}{{else}}{{if not $side}}{{template "contact-all-hidden" $}}{{end}}{{end}}
   </div>
   {{if $side}}<div class="contact-col contact-side">
     {{range $i, $p := $side}}{{template "contact-panel" ($.ContactCell $p $i $side)}}{{end}}

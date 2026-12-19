@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -10,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -119,6 +122,12 @@ type Deps struct {
 	ModuleNotifyKinds func(ctx context.Context) ([]ModuleNotifyGroup, error)
 	Now               func() time.Time
 	IDs               func() (domain.ID, error)
+	// Audit records layout changes in the same transaction as the write. Nil skips the
+	// log, which package tests do.
+	Audit *audit.Service
+	// Pool is the core pool Audit and PublishEvent join. It is the pool Store uses.
+	// Nil skips the transaction and the event.
+	Pool *sql.DB
 }
 
 // Service is the dashboard application service.
@@ -350,6 +359,44 @@ func rolePage(page string) string {
 	return page
 }
 
+// commitLayout runs write, then records change and, when action is set, publishes that
+// event. With a pool they share one transaction, so a failed audit rolls the write
+// back and a replay that skips write publishes nothing.
+func (s *Service) commitLayout(ctx context.Context, p domain.Principal, change audit.Change, action, summary string, write func(context.Context) error) error {
+	run := func(ctx context.Context) error {
+		if err := write(ctx); err != nil {
+			return err
+		}
+		if s.d.Audit != nil && change.Entity != "" {
+			if _, err := s.d.Audit.Record(ctx, p, change); err != nil {
+				return err
+			}
+		}
+		if s.d.Pool == nil || action == "" {
+			return nil
+		}
+		id, err := s.d.IDs()
+		if err != nil {
+			return err
+		}
+		now := s.d.Now().UTC()
+		by := p.EventActor()
+		return db.PublishEvent(ctx, audit.Conn(ctx, s.d.Pool), domain.Event{
+			Meta: domain.Meta{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: by}, ModuleID: p.ModuleID,
+			ActorKind: p.EventActorKind(), ActorID: by, Action: action, RecordType: change.Entity,
+			RecordID: change.EntityID, Summary: summary,
+		})
+	}
+	if s.d.Pool == nil {
+		return run(ctx)
+	}
+	return audit.WithTx(ctx, s.d.Pool, run)
+}
+
+func layoutChange(p domain.Principal, entity, field, old, new, reason string) audit.Change {
+	return audit.Change{Entity: entity, EntityID: p.UserID, Field: field, Old: old, New: new, Reason: reason}
+}
+
 // RoleDefault returns the admin's home layout for role, or the built-in one.
 func (s *Service) RoleDefault(ctx context.Context, role domain.Role) (RoleLayout, error) {
 	return s.RoleDefaultOn(ctx, role, HomePage)
@@ -442,7 +489,22 @@ func (s *Service) SetRoleLayoutOn(ctx context.Context, p domain.Principal, role,
 	if l.Widgets == nil {
 		l.Widgets = []LayoutWidget{}
 	}
-	if err := s.d.Store.PutRoleLayout(ctx, l); err != nil {
+	prev, _, err := s.d.Store.RoleLayout(ctx, r, page)
+	if err != nil {
+		return RoleLayout{}, err
+	}
+	oldRaw, err := encodeWidgets(prev.Widgets)
+	if err != nil {
+		return RoleLayout{}, err
+	}
+	newRaw, err := encodeWidgets(l.Widgets)
+	if err != nil {
+		return RoleLayout{}, err
+	}
+	if err := s.commitLayout(ctx, p, layoutChange(p, "role_layout", string(r)+"/"+page, oldRaw, newRaw, "setting.updated"),
+		"setting.updated", "Starting layout for "+string(r)+" on "+page, func(ctx context.Context) error {
+			return s.d.Store.PutRoleLayout(ctx, l)
+		}); err != nil {
 		return RoleLayout{}, err
 	}
 	return l, nil

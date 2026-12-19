@@ -189,6 +189,7 @@ type planFormView struct {
 	Preview                    *billing.PaymentPlan
 	PreviewIDs                 []domain.ID
 	Submit                     string
+	Editing                    bool
 	// page is the form's layout page (new or change), back the address its layout
 	// forms return to, and who the viewer it is arranged for.
 	page, back string
@@ -211,6 +212,7 @@ var planForm = template.Must(template.New("form").Funcs(planFuncs).Parse(`{{defi
 <p><label>Where the money goes<br><select name="destination">{{range .Destinations}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label></p>
 {{if .Invoices}}<fieldset><legend>Invoices an operating plan pays, oldest first</legend>{{range .Invoices}}<p><label><input type="checkbox" name="invoice_ids" value="{{.ID}}"{{if .Checked}} checked{{end}}> Invoice {{.Number}}, {{money .Balance}} due</label></p>{{end}}</fieldset>{{end}}
 <p><label>Note to the client (optional)<br><textarea name="note">{{.In.Note}}</textarea></label></p>
+{{if .Editing}}<input type="hidden" name="edit" value="1">{{end}}
 <button type="submit">Show the schedule</button>
 </form>{{end}}
 {{define "schedule"}}{{with .Preview}}<div id="plan-schedule">
@@ -219,7 +221,7 @@ var planForm = template.Must(template.New("form").Funcs(planFuncs).Parse(`{{defi
 {{range .Installments}}<tr><td>{{.Number}}</td><td>{{day .DueOn}}</td><td class="num">{{money .AmountCents}}</td></tr>{{end}}
 </tbody></table>
 <p>{{where .}}</p>
-</div>{{end}}{{end}}
+</div>{{else}}<p id="plan-schedule">Show the schedule to see the installments here.</p>{{end}}{{end}}
 {{define "send"}}{{with .Preview}}<form method="post" action="{{$.Action}}">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="idempotency_key" value="{{$.Key}}">
@@ -235,7 +237,7 @@ var planForm = template.Must(template.New("form").Funcs(planFuncs).Parse(`{{defi
 {{range $.PreviewIDs}}<input type="hidden" name="invoice_ids" value="{{.}}">
 {{end}}<input type="hidden" name="note" value="{{.Note}}">
 <button type="submit">{{$.Submit}}</button>
-</form>{{end}}{{end}}`))
+</form>{{else}}<p id="plan-send">Show the schedule, then send the plan from here.</p>{{end}}{{end}}`))
 
 // planFormProblem is the plan form's error, above its panels.
 var planFormProblem = template.Must(template.New("problem").Parse(`{{if .}}<p role="alert">{{.}}</p>
@@ -243,7 +245,59 @@ var planFormProblem = template.Must(template.New("problem").Parse(`{{if .}}<p ro
 
 // planInput reads the plan form's fields.
 func planInput(r *http.Request) (billing.PlanInput, error) {
-	f := r.PostForm
+	return planInputFrom(r.PostForm)
+}
+
+// planDraftValues is the plan being prepared, carried on the layout return address so
+// Customize and panel moves reopen the same terms and, when preview is set, the schedule.
+func planDraftValues(in billing.PlanInput, preview bool) url.Values {
+	v := url.Values{}
+	if in.MatterID != "" {
+		v.Set("matter_id", string(in.MatterID))
+	}
+	if in.PayerContactID != "" {
+		v.Set("payer_contact_id", string(in.PayerContactID))
+	}
+	dollars := planFuncs["dollars"].(func(domain.Cents) string)
+	if total := dollars(in.TotalCents); total != "" {
+		v.Set("total", total)
+	}
+	if down := dollars(in.DownPaymentCents); down != "" {
+		v.Set("down_payment", down)
+	}
+	if in.InstallmentCount > none {
+		v.Set("installment_count", strconv.Itoa(in.InstallmentCount))
+	}
+	if in.Interval != "" {
+		v.Set("interval", in.Interval)
+	}
+	if in.FirstOn != "" {
+		v.Set("first_on", in.FirstOn)
+	}
+	if in.Destination != "" {
+		v.Set("destination", in.Destination)
+	}
+	if in.Note != "" {
+		v.Set("note", in.Note)
+	}
+	for _, id := range in.InvoiceIDs {
+		v.Add("invoice_ids", string(id))
+	}
+	if preview {
+		v.Set("preview", "1")
+	}
+	return v
+}
+
+func planBack(action string, in billing.PlanInput, preview bool) string {
+	v := planDraftValues(in, preview)
+	if len(v) == 0 {
+		return action
+	}
+	return action + "?" + v.Encode()
+}
+
+func planInputFrom(f url.Values) (billing.PlanInput, error) {
 	in := billing.PlanInput{
 		MatterID: domain.ID(f.Get("matter_id")), PayerContactID: domain.ID(f.Get("payer_contact_id")),
 		Interval: f.Get("interval"), FirstOn: strings.TrimSpace(f.Get("first_on")), Destination: f.Get("destination"), Note: f.Get("note"),
@@ -273,9 +327,9 @@ func planInput(r *http.Request) (billing.PlanInput, error) {
 // planFormView fills the form's choices for the matter as p sees it.
 func (a *App) planFormView(ctx context.Context, r *http.Request, p domain.Principal, action string, in billing.PlanInput) (planFormView, error) {
 	view := planFormView{Action: action, CSRF: csrfOf(r), Key: pageKey(), Matter: in.MatterID, In: in, Submit: "Send the plan", who: p,
-		page: billing.LayoutPlanEdit, back: action}
+		page: billing.LayoutPlanEdit, back: planBack(action, in, false), Editing: r.URL.Query().Get("edit") == "1"}
 	if action == "/billing/plans/new" {
-		view.page, view.back = billing.LayoutPlanNew, action+"?matter_id="+url.QueryEscape(string(in.MatterID))
+		view.page = billing.LayoutPlanNew
 	}
 	mv, err := a.Practice.GetMatter(ctx, p, in.MatterID)
 	if err != nil {
@@ -346,12 +400,38 @@ func (a *App) newPlanPage(w http.ResponseWriter, r *http.Request) {
 		planOutcome(w, r, false, "New payment plan", "", domain.Conflict(why), planLink{"/practice/matters/" + string(matter), "Back to the matter"})
 		return
 	}
-	view, err := a.planFormView(r.Context(), r, p, "/billing/plans/new", billing.PlanInput{MatterID: matter})
+	in := billing.PlanInput{MatterID: matter}
+	if r.URL.Query().Get("total") != "" || r.URL.Query().Get("preview") == "1" {
+		parsed, err := planInputFrom(r.URL.Query())
+		if err != nil {
+			planFail(w, r, false, err)
+			return
+		}
+		in = parsed
+	}
+	view, err := a.planFormView(r.Context(), r, p, "/billing/plans/new", in)
 	if err != nil {
 		planFail(w, r, false, err)
 		return
 	}
+	a.attachPlanPreview(r, p, "/billing/plans/new", in, &view)
 	a.renderPlanForm(w, r, "New payment plan", view)
+}
+
+// attachPlanPreview fills the schedule and send panels from a preview when the address
+// asks for one, and points layout navigation back at that same draft.
+func (a *App) attachPlanPreview(r *http.Request, p domain.Principal, action string, in billing.PlanInput, view *planFormView) {
+	if r.URL.Query().Get("preview") != "1" {
+		return
+	}
+	preview, err := a.Billing.PreviewPlan(r.Context(), p, in)
+	if err != nil {
+		view.Problem = planProblem(err)
+		return
+	}
+	view.Preview, view.PreviewIDs = &preview, preview.InvoiceIDs
+	view.Submit = "Send the plan to " + preview.PayerName
+	view.back = planBack(action, in, true)
 }
 
 // planFormPost previews the plan or, on the second step, saves it.
@@ -364,6 +444,11 @@ func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action
 	if err := r.ParseForm(); err != nil {
 		planFail(w, r, false, domain.Invalid("form", "The form couldn't be read. Reload the page and try again."))
 		return
+	}
+	if r.PostForm.Get("edit") == "1" {
+		q := r.URL.Query()
+		q.Set("edit", "1")
+		r.URL.RawQuery = q.Encode()
 	}
 	in, inErr := planInput(r)
 	view, err := a.planFormView(r.Context(), r, p, action, in)
@@ -385,6 +470,7 @@ func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action
 		}
 		view.Preview, view.PreviewIDs = &preview, preview.InvoiceIDs
 		view.Submit = "Send the plan to " + preview.PayerName
+		view.back = planBack(action, in, true)
 		a.renderPlanForm(w, r, title, view)
 		return
 	}
@@ -451,10 +537,28 @@ func (a *App) editPlanPage(w http.ResponseWriter, r *http.Request) {
 	}
 	in := billing.PlanInput{MatterID: plan.MatterID, PayerContactID: plan.PayerContactID, TotalCents: plan.TotalCents, DownPaymentCents: plan.DownPaymentCents,
 		InstallmentCount: plan.InstallmentCount, Interval: plan.Interval, FirstOn: plan.FirstOn, Destination: plan.Destination, InvoiceIDs: plan.InvoiceIDs, Note: plan.Note}
-	view, err := a.planFormView(r.Context(), r, p, "/billing/plans/"+string(plan.ID)+"/edit", in)
+	action := "/billing/plans/" + string(plan.ID) + "/edit"
+	if r.URL.Query().Get("total") != "" || r.URL.Query().Get("preview") == "1" {
+		if parsed, err := planInputFrom(r.URL.Query()); err == nil {
+			in = parsed
+		}
+	}
+	view, err := a.planFormView(r.Context(), r, p, action, in)
 	if err != nil {
 		planFail(w, r, false, err)
 		return
+	}
+	// The saved plan is a complete draft, so Schedule and Send stay available while the
+	// page is customized. A return from Customize carries preview=1 and the same terms.
+	if r.URL.Query().Get("preview") == "1" {
+		a.attachPlanPreview(r, p, action, in, &view)
+	} else {
+		preview, err := a.Billing.PreviewPlan(r.Context(), p, in)
+		if err == nil {
+			view.Preview, view.PreviewIDs = &preview, preview.InvoiceIDs
+			view.Submit = "Send the plan to " + preview.PayerName
+			view.back = planBack(action, in, true)
+		}
 	}
 	a.renderPlanForm(w, r, "Change payment plan", view)
 }

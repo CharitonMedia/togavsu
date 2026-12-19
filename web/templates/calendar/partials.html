@@ -16,7 +16,7 @@ Customize mode each panel's buttons and the hidden panels. */}}
 {{$main := .Layout.In "" false false}}{{$side := .Layout.In "" true false}}
 <div class="matter-grid cal-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "cal-panel" ($v.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $v.Layout.Editing}} Click Customize to show one.{{end}}</p>{{end}}
+    {{range $i, $p := $main}}{{template "cal-panel" ($v.Cell $p $i $main)}}{{else}}{{if not $side}}<p class="muted">Every panel on this page is hidden.{{if not $v.Layout.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "cal-panel" ($v.Cell $p $i $side)}}{{end}}

@@ -45,6 +45,10 @@ type Handler struct {
 	// by admin.html under .AICalls); the core's module runtime checks the admin role and
 	// matter walls, as GET /api/v1/ai/calls does. Nil shows the tab's settings only.
 	AICalls func(r *http.Request, p domain.Principal) (any, error)
+	// Idem runs one write once per caller, operation and Idempotency-Key, replaying the
+	// stored response and refusing a reused key whose body changed. The core sets it to
+	// its stored-response table. Nil runs the write on every request.
+	Idem func(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(context.Context) (int, any, error)) (status int, out any, replay bool, err error)
 
 	// tpl is the parsed set. It never runs: each render runs a clone whose "when" is bound
 	// to the request's firm time zone (zoned).
@@ -423,16 +427,43 @@ func (h *Handler) movePanelJSON(w http.ResponseWriter, r *http.Request, p domain
 		}
 	}
 	page := pageParam(r)
-	if err := h.Svc.MovePanelPast(r.Context(), p, page, r.PathValue("panel"), r.PathValue("op"), strings.TrimSpace(in.Past)); err != nil {
-		help.WriteErr(w, err)
-		return
+	panel, op := r.PathValue("panel"), r.PathValue("op")
+	body := raw
+	if len(bytes.TrimSpace(body)) == 0 {
+		body = []byte("null")
 	}
-	ws, err := h.Svc.WorkingOn(r.Context(), p, page)
+	canon, err := json.Marshal(struct {
+		Page  string          `json:"page"`
+		Panel string          `json:"panel"`
+		Op    string          `json:"op"`
+		Body  json.RawMessage `json:"body"`
+	}{page, panel, op, body})
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, h.workingLayout(r, p, page, ws))
+	run := func(ctx context.Context) (int, any, error) {
+		if err := h.Svc.MovePanelPast(ctx, p, page, panel, op, strings.TrimSpace(in.Past)); err != nil {
+			return 0, nil, err
+		}
+		ws, err := h.Svc.WorkingOn(ctx, p, page)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, h.workingLayout(r, p, page, ws), nil
+	}
+	var status int
+	var out any
+	if h.Idem != nil {
+		status, out, _, err = h.Idem(r.Context(), p, "movePanel", r.Header.Get("Idempotency-Key"), canon, run)
+	} else {
+		status, out, err = run(r.Context())
+	}
+	if err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	help.WriteJSON(w, status, out)
 }
 
 func (h *Handler) roleLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

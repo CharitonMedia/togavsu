@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -39,9 +40,9 @@ func payScreenRig(t *testing.T) (*autopayRig, []payScreenCase) {
 	offered := str(t, f.staff.must(http.StatusCreated, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": other, "total_cents": 60000,
 		"installment_count": 2, "interval": "month", "first_on": planDay(2), "destination": "trust"}).json, "id")
 	return r, []payScreenCase{
-		{"/billing/plans/new?matter_id=" + other, billing.LayoutPlanNew, []string{"matter", "terms"}, []string{"Second v. Sample", "Show the schedule"}},
+		{"/billing/plans/new?matter_id=" + other, billing.LayoutPlanNew, []string{"matter", "terms", "schedule", "send"}, []string{"Second v. Sample", "Show the schedule", "Show the schedule to see the installments here", "Show the schedule, then send the plan from here"}},
 		{"/billing/plans/" + offered, billing.LayoutPlan, []string{"details", "installments", "offered"}, []string{"Withdraw the plan", "Change the plan"}},
-		{"/billing/plans/" + offered + "/edit", billing.LayoutPlanEdit, []string{"matter", "terms"}, []string{`action="/billing/plans/` + offered + `/edit"`}},
+		{"/billing/plans/" + offered + "/edit", billing.LayoutPlanEdit, []string{"matter", "terms", "schedule", "send"}, []string{`action="/billing/plans/` + offered + `/edit"`, "Installment", "Send the plan"}},
 		{"/billing/plans/" + offered + "/phone", billing.LayoutPlanPhone, []string{"plan", "authorization", "payment"}, []string{"Read this to the client", `id="plan-form"`, `id="card-number"`}},
 		{"/billing/plans/" + taken + "/take?occurrence_id=" + url.QueryEscape(occ), billing.LayoutPlanTake, []string{"plan", "payment"}, []string{"This charges", `name="occurrence_id"`, `id="card-cvv"`}},
 		{"/billing/autopay", billing.LayoutAutopayList, []string{"about", "list"}, []string{"/billing/autopay/" + r.autopayID, "Back to payments"}},
@@ -114,10 +115,25 @@ func TestPayScreensDrawPanels(t *testing.T) {
 		t.Fatalf("preview %d", preview.code)
 	}
 	panelOrder(t, screens[0], preview.body, []string{"matter", "terms", "schedule", "send"})
-	// Customize from the preview returns to the form for the same matter.
+	// Customize from the preview keeps the terms and the schedule, so Schedule and Send
+	// can be shown and moved.
 	matter := strings.TrimPrefix(screens[0].path, "/billing/plans/new?")
-	if link := regexp.MustCompile(`<a [^>]*id="edit-layout"`).FindString(preview.body); !strings.Contains(link, `href="/billing/plans/new?`) || !strings.Contains(link, matter) {
-		t.Fatalf("the preview's Customize loses the matter: %s", link)
+	link := regexp.MustCompile(`<a [^>]*id="edit-layout"`).FindString(preview.body)
+	if !strings.Contains(link, `href="/billing/plans/new?`) || !strings.Contains(link, matter) || !strings.Contains(link, "preview=1") || !strings.Contains(link, "total=300") {
+		t.Fatalf("the preview's Customize loses the draft: %s", link)
+	}
+	href := regexp.MustCompile(`href="([^"]+)"`).FindStringSubmatch(link)
+	if href == nil {
+		t.Fatalf("customize link: %s", link)
+	}
+	custom := f.staff.must(http.StatusOK, "GET", html.UnescapeString(href[1]), nil).body
+	if !strings.Contains(custom, "Installment") || !strings.Contains(custom, "Send the plan to") || !strings.Contains(custom, `data-panel="schedule"`) || !strings.Contains(custom, `data-panel="send"`) {
+		t.Fatal("Customize dropped the schedule")
+	}
+	f.staff.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/send/hide?page="+billing.LayoutPlanNew, nil)
+	hidden := f.staff.must(http.StatusOK, "GET", html.UnescapeString(href[1]), nil).body
+	if strings.Contains(hidden, `data-panel="send"`) || !strings.Contains(hidden, "Send the plan") || !strings.Contains(hidden, `/panels/send/show`) {
+		t.Fatal("a hidden Send panel cannot be shown from Customize")
 	}
 	forms := planPageForms(t, preview.body, "/billing/plans/new")
 	if done := planSubmit(f.staff, "/billing/plans/new", forms[len(forms)-1]); done.code != http.StatusOK || !strings.Contains(done.body, "The plan is offered to") {

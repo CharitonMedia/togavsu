@@ -4862,6 +4862,7 @@ def _shell(api: Contract) -> None:
         body="PanelMove",
         response="HomeLayout",
     )
+    api.spec["paths"]["/api/v1/me/layout/panels/{panel}/{op}"]["post"]["requestBody"]["required"] = False
     api.add(
         "get",
         "/api/v1/layout-pages",

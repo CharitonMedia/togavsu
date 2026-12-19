@@ -54,6 +54,9 @@ type LayoutPages interface {
 	ModuleDefaultSetup(ctx context.Context, p domain.Principal, module, page string, id domain.ID) (dashboard.Layout, error)
 	ModuleDeleteSetup(ctx context.Context, p domain.Principal, module, page string, id domain.ID) error
 	ModuleReset(ctx context.Context, p domain.Principal, module, page string, id domain.ID) (dashboard.Layout, error)
+	ModuleRenameSetup(ctx context.Context, p domain.Principal, module, page, name string, id domain.ID) (dashboard.Layout, error)
+	ModuleOverwriteSetup(ctx context.Context, p domain.Principal, module, page string, id domain.ID) (dashboard.Layout, error)
+	ModuleSetRoleLayout(ctx context.Context, p domain.Principal, module, page, role string) (dashboard.RoleLayout, error)
 }
 
 // PageLayouts converts the manifest's layout pages for the dashboard's page registry.

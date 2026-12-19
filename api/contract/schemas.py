@@ -4921,8 +4921,13 @@ QUERY = {
     ),
     "page": _query(
         "page",
-        {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "default": "home"},
-        "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter.",
+        {
+            "type": "string",
+            "maxLength": 77,
+            "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|m\\.[a-z][a-z0-9-]{0,40}[a-z0-9]\\.[a-z][a-z0-9-]{0,31})$",
+            "default": "home",
+        },
+        "The page whose layout this is: home (the default), a core page GET /api/v1/layout-pages lists, such as matter, or a module page id m.<module>.<page>. A core id is at most 64 characters. A module id is m. plus a module id of 2 to 42 characters, a dot, and a page id of 1 to 32 characters, 77 characters at most.",
     ),
     "cursor": {
         "name": "cursor",

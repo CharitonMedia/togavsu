@@ -236,18 +236,21 @@ func (h *Handler) caller(r *http.Request) (Caller, error) {
 	return c, nil
 }
 
-// ignoreModuleContext is secrets (CORE-06) and device-context-tokens (CORE-28).
+// ignoreModuleContext is the module secret route (CORE-06) and device-context-tokens
+// (CORE-28). A layout page whose id is secrets is /layout-pages/secrets, not this route.
 func ignoreModuleContext(path string) bool {
 	rest, ok := strings.CutPrefix(path, "/api/v1/modules/")
 	if !ok {
 		return false
 	}
-	_, afterSecrets, secrets := strings.Cut(rest, "/secrets/")
-	if secrets && afterSecrets != "" {
+	_, after, ok := strings.Cut(rest, "/")
+	if !ok {
+		return false
+	}
+	if name, ok := strings.CutPrefix(after, "secrets/"); ok && name != "" {
 		return true
 	}
-	_, afterDevice, device := strings.Cut(rest, "/device-context-tokens")
-	return device && (afterDevice == "" || afterDevice == "/")
+	return after == "device-context-tokens" || strings.HasPrefix(after, "device-context-tokens/")
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, c Caller)

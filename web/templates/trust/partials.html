@@ -49,7 +49,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 {{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
 <div class="matter-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "trust-panel" ($.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}
+    {{range $i, $p := $main}}{{template "trust-panel" ($.Cell $p $i $main)}}{{else}}{{if not $side}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "trust-panel" ($.Cell $p $i $side)}}{{end}}

@@ -63,7 +63,7 @@ mux.HandleFunc("GET /review", func(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `<link rel="stylesheet" href="%s">%s<div class="matter-grid">`, modulekit.CoreStylesheet, v.Bar())
 	for _, side := range []bool{false, true} {
 		fmt.Fprintf(w, `<div class="%s">`, map[bool]string{false: "matter-main", true: "matter-side"}[side])
-		for _, p := range v.Column("", side) {
+		for _, p := range v.Column("open", side) {
 			fmt.Fprintf(w, `<section class="card panel" id="panel-%s"><div class="panel-head"><h2>%s</h2>%s</div>`,
 				p.ID, template.HTMLEscapeString(p.Title), v.Buttons(p.ID))
 			drawPanel(w, r, p.ID) // your panel body, read from the core as the viewer
@@ -71,7 +71,7 @@ mux.HandleFunc("GET /review", func(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprint(w, `</div>`)
 	}
-	fmt.Fprintf(w, `</div>%s`, v.HiddenPanels(""))
+	fmt.Fprintf(w, `</div>%s`, v.HiddenPanels("open"))
 })
 ```
 
@@ -82,15 +82,18 @@ What each piece does:
   screen's address, and asks the core for the viewer's arrangement. `action` is the frame
   address where the handler is mounted: `/m/<module>/` plus the handler's path.
 - `v.Bar()` is the setup bar: setup picker, Customize or Done, Save as, Reset, and Manage
-  setups (Open, Make default, Delete). It also shows the notice and, in Customize, a short
-  hint.
+  setups (Open, Make default, Overwrite, Rename, Delete). While an admin customizes, it
+  also offers Set starting layout. It shows the notice and, in Customize, a short hint.
+  `LayoutViewFor` copies `X-Togavsu-Session-CSRF` into each form when the core supplied it.
 - `v.Column(tab, side)` lists the shown panels of a tab ("" on a page without tabs) and
-  column, in the viewer's order. `v.Visible(id)` tells you whether a panel is shown, so
-  you can skip loading data for a hidden one.
+  column, in the viewer's order. The example above declares the `open` tab, so it passes
+  `"open"`. `v.Visible(id)` tells you whether a panel is shown, so you can skip loading
+  data for a hidden one.
 - `v.Buttons(id)` is a panel's Customize buttons (Move up, Move down, Move to the other
   column, Hide). Each move names the shown panel it passes, so hidden panels don't get
   in the way. Outside Customize it draws nothing.
-- `v.HiddenPanels(tab)` lists hidden panels with Show buttons, in Customize only.
+- `v.HiddenPanels(tab)` lists hidden panels with Show buttons, in Customize only. Pass the
+  same tab id as `Column`.
 - `LayoutFormHandler(client)` takes the forms' posts, makes the change, and sends the
   frame back with a short notice. A refused change, such as a setup name already in
   use, comes back as the notice. The return address must be a path on this site.
@@ -113,6 +116,9 @@ it stands after the call:
 | `DefaultSetup(ctx, contextToken, page, setupID)` | `POST .../setups/{setup_id}/default` |
 | `DeleteSetup(ctx, contextToken, page, setupID)` | `DELETE .../setups/{setup_id}` |
 | `Reset(ctx, contextToken, page, setupID)` | `POST .../reset` with `{"setup_id": ...}` |
+| `RenameSetup(ctx, contextToken, page, name, setupID)` | `POST .../setups/{setup_id}/rename` with `{"name": ...}` |
+| `OverwriteSetup(ctx, contextToken, page, setupID)` | `POST .../setups/{setup_id}/overwrite` |
+| `SetRoleLayout(ctx, contextToken, page, role)` | `POST .../role-layout` with `{"role": ...}` |
 
 `op` is `PanelHide`, `PanelShow`, `PanelUp`, `PanelDown`, `PanelSide`, or `PanelMain`.
 `LayoutStandard` is the setup id of the page as the manifest declares it; `Reset` with

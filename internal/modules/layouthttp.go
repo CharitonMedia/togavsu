@@ -23,8 +23,11 @@ import (
 //	POST   /api/v1/modules/{module_id}/layout-pages/{page}/setups/{setup_id}/default
 //	DELETE /api/v1/modules/{module_id}/layout-pages/{page}/setups/{setup_id}
 //	POST   /api/v1/modules/{module_id}/layout-pages/{page}/reset                {"setup_id": "..."}
+//	POST   /api/v1/modules/{module_id}/layout-pages/{page}/setups/{setup_id}/rename     {"name": "..."}
+//	POST   /api/v1/modules/{module_id}/layout-pages/{page}/setups/{setup_id}/overwrite
+//	POST   /api/v1/modules/{module_id}/layout-pages/{page}/role-layout          {"role": "staff"}
 func (h *Handler) layoutRoutes(m *http.ServeMux) {
-	handlers := []handlerFunc{h.layoutGet, h.layoutPanel, h.layoutSave, h.layoutApply, h.layoutDefault, h.layoutDelete, h.layoutReset}
+	handlers := []handlerFunc{h.layoutGet, h.layoutPanel, h.layoutSave, h.layoutApply, h.layoutDefault, h.layoutDelete, h.layoutReset, h.layoutRename, h.layoutOverwrite, h.layoutRole}
 	for i, pattern := range LayoutRoutes {
 		m.HandleFunc(pattern, h.scoped("", handlers[i]))
 	}
@@ -42,6 +45,9 @@ var LayoutRoutes = []string{
 	"POST " + layoutBase + "/setups/{setup_id}/default",
 	"DELETE " + layoutBase + "/setups/{setup_id}",
 	"POST " + layoutBase + "/reset",
+	"POST " + layoutBase + "/setups/{setup_id}/rename",
+	"POST " + layoutBase + "/setups/{setup_id}/overwrite",
+	"POST " + layoutBase + "/role-layout",
 }
 
 const layoutBase = "/api/v1/modules/{module_id}/layout-pages/{page}"
@@ -124,6 +130,33 @@ func (h *Handler) layoutDefault(w http.ResponseWriter, r *http.Request, c Caller
 func (h *Handler) layoutDelete(w http.ResponseWriter, r *http.Request, c Caller) {
 	h.layoutWrite(w, r, c, nil, func(pages LayoutPages, module, page string) error {
 		return pages.ModuleDeleteSetup(r.Context(), c.Principal, module, page, domain.ID(r.PathValue("setup_id")))
+	})
+}
+
+func (h *Handler) layoutRename(w http.ResponseWriter, r *http.Request, c Caller) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	h.layoutWrite(w, r, c, &in, func(pages LayoutPages, module, page string) error {
+		_, err := pages.ModuleRenameSetup(r.Context(), c.Principal, module, page, in.Name, domain.ID(r.PathValue("setup_id")))
+		return err
+	})
+}
+
+func (h *Handler) layoutOverwrite(w http.ResponseWriter, r *http.Request, c Caller) {
+	h.layoutWrite(w, r, c, nil, func(pages LayoutPages, module, page string) error {
+		_, err := pages.ModuleOverwriteSetup(r.Context(), c.Principal, module, page, domain.ID(r.PathValue("setup_id")))
+		return err
+	})
+}
+
+func (h *Handler) layoutRole(w http.ResponseWriter, r *http.Request, c Caller) {
+	var in struct {
+		Role string `json:"role"`
+	}
+	h.layoutWrite(w, r, c, &in, func(pages LayoutPages, module, page string) error {
+		_, err := pages.ModuleSetRoleLayout(r.Context(), c.Principal, module, page, in.Role)
+		return err
 	})
 }
 

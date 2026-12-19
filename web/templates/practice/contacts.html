@@ -2,7 +2,7 @@
 {{$l := .ContactScreen.Layout}}{{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
 <div class="matter-grid contacts-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "contact-panel" ($.ContactCell $p $i $main)}}{{else}}{{template "contact-all-hidden" $}}{{end}}
+    {{range $i, $p := $main}}{{template "contact-panel" ($.ContactCell $p $i $main)}}{{else}}{{if not $side}}{{template "contact-all-hidden" $}}{{end}}{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "contact-panel" ($.ContactCell $p $i $side)}}{{end}}

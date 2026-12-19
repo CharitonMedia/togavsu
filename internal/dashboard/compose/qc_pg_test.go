@@ -466,3 +466,34 @@ func TestRestoreOutageInBrowser(t *testing.T) {
 		t.Fatal("the second phone change was not audited")
 	}
 }
+
+// TestLayoutRepairVisualQC opens the close-matter and new-plan screens in Chrome and
+// checks the warning and the schedule stay on the page, with no console errors.
+func TestLayoutRepairVisualQC(t *testing.T) {
+	mods := os.Getenv("TOGAVSU_UI_QC_NODE_MODULES")
+	if mods == "" || os.Getenv("CHROME") == "" {
+		t.Skip("TOGAVSU_UI_QC_NODE_MODULES and CHROME are not set")
+	}
+	e := newEnv(t)
+	id, _, _ := e.matter("Estate of Visual", nil)
+	now := time.Now().UTC()
+	invID, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.Store.PutInvoice(context.Background(), domain.Invoice{Meta: domain.Meta{ID: invID, CreatedAt: now, UpdatedAt: now, CreatedBy: domain.ID(e.admin.id)},
+		MatterID: domain.ID(id), Number: "INV-VIS", Status: "sent", BalanceDueCents: 6400, IssuedOn: "2026-05-01"}); err != nil {
+		t.Fatal(err)
+	}
+	e.staff.must(http.StatusOK, "PUT", "/api/v1/me/layout?page=practice-matter-close", map[string]any{"widgets": []map[string]any{
+		{"widget_id": "money", "x": 0, "y": 0, "w": 8, "h": 1, "hidden": true},
+		{"widget_id": "close", "x": 8, "y": 0, "w": 4, "h": 1},
+	}})
+	out := t.TempDir()
+	runQCPlan(t, e, []qcPage{
+		{Name: "close-warning", Role: "staff", Path: "/practice/matters/" + id + "/close",
+			Texts: []string{"Money is still owed or held on this matter", "Close matter"}, Absent: []string{"Every panel on this page is hidden"}},
+		{Name: "plan-schedule", Role: "staff", Path: "/billing/plans/new?matter_id=" + id,
+			Texts: []string{"Show the schedule", "Schedule", "Send the plan"}},
+	}, out, mods, map[string]*client{"staff": e.staff})
+}

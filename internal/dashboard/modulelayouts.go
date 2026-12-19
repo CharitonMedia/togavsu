@@ -70,6 +70,15 @@ type ModuleArrangement struct {
 	Current    string `json:"current"`
 	SetupLimit int    `json:"setup_limit"`
 	CanSave    bool   `json:"can_save"`
+	// Roles are the roles an admin may give this page's current arrangement as their
+	// starting layout. Empty for everyone else.
+	Roles []ModuleRole `json:"roles,omitempty"`
+}
+
+// ModuleRole is one role in the setup bar's starting-layout picker.
+type ModuleRole struct {
+	Role  string `json:"role"`
+	Label string `json:"label"`
 }
 
 // ModulePanel is one panel as the viewer arranged it. Order is its place in its column.
@@ -142,6 +151,15 @@ func (s *Service) ModuleArrange(ctx context.Context, p domain.Principal, module,
 	limit := s.LayoutLimit(ctx)
 	a := ModuleArrangement{Page: id, Title: def.Title, Tabs: []LayoutTab{}, Panels: []ModulePanel{}, Setups: []ModuleSetup{}, Options: []ModuleSetup{},
 		SetupLimit: limit, CanSave: len(ls) < limit}
+	if p.HasRole(domain.RoleAdmin) {
+		roles := allStaff
+		if def.Admin {
+			roles = []domain.Role{domain.RoleAdmin}
+		}
+		for _, role := range roles {
+			a.Roles = append(a.Roles, ModuleRole{Role: string(role), Label: capitalize(string(role))})
+		}
+	}
 	for _, t := range def.Tabs {
 		a.Tabs = append(a.Tabs, LayoutTab{ID: t.ID, Title: t.Title})
 	}
@@ -188,11 +206,17 @@ func (s *Service) ModuleSaveSetup(ctx context.Context, p domain.Principal, modul
 	if err != nil {
 		return Layout{}, err
 	}
-	l, err := s.SaveLayoutOn(ctx, p, id, name, ws)
-	if err != nil || !makeDefault {
-		return l, err
-	}
-	return s.SetDefaultLayoutOn(ctx, p, id, l.ID)
+	var l Layout
+	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "save", "", name, "layout.saved"), "", "Saved setup "+name+" on "+id, func(ctx context.Context) error {
+		var err error
+		l, err = s.SaveLayoutOn(ctx, p, id, name, ws)
+		if err != nil || !makeDefault {
+			return err
+		}
+		l, err = s.SetDefaultLayoutOn(ctx, p, id, l.ID)
+		return err
+	})
+	return l, err
 }
 
 // ModuleApplySetup opens one of the viewer's saved setups of module's page, or the
@@ -202,7 +226,13 @@ func (s *Service) ModuleApplySetup(ctx context.Context, p domain.Principal, modu
 	if err != nil {
 		return Layout{}, err
 	}
-	return s.ApplyLayoutOn(ctx, p, id, setup)
+	var l Layout
+	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "apply", "", string(setup), "layout.applied"), "", "Opened a setup on "+id, func(ctx context.Context) error {
+		var err error
+		l, err = s.ApplyLayoutOn(ctx, p, id, setup)
+		return err
+	})
+	return l, err
 }
 
 // ModuleDefaultSetup makes a saved setup the viewer's default for module's page and
@@ -212,14 +242,17 @@ func (s *Service) ModuleDefaultSetup(ctx context.Context, p domain.Principal, mo
 	if err != nil {
 		return Layout{}, err
 	}
-	l, err := s.SetDefaultLayoutOn(ctx, p, id, setup)
-	if err != nil {
-		return Layout{}, err
-	}
-	if _, err := s.ApplyLayoutOn(ctx, p, id, l.ID); err != nil {
-		return Layout{}, err
-	}
-	return l, nil
+	var l Layout
+	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "default", "", string(setup), "layout.default_set"), "", "Default setup on "+id, func(ctx context.Context) error {
+		var err error
+		l, err = s.SetDefaultLayoutOn(ctx, p, id, setup)
+		if err != nil {
+			return err
+		}
+		_, err = s.ApplyLayoutOn(ctx, p, id, l.ID)
+		return err
+	})
+	return l, err
 }
 
 // ModuleDeleteSetup deletes one of the viewer's saved setups of module's page. A setup
@@ -236,7 +269,9 @@ func (s *Service) ModuleDeleteSetup(ctx context.Context, p domain.Principal, mod
 	if l.Page != id {
 		return domain.NotFound("layout")
 	}
-	return s.DeleteLayout(ctx, p, setup)
+	return s.commitLayout(ctx, p, layoutChange(p, "layout", "delete", l.Name, "", "layout.deleted"), "", "Deleted a setup on "+id, func(ctx context.Context) error {
+		return s.DeleteLayout(ctx, p, setup)
+	})
 }
 
 // ModuleReset applies a Reset choice to module's page: setup, or with none the first
@@ -253,5 +288,73 @@ func (s *Service) ModuleReset(ctx context.Context, p domain.Principal, module, p
 		}
 		setup = opts[0].ID
 	}
-	return s.ApplyLayoutOn(ctx, p, id, setup)
+	return s.ModuleApplySetup(ctx, p, module, page, setup)
+}
+
+// ModuleRenameSetup renames one of the viewer's saved setups of module's page.
+func (s *Service) ModuleRenameSetup(ctx context.Context, p domain.Principal, module, page, name string, setup domain.ID) (Layout, error) {
+	_, id, err := s.modulePage(p, module, page)
+	if err != nil {
+		return Layout{}, err
+	}
+	cur, err := s.ownModuleSetup(ctx, p, id, setup)
+	if err != nil {
+		return Layout{}, err
+	}
+	var l Layout
+	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "rename", cur.Name, name, "layout.updated"), "", "Renamed a setup on "+id, func(ctx context.Context) error {
+		var err error
+		l, err = s.UpdateLayout(ctx, p, setup, &name, nil)
+		return err
+	})
+	return l, err
+}
+
+// ModuleOverwriteSetup replaces one saved setup of module's page with the viewer's
+// current arrangement.
+func (s *Service) ModuleOverwriteSetup(ctx context.Context, p domain.Principal, module, page string, setup domain.ID) (Layout, error) {
+	_, id, err := s.modulePage(p, module, page)
+	if err != nil {
+		return Layout{}, err
+	}
+	if _, err := s.ownModuleSetup(ctx, p, id, setup); err != nil {
+		return Layout{}, err
+	}
+	ws, err := s.WorkingOn(ctx, p, id)
+	if err != nil {
+		return Layout{}, err
+	}
+	var l Layout
+	err = s.commitLayout(ctx, p, layoutChange(p, "layout", "overwrite", "", string(setup), "layout.updated"), "", "Overwrote a setup on "+id, func(ctx context.Context) error {
+		var err error
+		l, err = s.UpdateLayout(ctx, p, setup, nil, &ws)
+		return err
+	})
+	return l, err
+}
+
+// ModuleSetRoleLayout saves the viewer's current arrangement of module's page as the
+// layout role starts from. SetRoleLayoutOn refuses anyone but an admin.
+func (s *Service) ModuleSetRoleLayout(ctx context.Context, p domain.Principal, module, page, role string) (RoleLayout, error) {
+	_, id, err := s.modulePage(p, module, page)
+	if err != nil {
+		return RoleLayout{}, err
+	}
+	ws, err := s.WorkingOn(ctx, p, id)
+	if err != nil {
+		return RoleLayout{}, err
+	}
+	return s.SetRoleLayoutOn(ctx, p, role, id, ws)
+}
+
+// ownModuleSetup is a saved setup of page that belongs to p.
+func (s *Service) ownModuleSetup(ctx context.Context, p domain.Principal, page string, setup domain.ID) (Layout, error) {
+	l, err := s.Layout(ctx, p, setup)
+	if err != nil {
+		return Layout{}, err
+	}
+	if l.Page != page {
+		return Layout{}, domain.NotFound("layout")
+	}
+	return l, nil
 }

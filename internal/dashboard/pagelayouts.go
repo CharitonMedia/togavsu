@@ -295,6 +295,7 @@ func (s *Service) MovePanelPast(ctx context.Context, p domain.Principal, page, p
 		}
 	}
 	renumber()
+	beforeSnap := cloneWidgets(ws)
 	at := -1
 	for i, w := range ws {
 		if w.WidgetID == panel {
@@ -344,8 +345,19 @@ func (s *Service) MovePanelPast(ctx context.Context, p domain.Principal, page, p
 	default:
 		return domain.Invalid("op", "Togavsu couldn't make that panel change. Reload the page and try again.")
 	}
-	_, err = s.PutWorkingOn(ctx, p, page, ws)
-	return err
+	before, err := encodeWidgets(beforeSnap)
+	if err != nil {
+		return err
+	}
+	after, err := encodeWidgets(ws)
+	if err != nil {
+		return err
+	}
+	return s.commitLayout(ctx, p, layoutChange(p, "layout", page+"/"+panel+"/"+op, before, after, "layout.updated"),
+		"layout.updated", "Panel "+panel+" "+op+" on "+page, func(ctx context.Context) error {
+			_, err := s.PutWorkingOn(ctx, p, page, ws)
+			return err
+		})
 }
 
 // --- The setup bar a page draws (pagelayout.Layouts) ---

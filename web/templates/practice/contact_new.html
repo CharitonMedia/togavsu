@@ -7,7 +7,7 @@
 {{$l := $s.Layout}}{{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
 <div class="contact-form-layout{{if not $side}} one{{end}}">
   <div class="contact-form-main">
-    {{range $i, $p := $main}}{{template "contact-panel" ($.ContactCell $p $i $main)}}{{else}}{{template "contact-all-hidden" $}}{{end}}
+    {{range $i, $p := $main}}{{template "contact-panel" ($.ContactCell $p $i $main)}}{{else}}{{if not $side}}{{template "contact-all-hidden" $}}{{end}}{{end}}
   </div>
   {{if $side}}<aside class="contact-form-rail" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "contact-panel" ($.ContactCell $p $i $side)}}{{end}}

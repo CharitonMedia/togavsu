@@ -131,6 +131,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		Store: dashboard.PG{DB: app.Pool}, Settings: app.Settings, Users: app.Users, Staff: staff,
 		Catalog: u.Catalog, Notifier: cs.Notifier(), Search: cs.Searcher(), Timers: cs,
 		Mailer: app.sysMail.AsSender(), Badges: cs.Badges(), HomeAlerts: cs.HomeAlerts(), Now: now,
+		Audit: app.Audit, Pool: app.Pool,
 	})
 	if err != nil {
 		return nil, err
@@ -149,6 +150,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	if err != nil {
 		return nil, err
 	}
+	dh.Idem = app.layoutIdem
 	writer, ok := app.Users.(dashboard.UserWriter)
 	if !ok {
 		return nil, errors.New("core: ui: user repository cannot update")

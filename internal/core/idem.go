@@ -21,6 +21,23 @@ type idemResult struct {
 	Body   any
 }
 
+// layoutIdem is the dashboard's stored-response hook: movePanel replays the stored
+// answer and does not move, audit, or publish again. A reused key with a different
+// body is idempotency_conflict.
+func (a *App) layoutIdem(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(context.Context) (int, any, error)) (int, any, bool, error) {
+	res, replay, err := a.idempotentTx(ctx, p, op, key, body, func(ctx context.Context) (idemResult, error) {
+		status, out, err := fn(ctx)
+		if err != nil {
+			return idemResult{}, err
+		}
+		return idemResult{Status: status, Body: out}, nil
+	})
+	if err != nil {
+		return 0, nil, false, err
+	}
+	return res.Status, res.Body, replay, nil
+}
+
 // idempotentTx runs fn in one transaction on the core pool, once per caller, operation
 // and Idempotency-Key (contract idempotencyKey), the way trust's idem does for the
 // ledger. The same key and body inside api.idempotency_retention_hours replays the

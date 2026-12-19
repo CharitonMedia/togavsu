@@ -48,7 +48,13 @@ layout_pages:
       - id: help
         title: Help
         side: true
-%[3]s`, id, version, extraPanel))
+%[3]s
+  - id: secrets
+    title: Secrets
+    panels:
+      - id: queue
+        title: Queue
+`, id, version, extraPanel))
 }
 
 // layoutScreen is the module side, as a module author writes it with the kit: the
@@ -159,6 +165,43 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 
 	// Staff open the screen as the module ships it, then Customize it in the frame.
 	body, tok := open(coretest.Staff, "")
+	if strings.Contains(body, `name="csrf"`) {
+		t.Fatal("a cookie-free frame included a csrf field")
+	}
+	// A browser that sends the session cookie gets the frame CSRF in every layout form,
+	// and the core's cookie-write gate accepts that token and refuses a form without it.
+	sessTok := c.ContextFor(coretest.Staff, modA, "")
+	sess := c.Staff.Do("GET", "/m/"+modA+"/review?context="+url.QueryEscape(sessTok)+"&edit=1", nil)
+	if sess.Code != http.StatusOK {
+		t.Fatalf("session screen: %d %s", sess.Code, sess.Body)
+	}
+	csrfMatch := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(sess.Body)
+	backMatch := backRe.FindStringSubmatch(sess.Body)
+	if csrfMatch == nil || backMatch == nil {
+		t.Fatalf("session form: %s", sess.Body)
+	}
+	sessionPost := func(csrf string) coretest.Resp {
+		t.Helper()
+		form := url.Values{"context": {sessTok}, "page": {"review"}, "back": {html.UnescapeString(backMatch[1])}, "panel": {"help"}, "op": {"hide"}, "edit": {"1"}}
+		if csrf != "" {
+			form.Set("csrf", csrf)
+		}
+		return c.Staff.Do("POST", "/m/"+modA+"/layout/panel", form, "X-CSRF-Token", "")
+	}
+	if denied := sessionPost(""); denied.Code != http.StatusForbidden {
+		t.Fatalf("session post without csrf: %d %s", denied.Code, denied.Body)
+	}
+	if moved := sessionPost(csrfMatch[1]); moved.Code != http.StatusSeeOther {
+		t.Fatalf("session post with the frame csrf: %d %s", moved.Code, moved.Body)
+	}
+	if body, _ = open(coretest.Staff, ""); drawn(body) != "intro list notes|" {
+		t.Fatalf("session hide did not stick: %q", drawn(body))
+	}
+	shown := url.Values{"context": {sessTok}, "page": {"review"}, "back": {html.UnescapeString(backMatch[1])}, "panel": {"help"}, "op": {"show"}, "edit": {"1"}, "csrf": {csrfMatch[1]}}
+	if back := c.Staff.Do("POST", "/m/"+modA+"/layout/panel", shown, "X-CSRF-Token", ""); back.Code != http.StatusSeeOther {
+		t.Fatalf("session show: %d %s", back.Code, back.Body)
+	}
+	body, tok = open(coretest.Staff, "")
 	if got := drawn(body); got != "intro list notes|help" || !strings.Contains(body, `class="page-setups"`) || !strings.Contains(body, "Showing Standard layout") {
 		t.Fatalf("standard screen: %q %s", got, body)
 	}
@@ -245,6 +288,12 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 		}
 		t.Fatalf("no panel %s in %+v", id, a)
 		return false
+	}
+	// A layout page named secrets keeps the viewer's context. The secrets exception is
+	// only the module secret route, so this page's panel write sticks.
+	secretPage, err := clientA.PanelOp(ctx, c.ContextFor(coretest.Staff, modA, ""), "secrets", "queue", modulekit.PanelHide, "")
+	if err != nil || !hidden(secretPage, "queue") {
+		t.Fatalf("secrets page: %+v %v", secretPage, err)
 	}
 	a, err := ownB.PanelOp(ctx, tokB, "review", "list", modulekit.PanelHide, "")
 	if err != nil || len(a.Panels) != 4 || !hidden(a, "list") || a.Page != "m.layout-b.review" {

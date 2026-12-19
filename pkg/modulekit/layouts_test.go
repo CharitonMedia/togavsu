@@ -81,7 +81,10 @@ func fakeLayoutCore(t *testing.T, calls *[]string) *httptest.Server {
 		_ = json.NewEncoder(w).Encode(modulekit.LayoutArrangement{Page: "m.layout-kit.review", Panels: []modulekit.LayoutPanel{
 			{ID: "a", Title: "A <b>", Column: "main"}, {ID: "b", Title: "B", Column: "main", Hidden: true},
 			{ID: "c", Title: "C", Column: "main", Order: 1}, {ID: "d", Title: "D", Column: "side", Side: true}},
-			Options: []modulekit.LayoutSetup{{ID: modulekit.LayoutStandard, Name: "Standard layout", Current: true}}, Current: "Standard layout", SetupLimit: 10, CanSave: true})
+			Setups:  []modulekit.LayoutSetup{{ID: "s-1", Name: "Mine"}},
+			Options: []modulekit.LayoutSetup{{ID: modulekit.LayoutStandard, Name: "Standard layout", Current: true}},
+			Roles:   []modulekit.LayoutRole{{Role: "staff", Label: "Staff"}},
+			Current: "Standard layout", SetupLimit: 10, CanSave: true})
 	}))
 }
 
@@ -95,11 +98,12 @@ func TestLayoutClientViewAndHandler(t *testing.T) {
 	lc := modulekit.LayoutClient{Core: core.URL, Token: "mod-token", Module: "layout-kit"}
 
 	screen := httptest.NewRequest(http.MethodGet, "/review?context=ctx-1&edit=1&layout_notice=Hi", nil)
+	screen.Header.Set(modulekit.FrameSessionCSRFHeader, "frame-csrf")
 	v, err := modulekit.LayoutViewFor(screen, lc, "review", "/m/layout-kit/layout")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Back != "/m/layout-kit/review?context=ctx-1" || !v.Editing || v.Notice != "Hi" || v.Context != "ctx-1" {
+	if v.Back != "/m/layout-kit/review?context=ctx-1" || !v.Editing || v.Notice != "Hi" || v.Context != "ctx-1" || v.CSRF != "frame-csrf" {
 		t.Fatalf("view: %+v", v)
 	}
 	if want := "GET /api/v1/modules/layout-kit/layout-pages/review Bearer mod-token ctx-1 null"; calls[0] != want {
@@ -109,7 +113,7 @@ func TestLayoutClientViewAndHandler(t *testing.T) {
 		t.Fatalf("main column: %+v", got)
 	}
 	bar := string(v.Bar())
-	for _, want := range []string{`class="page-setups"`, `action="/m/layout-kit/layout/reset"`, `name="context" value="ctx-1"`, "Showing Standard layout", `id="edit-done"`, `id="customize-hint"`, `id="layout-notice">Hi<`} {
+	for _, want := range []string{`class="page-setups"`, `action="/m/layout-kit/layout/reset"`, `name="context" value="ctx-1"`, `name="csrf" value="frame-csrf"`, "Showing Standard layout", `id="edit-done"`, `id="customize-hint"`, `id="layout-notice">Hi<`, `id="role-start"`, "Use as the starting layout for", ">Rename<", ">Overwrite<"} {
 		if !strings.Contains(bar, want) {
 			t.Fatalf("bar lacks %s: %s", want, bar)
 		}
@@ -126,7 +130,8 @@ func TestLayoutClientViewAndHandler(t *testing.T) {
 		t.Fatalf("hidden panels: %s", h)
 	}
 	v.Editing = false
-	if v.Buttons("a") != "" || v.HiddenPanels("") != "" || !strings.Contains(string(v.Bar()), `id="edit-layout"`) {
+	closed := string(v.Bar())
+	if v.Buttons("a") != "" || v.HiddenPanels("") != "" || !strings.Contains(closed, `id="edit-layout"`) || strings.Contains(closed, `id="role-start"`) {
 		t.Fatal("controls outside Customize")
 	}
 
@@ -159,6 +164,18 @@ func TestLayoutClientViewAndHandler(t *testing.T) {
 	w = post("save", with("name", "Taken"))
 	if loc := w.Header().Get("Location"); !strings.Contains(loc, "already+has+that+name") || strings.Contains(loc, "edit=1") {
 		t.Fatalf("refused save: %s", loc)
+	}
+	post("rename", with("setup_id", "s-1", "name", "Queues"))
+	if last := calls[len(calls)-1]; !strings.Contains(last, "/setups/s-1/rename") || !strings.Contains(last, `"name":"Queues"`) {
+		t.Fatalf("rename call: %s", last)
+	}
+	post("overwrite", with("setup_id", "s-1"))
+	if last := calls[len(calls)-1]; !strings.Contains(last, "/setups/s-1/overwrite") {
+		t.Fatalf("overwrite call: %s", last)
+	}
+	post("role", with("role", "staff", "edit", "1"))
+	if last := calls[len(calls)-1]; !strings.Contains(last, "/role-layout") || !strings.Contains(last, `"role":"staff"`) {
+		t.Fatalf("role call: %s", last)
 	}
 	post("delete", with("setup_id", "s-1"))
 	if last := calls[len(calls)-1]; !strings.HasPrefix(last, "DELETE /api/v1/modules/layout-kit/layout-pages/review/setups/s-1 ") {

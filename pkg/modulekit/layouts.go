@@ -45,6 +45,7 @@ type (
 	LayoutPanel = dashboard.ModulePanel
 	LayoutSetup = dashboard.ModuleSetup
 	LayoutTab   = dashboard.LayoutTab
+	LayoutRole  = dashboard.ModuleRole
 )
 
 // LayoutStandard is the setup id of the page's standard layout, the one the manifest
@@ -121,6 +122,22 @@ func (c LayoutClient) DeleteSetup(ctx context.Context, contextToken, page string
 // standard layout.
 func (c LayoutClient) Reset(ctx context.Context, contextToken, page string, setup domain.ID) (LayoutArrangement, error) {
 	return c.call(ctx, http.MethodPost, contextToken, page, "/reset", map[string]any{"setup_id": setup})
+}
+
+// RenameSetup renames one of the viewer's saved setups of page.
+func (c LayoutClient) RenameSetup(ctx context.Context, contextToken, page, name string, setup domain.ID) (LayoutArrangement, error) {
+	return c.call(ctx, http.MethodPost, contextToken, page, "/setups/"+url.PathEscape(string(setup))+"/rename", map[string]any{"name": name})
+}
+
+// OverwriteSetup replaces one saved setup with the viewer's current arrangement of page.
+func (c LayoutClient) OverwriteSetup(ctx context.Context, contextToken, page string, setup domain.ID) (LayoutArrangement, error) {
+	return c.call(ctx, http.MethodPost, contextToken, page, "/setups/"+url.PathEscape(string(setup))+"/overwrite", map[string]any{})
+}
+
+// SetRoleLayout saves the viewer's current arrangement as the layout role starts from.
+// The core refuses anyone but an admin.
+func (c LayoutClient) SetRoleLayout(ctx context.Context, contextToken, page, role string) (LayoutArrangement, error) {
+	return c.call(ctx, http.MethodPost, contextToken, page, "/role-layout", map[string]any{"role": role})
 }
 
 func (c LayoutClient) call(ctx context.Context, method, contextToken, page, sub string, body any) (LayoutArrangement, error) {
@@ -206,7 +223,8 @@ type LayoutView struct {
 // /m/<module>, the frame address the browser shows.
 func LayoutViewFor(r *http.Request, c LayoutClient, page, action string) (LayoutView, error) {
 	q := r.URL.Query()
-	v := LayoutView{Page: page, Action: action, Context: q.Get(ContextParam), Editing: q.Get(EditParam) == "1", Notice: q.Get(NoticeParam)}
+	v := LayoutView{Page: page, Action: action, Context: q.Get(ContextParam), Editing: q.Get(EditParam) == "1", Notice: q.Get(NoticeParam),
+		CSRF: r.Header.Get(FrameSessionCSRFHeader)}
 	q.Del(EditParam)
 	q.Del(NoticeParam)
 	back := "/m/" + c.Module + r.URL.Path
@@ -354,6 +372,11 @@ var layoutTemplates = template.Must(template.New("layout").Funcs(template.FuncMa
     <span class="muted" id="setup-current">{{with .Arrangement.Current}}Showing {{.}}{{else}}Unsaved changes{{end}}</span>
   </form>
   {{if .Editing}}<a class="button primary" href="{{.DoneURL}}" id="edit-done">Done</a>{{else}}<a class="button" href="{{.EditURL}}" id="edit-layout">Customize</a>{{end}}
+  {{if and .Editing .Arrangement.Roles}}<form method="post" action="{{.Action}}/role" class="inline setup-picker" id="role-start">{{template "fields" .}}<input type="hidden" name="edit" value="1">
+    <label for="role-start-choice">Use as the starting layout for</label>
+    <select id="role-start-choice" name="role">{{range .Arrangement.Roles}}<option value="{{.Role}}">{{.Label}}</option>{{end}}</select>
+    <button type="submit">Set starting layout</button>
+  </form>{{end}}
   <details class="menu layouts" id="save-as"><summary class="button">Save as</summary>
     <div class="panel">{{if .Arrangement.CanSave}}
       <form method="post" action="{{.Action}}/save" id="save-as-form">{{template "fields" .}}
@@ -373,6 +396,8 @@ var layoutTemplates = template.Must(template.New("layout").Funcs(template.FuncMa
       {{range .Arrangement.Setups}}<tr><td>{{.Name}}{{if .Default}} <span class="tag">Default</span>{{end}}</td><td class="actions">
         <form method="post" action="{{$.Action}}/apply" class="inline">{{template "fields" $}}<input type="hidden" name="setup_id" value="{{.ID}}"><button type="submit">Open</button></form>
         {{if not .Default}}<form method="post" action="{{$.Action}}/default" class="inline">{{template "fields" $}}<input type="hidden" name="setup_id" value="{{.ID}}"><button type="submit">Make default</button></form>{{end}}
+        <form method="post" action="{{$.Action}}/overwrite" class="inline">{{template "fields" $}}<input type="hidden" name="setup_id" value="{{.ID}}"><button type="submit">Overwrite</button></form>
+        <form method="post" action="{{$.Action}}/rename" class="inline">{{template "fields" $}}<input type="hidden" name="setup_id" value="{{.ID}}"><label class="visually-hidden" for="rn-{{.ID}}">New name</label><input id="rn-{{.ID}}" name="name" value="{{.Name}}" maxlength="80" size="12"><button type="submit">Rename</button></form>
         <form method="post" action="{{$.Action}}/delete" class="inline">{{template "fields" $}}<input type="hidden" name="setup_id" value="{{.ID}}"><button type="submit" class="danger">Delete</button></form>
       </td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No saved setups yet. Click Save as to keep the current setup under a name.</p>{{end}}
     </section></div></details>
@@ -432,6 +457,17 @@ func LayoutFormHandler(c LayoutClient) http.Handler {
 		case "reset":
 			_, err = c.Reset(ctx, tok, page, setup)
 			notice = "Opened the setup."
+		case "rename":
+			name := strings.TrimSpace(r.PostFormValue("name"))
+			_, err = c.RenameSetup(ctx, tok, page, name, setup)
+			notice = "Renamed to " + name + "."
+		case "overwrite":
+			_, err = c.OverwriteSetup(ctx, tok, page, setup)
+			notice = "Overwrote the saved setup with the current one."
+		case "role":
+			role := r.PostFormValue("role")
+			_, err = c.SetRoleLayout(ctx, tok, page, role)
+			notice = "Saved as the starting layout for " + role + "."
 		default:
 			http.NotFound(w, r)
 			return

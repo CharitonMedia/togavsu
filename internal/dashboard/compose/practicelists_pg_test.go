@@ -1,10 +1,12 @@
 package compose
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -38,7 +40,7 @@ func TestPracticeListScreensArrangement(t *testing.T) {
 		{"/practice/search?q=Wren", "practice-search", []string{"matters", "people"}},
 	}
 
-	pages := e.staff.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	pages := e.staff.must(http.StatusOK, "GET", "/api/v1/layout-pages?limit=200", nil).body
 	for _, s := range screens {
 		has(t, pages, `"id":"`+s.page+`"`)
 	}
@@ -74,6 +76,30 @@ func TestPracticeListScreensArrangement(t *testing.T) {
 		}
 		working := e.staff.must(http.StatusOK, "GET", "/api/v1/me/layout?page="+s.page, nil).body
 		has(t, working, `"widget_id":"`+last+`"`)
+	}
+
+	// Hiding the money panel still shows the outstanding-balance warning with the close
+	// button, and the close form is what records the acknowledgement.
+	now := time.Now().UTC()
+	invID, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.Store.PutInvoice(context.Background(), domain.Invoice{Meta: domain.Meta{ID: invID, CreatedAt: now, UpdatedAt: now, CreatedBy: domain.ID(e.admin.id)},
+		MatterID: domain.ID(id), Number: "INV-CLOSE", Status: "sent", BalanceDueCents: 2500, IssuedOn: "2026-05-01"}); err != nil {
+		t.Fatal(err)
+	}
+	e.staff.must(http.StatusOK, "PUT", "/api/v1/me/layout?page=practice-matter-close", map[string]any{"widgets": []map[string]any{
+		{"widget_id": "money", "x": 0, "y": 0, "w": 8, "h": 1, "hidden": true},
+		{"widget_id": "close", "x": 0, "y": 1, "w": 8, "h": 1},
+	}})
+	closed := e.staff.must(http.StatusOK, "GET", "/practice/matters/"+id+"/close", nil).body
+	if strings.Contains(closed, `data-panel="money"`) {
+		t.Fatal("the hidden money panel is still drawn")
+	}
+	closePanel := closed[strings.Index(closed, `data-panel="close"`):]
+	if !strings.Contains(closePanel, `id="close-warning"`) || !strings.Contains(closePanel, "unpaid invoices") || !strings.Contains(closePanel, `name="acknowledge" value="1"`) || !strings.Contains(closePanel, "Close matter") {
+		t.Fatalf("close action lost the warning:\n%s", closePanel)
 	}
 
 	// Customize buttons: staff hide the notes filters; the panel is gone for them only and
