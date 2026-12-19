@@ -117,7 +117,7 @@ A reversal undoes a payment and keeps its row, with the status changed to revers
 Refunds also go through the API. A refund on a trust payment made by check needs the refund check's number as its reference number. Give it when you create the refund, or when you mark a pending refund completed.
 
 ## Payment plans {#billing-plans}
-<!-- path: /billing/plans/{id} | where: Matter screen > Billing > Payment plans | keywords: payment plan, installments, down payment, recurring, past due, authorize, phone enrollment, cancel plan -->
+<!-- path: /billing/plans/{id}, /billing/plans/{id}/edit, /billing/plans/{id}/phone, /billing/plans/{id}/take, /billing/take-payment | where: Matter screen > Billing > Payment plans | keywords: payment plan, installments, down payment, recurring, past due, authorize, phone enrollment, cancel plan -->
 A payment plan lets a client pay a balance in equal installments that LawPay charges on a schedule. Plans need built-in LawPay, or a payment module that supports plans. Without one, the matter's Billing tab says so and has no button.
 
 On the matter's Billing tab, click **New payment plan**. Pick who pays, the total, the down payment, how many installments, how often (every week, every two weeks, or every month) and the first installment date. Pick trust or operating; operating shows only when **Plans can pay operating** is on and the plan has invoices to pay. Click **Show the schedule** to see every charge before you save. The installments are equal, and any leftover cents go on the down payment. Click **Send the plan** to save it.
@@ -159,7 +159,7 @@ If you change or withdraw a plan while the client has the module's page open, To
 If the plan's module is turned off, removed or loses a permission it needs, the plan page and the Billing tab say the module can't be reached. Changes and cancel are refused until an admin fixes the module on the Modules tab. The plan keeps its status, because the module may still charge on its own dates.
 
 ## Invoice autopay {#billing-autopay}
-<!-- path: /billing/autopay | where: Money > Payments > Invoice autopay | keywords: autopay, automatic payment, scheduled charge, autopay limit, turn off autopay, over the limit -->
+<!-- path: /billing/autopay, /billing/autopay/{id} | where: Money > Payments > Invoice autopay | keywords: autopay, automatic payment, scheduled charge, autopay limit, turn off autopay, over the limit -->
 A client turns on autopay when they make a trust deposit in the portal. The pay page has a box to pay the matter's future invoices from the same card or bank account, up to a limit per invoice. The client sets the limit and sees the words they agree to. Togavsu keeps a copy of those words, the time, the address they paid from, and the processor's charge id. It never keeps the card or bank number.
 
 Each time an invoice on that matter is sent, Togavsu checks the balance against the limit:

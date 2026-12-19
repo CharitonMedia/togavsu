@@ -47,6 +47,8 @@ type ContactScreen struct {
 	// tool is on the form. Capture is the review of one read, when there is one.
 	CanCapture bool
 	Capture    *CaptureView
+	// CaptureID is the stored review, so choosing another candidate keeps its source.
+	CaptureID string
 	// FormAction and FormSubmit are the save button. An update that was refused
 	// posts back to that contact instead of creating a new one.
 	FormAction string
@@ -169,7 +171,7 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 			form.Set("idempotency_key", string(id))
 		}
 	}
-	screen := ContactScreen{Kind: kind, Form: form, CanSetID: h.Svc.CanSetIdentifier(ctx, p), CanCapture: h.Svc.CanWriteContact(ctx, p), Capture: capture}
+	screen := ContactScreen{Kind: kind, Form: form, CanSetID: h.Svc.CanSetIdentifier(ctx, p), CanCapture: h.Svc.CanWriteContact(ctx, p), Capture: capture, CaptureID: r.URL.Query().Get("capture")}
 	screen.FormAction = "/practice/contacts"
 	screen.FormSubmit = "Create person"
 	if kind == KindOrganization {

@@ -423,6 +423,25 @@ func TestModuleScreenLayoutsRoundTrip(t *testing.T) {
 	if n := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'module:` + modA + `' AND field = 'layout.read'`); n != beforeRead+1 {
 		t.Fatalf("shared read duplicated the dedicated audit: %d", n)
 	}
+	beforePages := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'service_call' AND field = 'operation' AND new_value = 'listLayoutPages'`)
+	pages := botA.Do(http.MethodGet, "/api/v1/layout-pages", nil, coretest.ContextHeader, staffTok)
+	if pages.Code != http.StatusOK {
+		t.Fatalf("layout pages: %d %s", pages.Code, pages.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'service_call' AND field = 'operation' AND new_value = 'listLayoutPages'`); n != beforePages+1 {
+		t.Fatalf("layout pages audit rows %d, before %d", n, beforePages)
+	}
+	beforeRole := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'service_call' AND field = 'operation' AND new_value = 'getRoleLayout'`)
+	role := botA.Do(http.MethodGet, "/api/v1/role-layouts/staff?page="+pageA, nil, coretest.ContextHeader, c.ContextFor(coretest.Admin, modA, ""))
+	if role.Code != http.StatusOK {
+		t.Fatalf("role layout: %d %s", role.Code, role.Body)
+	}
+	if n := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'service_call' AND field = 'operation' AND new_value = 'getRoleLayout'`); n != beforeRole+1 {
+		t.Fatalf("role layout audit rows %d, before %d", n, beforeRole)
+	}
+	if n := c.Count(`SELECT count(*) FROM audit_log WHERE entity = 'module:` + modA + `' AND field = 'layout.read'`); n != beforeRead+1 {
+		t.Fatalf("shared catalog reads duplicated the dedicated audit: %d", n)
+	}
 	beforeCreated := c.Count(`SELECT count(*) FROM events WHERE action = 'layout.created' AND summary = 'Saved a layout setup'`)
 	saved := botA.Do(http.MethodPost, savePath, map[string]any{"name": "Replay queue", "default": false}, coretest.ContextHeader, staffTok, "Idempotency-Key", "layout-replay-1")
 	if saved.Code != http.StatusOK || !strings.Contains(saved.Body, "Replay queue") {

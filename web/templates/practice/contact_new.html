@@ -59,6 +59,7 @@
         <form method="post" action="/practice/contacts/capture">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
           <input type="hidden" name="idempotency_key" value="{{$f.Get "idempotency_key"}}">
+          <input type="hidden" name="capture" value="{{$s.CaptureID}}">
           <input type="hidden" name="capture_select" value="1">
           <input type="hidden" name="selected" value="{{$i}}">
           <input type="hidden" name="candidates_json" value="{{$s.Capture.Payload}}">

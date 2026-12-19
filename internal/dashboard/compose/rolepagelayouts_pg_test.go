@@ -361,6 +361,85 @@ func TestSaveLayoutOnOneConnection(t *testing.T) {
 	}
 }
 
+func TestPreferenceWritesOnOneConnection(t *testing.T) {
+	e := newEnv(t)
+	e.matter("Estate of Prefs", nil)
+	e.app.Pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { e.app.Pool.SetMaxOpenConns(0) })
+	widgets := []map[string]any{{"widget_id": "files", "x": 0, "y": 0, "w": 8, "h": 1}}
+	done := make(chan resp, 5)
+	go func() {
+		done <- e.staff.do("POST", "/api/v1/me/layouts?page=matter-files", map[string]any{"name": "Beside prefs", "widgets": widgets}, "Idempotency-Key", "prefs-layout")
+	}()
+	go func() {
+		done <- e.staff.do("PATCH", "/api/v1/me/settings", map[string]any{"mode": "dark"})
+	}()
+	go func() {
+		done <- e.staff.do("PUT", "/api/v1/me/sidebar", map[string]any{"collapsed": true, "subgroups": []any{}})
+	}()
+	go func() {
+		done <- e.staff.do("POST", "/me/settings", url.Values{"csrf": {e.staff.csrf}, "mode": {"light"}}, "X-CSRF-Token", "")
+	}()
+	go func() {
+		done <- e.staff.do("POST", "/ui/sidebar", url.Values{"csrf": {e.staff.csrf}, "collapsed": {"true"}, "back": {"/"}}, "X-CSRF-Token", "")
+	}()
+	for range 5 {
+		select {
+		case r := <-done:
+			if r.code >= http.StatusInternalServerError {
+				t.Fatalf("preference save: %d %s", r.code, r.body)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a preference save stalled on one connection")
+		}
+	}
+}
+
+func TestSavedLayoutAuditIdentifiesTheSetup(t *testing.T) {
+	e := newEnv(t)
+	e.matter("Estate of Audit", nil)
+	widgets := []map[string]any{{"widget_id": "files", "x": 0, "y": 0, "w": 8, "h": 1}}
+	created := e.staff.must(http.StatusCreated, "POST", "/api/v1/me/layouts?page=matter-files", map[string]any{"name": "Trial prep private", "widgets": widgets})
+	id, _ := created.json["id"].(string)
+	if id == "" {
+		t.Fatalf("saved id: %s", created.body)
+	}
+	e.staff.must(http.StatusOK, "PATCH", "/api/v1/me/layouts/"+id, map[string]any{"name": "Renamed privately"})
+	var field, old, next string
+	if err := e.app.Pool.QueryRow(`SELECT field, old_value, new_value FROM audit_log WHERE entity = 'layout' AND entity_id = $1 AND reason = 'layout.updated'`, id).Scan(&field, &old, &next); err != nil {
+		t.Fatal(err)
+	}
+	if field != "name" || old != "Trial prep private" || next != "Renamed privately" {
+		t.Fatalf("rename audit %s %q -> %q", field, old, next)
+	}
+	var summary string
+	if err := e.app.Pool.QueryRow(`SELECT summary FROM events WHERE action = 'layout.updated' AND record_id = $1`, id).Scan(&summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary != "Updated a saved layout" || strings.Contains(summary, "private") {
+		t.Fatalf("event summary %q", summary)
+	}
+	e.staff.must(http.StatusOK, "PATCH", "/api/v1/me/layouts/"+id, map[string]any{"widgets": []map[string]any{{"widget_id": "folders", "x": 0, "y": 0, "w": 8, "h": 1}}})
+	if err := e.app.Pool.QueryRow(`SELECT field, old_value, new_value FROM audit_log WHERE entity = 'layout' AND entity_id = $1 AND reason = 'layout.updated' AND field = 'widgets'`, id).Scan(&field, &old, &next); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(old, "files") || !strings.Contains(next, "folders") || strings.Contains(old, "Renamed") || strings.Contains(next, "Renamed") {
+		t.Fatalf("overwrite audit %q -> %q", old, next)
+	}
+	if e.staff.do("DELETE", "/api/v1/me/layouts/"+id, nil).code != http.StatusNoContent {
+		t.Fatal("delete")
+	}
+	if err := e.app.Pool.QueryRow(`SELECT old_value, new_value FROM audit_log WHERE entity = 'layout' AND entity_id = $1 AND reason = 'layout.deleted'`, id).Scan(&old, &next); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(old, "folders") || next != "" {
+		t.Fatalf("delete audit %q -> %q", old, next)
+	}
+	if err := e.app.Pool.QueryRow(`SELECT summary FROM events WHERE action = 'layout.deleted' AND record_id = $1`, id).Scan(&summary); err != nil || summary != "Deleted a saved layout" || strings.Contains(summary, "Renamed") {
+		t.Fatalf("delete summary %q %v", summary, err)
+	}
+}
+
 // An admin customizes a page and saves the arrangement as the layout staff start from.
 // A new staff user sees it; a staff user cannot set or read role layouts; home's role
 // layouts are unchanged; the setup bar offers the picker to admins only.

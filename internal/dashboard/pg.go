@@ -243,7 +243,7 @@ func (s PG) PutRoleLayout(ctx context.Context, l RoleLayout) error {
 
 func (s PG) Prefs(ctx context.Context, user domain.ID) (Prefs, bool, error) {
 	var raw string
-	err := s.DB.QueryRowContext(ctx, `SELECT prefs FROM user_preferences WHERE user_id = $1`, string(user)).Scan(&raw)
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT prefs FROM user_preferences WHERE user_id = $1`, string(user)).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Prefs{}, false, nil
 	}
@@ -283,7 +283,7 @@ func (s PG) PutPrefs(ctx context.Context, user domain.ID, p Prefs, at time.Time)
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO user_preferences (user_id, updated_at, prefs) VALUES ($1, $2, $3)
+	_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO user_preferences (user_id, updated_at, prefs) VALUES ($1, $2, $3)
 		ON CONFLICT (user_id) DO UPDATE SET updated_at = excluded.updated_at, prefs = excluded.prefs`, string(user), micro(at), string(raw))
 	return err
 }

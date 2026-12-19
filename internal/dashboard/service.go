@@ -807,6 +807,8 @@ func (s *Service) UpdateLayout(ctx context.Context, p domain.Principal, id domai
 	if err != nil {
 		return Layout{}, err
 	}
+	beforeName := l.Name
+	beforeWidgets := cloneWidgets(l.Widgets)
 	if name != nil {
 		n, err := cleanName(*name)
 		if err != nil {
@@ -833,7 +835,22 @@ func (s *Service) UpdateLayout(ctx context.Context, p domain.Principal, id domai
 		}
 	}
 	l.UpdatedAt = s.d.Now().UTC()
-	if err := s.commitLayout(ctx, p, layoutChange(p, "layout", "update", "", string(id), "layout.updated"), "layout.updated", "Updated a saved layout", func(ctx context.Context) error {
+	prevRaw, err := encodeWidgets(beforeWidgets)
+	if err != nil {
+		return Layout{}, err
+	}
+	nextRaw, err := encodeWidgets(l.Widgets)
+	if err != nil {
+		return Layout{}, err
+	}
+	field, old, next := "widgets", prevRaw, nextRaw
+	if name != nil && beforeName != l.Name && ws == nil {
+		field, old, next = "name", beforeName, l.Name
+	} else if name != nil && beforeName != l.Name {
+		field, old, next = "setup", beforeName+"\n"+prevRaw, l.Name+"\n"+nextRaw
+	}
+	change := audit.Change{Entity: "layout", EntityID: id, Field: field, Old: old, New: next, Reason: "layout.updated"}
+	if err := s.commitLayout(ctx, p, change, "layout.updated", "Updated a saved layout", func(ctx context.Context) error {
 		err := s.d.Store.UpdateLayout(ctx, l)
 		if errors.Is(err, ErrNotFound) {
 			return domain.NotFound("layout")
@@ -855,7 +872,21 @@ func (s *Service) DeleteLayout(ctx context.Context, p domain.Principal, id domai
 	} else if err := staff(p); err != nil {
 		return err
 	}
-	return s.commitLayout(ctx, p, layoutChange(p, "layout", "delete", "", string(id), "layout.deleted"), "layout.deleted", "Deleted a saved layout", func(ctx context.Context) error {
+	old := ""
+	if rows, err := s.d.Store.Layouts(ctx, p.UserID, ""); err == nil {
+		for _, row := range rows {
+			if row.ID != id {
+				continue
+			}
+			raw, err := encodeWidgets(row.Widgets)
+			if err != nil {
+				return err
+			}
+			old = row.Name + "\n" + raw
+		}
+	}
+	change := audit.Change{Entity: "layout", EntityID: id, Field: "delete", Old: old, New: "", Reason: "layout.deleted"}
+	return s.commitLayout(ctx, p, change, "layout.deleted", "Deleted a saved layout", func(ctx context.Context) error {
 		err := s.d.Store.DeleteLayout(ctx, p.UserID, id)
 		if errors.Is(err, ErrNotFound) {
 			return domain.NotFound("layout")

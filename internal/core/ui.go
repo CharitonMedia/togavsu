@@ -369,10 +369,10 @@ func sharedLayoutRead(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case "/api/v1/me/layout", "/api/v1/me/layouts", "/api/v1/me/layout-reset-options":
+	case "/api/v1/me/layout", "/api/v1/me/layouts", "/api/v1/me/layout-reset-options", "/api/v1/layout-pages":
 		return true
 	}
-	return strings.HasPrefix(r.URL.Path, "/api/v1/me/layouts/")
+	return strings.HasPrefix(r.URL.Path, "/api/v1/me/layouts/") || strings.HasPrefix(r.URL.Path, "/api/v1/role-layouts/")
 }
 
 // loadScopes reads each contract route's scopes from the published OpenAPI document.

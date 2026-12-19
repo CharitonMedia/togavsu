@@ -141,6 +141,15 @@ func (h *Handler) loadCapture(ctx context.Context, p domain.Principal, id string
 			return "", nil, nil, false
 		}
 	}
+	// Matches are checked again, including a pasted review, so a wall raised after
+	// the read is not shown from the stored list.
+	var fresh []CaptureMatch
+	if d.view != nil && len(d.view.Candidates) > 0 && h.Svc != nil {
+		found, err := h.Svc.CaptureDuplicates(ctx, p, d.view.Candidates[0])
+		if err == nil {
+			fresh = found
+		}
+	}
 	h.captureMu.Lock()
 	defer h.captureMu.Unlock()
 	d, ok = h.captures[id]
@@ -151,12 +160,46 @@ func (h *Handler) loadCapture(ctx context.Context, p domain.Principal, id string
 		return "", nil, nil, false
 	}
 	d.at = now
+	if d.view != nil {
+		copiedView := *d.view
+		copiedView.Duplicates = fresh
+		d.view = &copiedView
+	}
 	h.captures[id] = d
 	copied := url.Values{}
 	for k, v := range d.form {
 		copied[k] = append([]string(nil), v...)
 	}
 	return d.kind, copied, d.view, true
+}
+
+// reviewOrigin is the filed document behind a stored review. An empty id is a
+// paste with no document. A known id is read again, including access and
+// quarantine, before a candidate choice or a kind switch may store it.
+func (h *Handler) reviewOrigin(ctx context.Context, p domain.Principal, id string) (captureOrigin, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return captureOrigin{}, true
+	}
+	now := time.Now().UTC()
+	h.captureMu.Lock()
+	d, ok := h.captures[id]
+	if !ok || d.owner != p.UserID || d.at.IsZero() || now.Sub(d.at) > domain.SavedAnswerBackTTL {
+		if ok && d.owner == p.UserID {
+			delete(h.captures, id)
+		}
+		h.captureMu.Unlock()
+		return captureOrigin{}, false
+	}
+	file, version, seen := d.file, d.version, d.at
+	h.captureMu.Unlock()
+	if !file.IsZero() {
+		if err := h.recheckFiled(ctx, p, file, version); err != nil {
+			h.dropCapture(id, p.UserID, seen)
+			return captureOrigin{}, false
+		}
+	}
+	return captureOrigin{file: file, version: version}, true
 }
 
 func (h *Handler) dropCapture(id string, owner domain.ID, seen time.Time) {

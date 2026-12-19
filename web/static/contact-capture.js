@@ -66,12 +66,23 @@
     });
   }
 
+  function reviewID(data) {
+    if (data && data.capture_id) return data.capture_id;
+    try {
+      return new URL(window.location.href).searchParams.get("capture") || "";
+    } catch (e) {
+      return "";
+    }
+  }
+
   function postSelect(data, index) {
     var f = document.createElement("form");
     f.method = "post";
     f.action = form.action;
     add(f, "csrf", csrf());
     add(f, "idempotency_key", idem());
+    var cap = reviewID(data);
+    if (cap) add(f, "capture", cap);
     add(f, "capture_select", "1");
     add(f, "selected", String(index));
     add(f, "candidates_json", JSON.stringify(data.candidates || []));
@@ -79,22 +90,27 @@
     f.submit();
   }
 
-  function updateContact(dup, fields) {
+  function updateContact(dup, cand) {
+    var fields = (cand && cand.fields) || {};
+    var kind = (cand && cand.kind) || "";
     if (!main) {
       var posted = document.createElement("form");
       posted.method = "post";
       posted.action = dup.update_path;
       add(posted, "csrf", csrf());
-      add(posted, "kind", field(form, "kind") ? field(form, "kind").value : "");
+      add(posted, "kind", kind);
       add(posted, "idempotency_key", idem());
       add(posted, "update_idempotency_key", dup.key || "");
-      Object.keys(fields || {}).forEach(function (name) {
-        if (fields[name]) add(posted, name, fields[name]);
+      Object.keys(fields).forEach(function (name) {
+        if (name === "kind" || !fields[name]) return;
+        add(posted, name, fields[name]);
       });
       document.body.appendChild(posted);
       posted.submit();
       return;
     }
+    var kindEl = field(main, "kind");
+    if (kindEl && kind) kindEl.value = kind;
     var ssn = field(main, "ssn_ein");
     var matter = field(main, "matter");
     if ((ssn && ssn.value.trim()) || (matter && matter.value.trim())) {
@@ -204,7 +220,7 @@
         var button = document.createElement("button");
         button.type = "button";
         button.textContent = "Update " + (dup.name || "this contact");
-        button.addEventListener("click", function () { updateContact(dup, (data.candidates[0] || {}).fields); });
+        button.addEventListener("click", function () { updateContact(dup, data.candidates[0] || {}); });
         article.appendChild(button);
       } else {
         var kindNote = document.createElement("p");
@@ -253,8 +269,10 @@
     say(data.notice || data.error || "");
     var cands = data.candidates || [];
     if (!cands.length) return;
-    var kind = main && field(main, "kind");
-    if (kind && cands[0].kind && cands[0].kind !== kind.value) {
+    var posted = field(form, "kind");
+    var shown = main && field(main, "kind");
+    var recognized = cands[0].kind;
+    if (recognized && ((posted && recognized !== posted.value) || (shown && recognized !== shown.value))) {
       postSelect(data, 0);
       return;
     }

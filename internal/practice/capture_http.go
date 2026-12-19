@@ -177,7 +177,17 @@ func (h *Handler) captureSelect(w http.ResponseWriter, r *http.Request, p domain
 	if idx != k0 {
 		cands[0], cands[idx] = cands[idx], cands[0]
 	}
-	h.renderCapture(w, r, p, cands, "Review the form below. Nothing is saved until you create or update a contact.", "", "", http.StatusOK, captureOrigin{})
+	origin, ok := h.reviewOrigin(r.Context(), p, r.PostForm.Get("capture"))
+	if !ok {
+		h.renderCapture(w, r, p, nil, "", "That review is no longer available. Read the document again, or enter the contact by hand.", "", http.StatusUnprocessableEntity, captureOrigin{})
+		return
+	}
+	if id := strings.TrimSpace(r.PostForm.Get("capture")); id != "" {
+		q := r.URL.Query()
+		q.Set("capture", id)
+		r.URL.RawQuery = q.Encode()
+	}
+	h.renderCapture(w, r, p, cands, "Review the form below. Nothing is saved until you create or update a contact.", "", "", http.StatusOK, origin)
 }
 
 func (h *Handler) readCapture(r *http.Request, p domain.Principal, limit int64) (string, Dropped, bool, captureOrigin, error) {
