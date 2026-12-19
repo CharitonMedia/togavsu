@@ -665,57 +665,42 @@ func fieldsFor(kind areaKind) map[string]headerField {
 	}
 }
 
-func knownHeader(known map[string]headerField, column string) (headerField, bool) {
-	if field, ok := known[column]; ok {
-		return field, true
-	}
-	// Variants of approval-sensitive headers stay unresolved. In particular,
-	// a nonstandard header cannot replace a field from the exact export format.
-	var canonical string
-	switch memberKey(column) {
-	case "archived":
-		canonical = "Archived"
-	case "phone":
-		canonical = "Phone"
-	case "work phone":
-		canonical = "Work Phone"
-	case "home phone":
-		canonical = "Home Phone"
-	case "mobile phone":
-		canonical = "Mobile Phone"
-	default:
-		return headerField{}, false
-	}
-	field, ok := known[canonical]
-	field.mode = modeUnresolved
-	return field, ok
-}
-
 func planColumns(ctx context.Context, result *Result, spec memberSpec, header []string) ([]plannedColumn, error) {
 	known := fieldsFor(spec.kind)
 	spare := mappedHeaderBudget(known)
 	if len(header) > spare && retained(result)+len(header)-spare > maxRetained {
 		return nil, errRetainedLimit
 	}
+	canonicalNames := make(map[string]string, len(known))
+	for name := range known {
+		canonicalNames[memberKey(name)] = name
+	}
 	seen := make(map[string]struct{})
 	repeated := make(map[string]bool)
-	for _, column := range header {
-		if column == "" || !utf8.ValidString(column) {
+	keys := make([]string, len(header))
+	for i, column := range header {
+		if !utf8.ValidString(column) {
 			continue
 		}
-		if _, exists := seen[column]; exists {
-			repeated[column] = true
+		key := memberKey(column)
+		keys[i] = key
+		if key == "" {
 			continue
 		}
-		seen[column] = struct{}{}
+		if _, exists := seen[key]; exists {
+			repeated[key] = true
+			continue
+		}
+		seen[key] = struct{}{}
 	}
 	columns := make([]plannedColumn, 0)
 	sawID := false
 	for i, column := range header {
 		planned := plannedColumn{column: i + 1}
-		if column == "" || !utf8.ValidString(column) {
+		key := keys[i]
+		if key == "" {
 			planned.reason = kindHeaderBlank
-			if column != "" {
+			if !utf8.ValidString(column) {
 				planned.reason = kindHeaderNotUTF8
 			}
 			if err := addFinding(ctx, result, Finding{Kind: planned.reason, Area: spec.area, Column: planned.column}); err != nil {
@@ -724,12 +709,20 @@ func planColumns(ctx context.Context, result *Result, spec memberSpec, header []
 			columns = append(columns, planned)
 			continue
 		}
-		field, ok := knownHeader(known, column)
+		canonical := canonicalNames[key]
+		field, ok := known[canonical]
+		if ok && !repeated[key] && canonical != column {
+			// Keep variant status and phone headers as unresolved evidence.
+			switch field.field {
+			case fieldArchived, fieldWorkPhone, fieldHomePhone, fieldMobile:
+				field.mode = modeUnresolved
+			}
+		}
 		planned.field = field
 		switch {
-		case ok && field.mode == modeMap && repeated[column]:
+		case ok && field.mode == modeMap && repeated[key]:
 			planned.reason = kindHeaderAmbiguous
-		case repeated[column]:
+		case repeated[key]:
 			planned.reason = kindHeaderRepeated
 		case ok && field.mode == modeRelationship:
 			planned.reason = kindRelationship
