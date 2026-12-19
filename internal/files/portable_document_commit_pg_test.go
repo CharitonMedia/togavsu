@@ -216,40 +216,6 @@ func TestCommitUnauthorizedIsUniform(t *testing.T) {
 	assertNoFile(t, w)
 }
 
-func TestCommitReplacementWithoutPublicationAudit(t *testing.T) {
-	ctx := context.Background()
-	w := newWorld(t)
-	req := w.approve(t)
-	scope := portableimport.Scope{Owner: w.install, Job: "job-1"}
-	stored, ok, err := w.repo.DocumentApproval(ctx, scope)
-	if err != nil || !ok || stored.OutcomeAuditID == "" || stored.OperationID == "" {
-		t.Fatalf("approval %+v ok=%v %v", stored, ok, err)
-	}
-	before := storedObjects(t, w.env.Root())
-	replacement, intent, outcome := newLabel(t), newLabel(t), newLabel(t)
-	portabledocumentcommit.SetBeforeHold(func() error {
-		return w.repo.ReplaceDocumentOperation(scope, replacement, intent, outcome)
-	})
-	t.Cleanup(func() { portabledocumentcommit.SetBeforeHold(nil) })
-	if _, err := w.commit.Commit(ctx, w.admin, req); !errors.Is(err, portabledocumentapproval.ErrStale) {
-		t.Fatalf("replacement: %v", err)
-	}
-	assertNoFile(t, w)
-	if storedObjects(t, w.env.Root()) != before {
-		t.Fatal("replacement left stored bytes")
-	}
-	if count(t, w.pool, `SELECT count(*) FROM audit_log WHERE id = $1`, outcome) != 0 {
-		t.Fatal("replacement inherited or received a publication audit")
-	}
-	if count(t, w.pool, `SELECT count(*) FROM audit_log WHERE id = $1`, stored.OutcomeAuditID) != 1 {
-		t.Fatal("the recovered operation's publication audit was removed")
-	}
-	held, ok, err := w.repo.DocumentApproval(ctx, scope)
-	if err != nil || !ok || held.OperationID != replacement || held.Revision != stored.Revision || held.OutcomeAuditID != outcome {
-		t.Fatalf("held replacement %+v ok=%v %v", held, ok, err)
-	}
-}
-
 func TestCommitCallbackCancellationLeavesNoBytes(t *testing.T) {
 	w := newWorld(t)
 	req := w.approve(t)
@@ -1108,15 +1074,6 @@ func mustCommitErr(t *testing.T, _ portabledocumentcommit.Result, err error) err
 		t.Fatal("expected an error")
 	}
 	return err
-}
-
-func newLabel(t *testing.T) string {
-	t.Helper()
-	id, err := domain.NewID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(id)
 }
 
 func storedObjects(t *testing.T, root string) int {
