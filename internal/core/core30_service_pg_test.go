@@ -47,9 +47,9 @@ func core30ModuleScopes() string {
 		"  - scope: files:read\n    reason: Renditions.\n"
 }
 
-// TestCORE30ServiceCallsWalls: every CORE-30 service call omits walled matters and
-// answers not_found on a walled get; lifting the wall returns them (CU2-02).
-func TestCORE30ServiceCallsWalls(t *testing.T) {
+// TestCORE30ServiceCalls: every CORE-30 service call reaches every matter's records
+// (CU2-02) and answers not_found for a missing record.
+func TestCORE30ServiceCalls(t *testing.T) {
 	x := newExt(t)
 	ctx := context.Background()
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
@@ -64,11 +64,7 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 	const module = "matter-clock"
 
 	open, openClient := x.matter("CORE30 Open", "core30.open@client.example", nil)
-	walled, walledClient := x.matter("CORE30 Walled", "core30.walled@client.example", nil)
-	wallAdmin, wallAdminID := enrollUser(t, x.app, x.srv.URL, x.admin, "Wall Custodian", "custodian@firm.example", domain.RoleAdmin)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID), wallAdminID}); err != nil {
-		t.Fatal(err)
-	}
+	second, secondClient := x.matter("CORE30 Second", "core30.second@client.example", nil)
 
 	day := func(d int) string {
 		return time.Now().Add(time.Duration(d) * 24 * time.Hour).UTC().Format("2006-01-02")
@@ -78,23 +74,20 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 	}
 	attyP := x.principal(x.atty)
 
-	// Seed walled-matter records as the attorney (inside the wall).
+	// Seed the second matter's records as the attorney.
 	x.atty.must(http.StatusCreated, "POST", "/api/v1/notes", map[string]any{
-		"matter_id": walled, "title": "walled note", "body": "secret",
+		"matter_id": second, "title": "second note", "body": "second",
 	})
 	wEv := str(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{
-		"title": "Walled hearing", "kind": "court_date", "starts_at": at(30), "ends_at": at(31),
-		"matter_id": walled, "attendee_user_ids": []string{x.attyID},
+		"title": "Second hearing", "kind": "court_date", "starts_at": at(30), "ends_at": at(31),
+		"matter_id": second, "attendee_user_ids": []string{x.attyID},
 	}).json, "id")
-	wDL := str(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{
-		"matter_id": walled, "title": "Walled deadline", "due_on": day(3), "responsible_user_id": x.attyID,
-	}).json, "id")
-	wCheck := str(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/matters/"+walled+"/conflict-checks", nil).json, "id")
-	wFile := x.upload(x.atty, walled, "walled.txt", "text/plain", []byte("walled body"), nil)
+	wCheck := str(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/matters/"+second+"/conflict-checks", nil).json, "id")
+	wFile := x.upload(x.atty, second, "second.txt", "text/plain", []byte("second body"), nil)
 	wFileID := str(t, wFile, "id")
 	wVerID := str(t, wFile, "current_version_id")
 	wMD, err := x.app.Files.AddRendition(ctx, attyP, domain.ID(wFileID), domain.ID(wVerID), "markdown",
-		strings.NewReader("# walled"), int64(len("# walled")))
+		strings.NewReader("# second"), int64(len("# second")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,42 +119,43 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 
 	// --- listMatter / getMatter ---
 	listed := bot.must(http.StatusOK, "GET", "/api/v1/matters", nil)
-	if strings.Contains(listed.body, walled) || !strings.Contains(listed.body, open) {
-		t.Fatalf("listMatter walls: %s", listed.body)
+	if !strings.Contains(listed.body, second) || !strings.Contains(listed.body, open) {
+		t.Fatalf("listMatter: %s", listed.body)
 	}
 	bot.must(http.StatusOK, "GET", "/api/v1/matters/"+open, nil)
-	mustNotFound("GET", "/api/v1/matters/"+walled, nil)
+	bot.must(http.StatusOK, "GET", "/api/v1/matters/"+second, nil)
+	missing := string(mustID(t))
+	mustNotFound("GET", "/api/v1/matters/"+missing, nil)
 
-	// --- createNote (positive + author) / walled createNote ---
+	// --- createNote (positive + author) on both matters ---
 	note := bot.must(http.StatusCreated, "POST", "/api/v1/notes", map[string]any{
 		"matter_id": open, "title": "svc note", "body": "from service",
 	})
 	assertServiceWriteAudit(t, x, "note", str(t, note.json, "id"), module)
-	mustNotFound("POST", "/api/v1/notes", map[string]any{"matter_id": walled, "title": "walled", "body": "no"})
+	bot.must(http.StatusCreated, "POST", "/api/v1/notes", map[string]any{"matter_id": second, "title": "svc second note", "body": "from service"})
 
 	// --- listMatterTimeline ---
 	bot.must(http.StatusOK, "GET", "/api/v1/matters/"+open+"/timeline", nil)
-	mustNotFound("GET", "/api/v1/matters/"+walled+"/timeline", nil)
+	bot.must(http.StatusOK, "GET", "/api/v1/matters/"+second+"/timeline", nil)
 
 	// --- contacts: get / list by email / phones / emails ---
 	bot.must(http.StatusOK, "GET", "/api/v1/contacts/"+openClient, nil)
-	mustNotFound("GET", "/api/v1/contacts/"+walledClient, nil)
+	bot.must(http.StatusOK, "GET", "/api/v1/contacts/"+secondClient, nil)
 	exact := bot.must(http.StatusOK, "GET", "/api/v1/contacts?email=core30.open@client.example", nil)
 	if !strings.Contains(exact.body, openClient) {
 		t.Fatalf("email exact: %s", exact.body)
 	}
-	walledExact := bot.must(http.StatusOK, "GET", "/api/v1/contacts?email=core30.walled@client.example", nil)
-	if strings.Contains(walledExact.body, walledClient) {
-		t.Fatalf("walled contact email lookup leaked: %s", walledExact.body)
+	if byEmail := bot.must(http.StatusOK, "GET", "/api/v1/contacts?email=core30.second@client.example", nil); !strings.Contains(byEmail.body, secondClient) {
+		t.Fatalf("second contact by email: %s", byEmail.body)
 	}
 	openPhone := str(t, x.admin.must(http.StatusCreated, "POST", "/api/v1/contact-phones", map[string]any{
 		"contact_id": openClient, "label": "mobile", "e164": "+15555550111", "effective_from": "2026-01-01", "primary": true,
 	}).json, "id")
-	walledPhone := str(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/contact-phones", map[string]any{
-		"contact_id": walledClient, "label": "mobile", "e164": "+15555550112", "effective_from": "2026-01-01", "primary": true,
+	secondPhone := str(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/contact-phones", map[string]any{
+		"contact_id": secondClient, "label": "mobile", "e164": "+15555550112", "effective_from": "2026-01-01", "primary": true,
 	}).json, "id")
 	bot.must(http.StatusOK, "GET", "/api/v1/contact-phones/"+openPhone, nil)
-	mustNotFound("GET", "/api/v1/contact-phones/"+walledPhone, nil)
+	bot.must(http.StatusOK, "GET", "/api/v1/contact-phones/"+secondPhone, nil)
 
 	// listContactEmail / listContactPhone as the service principal (CU2-02).
 	openEmailList := bot.must(http.StatusOK, "GET", "/api/v1/contact-emails?contact_id="+openClient, nil)
@@ -169,20 +163,21 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 		t.Fatal("expected open client email via listContactEmail")
 	}
 	openEmail := str(t, items(t, openEmailList)[0], "id")
-	mustNotFound("GET", "/api/v1/contact-emails?contact_id="+walledClient, nil)
-	walledEmails := items(t, x.atty.must(http.StatusOK, "GET", "/api/v1/contact-emails?contact_id="+walledClient, nil))
-	if len(walledEmails) == 0 {
-		t.Fatal("expected walled client email")
+	secondEmails := items(t, bot.must(http.StatusOK, "GET", "/api/v1/contact-emails?contact_id="+secondClient, nil))
+	if len(secondEmails) == 0 {
+		t.Fatal("expected the second client's email via listContactEmail")
 	}
-	walledEmailID := str(t, walledEmails[0], "id")
+	secondEmailID := str(t, secondEmails[0], "id")
 	bot.must(http.StatusOK, "GET", "/api/v1/contact-emails/"+openEmail, nil)
-	mustNotFound("GET", "/api/v1/contact-emails/"+walledEmailID, nil)
+	bot.must(http.StatusOK, "GET", "/api/v1/contact-emails/"+secondEmailID, nil)
 
 	openPhoneList := bot.must(http.StatusOK, "GET", "/api/v1/contact-phones?contact_id="+openClient, nil)
 	if !strings.Contains(openPhoneList.body, openPhone) {
 		t.Fatalf("listContactPhone open: %s", openPhoneList.body)
 	}
-	mustNotFound("GET", "/api/v1/contact-phones?contact_id="+walledClient, nil)
+	if secondPhones := bot.must(http.StatusOK, "GET", "/api/v1/contact-phones?contact_id="+secondClient, nil); !strings.Contains(secondPhones.body, secondPhone) {
+		t.Fatalf("listContactPhone second: %s", secondPhones.body)
+	}
 
 	createdContact := bot.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{
 		"kind": "person", "given_name": "Svc", "family_name": "Contact",
@@ -203,13 +198,13 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 	bot.must(http.StatusOK, "PATCH", "/api/v1/contact-phones/"+str(t, phoneWrite.json, "id"), map[string]any{"label": "cell"})
 	assertServiceWriteAudit(t, x, "contact_phone", str(t, phoneWrite.json, "id"), module)
 	mustNotFound("POST", "/api/v1/contact-emails", map[string]any{
-		"contact_id": walledClient, "label": "x", "email": "no@example.com", "effective_from": "2026-01-01",
+		"contact_id": missing, "label": "x", "email": "no@example.com", "effective_from": "2026-01-01",
 	})
 	mustNotFound("POST", "/api/v1/contact-phones", map[string]any{
-		"contact_id": walledClient, "label": "x", "e164": "+15555550999", "effective_from": "2026-01-01",
+		"contact_id": missing, "label": "x", "e164": "+15555550999", "effective_from": "2026-01-01",
 	})
-	mustNotFound("PATCH", "/api/v1/contact-emails/"+walledEmailID, map[string]any{"label": "no"})
-	mustNotFound("PATCH", "/api/v1/contact-phones/"+walledPhone, map[string]any{"label": "no"})
+	mustNotFound("PATCH", "/api/v1/contact-emails/"+missing, map[string]any{"label": "no"})
+	mustNotFound("PATCH", "/api/v1/contact-phones/"+missing, map[string]any{"label": "no"})
 
 	// --- createMatter / createMatterParty ---
 	newMatter := bot.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{
@@ -221,16 +216,16 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 		"matter_id": str(t, newMatter.json, "id"), "contact_id": str(t, createdContact.json, "id"), "role": "client",
 	})
 	assertServiceWriteAudit(t, x, "matter_party", str(t, party.json, "id"), module)
-	mustNotFound("POST", "/api/v1/matter-parties", map[string]any{
-		"matter_id": walled, "contact_id": str(t, createdContact.json, "id"), "role": "other",
+	bot.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{
+		"matter_id": second, "contact_id": str(t, createdContact.json, "id"), "role": "client",
 	})
 
 	// --- conflict checks ---
 	openCheck := bot.must(http.StatusCreated, "POST", "/api/v1/matters/"+open+"/conflict-checks", nil)
 	assertServiceWriteAudit(t, x, "conflict_check", str(t, openCheck.json, "id"), module)
 	bot.must(http.StatusOK, "GET", "/api/v1/conflict-checks/"+str(t, openCheck.json, "id"), nil)
-	mustNotFound("POST", "/api/v1/matters/"+walled+"/conflict-checks", nil)
-	mustNotFound("GET", "/api/v1/conflict-checks/"+wCheck, nil)
+	bot.must(http.StatusCreated, "POST", "/api/v1/matters/"+second+"/conflict-checks", nil)
+	bot.must(http.StatusOK, "GET", "/api/v1/conflict-checks/"+wCheck, nil)
 
 	// --- calendar events ---
 	oEv := bot.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{
@@ -238,18 +233,18 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 		"matter_id": open, "attendee_user_ids": []string{x.attyID},
 	})
 	assertServiceWriteAudit(t, x, "calendar_event", str(t, oEv.json, "id"), module)
-	mustNotFound("POST", "/api/v1/calendar-events", map[string]any{
-		"title": "Walled svc", "kind": "court_date", "starts_at": at(42), "ends_at": at(43),
-		"matter_id": walled, "attendee_user_ids": []string{x.attyID},
+	bot.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{
+		"title": "Second svc hearing", "kind": "court_date", "starts_at": at(42), "ends_at": at(43),
+		"matter_id": second, "attendee_user_ids": []string{x.attyID},
 	})
 	evList := bot.must(http.StatusOK, "GET", "/api/v1/calendar-events", nil)
-	if strings.Contains(evList.body, wEv) || !strings.Contains(evList.body, str(t, oEv.json, "id")) {
-		t.Fatalf("listCalendarEvents walls: %s", evList.body)
+	if !strings.Contains(evList.body, wEv) || !strings.Contains(evList.body, str(t, oEv.json, "id")) {
+		t.Fatalf("listCalendarEvents: %s", evList.body)
 	}
 	bot.must(http.StatusOK, "PATCH", "/api/v1/calendar-events/"+str(t, oEv.json, "id"), map[string]any{"location": "Court A"})
 	assertServiceWriteAudit(t, x, "calendar_event", str(t, oEv.json, "id"), module)
-	mustNotFound("PATCH", "/api/v1/calendar-events/"+wEv, map[string]any{"location": "no"})
-	mustNotFound("DELETE", "/api/v1/calendar-events/"+wEv, nil)
+	mustNotFound("PATCH", "/api/v1/calendar-events/"+missing, map[string]any{"location": "no"})
+	mustNotFound("DELETE", "/api/v1/calendar-events/"+missing, nil)
 	bot.must(http.StatusNoContent, "DELETE", "/api/v1/calendar-events/"+str(t, oEv.json, "id"), nil)
 
 	// --- previewAvailableDates ---
@@ -257,7 +252,7 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 		"user_id": x.attyID, "start_date": day(1), "end_date": day(14), "matter_id": open,
 	})
 	mustNotFound("POST", "/api/v1/calendar/available-dates", map[string]any{
-		"user_id": x.attyID, "start_date": day(1), "end_date": day(14), "matter_id": walled,
+		"user_id": x.attyID, "start_date": day(1), "end_date": day(14), "matter_id": missing,
 	})
 
 	// --- deadlines ---
@@ -265,14 +260,14 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 		"matter_id": open, "title": "Open svc deadline", "due_on": day(5), "responsible_user_id": x.attyID,
 	})
 	assertServiceWriteAudit(t, x, "deadline", str(t, oDL.json, "id"), module)
-	mustNotFound("POST", "/api/v1/deadlines", map[string]any{
-		"matter_id": walled, "title": "no", "due_on": day(5), "responsible_user_id": x.attyID,
+	bot.must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{
+		"matter_id": second, "title": "Second svc deadline", "due_on": day(5), "responsible_user_id": x.attyID,
 	})
 	bot.must(http.StatusOK, "PATCH", "/api/v1/deadlines/"+str(t, oDL.json, "id"), map[string]any{"title": "Open svc deadline 2"})
 	assertServiceWriteAudit(t, x, "deadline", str(t, oDL.json, "id"), module)
-	mustNotFound("PATCH", "/api/v1/deadlines/"+wDL, map[string]any{"title": "no"})
+	mustNotFound("PATCH", "/api/v1/deadlines/"+missing, map[string]any{"title": "no"})
 
-	// --- renditions: open matter markdown ok; walled not_found; non-markdown refused ---
+	// --- renditions: markdown ok on every matter; non-markdown refused ---
 	rends := bot.must(http.StatusOK, "GET", "/api/v1/files/"+openFileID+"/renditions", nil)
 	if strings.Contains(rends.body, string(openPDF.ID)) || !strings.Contains(rends.body, string(openMD.ID)) {
 		t.Fatalf("listFileRenditions must be markdown-only for service: %s", rends.body)
@@ -281,42 +276,12 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 	if r := bot.do("GET", "/api/v1/files/"+openFileID+"/renditions/"+string(openPDF.ID), nil); r.code != http.StatusForbidden || r.json["code"] != "scope_denied" {
 		t.Fatalf("non-markdown download: %d %s", r.code, r.body)
 	}
-	mustNotFound("GET", "/api/v1/files/"+wFileID+"/renditions", nil)
-	mustNotFound("GET", "/api/v1/files/"+wFileID+"/renditions/"+string(wMD.ID), nil)
-
-	// Lift wall → walled records return on the next read (CU2-02).
-	wallAdmin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{}})
-	bot.must(http.StatusOK, "GET", "/api/v1/matters/"+walled, nil)
-	liftedMatters := bot.must(http.StatusOK, "GET", "/api/v1/matters", nil)
-	if !strings.Contains(liftedMatters.body, walled) {
-		t.Fatalf("listMatter after lift missing walled: %s", liftedMatters.body)
-	}
-	bot.must(http.StatusOK, "GET", "/api/v1/contacts/"+walledClient, nil)
-	liftedByEmail := bot.must(http.StatusOK, "GET", "/api/v1/contacts?email=core30.walled@client.example", nil)
-	if !strings.Contains(liftedByEmail.body, walledClient) {
-		t.Fatalf("listContacts by email after lift: %s", liftedByEmail.body)
-	}
-	bot.must(http.StatusOK, "GET", "/api/v1/contact-emails/"+walledEmailID, nil)
-	bot.must(http.StatusOK, "GET", "/api/v1/contact-phones/"+walledPhone, nil)
-	liftedEmails := bot.must(http.StatusOK, "GET", "/api/v1/contact-emails?contact_id="+walledClient, nil)
-	if !strings.Contains(liftedEmails.body, walledEmailID) {
-		t.Fatalf("listContactEmail after lift: %s", liftedEmails.body)
-	}
-	liftedPhones := bot.must(http.StatusOK, "GET", "/api/v1/contact-phones?contact_id="+walledClient, nil)
-	if !strings.Contains(liftedPhones.body, walledPhone) {
-		t.Fatalf("listContactPhone after lift: %s", liftedPhones.body)
-	}
-	bot.must(http.StatusOK, "GET", "/api/v1/conflict-checks/"+wCheck, nil)
-	bot.must(http.StatusOK, "GET", "/api/v1/matters/"+walled+"/timeline", nil)
-	liftedEvents := bot.must(http.StatusOK, "GET", "/api/v1/calendar-events", nil)
-	if !strings.Contains(liftedEvents.body, wEv) {
-		t.Fatalf("listCalendarEvents after lift: %s", liftedEvents.body)
-	}
-	liftedRends := bot.must(http.StatusOK, "GET", "/api/v1/files/"+wFileID+"/renditions", nil)
-	if !strings.Contains(liftedRends.body, string(wMD.ID)) {
-		t.Fatalf("listFileRenditions after lift: %s", liftedRends.body)
+	secondRends := bot.must(http.StatusOK, "GET", "/api/v1/files/"+wFileID+"/renditions", nil)
+	if !strings.Contains(secondRends.body, string(wMD.ID)) {
+		t.Fatalf("listFileRenditions on the second matter: %s", secondRends.body)
 	}
 	bot.must(http.StatusOK, "GET", "/api/v1/files/"+wFileID+"/renditions/"+string(wMD.ID), nil)
+	mustNotFound("GET", "/api/v1/files/"+missing+"/renditions", nil)
 }
 
 func TestCORE30ServiceCallRefusedWithoutScope(t *testing.T) {

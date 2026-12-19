@@ -136,7 +136,7 @@ func (h *Handler) Routes() *http.ServeMux {
 type Idem func(ctx context.Context, p domain.Principal, op, key string, body []byte, prepare func(ctx context.Context) error, fn func(ctx context.Context) (int, any, error)) (int, any, error)
 
 // createPleading is New pleading over the API and /mcp (createPleading): the same
-// service call as the matter's New pleading form, so roles, the matter wall and the
+// service call as the matter's New pleading form, so roles, matter access and the
 // form's validation messages are the same. The same Idempotency-Key and body answer
 // with the first file and make no second one, while the caller can still reach the
 // matter.

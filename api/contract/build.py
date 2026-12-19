@@ -401,7 +401,7 @@ def _webhooks() -> dict:
                 "summary": "Deliver a signed event to a subscribed module.",
                 "description": (
                     "Before it serializes a WebhookEvent body, the core checks that the module is installed, "
-                    "subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. "
+                    "subscribed to the event type, and approved for that event's read scope. "
                     "An attorney-only conflict record is not serialized. "
                     "A module that fails any check gets no POST, no record id, and no summary. "
                     "The core POSTs the event only after those checks, and only to an installed module whose manifest events include the event type. "

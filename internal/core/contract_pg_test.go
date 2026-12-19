@@ -52,7 +52,7 @@ func TestContractRoutesFailClosed(t *testing.T) {
 		"GET /api/v1/audit-log", "POST /api/v1/api-tokens", "GET /api/v1/contacts", "POST /api/v1/contacts",
 		"GET /api/v1/matters", "POST /api/v1/matters", "GET /api/v1/matters/{matter_id}", "PATCH /api/v1/matters/{matter_id}",
 		"GET /api/v1/matters/{matter_id}/history", "POST /api/v1/matters/{matter_id}/close", "POST /api/v1/matters/{matter_id}/reopen",
-		"PUT /api/v1/matters/{matter_id}/wall", "GET /api/v1/notes", "POST /api/v1/notes", "GET /api/v1/search",
+		"GET /api/v1/notes", "POST /api/v1/notes", "GET /api/v1/search",
 		"POST /api/v1/conflict-records", "POST /api/v1/matters/{matter_id}/conflict-checks", "GET /api/v1/widgets/my-open-matters",
 		"POST /api/v1/custom-field-definitions", "PUT /api/v1/matters/{matter_id}/custom-fields",
 		// Phase 3: billing and trust.

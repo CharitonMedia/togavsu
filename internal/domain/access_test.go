@@ -20,14 +20,10 @@ func TestDecide(t *testing.T) {
 	}{
 		{"anon", Principal{}, AccessInput{Resource: ResMatter, Action: ActionRead}, Decision{Reason: ReasonUnauthenticated}},
 		{"admin settings", principal(RoleAdmin), AccessInput{Resource: ResSettings, Action: ActionWrite}, Decision{Allow: true}},
-		// Patrick, Dec 11 2026: "An admin can't admin if they are walled out."
-		{"admin off wall", principal(RoleAdmin), AccessInput{Resource: ResMatter, Action: ActionWrite, MatterID: matter, Walled: true}, Decision{Allow: true}},
-		{"admin and staff off wall", principal(RoleStaff, RoleAdmin), AccessInput{Resource: ResFile, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Allow: true}},
-		{"attorney off wall", principal(RoleAttorney), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
-		{"client off wall", principal(RoleClient), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true, ClientMatter: true, SharedWithClient: true}, Decision{Reason: ReasonMatterWall}},
-		{"accountant off wall", principal(RoleAccountant), AccessInput{Resource: ResInvoice, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
-		{"admin on wall", principal(RoleAdmin), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true, WallAllows: true}, Decision{Allow: true}},
-		{"staff walled", principal(RoleStaff), AccessInput{Resource: ResFile, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
+		{"admin matter", principal(RoleAdmin), AccessInput{Resource: ResMatter, Action: ActionWrite, MatterID: matter}, Decision{Allow: true}},
+		{"attorney matter", principal(RoleAttorney), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter}, Decision{Allow: true}},
+		{"staff matter file", principal(RoleStaff), AccessInput{Resource: ResFile, Action: ActionRead, MatterID: matter}, Decision{Allow: true}},
+		{"staff matter write", principal(RoleStaff), AccessInput{Resource: ResMatter, Action: ActionWrite, MatterID: matter}, Decision{Allow: true}},
 		{"attorney withdraw", principal(RoleAttorney), AccessInput{Resource: ResTrust, Action: ActionTrustWithdraw, MatterID: matter}, Decision{Allow: true}},
 		{"staff withdraw", principal(RoleStaff), AccessInput{Resource: ResTrust, Action: ActionTrustWithdraw, MatterID: matter}, Decision{Reason: ReasonRole}},
 		{"staff deposit", principal(RoleStaff), AccessInput{Resource: ResTrust, Action: ActionTrustDeposit, MatterID: matter}, Decision{Allow: true}},
@@ -54,7 +50,6 @@ func TestDecide(t *testing.T) {
 		{"accountant file", principal(RoleAccountant), AccessInput{Resource: ResFile, Action: ActionRead, FileClass: FileGeneral}, Decision{Reason: ReasonRole}},
 		{"accountant trust", principal(RoleAccountant), AccessInput{Resource: ResTrust, Action: ActionRead}, Decision{Allow: true}},
 		{"accountant report", principal(RoleAccountant), AccessInput{Resource: ResBillingReport, Action: ActionRead}, Decision{Allow: true}},
-		{"client wall", principal(RoleClient), AccessInput{Resource: ResFile, Action: ActionRead, MatterID: matter, Walled: true, ClientMatter: true, SharedWithClient: true}, Decision{Reason: ReasonMatterWall}},
 		{"client shared", principal(RoleClient), AccessInput{Resource: ResFile, Action: ActionRead, MatterID: matter, ClientMatter: true, SharedWithClient: true}, Decision{Allow: true}},
 		{"client hidden", principal(RoleClient), AccessInput{Resource: ResFile, Action: ActionRead, MatterID: matter, ClientMatter: true}, Decision{Reason: ReasonClientScope}},
 		{"client other matter", principal(RoleClient), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, SharedWithClient: true}, Decision{Reason: ReasonClientScope}},
@@ -67,9 +62,9 @@ func TestDecide(t *testing.T) {
 		{"staff approve", principal(RoleStaff), AccessInput{Resource: ResInvoice, Action: ActionApproveInvoice}, Decision{Reason: ReasonRole}},
 		{"attorney approve", principal(RoleAttorney), AccessInput{Resource: ResInvoice, Action: ActionApproveInvoice}, Decision{Allow: true}},
 		{"union write", principal(RoleAccountant, RoleAttorney), AccessInput{Resource: ResInvoice, Action: ActionWrite}, Decision{Allow: true}},
-		{"system wall", SystemPrincipal(), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Allow: true, Reason: ReasonSystem}},
+		{"system matter", SystemPrincipal(), AccessInput{Resource: ResMatter, Action: ActionRead, MatterID: matter}, Decision{Allow: true, Reason: ReasonSystem}},
 		{"books reader invoice", Principal{ModuleID: "quickbooks", Source: SourceService, Roles: []Role{RoleAccountant}}, AccessInput{Resource: ResInvoice, Action: ActionRead}, Decision{Allow: true}},
-		{"books reader walled", Principal{ModuleID: "quickbooks", Source: SourceService, Roles: []Role{RoleAccountant}}, AccessInput{Resource: ResInvoice, Action: ActionRead, MatterID: matter, Walled: true}, Decision{Reason: ReasonMatterWall}},
+		{"books reader matter invoice", Principal{ModuleID: "quickbooks", Source: SourceService, Roles: []Role{RoleAccountant}}, AccessInput{Resource: ResInvoice, Action: ActionRead, MatterID: matter}, Decision{Allow: true}},
 		{"books reader write", Principal{ModuleID: "quickbooks", Source: SourceService, Roles: []Role{RoleAccountant}}, AccessInput{Resource: ResInvoice, Action: ActionWrite}, Decision{Reason: ReasonRole}},
 		{"service no roles", Principal{ModuleID: "quickbooks", Source: SourceService}, AccessInput{Resource: ResInvoice, Action: ActionRead}, Decision{Reason: ReasonUnauthenticated}},
 	}
@@ -83,26 +78,35 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-type fakeWalls struct {
-	view WallView
+type fakeMatters struct {
+	view MatterView
 	err  error
 }
 
-func (f fakeWalls) View(context.Context, Principal, ID) (WallView, error) {
+func (f fakeMatters) View(context.Context, Principal, ID) (MatterView, error) {
 	return f.view, f.err
 }
 
 func TestAuthorize(t *testing.T) {
 	p := Policy{}
-	if _, err := p.Authorize(context.Background(), principal(RoleAdmin), ResourceRef{Resource: ResMatter, Action: ActionRead, MatterID: "m"}); !errors.Is(err, ErrWallReader) {
+	if _, err := p.Authorize(context.Background(), principal(RoleAdmin), ResourceRef{Resource: ResMatter, Action: ActionRead, MatterID: "m"}); !errors.Is(err, ErrMatterReader) {
 		t.Fatal(err)
 	}
-	p.Walls = fakeWalls{view: WallView{Walled: true, Allows: false}}
+	p.Matters = fakeMatters{}
 	d, err := p.Authorize(context.Background(), principal(RoleStaff), ResourceRef{Resource: ResMatter, Action: ActionRead, MatterID: "m"})
-	if err != nil || d.Allow || d.Reason != ReasonMatterWall {
+	if err != nil || !d.Allow {
 		t.Fatal(d, err)
 	}
-	p.Walls = fakeWalls{err: errors.New("db down")}
+	d, err = p.Authorize(context.Background(), principal(RoleClient), ResourceRef{Resource: ResFile, Action: ActionRead, MatterID: "m", SharedWithClient: true})
+	if err != nil || d.Allow || d.Reason != ReasonClientScope {
+		t.Fatal(d, err)
+	}
+	p.Matters = fakeMatters{view: MatterView{ClientMatter: true}}
+	d, err = p.Authorize(context.Background(), principal(RoleClient), ResourceRef{Resource: ResFile, Action: ActionRead, MatterID: "m", SharedWithClient: true})
+	if err != nil || !d.Allow {
+		t.Fatal(d, err)
+	}
+	p.Matters = fakeMatters{err: errors.New("db down")}
 	if _, err := p.Authorize(context.Background(), principal(RoleAdmin), ResourceRef{Resource: ResMatter, Action: ActionRead, MatterID: "m"}); err == nil {
 		t.Fatal("expected reader error")
 	}
@@ -112,15 +116,8 @@ func TestAuthorize(t *testing.T) {
 	}
 }
 
-func TestServicePrincipalNeverCrossesWall(t *testing.T) {
+func TestServicePrincipalKeepsRedaction(t *testing.T) {
 	p := Principal{Source: SourceService, ModuleID: "synthetic", Roles: []Role{RoleStaff}}
-	for _, resource := range []Resource{ResContact, ResMatter, ResNote, ResFile} {
-		for _, action := range []Action{ActionRead, ActionWrite} {
-			if d := Decide(p, AccessInput{Resource: resource, Action: action, MatterID: "matter", Walled: true}); d.Allow {
-				t.Fatalf("service crossed wall: %s %s", resource, action)
-			}
-		}
-	}
 	if d := Decide(p, AccessInput{Resource: ResSensitiveContact, Action: ActionRead}); !d.Redact {
 		t.Fatal("service bypassed attorney-only redaction")
 	}

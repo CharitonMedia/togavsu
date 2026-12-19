@@ -237,7 +237,7 @@ func TestCarryDiffReadsStoreDocuments(t *testing.T) {
 	saved := CarryData{
 		"core.practice_records": carryTable("core.practice_records", []string{"kind", "id"}, []string{"kind", "id", "body"},
 			`time	t1	{"MatterID":"m7","Minutes":6}`,
-			`wall	w1	{"ID":"w1","MatterID":"m7","UserID":"u3"}`),
+			`task	w1	{"ID":"w1","MatterID":"m7","UserID":"u3"}`),
 		"core.matters": carryTable("core.matters", []string{"id"}, []string{"id", "name"}, "m7\tSmith"),
 	}
 	items := CarryDiff(saved, CarryData{})
@@ -249,7 +249,7 @@ func TestCarryDiffReadsStoreDocuments(t *testing.T) {
 		t.Fatalf("time = %+v", it)
 	}
 	if it := got["w1@core.practice_records"]; it.MatterID != "m7" {
-		t.Fatalf("wall = %+v", it)
+		t.Fatalf("task = %+v", it)
 	}
 	if it := got["m7@core.matters"]; !it.History || !it.Mirror {
 		t.Fatalf("mirror = %+v", it)

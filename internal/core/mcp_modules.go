@@ -35,8 +35,8 @@ import (
 
 // moduleTool is one operation an enabled module lists in its /api/openapi.json for a
 // context token. /mcp lists it as "{module}__{operationId}" and runs it the way a
-// person's screen does: the core issues a context token for the caller (role, matter
-// wall and module access checked there), and the module checks that token.
+// person's screen does: the core issues a context token for the caller (role, client
+// scope and module access checked there), and the module checks that token.
 type moduleTool struct {
 	Module     string
 	ModuleName string
@@ -1402,7 +1402,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		}
 	}
 
-	// The context token: the core's route, so its scope, role, CSRF and wall checks apply.
+	// The context token: the core's route, so its scope, role, CSRF and client checks apply.
 	tokenBody := map[string]any{}
 	if args.MatterID != "" {
 		tokenBody["matter_id"] = args.MatterID
@@ -1416,7 +1416,7 @@ func (a *App) callModuleTool(w http.ResponseWriter, r *http.Request, req rpcReq,
 		return
 	}
 	// The /mcp request's sign-in is already checked and counted toward
-	// api_rate_per_minute; the route's own scope, role and wall checks still run.
+	// api_rate_per_minute; the route's own scope, role and client checks still run.
 	if c, ok := verifiedCaller(r); ok {
 		memo.done, memo.c = true, c
 		if r.Header.Get("Authorization") != "" {

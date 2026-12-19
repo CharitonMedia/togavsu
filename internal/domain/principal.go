@@ -65,7 +65,7 @@ func (p Principal) HasRole(role Role) bool {
 	return false
 }
 
-// SystemPrincipal is the only caller that may bypass matter walls.
+// SystemPrincipal is the only caller that bypasses every role and client-scope check.
 // Request handlers must not set SourceSystem from client input.
 func SystemPrincipal() Principal {
 	return Principal{Source: SourceSystem}

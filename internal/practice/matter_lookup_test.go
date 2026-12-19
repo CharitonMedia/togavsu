@@ -13,12 +13,12 @@ import (
 )
 
 // lookupFixture is a firm past the picker cap: an old matter the capped list leaves out,
-// with a client, plus a walled, a closed, an archived and a no-go matter that match the
-// same search.
+// with a client, plus a closed, an archived and a no-go matter that match the same
+// search.
 type lookupFixture struct {
 	svc                                  *Service
 	admin, attorney, staff, acct, client domain.Principal
-	old, walled, closed, archived, noGo  domain.Matter
+	old, closed, archived, noGo          domain.Matter
 	newer                                []domain.Matter
 }
 
@@ -53,10 +53,6 @@ func newLookupFixture(t *testing.T) lookupFixture {
 	f.closed = set("Hartwell closed", func(m *domain.Matter) { m.Status = StatusClosed })
 	f.archived = set("Hartwell archived", func(m *domain.Matter) { m.Archived = true })
 	f.noGo = set("Hartwell no-go", func(m *domain.Matter) { m.Status = StatusConflictNoGo })
-	f.walled = makeMatter(t, svc, f.staff, area, "Hartwell trust", f.staff.UserID)
-	if err := svc.SetWall(ctx, f.admin, f.walled.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
 	for _, name := range []string{"Newer estate", "Newest estate"} {
 		f.newer = append(f.newer, makeMatter(t, svc, f.staff, area, name, f.staff.UserID))
 	}
@@ -76,7 +72,7 @@ func hitIDs(l MatterLookup) map[domain.ID]bool {
 }
 
 // A matter past the picker's cap is found by its name, number or client's name, case
-// aside; walls, roles and the pickable filter apply just as they do to the list.
+// aside; roles and the pickable filter apply just as they do to the list.
 func TestLookupMattersFindsPastCapWithPickerChecks(t *testing.T) {
 	f := newLookupFixture(t)
 	ctx := context.Background()
@@ -105,7 +101,7 @@ func TestLookupMattersFindsPastCapWithPickerChecks(t *testing.T) {
 			t.Fatalf("%q hit: %+v", q, h)
 		}
 	}
-	// Pickable leaves out closed, archived, no-go and the walled matter for staff off the wall.
+	// Pickable leaves out closed, archived and no-go matters.
 	got, err := f.svc.LookupMatters(ctx, f.staff, "hartwell", true)
 	if err != nil {
 		t.Fatal(err)
@@ -122,29 +118,18 @@ func TestLookupMattersFindsPastCapWithPickerChecks(t *testing.T) {
 			t.Fatalf("pickable lookup has %s: %+v %v", m.Name, got, err)
 		}
 	}
-	// The cap holds for hits too, and says so; the walled matter is never among them.
+	// The cap holds for hits too, and says so.
 	if got, err = f.svc.LookupMatters(ctx, f.staff, "hartwell", false); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Hits) != 2 || !got.More || hitIDs(got)[f.walled.ID] {
+	if len(got.Hits) != 2 || !got.More {
 		t.Fatalf("readable hits should stop at the cap of 2: %+v", got)
 	}
-	if got, err = f.svc.LookupMatters(ctx, f.staff, "trust", false); err != nil || len(got.Hits) != 0 {
-		t.Fatalf("the walled matter reached staff off the wall: %+v %v", got, err)
-	}
-	// Its id finds it for those on the wall and administrators, but not other staff.
-	if got, err = f.svc.LookupMatters(ctx, f.staff, string(f.walled.ID), false); err != nil || len(got.Hits) != 0 {
-		t.Fatalf("the walled matter's id reached staff off the wall: %+v %v", got, err)
-	}
-	if got, err = f.svc.LookupMatters(ctx, f.attorney, string(f.walled.ID), false); err != nil || len(got.Hits) != 1 || got.Hits[0].ID != f.walled.ID {
-		t.Fatalf("the attorney on the wall can't find the walled matter by id: %+v %v", got, err)
-	}
-	if got, err = f.svc.LookupMatters(ctx, f.attorney, "trust", true); err != nil || !hitIDs(got)[f.walled.ID] {
-		t.Fatalf("the attorney on the wall can't find the walled matter: %+v %v", got, err)
-	}
-	// Administrators bypass matter walls, as established by PR 218.
-	if got, err = f.svc.LookupMatters(ctx, f.admin, "hartwell trust", false); err != nil || !hitIDs(got)[f.walled.ID] {
-		t.Fatalf("admin off the wall: %+v %v", got, err)
+	// An id finds its matter for staff, attorneys and administrators alike.
+	for _, p := range []domain.Principal{f.staff, f.attorney, f.admin} {
+		if got, err = f.svc.LookupMatters(ctx, p, string(f.closed.ID), false); err != nil || len(got.Hits) != 1 || got.Hits[0].ID != f.closed.ID {
+			t.Fatalf("%v can't find a matter by id: %+v %v", p.Roles, got, err)
+		}
 	}
 	if got, err = f.svc.LookupMatters(ctx, f.staff, "no such matter", false); err != nil || got.Hits == nil || len(got.Hits) != 0 || got.More {
 		t.Fatalf("no match: %+v %v", got, err)
@@ -204,9 +189,6 @@ func TestMatterLookupJSON(t *testing.T) {
 	if len(got.Data) != 1 || got.Data[0]["matter_id"] != string(f.old.ID) || got.Data[0]["client"] != "Avery Sample" ||
 		got.Data[0]["number"] != f.old.Number || got.Data[0]["name"] != "Hartwell estate" || got.More == nil || *got.More {
 		t.Fatalf("lookup body: %s", body)
-	}
-	if code, body = getAPI(t, f.svc, f.staff, "/api/v1/matters/lookup?q=trust"); code != http.StatusOK || strings.Contains(body, string(f.walled.ID)) {
-		t.Fatalf("walled matter over the API: %d %s", code, body)
 	}
 	if code, body = getAPI(t, f.svc, f.staff, "/api/v1/matters/lookup?q=closed&pickable=true"); code != http.StatusOK || strings.Contains(body, string(f.closed.ID)) {
 		t.Fatalf("closed matter in a pickable lookup: %d %s", code, body)

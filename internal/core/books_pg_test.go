@@ -13,11 +13,10 @@ import (
 )
 
 // TestCORE02BooksReads covers the books reader (CORE-02): module-only books:read,
-// service money reads with walls, books profile/matter/contact, writes refused, and
+// service money reads on every matter, books profile/matter/contact, writes refused, and
 // ordinary API tokens refused books:read.
 func TestCORE02BooksReads(t *testing.T) {
 	x := newExt(t)
-	ctx := context.Background()
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
 	pkg := x.build(func(f map[string][]byte) {
 		f[modules.ManifestFile] = bytes.Replace(f[modules.ManifestFile], []byte("permissions:\n"),
@@ -34,16 +33,12 @@ func TestCORE02BooksReads(t *testing.T) {
 	x.approveOnTab("matter-clock")
 
 	open, openClient := x.matter("Open Books Estate", "open.books@client.example", nil)
-	walled, walledClient := x.matter("Walled Books Estate", "walled.books@client.example", nil)
-	wallAdmin, wallAdminID := enrollUser(t, x.app, x.srv.URL, x.admin, "Wall Custodian", "custodian@firm.example", domain.RoleAdmin)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID), wallAdminID}); err != nil {
-		t.Fatal(err)
-	}
+	second, secondClient := x.matter("Second Books Estate", "second.books@client.example", nil)
 
 	x.timeEntry(open, 2, 200_00)
-	x.timeEntry(walled, 4, 200_00)
+	x.timeEntry(second, 4, 200_00)
 	openInv := items(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": open}))[0]["id"].(string)
-	walledInv := items(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": walled}))[0]["id"].(string)
+	secondInv := items(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": second}))[0]["id"].(string)
 
 	bot := newClient(t, x.srv.URL)
 	bot.bearer = x.rt.Last("matter-clock").Secrets["togavsu_api_token"]
@@ -57,8 +52,8 @@ func TestCORE02BooksReads(t *testing.T) {
 	if str(t, bm.json, "id") != open || str(t, bm.json, "client_contact_id") != openClient {
 		t.Fatalf("books matter: %s", bm.body)
 	}
-	if r := bot.do("GET", "/api/v1/books/matters/"+walled, nil); r.code != http.StatusNotFound {
-		t.Fatalf("walled books matter: %d %s", r.code, r.body)
+	if r := bot.must(http.StatusOK, "GET", "/api/v1/books/matters/"+second, nil); str(t, r.json, "client_contact_id") != secondClient {
+		t.Fatalf("second books matter: %s", r.body)
 	}
 
 	bc := bot.must(http.StatusOK, "GET", "/api/v1/books/contacts/"+openClient, nil)
@@ -68,80 +63,62 @@ func TestCORE02BooksReads(t *testing.T) {
 	if strings.Contains(bc.body, "date_of_birth") || strings.Contains(bc.body, "identifier") {
 		t.Fatalf("books contact leaked fields: %s", bc.body)
 	}
-	if r := bot.do("GET", "/api/v1/books/contacts/"+walledClient, nil); r.code != http.StatusNotFound {
-		t.Fatalf("walled books contact: %d %s", r.code, r.body)
-	}
+	bot.must(http.StatusOK, "GET", "/api/v1/books/contacts/"+secondClient, nil)
 
 	listed := bot.must(http.StatusOK, "GET", "/api/v1/invoices", nil)
-	if strings.Contains(listed.body, walledInv) || !strings.Contains(listed.body, openInv) {
+	if !strings.Contains(listed.body, secondInv) || !strings.Contains(listed.body, openInv) {
 		t.Fatalf("invoice list: %s", listed.body)
 	}
 	bot.must(http.StatusOK, "GET", "/api/v1/invoices/"+openInv, nil)
-	if r := bot.do("GET", "/api/v1/invoices/"+walledInv, nil); r.code != http.StatusNotFound {
-		t.Fatalf("walled invoice get: %d %s", r.code, r.body)
-	}
+	bot.must(http.StatusOK, "GET", "/api/v1/invoices/"+secondInv, nil)
 
 	x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+openInv+"/approve", nil)
-	x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+walledInv+"/approve", nil)
+	x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+secondInv+"/approve", nil)
 	openSent := x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+openInv+"/send", map[string]any{"deliver": "file"})
-	walledSent := x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+walledInv+"/send", map[string]any{"deliver": "file"})
+	secondSent := x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+secondInv+"/send", map[string]any{"deliver": "file"})
 	openPay := x.admin.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{
 		"contact_id": openClient, "matter_id": open, "amount_cents": int64(openSent.json["total_cents"].(float64)),
 		"destination": "operating", "method": "check", "invoice_id": openInv,
 	})
-	walledPay := x.atty.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{
-		"contact_id": walledClient, "matter_id": walled, "amount_cents": int64(walledSent.json["total_cents"].(float64)),
-		"destination": "operating", "method": "check", "invoice_id": walledInv,
+	secondPay := x.atty.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{
+		"contact_id": secondClient, "matter_id": second, "amount_cents": int64(secondSent.json["total_cents"].(float64)),
+		"destination": "operating", "method": "check", "invoice_id": secondInv,
 	})
 	pays := bot.must(http.StatusOK, "GET", "/api/v1/payments", nil)
-	if strings.Contains(pays.body, str(t, walledPay.json, "id")) || !strings.Contains(pays.body, str(t, openPay.json, "id")) {
+	if !strings.Contains(pays.body, str(t, secondPay.json, "id")) || !strings.Contains(pays.body, str(t, openPay.json, "id")) {
 		t.Fatalf("payment list: %s", pays.body)
 	}
-	if r := bot.do("GET", "/api/v1/payments/"+str(t, walledPay.json, "id"), nil); r.code != http.StatusNotFound {
-		t.Fatalf("walled payment get: %d %s", r.code, r.body)
-	}
+	bot.must(http.StatusOK, "GET", "/api/v1/payments/"+str(t, secondPay.json, "id"), nil)
 
 	expType := str(t, x.admin.must(http.StatusCreated, "POST", "/api/v1/expense-types", map[string]any{"name": "Books copy fee"}).json, "id")
 	openExp := x.staff.must(http.StatusCreated, "POST", "/api/v1/expenses", map[string]any{
 		"matter_id": open, "amount_cents": 12_00, "description": "Open copy fee", "incurred_on": "2026-06-01", "expense_type_id": expType,
 	})
-	walledExp := x.atty.must(http.StatusCreated, "POST", "/api/v1/expenses", map[string]any{
-		"matter_id": walled, "amount_cents": 14_00, "description": "Walled copy fee", "incurred_on": "2026-06-01", "expense_type_id": expType,
+	secondExp := x.atty.must(http.StatusCreated, "POST", "/api/v1/expenses", map[string]any{
+		"matter_id": second, "amount_cents": 14_00, "description": "Second copy fee", "incurred_on": "2026-06-01", "expense_type_id": expType,
 	})
 	exps := bot.must(http.StatusOK, "GET", "/api/v1/expenses", nil)
-	if strings.Contains(exps.body, str(t, walledExp.json, "id")) || !strings.Contains(exps.body, str(t, openExp.json, "id")) {
+	if !strings.Contains(exps.body, str(t, secondExp.json, "id")) || !strings.Contains(exps.body, str(t, openExp.json, "id")) {
 		t.Fatalf("expense list: %s", exps.body)
 	}
-	if r := bot.do("GET", "/api/v1/expenses/"+str(t, walledExp.json, "id"), nil); r.code != http.StatusNotFound {
-		t.Fatalf("walled expense get: %d %s", r.code, r.body)
-	}
+	bot.must(http.StatusOK, "GET", "/api/v1/expenses/"+str(t, secondExp.json, "id"), nil)
 
 	x.admin.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{
 		"contact_id": openClient, "matter_id": open, "amount_cents": 50_00,
 		"destination": "trust", "trust_account_id": x.account, "method": "ach",
 	})
 	x.atty.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{
-		"contact_id": walledClient, "matter_id": walled, "amount_cents": 50_00,
+		"contact_id": secondClient, "matter_id": second, "amount_cents": 50_00,
 		"destination": "trust", "trust_account_id": x.account, "method": "ach",
 	})
 	ledger := bot.must(http.StatusOK, "GET", "/api/v1/trust-ledger", nil)
-	if strings.Contains(ledger.body, walled) || !strings.Contains(ledger.body, open) {
+	if !strings.Contains(ledger.body, second) || !strings.Contains(ledger.body, open) {
 		t.Fatalf("trust ledger: %s", ledger.body)
 	}
 	bals := bot.must(http.StatusOK, "GET", "/api/v1/trust/balances", nil)
-	if strings.Contains(bals.body, walled) || !strings.Contains(bals.body, open) {
+	if !strings.Contains(bals.body, second) || !strings.Contains(bals.body, open) {
 		t.Fatalf("trust balances: %s", bals.body)
 	}
-
-	// Lifting the wall returns the walled records on the next read (CU-02).
-	wallAdmin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{}})
-	listedAfter := bot.must(http.StatusOK, "GET", "/api/v1/invoices", nil)
-	if !strings.Contains(listedAfter.body, walledInv) {
-		t.Fatalf("invoice list after wall lift: %s", listedAfter.body)
-	}
-	bot.must(http.StatusOK, "GET", "/api/v1/invoices/"+walledInv, nil)
-	bot.must(http.StatusOK, "GET", "/api/v1/payments/"+str(t, walledPay.json, "id"), nil)
-	bot.must(http.StatusOK, "GET", "/api/v1/expenses/"+str(t, walledExp.json, "id"), nil)
 
 	if r := bot.do("POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": open}); r.code != http.StatusForbidden {
 		t.Fatalf("books reader write: %d %s", r.code, r.body)
@@ -201,7 +178,7 @@ func TestCORE02BooksReads(t *testing.T) {
 }
 
 // TestCORE02BooksContactUpdatedPump: a books:read module subscribed to contact.updated
-// must not stall the pump when the contact is not an unwalled client. Editing a
+// must not stall the pump when the contact is not a client. Editing a
 // non-client contact and a payment-only contact both leave the cursor advancing
 // (Codex finding: empty ModuleID made payment/trust lookups unauthenticated).
 func TestCORE02BooksContactUpdatedPump(t *testing.T) {

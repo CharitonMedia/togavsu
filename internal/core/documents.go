@@ -179,12 +179,10 @@ func usersWithRole(ctx context.Context, pool *sql.DB, roles ...domain.Role) ([]p
 
 // reviewNotices raises Doc Tender's review-queue notification for each admin and
 // attorney in the shared notifications table (the bell and GET /api/v1/notifications).
-// A notice about a walled matter goes only to readers inside the wall and to admins,
-// whom no wall keeps out.
+// Every admin and attorney reaches every matter, so each one gets the notice.
 type reviewNotices struct {
-	pool  *sql.DB
-	walls domain.WallReader
-	now   func() time.Time
+	pool *sql.DB
+	now  func() time.Time
 }
 
 func (n reviewNotices) NotifyReviewers(ctx context.Context, kind, title, link string, matter domain.ID) error {
@@ -194,13 +192,6 @@ func (n reviewNotices) NotifyReviewers(ctx context.Context, kind, title, link st
 	}
 	at := domain.UnixMicroUTC(n.now())
 	for _, p := range people {
-		if !matter.IsZero() {
-			who := domain.Principal{UserID: p.ID, Roles: p.Roles}
-			v, err := n.walls.View(ctx, who, matter)
-			if err != nil || v.Blocks(who) {
-				continue
-			}
-		}
 		id, err := domain.NewID()
 		if err != nil {
 			return err
@@ -235,7 +226,7 @@ type documentsConfig struct {
 // users by foreign key. Each new file version queues its Doc Tender job through
 // OnVersion once openDocuments has made Doc Tender.
 func openFiles(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *settings.Registry, store *practice.Durable,
-	walls domain.WallReader, key []byte, dataDir string, now func() time.Time, mail *systemMailer) (*documents, error) {
+	matters domain.MatterReader, key []byte, dataDir string, now func() time.Time, mail *systemMailer) (*documents, error) {
 	if err := ensureSystemUser(ctx, pool, now()); err != nil {
 		return nil, fmt.Errorf("core: system user: %w", err)
 	}
@@ -244,7 +235,7 @@ func openFiles(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *setti
 	}
 	d := &documents{mail: adminMail{pool: pool, mail: mail}}
 	fsvc, err := files.New(files.Config{
-		Pool: pool, Audit: aud, Settings: reg, Directory: files.PracticeDirectory{Store: store}, Walls: walls, Mail: d.mail, Key: key,
+		Pool: pool, Audit: aud, Settings: reg, Directory: files.PracticeDirectory{Store: store}, Matters: matters, Mail: d.mail, Key: key,
 		StagingDir: filepath.Join(dataDir, "staging"), Now: now,
 		OnVersion: func(ctx context.Context, ev files.VersionCreated) {
 			if d.DocTender != nil {
@@ -266,12 +257,13 @@ func openFiles(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *setti
 }
 
 // openDocuments wires the calendar, the editor and Doc Tender beside the file store d
-// holds, with practice's wall reader everywhere, so a matter wall hides a file, its
-// Markdown copy, its Doc Tender result, its deadlines and its events in every surface.
+// holds, with practice's matter reader everywhere, so the same role and client rules
+// apply to a file, its Markdown copy, its Doc Tender result, its deadlines and its events
+// in every surface.
 func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.Service, reg *settings.Registry, store *practice.Durable,
 	svc *practice.Service, users calendar.Users, domainName string, cfg documentsConfig,
 	p func(*http.Request) (domain.Principal, error), now func() time.Time) error {
-	fsvc, mail, walls := d.Files, d.mail, svc.Policy.Walls
+	fsvc, mail, matters := d.Files, d.mail, svc.Policy.Matters
 	d.bgCtx, d.stopBg = context.WithCancel(context.Background())
 	// Calendar sync and the calendar need each other: the calendar pushes each write
 	// through the engine, and the engine writes pulled changes through the calendar.
@@ -316,8 +308,8 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	}
 	d.Court = court
 	deps := doctender.Deps{
-		Pool: pool, Files: fsvc, Settings: reg, Models: router, Matters: doctender.PracticeMatters{Store: store, Svc: svc}, Walls: walls,
-		Mail: mail, Audit: aud, Notify: reviewNotices{pool: pool, walls: walls, now: now}, Docs: doctender.WordcraftCLI{Path: cfg.WordcraftCLI},
+		Pool: pool, Files: fsvc, Settings: reg, Models: router, Matters: doctender.PracticeMatters{Store: store, Svc: svc}, MatterViews: matters,
+		Mail: mail, Audit: aud, Notify: reviewNotices{pool: pool, now: now}, Docs: doctender.WordcraftCLI{Path: cfg.WordcraftCLI},
 		System: systemPrincipal(), Worker: cfg.Worker, Now: now,
 		OnPublished: func(ctx context.Context, pub doctender.Published) error {
 			return enqueueCourtNotice(ctx, fsvc, court, pub)

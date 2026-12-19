@@ -176,9 +176,8 @@ type CarrySet struct {
 	Source    string    `json:"source,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	// Items are the rows that differ. A set saved by an earlier version can also hold
-	// saved_walls, and items with matters, subject_found and wall_user; those fields
-	// served matter walls, which don't apply to carry-over, and reading a set ignores
-	// them.
+	// saved_walls, and items with matters, subject_found and wall_user; Togavsu no
+	// longer has matter access lists, and reading a set ignores those fields.
 	Items []CarryItem `json:"items"`
 	// SafetyKeySum is the SHA-256, hex encoded, of the field key the safety backup
 	// carries, read from that backup when the set was collected. The file check

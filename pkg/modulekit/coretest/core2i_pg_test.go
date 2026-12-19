@@ -1,10 +1,8 @@
 package coretest_test
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"reflect"
 	"strings"
 	"sync"
@@ -19,8 +17,9 @@ func TestCoreUpdate2IAllDayOccupancy(t *testing.T) {
 	c := coretest.New(t)
 	install2d(t, c, "all-day-booking", []string{"calendar:read"}, "")
 	bot := c.ModuleClient("all-day-booking")
+	other, _ := c.Matter("Estate of Quist", "", nil)
 	r := c.Attorney.Must(201, "POST", "/api/v1/calendar-events", map[string]any{
-		"title": "PRIVATE TITLE", "notes": "PRIVATE NOTES", "kind": "other", "matter_id": c.Walled,
+		"title": "PRIVATE TITLE", "notes": "PRIVATE NOTES", "kind": "other", "matter_id": other,
 		"all_day": true, "starts_at": "2026-11-24T00:00:00Z", "ends_at": "2026-11-25T00:00:00Z",
 		"video": map[string]any{"requested": true, "provider": "private-provider"},
 	})
@@ -43,91 +42,7 @@ func TestCoreUpdate2IAllDayOccupancy(t *testing.T) {
 	if len(blocks) != 1 || !blocks[0].AllDay {
 		t.Fatalf("public kit all_day: %+v", blocks)
 	}
-	bot.Must(404, "GET", "/api/v1/calendar-events/"+str(t, r.JSON, "id"), nil)
-}
-
-func TestCoreUpdate2IDeactivatedAttendee(t *testing.T) {
-	c := coretest.New(t)
-	install2d(t, c, "inactive-booking", []string{"calendar:read"}, "")
-	bot := c.ModuleClient("inactive-booking")
-	event := c.Attorney.Must(201, "POST", "/api/v1/calendar-events", map[string]any{
-		"title": "PRIVATE", "kind": "block", "matter_id": c.Walled, "attendee_user_ids": []string{c.Staff.ID},
-		"starts_at": "2026-11-24T10:00:00Z", "ends_at": "2026-11-24T11:00:00Z",
-	})
-	id := str(t, event.JSON, "id")
-	read := func(view, transport string) []any {
-		t.Helper()
-		query := map[string]any{"view": view, "from_time": "2026-11-24T00:00:00Z", "to_time": "2026-11-25T00:00:00Z"}
-		if view == "busy" {
-			query["user_id"] = c.Attorney.ID
-		}
-		var result map[string]any
-		if transport == "MCP" {
-			result = toolResult2d(t, bot, "listCalendarEvent", map[string]any{"query": query}, false)
-		} else {
-			q := url.Values{}
-			for k, v := range query {
-				q.Set(k, v.(string))
-			}
-			result = bot.Must(200, "GET", "/api/v1/calendar-events?"+q.Encode(), nil).JSON
-		}
-		return result["data"].([]any)
-	}
-	assert := func(want int) {
-		t.Helper()
-		for _, view := range []string{"busy", "occupancy"} {
-			want := want
-			if view == "busy" {
-				want = 0 // The requested attorney is never an attendee.
-			}
-			for _, transport := range []string{"REST", "MCP"} {
-				rows := read(view, transport)
-				if len(rows) != want {
-					t.Fatalf("%s %s got %v want %d", view, transport, rows, want)
-				}
-				if want == 1 && !reflect.DeepEqual(rows[0], map[string]any{"starts_at": event.JSON["starts_at"], "ends_at": event.JSON["ends_at"], "all_day": false}) {
-					t.Fatalf("busy leak: %v", rows)
-				}
-			}
-		}
-		for _, who := range []*coretest.Client{bot, c.Attorney.Client, c.Admin.Client} {
-			q := url.Values{"view": {"busy"}, "user_id": {c.Attorney.ID}, "from_time": {"2026-11-24T00:00:00Z"}, "to_time": {"2026-11-25T00:00:00Z"}}
-			got := who.Must(200, "GET", "/api/v1/calendar-events?"+q.Encode(), nil).JSON["data"].([]any)
-			if len(got) != 0 {
-				t.Fatalf("unassigned event leaked into another user's busy view: %v", got)
-			}
-			query := map[string]any{}
-			for k := range q {
-				query[k] = q.Get(k)
-			}
-			mcp := toolResult2d(t, who, "listCalendarEvent", map[string]any{"query": query}, false)
-			if !reflect.DeepEqual(mcp["data"], got) {
-				t.Fatalf("busy transports: %v %v", got, mcp)
-			}
-		}
-		bot.Must(404, "GET", "/api/v1/calendar-events/"+id, nil)
-		if rows := bot.Must(200, "GET", "/api/v1/calendar-events", nil).JSON["data"].([]any); len(rows) != 0 {
-			t.Fatalf("ordinary list wall: %v", rows)
-		}
-	}
-	assert(0)
-	c.Admin.Must(200, "POST", "/api/v1/users/"+c.Staff.ID+"/deactivate", nil)
-	assert(1)
-	// There is no staff-reactivation HTTP operation. Change the synthetic
-	// fixture's authoritative user row to exercise the next-read rule.
-	db, err := sql.Open("pgx", c.DatabaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(`UPDATE core.users SET active = 1 WHERE id = $1`, c.Staff.ID); err != nil {
-		t.Fatal(err)
-	}
-	assert(0)
-	// A second active attendee still counts when another attendee is deactivated.
-	c.Attorney.Must(200, "PATCH", "/api/v1/calendar-events/"+id, map[string]any{"attendee_user_ids": []string{c.Staff.ID, c.Admin.ID}})
-	c.Admin.Must(200, "POST", "/api/v1/users/"+c.Staff.ID+"/deactivate", nil)
-	assert(0)
+	bot.Must(200, "GET", "/api/v1/calendar-events/"+str(t, r.JSON, "id"), nil)
 }
 
 func TestCoreUpdate2IVideo(t *testing.T) {
@@ -266,13 +181,14 @@ func TestCoreUpdate2IVideo(t *testing.T) {
 	if bot.Must(201, "POST", "/api/v1/calendar-events", body).JSON["video"] != nil {
 		t.Fatal("create absent video")
 	}
-	c.Attorney.Must(201, "POST", "/api/v1/calendar-events", map[string]any{"title": "Walled video", "kind": "other", "matter_id": c.Walled, "starts_at": "2026-11-24T12:00:00Z", "ends_at": "2026-11-24T13:00:00Z", "video": video})
+	other, _ := c.Matter("Estate of Quist", "", nil)
+	c.Attorney.Must(201, "POST", "/api/v1/calendar-events", map[string]any{"title": "Other matter video", "kind": "other", "matter_id": other, "starts_at": "2026-11-24T12:00:00Z", "ends_at": "2026-11-24T13:00:00Z", "video": video})
 	c.DeliverEvents()
 	mu.Lock()
 	defer mu.Unlock()
 	for _, ev := range received {
 		if ev["code"] != 200 && (ev["code"] != 404 || ev["video"] != nil) {
-			t.Fatalf("notification-driven read disclosed video behind a wall: %v", ev)
+			t.Fatalf("notification-driven read: %v", ev)
 		}
 	}
 }

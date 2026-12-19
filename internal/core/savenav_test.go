@@ -66,7 +66,7 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 	}
 	// Who each session is; a session that ends is taken out.
 	who := map[string]string{"sess-1": "user-1|s1|staff|false", "sess-2": "user-2|s2|admin|false"}
-	// What each user can read now; a wall change takes a matter out.
+	// What each user can read now; a change of access takes a matter out.
 	reads := map[string]map[domain.ID]bool{"sess-1": {"matter-1": true, "matter-2": true}, "sess-2": {}}
 	owner := func(r *http.Request) (answerViewer, bool) {
 		if !passiveRead(r) {
@@ -176,7 +176,7 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 	loc = save(session, "https://firm.example"+form)
 	delete(reads["sess-1"], "matter-2")
 	if g := get(loc, session); !backTo(g, form) {
-		t.Fatalf("walled out after the save: %d %q", g.Code, g.Body.String())
+		t.Fatalf("shut out after the save: %d %q", g.Code, g.Body.String())
 	}
 	reads["sess-1"]["matter-2"] = true
 	if g := get(loc, session); !backTo(g, form) {
@@ -211,9 +211,9 @@ func TestSaveNavigationKeepsAPageAnswer(t *testing.T) {
 	}
 }
 
-// A wall changed during rendering must not disappear from the saved answer's
+// An access change during rendering must not disappear from the saved answer's
 // readable matter set. The subsequent GET cannot disclose the old page.
-func TestSaveNavigationWallChangesDuringRendering(t *testing.T) {
+func TestSaveNavigationAccessChangesDuringRendering(t *testing.T) {
 	readable := true
 	owner := func(*http.Request) (answerViewer, bool) {
 		v := answerViewer{who: "staff-session", readable: map[domain.ID]bool{}}
@@ -331,7 +331,7 @@ func TestSaveAnswersBoundMetadataAndExpireOutOfOrder(t *testing.T) {
 	}
 	shown, _ := a.take(first, "", sess)
 	if shown == nil || !shown.readable["matter"] || a.byTok[first].readable != nil || a.byTok[first].header != nil || a.bytes != 0 {
-		t.Fatal("delivery did not release retained response metadata or preserve the handed-over wall check")
+		t.Fatal("delivery did not release retained response metadata or preserve the handed-over readable check")
 	}
 	pending, err := a.put(&savedAnswer{session: sess, body: []byte("pending")})
 	if err != nil {

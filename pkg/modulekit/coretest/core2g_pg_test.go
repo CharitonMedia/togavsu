@@ -118,10 +118,11 @@ func TestCoreUpdate2GFirmOccupancy(t *testing.T) {
 	install2d(t, c, id, []string{"calendar:read"}, "")
 	install2d(t, c, "calendar-no-read", []string{"contacts:read"}, "")
 	start := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+	other, _ := c.Matter("Estate of Quist", "", nil)
 	for _, attendees := range [][]string{nil, {c.Attorney.ID}} {
-		c.Attorney.Must(201, "POST", "/api/v1/calendar-events", map[string]any{"title": "SECRET", "kind": "court_date", "matter_id": c.Walled, "starts_at": start.Format(time.RFC3339), "ends_at": start.Add(time.Hour).Format(time.RFC3339), "attendee_user_ids": attendees})
+		c.Attorney.Must(201, "POST", "/api/v1/calendar-events", map[string]any{"title": "SECRET", "kind": "court_date", "matter_id": other, "starts_at": start.Format(time.RFC3339), "ends_at": start.Add(time.Hour).Format(time.RFC3339), "attendee_user_ids": attendees})
 	}
-	// An unwalled event with no attendees remains visible; a later event is out of range.
+	// Every matter's events count, times only; a later event is out of range.
 	for _, offset := range []time.Duration{0, 5 * time.Hour} {
 		c.Attorney.Must(201, "POST", "/api/v1/calendar-events", map[string]any{"title": "Open", "kind": "block", "matter_id": c.Open, "starts_at": start.Add(offset).Format(time.RFC3339), "ends_at": start.Add(offset + time.Hour).Format(time.RFC3339)})
 	}
@@ -129,30 +130,21 @@ func TestCoreUpdate2GFirmOccupancy(t *testing.T) {
 	bot := c.ModuleClient(id)
 	c.ModuleClient("calendar-no-read").Must(403, "GET", "/api/v1/calendar-events?"+q.Encode(), nil)
 	toolResult2d(t, c.ModuleClient("calendar-no-read"), "listCalendarEvent", map[string]any{"query": map[string]any{"view": "occupancy", "from_time": q.Get("from_time"), "to_time": q.Get("to_time")}}, true)
-	for _, lifted := range []bool{false, true} {
-		if lifted {
-			c.Wall(c.Walled)
+	for _, transport := range []string{"REST", "MCP"} {
+		var v map[string]any
+		if transport == "REST" {
+			v = bot.Must(200, "GET", "/api/v1/calendar-events?"+q.Encode(), nil).JSON
+		} else {
+			v = toolResult2d(t, bot, "listCalendarEvent", map[string]any{"query": map[string]any{"view": "occupancy", "from_time": q.Get("from_time"), "to_time": q.Get("to_time")}}, false)
 		}
-		for _, transport := range []string{"REST", "MCP"} {
-			var v map[string]any
-			if transport == "REST" {
-				v = bot.Must(200, "GET", "/api/v1/calendar-events?"+q.Encode(), nil).JSON
-			} else {
-				v = toolResult2d(t, bot, "listCalendarEvent", map[string]any{"query": map[string]any{"view": "occupancy", "from_time": q.Get("from_time"), "to_time": q.Get("to_time")}}, false)
-			}
-			rows := v["data"].([]any)
-			want := 2
-			if lifted {
-				want = 3
-			}
-			if len(rows) != want {
-				t.Fatalf("wall lifted=%v: %s occupancy want %d: %v", lifted, transport, want, v)
-			}
-			for _, r := range rows {
-				row := r.(map[string]any)
-				if len(row) != 3 || row["all_day"] != false || row["starts_at"] != start.Format(time.RFC3339) || row["ends_at"] != start.Add(time.Hour).Format(time.RFC3339) {
-					t.Fatalf("leaked details: %v", row)
-				}
+		rows := v["data"].([]any)
+		if len(rows) != 3 {
+			t.Fatalf("%s occupancy want 3: %v", transport, v)
+		}
+		for _, r := range rows {
+			row := r.(map[string]any)
+			if len(row) != 3 || row["all_day"] != false || row["starts_at"] != start.Format(time.RFC3339) || row["ends_at"] != start.Add(time.Hour).Format(time.RFC3339) {
+				t.Fatalf("leaked details: %v", row)
 			}
 		}
 	}
@@ -260,12 +252,13 @@ func TestCoreUpdate2GProcessorContactAndRefusals(t *testing.T) {
 		t.Fatalf("viewer context accepted: %d %s", r.Code, r.Body)
 	}
 	narrowService2f(t, c, consumer).Must(403, "POST", path+"record", in)
-	c.Attorney.Must(201, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": c.Walled, "contact_id": contactID, "role": "client"})
-	bot.Must(404, "POST", path+"record", in)
-	c.Staff.Must(404, "GET", "/api/v1/payments/"+id, nil)
+	other, _ := c.Matter("Estate of Quist", "", nil)
+	c.Attorney.Must(201, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": other, "contact_id": contactID, "role": "client"})
+	bot.Must(200, "POST", path+"record", in)
+	c.Staff.Must(200, "GET", "/api/v1/payments/"+id, nil)
 	c.Admin.Must(200, "GET", "/api/v1/payments/"+id, nil)
 	for _, who := range []*coretest.User{c.Admin, c.Attorney, c.Staff} {
-		want := who != c.Staff
+		want := true
 		for _, surface := range []string{"/practice/activity", "/api/v1/events?limit=200"} {
 			r := who.Must(200, "GET", surface, nil)
 			if strings.Contains(r.Body, map[bool]string{true: "payment.created", false: id}[surface == "/practice/activity"]) != want {

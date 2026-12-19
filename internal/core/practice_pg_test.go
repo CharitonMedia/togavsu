@@ -126,7 +126,7 @@ func TestFreshInstallSchemaAndSeed(t *testing.T) {
 			t.Errorf("seed left %s empty", rec.TableName())
 		}
 	}
-	if len(domain.RecordTypes()) != 54 {
+	if len(domain.RecordTypes()) != 53 {
 		t.Fatal(len(domain.RecordTypes()))
 	}
 }

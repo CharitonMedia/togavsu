@@ -82,15 +82,10 @@ func TestReleasePerfP95(t *testing.T) {
 
 	admin, staff := perfSignIn(t, app, srv.URL, "admin"), perfSignIn(t, app, srv.URL, "staff")
 	staffID := str(t, staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
-	m := string(seedID(1, 10)) // staff-visible, billed, not walled
+	m := string(seedID(1, 10)) // billed
 	inv := string(seedID(20, 10))
-	walled := string(seedID(1, 51)) // walled away from the staff user
-	if r := staff.do("GET", "/api/v1/matters/"+walled, nil); r.code < 400 {
-		t.Fatalf("staff read a walled matter: %d", r.code)
-	}
-	if r := staff.do("GET", "/api/v1/time-entries?matter_id="+walled, nil); r.code == http.StatusOK && strings.Contains(r.body, walled) {
-		t.Fatalf("staff listed time on a walled matter")
-	}
+	// Every firm user reads every matter.
+	staff.must(http.StatusOK, "GET", "/api/v1/matters/"+string(seedID(1, 51)), nil)
 	type ep struct {
 		name, path string
 		adminOnly  bool

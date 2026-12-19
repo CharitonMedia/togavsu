@@ -41,8 +41,8 @@ type BooksBillingAddress struct {
 	Country    string `json:"country"`
 }
 
-// BooksMatter returns a matter the books reader may see. A walled matter is not_found;
-// the accountant role alone does not grant ResMatter, so only the wall is checked.
+// BooksMatter returns a matter for the books reader. Every matter is readable to it;
+// the accountant role alone does not grant ResMatter, so no matter gate runs here.
 func (s *Service) BooksMatter(ctx context.Context, p domain.Principal, id domain.ID) (BooksMatter, error) {
 	if id.IsZero() {
 		return BooksMatter{}, domain.NotFound("matter")
@@ -50,13 +50,6 @@ func (s *Service) BooksMatter(ctx context.Context, p domain.Principal, id domain
 	row, err := s.db.Matter(ctx, id)
 	if err != nil {
 		return BooksMatter{}, missing(err, "matter")
-	}
-	view, err := s.viewWall(ctx, p, id)
-	if err != nil {
-		return BooksMatter{}, err
-	}
-	if view.Walled && !view.Allows {
-		return BooksMatter{}, domain.NotFound("matter")
 	}
 	var client any
 	for _, party := range s.db.Parties(id, domain.ID("")) {
@@ -83,9 +76,9 @@ func (s *Service) BooksMatter(ctx context.Context, p domain.Principal, id domain
 	}, nil
 }
 
-// UnwalledClientContact reports a contact that is a client party on at least one matter
-// with no wall (CORE-02 getBooksContact).
-func (s *Service) UnwalledClientContact(ctx context.Context, contact domain.ID) (bool, error) {
+// IsClientContact reports a contact that is a client party on at least one matter
+// (CORE-02 getBooksContact).
+func (s *Service) IsClientContact(ctx context.Context, contact domain.ID) (bool, error) {
 	if contact.IsZero() {
 		return false, nil
 	}
@@ -93,14 +86,7 @@ func (s *Service) UnwalledClientContact(ctx context.Context, contact domain.ID) 
 		return false, missing(err, "contact")
 	}
 	for _, party := range s.db.Parties(domain.ID(""), contact) {
-		if party.Role != "client" {
-			continue
-		}
-		view, err := s.viewWall(ctx, domain.Principal{}, party.MatterID)
-		if err != nil {
-			return false, err
-		}
-		if !view.Walled {
+		if party.Role == "client" {
 			return true, nil
 		}
 	}

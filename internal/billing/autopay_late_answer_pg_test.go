@@ -73,7 +73,7 @@ func TestAutopayModuleLateAnswerAfterReplacement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			other, err := New(Deps{Store: NewPostgres(pool), Practice: f.pm, Walls: f.ps.Policy.Walls, Audit: aud, Trust: f.trust,
+			other, err := New(Deps{Store: NewPostgres(pool), Practice: f.pm, Matters: f.ps.Policy.Matters, Audit: aud, Trust: f.trust,
 				Mail: f.mail, Mirror: f.pm, Now: func() time.Time { return f.now }, Settings: reg})
 			if err != nil {
 				t.Fatal(err)

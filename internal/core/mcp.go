@@ -227,8 +227,8 @@ func rpcAnswerSize(id json.RawMessage, result any) int {
 const mcpBodyMax = 4 << 20
 
 // mcp serves JSON-RPC 2.0 over HTTP POST. Every tools/call is dispatched through the
-// same /api/v1 handler with the caller's credentials, so roles, scopes, walls and
-// redaction apply exactly as they do to the API.
+// same /api/v1 handler with the caller's credentials, so roles, scopes, client scope
+// and redaction apply exactly as they do to the API.
 func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	var req rpcReq
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, mcpBodyMax)).Decode(&req); err != nil || req.JSONRPC != "2.0" || req.Method == "" {

@@ -358,7 +358,7 @@ The names in `runtime_criteria`, and where this guide describes each behavior:
 | `migration.up_only` | [Holding back migrations](#holding-back-migrations) (the kit reads only Goose Up sections) |
 | `coretest.converter` | [Testing with coretest](#testing-with-coretest) |
 | `module.permission_reasons`, `module.form_proxy` | [Intake forms](#intake-forms-conflict-names-file-authors-and-generated-documents) |
-| `calendar.busy_across_walls` | [Busy times](#busy-times) |
+| `calendar.busy` | [Busy times](#busy-times) |
 | `conflict.named_people`, `module.county_read` | [Conflict checks and counties](#conflict-checks-and-counties) |
 | `file.publication_author`, `file.service_status`, `file.trashed_delivery` | [File publication and file events](#file-publication-and-file-events) |
 | `coretest.doc_tender` | [Running Doc Tender jobs](#running-doc-tender-jobs) |

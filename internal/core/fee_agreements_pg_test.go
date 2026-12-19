@@ -8,12 +8,11 @@ import (
 
 // TestReleaseFeeAgreements covers fee agreements on the core (PRD 5, AC-002): create,
 // read, list, edit with its status rules, edit history, bulk in one transaction, one
-// active agreement per matter, walls, and the accountant and token refusals.
+// active agreement per matter, every firm user on every matter, and the accountant and token refusals.
 func TestReleaseFeeAgreements(t *testing.T) {
 	f := newFin(t)
 	matter, _ := f.matter("Estate of Tamsin", "tamsin@client.example", nil)
-	walled, _ := f.matter("Estate of Orrin", "orrin@client.example", nil)
-	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{f.adminID, f.attyID}})
+	second, _ := f.matter("Estate of Orrin", "orrin@client.example", nil)
 
 	if r := f.staff.do("POST", "/api/v1/fee-agreements", map[string]any{"matter_id": matter, "fee_type": "flat", "services_description": "Probate"}); r.code != http.StatusBadRequest {
 		t.Fatalf("flat fee without an amount: %d %s", r.code, r.body)
@@ -41,7 +40,7 @@ func TestReleaseFeeAgreements(t *testing.T) {
 	if r := f.staff.do("PATCH", "/api/v1/fee-agreements/"+id, map[string]any{"status": "draft"}); r.code != http.StatusBadRequest {
 		t.Fatalf("signed back to draft: %d", r.code)
 	}
-	if r := f.staff.do("PATCH", "/api/v1/fee-agreements/"+id, map[string]any{"matter_id": walled}); r.code != http.StatusBadRequest {
+	if r := f.staff.do("PATCH", "/api/v1/fee-agreements/"+id, map[string]any{"matter_id": second}); r.code != http.StatusBadRequest {
 		t.Fatalf("moved to another matter: %d", r.code)
 	}
 	if r := f.staff.do("PATCH", "/api/v1/fee-agreements/"+id, map[string]any{"status": "void"}); r.code != http.StatusBadRequest {
@@ -68,20 +67,17 @@ func TestReleaseFeeAgreements(t *testing.T) {
 		t.Fatalf("status filter: %s", r.body)
 	}
 
-	// Walls: the attorney inside sees the walled agreement; staff outside gets nothing.
-	wid := str(t, f.atty.must(http.StatusCreated, "POST", "/api/v1/fee-agreements", map[string]any{"matter_id": walled, "fee_type": "contingency", "services_description": "Wrongful death"}).json, "id")
-	if r := f.staff.do("GET", "/api/v1/fee-agreements/"+wid, nil); r.code != http.StatusNotFound {
-		t.Fatalf("staff read a walled agreement: %d", r.code)
+	// Every firm user reaches every matter: staff read, list and see the history of the
+	// attorney's agreement on the second matter.
+	sid := str(t, f.atty.must(http.StatusCreated, "POST", "/api/v1/fee-agreements", map[string]any{"matter_id": second, "fee_type": "contingency", "services_description": "Wrongful death"}).json, "id")
+	f.staff.must(http.StatusOK, "GET", "/api/v1/fee-agreements/"+sid, nil)
+	if r := f.staff.must(http.StatusOK, "GET", "/api/v1/fee-agreements", nil); !strings.Contains(r.body, sid) {
+		t.Fatal("the second matter's agreement is missing from staff's list")
 	}
-	if r := f.staff.must(http.StatusOK, "GET", "/api/v1/fee-agreements", nil); strings.Contains(r.body, wid) {
-		t.Fatal("a walled agreement is in staff's list")
+	if r := f.staff.do("POST", "/api/v1/fee-agreements", map[string]any{"matter_id": second, "fee_type": "hourly", "services_description": "x"}); r.code != http.StatusConflict {
+		t.Fatalf("staff's second active agreement on the second matter: %d", r.code)
 	}
-	if r := f.staff.do("POST", "/api/v1/fee-agreements", map[string]any{"matter_id": walled, "fee_type": "hourly", "services_description": "x"}); r.code != http.StatusNotFound {
-		t.Fatalf("staff wrote to a walled matter: %d", r.code)
-	}
-	if r := f.staff.do("GET", "/api/v1/fee-agreements/"+wid+"/history", nil); r.code != http.StatusNotFound {
-		t.Fatalf("staff read a walled agreement's history: %d", r.code)
-	}
+	f.staff.must(http.StatusOK, "GET", "/api/v1/fee-agreements/"+sid+"/history", nil)
 
 	// The accountant and the client get none of it.
 	if r := f.acct.do("GET", "/api/v1/fee-agreements", nil); r.code != http.StatusForbidden {

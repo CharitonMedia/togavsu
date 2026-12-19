@@ -121,11 +121,10 @@ func editorDB(t *testing.T) *sql.DB {
 	return pool
 }
 
-// dir is the files Directory and wall reader, and the editor's Matters.
+// dir is the files Directory and matter reader, and the editor's Matters.
 type dir struct {
 	mu      sync.Mutex
 	matters map[domain.ID]MatterInfo
-	walls   map[domain.ID][]domain.ID
 }
 
 func (d *dir) Matter(_ context.Context, id domain.ID) (files.Matter, error) {
@@ -142,27 +141,14 @@ func (d *dir) OpenMatters(context.Context) ([]files.Matter, error) { return nil,
 
 func (d *dir) UserContact(context.Context, domain.ID) (domain.ID, error) { return "", nil }
 
-func (d *dir) View(_ context.Context, p domain.Principal, matter domain.ID) (domain.WallView, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	v := domain.WallView{}
-	for _, u := range d.walls[matter] {
-		v.Walled = true
-		if u == p.UserID {
-			v.Allows = true
-		}
-	}
-	return v, nil
+func (d *dir) View(context.Context, domain.Principal, domain.ID) (domain.MatterView, error) {
+	return domain.MatterView{}, nil
 }
 
-// matterAs is the editor's Matters: not found behind a wall, as practice answers.
+// matterAs is the editor's Matters: not found for a missing matter, as practice answers.
 type matterAs struct{ d *dir }
 
-func (m matterAs) Matter(ctx context.Context, p domain.Principal, id domain.ID) (MatterInfo, error) {
-	v, _ := m.d.View(ctx, p, id)
-	if v.Walled && !v.Allows {
-		return MatterInfo{}, domain.NotFound("matter")
-	}
+func (m matterAs) Matter(_ context.Context, _ domain.Principal, id domain.ID) (MatterInfo, error) {
 	m.d.mu.Lock()
 	defer m.d.mu.Unlock()
 	info, ok := m.d.matters[id]
@@ -198,8 +184,8 @@ type nomail struct{}
 
 func (nomail) MailAdmins(context.Context, string, string) error { return nil }
 
-// env is one synthetic install: users of every role, an open matter with a caption, a
-// walled matter, a local-disk backend, the file store and the editor.
+// env is one synthetic install: users of every role, two open matters with captions, a
+// local-disk backend, the file store and the editor.
 type env struct {
 	t     *testing.T
 	ctx   context.Context
@@ -212,8 +198,8 @@ type env struct {
 	dir   *dir
 	clock *clock
 
-	admin, attorney, staff, other, accountant, client, outsider domain.Principal
-	matter, walled                                              domain.ID
+	admin, attorney, staff, other, accountant, client, staff2 domain.Principal
+	matter, second                                            domain.ID
 }
 
 func tid(t *testing.T) domain.ID {
@@ -255,7 +241,7 @@ VALUES (?,?,?,?,?,?,?,1,0,NULL,?,'MO')`, u, at, at, sys, name, string(u)+"@examp
 	e.attorney = user("Ada Example", `["attorney"]`, "12345", domain.RoleAttorney)
 	e.staff = user("Sam Staff", `["staff"]`, "", domain.RoleStaff)
 	e.other = user("Olive Other", `["staff"]`, "", domain.RoleStaff)
-	e.outsider = user("Owen Outsider", `["staff"]`, "", domain.RoleStaff)
+	e.staff2 = user("Owen Second", `["staff"]`, "", domain.RoleStaff)
 	e.accountant = user("Cara Counts", `["accountant"]`, "", domain.RoleAccountant)
 	e.client = user("Jane Roe", `["client"]`, "", domain.RoleClient)
 	area := tid(t)
@@ -267,16 +253,15 @@ opened_on, closed_on, close_reason, statute_of_limitations, billing_type, flat_f
 VALUES (?,?,?,?,?,?,?,'open','','','','','','','','','hourly',0,0,?)`, m, at, at, sys, number, "Matter "+number, area, e.attorney.UserID)
 		return m
 	}
-	e.matter, e.walled = matter("2026-0001"), matter("2026-0002")
+	e.matter, e.second = matter("2026-0001"), matter("2026-0002")
 	e.dir = &dir{
 		matters: map[domain.ID]MatterInfo{
 			e.matter: {ID: e.matter, Number: "2026-0001", Name: "Roe v. Roe", Court: "Circuit Court", County: "Adair", CaseNumber: "26AR-DR00123",
 				ClientPosition: "petitioner", ResponsibleAttorneyID: e.attorney.UserID,
 				Parties: []Party{{Role: "client", Name: "Jane Roe"}, {Role: "opposing party", Name: "John Roe"}, {Role: "opposing counsel", Name: "Pat Counsel"}}},
-			e.walled: {ID: e.walled, Number: "2026-0002", Name: "Walled", Court: "Circuit Court", County: "Macon", CaseNumber: "26MA-CV00001",
-				ResponsibleAttorneyID: e.attorney.UserID, Parties: []Party{{Role: "client", Name: "Walled Client"}, {Role: "opposing party", Name: "Walled Other"}}},
+			e.second: {ID: e.second, Number: "2026-0002", Name: "Second", Court: "Circuit Court", County: "Macon", CaseNumber: "26MA-CV00001",
+				ResponsibleAttorneyID: e.attorney.UserID, Parties: []Party{{Role: "client", Name: "Second Client"}, {Role: "opposing party", Name: "Second Other"}}},
 		},
-		walls: map[domain.ID][]domain.ID{e.walled: {e.attorney.UserID, e.staff.UserID}},
 	}
 	reg, err := settings.NewWithClock(settings.NewMemory(), quiet{}, e.clock.now)
 	if err != nil {
@@ -296,7 +281,7 @@ VALUES (?,?,?,?,?,?,?,'open','','','','','','','','','hourly',0,0,?)`, m, at, at
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	e.files, err = files.New(files.Config{Pool: pool, Audit: aud, Settings: reg, Directory: e.dir, Walls: e.dir, Mail: nomail{}, Key: key,
+	e.files, err = files.New(files.Config{Pool: pool, Audit: aud, Settings: reg, Directory: e.dir, Matters: e.dir, Mail: nomail{}, Key: key,
 		StagingDir: filepath.Join(root, "staging"), Now: e.clock.now})
 	if err != nil {
 		t.Fatal(err)

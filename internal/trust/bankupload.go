@@ -67,7 +67,7 @@ func (s *Service) stageUpload(ctx context.Context, who domain.Principal, account
 	if err := s.allowReconWrite(ctx, who); err != nil {
 		return "", err
 	}
-	if _, err := s.reconAccount(ctx, who, account); err != nil {
+	if _, err := s.account(ctx, account); err != nil {
 		return "", err
 	}
 	life, err := s.uploadLife(ctx)
@@ -105,7 +105,7 @@ func (s *Service) stagedUpload(ctx context.Context, who domain.Principal, accoun
 	if err := s.allowReconWrite(ctx, who); err != nil {
 		return "", nil, err
 	}
-	if _, err := s.reconAccount(ctx, who, account); err != nil {
+	if _, err := s.account(ctx, account); err != nil {
 		return "", nil, err
 	}
 	life, err := s.uploadLife(ctx)

@@ -16,7 +16,7 @@ import (
 // its own token, as a texting module does before it sends a plan notice. It gets the
 // payer the staff picked, who need not be the client, and the plan's current status, and
 // nothing else: no amounts, dates, invoices, authorization record or LawPay ids, over REST
-// or MCP. A plan on a walled matter answers not_found, a module without payments:read is
+// or MCP. A plan on any matter is readable, a module without payments:read is
 // refused, and listing plans stays viewer-only.
 func TestPLNModuleReadsPlanAsItself(t *testing.T) {
 	c := coretest.New(t)
@@ -130,10 +130,9 @@ func TestPLNModuleReadsPlanAsItself(t *testing.T) {
 		t.Fatalf("module read after failed installment: %+v", got)
 	}
 
-	// Walls: the module's own token sits outside every wall.
-	c.Wall(matter, c.Attorney)
-	if r := c.ModuleClient(texter).Do("GET", "/api/v1/payment-plans/"+paid.ID, nil); r.Code != http.StatusNotFound || r.JSON["code"] != "not_found" {
-		t.Fatalf("module read a walled plan: %d %s", r.Code, r.Body)
+	// The module's own token reads a plan on any matter.
+	if r := c.ModuleClient(texter).Do("GET", "/api/v1/payment-plans/"+paid.ID, nil); r.Code != http.StatusOK {
+		t.Fatalf("module read the plan: %d %s", r.Code, r.Body)
 	}
 	c.Attorney.Must(http.StatusOK, "GET", "/api/v1/payment-plans/"+paid.ID, nil)
 

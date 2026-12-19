@@ -24,14 +24,14 @@ func secretOf(t *testing.T, url string) string {
 func TestICalFeeds(t *testing.T) {
 	f := newFixture(t)
 	open := f.matter("Open")
-	secret := f.walled("Sealed")
+	second := f.matter("Second")
 	ada, sam := f.attorney.UserID, f.staff.UserID
 	f.event(f.staff, EventInput{Title: "Hearing, Div. 3; bring exhibits", Kind: KindCourtDate, MatterID: open.ID, StartsAt: at(t, "2026-11-18 09:00"), EndsAt: at(t, "2026-11-18 10:00"), Location: "Boone County Courthouse", Attendees: []domain.ID{sam}})
 	f.event(f.staff, EventInput{Title: "Ada only", Kind: KindOther, StartsAt: at(t, "2026-11-19 09:00"), EndsAt: at(t, "2026-11-19 10:00"), Attendees: []domain.ID{ada}})
-	f.event(f.attorney, EventInput{Title: "Sealed hearing", Kind: KindCourtDate, MatterID: secret.ID, StartsAt: at(t, "2026-11-20 09:00"), EndsAt: at(t, "2026-11-20 10:00"), Attendees: []domain.ID{ada, sam}})
+	f.event(f.attorney, EventInput{Title: "Second hearing", Kind: KindCourtDate, MatterID: second.ID, StartsAt: at(t, "2026-11-20 09:00"), EndsAt: at(t, "2026-11-20 10:00"), Attendees: []domain.ID{ada, sam}})
 	f.event(f.staff, EventInput{Title: "Thanksgiving", Kind: KindBlock, AllDay: true, StartsAt: at(t, "2026-11-26 00:00"), EndsAt: at(t, "2026-11-27 23:00"), Attendees: []domain.ID{sam}})
 	f.deadline(f.staff, DeadlineInput{MatterID: open.ID, Title: "Answer", DueOn: "2026-11-24", ResponsibleUserID: sam})
-	f.deadline(f.attorney, DeadlineInput{MatterID: secret.ID, Title: "Sealed report", DueOn: "2026-11-25", ResponsibleUserID: sam})
+	f.deadline(f.attorney, DeadlineInput{MatterID: second.ID, Title: "Second report", DueOn: "2026-11-25", ResponsibleUserID: sam})
 
 	feed, link, err := f.svc.CreateFeed(f.ctx, f.staff, sam)
 	if err != nil {
@@ -58,17 +58,16 @@ func TestICalFeeds(t *testing.T) {
 	for _, want := range []string{"BEGIN:VCALENDAR\r\n", "VERSION:2.0\r\n", "X-WR-CALNAME:Sam Staff calendar\r\n",
 		`SUMMARY:Hearing\, Div. 3\; bring exhibits`, "DTSTART:20261118T150000Z\r\n", "DTEND:20261118T160000Z\r\n",
 		"LOCATION:Boone County Courthouse", "DTSTART;VALUE=DATE:20261126\r\n", "DTEND;VALUE=DATE:20261128\r\n",
-		"SUMMARY:Deadline: Answer", "DTSTART;VALUE=DATE:20261124\r\n", "END:VCALENDAR\r\n"} {
+		"SUMMARY:Deadline: Answer", "DTSTART;VALUE=DATE:20261124\r\n", "SUMMARY:Second hearing",
+		"SUMMARY:Deadline: Second report", "END:VCALENDAR\r\n"} {
 		if !strings.Contains(ics, want) {
 			t.Fatalf("feed lacks %q:\n%s", want, ics)
 		}
 	}
-	// Staff is an attendee on the sealed hearing and responsible for the sealed report,
-	// but cannot see that matter, so neither is published. Ada's event is not Sam's.
-	for _, no := range []string{"Sealed", "Ada only"} {
-		if strings.Contains(ics, no) {
-			t.Fatalf("user feed leaked %q", no)
-		}
+	// Staff attends the attorney's hearing and owns its report, so both are published.
+	// Ada's event is not Sam's.
+	if strings.Contains(ics, "Ada only") {
+		t.Fatal("user feed carries another user's event")
 	}
 	for _, line := range strings.Split(strings.TrimSuffix(ics, "\r\n"), "\r\n") {
 		if len(line) > 75 || !utf8.ValidString(line) {
@@ -76,7 +75,7 @@ func TestICalFeeds(t *testing.T) {
 		}
 	}
 
-	// The firm feed is admin-only and omits every walled matter, even for the admin.
+	// The firm feed is admin-only and carries every matter.
 	if _, _, err := f.svc.CreateFeed(f.ctx, f.staff, ""); code(err) != domain.CodeForbidden {
 		t.Fatalf("staff firm feed: %v", err)
 	}
@@ -94,25 +93,17 @@ func TestICalFeeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(fb), "Ada only") || !strings.Contains(string(fb), "Thanksgiving") || strings.Contains(string(fb), "Sealed") {
+	if !strings.Contains(string(fb), "Ada only") || !strings.Contains(string(fb), "Thanksgiving") || !strings.Contains(string(fb), "Second hearing") {
 		t.Fatalf("firm feed:\n%s", fb)
 	}
-	// The attorney on the wall gets sealed events in their own feed.
+	// The attorney gets their own events in their own feed.
 	_, adaLink, err := f.svc.CreateFeed(f.ctx, f.attorney, ada)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ab, _ := f.svc.Download(f.ctx, secretOf(t, adaLink))
-	if !strings.Contains(string(ab), "Sealed hearing") {
-		t.Fatal("attorney feed lacks the walled event they may see")
-	}
-	// A wall added after the feed was created hides the matter at once.
-	if err := f.practice.SetWall(f.ctx, f.admin, open.ID, []domain.ID{ada}); err != nil {
-		t.Fatal(err)
-	}
-	body, _ = f.svc.Download(f.ctx, sec)
-	if strings.Contains(string(body), "Hearing") || strings.Contains(string(body), "Answer") {
-		t.Fatal("feed kept a matter walled after creation")
+	if !strings.Contains(string(ab), "Second hearing") {
+		t.Fatal("attorney feed lacks their event")
 	}
 
 	// Listing: staff sees only their own feed; the admin sees all.

@@ -108,22 +108,21 @@ func toJSON(t *testing.T, v any) any {
 var hrefRe = regexp.MustCompile(`href="([^"]+)"`)
 
 // TestUIWidgetClickThrough is AC-011: the upcoming deadlines widget's title opens the
-// deadlines page with the same date range and a row opens that deadline; a staff user's
-// clicks never reach a walled matter; a module widget opens the tab its manifest names;
+// deadlines page with the same date range and a row opens that deadline; a staff user
+// reaches every matter's deadline; a module widget opens the tab its manifest names;
 // a manifest widget without a click-through target is refused.
 func TestUIWidgetClickThrough(t *testing.T) {
 	e := newEnv(t)
 	open, _, _ := e.matter("Estate of Harlow", nil)
-	walled, _, _ := e.matter("Walled Estate of Quist", nil)
-	e.wall(walled, e.atty.id, e.admin.id)
+	other, _, _ := e.matter("Estate of Quist", nil)
 	due := time.Now().AddDate(0, 0, 3).Format("2006-01-02")
 	d1 := str(t, e.atty.must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"matter_id": open, "title": "Inventory due", "due_on": due, "responsible_user_id": e.staff.id}).json, "id")
-	d2 := str(t, e.atty.must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"matter_id": walled, "title": "Quist accounting due", "due_on": due, "responsible_user_id": e.atty.id}).json, "id")
+	d2 := str(t, e.atty.must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"matter_id": other, "title": "Quist accounting due", "due_on": due, "responsible_user_id": e.atty.id}).json, "id")
 	from, to := time.Now().Format("2006-01-02"), time.Now().AddDate(0, 0, 10).Format("2006-01-02")
 	e.staff.must(http.StatusOK, "PUT", "/api/v1/me/layout", map[string]any{"widgets": widgets(dashboard.LayoutWidget{WidgetID: "upcoming-deadlines", X: 0, Y: 0, W: 6, H: 4, Filters: map[string]string{"from_date": from, "to_date": to}})})
 	home := e.staff.must(http.StatusOK, "GET", "/", nil)
-	if strings.Contains(home.body, "Quist") {
-		t.Fatal("staff home screen shows the walled matter's deadline")
+	if !strings.Contains(home.body, "Quist") {
+		t.Fatal("staff home screen lacks the other matter's deadline")
 	}
 	var title, row string
 	for _, m := range hrefRe.FindAllStringSubmatch(home.body, -1) {
@@ -143,22 +142,22 @@ func TestUIWidgetClickThrough(t *testing.T) {
 		t.Fatalf("title click lost the date range: %s", title)
 	}
 	page := e.staff.must(http.StatusOK, "GET", title, nil)
-	if !strings.Contains(page.body, "Inventory due") || strings.Contains(page.body, "Quist") {
-		t.Fatalf("deadlines page from the widget: walled shown or own missing")
+	if !strings.Contains(page.body, "Inventory due") || !strings.Contains(page.body, "Quist") {
+		t.Fatalf("deadlines page from the widget lacks a deadline")
 	}
 	if r := e.staff.must(http.StatusOK, "GET", row, nil); !strings.Contains(r.body, "Inventory due") {
 		t.Fatal("row click does not open the deadline")
 	}
-	if r := e.staff.do("GET", "/calendar/deadlines/"+d2, nil); r.code != http.StatusNotFound {
-		t.Fatalf("staff opened the walled deadline: %d", r.code)
+	if r := e.staff.do("GET", "/calendar/deadlines/"+d2, nil); r.code != http.StatusOK {
+		t.Fatalf("staff opened the other deadline: %d", r.code)
 	}
 	api := e.staff.must(http.StatusOK, "GET", "/api/v1/widgets/upcoming-deadlines?from_date="+from+"&to_date="+to, nil)
-	if strings.Contains(api.body, d2) || !strings.Contains(api.body, d1) || str(t, api.json, "target", "path") != "/calendar/deadlines" {
+	if !strings.Contains(api.body, d2) || !strings.Contains(api.body, d1) || str(t, api.json, "target", "path") != "/calendar/deadlines" {
 		t.Fatalf("widget API: %s", api.body)
 	}
-	// Inside the wall, the attorney sees both.
+	// The attorney sees both too.
 	if w := e.atty.must(http.StatusOK, "GET", "/api/v1/widgets/upcoming-deadlines?from_date="+from+"&to_date="+to, nil); !strings.Contains(w.body, d2) {
-		t.Fatalf("attorney inside the wall lacks the deadline: %s", w.body)
+		t.Fatalf("attorney lacks the deadline: %s", w.body)
 	}
 	// My time counts the viewer's own entries for the firm-local day and week.
 	e.staff.must(http.StatusCreated, "POST", "/api/v1/time-entries", map[string]any{"matter_id": open, "worked_on": firmToday(), "increments": 5,
@@ -169,12 +168,12 @@ func TestUIWidgetClickThrough(t *testing.T) {
 	if !strings.Contains(mt.body, "Today: 0.5 h") || !strings.Contains(mt.body, "1 entries since") || str(t, mt.json, "target", "path") != "/billing/time" {
 		t.Fatalf("my time widget: %s", mt.body)
 	}
-	// Other core widgets on the home screen keep walls too.
+	// Other core widgets on the home screen.
 	e.staff.must(http.StatusOK, "PUT", "/api/v1/me/layout", map[string]any{"widgets": widgets(
 		dashboard.LayoutWidget{WidgetID: "my-open-matters", X: 0, Y: 0, W: 6, H: 4}, dashboard.LayoutWidget{WidgetID: "pending-conflict-checks", X: 6, Y: 0, W: 6, H: 4},
 		dashboard.LayoutWidget{WidgetID: "recent-activity", X: 0, Y: 4, W: 6, H: 4}, dashboard.LayoutWidget{WidgetID: "unbilled", X: 6, Y: 4, W: 6, H: 4})})
-	if home := e.staff.must(http.StatusOK, "GET", "/", nil); strings.Contains(home.body, "Quist") || !strings.Contains(home.body, "Harlow") {
-		t.Fatal("staff home screen widgets leak or miss matters")
+	if home := e.staff.must(http.StatusOK, "GET", "/", nil); !strings.Contains(home.body, "Harlow") {
+		t.Fatal("staff home screen widgets miss matters")
 	}
 	// Module widget: the manifest names the tab; a target-less one is refused at install.
 	cat := e.ui.Dashboard.Catalog()
@@ -213,8 +212,7 @@ func TestUIWidgetClickThrough(t *testing.T) {
 func TestUISidebar(t *testing.T) {
 	e := newEnv(t)
 	e.matter("Estate of Harlow", nil)
-	walled, _, _ := e.matter("Walled Estate of Quist", nil)
-	e.wall(walled, e.atty.id)
+	e.matter("Estate of Quist", nil)
 	nav := func(c *client) resp { return c.must(http.StatusOK, "GET", "/api/v1/nav/context", nil) }
 	entries := func(r resp) string {
 		var ids []string
@@ -238,19 +236,18 @@ func TestUISidebar(t *testing.T) {
 	if !strings.Contains(entries(acct), ",invoices,") {
 		t.Fatal("accountant lacks Invoices")
 	}
-	// Live counts: staff outside the wall counts one active matter; the attorney inside,
-	// and the admin outside (no wall keeps out a signed-in admin), count two.
-	if c := s.json["badges"].(map[string]any)["matters"]; c != float64(1) {
-		t.Fatalf("staff outside the wall counts %v", c)
+	// Live counts: staff, the attorney and the admin each count both active matters.
+	if c := s.json["badges"].(map[string]any)["matters"]; c != float64(2) {
+		t.Fatalf("staff counts %v", c)
 	}
 	if c := a.json["badges"].(map[string]any)["matters"]; c != float64(2) {
-		t.Fatalf("admin outside the wall counts %v", c)
+		t.Fatalf("admin counts %v", c)
 	}
 	if c := nav(e.atty).json["badges"].(map[string]any)["matters"]; c != float64(2) {
-		t.Fatalf("attorney inside the wall counts %v", c)
+		t.Fatalf("attorney counts %v", c)
 	}
 	m3, _, _ := e.matter("Estate of Moreno", nil)
-	if c := nav(e.staff).json["badges"].(map[string]any)["matters"]; c != float64(2) {
+	if c := nav(e.staff).json["badges"].(map[string]any)["matters"]; c != float64(3) {
 		t.Fatalf("count is not live: %v", c)
 	}
 	e.invoice(m3)
@@ -309,17 +306,16 @@ func TestUISidebar(t *testing.T) {
 }
 
 // TestUISearch is AC-020 through the header box: a matter by number, a person by phone
-// and an invoice by number in each scope and in All; nothing from a walled matter for a
-// user outside the wall.
+// and an invoice by number in each scope and in All, on every matter, for staff and the
+// attorney alike.
 func TestUISearch(t *testing.T) {
 	e := newEnv(t)
 	m, number, clientID := e.matter("Estate of Harlow", nil)
 	e.admin.must(http.StatusCreated, "POST", "/api/v1/contact-phones", map[string]any{"contact_id": clientID, "label": "mobile", "phone": "+13125550187", "e164": "+13125550187", "primary": true})
 	_, invNumber := e.invoice(m)
-	walled, wNumber, wClient := e.matter("Walled Estate of Quist", nil)
+	other, wNumber, wClient := e.matter("Estate of Quist", nil)
 	e.admin.must(http.StatusCreated, "POST", "/api/v1/contact-phones", map[string]any{"contact_id": wClient, "label": "mobile", "phone": "+13125550999", "e164": "+13125550999", "primary": true})
-	_, wInv := e.invoice(walled)
-	e.wall(walled, e.atty.id)
+	_, wInv := e.invoice(other)
 	search := func(c *client, q, scope string) string {
 		return c.must(http.StatusOK, "GET", "/ui/search?q="+url.QueryEscape(q)+"&scope="+scope, nil).body
 	}
@@ -333,12 +329,10 @@ func TestUISearch(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ q, scope string }{{wNumber, "matters"}, {wNumber, "all"}, {"5550999", "people"}, {"5550999", "all"}, {wInv, "invoices"}, {wInv, "all"}, {"Quist", "all"}} {
-		body := search(e.staff, tc.q, tc.scope)
-		if strings.Contains(body, `role="option"`) || strings.Contains(body, walled) || !strings.Contains(body, "No matches for") {
-			t.Fatalf("staff outside the wall found %q in %s: %s", tc.q, tc.scope, body)
-		}
-		if body := search(e.atty, tc.q, tc.scope); !strings.Contains(body, "Quist") && !strings.Contains(body, wInv) {
-			t.Fatalf("attorney inside the wall cannot find %q in %s: %s", tc.q, tc.scope, body)
+		for _, who := range []*client{e.staff, e.atty} {
+			if body := search(who, tc.q, tc.scope); !strings.Contains(body, "Quist") && !strings.Contains(body, wInv) {
+				t.Fatalf("cannot find %q in %s: %s", tc.q, tc.scope, body)
+			}
 		}
 	}
 	if body := search(e.staff, "x", "all"); !strings.Contains(body, "Type at least 2 characters") {

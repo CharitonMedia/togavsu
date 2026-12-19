@@ -10,15 +10,14 @@ import (
 	"time"
 )
 
-// TestReleasePerfPagingKeepsWalls covers the reads AC-017 bounded: the matters API pages
+// TestReleasePerfPaging covers the reads AC-017 bounded: the matters API pages
 // with its contract cursor, the calendar events API reads only the page it returns, the
 // calendar's overdue panel shows a page and counts the rest, and the matters screen pages
-// with a next link. Walking every page returns exactly the full list, a walled matter's
-// rows never reach a user outside the wall on any page, and a bad cursor is refused.
-func TestReleasePerfPagingKeepsWalls(t *testing.T) {
+// with a next link. Walking every page returns exactly the full list, staff see every
+// matter's rows on some page, and a bad cursor is refused.
+func TestReleasePerfPaging(t *testing.T) {
 	app, srv := start(t, testDSN(t))
 	admin := firstRun(t, srv.URL)
-	adminID := str(t, admin.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
 	staff, _ := enrollUser(t, app, srv.URL, admin, "Sid", "sid@firm.example", "staff")
 	_, attyID := enrollUser(t, app, srv.URL, admin, "Ann", "ann@firm.example", "attorney")
 	area := str(t, admin.must(http.StatusCreated, "POST", "/api/v1/practice-areas", map[string]any{"name": "Family", "stages": []string{"Intake"}}).json, "id")
@@ -27,8 +26,6 @@ func TestReleasePerfPagingKeepsWalls(t *testing.T) {
 		matters = append(matters, str(t, admin.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{"name": fmt.Sprintf("Paging %d", i),
 			"practice_area_id": area, "billing_type": "hourly", "responsible_attorney_user_id": attyID}).json, "id"))
 	}
-	walled := matters[5]
-	admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{adminID}})
 	day := func(d int) time.Time { return time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, d) }
 	for i, m := range matters {
 		for k := 0; k < 2; k++ {
@@ -90,16 +87,20 @@ func TestReleasePerfPagingKeepsWalls(t *testing.T) {
 			t.Fatalf("%s: only %d rows", path, len(full))
 		}
 	}
-	if got := all("/api/v1/matters"); len(got) != 5 || strings.Contains(strings.Join(got, ","), walled) {
+	if got := all("/api/v1/matters"); len(got) != 6 || !strings.Contains(strings.Join(got, ","), matters[5]) {
 		t.Fatalf("staff matters: %v", got)
 	}
+	last := false
 	for _, row := range staff.must(http.StatusOK, "GET", "/api/v1/calendar-events?limit=200", nil).json["data"].([]any) {
-		if row.(map[string]any)["matter_id"] == walled {
-			t.Fatal("staff listed an event on a walled matter")
+		if row.(map[string]any)["matter_id"] == matters[5] {
+			last = true
 		}
 	}
+	if !last {
+		t.Fatal("staff did not list the last matter's events")
+	}
 	window := all("/api/v1/calendar-events?from_time=" + from + "&to_time=" + to)
-	if len(window) != 8 { // days 1..8 of the five visible matters' ten events
+	if len(window) != 8 { // days 1..8 of the six matters' twelve events
 		t.Fatalf("window: %d events", len(window))
 	}
 	if r := staff.do("GET", "/api/v1/matters?cursor=bogus", nil); r.code != http.StatusBadRequest {
@@ -107,14 +108,14 @@ func TestReleasePerfPagingKeepsWalls(t *testing.T) {
 	}
 
 	// Screens: a page of two, a next link, and a count of the overdue deadlines the panel
-	// does not show; the walled matter's deadline is in neither.
+	// does not show.
 	admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.page_size", map[string]any{"value": 2})
 	cal := staff.must(http.StatusOK, "GET", "/calendar", nil).body
-	if !strings.Contains(cal, "3 more overdue") || strings.Contains(cal, "Overdue 5") {
-		t.Fatalf("overdue panel: want 2 shown and 3 more of 5 visible, walled one absent")
+	if !strings.Contains(cal, "4 more overdue") {
+		t.Fatalf("overdue panel: want 2 shown and 4 more of 6")
 	}
 	shown := 0
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 6; i++ {
 		if strings.Contains(cal, fmt.Sprintf(">Overdue %d<", i)) {
 			shown++
 		}
@@ -152,7 +153,7 @@ func TestReleasePerfPagingKeepsWalls(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	if strings.Join(keys, ",") != "0,1,2,3,4" {
-		t.Fatalf("matters screen pages showed %v; want every visible matter and not the walled one", keys)
+	if strings.Join(keys, ",") != "0,1,2,3,4,5" {
+		t.Fatalf("matters screen pages showed %v; want every matter", keys)
 	}
 }

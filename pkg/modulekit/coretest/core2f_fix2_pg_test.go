@@ -39,7 +39,7 @@ func TestCoreUpdate2FFix2ApprovedModuleIDs(t *testing.T) {
 func TestCoreUpdate2FFix2PurgedFileEvents(t *testing.T) {
 	c := coretest.New(t)
 	const module = "purge-listener"
-	c.Wall(c.Walled, c.Admin, c.Attorney)
+	other, _ := c.Matter("Estate of Quist", "", nil)
 	var mu sync.Mutex
 	received := map[string]map[string]int{}
 	c.Serve(module, func(m coretest.Module) http.Handler {
@@ -71,7 +71,7 @@ func TestCoreUpdate2FFix2PurgedFileEvents(t *testing.T) {
 		name, matter          string
 		attorneyOnly, visible bool
 	}{
-		{"open", c.Open, false, true}, {"walled", c.Walled, false, false}, {"attorney", c.Open, true, false},
+		{"open", c.Open, false, true}, {"other", other, false, true}, {"attorney", c.Open, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := stage2f(t, c.Attorney.Client, tc.matter, tc.name+".txt")

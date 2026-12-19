@@ -603,7 +603,7 @@ func TestPasswordResetChangeAndReauth(t *testing.T) {
 	}
 }
 
-func TestAuthenticatedStaffHitsMatterWall(t *testing.T) {
+func TestAuthenticatedStaffReachesEveryMatter(t *testing.T) {
 	ctx := context.Background()
 	b := newBox(t)
 	_, admin := b.enrollAdmin(t)
@@ -630,76 +630,25 @@ func TestAuthenticatedStaffHitsMatterWall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const matter = domain.ID("matter-walled")
-	f := &wallMem{walls: []domain.MatterWall{{Meta: domain.Meta{ID: "w"}, MatterID: matter, UserID: admin.Principal.UserID}}}
-	gate := access.New(access.Reader{Walls: wallWalls{f}, Parties: wallParties{f}, Users: wallUsers{f}})
-	if err := gate.VisibleMatter(ctx, caller.Principal, matter); !access.IsNotFound(err) {
-		t.Fatal(err)
+	const matter = domain.ID("matter-any")
+	gate := access.New(identityTestMatterReader{matter: matter})
+	if err := gate.VisibleMatter(ctx, caller.Principal, matter); err != nil {
+		t.Fatalf("firm staff must reach every matter: %v", err)
 	}
 	if err := gate.Allow(ctx, domain.Principal{UserID: staff.ID, Roles: []domain.Role{domain.RoleAccountant}, Source: domain.SourceUI}, domain.ResourceRef{
 		Resource: domain.ResInvoice, Action: domain.ActionWrite,
 	}); !access.IsForbidden(err) {
 		t.Fatal(err)
 	}
-	_ = staff
 }
 
-type wallMem struct{ walls []domain.MatterWall }
+type identityTestMatterReader struct{ matter domain.ID }
 
-func (w wallMem) Insert(context.Context, domain.MatterWall) error { return nil }
-func (w wallMem) Delete(context.Context, domain.ID) error         { return nil }
-func (w wallMem) List(_ context.Context, filter repository.Filter) (repository.Page[domain.MatterWall], error) {
-	var items []domain.MatterWall
-	for _, row := range w.walls {
-		if filter.MatterID == "" || row.MatterID == filter.MatterID {
-			items = append(items, row)
-		}
+func (r identityTestMatterReader) View(_ context.Context, _ domain.Principal, id domain.ID) (domain.MatterView, error) {
+	if id != r.matter {
+		return domain.MatterView{}, domain.NotFound("matter")
 	}
-	return repository.Page[domain.MatterWall]{Items: items}, nil
-}
-func (w wallMem) InsertParty(context.Context, domain.MatterParty) error { return nil }
-func (w wallMem) Update(context.Context, domain.MatterParty) error      { return nil }
-func (w wallMem) Get(context.Context, domain.ID) (domain.MatterParty, error) {
-	return domain.MatterParty{}, repository.ErrNotFound
-}
-func (w wallMem) ListParties(context.Context, repository.Filter) (repository.Page[domain.MatterParty], error) {
-	return repository.Page[domain.MatterParty]{}, nil
-}
-func (w wallMem) InsertUser(context.Context, domain.User) error { return nil }
-func (w wallMem) UpdateUser(context.Context, domain.User) error { return nil }
-func (w wallMem) GetUser(context.Context, domain.ID) (domain.User, error) {
-	return domain.User{}, repository.ErrNotFound
-}
-func (w wallMem) ListUsers(context.Context, repository.Filter) (repository.Page[domain.User], error) {
-	return repository.Page[domain.User]{}, nil
-}
-
-type wallWalls struct{ *wallMem }
-type wallParties struct{ *wallMem }
-type wallUsers struct{ *wallMem }
-
-func (w wallWalls) List(ctx context.Context, filter repository.Filter) (repository.Page[domain.MatterWall], error) {
-	return w.wallMem.List(ctx, filter)
-}
-func (w wallParties) Insert(ctx context.Context, row domain.MatterParty) error {
-	return w.InsertParty(ctx, row)
-}
-func (w wallParties) Update(ctx context.Context, row domain.MatterParty) error {
-	return w.wallMem.Update(ctx, row)
-}
-func (w wallParties) Get(ctx context.Context, id domain.ID) (domain.MatterParty, error) {
-	return w.wallMem.Get(ctx, id)
-}
-func (w wallParties) List(ctx context.Context, filter repository.Filter) (repository.Page[domain.MatterParty], error) {
-	return w.ListParties(ctx, filter)
-}
-func (w wallUsers) Insert(ctx context.Context, row domain.User) error { return w.InsertUser(ctx, row) }
-func (w wallUsers) Update(ctx context.Context, row domain.User) error { return w.UpdateUser(ctx, row) }
-func (w wallUsers) Get(ctx context.Context, id domain.ID) (domain.User, error) {
-	return w.GetUser(ctx, id)
-}
-func (w wallUsers) List(ctx context.Context, filter repository.Filter) (repository.Page[domain.User], error) {
-	return w.ListUsers(ctx, filter)
+	return domain.MatterView{}, nil
 }
 
 func TestModuleTokenCannotReadMatters(t *testing.T) {

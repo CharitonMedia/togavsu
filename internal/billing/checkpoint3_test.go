@@ -161,7 +161,7 @@ func TestExpenseReceiptIsChecked(t *testing.T) {
 			readers map[domain.ID]bool
 		}{
 			"rcpt-ok":     {m.ID, map[domain.ID]bool{f.staff.UserID: true}},
-			"rcpt-walled": {m.ID, map[domain.ID]bool{f.attorney.UserID: true}}, // walled or attorney-only for staff
+			"rcpt-hidden": {m.ID, map[domain.ID]bool{f.attorney.UserID: true}}, // attorney-only for staff
 			"rcpt-other":  {other.ID, map[domain.ID]bool{f.staff.UserID: true}},
 		}}
 		f.svc.d.Receipts = rc
@@ -170,7 +170,7 @@ func TestExpenseReceiptIsChecked(t *testing.T) {
 		if err != nil || row.FileID != "rcpt-ok" {
 			t.Fatalf("readable receipt: %+v %v", row, err)
 		}
-		for _, id := range []domain.ID{"rcpt-walled", "rcpt-other", "no-such-file"} {
+		for _, id := range []domain.ID{"rcpt-hidden", "rcpt-other", "no-such-file"} {
 			_, err := f.svc.CreateExpense(f.ctx, f.staff, receiptInput(f, m.ID, id))
 			wantInvalidField(t, err, "receipt_file_id")
 			// The patch path is checked too and leaves the row unchanged.

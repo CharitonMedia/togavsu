@@ -11,7 +11,6 @@ import (
 	"time"
 
 	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
-	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
@@ -19,21 +18,17 @@ import (
 // internal/modules suite onto the running core: the module's guide refreshes on update
 // with no restart (AC-033); an update whose migration fails at run time rolls back and
 // the old version keeps running (AC-037); and a second module reads Matter Clock's
-// published view only after the admin approves that scope, inside the viewer's walls
-// (AC-036).
+// published view only after the admin approves that scope, as the viewer (AC-036).
 func TestReleaseModuleUpdatesViewsAndRollback(t *testing.T) {
 	x := newExt(t)
 	ctx := context.Background()
 	open, _ := x.matter("Estate of Halvard", "", nil)
-	walled, _ := x.matter("Estate of Wendeline", "", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
+	second, _ := x.matter("Estate of Wendeline", "", nil)
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
 	x.installSample()
 	dep := x.rt.Last("matter-clock")
 	mdb := x.moduleDB(dep.Secrets["togavsu_db_role"], dep.Secrets["togavsu_db_password"])
-	for id, v := range map[string]int{open: 30, walled: 40} {
+	for id, v := range map[string]int{open: 30, second: 40} {
 		if err := matterclock.SetTarget(ctx, mdb, id, v, "", time.Now()); err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +115,7 @@ permissions:
 	}
 	x.admin.must(http.StatusOK, "POST", "/api/v1/modules/target-reader/permissions", map[string]any{"decisions": []map[string]string{
 		{"scope": "matters:read", "decision": "approve"}, {"scope": "views:matter-clock.monthly_targets:read", "decision": "decline"}}})
-	path := "/api/v1/modules/matter-clock/views/monthly_targets?record_id=" + open + "&record_id=" + walled
+	path := "/api/v1/modules/matter-clock/views/monthly_targets?record_id=" + open + "&record_id=" + second
 	asReader := func(viewer *client) resp {
 		bot := newClient(t, x.srv.URL)
 		bot.bearer = x.rt.Last("target-reader").Secrets["togavsu_api_token"]
@@ -134,12 +129,11 @@ permissions:
 		t.Fatalf("update asking for the view: %s", problem)
 	}
 	x.approveOnTab("target-reader")
-	r := asReader(x.staff)
-	if r.code != http.StatusOK || !strings.Contains(r.body, `"monthly_target_tenths":30`) || strings.Contains(r.body, `"monthly_target_tenths":40`) {
-		t.Fatalf("staff outside the wall reading the view after approval: %d %s", r.code, r.body)
-	}
-	if r := asReader(x.atty); !strings.Contains(r.body, `"monthly_target_tenths":40`) {
-		t.Fatalf("attorney inside the wall reading the view: %s", r.body)
+	// Every firm user reads both matters' rows.
+	for _, viewer := range []*client{x.staff, x.atty} {
+		if r := asReader(viewer); r.code != http.StatusOK || !strings.Contains(r.body, `"monthly_target_tenths":30`) || !strings.Contains(r.body, `"monthly_target_tenths":40`) {
+			t.Fatalf("reading the view after approval: %d %s", r.code, r.body)
+		}
 	}
 	bot := newClient(t, x.srv.URL)
 	bot.bearer = x.rt.Last("target-reader").Secrets["togavsu_api_token"]

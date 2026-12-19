@@ -321,8 +321,8 @@ func (m *systemMailer) attemptLimit(ctx context.Context) (int, error) {
 }
 
 // alertHeld tells the admins by SMTP that a mail is held, and reports whether the
-// notice went out. It names only the mail id: the held mail may belong to a walled
-// matter, so its subject and recipients stay out of a notice every admin gets.
+// notice went out. It names only the mail id, so the held mail's subject and
+// recipients stay out of the notice.
 func (m *systemMailer) alertHeld(ctx context.Context, msg systemMail) bool {
 	if m.admins == nil {
 		return false

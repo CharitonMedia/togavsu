@@ -21,15 +21,16 @@ func narrowService2f(t *testing.T, c *coretest.Core, id string) *coretest.Client
 	return client
 }
 
-func TestCoreUpdate2FBusyAcrossWalls(t *testing.T) {
+func TestCoreUpdate2FBusyTimesOnly(t *testing.T) {
 	c := coretest.New(t)
 	const id = "availability-two-f"
 	c.Handle(id, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	install2d(t, c, id, []string{"calendar:read"}, "")
 	bot := c.ModuleClient(id)
 	start := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+	other, _ := c.Matter("Estate of Quist", "", nil)
 	hidden := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{
-		"title": "PRIVATE-HEARING-TITLE", "kind": "court_date", "matter_id": c.Walled,
+		"title": "PRIVATE-HEARING-TITLE", "kind": "court_date", "matter_id": other,
 		"starts_at": start.Format(time.RFC3339), "ends_at": start.Add(time.Hour).Format(time.RFC3339),
 		"attendee_user_ids": []string{c.Attorney.ID}, "location": "PRIVATE-LOCATION", "notes": "PRIVATE-NOTES",
 	})
@@ -52,7 +53,7 @@ func TestCoreUpdate2FBusyAcrossWalls(t *testing.T) {
 				t.Fatalf("missing busy data: %v", value)
 			}
 			if len(rows) != 1 {
-				t.Fatalf("missing walled occupancy: %v", value)
+				t.Fatalf("missing busy interval: %v", value)
 			}
 			row := rows[0].(map[string]any)
 			if len(row) != 3 || row["starts_at"] != start.Format(time.RFC3339) || row["ends_at"] != start.Add(time.Hour).Format(time.RFC3339) || row["all_day"] != false {
@@ -60,11 +61,11 @@ func TestCoreUpdate2FBusyAcrossWalls(t *testing.T) {
 			}
 		})
 	}
-	bot.Must(http.StatusNotFound, "GET", "/api/v1/calendar-events/"+hiddenID, nil)
+	bot.Must(http.StatusOK, "GET", "/api/v1/calendar-events/"+hiddenID, nil)
 	narrowService2f(t, c, id).Must(http.StatusForbidden, "GET", "/api/v1/calendar-events?"+q.Encode(), nil)
-	ordinary := bot.Must(http.StatusOK, "GET", "/api/v1/calendar-events", nil)
-	if strings.Contains(ordinary.Body, hiddenID) || strings.Contains(ordinary.Body, "PRIVATE-") || strings.Contains(ordinary.Body, c.Walled) {
-		t.Fatalf("ordinary read leaked: %s", ordinary.Body)
+	// The ordinary read, unlike the busy view, carries the event itself.
+	if ordinary := bot.Must(http.StatusOK, "GET", "/api/v1/calendar-events", nil); !strings.Contains(ordinary.Body, hiddenID) {
+		t.Fatalf("ordinary read lacks the event: %s", ordinary.Body)
 	}
 	for _, edit := range []func(url.Values){
 		func(v url.Values) { v.Del("user_id") },
@@ -72,7 +73,7 @@ func TestCoreUpdate2FBusyAcrossWalls(t *testing.T) {
 		func(v url.Values) { v.Del("from_time") },
 		func(v url.Values) { v.Set("to_time", v.Get("from_time")) },
 		func(v url.Values) { v.Set("to_time", start.AddDate(10, 0, 0).Format(time.RFC3339)) },
-		func(v url.Values) { v.Set("matter_id", c.Walled) },
+		func(v url.Values) { v.Set("matter_id", other) },
 		func(v url.Values) { v.Set("kind", "court_date") },
 	} {
 		v := url.Values{}
@@ -102,7 +103,8 @@ func TestCoreUpdate2FNamedConflictService(t *testing.T) {
 	for _, name := range []string{"Riley Additional Person", "Morgan Additional Person"} {
 		c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/conflict-records", map[string]any{"name": name, "reason": "PRIVATE-ATTORNEY-REASON"})
 	}
-	c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/conflict-records", map[string]any{"name": "Secret Walled Person", "matter_id": c.Walled, "reason": "PRIVATE-WALLED-REASON"})
+	other, _ := c.Matter("Estate of Quist", "", nil)
+	c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/conflict-records", map[string]any{"name": "Other Matter Person", "matter_id": other, "reason": "PRIVATE-OTHER-REASON"})
 	created := bot.Must(http.StatusCreated, "POST", "/api/v1/conflict-records", map[string]any{"name": "Registered Additional Person", "matter_id": c.Open, "source": "spoofed-source"})
 	if created.JSON["created_by"] != id || created.JSON["source"] != "service" {
 		t.Fatalf("background registration author/source: %s", created.Body)
@@ -111,12 +113,12 @@ func TestCoreUpdate2FNamedConflictService(t *testing.T) {
 		t.Fatal("conflict domain audit did not name the service module")
 	}
 	path := "/api/v1/matters/" + c.Open + "/conflict-checks"
-	names := []string{"Riley Additional Person", "Morgan Additional Person", "Secret Walled Person"}
+	names := []string{"Riley Additional Person", "Morgan Additional Person", "Other Matter Person"}
 	checked := bot.Must(http.StatusCreated, "POST", path, map[string]any{"names": names})
 	if checked.JSON["created_by"] != id {
 		t.Fatalf("background check author: %s", checked.Body)
 	}
-	for _, name := range names[:2] {
+	for _, name := range names {
 		found := false
 		for _, value := range checked.JSON["hits"].([]any) {
 			if value.(map[string]any)["name"] == name {
@@ -127,16 +129,11 @@ func TestCoreUpdate2FNamedConflictService(t *testing.T) {
 			t.Fatalf("additional name %q not checked: %s", name, checked.Body)
 		}
 	}
-	if strings.Contains(checked.Body, "PRIVATE-") || strings.Contains(checked.Body, c.Walled) {
-		t.Fatalf("conflict result leaked attorney/walled detail: %s", checked.Body)
+	if strings.Contains(checked.Body, "PRIVATE-") {
+		t.Fatalf("conflict result leaked an attorney-only reason: %s", checked.Body)
 	}
-	for _, value := range checked.JSON["hits"].([]any) {
-		if value.(map[string]any)["name"] == "Secret Walled Person" {
-			t.Fatalf("walled hit returned: %s", checked.Body)
-		}
-	}
-	bot.Must(http.StatusNotFound, "POST", "/api/v1/matters/"+c.Walled+"/conflict-checks", map[string]any{"names": names})
-	bot.Must(http.StatusNotFound, "POST", "/api/v1/conflict-records", map[string]any{"name": "Denied", "matter_id": c.Walled})
+	bot.Must(http.StatusCreated, "POST", "/api/v1/matters/"+other+"/conflict-checks", map[string]any{"names": names})
+	bot.Must(http.StatusCreated, "POST", "/api/v1/conflict-records", map[string]any{"name": "Registered Other Person", "matter_id": other})
 	bot.Must(http.StatusForbidden, "POST", "/api/v1/conflict-records", map[string]any{"name": "Denied", "reason": "Service cannot set attorney-only reasons"})
 	bot.Must(http.StatusBadRequest, "POST", path, map[string]any{"names": []string{" "}})
 	bot.Must(http.StatusBadRequest, "POST", path, map[string]any{"names": []any{12}})

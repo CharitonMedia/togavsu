@@ -7,7 +7,7 @@ import (
 
 // lookupPhoneJSON is GET /api/v1/contacts/lookup-phone (CORE-43): every contact holding
 // the E.164 number, with the open and on-hold matters the caller may read. The practice
-// service applies walls.
+// service applies role and client scope.
 func (a *App) lookupPhoneJSON(w http.ResponseWriter, r *http.Request) {
 	p, err := a.principal(r)
 	if err != nil {

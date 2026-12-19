@@ -627,7 +627,7 @@ type ContactMatter struct {
 }
 
 // ContactMatters lists the matters p can read that the contact is a party on, open
-// matters first. A walled matter p cannot read is left out.
+// matters first. A matter p cannot read is left out.
 func (s *Service) ContactMatters(ctx context.Context, p domain.Principal, contact domain.ID) ([]ContactMatter, error) {
 	if err := s.readableContact(ctx, p, contact); err != nil {
 		return nil, err

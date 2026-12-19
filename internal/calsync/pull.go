@@ -48,6 +48,10 @@ func (e *Engine) SyncLink(ctx context.Context, id domain.ID) (PullResult, error)
 	if err != nil {
 		return res, err
 	}
+	eligible, err := e.activeLinkOwner(ctx, link)
+	if err != nil || !eligible {
+		return res, err
+	}
 	lk, err := e.open(ctx, link)
 	if err != nil {
 		return res, e.failed(ctx, link, "", err)
@@ -442,8 +446,8 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 		res.Removed++
 		return nil
 	}
-	// Put it back.
-	detail := DetailTitle
+	// Put it back only if this is still one of the event's targets.
+	var destination target
 	copies, err := e.d.Store.Copies(ctx, row.ID)
 	if err != nil {
 		return err
@@ -454,8 +458,12 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 	}
 	for _, t := range targets {
 		if t.link.ID == lk.link.ID {
-			detail = t.detail
+			destination = t
+			break
 		}
+	}
+	if destination.link.ID.IsZero() {
+		return e.d.Store.DeleteCopy(ctx, c.ID)
 	}
 	w := &write{e: e, pull: lk.run}
 	c.ExternalID, c.ETag = "", ""
@@ -464,9 +472,9 @@ func (e *Engine) outsideDeleted(ctx context.Context, lk linked, c Copy, row cale
 		return err
 	}
 	if paused {
-		err = e.queue(ctx, w, c, OpCreate, detail == DetailBusy)
+		err = e.queue(ctx, w, c, OpCreate, destination.detail == DetailBusy)
 	} else {
-		err = e.pushOne(ctx, w, c, target{link: lk.link, detail: detail}, calendar.Event{}, row)
+		err = e.pushOne(ctx, w, c, destination, calendar.Event{}, row)
 	}
 	if err != nil {
 		return err

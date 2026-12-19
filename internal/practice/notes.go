@@ -107,7 +107,7 @@ func (s *Service) GetNote(ctx context.Context, p domain.Principal, id domain.ID)
 // ListNotes returns notes the caller can see. Pinned notes come first.
 func (s *Service) ListNotes(ctx context.Context, p domain.Principal, filter NoteFilter) ([]domain.Note, string, error) {
 	ctx = withSettingsMemo(ctx)
-	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResNote, Action: domain.ActionRead}); err != nil {
+	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResNote, Action: domain.ActionRead, MatterID: filter.MatterID}); err != nil {
 		return nil, "", err
 	}
 	limit := filter.Limit
@@ -115,7 +115,7 @@ func (s *Service) ListNotes(ctx context.Context, p domain.Principal, filter Note
 		limit = s.intSetting(ctx, "notes.page_size", domain.NotesPageSize)
 	}
 	query := strings.ToLower(strings.TrimSpace(filter.Query))
-	// The filters come first and the note gate (role, wall, contact) runs only on the notes
+	// The filters come first and the note gate (role, client scope, contact) runs only on the notes
 	// this page reaches, in list order: every note returned is still checked.
 	rows := s.db.Notes()
 	idx := make([]int, 0, len(rows))
@@ -183,6 +183,9 @@ func (s *Service) gateNote(ctx context.Context, p domain.Principal, matter, cont
 	moduleOwn := (p.Source == domain.SourceModule || p.Source == domain.SourceService) && p.ModuleID != "" && p.UserID.IsZero()
 	if moduleOwn && action == domain.ActionWrite && s.mailFiling != nil && !matter.IsZero() {
 		if err := s.mailFiling(ctx, p, matter); err != nil {
+			return err
+		}
+		if _, err := s.Policy.Matters.View(ctx, p, matter); err != nil {
 			return err
 		}
 		if !contact.IsZero() {

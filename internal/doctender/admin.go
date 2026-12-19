@@ -270,6 +270,9 @@ func (s *Service) Spend(ctx context.Context, p domain.Principal, q SpendQuery) (
 		where, args = where+` AND c.created_at < ?`, append(args, us(q.To))
 	}
 	if q.MatterID != "" {
+		if _, err := s.d.MatterViews.View(ctx, p, q.MatterID); err != nil {
+			return nil, err
+		}
 		where, args = where+` AND c.matter_id = ?`, append(args, string(q.MatterID))
 	}
 	rows, err := s.query(ctx, `SELECT c.created_at, COALESCE(c.matter_id, ''), COALESCE(c.file_id, ''), COALESCE(f.extension, ''), c.prompt_tokens, c.completion_tokens, c.cost_cents
