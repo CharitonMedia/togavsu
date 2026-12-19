@@ -49,6 +49,36 @@ type PortableImported struct {
 	Repeated bool
 }
 
+// AuthorizePortableDestination checks that p may add a file at matterID and
+// folderID. It uses the same actor, matter-wall, and folder checks as
+// ImportPortableOriginal and does not store a file or a byte.
+func (s *Service) AuthorizePortableDestination(ctx context.Context, p domain.Principal, matterID, folderID domain.ID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s == nil {
+		return domain.Forbidden("a portable import keeps the acting user and grants no client, module, or public access")
+	}
+	if err := portableActor(p); err != nil {
+		return err
+	}
+	if matterID == "" {
+		return domain.Invalid("matter_id", "a portable original needs a matter")
+	}
+	if _, err := domain.ParseID(string(matterID)); err != nil {
+		return domain.Invalid("matter_id", "a portable original needs a matter")
+	}
+	if folderID != "" {
+		if _, err := domain.ParseID(string(folderID)); err != nil {
+			return domain.Invalid("folder_id", "the folder is not one of this file's matter folders")
+		}
+	}
+	if err := s.canWriteTo(ctx, p, matterID, "", false); err != nil {
+		return err
+	}
+	return s.checkFolder(ctx, folderID, matterID)
+}
+
 // ImportPortableOriginal stores one new matter file from r, or returns the
 // file already stored for the same source identity. It uses the caller's
 // authorization, the default storage backend, and the file transaction and
