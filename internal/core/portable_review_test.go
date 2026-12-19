@@ -364,19 +364,21 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 	const companyName = "Synthetic Native Organization"
 	const heldCompany = "Synthetic Organization With Unmapped Phones"
 	contactCSV := []byte("MyCase ID,First Name,Work Phone,Work Phone\nMC-1," + contactName + ",555-0101,555-0102\n")
+	genericPhoneCSV := []byte("MyCase ID,First Name,Phone\nMC-5," + contactName + ",555-0105\n")
 	caseCSV := []byte("MyCase ID,Open Date\nMC-2,01/01/2026\n")
 	backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company,Work Phone,Work Phone\nMC-3,"+companyName+",,\nMC-4,"+heldCompany+",555-0103,555-0104\n")
 
 	for _, tc := range []struct {
-		format, entity string
-		sourceIDs      []string
-		data           []byte
+		name, format, entity string
+		sourceIDs            []string
+		data                 []byte
 	}{
-		{"mycase_contacts", "contacts", []string{"contacts:MC-1"}, contactCSV},
-		{"mycase_cases", "matters", []string{"matters:MC-2"}, caseCSV},
-		{"mycase_backup", "contacts", []string{"companies:MC-3", "companies:MC-4"}, backup},
+		{"duplicate work phone", "mycase_contacts", "contacts", []string{"contacts:MC-1"}, contactCSV},
+		{"generic phone", "mycase_contacts", "contacts", []string{"contacts:MC-5"}, genericPhoneCSV},
+		{"cases", "mycase_cases", "matters", []string{"matters:MC-2"}, caseCSV},
+		{"companies backup", "mycase_backup", "contacts", []string{"companies:MC-3", "companies:MC-4"}, backup},
 	} {
-		t.Run(tc.format, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			rh := newReviewHarness(t)
 			bindContactApproval(t, rh)
 			req := multipartRequest(t, dashboard.PortableReviewPath, reviewCSRF, tc.data,
@@ -435,7 +437,7 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 				assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
 				page := rh.follow(reviewOwnerA, confirmed).Body.String()
 				if tc.format == "mycase_contacts" && (!strings.Contains(page, "No eligible new contacts") || strings.Contains(page, contactName)) {
-					t.Fatal("ambiguous phone columns did not hold the contact for approval")
+					t.Fatal("unmapped phone columns did not hold the contact for approval")
 				}
 				if tc.format == "mycase_backup" && (!strings.Contains(page, companyName) || !strings.Contains(page, "Approve every eligible contact")) {
 					t.Fatal("valid company missing from contact approval after evidence confirmation")

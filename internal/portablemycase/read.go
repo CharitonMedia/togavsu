@@ -225,6 +225,7 @@ var peopleFields = map[string]headerField{
 	"Middle Name":  {field: fieldMiddleName, mode: modeMap},
 	"Last Name":    {field: fieldFamilyName, mode: modeMap},
 	"Company":      {field: "company", mode: modeRelationship},
+	"Phone":        {field: fieldWorkPhone, mode: modeUnresolved},
 	"Work Phone":   {field: fieldWorkPhone, mode: modeMap},
 	"Home Phone":   {field: fieldHomePhone, mode: modeMap},
 	"Mobile Phone": {field: fieldMobile, mode: modeMap},
@@ -745,8 +746,11 @@ func applyRow(ctx context.Context, result *Result, spec memberSpec, row int, col
 				contact.archivedUnmapped = true
 				company.archivedUnmapped = true
 			case fieldWorkPhone, fieldHomePhone, fieldMobile:
-				contact.phonesUnmapped = true
-				if strings.TrimSpace(value) != "" {
+				hasPhone := strings.TrimSpace(value) != ""
+				if column.field.mode == modeMap || hasPhone {
+					contact.phonesUnmapped = true
+				}
+				if hasPhone {
 					company.phonesUnmapped = true
 				}
 			}
