@@ -32,7 +32,7 @@ func (x *TestEnv) Client() domain.Principal   { return x.e.client }
 func (x *TestEnv) Accountant() domain.Principal {
 	return x.e.accountant
 }
-func (x *TestEnv) OpenMatter() domain.ID   { return x.e.open }
+func (x *TestEnv) OpenMatter() domain.ID { return x.e.open }
 
 // Now reads the file service's clock, the clock a portable commit checks a
 // signed-in caller's session expiry against. Each read moves it on by one
