@@ -1188,7 +1188,7 @@
       "integrate-documents",
       "integrate-extensions"
     ],
-    "note": "Draft from unbilled time and unbilled expenses, attorney approves, system mail sends, payment applies, and void returns both to unbilled. Each eligible expense is included once and leaves the unbilled set when the draft consumes it. A time-only draft does not satisfy the expense cases.",
+    "note": "Draft from unbilled time and unbilled expenses, an attorney or staff member approves, system mail sends, payment applies, and void returns both to unbilled. Each eligible expense is included once and leaves the unbilled set when the draft consumes it. A time-only draft does not satisfy the expense cases.",
     "legacy_failures": [],
     "positive": [
       {
@@ -1297,9 +1297,9 @@
       {
         "phase": 3,
         "kind": "security",
-        "title": "Staff approves an invoice",
-        "arrange": "Draft invoice. Staff user.",
-        "action": "Staff calls approve.",
+        "title": "Accountant or client approves an invoice",
+        "arrange": "Draft invoice. Accountant user and client user.",
+        "action": "Each calls approve.",
         "expect": [
           "Approve is denied.",
           "The invoice stays draft."
@@ -1310,6 +1310,25 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-008-F3",
+        "criterion": "AC-008",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 3,
+        "kind": "integration",
+        "title": "Staff approval is refused",
+        "arrange": "Draft invoice. Staff user.",
+        "action": "Staff calls approve.",
+        "expect": [
+          "A refusal fails the criterion; staff approve invoices as attorneys do."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-008-F3-staff-approves",
         "criterion": "AC-008",
         "polarity": "failure",
         "expected_exit_code": 0
@@ -3455,7 +3474,7 @@
       "integrate-extensions",
       "ui"
     ],
-    "note": "The history card shows every matter change with old and new values. Staff see attorney-only values redacted. The service redacts them too.",
+    "note": "The history card shows every matter change with old and new values. Attorneys, staff and admins see attorney-only values; accountants and clients see them redacted. The service redacts them too.",
     "legacy_failures": [],
     "positive": [
       {
@@ -3501,9 +3520,9 @@
       {
         "phase": 1,
         "kind": "security",
-        "title": "Staff service read of an attorney-only value",
+        "title": "Accountant or client service read of an attorney-only value",
         "arrange": "Matter change that touches a conflict reason.",
-        "action": "Staff calls the history API.",
+        "action": "An accountant and a client each call the history API.",
         "expect": [
           "The old and new values are redacted."
         ],
@@ -3520,11 +3539,11 @@
       {
         "phase": 5,
         "kind": "security",
-        "title": "Staff card shows the secret",
+        "title": "Staff card hides the value",
         "arrange": "Same history.",
         "action": "Open the card as staff.",
         "expect": [
-          "A visible old or new secret fails the criterion."
+          "A redacted old or new value fails the criterion; staff see attorney-only values."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."

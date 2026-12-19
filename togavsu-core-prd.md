@@ -46,8 +46,8 @@ A user holds one or more roles. Patrick, for example, is admin and attorney. Acc
 | Role | Can do |
 | --- | --- |
 | Admin | Everything, including firm settings, users, roles, matter walls, modules, updates, backups, API tokens, audit log |
-| Attorney | All practice work; approve and send invoices; trust withdrawals and transfers; conflict decisions; see attorney-only fields. No firm settings, users, roles or access changes |
-| Staff | Everything an attorney does: all practice work, billing, trust, conflict decisions, approvals, and attorney-only fields and files. No firm settings, users, roles or access changes (decision of Dec 18, 2026) |
+| Attorney | All practice work; approve and send invoices; trust withdrawals and transfers; conflict decisions; see attorney-only fields. No firm settings, firm user accounts, roles or access changes |
+| Staff | Everything an attorney does: all practice work, billing, trust, conflict decisions, approvals, and attorney-only fields and files. No firm settings, firm user accounts, roles or access changes (decision of Dec 18, 2026); client portal accounts are practice work, as section 9.3 keeps them |
 | Accountant | Read-only: invoices, payments, trust ledgers, reconciliations, billing reports, exports. No notes, no files beyond receipts and invoice PDFs, no conflict reasons, no sensitive contact fields |
 | Client | API access to their own matters' shared items only, plus the section 8.23 LawPay pay routes for their own matters; no other payment or trust writes. The client portal module supplies the client UI |
 

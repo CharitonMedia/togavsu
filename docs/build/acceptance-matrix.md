@@ -17,7 +17,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-005 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
 | AC-006 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
 | AC-007 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
-| AC-008 | 3 | 7 | integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions | 9 | pending |
+| AC-008 | 3 | 7 | integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions | 10 | pending |
 | AC-009 | 3 | 7 | practice, integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-010 | 5 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 5 | pending |
 | AC-011 | 6 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, ui, integrate-extensions | 5 | pending |
@@ -691,7 +691,7 @@ Pending dependencies: integrate-practice, billing, integrate-finance, integrate-
 Legacy Doc Tender failures: none.
 Status: pending.
 
-Draft from unbilled time and unbilled expenses, attorney approves, system mail sends, payment applies, and void returns both to unbilled. Each eligible expense is included once and leaves the unbilled set when the draft consumes it. A time-only draft does not satisfy the expense cases.
+Draft from unbilled time and unbilled expenses, an attorney or staff member approves, system mail sends, payment applies, and void returns both to unbilled. Each eligible expense is included once and leaves the unbilled set when the draft consumes it. A time-only draft does not satisfy the expense cases.
 
 ### Positive
 
@@ -757,15 +757,27 @@ Expect: A send with no system-mail record fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-008-F3 Staff approves an invoice
+#### AC-008-F3 Accountant or client approves an invoice
 
 Phase 3. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: Draft invoice. Accountant user and client user.
+
+Action: Each calls approve.
+
+Expect: Approve is denied.; The invoice stays draft.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-008-F3-staff-approves Staff approval is refused
+
+Phase 3. Kind: integration. Status: pending. Expected exit code: 0.
 
 Arrange: Draft invoice. Staff user.
 
 Action: Staff calls approve.
 
-Expect: Approve is denied.; The invoice stays draft.
+Expect: A refusal fails the criterion; staff approve invoices as attorneys do.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -1931,7 +1943,7 @@ Pending dependencies: identity, practice, integrate-practice, integrate-finance,
 Legacy Doc Tender failures: none.
 Status: pending.
 
-The history card shows every matter change with old and new values. Staff see attorney-only values redacted. The service redacts them too.
+The history card shows every matter change with old and new values. Attorneys, staff and admins see attorney-only values; accountants and clients see them redacted. The service redacts them too.
 
 ### Positive
 
@@ -1961,19 +1973,19 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ### Failure
 
-#### AC-024-F1 Staff service read of an attorney-only value
+#### AC-024-F1 Accountant or client service read of an attorney-only value
 
 Phase 1. Kind: security. Status: pending. Expected exit code: 0.
 
 Arrange: Matter change that touches a conflict reason.
 
-Action: Staff calls the history API.
+Action: An accountant and a client each call the history API.
 
 Expect: The old and new values are redacted.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-024-F2 Staff card shows the secret
+#### AC-024-F2 Staff card hides the value
 
 Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
@@ -1981,7 +1993,7 @@ Arrange: Same history.
 
 Action: Open the card as staff.
 
-Expect: A visible old or new secret fails the criterion.
+Expect: A redacted old or new value fails the criterion; staff see attorney-only values.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
