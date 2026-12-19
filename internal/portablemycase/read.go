@@ -87,11 +87,12 @@ var (
 )
 
 // Finding is one diagnostic. Kind is a reason code. Area is a known area
-// code. Row and Column are positions. The raw header, member name, and cell
+// code. Field is a recognized field name. Row and Column are positions. The raw header, member name, and cell
 // value are not included.
 type Finding struct {
 	Kind   string `json:"kind"`
 	Area   string `json:"area,omitempty"`
+	Field  string `json:"field,omitempty"`
 	Row    int    `json:"row,omitempty"`
 	Column int    `json:"column,omitempty"`
 }
@@ -711,7 +712,7 @@ func planColumns(ctx context.Context, result *Result, spec memberSpec, header []
 			planned.reason = kindUnsupportedCol
 		}
 		if planned.reason != "" {
-			if err := addFinding(ctx, result, Finding{Kind: planned.reason, Area: spec.area, Column: planned.column}); err != nil {
+			if err := addFinding(ctx, result, Finding{Kind: planned.reason, Area: spec.area, Field: field.field, Column: planned.column}); err != nil {
 				return nil, err
 			}
 		}
@@ -743,7 +744,7 @@ func applyRow(ctx context.Context, result *Result, spec memberSpec, row int, col
 			}
 		}
 		if !validText {
-			if err := addFinding(ctx, result, Finding{Kind: kindCellNotUTF8, Area: spec.area, Row: row, Column: column.column}); err != nil {
+			if err := addFinding(ctx, result, Finding{Kind: kindCellNotUTF8, Area: spec.area, Field: column.field.field, Row: row, Column: column.column}); err != nil {
 				return err
 			}
 			continue

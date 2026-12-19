@@ -80,16 +80,33 @@ type Report struct {
 	Unresolved []Unresolved `json:"unresolved"`
 }
 
-// HasCSVParseFailure reports whether any CSV member could not be fully parsed.
-// A partial diagnostic preview may still contain records from those members.
-func (r Report) HasCSVParseFailure() bool {
+// UploadProblem explains why a diagnostic preview cannot be staged for approval.
+// Report text stays fixed and never includes source values or file names.
+func (r Report) UploadProblem() string {
+	const identityProblem = "MyCase records must have usable, unique source IDs."
 	for _, finding := range r.Findings {
 		switch finding.Kind {
-		case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped:
-			return true
+		case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped, kindHeaderNotUTF8:
+			return "The MyCase export contains an unreadable CSV or a row that does not match its header."
+		case kindIDColumnMissing, kindIDMissing, kindIDRepeated:
+			return identityProblem
+		case kindHeaderAmbiguous, kindCellNotUTF8:
+			switch finding.Field {
+			case fieldGivenName, fieldMiddleName, fieldFamilyName, fieldName:
+				return "A MyCase contact or company name is ambiguous or unreadable."
+			}
 		}
 	}
-	return false
+	for _, gap := range r.Gaps {
+		switch gap.Code {
+		case gapCollision, gapMalformed, gapUnusable:
+			return identityProblem
+		}
+	}
+	if len(r.Records) == 0 {
+		return "The upload contains no supported MyCase records."
+	}
+	return ""
 }
 
 type canonicalContact struct {

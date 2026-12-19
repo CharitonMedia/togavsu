@@ -438,6 +438,32 @@ func TestNativeMyCaseUploadRejectsRowsLostInConversion(t *testing.T) {
 	}
 }
 
+func TestNativeMyCaseUploadRejectsAmbiguousIdentitiesAndNames(t *testing.T) {
+	for _, tc := range []struct{ name, csv, message string }{
+		{"duplicate ID", "MyCase ID,First Name\nMC-1,Ada\nMC-1,Another\nMC-2,Valid\n", "usable, unique source IDs"},
+		{"missing ID", "MyCase ID,First Name\n,Ada\nMC-2,Valid\n", "usable, unique source IDs"},
+		{"missing ID column", "First Name,Last Name\nAda,Synthetic\n", "usable, unique source IDs"},
+		{"duplicate name header", "MyCase ID,First Name,Last Name,Last Name\nMC-1,Ada,One,Two\n", "name is ambiguous or unreadable"},
+		{"invalid name", "MyCase ID,First Name,Last Name\nMC-1,Ada,\xff\n", "name is ambiguous or unreadable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upload := portableUpload{format: "mycase_contacts", datasetID: "synthetic-dataset", body: []byte(tc.csv)}
+			archive, err := upload.canonicalArchive(context.Background(), "job")
+			if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("invalid CSV produced a preview: %d bytes, error %v", len(archive), err)
+			}
+		})
+	}
+}
+
+func TestNativeMyCaseBackupRejectsUnrelatedZIP(t *testing.T) {
+	upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: syntheticArchive(t)}
+	archive, err := upload.canonicalArchive(context.Background(), "job")
+	if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), "no supported MyCase records") {
+		t.Fatalf("unrelated ZIP produced a preview: %d bytes, error %v", len(archive), err)
+	}
+}
+
 func TestNativeMyCaseUploadRejectsMissingDataset(t *testing.T) {
 	upload := portableUpload{format: "mycase_contacts", body: []byte("MyCase ID,First Name\nMC-1,Ada\n")}
 	if archive, err := upload.canonicalArchive(context.Background(), "job"); err == nil || len(archive) != 0 {

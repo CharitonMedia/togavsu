@@ -490,8 +490,8 @@ func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byt
 	if err != nil {
 		return nil, reviewRejected()
 	}
-	if report.HasCSVParseFailure() {
-		return nil, domain.Invalid("archive", "The MyCase export contains an unreadable CSV or a row that does not match its header. Correct the export and try again.")
+	if problem := report.UploadProblem(); problem != "" {
+		return nil, domain.Invalid("archive", problem+" Correct the export and try again.")
 	}
 	if len(archive) > portableArchiveMax {
 		return nil, reviewTooLarge()
