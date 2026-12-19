@@ -48,7 +48,7 @@ type Deps struct {
 	Key      []byte
 	Audit    *audit.Service
 	Settings Settings
-	Walls    domain.WallReader
+	Matters  domain.MatterReader
 	Users    Users
 	Tokens   Tokens
 	Help     Help
@@ -147,8 +147,8 @@ type Installed struct {
 
 // New checks dependencies.
 func New(d Deps) (*Service, error) {
-	if d.DB == nil || len(d.Key) != limits().AESKeyBytes || d.Audit == nil || d.Settings == nil || d.Walls == nil || d.Users == nil || d.Tokens == nil {
-		return nil, errors.New("modules: db, 32-byte key, audit, settings, walls, users and tokens are required")
+	if d.DB == nil || len(d.Key) != limits().AESKeyBytes || d.Audit == nil || d.Settings == nil || d.Matters == nil || d.Users == nil || d.Tokens == nil {
+		return nil, errors.New("modules: db, 32-byte key, audit, settings, matters, users and tokens are required")
 	}
 	if d.Now == nil {
 		d.Now = time.Now

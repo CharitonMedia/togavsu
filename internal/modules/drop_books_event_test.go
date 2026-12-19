@@ -7,22 +7,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-type dropWalls struct {
-	walled map[domain.ID]bool
-}
-
-func (d dropWalls) View(_ context.Context, _ domain.Principal, matter domain.ID) (domain.WallView, error) {
-	if d.walled[matter] {
-		return domain.WallView{Walled: true, Allows: false}, nil
-	}
-	return domain.WallView{}, nil
-}
-
 func TestDropBooksEvent(t *testing.T) {
-	walled := domain.ID("walled-matter")
-	open := domain.ID("open-matter")
+	matter := domain.ID("any-matter")
 	s := &Service{d: Deps{
-		Walls: dropWalls{walled: map[domain.ID]bool{walled: true}},
 		BooksContactOK: func(_ context.Context, moduleID string, id domain.ID) (bool, error) {
 			if moduleID == "" {
 				t.Fatal("BooksContactOK needs the module id for an authenticated books reader")
@@ -34,14 +21,14 @@ func TestDropBooksEvent(t *testing.T) {
 		ev   domain.Event
 		drop bool
 	}{
-		{domain.Event{Action: "invoice.sent", MatterID: walled}, true},
-		{domain.Event{Action: "payment.completed", MatterID: walled}, true},
-		{domain.Event{Action: "expense.created", MatterID: walled}, true},
-		{domain.Event{Action: "trust.entry_posted", MatterID: walled}, true},
-		{domain.Event{Action: "invoice.sent", MatterID: open}, false},
+		// Money events on any matter reach a books:read module.
+		{domain.Event{Action: "invoice.sent", MatterID: matter}, false},
+		{domain.Event{Action: "payment.completed", MatterID: matter}, false},
+		{domain.Event{Action: "expense.created", MatterID: matter}, false},
+		{domain.Event{Action: "trust.entry_posted", MatterID: matter}, false},
 		{domain.Event{Action: "contact.updated", RecordID: "hidden-contact"}, true},
 		{domain.Event{Action: "contact.updated", RecordID: "visible-contact"}, false},
-		{domain.Event{Action: "matter.updated", MatterID: walled}, false},
+		{domain.Event{Action: "matter.updated", MatterID: matter}, false},
 	}
 	for _, c := range cases {
 		got, err := s.dropBooksEvent(context.Background(), "quickbooks", c.ev)

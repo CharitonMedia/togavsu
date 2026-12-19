@@ -61,10 +61,9 @@ type EventPayload struct {
 const flagEvent = "trust.flag_raised"
 
 // withFlag fills a trust.flag_raised payload from the core flag row it names, as the
-// trust domain's own event data does: a client or account balance counts only the
-// matters outside every wall (trust_flag_parts), so a walled matter's money never shows
-// through the total. A flag a trust module raised has no core row and goes out without
-// the balance fields.
+// trust domain's own event data does: the matter, client or account balance stored on
+// the flag (trust_flags.balance_cents). A flag a trust module raised has no core row and
+// goes out without the balance fields.
 func (s *Service) withFlag(ctx context.Context, p *EventPayload, flag domain.ID) error {
 	var account sql.NullString
 	var cents int64
@@ -76,45 +75,8 @@ func (s *Service) withFlag(ctx context.Context, p *EventPayload, flag domain.ID)
 	if err != nil {
 		return err
 	}
-	if p.BalanceScope != "matter" {
-		if cents, err = s.unwalledFlagParts(ctx, flag); err != nil {
-			return err
-		}
-	}
 	p.TrustAccountID, p.BalanceCents = account.String, &cents
 	return nil
-}
-
-func (s *Service) unwalledFlagParts(ctx context.Context, flag domain.ID) (int64, error) {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT matter_id, balance_cents FROM core.trust_flag_parts WHERE flag_id = $1`, string(flag))
-	if err != nil {
-		return 0, err
-	}
-	parts := map[domain.ID]int64{}
-	for rows.Next() {
-		var matter string
-		var v int64
-		if err := rows.Scan(&matter, &v); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		parts[domain.ID(matter)] = v
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	var total int64
-	for matter, v := range parts {
-		view, err := s.d.Walls.View(ctx, domain.Principal{}, matter)
-		if err != nil {
-			return 0, err
-		}
-		if !view.Walled {
-			total += v
-		}
-	}
-	return total, nil
 }
 
 // grantEvent is the action whose delivery carries a background file publication grant.
@@ -356,31 +318,27 @@ VALUES ($1,$2,$2,'',$3,$4,$5,$6,'pending',0,$2,'',0) ON CONFLICT (module_id, eve
 // moduleMayRead reports whether module m may receive ev, or see it in its delivery
 // history: the same rules a module's API read meets. m must hold the read scopes the API
 // contract publishes for the event (x-togavsu-event-scopes; a custom_field.* event takes
-// the read scope of the record type it is on), and an event about a walled
-// matter is withheld, since a module's own service principal is outside every wall.
-// Payments, files and books keep their live record checks. A core action with no scope
+// the read scope of the record type it is on). Payments, files and books keep their live record checks. A core action with no scope
 // entry is not delivered. An appended timeline action, which is never a core action
 // (api.CoreReservedAction), needs events:read and the subscription, like reading it from
-// listEvents, plus the same wall and money record checks; under the payment or trust root
+// listEvents, plus the same money record checks; under the payment or trust root
 // it also needs payments:read or trust:read (moneyReadScopes). A contact event (record type
 // contact, a contact's address, email, phone or tag, or any contact.* action) goes only
-// to a module that could read the contact itself: a contact only on walled matters is
-// hidden, as getContact hides it from the module. Targeted grants
+// to a module that could read the contact itself, as getContact decides for the
+// module. Targeted grants
 // (file.background_authorized and the direct events) are not checked here.
 func (s *Service) moduleMayRead(ctx context.Context, m *Installed, ev domain.Event) (bool, error) {
 	return s.mayRead(ctx, m, ev, nil)
 }
 
-// readCache keeps one request's lookups so a long listing makes each once: a module's
-// view of a matter wall, and whether a module may read a contact or a contact's child
-// record. Keys are module id and record.
+// readCache keeps one request's lookups so a long listing makes each once: whether a
+// module may read a contact or a contact's child record. Keys are module id and record.
 type readCache struct {
-	walls    map[[2]string]domain.WallView
 	contacts map[[2]string]bool
 }
 
 func newReadCache() *readCache {
-	return &readCache{walls: map[[2]string]domain.WallView{}, contacts: map[[2]string]bool{}}
+	return &readCache{contacts: map[[2]string]bool{}}
 }
 
 // ContactChildReader reads a contact's address, email, phone or tag as p, and fails as
@@ -402,7 +360,7 @@ func contactEvent(ev domain.Event) bool {
 
 // contactReadable reports whether module m may read the contact ev is about, by the read
 // the module's own service call would make (getContact, or getContactAddress and the
-// other child reads, as a staff service principal with no user, so outside every wall).
+// other child reads, as a staff service principal with no user).
 // A record that is gone or hidden is not readable.
 func (s *Service) contactReadable(ctx context.Context, m *Installed, ev domain.Event, cache *readCache) (bool, error) {
 	record := ev.RecordType + ":" + string(ev.RecordID)
@@ -500,28 +458,12 @@ func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, ca
 			return false, nil
 		}
 	}
-	if !ev.MatterID.IsZero() {
-		if s.d.Walls == nil {
-			return false, nil
-		}
-		key := [2]string{m.ID, string(ev.MatterID)}
-		view, seen := cache.walls[key]
-		if !seen {
-			if view, err = s.d.Walls.View(ctx, domain.Principal{Source: domain.SourceService, ModuleID: m.ID}, ev.MatterID); err != nil {
-				return false, err
-			}
-			cache.walls[key] = view
-		}
-		if view.Walled && !view.Allows {
-			return false, nil
-		}
-	}
 	if contactEvent(ev) {
 		if ok, err := s.contactReadable(ctx, m, ev, cache); err != nil || !ok {
 			return false, err
 		}
 	}
-	// Payments and their related money events follow the contact's current walls too.
+	// Payments and their related money events follow the payment's live read check.
 	if ev.PaymentEvent() {
 		if s.d.PaymentReadable == nil {
 			return false, nil
@@ -554,22 +496,9 @@ func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, ca
 }
 
 // dropBooksEvent reports whether a books:read module must not receive ev (CORE-02):
-// money events on a walled matter, and contact.updated for a contact getBooksContact
-// would not return. moduleID authenticates the books-reader principal used for contact
+// contact.updated for a contact getBooksContact would not return. moduleID authenticates the books-reader principal used for contact
 // payment/trust lookups so an Unauthenticated error cannot stall the pump cursor.
 func (s *Service) dropBooksEvent(ctx context.Context, moduleID string, ev domain.Event) (bool, error) {
-	if booksMoneyEvent(ev.Action) && !ev.MatterID.IsZero() {
-		if s.d.Walls == nil {
-			return true, nil
-		}
-		view, err := s.d.Walls.View(ctx, domain.Principal{
-			Source: domain.SourceService, ModuleID: moduleID, Roles: []domain.Role{domain.RoleAccountant},
-		}, ev.MatterID)
-		if err != nil {
-			return false, err
-		}
-		return view.Walled && !view.Allows, nil
-	}
 	if ev.Action == "contact.updated" {
 		if s.d.BooksContactOK == nil {
 			return true, nil
@@ -581,15 +510,6 @@ func (s *Service) dropBooksEvent(ctx context.Context, moduleID string, ev domain
 		return !ok, nil
 	}
 	return false, nil
-}
-
-func booksMoneyEvent(action string) bool {
-	for _, prefix := range []string{"invoice.", "invoices.", "payment.", "payments.", "expense.", "trust."} {
-		if strings.HasPrefix(action, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // Publish queues deliveries for events a domain keeps outside core.events (billing and
@@ -805,7 +725,7 @@ JOIN core.modules m ON m.id = d.module_id WHERE d.status = 'pending' AND d.next_
 		at := s.now()
 		switch {
 		case withheld:
-			// A wall or a scope change since the event was queued: never send it.
+			// A scope or record change since the event was queued: never send it.
 			_, err = s.q(ctx).ExecContext(ctx, `UPDATE core.module_deliveries SET status = 'failed', attempts = $1, last_error = $2, updated_at = $3 WHERE id = $4`, d.attempts, errWithheld, at.UnixMicro(), d.id)
 		case derr == nil:
 			_, err = s.q(ctx).ExecContext(ctx, `UPDATE core.module_deliveries SET status = 'delivered', attempts = $1, delivered_at = $2, last_error = '', updated_at = $2 WHERE id = $3`, n, at.UnixMicro(), d.id)
@@ -827,9 +747,8 @@ JOIN core.modules m ON m.id = d.module_id WHERE d.status = 'pending' AND d.next_
 const errWithheld = "withheld: the module may no longer read this event"
 
 // sendable returns the body to send for a queued delivery, or withheld when the module
-// may no longer read the core event (moduleMayRead), for example a wall raised after it
-// was queued. A trust.flag_raised body is rebuilt from the flag now, so a client or
-// account balance counts only the matters outside every wall at send time.
+// may no longer read the core event (moduleMayRead), for example a scope removed after
+// it was queued. A trust.flag_raised body is rebuilt from the flag now.
 func (s *Service) sendable(ctx context.Context, module, sender, payload string) (body []byte, withheld bool, err error) {
 	var p EventPayload
 	if err := json.Unmarshal([]byte(payload), &p); err != nil || !coreBroadcast(sender, p.Action) {
@@ -921,8 +840,7 @@ type DeliveryQuery struct {
 
 // Deliveries lists deliveries newest first (admin), one page at a time, and returns the
 // next page's cursor ("" on the last page). A delivery history follows the underlying
-// record: a row about a matter the admin can't read is left out (no wall keeps an
-// admin out, so this is a missing matter), and so is a core
+// record: a row about a matter that is gone is left out, and so is a core
 // event the module may not read now (moduleMayRead). Rows are read from the database a
 // page at a time and filtered until the page is full, as the core's event feed does;
 // matter and module lookups are made once per request.
