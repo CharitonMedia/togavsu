@@ -858,8 +858,8 @@ func TestPGTRCMatchPages(t *testing.T) {
 	}
 
 	// Create ledger entry on the wire fee line opens the new-entry form filled in; posting
-	// it matches the entry to the line. Staff can't withdraw, so staff see no link for
-	// that money-out line, only who creates it; an attorney gets the link.
+	// it matches the entry to the line. A module's service token can't withdraw, so it
+	// sees no link for that money-out line; staff and attorneys get the link.
 	wireFeeLink := func(page []byte) string {
 		for _, part := range strings.Split(string(page), `href="`) {
 			if part = html.UnescapeString(part); strings.HasPrefix(part, "/trust/ledger?") && strings.Contains(part, "Wire+fee") {
@@ -868,8 +868,13 @@ func TestPGTRCMatchPages(t *testing.T) {
 		}
 		return ""
 	}
+	module := e.as(t, srv, "module")
+	code, page, _ = module.do("GET", "/trust/bank/"+string(e.account), nil)
+	if code != http.StatusOK || wireFeeLink(page) != "" || !strings.Contains(html.UnescapeString(string(page)), "Your role can't create this entry.") {
+		t.Fatalf("module bank lines %d %s", code, page)
+	}
 	code, page, _ = staff.do("GET", "/trust/bank/"+string(e.account), nil)
-	if code != http.StatusOK || wireFeeLink(page) != "" || !strings.Contains(string(page), "An attorney or admin creates this entry.") {
+	if code != http.StatusOK || wireFeeLink(page) == "" {
 		t.Fatalf("staff bank lines %d %s", code, page)
 	}
 	attorney := e.as(t, srv, "attorney")
@@ -956,9 +961,10 @@ func TestPGTRCMatchPages(t *testing.T) {
 	e.noAccountNumber()
 }
 
-// Staff can't withdraw: a money-out bank line shows staff no Create ledger entry link,
-// and the new-entry form won't take a withdrawal or other money-out prefill from staff,
-// so staff can't post a deposit for money that left the account.
+// A module's service token can't withdraw: a money-out bank line shows it no Create
+// ledger entry link, and the new-entry form won't take a withdrawal or other money-out
+// prefill from it, so it can't post a deposit for money that left the account. Staff
+// withdraw the same as attorneys, so staff get the link.
 func TestPGTRCMatchStaffNoWithdrawalPrefill(t *testing.T) {
 	e := newEnv(t)
 	srv := e.server(t)
@@ -966,19 +972,28 @@ func TestPGTRCMatchStaffNoWithdrawalPrefill(t *testing.T) {
 	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "nov.ofx", ContentBase64: base64.StdEncoding.EncodeToString(file)}, ""); err != nil {
 		t.Fatal(err)
 	}
+	module := e.as(t, srv, "module")
+	code, page, _ := module.do("GET", "/trust/bank/"+string(e.account), nil)
+	if code != http.StatusOK || strings.Contains(string(page), "/trust/ledger?") || !strings.Contains(html.UnescapeString(string(page)), "Your role can't create this entry.") {
+		t.Fatalf("module bank lines %d %s", code, page)
+	}
+	ledgerLink := func(page []byte) string {
+		link := ""
+		for _, part := range strings.Split(string(page), `href="`) {
+			if part = html.UnescapeString(part); strings.HasPrefix(part, "/trust/ledger?") {
+				link = part[:strings.Index(part, `"`)]
+			}
+		}
+		return link
+	}
 	staff := e.as(t, srv, "staff")
-	code, page, _ := staff.do("GET", "/trust/bank/"+string(e.account), nil)
-	if code != http.StatusOK || strings.Contains(string(page), "/trust/ledger?") || !strings.Contains(string(page), "An attorney or admin creates this entry.") {
-		t.Fatalf("staff bank lines %d %s", code, page)
+	_, page, _ = staff.do("GET", "/trust/bank/"+string(e.account), nil)
+	if link := ledgerLink(page); link == "" || !strings.Contains(link, "entry_type=withdrawal") {
+		t.Fatalf("staff link %q", link)
 	}
 	attorney := e.as(t, srv, "attorney")
 	_, page, _ = attorney.do("GET", "/trust/bank/"+string(e.account), nil)
-	link := ""
-	for _, part := range strings.Split(string(page), `href="`) {
-		if part = html.UnescapeString(part); strings.HasPrefix(part, "/trust/ledger?") {
-			link = part[:strings.Index(part, `"`)]
-		}
-	}
+	link := ledgerLink(page)
 	if link == "" || !strings.Contains(link, "entry_type=withdrawal") {
 		t.Fatalf("attorney link %q", link)
 	}
@@ -988,24 +1003,30 @@ func TestPGTRCMatchStaffNoWithdrawalPrefill(t *testing.T) {
 	}
 	for _, typ := range []string{TypeWithdrawal, TypeRefund, TypeTransfer, TypeAdjustment, "bogus"} {
 		q.Set("entry_type", typ)
-		code, page, _ = staff.do("GET", "/trust/ledger?"+q.Encode(), nil)
+		code, page, _ = module.do("GET", "/trust/ledger?"+q.Encode(), nil)
 		forms := pageForms(t, page)["/trust/ledger"]
-		if code != http.StatusOK || len(forms) != 1 || !strings.Contains(string(page), "An attorney or admin creates that entry.") {
-			t.Fatalf("%s: staff ledger page %d %s", typ, code, page)
+		if code != http.StatusOK || len(forms) != 1 || !strings.Contains(html.UnescapeString(string(page)), "Your role can't create that entry.") {
+			t.Fatalf("%s: module ledger page %d %s", typ, code, page)
 		}
 		vals := formValues(forms[0])
 		if vals.Get("amount") != "" || vals.Get("bank_line_id") != "" || vals.Get("description") != "" || vals.Get("entry_type") != TypeDeposit {
-			t.Fatalf("%s: staff form was filled from the money-out line: %v", typ, vals)
+			t.Fatalf("%s: module form was filled from the money-out line: %v", typ, vals)
 		}
 		if strings.Contains(string(page), "Filled in from a bank line") {
-			t.Fatalf("%s: staff form says it was filled in", typ)
+			t.Fatalf("%s: module form says it was filled in", typ)
 		}
 	}
-	// A deposit prefill still works for staff.
+	// A deposit prefill still works for the module token.
 	q.Set("entry_type", TypeDeposit)
-	_, page, _ = staff.do("GET", "/trust/ledger?"+q.Encode(), nil)
+	_, page, _ = module.do("GET", "/trust/ledger?"+q.Encode(), nil)
 	if vals := formValues(pageForms(t, page)["/trust/ledger"][0]); vals.Get("amount") != "40.00" || vals.Get("bank_line_id") == "" {
-		t.Fatalf("deposit prefill for staff %v", vals)
+		t.Fatalf("deposit prefill for the module token %v", vals)
+	}
+	// Staff get the withdrawal prefill, the same as an attorney.
+	q.Set("entry_type", TypeWithdrawal)
+	_, page, _ = staff.do("GET", "/trust/ledger?"+q.Encode(), nil)
+	if vals := formValues(pageForms(t, page)["/trust/ledger"][0]); vals.Get("amount") != "40.00" || vals.Get("entry_type") != TypeWithdrawal || vals.Get("bank_line_id") == "" {
+		t.Fatalf("withdrawal prefill for staff %v", vals)
 	}
 	if e.count("trust_ledger") != 0 {
 		t.Fatal("a page view wrote the ledger")

@@ -772,8 +772,8 @@ func TestConflictAuditCustomLinkAndReopenForm(t *testing.T) {
 		t.Fatal(attorneyPage)
 	}
 	staffPage := getHTML(t, svc, staff, "/practice/matters/"+string(staffMatter.ID))
-	if strings.Contains(staffPage, "Reopen matter") {
-		t.Fatal("staff saw reopen")
+	if !strings.Contains(staffPage, "Reopen matter") {
+		t.Fatal("staff don't see reopen")
 	}
 }
 

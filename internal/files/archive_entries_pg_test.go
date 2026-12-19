@@ -60,10 +60,23 @@ func TestPGArchiveEntries(t *testing.T) {
 		t.Fatalf("letter downloads = %d, want 2", downloads)
 	}
 
-	hidden := &bytes.Buffer{}
+	// Staff are firm people, so the attorney-only memo goes in their zip too.
 	memoVid := *memo.CurrentVersionID
-	err = e.svc.Archive(ctx, e.staff, ArchiveRequest{Entries: []ArchiveEntry{
+	staffZip := &bytes.Buffer{}
+	if err := e.svc.Archive(ctx, e.staff, ArchiveRequest{Entries: []ArchiveEntry{
 		{FileID: letter.ID, VersionID: &vid, Path: "ok.pdf"},
+		{FileID: memo.ID, VersionID: &memoVid, Path: "memo.pdf"},
+	}}, staffZip); err != nil || staffZip.Len() == 0 {
+		t.Fatalf("staff entries archive = %v bytes=%d", err, staffZip.Len())
+	}
+
+	// An accountant may read the receipt but not the attorney-only memo, so the whole
+	// archive is refused before any zip byte.
+	receipt := e.create(e.staff, NewFile{Name: "receipt.pdf", MatterID: e.open, FinancialClass: "receipt"}, "receipt-bytes")
+	receiptVid := *receipt.CurrentVersionID
+	hidden := &bytes.Buffer{}
+	err = e.svc.Archive(ctx, e.accountant, ArchiveRequest{Entries: []ArchiveEntry{
+		{FileID: receipt.ID, VersionID: &receiptVid, Path: "ok.pdf"},
 		{FileID: memo.ID, VersionID: &memoVid, Path: "secret.pdf"},
 	}}, hidden)
 	if !isCode(err, domain.CodeNotFound) || hidden.Len() != 0 {

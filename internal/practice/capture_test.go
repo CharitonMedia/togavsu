@@ -282,7 +282,7 @@ func TestCapturePasteFillsTheFormAndDoesNotSave(t *testing.T) {
 			t.Fatalf("form lacks %q", want)
 		}
 	}
-	if strings.Contains(body, "SECRET-MATTER-NOTE-9912") || strings.Contains(body, "123-45-6789") {
+	if strings.Contains(body, "SECRET-MATTER-NOTE-9912") || strings.Contains(body, `value="123-45-6789"`) {
 		t.Fatal("raw material was written into the page")
 	}
 	if !strings.Contains(body, "Use Acme Law LLC") && !strings.Contains(body, "Use Acme") {

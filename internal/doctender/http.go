@@ -271,7 +271,7 @@ func (s *Service) fileMatterClosed(ctx context.Context, matter *domain.ID) (bool
 
 // actionFor is the viewer's button: Process for a file with no job yet, Re-run for a
 // finished one, none while a job is queued, running or held, and none on a closed
-// matter, a library file or for anyone but an admin or attorney.
+// matter, a library file or for anyone outside the firm.
 func (s *Service) actionFor(p domain.Principal, library, closed bool, status string) string {
 	if !reviewer(p) || library || closed {
 		return ""

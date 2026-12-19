@@ -219,7 +219,7 @@ func TestPGPostAcceptsNullReversesEntryID(t *testing.T) {
 // passes, a token needs every scope named and is scope_denied otherwise.
 func TestPGEntryTypeScopes(t *testing.T) {
 	e := newEnv(t)
-	people := map[string]domain.Principal{"attorney": e.attorney, "staff": e.staff}
+	people := map[string]domain.Principal{"attorney": e.attorney, "staff": e.staff, "accountant": e.accountant}
 	h, err := NewHandler(e.svc, nil, func(r *http.Request) (domain.Principal, error) {
 		p, ok := people[r.Header.Get("X-Test-As")]
 		if !ok {
@@ -299,13 +299,17 @@ func TestPGEntryTypeScopes(t *testing.T) {
 	if code, out := both("POST", "/api/v1/trust-ledger:bulk", map[string]any{"items": []PostInput{e.in(TypeDeposit, 5), e.in(TypeWithdrawal, 5)}}); code != http.StatusCreated {
 		t.Fatalf("both scopes bulk %d %s", code, out)
 	}
-	// A staff token with trust:write posts a deposit (staff role defaults lack trust:withdraw).
+	// A staff token with trust:write posts a deposit.
 	if code, out := tok("staff", "trust:write")("POST", "/api/v1/trust-ledger", e.in(TypeDeposit, 10)); code != http.StatusCreated {
 		t.Fatalf("staff trust:write deposit %d %s", code, out)
 	}
-	// Scopes do not replace roles: staff holding trust:withdraw is still forbidden by role.
-	if code, out := tok("staff", "trust:write trust:withdraw")("POST", "/api/v1/trust-ledger", e.in(TypeWithdrawal, 1)); code != http.StatusForbidden || strings.Contains(string(out), "scope") {
+	// Staff withdraw the same as attorneys, so a staff token with trust:withdraw posts one.
+	if code, out := tok("staff", "trust:write trust:withdraw")("POST", "/api/v1/trust-ledger", e.in(TypeWithdrawal, 1)); code != http.StatusCreated {
 		t.Fatalf("staff withdrawal by role %d %s", code, out)
+	}
+	// Scopes do not replace roles: an accountant holding trust:withdraw is still forbidden by role.
+	if code, out := tok("accountant", "trust:write trust:withdraw")("POST", "/api/v1/trust-ledger", e.in(TypeWithdrawal, 1)); code != http.StatusForbidden || strings.Contains(string(out), "scope") {
+		t.Fatalf("accountant withdrawal by role %d %s", code, out)
 	}
 	// A session caller passes the hook; the hook is asked for the deposit's scope only.
 	asked = nil

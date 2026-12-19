@@ -56,8 +56,8 @@ func TestAC008InvoiceLifecycle(t *testing.T) {
 	if _, err := f.svc.ApproveInvoice(f.ctx, f.attorney, inv.ID); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.staff, inv.ID, "email")), domain.CodeForbidden)
-	sent, err := f.svc.SendInvoice(f.ctx, f.attorney, inv.ID, "email")
+	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.accountant, inv.ID, "email")), domain.CodeForbidden)
+	sent, err := f.svc.SendInvoice(f.ctx, f.staff, inv.ID, "email")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,8 +97,8 @@ func TestAC008InvoiceLifecycle(t *testing.T) {
 	wantCode(t, mustErr(f.svc.VoidInvoice(f.ctx, f.attorney, inv.ID, "billed the wrong client")), domain.CodeConflict)
 	pays, _ := f.svc.Payments(f.ctx, f.attorney, PaymentFilter{InvoiceID: inv.ID})
 	for _, p := range pays {
-		wantCode(t, mustErr(f.svc.ReversePayment(f.ctx, f.staff, p.ID, "bounced")), domain.CodeForbidden)
-		if _, err := f.svc.ReversePayment(f.ctx, f.attorney, p.ID, "bounced"); err != nil {
+		wantCode(t, mustErr(f.svc.ReversePayment(f.ctx, f.accountant, p.ID, "bounced")), domain.CodeForbidden)
+		if _, err := f.svc.ReversePayment(f.ctx, f.staff, p.ID, "bounced"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -109,7 +109,7 @@ func TestAC008InvoiceLifecycle(t *testing.T) {
 	if again, _ := f.svc.payment(f.ctx, pay1.ID); again.AmountCents != 100_00 || again.Status != PayReversed {
 		t.Fatal("reversal edited the payment amount or kept it completed")
 	}
-	wantCode(t, mustErr(f.svc.VoidInvoice(f.ctx, f.staff, inv.ID, "wrong client")), domain.CodeForbidden)
+	wantCode(t, mustErr(f.svc.VoidInvoice(f.ctx, f.accountant, inv.ID, "wrong client")), domain.CodeForbidden)
 	wantCode(t, mustErr(f.svc.VoidInvoice(f.ctx, f.attorney, inv.ID, " ")), domain.CodeValidation)
 	void, err := f.svc.VoidInvoice(f.ctx, f.attorney, inv.ID, "billed the wrong client")
 	if err != nil {

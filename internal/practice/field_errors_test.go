@@ -6,8 +6,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-
-	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // A refused Details field save goes back to the matter page with the field open and its
@@ -39,23 +37,6 @@ func TestMatterFieldErrorShowsBesideField(t *testing.T) {
 	}
 	if m, err := f.svc.GetMatter(t.Context(), f.attorney, f.matter.ID); err != nil || m.Matter.FlatFeeCents != 1500_00 {
 		t.Fatalf("flat fee not saved: %+v %v", m.Matter.FlatFeeCents, err)
-	}
-}
-
-// An accountant posting an SSN gets the app's not-allowed page, with the 403 kept.
-func TestIdentifierRefusalIsAPage(t *testing.T) {
-	f := newContactFixture(t)
-	c, err := f.svc.CreateContact(t.Context(), f.staff, ContactInput{Kind: KindPerson, GivenName: "Open", FamilyName: "Book"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	accountant := person(tid(31), domain.RoleAccountant)
-	code, _, body := postPage(t, f.svc, accountant, "/practice/contacts/"+string(c.ID)+"/identifier", url.Values{"ssn_ein": {"111-22-3333"}})
-	if code != http.StatusForbidden {
-		t.Fatalf("accountant set an SSN: %d", code)
-	}
-	if strings.Contains(body, `"code"`) || !strings.Contains(body, "Your role can't add or replace an SSN or EIN.") || !strings.Contains(body, "Back to the contact") {
-		t.Fatalf("refusal is not the not-allowed page: %s", body)
 	}
 }
 

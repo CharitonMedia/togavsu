@@ -923,9 +923,10 @@ func (s *Service) waitDelay(ctx context.Context) time.Duration {
 	return firstDelay(schedule)
 }
 
-// reviewer is anyone at the firm: attorneys, staff and admins all work the review queue.
+// reviewer is a person at the firm: attorneys, staff and admins all work the review
+// queue. A module's service token with no person behind it is not one.
 func reviewer(p domain.Principal) bool {
-	return p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff)
+	return domain.FirmPerson(p)
 }
 
 func trimErr(err error) string {

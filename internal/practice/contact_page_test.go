@@ -623,8 +623,8 @@ func TestContactPageKeepsWallsAndIdentifierRights(t *testing.T) {
 	}
 	for _, p := range []domain.Principal{f.attorney, f.admin, f.staff} {
 		page, token := getHTMLWithCSRF(t, f.svc, p, openPath)
-		if hasFixtureSSN(page, token) {
-			t.Fatalf("%v sees the SSN", p.Roles)
+		if pageShows(page, token, "111223333") || strings.Contains(page, "111-22-3333") {
+			t.Fatalf("%v page shows the full SSN before Show", p.Roles)
 		}
 	}
 	if page := getHTML(t, f.svc, f.attorney, openPath); !strings.Contains(page, "***-**-3333") || !strings.Contains(page, "Replace") {

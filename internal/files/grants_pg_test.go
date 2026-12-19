@@ -74,6 +74,7 @@ func moduleP(id string) domain.Principal {
 // staged upload, with file.created and file.version_created after the commit; a replay
 // returns the same files and emits nothing; a repeated id, a hidden matter or an
 // unfinished upload rejects the batch, leaves every upload staged and stores nothing.
+// Staff may publish an attorney-only item.
 func TestPGBulkFilePublishesAllOrNothing(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -173,11 +174,19 @@ func TestPGBulkFilePublishesAllOrNothing(t *testing.T) {
 		t.Fatalf("unfinished upload = %v", err)
 	}
 	unchanged("an unfinished upload", u3, u4)
-	// Staff cannot make an attorney-only file; the batch writes nothing.
-	if _, err := e.svc.PublishBatch(ctx, e.outsider, []BulkItem{{UploadID: u3}, {UploadID: u4, AttorneyOnly: true}}); err == nil {
-		t.Fatal("staff published an attorney-only file")
+	// Staff are firm people and may file an attorney-only item in a batch. Fresh
+	// uploads keep u3 and u4 staged for the HTTP checks below.
+	u5 := e.stage(e.outsider, UploadRequest{FileName: "e.txt", MatterID: e.open}, "fifth")
+	u6 := e.stage(e.outsider, UploadRequest{FileName: "f.txt", MatterID: e.open}, "sixth")
+	ao, err := e.svc.PublishBatch(ctx, e.outsider, []BulkItem{{UploadID: u5}, {UploadID: u6, AttorneyOnly: true}})
+	if err != nil || len(ao) != 2 || ao[0].AttorneyOnly || !ao[1].AttorneyOnly {
+		t.Fatalf("staff attorney-only batch = %+v %v", ao, err)
 	}
-	unchanged("an attorney-only item", u3, u4)
+	for _, u := range []domain.ID{u3, u4} {
+		if e.uploadStatus(u) != "staged" {
+			t.Fatalf("upload %s is %s", u, e.uploadStatus(u))
+		}
+	}
 
 	// Over HTTP: 201 with data, 422 batch_rejected, and an empty batch is rejected.
 	srv := e.server(func(*http.Request) (domain.Principal, error) { return e.outsider, nil })

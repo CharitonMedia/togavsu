@@ -197,10 +197,17 @@ WHERE c.contype = 'f' AND c.confdeltype = 'r' AND n.nspname = 'core' AND t.relna
 	}
 
 	// The matter screen reads the target through include=, inside the viewer's access.
+	// Staff see attorney-only columns the same as attorneys; only a module's own token,
+	// with no person behind it, gets them redacted.
 	r = e.do("GET", "/api/v1/matters/"+string(e.open.ID)+"?include=matter-clock.targets", nil, e.as("staff")...)
 	inc := included(t, r, "matter-clock.targets")
-	if len(inc) != 1 || inc[0]["monthly_target_tenths"] != float64(120) || inc[0]["note"] != "[redacted]" {
+	if len(inc) != 1 || inc[0]["monthly_target_tenths"] != float64(120) || inc[0]["note"] != "attorney-only note" {
 		t.Fatalf("staff include: %d %s", r.code, r.body)
+	}
+	bot := domain.Principal{Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceService, ModuleID: "matter-clock"}
+	if got, err := e.svc.Include(e.ctx, bot, nil, "matter", []domain.ID{e.open.ID}, []string{"matter-clock.targets"}); err != nil ||
+		len(got[e.open.ID]["matter-clock.targets"]) != 1 || got[e.open.ID]["matter-clock.targets"][0]["note"] != "[redacted]" {
+		t.Fatalf("module token include: %v %v", got, err)
 	}
 	r = e.do("GET", "/api/v1/matters/"+string(e.open.ID)+"?include=matter-clock.targets", nil, e.as("attorney")...)
 	if inc := included(t, r, "matter-clock.targets"); len(inc) != 1 || inc[0]["note"] != "attorney-only note" {
