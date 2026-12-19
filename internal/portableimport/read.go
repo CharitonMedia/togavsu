@@ -78,6 +78,7 @@ type decoded struct {
 	fileID         string
 	currentVersion string
 	versionNumber  *uint64
+	canonicalDoc   bool
 	paymentID      string
 	invoiceID      string
 	accountID      string
@@ -279,10 +280,10 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 				continue
 			}
 			if file := p.open[recordKey("files", row.fileID)]; file != nil {
-				if row.versionNumber != nil && file.currentVersion == "" {
+				if row.canonicalDoc && file.currentVersion == "" {
 					invalid[file] = "canonical file requires a current version"
 				}
-				if row.versionNumber == nil && file.currentVersion != "" {
+				if !row.canonicalDoc && file.currentVersion != "" {
 					invalid[row] = "canonical file requires canonical version metadata"
 					invalid[file] = "canonical file requires canonical version metadata"
 				}
@@ -388,8 +389,27 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 		if rawSource, ok := fields["source"]; ok && json.Unmarshal(rawSource, &source) != nil {
 			return errors.New("invalid manifest exclusion source")
 		}
+		if entity != "documents" && entity != "file_versions" && source != "documents" {
+			continue
+		}
+		if entity != "" && source != "" {
+			return errors.New("ambiguous document exclusion scope")
+		}
+		var reason string
+		if err := json.Unmarshal(fields["reason"], &reason); err != nil || !documentReasonToken(reason) {
+			return errors.New("invalid document exclusion reason")
+		}
+		if (entity == "documents" || entity == "file_versions") && p.completeness != "partial" {
+			return errors.New("document exclusions require partial archive coverage")
+		}
 		switch {
 		case entity == "documents", source == "documents":
+			if id := fields["id"]; id != nil && string(id) != `""` {
+				return errors.New("document scope exclusion cannot name a record")
+			}
+			if p.excludeDocuments {
+				return errors.New("duplicate document scope exclusion")
+			}
 			p.excludeDocuments = true
 		case entity == "file_versions":
 			var id string
@@ -398,6 +418,9 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 			}
 			if p.excludedVersions == nil {
 				p.excludedVersions = make(map[string]struct{})
+			}
+			if _, exists := p.excludedVersions[id]; exists {
+				return errors.New("duplicate file version exclusion")
 			}
 			p.excludedVersions[id] = struct{}{}
 		}
@@ -1195,7 +1218,7 @@ func decodeFile(line []byte) (*decoded, error) {
 	var anchors int
 	holdCode, holdMessage := "", ""
 	if presentDocumentRef(row.Matter) {
-		matter, matterDeps, code, message, ok := documentRef(row.Matter, "matters")
+		matter, matterDeps, code, message, ok := documentRef(row.Matter, "matters", canonical)
 		if !ok && code == "malformed_record" {
 			return heldRow("files", row.ID, code, message), nil
 		}
@@ -1208,7 +1231,7 @@ func decodeFile(line []byte) (*decoded, error) {
 		}
 	}
 	if presentDocumentRef(row.Contact) {
-		contact, contactDeps, code, message, ok := documentRef(row.Contact, "contacts")
+		contact, contactDeps, code, message, ok := documentRef(row.Contact, "contacts", canonical)
 		if !ok && code == "malformed_record" {
 			return heldRow("files", row.ID, code, message), nil
 		}
@@ -1224,7 +1247,7 @@ func decodeFile(line []byte) (*decoded, error) {
 		return heldRow("files", row.ID, "malformed_record", "file needs a matter or a contact"), nil
 	}
 	if presentDocumentRef(row.Folder) {
-		folder, folderDeps, code, message, _ := documentRef(row.Folder, "folders")
+		folder, folderDeps, code, message, _ := documentRef(row.Folder, "folders", canonical)
 		if code == "malformed_record" {
 			return heldRow("files", row.ID, code, message), nil
 		}
@@ -1232,7 +1255,7 @@ func decodeFile(line []byte) (*decoded, error) {
 		deps = append(deps, folderDeps...)
 	}
 	if presentDocumentRef(row.Current) {
-		current, currentDeps, code, message, ok := documentRef(row.Current, "file_versions")
+		current, currentDeps, code, message, ok := documentRef(row.Current, "file_versions", canonical)
 		if !ok {
 			return heldRow("files", row.ID, code, message), nil
 		}
@@ -1255,7 +1278,7 @@ func decodeFile(line []byte) (*decoded, error) {
 	return body, nil
 }
 
-func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[string]string) (*decoded, error) {
+func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[string]string) (result *decoded, err error) {
 	var row struct {
 		ID          string          `json:"id"`
 		File        json.RawMessage `json:"file"`
@@ -1270,12 +1293,20 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		Member      json.RawMessage `json:"member"`
 	}
 	fields, field, err := decodeDocumentRecord(line, &row, "id", "file", "sha256", "size", "mime", "size_bytes", "media_type", "number", "saved_at", "quarantined", "member")
+	canonical := hasDocumentField(fields, "size_bytes", "media_type", "number", "saved_at", "quarantined", "member")
+	file, deps, code, message, ok := documentRef(fields["file"], "files", canonical)
+	defer func() {
+		if result != nil {
+			result.fileID = file.ID
+			result.canonicalDoc = canonical
+		}
+	}()
 	if err != nil {
 		return heldDocumentDecode("file_versions", fields, field)
 	}
 	size, media := row.Size, row.MIME
 	mediaOK := validMIME(media)
-	if hasDocumentField(fields, "size_bytes", "media_type", "number", "saved_at", "quarantined", "member") {
+	if canonical {
 		stamp, err := time.Parse(time.RFC3339Nano, row.SavedAt)
 		var zeroVersion uint64
 		if hasDocumentField(fields, "size", "mime") || row.Number == nil || *row.Number == zeroVersion || err != nil || stamp.IsZero() ||
@@ -1289,7 +1320,6 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 	if !validID(row.ID) || !validSHA256(row.SHA256) || !mediaOK || size == nil {
 		return heldRow("file_versions", row.ID, "malformed_record", "file version fields are invalid"), nil
 	}
-	file, deps, code, message, ok := documentRef(row.File, "files")
 	if !ok && code == "malformed_record" {
 		return heldRow("file_versions", row.ID, code, message), nil
 	}
@@ -1306,7 +1336,6 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 	if err != nil || body == nil {
 		return body, err
 	}
-	body.fileID = file.ID
 	body.versionNumber = row.Number
 	if pathOK {
 		body.member = memberPath
@@ -1368,7 +1397,7 @@ func documentReasonToken(value string) bool {
 	return pathSegment(value) && !strings.Contains(value, ".")
 }
 
-func documentRef(raw json.RawMessage, expected string) (refProjection, []depRef, string, string, bool) {
+func documentRef(raw json.RawMessage, expected string, canonical bool) (refProjection, []depRef, string, string, bool) {
 	if reason, withheld := documentWithholding(raw); withheld {
 		if !documentReasonToken(reason) {
 			return refProjection{}, nil, "malformed_record", "withheld reference is invalid", false
@@ -1376,7 +1405,11 @@ func documentRef(raw json.RawMessage, expected string) (refProjection, []depRef,
 		return refProjection{Entity: expected, Withheld: true, Reason: reason}, nil, "withheld_required_reference", "required reference is withheld", false
 	}
 	var value ref
-	if _, _, err := decodeDocumentRecord(raw, &value, "entity", "id", "withheld", "reason"); err != nil {
+	fields := []string{"entity", "id"}
+	if !canonical {
+		fields = append(fields, "withheld", "reason")
+	}
+	if _, _, err := decodeDocumentRecord(raw, &value, fields...); err != nil {
 		return refProjection{}, nil, "malformed_record", "reference is invalid", false
 	}
 	return requiredRef(value, expected)

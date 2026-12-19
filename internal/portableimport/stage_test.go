@@ -287,6 +287,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		{"null current version", `{"entity":"file_versions","id":"ver-1"}`, `null`, "malformed_record"},
 		{"omitted current version", `,"current_version":{"entity":"file_versions","id":"ver-1"}`, ``, "malformed_record"},
 		{"duplicate reference key", `"id":"ver-1"`, `"id":"ver-missing","id":"ver-1"`, "malformed_record"},
+		{"mixed reference styles", `"id":"ver-1"`, `"id":"ver-1","withheld":null`, "malformed_record"},
 		{"missing folder target", `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, "missing_dependency"},
 		{"invalid withheld reason", `"withheld":"outside_scope"`, `"withheld":"outside scope"`, "malformed_record"},
 	} {
@@ -367,6 +368,28 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		})
 		if _, err := stage(t, NewStore(), raw); err == nil || !strings.Contains(err.Error(), "exclusion references a missing file version") {
 			t.Fatalf("dangling exclusion was accepted: %v", err)
+		}
+	})
+	for _, tc := range []struct{ name, completeness, exclusions, message string }{
+		{"no exclusion reason", "partial", `[{"entity":"file_versions","id":"ver-1"}]`, "invalid document exclusion reason"},
+		{"complete with exclusion", "complete", `[{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`, "require partial"},
+		{"duplicate version exclusions", "partial", `[{"entity":"file_versions","id":"ver-1","reason":"quarantine"},{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`, "duplicate file version exclusion"},
+		{"scope exclusion with ID", "partial", `[{"entity":"documents","id":"ver-1","reason":"not_requested"}]`, "scope exclusion cannot name a record"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := buildArchive(t, archiveOptions{streams: streams, completeness: tc.completeness, exclusions: json.RawMessage(tc.exclusions)})
+			if _, err := stage(t, NewStore(), raw); err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("invalid document exclusion was accepted: %v", err)
+			}
+		})
+	}
+	t.Run("malformed canonical version requires current version", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["files"] = jsonl(`{"id":"file-1","name":"retainer.pdf","matter":{"entity":"matters","id":"matter-1"}}`)
+		badStreams["file_versions"] = strings.Replace(version, `"saved_at":"2026-01-01T00:00:00Z"`, `"saved_at":"unknown"`, 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "malformed_record", "files", "file-1") || !hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+			t.Fatalf("file with malformed canonical history was accepted: %+v", preview.Findings)
 		}
 	})
 	for _, tc := range []struct{ name, exclusions string }{
