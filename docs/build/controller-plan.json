@@ -9,13 +9,13 @@
   "cursor_model": "auto",
   "worker_rollover": [
     "cursor-tag",
-    "nvidia",
+    "zen",
     "claude"
   ],
-  "nvidia_models": [
-    "moonshotai/kimi-k3.1-pro",
-    "z-ai/glm-5.3-flash",
-    "nvidia/nemotron-3-ultra-550b-a55b"
+  "zen_models": [
+    "deepseek-v4.1-flash-free",
+    "big-pickle",
+    "mimo-v2.6-flash-free"
   ],
   "worker_limit_retry_minutes": 60,
   "held_tasks": [

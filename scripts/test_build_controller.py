@@ -5821,7 +5821,7 @@ class RolloverWorkflowTests(unittest.TestCase):
     def test_each_opencode_worker_gets_only_its_own_key_and_a_pinned_cli(self):
         text = self.text()
         run = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
-        self.assertIn("OPENCODE_API_KEY: ${{ inputs.worker == 'zen' && secrets.OPENCODE_API_KEY || '' }}", run)
+        self.assertNotIn("OPENCODE_API_KEY", text)  # Zen lanes run free models with no key, so nothing is billed.
         self.assertIn("NVIDIA_API_KEY: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}", run)
         install = text[text.index("- name: Install OpenCode CLI"):text.index("- name: Check Codex sign-in")]
         self.assertIn("sha256sum --check --strict", install)
@@ -5830,7 +5830,6 @@ class RolloverWorkflowTests(unittest.TestCase):
         self.assertIn("OPENCODE_SHA256:", install)
         self.assertIn('"mcp": {}', install)
         self.assertIn('"share": "disabled"', install)
-        self.assertIn("SECRET_ZEN: ${{ inputs.worker == 'zen' && secrets.OPENCODE_API_KEY || '' }}", text)
         self.assertIn("SECRET_NVIDIA: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}", text)
 
 

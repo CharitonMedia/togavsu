@@ -4,7 +4,7 @@ run-name: Lane ${{ inputs.run_id }}
 # in this GitHub-hosted VM: Cursor's CLI on the Cursor subscription (worker "cursor"), or Claude Code
 # on the Max subscription (worker "claude", for lanes started before the switch), or Codex on Patrick's
 # ChatGPT sign-in (worker "codex", on the LawLab Codex runner, never an API key), or OpenCode's CLI on
-# OpenCode Zen (worker "zen") or NVIDIA's API (worker "nvidia"), each with an ordered model list it tries
+# OpenCode Zen's free models with no key (worker "zen") or NVIDIA's API (worker "nvidia"), each with an ordered model list it tries
 # until one answers. The job token is read-only: the controller verifies the returned git bundle and pushes it itself, so protected CI and
 # the Claude Code review gate run on every published revision.
 on:
@@ -138,8 +138,8 @@ jobs:
               config["provider"] = {"nvidia": {"npm": "@ai-sdk/openai-compatible", "name": "NVIDIA",
                   "options": {"baseURL": "https://integrate.api.nvidia.com/v1", "apiKey": "{env:NVIDIA_API_KEY}"},
                   "models": {m: {"name": m} for m in models}}}
-          else:
-              config["provider"] = {"opencode": {"options": {"apiKey": "{env:OPENCODE_API_KEY}"}}}
+          # zen gets no key: OpenCode Zen serves its free models without one, and with none no paid model can
+          # answer, so a Zen lane never bills anyone (Patrick, Dec 18, 2026: nothing paid).
           with open(sys.argv[1], "w") as stream:
               json.dump(config, stream)
           PY
@@ -328,7 +328,6 @@ jobs:
           # Each worker gets only its own credential.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           CURSOR_API_KEY: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}
-          OPENCODE_API_KEY: ${{ inputs.worker == 'zen' && secrets.OPENCODE_API_KEY || '' }}
           NVIDIA_API_KEY: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}
           GH_TOKEN: ${{ inputs.worker != 'codex' && github.token || '' }}  # Codex fetches nothing itself.
           # How long an OpenCode model gets to answer a one-line check before the lane tries the next model.
@@ -461,7 +460,6 @@ jobs:
           # never enters a process that runs after worker-controlled code on this VM.
           SECRET_OAUTH: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           SECRET_CURSOR: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}
-          SECRET_ZEN: ${{ inputs.worker == 'zen' && secrets.OPENCODE_API_KEY || '' }}
           SECRET_NVIDIA: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}
           SECRET_GITHUB: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -537,7 +535,7 @@ jobs:
               found = re.findall(r"retry[- ]after:?\s*(\d{1,7})\b", errors, re.I)
               retry_after = max(int(f) for f in found) if found and limit_text else None
           forms = set()
-          values = [os.environ.get(name, "") for name in ("SECRET_OAUTH", "SECRET_CURSOR", "SECRET_ZEN", "SECRET_NVIDIA",
+          values = [os.environ.get(name, "") for name in ("SECRET_OAUTH", "SECRET_CURSOR", "SECRET_NVIDIA",
                                                           "SECRET_GITHUB")]
           if os.environ.get("LANE_WORKER") == "codex":
               # The Codex sign-in is a file on the runner, not a secret: scan for its tokens the same way, both as

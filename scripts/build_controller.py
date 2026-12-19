@@ -567,7 +567,7 @@ class Remote:
 
 LANE_WORKFLOW = ".github/workflows/lane-agent.yml"
 # codex runs on the LawLab Codex runner, on Patrick's ChatGPT sign-in. zen and nvidia run OpenCode's CLI in a
-# GitHub-hosted lane: zen on OpenCode Zen with the repository's OPENCODE_API_KEY, nvidia on NVIDIA's API with
+# GitHub-hosted lane: zen on OpenCode Zen's free models with no key, nvidia on NVIDIA's API with
 # NVIDIA_API_KEY. Each takes an ordered model list from the plan (zen_models, nvidia_models) and uses the first
 # model that answers.
 LANE_WORKERS = ("claude", "cursor", "codex", "zen", "nvidia")
