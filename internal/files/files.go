@@ -1204,6 +1204,9 @@ func (s *Service) History(ctx context.Context, p domain.Principal, id domain.ID)
 	if rows, err = s.historyFor(ctx, p, f, rows); err != nil {
 		return nil, err
 	}
+	if rows, err = s.historyBehindWalls(ctx, p, f, rows); err != nil {
+		return nil, err
+	}
 	out := make([]HistoryEntry, 0, len(rows))
 	for _, a := range rows {
 		kind := "field_edit"
@@ -1219,6 +1222,77 @@ func (s *Service) History(ctx context.Context, p domain.Principal, id domain.ID)
 		}
 		out = append(out, HistoryEntry{At: domain.FormatUTC(a.CreatedAt), ActorID: optID(a.ActorID), ActorKind: actorKind,
 			Kind: kind, Field: a.Field, OldValue: a.OldValue, NewValue: a.NewValue})
+	}
+	return out, nil
+}
+
+// historyBehindWalls leaves out the rows recorded while the file sat on a matter whose
+// wall keeps p out, and blanks that matter on the row that moved the file, so a file
+// moved off a walled matter doesn't carry its time there to people outside the wall.
+// Rows run oldest first, as historyFor reads them.
+func (s *Service) historyBehindWalls(ctx context.Context, p domain.Principal, f fileRow, rows []domain.AuditEntry) ([]domain.AuditEntry, error) {
+	current := string(f.MatterID)
+	for _, a := range rows {
+		if a.Field == "matter_id" {
+			current = a.OldValue
+			break
+		}
+	}
+	walls := map[string]bool{}
+	hidden := func(matter string) (bool, error) {
+		if matter == "" {
+			return false, nil
+		}
+		if h, ok := walls[matter]; ok {
+			return h, nil
+		}
+		view, err := s.policy.Walls.View(ctx, p, domain.ID(matter))
+		if err != nil {
+			return false, err
+		}
+		walls[matter] = view.Blocks(p)
+		return walls[matter], nil
+	}
+	out := make([]domain.AuditEntry, 0, len(rows))
+	// A field set while the file was hidden keeps that value until its next change;
+	// that change's old value is blanked.
+	stale := map[string]bool{}
+	for _, a := range rows {
+		if a.Field == "matter_id" {
+			oldHidden, err := hidden(a.OldValue)
+			if err != nil {
+				return nil, err
+			}
+			newHidden, err := hidden(a.NewValue)
+			if err != nil {
+				return nil, err
+			}
+			current = a.NewValue
+			if oldHidden && newHidden {
+				continue
+			}
+			if oldHidden {
+				a.OldValue = ""
+			}
+			if newHidden {
+				a.NewValue = ""
+			}
+			out = append(out, a)
+			continue
+		}
+		h, err := hidden(current)
+		if err != nil {
+			return nil, err
+		}
+		if h {
+			stale[a.Field] = true
+			continue
+		}
+		if stale[a.Field] {
+			a.OldValue = ""
+			delete(stale, a.Field)
+		}
+		out = append(out, a)
 	}
 	return out, nil
 }

@@ -271,3 +271,36 @@ VALUES (?,?,?,?,?,?,'client',1,'{}','','')`, id(t), at, at, string(domain.System
 		t.Fatalf("accountant read a general contact-only file: %v", err)
 	}
 }
+
+// A file moved off a walled matter keeps its time there out of history for people
+// outside that wall: the names it had there and the walled matter's id don't show.
+func TestPGFileHistoryHidesItsTimeBehindAWall(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	f := e.create(e.attorney, NewFile{Name: "walled-draft.pdf", MatterID: e.walled}, "bytes")
+	if _, err := e.svc.Rename(ctx, e.attorney, f.ID, "settlement-terms.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	open := e.open
+	if _, err := e.svc.UpdateMetadata(ctx, e.admin, f.ID, Metadata{MatterID: &open}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Rename(ctx, e.attorney, f.ID, "intake.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.svc.History(ctx, e.outsider, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range rows {
+		for _, v := range []string{h.OldValue, h.NewValue} {
+			if strings.Contains(v, "walled-draft") || v == "settlement-terms.pdf" || v == string(e.walled) {
+				t.Fatalf("outsider history shows the walled stretch: %+v", h)
+			}
+		}
+	}
+	inside, err := e.svc.History(ctx, e.attorney, f.ID)
+	if err != nil || len(inside) <= len(rows) {
+		t.Fatalf("inside the wall history %d rows vs outsider %d: %v", len(inside), len(rows), err)
+	}
+}
