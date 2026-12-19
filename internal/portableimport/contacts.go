@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/portabledata"
 )
 
 // Contact staging uses the canonical contacts export shape. display_name is the
@@ -378,7 +380,7 @@ func stageFields(rows *[]contactCustomField) ([]stagedField, string) {
 // writerText matches portableexport plainText: CR, LF, NUL, and a sealed
 // value are refused. Tabs and whitespace are kept.
 func writerText(value string) bool {
-	return !strings.ContainsAny(value, "\r\n\x00") && !strings.Contains(value, "enc:v1:")
+	return portabledata.ValidContactText(value)
 }
 
 func writerID(value string) bool {

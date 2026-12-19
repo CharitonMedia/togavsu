@@ -358,6 +358,226 @@ func TestPortableReviewScreen(t *testing.T) {
 	}
 }
 
+func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
+	const dataset = "synthetic-dataset"
+	const contactName = "Synthetic Native Contact"
+	const companyName = "Synthetic Native Organization"
+	const heldCompany = "Synthetic Organization With Unmapped Phones"
+	const heldMobileCompany = "Synthetic Organization With Unmapped Mobile"
+	const heldPluralCompany = "Synthetic Organization With Work Phones"
+	contactCSV := []byte("MyCase ID,First Name,Work Phone,Work Phone\nMC-1," + contactName + ",555-0101,555-0102\n")
+	genericPhoneCSV := []byte("MyCase ID,First Name,Phone\nMC-5," + contactName + ",555-0105\n")
+	paddedPhoneCSV := []byte("MyCase ID,First Name,Work Phone \nMC-6," + contactName + ",555-0106\n")
+	paddedArchivedCSV := []byte("MyCase ID,First Name,Archived \nMC-7," + contactName + ",yes\n")
+	caseCSV := []byte("MyCase ID,Open Date\nMC-2,01/01/2026\n")
+	backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company,Work Phone,Work Phone,Phone (Mobile),Work Phones,Automobile,Archivist\n"+
+		"MC-3,"+companyName+",,,,,Sedan,Ada\n"+
+		"MC-4,"+heldCompany+",555-0103,555-0104,,,,\n"+
+		"MC-5,"+heldMobileCompany+",,,555-0105,,,\n"+
+		"MC-6,"+heldPluralCompany+",,,,555-0106,,\n")
+
+	for _, tc := range []struct {
+		name, format, entity string
+		sourceIDs            []string
+		data                 []byte
+	}{
+		{"duplicate work phone", "mycase_contacts", "contacts", []string{"contacts:MC-1"}, contactCSV},
+		{"generic phone", "mycase_contacts", "contacts", []string{"contacts:MC-5"}, genericPhoneCSV},
+		{"padded work phone", "mycase_contacts", "contacts", []string{"contacts:MC-6"}, paddedPhoneCSV},
+		{"padded archive status", "mycase_contacts", "contacts", []string{"contacts:MC-7"}, paddedArchivedCSV},
+		{"phone number alias", "mycase_contacts", "contacts", []string{"contacts:MC-8"}, []byte("MyCase ID,First Name,Phone Number\nMC-8," + contactName + ",555-0108\n")},
+		{"archive question alias", "mycase_contacts", "contacts", []string{"contacts:MC-9"}, []byte("MyCase ID,First Name,Archived?\nMC-9," + contactName + ",yes\n")},
+		{"numbered phone alias", "mycase_contacts", "contacts", []string{"contacts:MC-10"}, []byte("MyCase ID,First Name,Phone1\nMC-10," + contactName + ",555-0110\n")},
+		{"joined work phone alias", "mycase_contacts", "contacts", []string{"contacts:MC-11"}, []byte("MyCase ID,First Name,WorkPhone\nMC-11," + contactName + ",555-0111\n")},
+		{"joined archive alias", "mycase_contacts", "contacts", []string{"contacts:MC-12"}, []byte("MyCase ID,First Name,IsArchived\nMC-12," + contactName + ",yes\n")},
+		{"numbered tel alias", "mycase_contacts", "contacts", []string{"contacts:MC-13"}, []byte("MyCase ID,First Name,Tel1\nMC-13," + contactName + ",555-0113\n")},
+		{"cell number alias", "mycase_contacts", "contacts", []string{"contacts:MC-14"}, []byte("MyCase ID,First Name,Cell Number\nMC-14," + contactName + ",555-0114\n")},
+		{"joined work cell", "mycase_contacts", "contacts", []string{"contacts:MC-15"}, []byte("MyCase ID,First Name,WorkCell\nMC-15," + contactName + ",555-0115\n")},
+		{"joined office tel", "mycase_contacts", "contacts", []string{"contacts:MC-16"}, []byte("MyCase ID,First Name,OfficeTel\nMC-16," + contactName + ",555-0116\n")},
+		{"joined fax number", "mycase_contacts", "contacts", []string{"contacts:MC-17"}, []byte("MyCase ID,First Name,FaxNumber\nMC-17," + contactName + ",555-0117\n")},
+		{"cellular phone wording", "mycase_contacts", "contacts", []string{"contacts:MC-18"}, []byte("MyCase ID,First Name,Cellular Phone\nMC-18," + contactName + ",555-0118\n")},
+		{"parenthesized phone type", "mycase_contacts", "contacts", []string{"contacts:MC-19"}, []byte("MyCase ID,First Name,Phone (Mobile)\nMC-19," + contactName + ",555-0119\n")},
+		{"archive flag with value hints", "mycase_contacts", "contacts", []string{"contacts:MC-20"}, []byte("MyCase ID,First Name,Archived (Yes/No)\nMC-20," + contactName + ",Yes\n")},
+		{"plural phone label", "mycase_contacts", "contacts", []string{"contacts:MC-21"}, []byte("MyCase ID,First Name,Phones\nMC-21," + contactName + ",555-0121\n")},
+		{"cases", "mycase_cases", "matters", []string{"matters:MC-2"}, caseCSV},
+		{"companies backup", "mycase_backup", "contacts", []string{"companies:MC-3", "companies:MC-4", "companies:MC-5", "companies:MC-6"}, backup},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rh := newReviewHarness(t)
+			bindContactApproval(t, rh)
+			req := multipartRequest(t, dashboard.PortableReviewPath, reviewCSRF, tc.data,
+				[2]string{"source_format", tc.format}, [2]string{"source_dataset_id", dataset})
+			req.AddCookie(&http.Cookie{Name: "session", Value: "ok"})
+			req.Header.Set("X-Test-User", reviewOwnerA)
+			req.Header.Set("X-Test-Role", string(domain.RoleAdmin))
+			rec := httptest.NewRecorder()
+			rh.h.ServeHTTP(rec, req)
+			assertSafeRedirect(t, rec, "Archive staged for review.")
+			job := strings.Trim(strings.TrimPrefix(strings.Split(rec.Header().Get("Location"), "?")[0], dashboard.PortableReviewPath), "/")
+			scope := portableimport.Scope{Owner: rh.repo.InstallationID(), Job: job}
+			preview, err := rh.repo.Resume(context.Background(), scope)
+			if err != nil || preview.ClaimedSourceSystem != "mycase" || preview.ClaimedSourceDatasetID != dataset ||
+				preview.SourceBinding != "unverified" || preview.Completeness != "partial" || preview.DomainWrites != 0 || preview.CommitAllowed {
+				t.Fatalf("native preview %+v, error %v", preview, err)
+			}
+			if len(preview.Records) != len(tc.sourceIDs) {
+				t.Fatalf("unexpected staged records: %+v", preview.Records)
+			}
+			for i, record := range preview.Records {
+				if record.Identity.Entity != tc.entity || record.Identity.SourceID != tc.sourceIDs[i] {
+					t.Fatalf("unexpected staged record: %+v", record)
+				}
+			}
+			snapshot, _, err := rh.repo.OpenSnapshot(context.Background(), scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			archive, err := zip.NewReader(bytes.NewReader(snapshot), int64(len(snapshot)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := archive.Open("manifest.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer manifest.Close()
+			var doc struct {
+				SourceUploadSHA256 string `json:"source_upload_sha256"`
+			}
+			if err := json.NewDecoder(manifest).Decode(&doc); err != nil || doc.SourceUploadSHA256 != fmt.Sprintf("%x", sha256.Sum256(tc.data)) {
+				t.Fatalf("staging did not preserve the native input digest: %+v %v", doc, err)
+			}
+			if treeHas(t, filepath.Join(rh.dir, portableImportDir), contactName) || treeHas(t, filepath.Join(rh.dir, portableImportDir), companyName) {
+				t.Fatal("native data appeared in plaintext staging")
+			}
+			if tc.entity == "contacts" {
+				intake := sourceIntakeForm()
+				intake.Set("source_system", "mycase")
+				intake.Set("dataset_id", dataset)
+				assertSafeRedirect(t, rh.postForm(reviewOwnerA, sourcePath(job), intake), "Independent evidence saved.")
+				fields := sourceRevisionForm(reviewCSRF, reviewRevision)
+				assertSafeRedirect(t, rh.postForm(reviewOwnerA, reviewPath(job), fields), "Evidence review recorded.")
+				confirmed := rh.postForm(reviewOwnerA, confirmPath(job), fields)
+				assertSafeRedirect(t, confirmed, "Source evidence confirmed.")
+				page := rh.follow(reviewOwnerA, confirmed).Body.String()
+				if tc.format == "mycase_contacts" && (!strings.Contains(page, "No eligible new contacts") || strings.Contains(page, contactName)) {
+					t.Fatal("unmapped source fields did not hold the contact for approval")
+				}
+				if tc.format == "mycase_backup" && (!strings.Contains(page, companyName) || !strings.Contains(page, "Approve every eligible contact")) {
+					t.Fatal("valid company missing from contact approval after evidence confirmation")
+				}
+				if tc.format == "mycase_backup" && (strings.Contains(page, heldCompany) || strings.Contains(page, heldMobileCompany) || strings.Contains(page, heldPluralCompany) ||
+					strings.Contains(page, "555-0103") || strings.Contains(page, "555-0105") || strings.Contains(page, "555-0106") ||
+					!strings.Contains(page, "Contacts with source fields this importer cannot map: <strong>3</strong>")) {
+					t.Fatal("company with unresolved phones was not excluded from contact approval")
+				}
+			}
+		})
+	}
+}
+
+func TestNativeMyCaseUploadRejectsRowsLostInConversion(t *testing.T) {
+	for _, badRow := range []string{"MC-2\n", "\"Unclosed CSV\n"} {
+		raw := "MyCase ID,First Name\nMC-1,Ada\n" + badRow
+		upload := portableUpload{format: "mycase_contacts", datasetID: "synthetic-dataset", body: []byte(raw)}
+		archive, err := upload.canonicalArchive(context.Background(), "job")
+		if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), "does not match its header") {
+			t.Fatalf("damaged CSV produced a preview: %d bytes, error %v", len(archive), err)
+		}
+	}
+}
+
+func TestNativeMyCaseUploadRejectsAmbiguousIdentitiesAndNames(t *testing.T) {
+	for _, tc := range []struct{ name, csv, message string }{
+		{"duplicate ID", "MyCase ID,First Name\nMC-1,Ada\nMC-1,Another\nMC-2,Valid\n", "usable, unique source IDs"},
+		{"missing ID", "MyCase ID,First Name\n,Ada\nMC-2,Valid\n", "usable, unique source IDs"},
+		{"missing ID column", "First Name,Last Name\nAda,Synthetic\n", "usable, unique source IDs"},
+		{"padded duplicate ID header", "MyCase ID,MyCase ID ,First Name\nMC-1,MC-2,Ada\n", "usable, unique source IDs"},
+		{"duplicate name header", "MyCase ID,First Name,Last Name,Last Name\nMC-1,Ada,One,Two\n", "name is ambiguous or unreadable"},
+		{"duplicate name header with different casing and whitespace", "MyCase ID,First Name,Last Name,last  name \nMC-1,Ada,One,Two\n", "name is ambiguous or unreadable"},
+		{"invalid name", "MyCase ID,First Name,Last Name\nMC-1,Ada,\xff\n", "name is ambiguous or unreadable"},
+		{"line break in name", "MyCase ID,First Name\nMC-1,\"Ada\nSynthetic\"\nMC-2,Valid\n", "name contains unsupported text"},
+		{"NUL in name part", "MyCase ID,First Name,Middle Name\nMC-1,Ada,A\x00B\nMC-2,Valid,\n", "name contains unsupported text"},
+		{"blank name", "MyCase ID,First Name\nMC-1,\nMC-2,Valid\n", "must have a nonblank name"},
+		{"whitespace name", "MyCase ID,First Name,Last Name\nMC-1, ,\t\n", "must have a nonblank name"},
+		{"missing name column", "MyCase ID\nMC-1\n", "must have a nonblank name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upload := portableUpload{format: "mycase_contacts", datasetID: "synthetic-dataset", body: []byte(tc.csv)}
+			archive, err := upload.canonicalArchive(context.Background(), "job")
+			if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("invalid CSV produced a preview: %d bytes, error %v", len(archive), err)
+			}
+		})
+	}
+}
+
+func TestNativeMyCaseBackupRejectsInvalidCompanyNames(t *testing.T) {
+	for _, tc := range []struct{ name, cell, problem string }{
+		{"blank", "", "must have a nonblank name"},
+		{"NUL", "Invalid\x00Ltd", "name contains unsupported text"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company\nMC-1,"+tc.cell+"\nMC-2,Valid Ltd\n")
+			upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: backup}
+			archive, err := upload.canonicalArchive(context.Background(), "job")
+			if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), tc.problem) {
+				t.Fatalf("invalid company name produced a preview: %d bytes, error %v", len(archive), err)
+			}
+		})
+	}
+}
+
+func TestNativeMyCaseCasesRejectUnreadableID(t *testing.T) {
+	upload := portableUpload{format: "mycase_cases", datasetID: "synthetic-dataset", body: []byte("MyCase ID,Open Date\nMC-1,01/01/2026\n\xff,01/02/2026\n")}
+	archive, err := upload.canonicalArchive(context.Background(), "job")
+	if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), "usable, unique source IDs") {
+		t.Fatalf("unreadable ID produced a preview: %d bytes, error %v", len(archive), err)
+	}
+}
+
+func TestNativeMyCaseBackupRejectsUnrelatedZIP(t *testing.T) {
+	for _, tc := range []struct {
+		name, message string
+		body          []byte
+	}{
+		{"flat", "no supported MyCase records", singleMyCaseZIP(t, "notes.txt", "Unrelated content")},
+		{"nested", dashboard.PortableReviewRejected, singleMyCaseZIP(t, "data/people.csv", "MyCase ID,First Name\nMC-1,Ada\n")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: tc.body}
+			archive, err := upload.canonicalArchive(context.Background(), "job")
+			if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("unrelated ZIP produced a preview: %d bytes, error %v", len(archive), err)
+			}
+		})
+	}
+}
+
+func singleMyCaseZIP(t *testing.T, name, contents string) []byte {
+	t.Helper()
+	var backup bytes.Buffer
+	writer := zip.NewWriter(&backup)
+	part, err := writer.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(part, contents); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return backup.Bytes()
+}
+
+func TestNativeMyCaseUploadRejectsMissingDataset(t *testing.T) {
+	upload := portableUpload{format: "mycase_contacts", body: []byte("MyCase ID,First Name\nMC-1,Ada\n")}
+	if archive, err := upload.canonicalArchive(context.Background(), "job"); err == nil || len(archive) != 0 {
+		t.Fatalf("missing dataset created an archive: %d bytes, error %v", len(archive), err)
+	}
+}
+
 func TestPortableUploadCSRFReplaysWithoutSpool(t *testing.T) {
 	raw := []byte("SYNTHETIC-CSRF-ARCHIVE-8841")
 	req := multipartRequest(t, dashboard.PortableReviewPath, reviewCSRF, raw)
@@ -365,9 +585,9 @@ func TestPortableUploadCSRFReplaysWithoutSpool(t *testing.T) {
 	if got := receiptFormCSRF(req); got != reviewCSRF {
 		t.Fatalf("csrf %q", got)
 	}
-	got, err := readBoundedArchive(req, portableArchiveMax)
-	if err != nil || !bytes.Equal(got, raw) {
-		t.Fatalf("replayed archive %q %v", got, err)
+	got, err := readPortableUpload(req, portableArchiveMax)
+	if err != nil || !bytes.Equal(got.body, raw) {
+		t.Fatalf("replayed archive %q %v", got.body, err)
 	}
 	if req.MultipartForm != nil {
 		t.Fatal("multipart form kept a parsed file")
@@ -518,12 +738,17 @@ func (rh *reviewHarness) postForm(user, path string, form url.Values) *httptest.
 	return rh.do(http.MethodPost, path, user, string(domain.RoleAdmin), strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
 }
 
-func multipartRequest(t *testing.T, path, csrf string, raw []byte) *http.Request {
+func multipartRequest(t *testing.T, path, csrf string, raw []byte, controls ...[2]string) *http.Request {
 	t.Helper()
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
 	if csrf != "" {
 		if err := writer.WriteField("csrf", csrf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, field := range controls {
+		if err := writer.WriteField(field[0], field[1]); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -87,11 +89,12 @@ var (
 )
 
 // Finding is one diagnostic. Kind is a reason code. Area is a known area
-// code. Row and Column are positions. The raw header, member name, and cell
+// code. Field is a recognized field name. Row and Column are positions. The raw header, member name, and cell
 // value are not included.
 type Finding struct {
 	Kind   string `json:"kind"`
 	Area   string `json:"area,omitempty"`
+	Field  string `json:"field,omitempty"`
 	Row    int    `json:"row,omitempty"`
 	Column int    `json:"column,omitempty"`
 }
@@ -129,6 +132,7 @@ type Company struct {
 	Row      int     `json:"row"`
 
 	archivedUnmapped bool
+	phonesUnmapped   bool
 }
 
 // Matter is a case row with a unique MyCase ID. No other case column is mapped.
@@ -223,6 +227,7 @@ var peopleFields = map[string]headerField{
 	"Middle Name":  {field: fieldMiddleName, mode: modeMap},
 	"Last Name":    {field: fieldFamilyName, mode: modeMap},
 	"Company":      {field: "company", mode: modeRelationship},
+	"Phone":        {field: fieldWorkPhone, mode: modeUnresolved},
 	"Work Phone":   {field: fieldWorkPhone, mode: modeMap},
 	"Home Phone":   {field: fieldHomePhone, mode: modeMap},
 	"Mobile Phone": {field: fieldMobile, mode: modeMap},
@@ -230,9 +235,13 @@ var peopleFields = map[string]headerField{
 }
 
 var companyFields = map[string]headerField{
-	"MyCase ID": {field: fieldSourceID, mode: modeMap},
-	"Company":   {field: fieldName, mode: modeMap},
-	"Archived":  {field: fieldArchived, mode: modeMap},
+	"MyCase ID":    {field: fieldSourceID, mode: modeMap},
+	"Company":      {field: fieldName, mode: modeMap},
+	"Archived":     {field: fieldArchived, mode: modeMap},
+	"Phone":        {field: fieldWorkPhone, mode: modeUnresolved},
+	"Work Phone":   {field: fieldWorkPhone, mode: modeUnresolved},
+	"Home Phone":   {field: fieldHomePhone, mode: modeUnresolved},
+	"Mobile Phone": {field: fieldMobile, mode: modeUnresolved},
 }
 
 var caseFields = map[string]headerField{
@@ -658,31 +667,70 @@ func fieldsFor(kind areaKind) map[string]headerField {
 	}
 }
 
+const phoneLabelQualifier = `(work|office|home|business|company|contact|personal|day|daytime|evening|main|primary|secondary|alternate|alternative|other|preferred|direct|numbers?|nos?|extensions?|exts?|mobiles?|cells?|cellular|fax(es)?)`
+
+var phoneLabel = regexp.MustCompile(`^` + phoneLabelQualifier + `*(phones?|telephones?|tels?|mobiles?|cells?|cellular|fax(es)?)` + phoneLabelQualifier + `*$`)
+var archiveLabel = regexp.MustCompile(`^(is|was|contact|company|record|date)*(archive|archived|archival)(status|state|flag|indicator|date|yn|yesno|truefalse|boolean)?$`)
+
+func unresolvedContactHeader(key string) (headerField, bool) {
+	words := strings.FieldsFunc(key, func(r rune) bool { return !unicode.IsLetter(r) })
+	label := strings.Join(words, "")
+	if archiveLabel.MatchString(label) {
+		return headerField{field: fieldArchived, mode: modeUnresolved}, true
+	}
+	for _, word := range words {
+		// A standalone archive term can be followed by arbitrary value hints.
+		if word == "archive" || word == "archival" || strings.Contains(word, "archived") {
+			return headerField{field: fieldArchived, mode: modeUnresolved}, true
+		}
+	}
+	for _, word := range words {
+		if phoneLabel.MatchString(word) {
+			return headerField{field: fieldWorkPhone, mode: modeUnresolved}, true
+		}
+	}
+	if phoneLabel.MatchString(label) {
+		return headerField{field: fieldWorkPhone, mode: modeUnresolved}, true
+	}
+	return headerField{}, false
+}
+
 func planColumns(ctx context.Context, result *Result, spec memberSpec, header []string) ([]plannedColumn, error) {
 	known := fieldsFor(spec.kind)
 	spare := mappedHeaderBudget(known)
 	if len(header) > spare && retained(result)+len(header)-spare > maxRetained {
 		return nil, errRetainedLimit
 	}
+	canonicalNames := make(map[string]string, len(known))
+	for name := range known {
+		canonicalNames[memberKey(name)] = name
+	}
 	seen := make(map[string]struct{})
 	repeated := make(map[string]bool)
-	for _, column := range header {
-		if column == "" || !utf8.ValidString(column) {
+	keys := make([]string, len(header))
+	for i, column := range header {
+		if !utf8.ValidString(column) {
 			continue
 		}
-		if _, exists := seen[column]; exists {
-			repeated[column] = true
+		key := memberKey(column)
+		keys[i] = key
+		if key == "" {
 			continue
 		}
-		seen[column] = struct{}{}
+		if _, exists := seen[key]; exists {
+			repeated[key] = true
+			continue
+		}
+		seen[key] = struct{}{}
 	}
 	columns := make([]plannedColumn, 0)
 	sawID := false
 	for i, column := range header {
 		planned := plannedColumn{column: i + 1}
-		if column == "" || !utf8.ValidString(column) {
+		key := keys[i]
+		if key == "" {
 			planned.reason = kindHeaderBlank
-			if column != "" {
+			if !utf8.ValidString(column) {
 				planned.reason = kindHeaderNotUTF8
 			}
 			if err := addFinding(ctx, result, Finding{Kind: planned.reason, Area: spec.area, Column: planned.column}); err != nil {
@@ -691,12 +739,23 @@ func planColumns(ctx context.Context, result *Result, spec memberSpec, header []
 			columns = append(columns, planned)
 			continue
 		}
-		field, ok := known[column]
+		canonical := canonicalNames[key]
+		field, ok := known[canonical]
+		if !ok && (spec.area == areaContacts || spec.area == areaCompanies) {
+			field, ok = unresolvedContactHeader(key)
+		}
+		if ok && !repeated[key] && canonical != column {
+			// Keep variant status and phone headers as unresolved evidence.
+			switch field.field {
+			case fieldArchived, fieldWorkPhone, fieldHomePhone, fieldMobile:
+				field.mode = modeUnresolved
+			}
+		}
 		planned.field = field
 		switch {
-		case ok && field.mode == modeMap && repeated[column]:
+		case ok && field.mode == modeMap && repeated[key]:
 			planned.reason = kindHeaderAmbiguous
-		case repeated[column]:
+		case repeated[key]:
 			planned.reason = kindHeaderRepeated
 		case ok && field.mode == modeRelationship:
 			planned.reason = kindRelationship
@@ -711,7 +770,7 @@ func planColumns(ctx context.Context, result *Result, spec memberSpec, header []
 			planned.reason = kindUnsupportedCol
 		}
 		if planned.reason != "" {
-			if err := addFinding(ctx, result, Finding{Kind: planned.reason, Area: spec.area, Column: planned.column}); err != nil {
+			if err := addFinding(ctx, result, Finding{Kind: planned.reason, Area: spec.area, Field: field.field, Column: planned.column}); err != nil {
 				return nil, err
 			}
 		}
@@ -739,11 +798,17 @@ func applyRow(ctx context.Context, result *Result, spec memberSpec, row int, col
 				contact.archivedUnmapped = true
 				company.archivedUnmapped = true
 			case fieldWorkPhone, fieldHomePhone, fieldMobile:
-				contact.phonesUnmapped = true
+				hasPhone := strings.TrimSpace(value) != ""
+				if column.field.mode == modeMap || hasPhone {
+					contact.phonesUnmapped = true
+				}
+				if hasPhone {
+					company.phonesUnmapped = true
+				}
 			}
 		}
 		if !validText {
-			if err := addFinding(ctx, result, Finding{Kind: kindCellNotUTF8, Area: spec.area, Row: row, Column: column.column}); err != nil {
+			if err := addFinding(ctx, result, Finding{Kind: kindCellNotUTF8, Area: spec.area, Field: column.field.field, Row: row, Column: column.column}); err != nil {
 				return err
 			}
 			continue
