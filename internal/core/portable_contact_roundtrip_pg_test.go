@@ -157,7 +157,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("cleanup did not expire the staged preview: %+v %v", result, err)
 	}
 	// Recreate the legacy identity file after the preview has expired. The
-	// database audit and retained scope lock must still establish ownership.
+	// database audit and retained intake lock must still establish ownership.
 	legacyPath := filepath.Join(dest.cfg.DataDir, portableImportDir, "install-id")
 	if err := os.WriteFile(legacyPath, []byte(wantInstallID+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -175,7 +175,8 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 
 	// Even a database with its own staged-job audit history cannot adopt a
-	// different firm's local identity without matching retained scope history.
+	// different firm's local identity, even after a failed lookup creates a
+	// regular scope lock on that volume.
 	unrelatedJob, err := newOpaqueJob()
 	if err != nil {
 		t.Fatal(err)
@@ -183,6 +184,9 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	unrelatedReview := &portableReviewAdmin{app: source.app}
 	if err := unrelatedReview.recordTransition(ctx, sourceAdmin, unrelatedJob, "staged"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := repo.Resume(ctx, portableimport.Scope{Owner: wantInstallID, Job: unrelatedJob}); !errors.Is(err, portableimport.ErrNotPublished) {
+		t.Fatalf("unrelated audit matched a published preview: %v", err)
 	}
 	if _, err := source.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
 		t.Fatal(err)
@@ -262,6 +266,17 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	// database retains its identity, and an older backup can recover it from provenance.
 	openStaging(t.TempDir(), wantInstallID)
 	clearIdentity()
+	openStaging(t.TempDir(), wantInstallID)
+	// A provisional identity can outlive a failed cutover, while the previous
+	// core still commits under its original namespace. Startup must recover it.
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1`, "provisional-install"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_contact_provenance
+		SELECT (jsonb_populate_record(p, jsonb_build_object('installation_id', $1::text, 'contact_id', ''))).*
+		FROM portable_contact_provenance p LIMIT 1`, "provisional-install"); err == nil || !strings.Contains(err.Error(), "portable_contact_provenance_dataset_source") {
+		t.Fatalf("duplicate source ID under another namespace was not refused: %v", err)
+	}
 	openStaging(t.TempDir(), wantInstallID)
 	const legacyID = "install-1"
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, legacyID); err != nil {

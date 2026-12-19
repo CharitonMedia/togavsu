@@ -5,5 +5,15 @@ CREATE TABLE portable_installation_identity (
   installation_id TEXT NOT NULL CHECK (octet_length(installation_id) BETWEEN 1 AND 255)
 );
 
+-- A carried record or an older core can write under the former destination
+-- namespace while a newer core is running. Reserve each source ID across
+-- namespaces in this firm database, even before startup reconciles the identity.
+CREATE UNIQUE INDEX portable_contact_provenance_dataset_source
+  ON portable_contact_provenance (source_system, dataset_id, entity, source_id);
+CREATE UNIQUE INDEX portable_document_provenance_dataset_source
+  ON portable_document_provenance (source_system, dataset_id, source_file_id);
+
 -- +goose Down
+DROP INDEX portable_document_provenance_dataset_source;
+DROP INDEX portable_contact_provenance_dataset_source;
 DROP TABLE portable_installation_identity;

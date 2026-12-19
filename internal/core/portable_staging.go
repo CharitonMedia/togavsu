@@ -46,19 +46,16 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	const readIdentity = `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`
 	var id string
 	err = pool.QueryRowContext(ctx, readIdentity).Scan(&id)
-	if err == nil {
-		return portableimport.OpenRepositoryWithInstallationID(root, key, id)
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	// An older backup may contain provenance but lack the staging volume.
-	// Adopt its namespace before using a fresh repository identity.
+	// Restored provenance and writes made by the prior core after a failed
+	// cutover take precedence over an empty namespace assigned at startup.
 	var first, last sql.NullString
-	if err := pool.QueryRowContext(ctx, `SELECT MIN(installation_id), MAX(installation_id) FROM (
-		SELECT installation_id FROM core.portable_contact_provenance
+	if err := pool.QueryRowContext(ctx, `SELECT MIN(first_id), MAX(last_id) FROM (
+		SELECT MIN(installation_id) AS first_id, MAX(installation_id) AS last_id FROM core.portable_contact_provenance
 		UNION ALL
-		SELECT installation_id FROM core.portable_document_provenance
+		SELECT MIN(installation_id), MAX(installation_id) FROM core.portable_document_provenance
 	) AS provenance`).Scan(&first, &last); err != nil {
 		return nil, err
 	}
@@ -67,7 +64,7 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	}
 	if first.Valid {
 		id = first.String
-	} else {
+	} else if id == "" {
 		id, err = legacyPortableStagingID(ctx, pool, root, key)
 		if err != nil {
 			return nil, err
@@ -82,8 +79,9 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	if !portableimport.ValidInstallationID(id) {
 		return nil, errors.New("portable import legacy installation identity is invalid")
 	}
-	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity (installation_id) VALUES ($1)
-		ON CONFLICT (singleton) DO NOTHING`, id); err != nil {
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity AS stored (installation_id) VALUES ($1)
+		ON CONFLICT (singleton) DO UPDATE SET installation_id = EXCLUDED.installation_id
+		WHERE $2 AND stored.installation_id <> EXCLUDED.installation_id`, id, first.Valid); err != nil {
 		return nil, err
 	}
 	if err := pool.QueryRowContext(ctx, readIdentity).Scan(&id); err != nil {
@@ -93,10 +91,11 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 }
 
 func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key []byte) (string, error) {
-	// Match a job this database recorded as staged to the volume's retained
-	// scope lock. The lock outlives the preview and its short retention period.
-	rows, err := pool.QueryContext(ctx, `SELECT DISTINCT entity_id FROM core.audit_log
-		WHERE entity = 'portable_import_stage' AND field = 'state' AND new_value = 'staged'`)
+	// A staged preview proves ownership while live. Its audited intake and
+	// retained upload lock prove it after the preview and marker expire.
+	rows, err := pool.QueryContext(ctx, `SELECT entity_id, bool_or(field = 'source_intake' AND new_value = 'recorded')
+		FROM core.audit_log WHERE entity = 'portable_import_stage'
+		GROUP BY entity_id HAVING bool_or(field = 'state' AND new_value = 'staged')`)
 	if err != nil {
 		return "", err
 	}
@@ -113,16 +112,28 @@ func legacyPortableStagingID(ctx context.Context, pool *sql.DB, root string, key
 	}
 	for {
 		var job string
-		if err := rows.Scan(&job); err != nil {
+		var hasIntake bool
+		if err := rows.Scan(&job, &hasIntake); err != nil {
 			return "", err
 		}
 		if validReviewJob(job) {
-			found, err := repo.HasScopeHistory(portableimport.Scope{Owner: repo.InstallationID(), Job: job})
-			if err != nil {
-				return "", err
+			scope := portableimport.Scope{Owner: repo.InstallationID(), Job: job}
+			if hasIntake {
+				found, err := repo.HasIntakeHistory(scope)
+				if err != nil {
+					return "", err
+				}
+				if found {
+					return repo.InstallationID(), nil
+				}
 			}
-			if found {
+			_, err := repo.Resume(ctx, scope)
+			switch {
+			case err == nil:
 				return repo.InstallationID(), nil
+			case errors.Is(err, portableimport.ErrNotPublished), errors.Is(err, portableimport.ErrCancelled), errors.Is(err, portableimport.ErrCorrupt):
+			default:
+				return "", err
 			}
 		}
 		if !rows.Next() {

@@ -732,17 +732,16 @@ func (r *Repository) scopeLockPath(scope Scope) string {
 	return filepath.Join(r.root, scopeLockDir, scopeDigest(scope))
 }
 
-// HasScopeHistory checks for a scope lock retained after preview cleanup.
-// Use it with a matching database audit record. This does not open the preview
-// or create a lock when the recorded job is absent from the data volume.
-func (r *Repository) HasScopeHistory(scope Scope) (bool, error) {
+// HasIntakeHistory checks for a retained upload lock from source intake.
+// Use it with an audited intake record. A preview lookup cannot create it.
+func (r *Repository) HasIntakeHistory(scope Scope) (bool, error) {
 	if err := r.available(); err != nil {
 		return false, err
 	}
 	if err := checkScope(scope); err != nil {
 		return false, err
 	}
-	info, err := os.Lstat(r.scopeLockPath(scope))
+	info, err := os.Lstat(r.uploadLockPath(scope))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -750,6 +749,10 @@ func (r *Repository) HasScopeHistory(scope Scope) (bool, error) {
 		return false, err
 	}
 	return info.Mode().IsRegular(), nil
+}
+
+func (r *Repository) uploadLockPath(scope Scope) string {
+	return filepath.Join(r.root, scopeLockDir, "upload-"+scopeDigest(scope))
 }
 
 // ExclusionBusy reports whether the scope exclusion is already held. A busy
@@ -808,7 +811,7 @@ func (r *Repository) LockUpload(ctx context.Context, scope Scope) (func(), error
 	if err := mkdirDurable(locks, r.root); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(locks, "upload-"+scopeDigest(scope))
+	path := r.uploadLockPath(scope)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, fsModeFile)
 	if err != nil {
 		return nil, err
