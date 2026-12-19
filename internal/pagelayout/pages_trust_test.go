@@ -13,6 +13,13 @@ func TestTrustPagesRegistry(t *testing.T) {
 		PageTrustFlag:           {PanelTrustFlag, PanelTrustFlagEntry},
 		PageTrustReconciliation: {PanelTrustReconcile, PanelTrustReconFilter, PanelTrustReconHistory},
 		PageTrustMatter:         {PanelTrustSummary, PanelTrustApplyFee, PanelTrustEvergreen, PanelTrustPost, PanelTrustMatterLedger},
+		PageTrustBank:           {PanelTrustBankAbout, PanelTrustBankAccounts},
+		PageTrustBankLines:      {PanelTrustMatchHelp, PanelTrustSuggestions, PanelTrustUnmatched, PanelTrustMatchByHand, PanelTrustMatched, PanelTrustImports},
+		PageTrustBankImport:     {PanelTrustImportResult, PanelTrustImportNext, PanelTrustImportChoose, PanelTrustImportSample},
+		PageTrustWorksheet: {PanelTrustWorksheetForm, PanelTrustThreeWay, PanelTrustInTransit, PanelTrustOutstanding, PanelTrustClients,
+			PanelTrustWorksheetSign, PanelTrustBankOnly},
+		PageTrustSignoff:       {PanelTrustReconFacts, PanelTrustReconSign, PanelTrustReconReport, PanelTrustReopen, PanelTrustVersions},
+		PageTrustNotifications: {PanelTrustNotesActions, PanelTrustNotesList},
 	}
 	pages := TrustPages()
 	if len(pages) != len(want) {
