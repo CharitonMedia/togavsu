@@ -17,6 +17,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
@@ -31,6 +32,9 @@ type Handler struct {
 	Principal func(*http.Request) (domain.Principal, error)
 	Templates *template.Template
 	FS        fs.FS
+	// Layouts is the dashboard's layout store: each user's arrangement of the Doc
+	// Tender screens and their named setups. Nil draws each screen's declared layout.
+	Layouts pagelayout.Layouts
 }
 
 // NewHandler parses the pages from fsys (web/templates/doctender). A nil fsys serves
@@ -631,6 +635,10 @@ type pageData struct {
 	// listed, and the form takes a typed matter id instead.
 	Matters    practice.MatterList
 	HasMatters bool
+	// Layout is the viewer's arrangement of the screen's panels; LayoutID is the
+	// screen's layout page id.
+	Layout   pagelayout.Arrangement
+	LayoutID string
 }
 
 type itemRow struct {
@@ -661,7 +669,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 	}
 	data.Path = r.URL.Path
 	var buf bytes.Buffer
-	if err := h.Templates.ExecuteTemplate(&buf, name, data); err != nil {
+	if err := h.Templates.ExecuteTemplate(&buf, name, &data); err != nil {
 		http.Error(w, "the page could not be drawn", http.StatusInternalServerError)
 		return
 	}
@@ -723,6 +731,10 @@ func (h *Handler) reviewPage(w http.ResponseWriter, r *http.Request) {
 	for _, e := range items {
 		data.Items = append(data.Items, h.row(r, p, e))
 	}
+	if err := h.arrange(r, p, &data, "review.html"); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, "review.html", data, http.StatusOK)
 }
 
@@ -742,6 +754,10 @@ func (h *Handler) itemPage(w http.ResponseWriter, r *http.Request) {
 	data := pageData{Title: "Review: " + row.FileName, CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Reviewer: true, Item: &row, Cats: cats,
 		OpenCount: count, Notice: r.URL.Query().Get("notice")}
 	data.Matters, data.HasMatters = h.Svc.PickableMatters(r.Context(), p)
+	if err := h.arrange(r, p, &data, "item.html"); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, "item.html", data, http.StatusOK)
 }
 
@@ -823,8 +839,13 @@ func (h *Handler) renderAdmin(w http.ResponseWriter, r *http.Request, p domain.P
 	on, _ := h.Svc.boolSetting(ctx, "doctender.enabled")
 	count, _ := h.Svc.OpenCount(ctx, p)
 	choices := map[string][]string{TaskLabeling: ChoicesForTask(TaskLabeling), TaskCategorizing: ChoicesForTask(TaskCategorizing)}
-	h.render(w, r, "admin.html", pageData{Title: "Doc Tender", CSRF: csrfOf(r), Admin: true, Reviewer: true, Error: errMsg, Notice: notice,
-		Naming: naming, Cats: cats, Spend: spend, Enabled: on, OpenCount: count, Choices: choices}, code)
+	data := pageData{Title: "Doc Tender", CSRF: csrfOf(r), Admin: true, Reviewer: true, Error: errMsg, Notice: notice,
+		Naming: naming, Cats: cats, Spend: spend, Enabled: on, OpenCount: count, Choices: choices}
+	if err := h.arrange(r, p, &data, "admin.html"); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
+	h.render(w, r, "admin.html", data, code)
 }
 
 func (h *Handler) namingForm(w http.ResponseWriter, r *http.Request) {
@@ -892,7 +913,12 @@ func (h *Handler) guidePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	count, _ := h.Svc.OpenCount(r.Context(), p)
-	h.render(w, r, "guide.html", pageData{Title: "Doc Tender guide", CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Reviewer: reviewer(p), OpenCount: count}, http.StatusOK)
+	data := pageData{Title: "Doc Tender guide", CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Reviewer: reviewer(p), OpenCount: count}
+	if err := h.arrange(r, p, &data, "guide.html"); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
+	h.render(w, r, "guide.html", data, http.StatusOK)
 }
 
 // runForm is the file viewer's Doc Tender button. It goes back to the file page with a

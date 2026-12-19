@@ -58,6 +58,7 @@ type documents struct {
 	calH      *calendar.Handler
 	calSyncH  *calsync.Handler
 	filesH    *files.Handler
+	tenderH   *doctender.Handler
 	handlers  []http.Handler
 	mail      adminMail
 	// bg is work started by a request that outlives it (a storage move, a pull a push
@@ -397,6 +398,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	if err != nil {
 		return err
 	}
+	d.tenderH = dh
 	// The editor's routes go before files': /files/{id}/edit and the Files tab's
 	// /files/static/{name} cannot share one ServeMux (editor.Handler.Owns).
 	chCourt, err := courtcal.NewHandler(court, p)

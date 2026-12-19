@@ -1,10 +1,11 @@
 {{template "subnav" .}}
-<p>Only exceptions reach this queue. You can still open or download a file while it waits here with its flag.</p>
-<nav class="dt-filter" aria-label="Filter">
+{{template "dt-panels" .}}
+{{define "dtp-review-about"}}<p>Only exceptions reach this queue. You can still open or download a file while it waits here with its flag.</p>{{end}}
+{{define "dtp-review-filter"}}<nav class="dt-filter" aria-label="Filter">
   <a href="/doc-tender/review?status=open">Open</a> · <a href="/doc-tender/review?status=resolved">Resolved</a>
-</nav>
-{{if .Items}}
-<table class="dt-table">
+</nav>{{end}}
+{{define "dtp-review-items"}}{{if .Items}}
+<div class="scroll"><table class="dt-table">
   <thead><tr><th scope="col">File</th><th scope="col">What's wrong</th><th scope="col">Doc Tender's best answer</th><th scope="col">Opened</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
   <tbody>
   {{range .Items}}
@@ -17,7 +18,7 @@
     </tr>
   {{end}}
   </tbody>
-</table>
+</table></div>
 {{else}}
 <p class="empty">Nothing to review.</p>
-{{end}}
+{{end}}{{end}}
