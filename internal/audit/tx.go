@@ -88,28 +88,32 @@ func WithTxCommit(ctx context.Context, pool *sql.DB, fn func(ctx context.Context
 }
 
 // beginDetached takes a connection from pool with ctx and begins a transaction
-// on it without ctx's cancellation. Like pool.BeginTx it tries another
-// connection when the one it took is broken.
+// on it without ctx's cancellation. Like pool.BeginTx it tries a fresh
+// connection once when the one it took is broken.
 func beginDetached(ctx context.Context, pool *sql.DB) (*sql.Conn, *sql.Tx, error) {
-	for attempt := 0; ; attempt++ {
-		conn, err := pool.Conn(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		// A context that ended while the connection was acquired never begins.
-		if err := ctx.Err(); err != nil {
-			_ = conn.Close()
-			return nil, nil, err
-		}
-		tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
-		if err == nil {
-			return conn, tx, nil
-		}
-		_ = conn.Close()
-		if !errors.Is(err, driver.ErrBadConn) || attempt == 2 {
-			return nil, nil, err
-		}
+	conn, tx, err := beginOn(ctx, pool)
+	if errors.Is(err, driver.ErrBadConn) {
+		conn, tx, err = beginOn(ctx, pool)
 	}
+	return conn, tx, err
+}
+
+func beginOn(ctx context.Context, pool *sql.DB) (*sql.Conn, *sql.Tx, error) {
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A context that ended while the connection was acquired never begins.
+	if err := ctx.Err(); err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	return conn, tx, nil
 }
 
 // beforeCommit runs in WithTxCommit after fn returned and before the
