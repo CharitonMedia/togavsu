@@ -324,10 +324,11 @@ func draftCompany(row Company) previewDraft {
 		draft.gaps = append(draft.gaps, Gap{Code: identityCode(row.SourceID), Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
 		return draft
 	}
-	if row.Name == nil || strings.TrimSpace(*row.Name) == "" {
+	if row.Name != nil {
+		record.FullName = normalizedFullName(*row.Name)
+	}
+	if record.FullName == nil {
 		draft.gaps = append(draft.gaps, Gap{Code: gapName, Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
-	} else {
-		record.FullName = row.Name
 	}
 	draft.record = record
 	return draft
@@ -369,11 +370,15 @@ func personFullName(row Contact) *string {
 			parts = append(parts, *value)
 		}
 	}
-	joined := strings.Join(parts, " ")
-	if strings.TrimSpace(joined) == "" {
+	return normalizedFullName(strings.Join(parts, " "))
+}
+
+func normalizedFullName(name string) *string {
+	name = strings.TrimSpace(name)
+	if name == "" {
 		return nil
 	}
-	return &joined
+	return &name
 }
 
 func canonicalID(area, sourceID string) string {
@@ -704,7 +709,7 @@ const previewReadme = `Partial preview from a MyCase export.
 The archive format identifier is togavsu-portable-data. That identifier names the portable archive format. It is not a claim that the source system is Togavsu.
 Source system and dataset fields in manifest.json are caller-supplied claims and are not verified.
 A canonical contact id is the MyCase area, a colon, and the MyCase ID, so a person and a company can share a MyCase ID.
-A person's full name joins the nonempty mapped given, middle, and family parts with one space. A company full name is the mapped company cell. A missing or blank full name is omitted. Phone text and archived text are not copied.
+A person's full name joins the nonempty mapped given, middle, and family parts with one space. A company full name comes from the mapped company cell. Full names have surrounding whitespace removed. A missing or blank full name is omitted. Phone text and archived text are not copied.
 A canonical matter id is matters, a colon, and the MyCase ID. The confirmed cases export maps that id only. Open date, practice area, and attorney headers stay unresolved, so this archive does not establish a party link and does not add a client role, date, destination status, access grant, or matter wall.
 A kept matter names a missing title, a missing client, and an unestablished party link as separate warnings. Each warning is one fixed reason and does not repeat a source cell.
 Records outside contacts, companies, and matters are not canonical records.
