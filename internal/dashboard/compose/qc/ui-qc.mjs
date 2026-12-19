@@ -86,8 +86,10 @@ for (const pg of plan.pages) {
     } else if (pg.action === "approveall") {
       const first = "#module-qc-mod-one .permissions";
       const second = "#module-qc-mod-two .permissions";
-      if (pg.query === "narrow") {
-        await page.$eval(first, form => { form.style.inlineSize = "300px"; });
+      const compact = pg.query === "compact";
+      if (compact || pg.query === "narrow") {
+        const width = compact ? "134px" : "300px";
+        await page.$eval(first, (form, width) => { form.style.inlineSize = width; }, width);
       }
       const before = page.url();
       await page.click(first + ' input[value="decline"]');
@@ -104,13 +106,15 @@ for (const pg of plan.pages) {
         problems.push("An individual decision could not be changed after Approve all");
       }
       const rows = await page.$$eval(first + " .permission-row", rows => rows.map(row =>
-        [...row.children].map(child => child.getBoundingClientRect().toJSON())));
-      const stacked = pg.query === "narrow" || pg.width === 390;
-      if (rows.length !== 2 || rows.some(([reason, approve, decline]) =>
-        Math.abs(approve.top - decline.top) > 1 ||
-        approve.left !== rows[0][1].left || decline.left !== rows[0][2].left ||
+        [row, ...row.children].map(element => element.getBoundingClientRect().toJSON())));
+      const stacked = compact || pg.query === "narrow" || pg.width === 390;
+      if (rows.length !== 2 || rows.some(([row, reason, approve, decline]) =>
+        approve.left < row.left || decline.left < row.left ||
+        approve.right > row.right + 1 || decline.right > row.right + 1 ||
+        Math.abs(approve.left - rows[0][2].left) > 1 || Math.abs(decline.left - rows[0][3].left) > 1 ||
+        (compact ? approve.bottom > decline.top : Math.abs(approve.top - decline.top) > 1) ||
         (stacked ? reason.bottom > approve.top : reason.right > approve.left))) {
-        problems.push("Permission choices did not align or the description did not fit");
+        problems.push("Permission choices did not align or fit inside their row");
       }
       await page.click(first + ' [data-approve-all]');
     } else if (pg.action === "collapse") {
