@@ -21,6 +21,7 @@ const (
 	sourceIntakeField = "source_intake"
 	sourceReviewField = "source_reviewed"
 	sourcePayloadMax  = 1 << 20
+	sourceLabelMax    = 1 << 8
 )
 
 // sourceMarkerGate runs after the upload exclusion is held and before a new
@@ -482,7 +483,7 @@ func sourceFormHasIdentity(r *http.Request) bool {
 }
 
 func sourceLabel(value string) bool {
-	if value == "" || len(value) > 1<<8 || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\x00\r\n") {
+	if value == "" || len(value) > sourceLabelMax || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\x00\r\n") {
 		return false
 	}
 	return true

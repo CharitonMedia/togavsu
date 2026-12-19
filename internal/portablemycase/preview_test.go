@@ -256,6 +256,26 @@ func TestPreviewMalformedAndCollidingIdentitiesDoNotWrite(t *testing.T) {
 	}
 }
 
+func TestPreviewTrimsFullNames(t *testing.T) {
+	backup := zipMembers(t, map[string]string{
+		"people.csv":    "MyCase ID,First Name,Last Name\nMC-1, Ada,Lovelace \n",
+		"companies.csv": "MyCase ID,Company\nMC-2, Example Ltd \n",
+	})
+	raw, err := io.ReadAll(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, report, err := PreviewBackup(context.Background(), bytes.NewReader(raw), int64(len(raw)), previewMeta())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problem := report.UploadProblem(); problem != "" {
+		t.Fatalf("padded names blocked upload: %s", problem)
+	}
+	assertAcceptedContact(t, archive, "contacts:MC-1", "person", "Ada Lovelace", nil)
+	assertAcceptedContact(t, archive, "companies:MC-2", "organization", "Example Ltd", nil)
+}
+
 func TestPreviewOmitsUnmappedNameAndRefusesInventedMetadata(t *testing.T) {
 	archive, report, err := PreviewContactsExport(context.Background(), strings.NewReader("MyCase ID\nMC-7401\n"), previewMeta())
 	if err != nil {

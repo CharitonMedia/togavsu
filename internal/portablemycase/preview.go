@@ -50,6 +50,7 @@ type PreviewMeta struct {
 	ExportID           string
 	ApplicationVersion string
 	CreatedAt          time.Time
+	SourceUploadSHA256 string
 }
 
 // Gap is one mapped value or record this preview did not accept as a canonical
@@ -77,6 +78,44 @@ type Report struct {
 	Gaps       []Gap        `json:"gaps"`
 	Findings   []Finding    `json:"findings"`
 	Unresolved []Unresolved `json:"unresolved"`
+}
+
+// UploadProblem explains why a diagnostic preview cannot be staged for approval.
+// Report text stays fixed and never includes source values or file names.
+func (r Report) UploadProblem() string {
+	const identityProblem = "MyCase records must have usable, unique source IDs."
+	for _, finding := range r.Findings {
+		switch finding.Kind {
+		case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped, kindHeaderNotUTF8:
+			return "The MyCase export contains an unreadable CSV or a row that does not match its header."
+		case kindIDColumnMissing, kindIDMissing, kindIDRepeated:
+			return identityProblem
+		case kindMemberNotCSV:
+			switch finding.Area {
+			case areaContacts, areaCompanies, areaMatters:
+				return "A contacts, companies, or cases member in the MyCase backup is not a CSV."
+			}
+		case kindHeaderAmbiguous, kindCellNotUTF8:
+			switch finding.Field {
+			case fieldSourceID:
+				return identityProblem
+			case fieldGivenName, fieldMiddleName, fieldFamilyName, fieldName:
+				return "A MyCase contact or company name is ambiguous or unreadable."
+			}
+		}
+	}
+	for _, gap := range r.Gaps {
+		switch gap.Code {
+		case gapCollision, gapMalformed, gapUnusable:
+			return identityProblem
+		case gapName:
+			return "MyCase contacts and companies must have a nonblank name."
+		}
+	}
+	if len(r.Records) == 0 {
+		return "The upload contains no supported MyCase records."
+	}
+	return ""
 }
 
 type canonicalContact struct {
@@ -260,13 +299,11 @@ func draftPerson(row Contact) previewDraft {
 	if row.WorkPhone != nil || row.HomePhone != nil || row.MobilePhone != nil || row.phonesUnmapped {
 		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "phones")
 	}
-	full, mapped := personFullName(row)
 	record.GivenName = row.GivenName
 	record.MiddleName = row.MiddleName
 	record.FamilyName = row.FamilyName
-	if mapped {
-		record.FullName = full
-	} else {
+	record.FullName = personFullName(row)
+	if record.FullName == nil {
 		draft.gaps = append(draft.gaps, Gap{Code: gapName, Area: areaContacts, Row: row.Row, SourceID: row.SourceID})
 	}
 	draft.record = record
@@ -287,10 +324,11 @@ func draftCompany(row Company) previewDraft {
 		draft.gaps = append(draft.gaps, Gap{Code: identityCode(row.SourceID), Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
 		return draft
 	}
-	if row.Name == nil {
+	if row.Name != nil {
+		record.FullName = normalizedFullName(*row.Name)
+	}
+	if record.FullName == nil {
 		draft.gaps = append(draft.gaps, Gap{Code: gapName, Area: areaCompanies, Row: row.Row, SourceID: row.SourceID})
-	} else {
-		record.FullName = row.Name
 	}
 	draft.record = record
 	return draft
@@ -325,23 +363,22 @@ func identityCode(sourceID string) string {
 	return gapMalformed
 }
 
-func personFullName(row Contact) (*string, bool) {
+func personFullName(row Contact) *string {
 	var parts []string
-	mapped := false
 	for _, value := range []*string{row.GivenName, row.MiddleName, row.FamilyName} {
-		if value == nil {
-			continue
-		}
-		mapped = true
-		if *value != "" {
+		if value != nil && *value != "" {
 			parts = append(parts, *value)
 		}
 	}
-	if !mapped {
-		return nil, false
+	return normalizedFullName(strings.Join(parts, " "))
+}
+
+func normalizedFullName(name string) *string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
 	}
-	joined := strings.Join(parts, " ")
-	return &joined, true
+	return &name
 }
 
 func canonicalID(area, sourceID string) string {
@@ -636,6 +673,7 @@ func previewManifest(meta PreviewMeta, contacts, matters []byte, warnings []prev
 		Completeness       string           `json:"completeness"`
 		SourceSystem       string           `json:"source_system,omitempty"`
 		SourceDatasetID    string           `json:"source_dataset_id,omitempty"`
+		SourceUploadSHA256 string           `json:"source_upload_sha256,omitempty"`
 		Entities           []map[string]any `json:"entities"`
 		Warnings           []previewWarning `json:"warnings"`
 	}{
@@ -645,6 +683,7 @@ func previewManifest(meta PreviewMeta, contacts, matters []byte, warnings []prev
 		Completeness:       completenessPartial,
 		SourceSystem:       meta.System,
 		SourceDatasetID:    meta.DatasetID,
+		SourceUploadSHA256: meta.SourceUploadSHA256,
 		Entities:           entities,
 		Warnings:           warnings,
 	}
@@ -670,8 +709,7 @@ const previewReadme = `Partial preview from a MyCase export.
 The archive format identifier is togavsu-portable-data. That identifier names the portable archive format. It is not a claim that the source system is Togavsu.
 Source system and dataset fields in manifest.json are caller-supplied claims and are not verified.
 A canonical contact id is the MyCase area, a colon, and the MyCase ID, so a person and a company can share a MyCase ID.
-A person's full name joins the nonempty mapped given, middle, and family parts with one space. It is omitted when no name column was mapped or the MyCase ID cannot be used as a contact identity.
-A company full name is the mapped company cell. Phone text and archived text are not copied.
+A person's full name joins the nonempty mapped given, middle, and family parts with one space. A company full name comes from the mapped company cell. Full names have surrounding whitespace removed. A missing or blank full name is omitted. Phone text and archived text are not copied.
 A canonical matter id is matters, a colon, and the MyCase ID. The confirmed cases export maps that id only. Open date, practice area, and attorney headers stay unresolved, so this archive does not establish a party link and does not add a client role, date, destination status, access grant, or matter wall.
 A kept matter names a missing title, a missing client, and an unestablished party link as separate warnings. Each warning is one fixed reason and does not repeat a source cell.
 Records outside contacts, companies, and matters are not canonical records.
