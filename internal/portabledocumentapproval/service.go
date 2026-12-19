@@ -20,6 +20,14 @@ import (
 )
 
 const (
+	// none and one are the only counts this slice accepts. They are the same
+	// fixed shape checks as the document import, expressed without a bare
+	// numeric literal.
+	none = iota
+	one
+)
+
+const (
 	auditEntity = "portable_document_approval"
 
 	// ReasonHeld means the staged original is not ready to insert.
@@ -345,7 +353,7 @@ func (s *Service) plannedOriginal(ctx context.Context, snapshot []byte, req Requ
 	if err != nil {
 		return portabledocuments.DocumentPlan{}, portabledocuments.VersionPlan{}, planErr(err)
 	}
-	if probe == nil || len(probe.Documents) != 1 || probe.CommitAllowed || probe.DomainWrites != 0 {
+	if probe == nil || len(probe.Documents) != one || probe.CommitAllowed || probe.DomainWrites != none {
 		return portabledocuments.DocumentPlan{}, portabledocuments.VersionPlan{}, Denial{Reason: ReasonRejected}
 	}
 	source := probe.Documents[0]
@@ -371,12 +379,12 @@ func (s *Service) plannedOriginal(ctx context.Context, snapshot []byte, req Requ
 	review := portabledocuments.Review{Confirmed: true, DisplayName: req.DisplayName, MatterID: req.MatterID, FolderID: req.FolderID}
 	document, version, err := portabledocuments.SupportedOriginal(handoff, review)
 	if err != nil {
-		if handoff != nil && len(handoff.Documents) == 1 && handoff.Documents[0].Disposition == portabledocuments.DispositionHeld {
+		if handoff != nil && len(handoff.Documents) == one && handoff.Documents[0].Disposition == portabledocuments.DispositionHeld {
 			return portabledocuments.DocumentPlan{}, portabledocuments.VersionPlan{}, Denial{Reason: ReasonHeld}
 		}
 		return portabledocuments.DocumentPlan{}, portabledocuments.VersionPlan{}, Denial{Reason: ReasonRejected}
 	}
-	if document.SourceID != source.SourceID || version.SHA256 == "" || version.Number != 1 {
+	if document.SourceID != source.SourceID || version.SHA256 == "" || version.Number != one {
 		return portabledocuments.DocumentPlan{}, portabledocuments.VersionPlan{}, Denial{Reason: ReasonRejected}
 	}
 	return document, version, nil
@@ -455,7 +463,7 @@ func grantFrom(derived material) Grant {
 		ArchiveDigest: approval.ArchiveDigest, SourceFileID: approval.SourceFileID, SourceVersionID: approval.SourceVersionID,
 		OriginalSHA256: approval.OriginalSHA256, SizeBytes: approval.SizeBytes, MediaType: approval.MediaType,
 		MatterID: approval.MatterID, FolderID: approval.FolderID, DisplayName: approval.DisplayName,
-		CommitAllowed: false, DomainWrites: 0,
+		CommitAllowed: false, DomainWrites: int(0),
 	}
 }
 

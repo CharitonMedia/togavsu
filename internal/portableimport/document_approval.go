@@ -431,8 +431,8 @@ func validMediaLabel(value string) bool {
 	if err != nil {
 		return false
 	}
-	parts := strings.Split(parsed, "/")
-	return len(parts) == 2 && parts[0] != "" && parts[1] != ""
+	kind, subtype, ok := strings.Cut(parsed, "/")
+	return ok && kind != "" && subtype != "" && !strings.Contains(subtype, "/")
 }
 
 func validDisplayName(name string) bool {
