@@ -61,4 +61,22 @@ func TestCloseImportedMatterRequiresSourceTimeline(t *testing.T) {
 	if err != nil || closedUnknown.Status != StatusClosed || closedUnknown.ClosedOn != "" {
 		t.Fatalf("undated close: status %q date %q error %v", closedUnknown.Status, closedUnknown.ClosedOn, err)
 	}
+
+	historical, err := svc.CreateImportedMatter(ctx, admin, MatterInput{Name: "Historical matter without opening date", PracticeAreaID: area})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const closedOn = "2025-01-12"
+	if _, _, err := svc.CloseImportedMatter(ctx, admin, historical.ID, closedOn); err != nil {
+		t.Fatal(err)
+	}
+	name := "Renamed historical matter"
+	edited, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{Name: &name})
+	if err != nil || edited.Name != name || edited.ClosedOn != closedOn || edited.OpenedOn != "" {
+		t.Fatalf("editing a closed imported matter changed its history: %+v, %v", edited, err)
+	}
+	later := "2025-02-01"
+	if _, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{OpenedOn: &later}); !isCode(err, domain.CodeValidation) {
+		t.Fatalf("opening date after close was not rejected: %v", err)
+	}
 }

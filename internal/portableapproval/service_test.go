@@ -306,7 +306,7 @@ func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
 	if err != nil || len(shown) != 1 || unmapped != 0 {
 		t.Fatalf("baseline shown %v err %v", shown, err)
 	}
-	for _, code := range []string{"checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document", "malformed_record"} {
+	for _, code := range []string{"checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document", "malformed_record", "missing_dependency"} {
 		t.Run(code, func(t *testing.T) {
 			blocked := bound
 			blocked.preview.Findings = []portableimport.Finding{{Code: code, Entity: "file_versions", SourceID: "unrelated"}}

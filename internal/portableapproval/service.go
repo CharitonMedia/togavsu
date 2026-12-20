@@ -827,7 +827,7 @@ func subsetIDs(ids, eligible []string) bool {
 func archiveIntegrityBlocked(preview portableimport.Preview) bool {
 	for _, finding := range preview.Findings {
 		switch finding.Code {
-		case "checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document":
+		case "checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document", "missing_dependency":
 			return true
 		case "malformed_record":
 			// Staged previews use this code when a quarantined version
