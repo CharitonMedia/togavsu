@@ -8,6 +8,7 @@ import (
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -347,16 +348,16 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		tx := audit.Tx(ctx, b.app.Pool)
 		claimed := false
 		for _, id := range slices.Sorted(maps.Keys(classify)) {
-			result, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
-				VALUES ('legacy-restore:' || $1) ON CONFLICT DO NOTHING`, id)
+			var marker string
+			err := tx.QueryRowContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
+				VALUES ('legacy-restore:' || $1) ON CONFLICT DO NOTHING RETURNING audit_id`, id).Scan(&marker)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
 			if err != nil {
 				return err
 			}
-			count, err := result.RowsAffected()
-			if err != nil {
-				return err
-			}
-			claimed = claimed || count > 0
+			claimed = true
 		}
 		if !claimed {
 			return nil
