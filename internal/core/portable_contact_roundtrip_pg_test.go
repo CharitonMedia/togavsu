@@ -300,8 +300,8 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	offer, err := primaryReview.approval().Offer(ctx, actor, newSelection)
-	if err != nil || !offer.Current || len(offer.SourceIDs) == 0 {
+	currentOffer, err := primaryReview.approval().Offer(ctx, actor, newSelection)
+	if err != nil || !currentOffer.Current || len(currentOffer.SourceIDs) == 0 {
 		t.Fatalf("current approval preview unavailable: %v", err)
 	}
 	previousSource, err := openPortableSource(repo, dest.app.Audit, dest.app.Users)
@@ -318,7 +318,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err != nil || staleOffer.Current || len(staleOffer.Shown) != 0 {
 		t.Fatalf("direct preview used evidence superseded by the previous core: %v", err)
 	}
-	newSelection.SourceIDs = offer.SourceIDs
+	newSelection.SourceIDs = currentOffer.SourceIDs
 	if _, err := primaryReview.approval().Revision(ctx, actor, newSelection); !errors.Is(err, portableapproval.ErrStale) {
 		t.Fatalf("direct revision used evidence superseded by the previous core: %v", err)
 	}
