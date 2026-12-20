@@ -13,6 +13,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
@@ -70,6 +71,29 @@ func TestPortableContactCommitProductionPost(t *testing.T) {
 	selection.Revision = hiddenInput(t, page.body, "revision")
 	if _, err := f.app.PortableApproval().Approve(ctx, actor, selection); !errors.Is(err, portableapproval.ErrRequiredCustomFields) {
 		t.Fatalf("direct approval without the required destination field: %v", err)
+	}
+	if _, err := f.app.Practice.RetireField(ctx, actor, def.ID); err != nil {
+		t.Fatal(err)
+	}
+	selection.Revision, err = f.app.PortableApproval().Revision(ctx, actor, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { portableimport.SetContactApprovalBarrier(nil) })
+	portableimport.SetContactApprovalBarrier(func() error {
+		var createErr error
+		def, createErr = f.app.Practice.CreateField(ctx, actor, practice.FieldDef{
+			RecordType: practice.RecordContact, Key: "new_required_code", Label: "New intake code", FieldType: practice.FieldText, Required: true,
+		})
+		return createErr
+	})
+	_, err = f.app.PortableApproval().Approve(ctx, actor, selection)
+	portableimport.SetContactApprovalBarrier(nil)
+	if !errors.Is(err, portableapproval.ErrRequiredCustomFields) {
+		t.Fatalf("approval with a field required during publication: %v", err)
+	}
+	if _, published, err := f.app.PortableStaging().ContactApproval(ctx, scope); err != nil || published {
+		t.Fatalf("approval published after the destination changed: %t, %v", published, err)
 	}
 	if _, err := f.app.Practice.RetireField(ctx, actor, def.ID); err != nil {
 		t.Fatal(err)

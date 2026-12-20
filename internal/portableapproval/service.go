@@ -515,6 +515,9 @@ func (s *Service) publish(ctx context.Context, principal domain.Principal, deriv
 		if err := s.authorizeActor(ctx, principal); err != nil {
 			return err
 		}
+		if s.destinationNeedsCustomFields() {
+			return ErrRequiredCustomFields
+		}
 		contract, err := s.contracts.ContactsContract(ctx)
 		if err != nil || contract != expected {
 			return ErrStale
@@ -1181,7 +1184,8 @@ func storeErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, ErrUnavailable), errors.Is(err, ErrStale), errors.Is(err, ErrConflict), errors.Is(err, ErrDenied), errors.Is(err, ErrRevisionRequired):
+	case errors.Is(err, ErrUnavailable), errors.Is(err, ErrStale), errors.Is(err, ErrConflict), errors.Is(err, ErrDenied),
+		errors.Is(err, ErrRevisionRequired), errors.Is(err, ErrRequiredCustomFields):
 		return err
 	case errors.Is(err, portableimport.ErrApprovalConflict):
 		return ErrConflict
