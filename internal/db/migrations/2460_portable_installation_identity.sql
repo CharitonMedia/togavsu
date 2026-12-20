@@ -4,7 +4,8 @@ CREATE TABLE portable_installation_identity (
   singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
   installation_id TEXT NOT NULL CHECK (octet_length(installation_id) BETWEEN 1 AND 255),
   legacy_candidate TEXT NOT NULL DEFAULT '',
-  provisional BOOLEAN NOT NULL DEFAULT FALSE
+  provisional BOOLEAN NOT NULL DEFAULT FALSE,
+  registration_recovery BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- Every accepted overlapping namespace remains part of this database's

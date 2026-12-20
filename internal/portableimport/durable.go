@@ -1300,6 +1300,7 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 		return false, document
 	}
 	hasContact, hasDocument := contact != nil, document != nil
+	var hasPendingContact bool
 	if resolved != nil || noOutstanding != nil {
 		var err error
 		hasContact, err = publishedApprovalExists(dir, fileContactApproval)
@@ -1310,8 +1311,12 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 		if err != nil {
 			return false, err
 		}
+		hasPendingContact, err = publishedApprovalExists(dir, fileContactApprovalPending)
+		if err != nil {
+			return false, err
+		}
 	}
-	if !hasContact && !hasDocument {
+	if !hasContact && !hasDocument && !hasPendingContact {
 		return false, nil
 	}
 	if scope.Owner == "" || resolved == nil {
@@ -1324,8 +1329,14 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 	if err != nil || !ok {
 		return true, err
 	}
-	if hasContact {
-		seal, found, err := r.readContactApproval(scope, body.SnapshotDigest, fileContactApproval)
+	for _, file := range []struct {
+		name  string
+		found bool
+	}{{fileContactApproval, hasContact}, {fileContactApprovalPending, hasPendingContact}} {
+		if !file.found {
+			continue
+		}
+		seal, found, err := r.readContactApproval(scope, body.SnapshotDigest, file.name)
 		if errors.Is(err, ErrCorrupt) {
 			return preserveUnknownApproval(ctx, noOutstanding)
 		}

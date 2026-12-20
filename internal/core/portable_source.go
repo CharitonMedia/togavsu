@@ -79,13 +79,18 @@ func (a portableAuditRecorder) HoldProfileRegistration(ctx context.Context, prof
 	if err != nil {
 		return nil, portablesource.ErrUnavailable
 	}
-	if err := (&portableReviewAdmin{app: a.app}).checkRegisteredProfile(ctx, profile, false); err != nil {
+	review := &portableReviewAdmin{app: a.app}
+	if err := review.checkRegisteredProfile(ctx, profile, false); err != nil {
 		release()
 		var api *domain.APIError
 		if errors.As(err, &api) && api.Code == domain.CodeConflict {
 			return nil, portablesource.ErrConflict
 		}
 		return nil, portablesource.ErrUnavailable
+	}
+	if err := review.recoverLegacyRegistration(ctx, &profile, nil); err != nil {
+		release()
+		return nil, err
 	}
 	return release, nil
 }
@@ -131,6 +136,10 @@ func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, p d
 	}
 	if a.pool == nil {
 		return predecessors, release, nil
+	}
+	if err := review.recoverLegacyRegistration(ctx, nil, &evidence); err != nil {
+		release()
+		return nil, nil, err
 	}
 	history, err := review.readEvidenceHistory(ctx, evidence.Reference)
 	if err != nil {

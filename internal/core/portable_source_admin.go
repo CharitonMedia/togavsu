@@ -375,6 +375,12 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 	if err := a.checkRegisteredProfile(ctx, profile, false); err != nil {
 		return err
 	}
+	if err := a.recoverLegacyRegistration(ctx, &profile, &evidence); err != nil {
+		if errors.Is(err, errLegacyRegistrationProof) {
+			return domain.Invalid("source", "Re-enter a previously registered source profile or its original evidence to reconnect this staging volume.")
+		}
+		return sourceUnavailable()
+	}
 	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
 		return sourceFailure(err)
 	}

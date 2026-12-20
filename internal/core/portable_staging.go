@@ -10,11 +10,14 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // portableImportDir is the encrypted preview folder on the core data volume.
 const portableImportDir = "portable-import"
+
+var errLegacyRegistrationProof = errors.New("portable import requires a matching legacy source registration")
 
 func openPortableStaging(dataDir string, key []byte) (*portableimport.Repository, error) {
 	root, err := portableStagingPath(dataDir, key)
@@ -119,15 +122,17 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 			}
 		}
 	}
+	var registrationRecovery bool
 	if id == "" {
-		if registered {
+		if registered && candidate == "" {
 			return nil, errors.New("portable import registrations have no recoverable installation identity")
 		}
 		id, err = portableimport.NewInstallationID()
 		if err != nil {
 			return nil, err
 		}
-		provisional = candidate != ""
+		registrationRecovery = registered
+		provisional = candidate != "" && !registrationRecovery
 	} else if id == candidate {
 		provisional = false
 		candidate = ""
@@ -135,16 +140,102 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	if !portableimport.ValidInstallationID(id) {
 		return nil, errors.New("portable import legacy installation identity is invalid")
 	}
-	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity AS stored (installation_id, legacy_candidate, provisional) VALUES ($1, $2, $3)
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity AS stored
+		(installation_id, legacy_candidate, provisional, registration_recovery) VALUES ($1, $2, $3, $5)
 		ON CONFLICT (singleton) DO UPDATE SET installation_id = EXCLUDED.installation_id, provisional = FALSE, legacy_candidate = EXCLUDED.legacy_candidate
 		WHERE stored.provisional AND stored.installation_id = $4 AND NOT EXCLUDED.provisional`,
-		id, candidate, provisional, previousID); err != nil {
+		id, candidate, provisional, previousID, registrationRecovery); err != nil {
 		return nil, err
 	}
 	if err := pool.QueryRowContext(ctx, readIdentity).Scan(&id, &candidate, &provisional); err != nil {
 		return nil, err
 	}
 	return portableimport.OpenRepositoryWithInstallationID(root, key, id)
+}
+
+// Legacy registrations made before the first upload have no audited job to
+// identify their namespace. A resubmitted registration can prove ownership
+// by matching both the encrypted legacy record and an active publication.
+func (a *portableReviewAdmin) recoverLegacyRegistration(ctx context.Context, profile *portableimport.Profile, evidence *portableimport.Evidence) error {
+	if a.app.Pool == nil {
+		return nil
+	}
+	var candidate string
+	var recovery bool
+	err := a.app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate, registration_recovery
+		FROM core.portable_installation_identity WHERE singleton`).Scan(&candidate, &recovery)
+	if err != nil || !recovery {
+		return err
+	}
+	legacy, err := a.repo().WithInstallationID(candidate)
+	if err != nil {
+		return err
+	}
+	var matched bool
+	if profile != nil {
+		proof := *profile
+		proof.FirmID = candidate
+		local, found, err := legacy.Profile(ctx, candidate, proof.ID)
+		if err != nil {
+			return err
+		}
+		if found && local == proof {
+			entity, publication, err := portablesource.ProfileRegistrationAuditIDs(proof)
+			if err != nil {
+				return err
+			}
+			if err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
+				entity = 'portable_import_profile' AND field = 'registration_published'
+				AND entity_id = $1 AND id = $2)`, entity, publication).Scan(&matched); err != nil {
+				return err
+			}
+		}
+	}
+	if !matched && evidence != nil {
+		proof := *evidence
+		proof.FirmID = candidate
+		local, found, err := legacy.Evidence(ctx, candidate, proof.Reference, proof.Revision)
+		if err != nil {
+			return err
+		}
+		if found && sameOverlapEvidence(proof, local) {
+			matched, err = a.matchesLegacyEvidencePublication(ctx, proof)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if !matched {
+		return errLegacyRegistrationProof
+	}
+	_, err = a.app.Pool.ExecContext(ctx, `UPDATE core.portable_installation_identity
+		SET registration_recovery = FALSE WHERE singleton AND legacy_candidate = $1`, candidate)
+	return err
+}
+
+func (a *portableReviewAdmin) matchesLegacyEvidencePublication(ctx context.Context, proof portableimport.Evidence) (bool, error) {
+	entity := portablesource.EvidenceRegistrationAuditEntityID(proof.FirmID, proof.Reference)
+	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, old_value`+activePortableAudit+`
+		entity = 'portable_import_evidence' AND field = 'registration_published'
+		AND entity_id = $1 AND new_value = $2`, entity, proof.Revision)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, previous string
+		if err := rows.Scan(&id, &previous); err != nil {
+			return false, err
+		}
+		expected, err := portablesource.EvidencePublicationAuditID(string(entity), previous, proof)
+		if err != nil {
+			return false, err
+		}
+		if id == string(expected) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // Recovered audit rows describe work in the database replaced by a restore.

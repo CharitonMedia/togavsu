@@ -42,6 +42,48 @@ const (
 	roundTripOldStreet    = "1 Old Road"
 )
 
+func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	legacy := f.app.PortableStaging().InstallationID()
+	profile := portableimport.Profile{FirmID: legacy, ID: reviewProfileID, Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset}
+	if err := f.app.PortableSource().RegisterProfile(ctx, actor, profile); err != nil {
+		t.Fatal(err)
+	}
+	root, err := portableStagingPath(f.cfg.DataDir, f.cfg.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "install-id"), []byte(legacy+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openDatabasePortableStaging(ctx, f.app.Pool, f.cfg.DataDir, f.cfg.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Pool: f.app.Pool, Audit: f.app.Audit, Users: f.app.Users, portableStaging: reopened}
+	source, err := openPortableSource(reopened, app.portableAudit(), app.Users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile.FirmID = reopened.InstallationID()
+	unrelated := profile
+	unrelated.ID = "unrelated-profile"
+	if err := source.RegisterProfile(ctx, actor, unrelated); !errors.Is(err, errLegacyRegistrationProof) {
+		t.Fatalf("unverified registration was accepted: %v", err)
+	}
+	if err := source.RegisterProfile(ctx, actor, profile); err != nil {
+		t.Fatalf("original profile did not reconnect its namespace: %v", err)
+	}
+	if err := source.RegisterProfile(ctx, actor, unrelated); err != nil {
+		t.Fatalf("verified installation cannot register a new profile: %v", err)
+	}
+}
+
 // TestPortableContactRoundTrip creates contacts on a synthetic source install
 // through the practice service, exports them with the canonical writer, and
 // sends those bytes through destination staging, source confirmation, approval,

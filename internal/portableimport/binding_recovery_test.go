@@ -120,6 +120,11 @@ func TestCancelRequiresInactiveUnauditedApproval(t *testing.T) {
 	if err := repo.writeContactPending(scope, seal); err != nil {
 		t.Fatal(err)
 	}
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string, string) (bool, error) {
+		return false, nil
+	}); !errors.Is(err, ErrApprovalAuditPending) {
+		t.Fatalf("cancellation removed an active pending approval: %v", err)
+	}
 	if err := repo.publishContactPending(scope, seal); err != nil {
 		t.Fatal(err)
 	}
