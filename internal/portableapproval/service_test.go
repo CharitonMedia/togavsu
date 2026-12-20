@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -317,6 +318,26 @@ func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
 			_, err = fx.approval.deriveFrom(ctx, selection, blocked)
 			if !errors.Is(err, ErrDenied) {
 				t.Fatalf("expected approval denial, got %v", err)
+			}
+		})
+	}
+}
+
+func TestStagedWithholdingDoesNotMaskBrokenRequiredReference(t *testing.T) {
+	for _, tc := range []struct {
+		name, matter string
+		eligible     bool
+	}{
+		{"absent required matter", `{"entity":"matters","id":"missing"}`, false},
+		{"explicitly withheld matter", `{"entity":"matters","withheld":true,"reason":"outside_scope"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			party := fmt.Sprintf(`{"id":"party-1","matter":%s,"contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"role":"client"}`, tc.matter)
+			raw := archiveWithParties(t, "export-1", []string{party}, contactLine("c-ready", secretName, ""))
+			fx := newFixture(t, raw)
+			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
+			if err != nil || slices.Contains(offer.Eligible, "c-ready") != tc.eligible {
+				t.Fatalf("eligible contacts %v, error %v, want eligibility %t", offer.Eligible, err, tc.eligible)
 			}
 		})
 	}
@@ -1631,6 +1652,11 @@ func contactLine(id, name, mode string) string {
 
 func archive(t *testing.T, exportID string, lines ...string) []byte {
 	t.Helper()
+	return archiveWithParties(t, exportID, nil, lines...)
+}
+
+func archiveWithParties(t *testing.T, exportID string, parties []string, lines ...string) []byte {
+	t.Helper()
 	const schema = `{
   "type": "object",
   "required": ["id", "kind", "full_name", "archived"],
@@ -1641,11 +1667,15 @@ func archive(t *testing.T, exportID string, lines ...string) []byte {
     "archived": {"type": "boolean"}
   }
 }`
+	entities := []map[string]any{{"name": "contacts", "count": len(lines), "schema": "schemas/contacts.schema.json"}}
+	if len(parties) != 0 {
+		entities = append(entities, map[string]any{"name": "matter_parties", "count": len(parties), "schema": "schemas/matter_parties.schema.json"})
+	}
 	manifest, err := json.Marshal(map[string]any{
 		"format": "togavsu-portable-data", "format_version": 1, "export_id": exportID,
 		"application_version": "dev", "created_at": "2026-12-16T15:30:00Z", "completeness": "partial",
 		"source_system": verifiedSys, "source_dataset_id": verifiedSet,
-		"entities": []map[string]any{{"name": "contacts", "count": len(lines), "schema": "schemas/contacts.schema.json"}},
+		"entities": entities,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1656,6 +1686,10 @@ func archive(t *testing.T, exportID string, lines ...string) []byte {
 		{"README.txt", "Synthetic portable archive\n"},
 		{"schemas/contacts.schema.json", schema},
 		{"data/contacts.jsonl", body},
+	}
+	if len(parties) != 0 {
+		members = append(members, struct{ name, contents string }{"schemas/matter_parties.schema.json", `{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`},
+			struct{ name, contents string }{"data/matter_parties.jsonl", strings.Join(parties, "\n") + "\n"})
 	}
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)

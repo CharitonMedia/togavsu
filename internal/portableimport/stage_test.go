@@ -461,6 +461,9 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			if !hasFinding(preview, "withheld_required_reference", "file_versions", "ver-1") || hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
 				t.Fatalf("withheld version was not distinguished from missing data: %+v", preview.Findings)
 			}
+			if !hasFinding(preview, "withheld_required_reference", "files", "file-1") || hasFinding(preview, "missing_dependency", "files", "file-1") {
+				t.Fatalf("file did not inherit explicit withholding: %+v", preview.Findings)
+			}
 		})
 	}
 	for _, tc := range []struct {

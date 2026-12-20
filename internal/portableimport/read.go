@@ -223,6 +223,18 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 		return parsedArchive{}, err
 	}
 	parsed.holdInconsistentDocumentVersions()
+	// A withheld field or another hold reason can mask a separate reference
+	// to a record that was never included in the archive.
+	for _, row := range parsed.held {
+		if err := ctx.Err(); err != nil {
+			return parsedArchive{}, err
+		}
+		if row.holdCode != "missing_dependency" && absentRequiredRecord(row, parsed.open, parsed.held) {
+			if err := parsed.addFinding(lim, Finding{Code: "missing_dependency", Entity: row.entity, SourceID: row.sourceID}); err != nil {
+				return parsedArchive{}, err
+			}
+		}
+	}
 	if err := settle(ctx, parsed.open, parsed.held); err != nil {
 		return parsedArchive{}, err
 	}
@@ -655,17 +667,39 @@ func holdSorted(ctx context.Context, open, held map[string]*decoded, allocs paym
 	return moved, nil
 }
 
-func dependencyReason(_ context.Context, row *decoded, open, _ map[string]*decoded, _ paymentAllocations) string {
+func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 	for _, dep := range row.deps {
-		target, ok := open[recordKey(dep.entity, dep.id)]
-		if !ok {
-			return "missing_dependency"
+		key := recordKey(dep.entity, dep.id)
+		if open[key] == nil && held[key] == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func dependencyReason(_ context.Context, row *decoded, open, held map[string]*decoded, _ paymentAllocations) string {
+	if absentRequiredRecord(row, open, held) {
+		return "missing_dependency"
+	}
+	var reason string
+	for _, dep := range row.deps {
+		key := recordKey(dep.entity, dep.id)
+		target := open[key]
+		if target == nil {
+			target = held[key]
+			if target.holdCode == "withheld_required_reference" {
+				if reason == "" {
+					reason = "withheld_required_reference"
+				}
+			} else {
+				reason = "missing_dependency"
+			}
 		}
 		if dep.entity == "file_versions" && dep.id == row.currentVersion && target.fileID != row.sourceID {
 			return "malformed_record"
 		}
 	}
-	return ""
+	return reason
 }
 
 func finishOpen(open map[string]*decoded) {
